@@ -69,9 +69,9 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
-    "@types/node": "^26.6.10",
+    "@types/node": "^26.6.11",
     "c8": "^12.0.0",
-    "daisyui": "^5.8.2",
+    "daisyui": "^5.8.3",
     "esbuild": "^0.28.2",
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2"
