@@ -970,9 +970,11 @@ Claude Desktop 的 `claude_desktop_config.json` 只能启动本机程序（stdio
 
 **schema**：Registry 校验时用的是仓库里的 `internal/validators/schemas/2025-12-11.json`（git blob `718aaca`，提交 `115f852`），比 `https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`（2025-12-12 发布）多了 `cargo` 和包 `version` 的 `maxLength: 255`。原样放在 `mcpb/server-2025-12-11.schema.json`，`$schema` 仍写那个公开地址（Registry 按地址里的日期选 schema）。上游 `LICENSE`（blob `4a93985`，与 MCPB 仓库的同一份）随附为 `mcpb/LICENSE-registry-schema`。这份 schema 比 manifest 的多用了 `allOf`、`not`、`maxLength` 和几个只作说明的关键字（`$comment`、`$id`、`title`、`default`、`example`、`examples`、`definitions`），`scripts/json-schema.ts` 补上了这些，别的关键字仍然报错。
 
-**mcp-publisher**：固定 `v1.8.9`（2026-11-10），工作流下载 `mcp-publisher_linux_amd64.tar.gz` 后核对 SHA-256 `4d527ca8f1ced0394c962dc925c2a4a4addef441cbefd62501c875e9481823a8`。这个值与该版本的 `registry_1.8.9_checksums.txt` 一致；随附的 Sigstore 包里，证书身份是 `https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/v1.8.9`，签名对这个文件验证通过，记在 Rekor（logIndex `3784489499`）。官方示例每次运行都用 cosign 校验签名；烽燧直接固定文件的 SHA-256，少一个 Action，换版本时两行一起改。
+**mcp-publisher**：固定 `v1.8.21`（2026-11-27），工作流下载 `mcp-publisher_linux_amd64.tar.gz` 后核对 SHA-256 `ca2e5b24e8fc2718be4bb58ab086b39b7d60c79840c24b2057bc3f36d6ab2a59`。这个值与该版本的 `registry_1.8.21_checksums.txt` 一致，也与 GitHub 给这个发布文件算出的摘要一致；随附的 Sigstore 包里，证书身份是 `https://github.com/modelcontextprotocol/registry/.github/workflows/release.yml@refs/tags/v1.8.21`，签名对这个摘要验证通过，记在 Rekor（logIndex `4151190324`）。官方示例每次运行都用 cosign 校验签名；烽燧直接固定文件的 SHA-256，少一个 Action，换版本时两行一起改。
 
-**本机核对**（2026-11-18）：`mcp-publisher validate`（darwin 版，同样按 checksums 核对过）对 `npm run build:mcpb` 写出的 `dist/server.json` 通过（「✅ server.json is valid」）。`validate` 会把文件发给 Registry 校验，里面只有本来就要公开的内容。
+从 `v1.8.9` 换到 `v1.8.21`（2026-11-28）：其间 `login github-oidc`、`validate`、`publish` 的用法没有变；发布者一侧的改动只有认证失败时重试、可以从文件或环境变量读私钥（`v1.8.10`），其余都在 Registry 服务端（数据库查询、恶意包扫描、`v1.8.21` 给登记内容和其中的字符串加了大小上限，`/validate` 同样检查）。本机没有 cosign，这次用 Node 自带的 `crypto` 核对：证书链验到 Fulcio 的根证书（`https://fulcio.sigstore.dev/api/v1/rootCert`），签名时间在证书有效期内，ECDSA P-256 签名对上面的摘要验证通过，Rekor 里这一条（`hashedrekord`）的摘要、证书与签名都和 Sigstore 包一致；把摘要改动一位，签名与 Rekor 的核对都失败。
+
+**本机核对**（2026-11-18）：`mcp-publisher validate`（darwin 版，同样按 checksums 核对过）对 `npm run build:mcpb` 写出的 `dist/server.json` 通过（「✅ server.json is valid」）。`validate` 会把文件发给 Registry 校验，里面只有本来就要公开的内容。2026-11-28 换版本时，把同样的 `dist/server.json` 直接发给 `validate` 调用的接口（`POST https://registry.modelcontextprotocol.io/v0/validate`，当时线上是 `1.8.21`）：`{"valid":true,"issues":[]}`。
 
 ## 25. final-7 调研的依据（2026-11-19）
 
