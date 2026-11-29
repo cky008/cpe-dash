@@ -137,6 +137,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A Huawei router's cookies and request tokens are checked as the other brands' are.** FengSui kept every cookie and request token a HiLink router set, of any form and in any number, and sent them back. It now keeps only cookies and tokens it can send back as they came, at most 16 cookies and the newest 8 tokens, as it already did for the other brands.
 - **A Huawei session's private key exchange value is no longer kept.** The key exchange handed its private scalar back with the keys, though nothing used it; it now stays inside the exchange.
 
+### Container and CI
+- **CI runs the gate on the Node floor itself.** The first entry of the matrix was `22.x`, which installs the newest Node 22, so the floor in `engines` was never what got tested; it is now exactly `22.12.0`. The floor rises from 22.6 to 22.12, because the dev toolchain (c8, yargs) needs 22.12 on Node 22 and nothing tested anything older.
+
 ### Upgrading
 - **Scripts that send SMS with a token:** under the default policy `known`, the recipient must be a contact you saved in the console or a number you messaged before, and at most `MCP_SMS_SEND_LIMIT_PER_HOUR` (default 10) messages go out per hour across MCP and REST. Save the number in the console, or set the agent send policy to `any` and raise the limit if a script needs more.
 - **Scripts and agents that read old verification codes with a token get `[code hidden]`.** Read a code within ten minutes of its arrival, or read it in the console.
@@ -148,6 +151,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A Huawei router that logs in with Base64 (`password_type` 0 or 3) no longer logs in until `CPE_ALLOW_PLAINTEXT_LOGIN=true` is set in `.env`.** The connection test and the log say so, and no password is sent in the meantime. Such a router is now also asked the SCRAM challenge before its login, as `password_type` 4 routers always were.
 - **A script or agent that sends USSD with a token gets at most 5 codes and answers an hour, and no supplementary-service code.** Raise `MCP_USSD_LIMIT_PER_HOUR`, or list the codes it needs in `MCP_USSD_CODES` (a listed code may also be a supplementary-service one), in `.env`. The console and Telegram are unchanged.
 - **An agent that probes the router's endpoints needs a token with the "Change the router" permission.** A token set up by the console's test prompt has it already.
+- **Running from source needs Node.js 22.12 or later** (was 22.6). The Docker image and the Claude Desktop extension are not affected: they run Node 26 and Claude Desktop's own Node.
 
 ## [1.9.6] — 2026-11-19
 

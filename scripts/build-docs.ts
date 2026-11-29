@@ -500,7 +500,7 @@ ${searchDialog}
       alternateName: ALTERNATE_NAMES,
       description: meta.description,
       applicationCategory: "UtilitiesApplication",
-      operatingSystem: "Linux, macOS, Windows (Docker or Node.js 22.6+)",
+      operatingSystem: "Linux, macOS, Windows (Docker or Node.js 22.12+)",
       softwareVersion: version,
       license: "https://polyformproject.org/licenses/noncommercial/1.0.0/",
       offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },

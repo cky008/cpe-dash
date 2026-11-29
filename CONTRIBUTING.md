@@ -19,9 +19,9 @@ every change comes with tests, and nothing real (passwords, phone numbers, captu
 
 ## Set up / 开发环境
 
-You need Node.js 22.6 or later. You do not need a router: the demo runs the real daemon against a mock router in the same process.
+You need Node.js 22.12 or later (the daemon and the dev tools alike; CI runs the gate on exactly 22.12.0). You do not need a router: the demo runs the real daemon against a mock router in the same process.
 
-需要 Node.js 22.6 或更高版本。不需要路由器：演示环境在同一个进程里用 Mock 路由器运行真实的守护进程。
+需要 Node.js 22.12 或更高版本（守护进程和开发工具都是；CI 正好在 22.12.0 上跑门禁）。不需要路由器：演示环境在同一个进程里用 Mock 路由器运行真实的守护进程。
 
 ```bash
 npm ci

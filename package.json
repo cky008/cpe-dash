@@ -19,7 +19,7 @@
     "cpe-dash": "./dist/cli.js"
   },
   "engines": {
-    "node": ">=22.6.0"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "start": "node dist/cli.js serve",

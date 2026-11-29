@@ -48,7 +48,7 @@ docker compose down                # 停止：先登出路由器、保存数据�
 
 ## 用 Node.js 直接运行
 
-适合想看源码或参与开发的人。需要 Node.js 22.6 或更高版本。
+适合想看源码或参与开发的人。需要 Node.js 22.12 或更高版本。
 
 ```bash
 git clone https://github.com/cky008/cpe-dash.git && cd cpe-dash

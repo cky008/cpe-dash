@@ -48,7 +48,7 @@ docker compose down                # Stop: logs out of the router, saves data, e
 
 ## Run directly with Node.js
 
-Suitable for anyone who wants to inspect the source code or contribute. Requires Node.js 22.6 or later.
+Suitable for anyone who wants to inspect the source code or contribute. Requires Node.js 22.12 or later.
 
 ```bash
 git clone https://github.com/cky008/cpe-dash.git && cd cpe-dash

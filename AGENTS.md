@@ -14,7 +14,7 @@
 - **短信与遥测同源调度**：短信不再由独立进程（如旧 `cpe-sms`）登录 CPE，而是与遥测共用唯一的 `MutexSessionScheduler`，从根本上消除单管理员会话争抢。
 - **Claude Desktop 扩展只装 stdio 桥接**：扩展（MCP Bundle，`dist/fengsui-<版本>.mcpb`，由 `npm run build:mcpb` 打出，发版时附到 GitHub Release，再登记到官方 MCP Registry：名字 `io.github.cky008/fengsui`，登记文件 `dist/server.json` 与扩展一起生成，写明 Release 上这个文件的下载地址和 SHA-256；`release.yml` 在文件附上之后凭 GitHub OIDC 登记，仓库里不存任何密钥）里只有桥接（`src/desktop-extension.ts` + `src/mcp-stdio-bridge.ts`，测试保证包里没有守护进程的模块），由 Claude Desktop 自带的 Node 运行。它和 `cpe-dash mcp` 一样是零状态桥接：只把请求转发到守护进程的 `/mcp`，不开路由器会话，不存任何状态。地址和令牌是扩展的设置，只从 Desktop 传入的环境变量读，扩展不读任何 `.env`；地址照 `MCP_DAEMON_URL` 的规则校验（`https://` 任何主机都行，公网域名也一样；明文 `http://` 只接受局域网、私网与 Tailscale 的主机，令牌不以明文离开家里的网络；不带凭据、查询串和片段），令牌在 manifest 里标为敏感项，由 Desktop 存在系统钥匙串里，不写进任何文件、日志或报错。
 - **100% 独立闭环原则**：`cpe-dash` 必须是完全独立闭环的开源仓库，**严禁对任何外部兄弟目录（如 `cpe-sms`）产生跨目录相对路径引用、`file:` 依赖或软链接**。
-- **零运行时外部依赖**：生产运行时仅依赖 Node.js (`>= 22.6.0`) 原生内置模块（`node:crypto`、`node:http`、`node:fs`、`node:net`、全局 `fetch`），彻底杜绝第三方供应链投毒面。
+- **零运行时外部依赖**：生产运行时仅依赖 Node.js (`>= 22.12.0`，CI 正好在这个下限上跑门禁) 原生内置模块（`node:crypto`、`node:http`、`node:fs`、`node:net`、全局 `fetch`），彻底杜绝第三方供应链投毒面。
 - **默认高位端口隔离**：Web 控制台与统一 API 默认监听 `WEB_PORT=18384`，避开 NAS 常用 `8080` 及兄弟项目端口（如 `18383`）。
 
 ```text
@@ -178,7 +178,7 @@ cpe-dash/
    - `npm run test:coverage`：`c8` 语句覆盖率 `>= 90%`、行覆盖率 `>= 90%`、函数覆盖率 `>= 90%`；失败的测试一条都没有被运行器漏报，测试总数不低于 `scripts/test-count-reporter.ts` 的下限；
    - `npm run test:browser`：浏览器测试（`test/ui/`，无头 Chrome，对着刚构建的控制台、真实守护进程与模拟路由器，以及先构建出来的在线演示；演示包超过它的体积上限即失败），同样核对测试数下限；本机没有 Chrome 时设 `CHROME_PATH`，不得跳过；
    - `npm run audit:secrets`：工作区与全量 Git 历史零密钥、零敏感指纹、零 `.js` 混入。
-4. **CI 在三个 Node 版本上各跑一遍门禁**：`22.x`（`engines` 的下限）、`24.x`（Claude Desktop 自带的 Node，扩展在它上面运行）、`26.x`（镜像用的 LTS）；同一个任务里还打一次 Claude Desktop 扩展（`npm run build:mcpb`）。
+4. **CI 在三个 Node 版本上各跑一遍门禁**：`22.12.0`（正好是 `engines` 的下限，不是最新的 22）、`24.x`（Claude Desktop 自带的 Node，扩展在它上面运行）、`26.x`（镜像用的 LTS）；同一个任务里还打一次 Claude Desktop 扩展（`npm run build:mcpb`）。
 
 ---
 

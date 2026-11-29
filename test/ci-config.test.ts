@@ -154,11 +154,19 @@ describe("The local gate (npm run check)", () => {
   it("runs the gate on the engines floor, on the Node that Claude Desktop runs the extension with, and on the image's", () => {
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     const matrix = /^\s+node: \[([^\]]*)\]$/m.exec(ci)?.[1]?.split(",").map((entry) => entry.trim().replace(/^"|"$/g, ""));
-    // 22: package.json's engines (>= 22.6); 24: the Node built into Claude Desktop (6.6395.0 ships 24.22.3); 26: the
-    // LTS the container image runs
-    assert.deepEqual(matrix, ["22.x", "24.x", "26.x"]);
+    // 22.12.0: package.json's engines floor itself, not the newest 22 (setup-node's 22.x would be), so the floor is the
+    // version tested; 24: the Node built into Claude Desktop (6.6395.0 ships 24.22.3); 26: the LTS the image runs
+    assert.deepEqual(matrix, ["22.12.0", "24.x", "26.x"]);
     const { engines } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { engines: { node: string } };
-    assert.equal(engines.node, ">=22.6.0", "the floor the first entry stands for");
+    assert.equal(engines.node, `>=${matrix?.[0] ?? ""}`, "the first entry is the engines floor, exactly");
+    const lock = JSON.parse(fs.readFileSync(path.join(ROOT, "package-lock.json"), "utf8")) as { packages: Record<string, { engines?: { node?: string } }> };
+    assert.equal(lock.packages[""]?.engines?.node, engines.node, "package-lock.json names the same floor");
+    // The dev toolchain runs on the floor too: c8 and yargs ask for ^22.12.0 on Node 22
+    for (const doc of ["CONTRIBUTING.md", "docs/guide/en/install.md", "docs/guide/zh/install.md", "docs/guide/en/faq.md", "docs/guide/zh/faq.md"]) {
+      const text = fs.readFileSync(path.join(ROOT, doc), "utf8");
+      assert.ok(text.includes("22.12"), `${doc} names the floor`);
+      assert.doesNotMatch(text, /Node\.js 22\.6\b/, `${doc} still names the old floor`);
+    }
     const dockerfile = fs.readFileSync(path.join(ROOT, "Dockerfile"), "utf8");
     assert.match(dockerfile, /^FROM node:26-alpine@/m, "the image's Node is the last entry");
     // Every entry packs the Claude Desktop extension the way a release does

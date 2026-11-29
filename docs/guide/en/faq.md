@@ -27,7 +27,7 @@ Most likely, but nobody has verified it on a real device. Other Huawei models co
 
 ## Do I need a NAS?
 
-No. Any computer that stays on and can run Docker or Node.js 22.6 or later works, including `arm64` devices like Raspberry Pi boards. It only needs to be on the same local network as the router.
+No. Any computer that stays on and can run Docker or Node.js 22.12 or later works, including `arm64` devices like Raspberry Pi boards. It only needs to be on the same local network as the router.
 
 ## How many system resources does it use?
 
