@@ -632,6 +632,15 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   const switchExperimental = async (feature: WriteFeature, input: HTMLInputElement): Promise<void> => {
     const on = input.checked;
     const label = t(featureKey(feature));
+    // Turning a write back on opens it again on a model nobody verified, so it is asked once; turning it off is the safe way
+    if (on) {
+      const model = ctx.store.state.scheduler?.device.model ?? "?";
+      const yes = await ctx.confirm({ title: t("exp_enable_title", { feature: label }), body: [t("exp_enable_body", { model })], confirmLabel: t("exp_enable_action", { feature: label }), tone: "warning" });
+      if (!yes) {
+        input.checked = false;
+        return;
+      }
+    }
     switching.add(feature);
     render();
     try {

@@ -800,7 +800,7 @@ describe("the console in a browser", () => {
     assert.deepEqual(overflow, []);
   });
 
-  it("shows another model's writes on by default, and turns one off and back on with a click each, with no model to type", async () => {
+  it("shows another model's writes on by default, turns one off with a click, and asks once before turning it back on", async () => {
     const other = await world({ scenario: "unverified" });
     try {
       await signIn(page, other);
@@ -833,7 +833,16 @@ describe("the console in a browser", () => {
       assert.equal(other.stack.scheduler.device.writeAccess("bandLock"), "disabled", "the gate refuses it from now on");
       assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog [data-role=writes]').textContent"), /^Writes: 7 available/);
 
+      // Back on opens the write again on a model nobody verified: asked once, and a "no" leaves it off
       await page.click("#settingsDialog li[data-feature=bandLock] input");
+      await page.waitUntil(isOpen("confirmDialog"), "the turn-back-on confirmation");
+      assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Nobody has checked this router \(B535-232\)/);
+      await page.click("#confirmCancel");
+      await page.waitUntil(`!(${isOpen("confirmDialog")}) && ${row("bandLock", " input")}.checked === false`, "left off");
+      assert.equal(other.stack.scheduler.device.writeAccess("bandLock"), "disabled");
+      await page.click("#settingsDialog li[data-feature=bandLock] input");
+      await page.waitUntil(isOpen("confirmDialog"), "the turn-back-on confirmation");
+      await page.click("#confirmOk");
       await until(() => other.stack.settings.disabledWrites.length === 0, "turned back on");
       await page.waitUntil(`${row("bandLock", "[data-state=enabled] input")}?.checked === true`, "shown as on");
       assert.equal(other.stack.scheduler.device.writeAccess("bandLock"), "experimental");

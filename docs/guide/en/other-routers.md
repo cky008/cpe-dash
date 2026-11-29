@@ -99,7 +99,7 @@ To stop using one of the writes:
 1. Open Settings → Device.
 2. Under Experimental writes, turn that write's switch off.
 
-It takes effect at once, and nobody can make that write afterwards, AI agents and FengSui itself (self-healing's redial, for one) included; the endpoint answers `409 DEVICE_WRITE_DISABLED`. Turn the switch back on to restore it. Each change is recorded in the audit log.
+It takes effect at once, and nobody can make that write afterwards, AI agents and FengSui itself (self-healing's redial, for one) included; the endpoint answers `409 DEVICE_WRITE_DISABLED`. Turn the switch back on to restore it: FengSui asks once first, since that opens the write again on a model nobody verified. Each change is recorded in the audit log.
 
 - One switch covers everything filed under the feature: "Send and manage SMS" covers sending, marking read and deleting; "Band lock" covers unlocking too.
 - Taking locks off has no switch of its own: with either the band lock or the cell lock on, you can unlock.
