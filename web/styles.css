@@ -13,7 +13,7 @@
 /* Only the daisyUI parts the dashboard uses (keeps first-paint CSS small) */
 @plugin "daisyui" {
   themes: false;
-  include: rootcolor, svg, rootscrollgutter, rootscrolllock, properties, scrollbar, button, modal, badge, toggle, checkbox,
+  include: rootcolor, svg, rootscrollgutter, rootscrolllock, properties, button, modal, badge, toggle, checkbox,
     input, select, join, loading, kbd, radius;
 }
 
@@ -580,15 +580,32 @@ body {
 ::selection {
   background: color-mix(in oklab, var(--color-primary) 24%, transparent);
 }
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+/*
+ * Scrollbars: a thumb of at least 3:1 against the page in light and dark themes (mixed in oklab: oklch tints
+ * neutrals pink in Chromium). scrollbar-color, inherited from here, switches off the legacy WebKit
+ * pseudo-elements, so those apply only where it is not supported (Safari before 26.2).
+ */
+:root {
+  --scrollbar-thumb: color-mix(in oklab, var(--color-base-content) 50%, transparent);
+  --scrollbar-track: transparent;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
-::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--color-base-content) 15%, transparent);
-  border-radius: 9999px;
-  border: 2px solid transparent;
-  background-clip: padding-box;
+@media (prefers-contrast: more) {
+  :root {
+    --scrollbar-thumb: var(--color-base-content);
+  }
+}
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar {
+    width: 12px;
+    height: 12px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+    border: 3px solid transparent;
+    background-clip: padding-box;
+  }
 }
 :focus-visible {
   outline: 2px solid color-mix(in oklab, var(--color-primary) 60%, transparent);
