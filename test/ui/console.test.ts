@@ -7,6 +7,7 @@ import { type ChromeHandle, type Page, type Viewport, closeChrome, launchChrome,
 import { OPENWRT_PASSWORD } from "../helpers/openwrt-router.ts";
 import { BRAND_SCENARIOS, DEMO_CERT_FINGERPRINT, type DemoDaemon, type DemoDaemonOptions, startDemoDaemon } from "../../scripts/demo-router.ts";
 import { FEATURE_COLUMNS } from "../../src/features.ts";
+import { THEME_META, type ThemeId } from "../../web/src/core/prefs.ts";
 import { setup, step, teardown } from "./hooks.ts";
 
 /**
@@ -80,6 +81,40 @@ async function openSettings(page: Page, tab: (typeof SETTINGS_TABS)[number]): Pr
 
 async function closeDialogs(page: Page): Promise<void> {
   await page.evaluate("for (const d of document.querySelectorAll('dialog[open]')) d.close(); true");
+}
+
+/** Contrast ratios of text in `classes` on a card in theme `id` (each colour composited over the card, the card over the page). */
+async function cardContrast(page: Page, id: ThemeId, scheme: "light" | "dark", classes: ReadonlyArray<string>): Promise<Record<string, number>> {
+  return await page.evaluate<Record<string, number>>(`(() => {
+    const root = document.documentElement;
+    const was = { theme: root.dataset.theme, scheme: root.dataset.scheme };
+    root.dataset.theme = ${JSON.stringify(id)};
+    root.dataset.scheme = ${JSON.stringify(scheme)};
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    const card = document.createElement('div');
+    card.className = 'fs-card';
+    document.body.append(card);
+    const style = getComputedStyle(root);
+    const paint = (...layers) => { g.clearRect(0, 0, 1, 1); for (const fill of layers) { g.fillStyle = fill; g.fillRect(0, 0, 1, 1); } return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+    const lum = ([r, gg, b]) => { const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(gg) + 0.0722 * f(b); };
+    const page = style.getPropertyValue('--page-bg').trim() || getComputedStyle(document.body).backgroundColor;
+    const surface = getComputedStyle(card).backgroundColor;
+    const back = lum(paint(page, surface));
+    const out = {};
+    for (const cls of ${JSON.stringify(classes)}) {
+      const span = document.createElement('span');
+      span.className = cls;
+      span.textContent = 'x';
+      card.append(span);
+      const fore = lum(paint(page, surface, getComputedStyle(span).color));
+      out[cls] = Math.round(((Math.max(fore, back) + 0.05) / (Math.min(fore, back) + 0.05)) * 100) / 100;
+    }
+    card.remove();
+    for (const [k, v] of Object.entries(was)) { if (v === undefined) delete root.dataset[k]; else root.dataset[k] = v; }
+    return out;
+  })()`);
 }
 
 /** Controls on screen that have no accessible name, with their markup for the failure message. */
@@ -168,6 +203,17 @@ describe("the console in a browser", () => {
       ["nb-filter-all"]
     );
     assert.deepEqual(page.exceptions, []);
+  });
+
+  it("keeps status text readable on every palette: warning, success, info and error at 4.5:1 or more on a card", async () => {
+    await signIn(page, live());
+    const low: string[] = [];
+    for (const [id, meta] of Object.entries(THEME_META) as Array<[ThemeId, (typeof THEME_META)[ThemeId]]>) {
+      if (meta.scheme === null) continue;
+      const ratios = await cardContrast(page, id, meta.scheme, ["text-warning", "text-success", "text-info", "text-error"]);
+      for (const [cls, ratio] of Object.entries(ratios)) if (ratio < 4.5) low.push(`${id} ${cls} ${ratio}:1`);
+    }
+    assert.deepEqual(low, []);
   });
 
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {

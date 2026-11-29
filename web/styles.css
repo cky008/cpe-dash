@@ -1852,3 +1852,34 @@ dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
 }
+
+/*
+ * Status colours as text (WCAG 1.4.3). daisyUI's warning / success / info / error are tuned as fills
+ * (buttons, badges); as 11–12px text on a light card they fall to 2.3–4.5:1. On light palettes the
+ * text takes the status hue mixed with the ink, which keeps every built-in palette at 4.5:1 or more;
+ * fills keep the bright hue, and dark palettes (all at 5:1 or more already) are left alone. Outside
+ * the layers, so that it wins over Tailwind's text-* utilities.
+ */
+:root[data-scheme="light"] {
+  --warning-ink: color-mix(in oklab, var(--color-warning) 60%, var(--color-base-content));
+  --success-ink: color-mix(in oklab, var(--color-success) 75%, var(--color-base-content));
+  --info-ink: color-mix(in oklab, var(--color-info) 80%, var(--color-base-content));
+  --error-ink: color-mix(in oklab, var(--color-error) 80%, var(--color-base-content));
+}
+:root[data-scheme="light"] .text-warning {
+  color: var(--warning-ink);
+}
+:root[data-scheme="light"] .text-success {
+  color: var(--success-ink);
+}
+:root[data-scheme="light"] .text-info {
+  color: var(--info-ink);
+}
+:root[data-scheme="light"] .text-error {
+  color: var(--error-ink);
+}
+:root[data-scheme="light"] .fs-pill[data-tone="warn"],
+:root[data-scheme="light"] .fs-badge[data-kind="warn"],
+:root[data-scheme="light"] .fs-badge[data-kind="wifi24"] {
+  color: color-mix(in oklab, var(--color-warning) 55%, var(--color-base-content));
+}
