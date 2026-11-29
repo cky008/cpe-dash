@@ -15,6 +15,7 @@ import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "./health-card.ts";
+import { noteReboot } from "./progress.ts";
 import { runBusy } from "./widgets.ts";
 import type { HelpTopicId } from "../core/help.ts";
 import { withHelp } from "./help.ts";
@@ -162,6 +163,11 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
   };
 
+  /** A lock or an unlock the router took: said here when the live stream, which says it otherwise, is not connected. */
+  const applied = (key: "ctl.lock_done" | "ctl.unlock_done"): void => {
+    if (ctx.store.state.sse.state !== "live") ctx.toast(ctx.t(key), "success");
+  };
+
   const patchSettings = (patch: Partial<RouterSettingsSnapshot>): void => {
     const current = ctx.store.state.settings;
     if (current) ctx.store.update({ settings: { ...current, ...patch } }, ["settings"]);
@@ -227,6 +233,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           try {
             const res = await ctx.api.bandLock(body);
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
+            applied("ctl.lock_done");
           } catch (err) {
             fail(err);
           }
@@ -313,6 +320,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           try {
             const res = await ctx.api.bandLock({ lteBands: lte });
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
+            applied("ctl.lock_done");
           } catch (err) {
             fail(err);
           }
@@ -359,6 +367,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           try {
             const res = await ctx.api.unlock();
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
+            applied("ctl.unlock_done");
             syncSelectionFromLock();
             render();
           } catch (err) {
@@ -410,6 +419,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           try {
             const res = await ctx.api.bandLock(body);
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
+            applied("ctl.lock_done");
           } catch (err) {
             fail(err);
           }
@@ -486,7 +496,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           tone: "error",
           typeToConfirm: ctx.t("ctl.reboot_word"),
         }).then((ok) => {
-          if (ok) runBusy(reboot, () => ctx.api.reboot().then(() => undefined, fail));
+          if (ok) runBusy(reboot, () => ctx.api.reboot().then(noteReboot, fail));
         });
       });
       buttons.push(reboot);
@@ -534,6 +544,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           try {
             const res = await ctx.api.unlock();
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
+            applied("ctl.unlock_done");
             syncSelectionFromLock();
             render();
           } catch (err) {
@@ -797,7 +808,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           typeToConfirm: ctx.t("ctl.reboot_word"),
         })
         .then((ok) => {
-          if (ok) runBusy(rebootBtn, () => ctx.api.reboot().then(() => undefined, fail));
+          if (ok) runBusy(rebootBtn, () => ctx.api.reboot().then(noteReboot, fail));
         });
     });
 

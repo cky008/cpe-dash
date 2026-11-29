@@ -86,7 +86,7 @@ Some models include external antenna ports. You can select "Auto," "Built-in," o
 
 - **Mobile data**: When turned off, the router stops using the SIM card for internet access, while the local network continues to work. Turning it off asks for a confirmation word, since reaching FengSui over the mobile connection, you cannot get back in once it is off.
 - **Reconnect cellular data**: Disconnects and reconnects to the operator network, similar to toggling airplane mode on a phone. The connection restores within a few seconds to half a minute. Try this first if your connection stalls.
-- **Reboot router**: Reboots the entire router, interrupting your home internet connection for one to two minutes. Requires entering a confirmation phrase.
+- **Reboot router**: Reboots the entire router, interrupting your home internet connection for one to two minutes. Requires entering a confirmation phrase. Once the restart goes out, the top of the dashboard says the router is restarting, and the note goes away once the router is back.
 
 FengSui self-healing only reconnects automatically and never reboots the router; see [Band and cell locking](locking.md#self-heal).
 

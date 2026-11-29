@@ -245,7 +245,7 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
-  it("says what self-healing will do, before a lock and in the drawer, and shows the window a lock opens", async () => {
+  it("says what self-healing will do, before a lock and in the drawer, and shows the window a lock opens on the dashboard, with a way to undo it", async () => {
     const d = live();
     await signIn(page, d);
     await page.click('[data-action="open-controls"]');
@@ -268,8 +268,19 @@ describe("the console in a browser", () => {
       `fetch(${JSON.stringify(route)}, { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' }, body: ${JSON.stringify(body)} }).then((res) => res.status)`;
     assert.equal(await page.evaluate<number>(post("/api/control/band-lock", '{"lteBands":[3],"confirm":true}')), 200);
     await page.waitUntil(`/Watching the last lock|the lock is kept once/.test(${drawer})`, "the lock window in the drawer");
-    assert.equal(await page.evaluate<number>(post("/api/control/unlock", '{"confirm":true}')), 200);
-    await page.waitUntil(`${drawer}.includes('within 10 min')`, "the window closed again");
+    // The dashboard says it too, with the time left, once the drawer is closed
+    await closeDialogs(page);
+    const watch = "document.querySelector('#progressArea [data-progress=lock-watch]')";
+    await page.waitUntil(`/takes every lock off \\(in \\d\\d:\\d\\d:\\d\\d\\)|the lock is kept \\(in /.test(${watch}?.textContent ?? '')`, "the lock window on the dashboard");
+    // Taken off from there, after a confirmation
+    await page.evaluate(`${watch}.querySelector('[data-action=unlock-now]').click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the unlock confirmation");
+    await page.click("#confirmOk");
+    await until(() => d.stack.stateStore.getState().lockState.mode === "unlocked", "the unlock");
+    await page.waitUntil(`${watch} === null`, "the window closed again");
+    await page.click('[data-action="open-controls"]');
+    await page.waitUntil(`${drawer}.includes('within 10 min')`, "the drawer's window closed again");
+    assert.deepEqual(page.exceptions, []);
     await closeDialogs(page);
   });
 
@@ -1418,6 +1429,28 @@ describe("the console on routers of other brands", () => {
       await openCellular("ussd");
       assert.equal(await sidewaysOverflow(page), 0, "the cellular settings fit a phone screen");
       await closeDialogs(page);
+    } finally {
+      await demo.close();
+    }
+  });
+
+  it("says on the dashboard that the router is restarting once a reboot goes out", async () => {
+    const demo = await brand("openwrt");
+    try {
+      await signIn(page, demo);
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+      const reboot = "[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.includes('Reboot router'))";
+      await page.waitUntil(`${reboot} && !${reboot}.disabled`, "the reboot button");
+      await page.evaluate(`${reboot}.click(); true`);
+      await page.waitUntil(isOpen("confirmDialog"), "the reboot confirmation");
+      await page.evaluate("(() => { const box = document.getElementById('confirmTypeInput'); box.value = 'reboot'; box.dispatchEvent(new Event('input')); return true; })()");
+      await page.click("#confirmOk");
+      await until(() => demo.stack.scheduler.genericWrites.some((w) => w.feature === "reboot"), "the reboot write");
+      await closeDialogs(page);
+      await page.waitUntil("/The router is restarting/.test(document.querySelector('#progressArea [data-progress=reboot]')?.textContent ?? '')", "the restarting banner");
+      assert.match(await page.evaluate<string>("document.querySelector('#progressArea [data-progress=reboot]').textContent"), /The restart went out \d+ s ago/);
+      assert.deepEqual(page.exceptions, []);
     } finally {
       await demo.close();
     }

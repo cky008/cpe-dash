@@ -55,7 +55,7 @@ Cell locking fixes the router to a specific base station sector. A cell is ident
 
 You have three recovery options, from fastest to slowest:
 
-1. **Automatic rollback** (recommended to enable in advance): enter the minutes after a lock under Settings → General → Self-healing (or set `LOCK_ROLLBACK_AFTER_MIN` in `.env`), such as `10`. After locking, the WAN connection must restore within 10 minutes and stay online for 2 consecutive minutes. If it fails to do so, FengSui automatically clears all locks and triggers a `LOCK_ROLLED_BACK` alert.
+1. **Automatic rollback** (recommended to enable in advance): enter the minutes after a lock under Settings → General → Self-healing (or set `LOCK_ROLLBACK_AFTER_MIN` in `.env`), such as `10`. After locking, the WAN connection must restore within 10 minutes and stay online for 2 consecutive minutes. If it fails to do so, FengSui automatically clears all locks and triggers a `LOCK_ROLLED_BACK` alert. While it watches, the top of the dashboard shows the deadline and the time left, with **Unlock now** beside them.
 2. **Click "Unlock" in the console**: FengSui accesses the router over your local network and does not depend on the Internet, so you can still unlock even when the Internet connection is down.
 3. **Log into the router's own web page** (usually `http://192.168.8.1`) to restore all bands, or restart the router.
 

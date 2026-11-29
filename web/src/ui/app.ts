@@ -21,6 +21,7 @@ import { mountHealthCard } from "./health-card.ts";
 import { mountIdentityCards } from "./identity-cards.ts";
 import { mountNeighbors } from "./neighbors.ts";
 import { mountOperatorCards } from "./operator-cards.ts";
+import { mountProgress } from "./progress.ts";
 import { mountRfCard } from "./rf-card.ts";
 import { applyI18n, confirmDialog, describeError, showToast, watchDialogsForToasts } from "./services.ts";
 import type { SettingsTab } from "./settings.ts";
@@ -352,6 +353,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       mountRfCard(ctx);
       mountTrafficCard(ctx);
       mountHealthCard(ctx);
+      mountProgress(ctx, { refreshStatus: refreshSessionStatus });
       mountCharts(ctx);
       mountNeighbors(ctx);
       mountTopology(ctx);
