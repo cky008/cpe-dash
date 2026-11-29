@@ -184,6 +184,14 @@ describe("The local gate (npm run check)", () => {
     assert.ok(chrome > 0 && chrome < ci.indexOf("run: npm run check"), "the Chrome version is logged before the gate");
   });
 
+  it("runs the gate as a user other than root, where the refused-writes test is not skipped", () => {
+    const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
+    const notRoot = ci.indexOf('run: test "$(id -u)" != 0');
+    assert.ok(notRoot > 0 && notRoot < ci.indexOf("run: npm run check"), "checked before the gate");
+    // The test it protects still names root as its only reason to skip
+    assert.match(fs.readFileSync(path.join(ROOT, "test", "storage-failures.test.ts"), "utf8"), /skip: process\.getuid\?\.\(\) === 0 \?/);
+  });
+
   it("runs once a week on main as well, so drift in the runner, Chrome or Node shows up without a push", () => {
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     assert.match(ci, /^ {2}schedule:\n {4}- cron: "\d+ \d+ \* \* [0-6]"$/m);

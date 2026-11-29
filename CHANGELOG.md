@@ -147,6 +147,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **CI builds the web console once.** The gate job ran `npm run build` and then `npm run check`, which builds the console again; it now builds only the daemon first, so the browser tests run against the build the gate itself made.
 - **CI also runs once a week on `main`.** A new runner image, Chrome or Node release, or a fix in the base image, showed up only with the next push; a weekly run on Monday morning (UTC) now catches it.
 - **Dependabot waits a week and groups its pull requests.** A new release of a dev tool or an action is proposed 7 days after it comes out (a poisoned release is usually found within days), minor and patch updates of the dev toolchain come as one pull request and action updates as another; base image updates still come at once.
+- **CI checks that the gate does not run as root.** As root, the test of a data volume that refuses writes is skipped (root ignores directory permissions); a CI step now fails before the gate if the runner is root, so a move to a containerised runner cannot drop that test unnoticed.
 
 ### Upgrading
 - **Scripts that send SMS with a token:** under the default policy `known`, the recipient must be a contact you saved in the console or a number you messaged before, and at most `MCP_SMS_SEND_LIMIT_PER_HOUR` (default 10) messages go out per hour across MCP and REST. Save the number in the console, or set the agent send policy to `any` and raise the limit if a script needs more.

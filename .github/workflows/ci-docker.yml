@@ -51,6 +51,10 @@ jobs:
       - name: Build the Claude Desktop extension (.mcpb)
         run: npm run build:mcpb
       # The browser tests run inside the gate: the runner's Chrome against the real daemon and the in-process demo router
+      # Root ignores directory permissions, so test/storage-failures.test.ts skips its refused-writes test as root: the
+      # gate must not run as root, or that test would be skipped without anyone noticing
+      - name: The gate runs as an unprivileged user
+        run: test "$(id -u)" != 0
       # The browser tests use the runner's own Chrome, which the image updates weekly: its version in the log tells
       # a browser change from a code change when they fail
       - name: Chrome the browser tests use
