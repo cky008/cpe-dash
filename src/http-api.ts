@@ -4,20 +4,14 @@ import type {
   AccessControlChangeResponse,
   AccessControlEndpointResponse,
   AlertsResponse,
-  AntennaControlResponse,
   ApiErrorEnvelope,
   AuditResponse,
   CellularEndpointResponse,
   DeviceProfileResponse,
   HealthResponse,
-  LockStateResponse,
-  MobileDataControlResponse,
   NeighborsEndpointResponse,
-  RebootResponse,
-  ReconnectResponse,
   PauseConnectionResponse,
   ResetBreakerResponse,
-  SecurityControlResponse,
   SessionStatusResponse,
   SettingsEndpointResponse,
   SettingsRefreshResponse,
@@ -27,18 +21,17 @@ import type {
   TelemetryRefreshResponse,
   TimeSeriesEndpointResponse,
   TopologyEndpointResponse,
-  Wifi7ControlResponse,
 } from "./api-contract.ts";
 import { type AuditActor, type AuditLog, runAsActor } from "./audit-log.ts";
 import type { BehaviourValues } from "./behaviour-settings.ts";
 import type { ConsoleSettings } from "./console-settings.ts";
+import { restControlHandlers } from "./control-handlers.ts";
 import type { FengSuiCore } from "./core.ts";
 import { deviceReportOf } from "./core.ts";
 import type { AccessControlResult } from "./cpe-controls.ts";
 import { deviceSupportRow } from "./device-catalog.ts";
 import { deviceProfileOf } from "./device-profile.ts";
 import { VERIFIED_FIRMWARE } from "./firmware.ts";
-import { cellularRestHandlers } from "./http-cellular.ts";
 import type { CredentialVerdict } from "./http-auth.ts";
 import { SettingsHttpRoutes } from "./http-settings.ts";
 import type { NotificationHub } from "./notify/hub.ts";
@@ -383,18 +376,8 @@ export class FengSuiApi {
         return { ok: true, schedulerStatus: core.scheduler.getStatus(), cellular: cellular ?? core.monitor.getCachedCellular() } satisfies CellularEndpointResponse;
       },
 
-      // The router's controls
-      bandLock: async (bands) => ({ ok: true, lockState: await core.controls.lockBands(bands) }) satisfies LockStateResponse,
-      cellLock: async (command) => ({ ok: true, lockState: await core.controls.lockCell(command) }) satisfies LockStateResponse,
-      unlock: async () => ({ ok: true, lockState: await core.controls.unlockAllLocks() }) satisfies LockStateResponse,
-      reboot: async (_input, call) => ({ ok: true, ...(await core.controls.rebootRouter({ confirm: call.confirm })) }) satisfies RebootResponse,
-      reconnect: async () => ({ ok: true, ...(await core.controls.reconnectCellular()) }) satisfies ReconnectResponse,
-      securitySwitches: async (change) => ({ ok: true, settings: await core.controls.setSecuritySwitches(change) }) satisfies SecurityControlResponse,
-      wifi7: async (switches) => ({ ok: true, wifi7: await core.controls.setWifi7Settings(switches) }) satisfies Wifi7ControlResponse,
-      antenna: async (mode) => ({ ok: true, antenna: await core.controls.setAntennaMode(mode) }) satisfies AntennaControlResponse,
-      mobileData: async (enabled) => ({ ok: true, ...(await core.controls.setMobileData(enabled)) }) satisfies MobileDataControlResponse,
-      // The cellular settings (network mode, operator, SIM slot and PIN, airplane mode, roaming, APN, data limit, USSD)
-      ...cellularRestHandlers(core.controls),
+      // The router's controls, and the cellular settings (network mode, operator, SIM slot and PIN, airplane mode, roaming, APN, data limit, USSD)
+      ...restControlHandlers(core.controls),
       resetBreaker: async () => {
         await this.#opts.reloadConfig?.();
         // The router connection and the tokens live in the console store now, not in .env

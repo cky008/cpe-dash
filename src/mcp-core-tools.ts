@@ -1,3 +1,4 @@
+import { controlHandlers, toolControlHandlers } from "./control-handlers.ts";
 import { type FengSuiCore, deviceReportOf } from "./core.ts";
 import { DISCOVERY_PAUSE_MS, type DiscoveredEndpoint, discoveryRefusal, readDiscoveryPaths } from "./endpoint-discovery.ts";
 import type { ExperimentalSwitchResult } from "./experimental-switch.ts";
@@ -160,7 +161,6 @@ export class CoreMcpTools implements McpToolProvider {
       agentsMayTestExperimental: this.core.scheduler.device.writes === "experimental" && this.#experimental?.allowed() === true,
       agentsMayProbeEndpoints: this.#experimental?.allowed() === true,
     }),
-    bandLock: async (bands) => ({ ok: true, lockState: await this.core.controls.lockBands(bands) }),
     cellLock: async (command) => {
       // The bounds of the router's own brand come first (what the console's route checks as well)
       this.core.controls.checkCellLock(command);
@@ -172,23 +172,19 @@ export class CoreMcpTools implements McpToolProvider {
           "lock_cell only targets the serving cell, an aggregated carrier or a cell from the latest neighbour scan; call list_neighbor_cells with scanNow: true and copy rat/band/arfcn/pci from its result"
         );
       }
-      return { ok: true, lockState: await this.core.controls.lockCell(command) };
+      return { ok: true, ...(await controlHandlers(this.core.controls).cellLock(command, { confirm: true })) };
     },
-    unlock: async () => ({ ok: true, lockState: await this.core.controls.unlockAllLocks() }),
-    securitySwitches: async (change) => ({ ok: true, settings: await this.core.controls.setSecuritySwitches(change) }),
+    // One tool for two of the router's controls: each write in its own session, the Wi-Fi 7 one first
     wifiAndAntenna: async ({ mloEnable, dbhoEnable, antennaMode }) => {
-      const results: Record<string, unknown> = { ok: true };
-      if (mloEnable !== undefined || dbhoEnable !== undefined) {
-        results["wifi7"] = await this.core.controls.setWifi7Settings({ mloEnable, dbhoEnable });
-      }
-      if (antennaMode !== undefined) {
-        results["antenna"] = await this.core.controls.setAntennaMode(antennaMode);
-      }
-      return results;
+      const control = controlHandlers(this.core.controls);
+      const confirm = { confirm: true };
+      return {
+        ok: true,
+        ...(mloEnable !== undefined || dbhoEnable !== undefined ? await control.wifi7({ mloEnable, dbhoEnable }, confirm) : {}),
+        ...(antennaMode !== undefined ? await control.antenna(antennaMode, confirm) : {}),
+      };
     },
-    reconnect: async () => ({ ok: true, ...(await this.core.controls.reconnectCellular()) }),
-    mobileData: async (enabled) => ({ ok: true, ...(await this.core.controls.setMobileData(enabled)) }),
-    reboot: async () => ({ ok: true, ...(await this.core.controls.rebootRouter({ confirm: true })) }),
+    ...toolControlHandlers(() => this.core.controls, ["bandLock", "unlock", "securitySwitches", "reconnect", "mobileData", "reboot"]),
     experimentalWrite: (_input, args) => {
       const experimental = this.#experimental;
       if (!experimental?.allowed()) {

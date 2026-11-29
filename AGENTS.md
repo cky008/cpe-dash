@@ -64,7 +64,7 @@ cpe-dash/
 │   ├── sms/                # 短信：编解码（text-mode.ts 是 GSM 7-bit 字母表与分段计数，pdu.ts 是 3GPP TS 23.040 的 PDU：7-bit 打包、UCS-2、长短信的 UDH、SMS-DELIVER / SMS-SUBMIT）、号码解析、发送前的检查（submission.ts：收件人、正文、分段上限，各品牌共用）、加密镜像（含「最近删除」：删除后保留、恢复为只存于烽燧的副本、到期清理）、通讯录、应用服务、REST 路由与 MCP 工具的处理函数（input.ts 是 REST 入参的检查，登记引用）；华为的短信报文与请求在 protocols/hilink/sms.ts 与 drivers/huawei/sms.ts
 │   ├── notify/             # Telegram Bot API 客户端与双向机器人（指令菜单由操作登记的 telegram 字段生成；短信，以及 /netmode、/airplane、/ussd 三条蜂窝设置指令：每次写入都要点卡片上的确认，卡片带一次性令牌、两分钟失效；回复短信卡片即发送，是唯一的例外）、签名 Webhook、通知中心
 │   ├── http-server.ts      # REST / SSE / Streamable HTTP MCP 的传输（Host 白名单、Cookie 会话、CSRF、限流、令牌权限）：认证之后交给 http-api.ts；http-auth.ts 会话与限流、http-static.ts 静态资源
-│   ├── http-api.ts         # 登录之后的 REST 分派（不引用 node:http；HTTP 服务器与在线演示共用）：每个登记了的操作的处理函数（路由与第一层检查取自操作登记）、短信与控制台的路由、错误到状态码与信封的映射、SSE 的 hello 快照、存活检查的应答；http-cellular.ts 蜂窝设置的处理函数
+│   ├── http-api.ts         # 登录之后的 REST 分派（不引用 node:http；HTTP 服务器与在线演示共用）：每个登记了的操作的处理函数（路由与第一层检查取自操作登记）、短信与控制台的路由、错误到状态码与信封的映射、SSE 的 hello 快照、存活检查的应答；control-handlers.ts 路由器控制与蜂窝设置的处理函数（REST 与 MCP 共用一份，各入口只加 ok 和说明）
 │   ├── control-input.ts    # 入参的第一层检查（不分品牌的形状与取值，零依赖；control-error.ts 为其错误类）：操作登记引用，REST、MCP、Telegram 与在线演示共用；mcp-schema.ts 工具 inputSchema 运行时校验
 │   ├── sse-bus.ts          # /api/events SSE 总线（只用到应答对象的几个方法；在线演示把帧交给页面里的 EventSource）
 │   ├── mcp-server.ts       # 零依赖 JSON-RPC MCP Server（挂载于 /mcp）：每个工具的权限、是否改动、写闸门、要的读取分区和 inputSchema 取自操作登记；可插拔的工具提供者只给出处理函数、运行时的开关与资源（mcp-core-tools.ts 核心 17 项工具、mcp-access-tools.ts 访问控制工具、mcp-cellular-tools.ts 蜂窝设置工具、mcp-tool-provider.ts 提供者契约、mcp-headers.ts 2026-07-28 路由头）

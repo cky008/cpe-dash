@@ -1,3 +1,4 @@
+import { toolControlHandlers } from "./control-handlers.ts";
 import type { FengSuiCore } from "./core.ts";
 import { CpeControlValidationError } from "./cpe-domain.ts";
 import { CELLULAR_WRITE_FEATURES, type CellularWriteFeature, isCellularWriteFeature } from "./features.ts";
@@ -65,24 +66,11 @@ export class CellularMcpTools implements McpToolProvider {
         roaming: status?.roaming ?? null,
       };
     },
-    networkMode: async (mode, args) => ({ ok: true, ...(await this.#core.controls.setNetworkMode(mode, confirmed(args))) }),
-    operatorScan: async (_input, args) => ({ ok: true, untrustedDataNotice: OPERATOR_TEXT_NOTICE, operators: await this.#core.controls.scanOperators(confirmed(args)) }),
-    operatorSelect: async (choice, args) => ({ ok: true, ...(await this.#core.controls.selectOperator(choice, confirmed(args))) }),
-    simSlot: async (slot, args) => ({ ok: true, ...(await this.#core.controls.setSimSlot(slot, confirmed(args))) }),
-    simPin: async ({ action, pin }, args) => {
-      const { controls } = this.#core;
-      return { ok: true, ...(action === "enter" ? await controls.enterSimPin(pin, confirmed(args)) : await controls.setSimPinLock(action === "lock", pin, confirmed(args))) };
-    },
-    airplaneSwitch: async (enabled, args) => ({ ok: true, ...(await this.#core.controls.setAirplaneMode(enabled, confirmed(args))) }),
-    roaming: async (enabled, args) => ({ ok: true, ...(await this.#core.controls.setRoaming(enabled, confirmed(args))) }),
-    apn: async (choice, args) => ({ ok: true, ...(await this.#core.controls.setApn(choice, confirmed(args))) }),
-    dataLimit: async (limit, args) => ({ ok: true, ...(await this.#core.controls.setDataLimit(limit, confirmed(args))) }),
-    trafficReset: async (_input, args) => ({ ok: true, ...(await this.#core.controls.resetTraffic(confirmed(args))) }),
-    ussd: async (request, args) => ({ ok: true, untrustedDataNotice: OPERATOR_TEXT_NOTICE, ussd: await this.#core.controls.sendUssd(request, confirmed(args)) }),
+    ...toolControlHandlers(
+      () => this.#core.controls,
+      ["networkMode", "operatorScan", "operatorSelect", "simSlot", "simPin", "airplaneSwitch", "roaming", "apn", "dataLimit", "trafficReset", "ussd"],
+      { operatorScan: OPERATOR_TEXT_NOTICE, ussd: OPERATOR_TEXT_NOTICE }
+    ),
   };
 }
 
-/** The `confirm` the call carried (the server has refused it without one already). */
-function confirmed(args: Readonly<Record<string, unknown>>): { confirm: boolean } {
-  return { confirm: args["confirm"] === true };
-}

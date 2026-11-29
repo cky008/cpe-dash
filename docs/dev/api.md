@@ -892,7 +892,7 @@ export type AlertCode =
 
 ### 2.13 蜂窝设置路由（v1.9.0）
 
-类型见 [`src/cellular.ts`](../../src/cellular.ts)（零依赖，守护进程、控制台与在线演示共用同一份入参校验）与 [`src/api-contract.ts`](../../src/api-contract.ts)。路由与入参检查是操作登记里的记录（[`src/operations/cellular-settings.ts`](../../src/operations/cellular-settings.ts)），处理函数在 [`src/http-cellular.ts`](../../src/http-cellular.ts)。
+类型见 [`src/cellular.ts`](../../src/cellular.ts)（零依赖，守护进程、控制台与在线演示共用同一份入参校验）与 [`src/api-contract.ts`](../../src/api-contract.ts)。路由与入参检查是操作登记里的记录（[`src/operations/cellular-settings.ts`](../../src/operations/cellular-settings.ts)），处理函数在 [`src/control-handlers.ts`](../../src/control-handlers.ts)，REST 与 MCP 共用：REST 在结果前加 `ok: true`，MCP 工具再加运营商文字的 `untrustedDataNotice`（搜网与 USSD）。
 
 **读取**
 
