@@ -39,6 +39,8 @@ describe("REST / SSE contract module", () => {
       CIRCUIT_BREAKER_OPEN: true,
       CPE_UPSTREAM_ERROR: true,
       SMS_SEND_FAILED: true,
+      RECIPIENT_NOT_ALLOWED: true,
+      SMS_RATE_LIMITED: true,
       SSE_LIMIT_REACHED: true,
       READ_ONLY_TOKEN: true,
       TOKEN_NOT_PERMITTED: true,

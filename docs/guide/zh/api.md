@@ -79,6 +79,7 @@ curl -X POST \
 | 403 | `READ_ONLY_TOKEN` | 这个令牌不能做任何改动 |
 | 403 | `TOKEN_NOT_PERMITTED` | 令牌缺少这项权限，`permission` 字段写着缺哪一项 |
 | 403 | `CONSOLE_ONLY` | 只能在登录的控制台里做 |
+| 403 | `RECIPIENT_NOT_ALLOWED` | 用令牌发短信，收件人不是主人保存过或发过短信的号码（智能体发送策略为 `known`），什么都没发 |
 | 404 | `NOT_FOUND` | 没有这个接口（`/metrics` 没打开时也是这个） |
 | 404 | `SMS_DISABLED` | 短信功能关着（`SMS_ENABLED=false`） |
 | 405 | `METHOD_NOT_ALLOWED` | 方法不对，比如该用 `POST` 的用了 `GET` |
@@ -93,6 +94,7 @@ curl -X POST \
 | 421 | `MISDIRECTED_HOST` | 访问用的主机名不在允许范围内，把它加进 `ALLOWED_HOSTS` |
 | 423 | `CIRCUIT_BREAKER_OPEN` | 路由器密码错误或账户被锁，烽燧停止登录；到「设置 → 路由器」改正 |
 | 429 | `RATE_LIMITED` | 认证失败太多次，`retryAfterSec` 秒后再试 |
+| 429 | `SMS_RATE_LIMITED` | 用令牌发短信超过了智能体每小时的额度（与 MCP 的 `send_sms` 共用），什么都没发 |
 | 429 | `SSE_LIMIT_REACHED` | 实时事件的连接太多 |
 | 500 | `INTERNAL_ERROR` | 烽燧内部出错 |
 | 502 | `CPE_UPSTREAM_ERROR` | 路由器没有应答，或返回了错误 |

@@ -250,6 +250,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       autoMarkRead: () => behaviour.smsAutoMarkRead,
       trashDays: () => behaviour.smsTrashDays,
       sendStatusTimeoutMs: config.smsSendStatusTimeoutMs,
+      agentSendPolicy: () => behaviour.agentSmsSendPolicy,
+      agentSendLimitPerHour: () => behaviour.agentSmsSendLimitPerHour,
     });
     // Restoring from Recently deleted and deleting for good touch no router, so they are audited here (counts only)
     sms.on("sms:updated", (event: SmsUpdatedEvent) => {

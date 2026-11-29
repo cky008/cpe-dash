@@ -255,8 +255,8 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
           new SmsMcpTools({
             sms,
             access: () => services.behaviour().agentSms,
-            sendPolicy: () => services.behaviour().agentSmsSendPolicy,
-            sendLimitPerHour: () => services.behaviour().agentSmsSendLimitPerHour,
+            // One recipient policy and hourly budget for MCP and token REST sends alike
+            guard: sms.agentGuard,
           }),
         ]
       : [accessTools, cellularTools],

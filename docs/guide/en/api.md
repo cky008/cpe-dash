@@ -79,6 +79,7 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 | 403 | `READ_ONLY_TOKEN` | This token may change nothing |
 | 403 | `TOKEN_NOT_PERMITTED` | The token lacks the permission; `permission` names it |
 | 403 | `CONSOLE_ONLY` | Only a signed-in console may do this |
+| 403 | `RECIPIENT_NOT_ALLOWED` | A token's SMS to a number the owner never saved or messaged (the agent send policy is `known`); nothing was sent |
 | 404 | `NOT_FOUND` | No such endpoint (also `/metrics` while it is off) |
 | 404 | `SMS_DISABLED` | SMS is turned off (`SMS_ENABLED=false`) |
 | 405 | `METHOD_NOT_ALLOWED` | Wrong method, such as `GET` where `POST` is needed |
@@ -93,6 +94,7 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 | 421 | `MISDIRECTED_HOST` | The host name you used is not allowed; add it to `ALLOWED_HOSTS` |
 | 423 | `CIRCUIT_BREAKER_OPEN` | The router password is wrong or its account is locked, so FengSui stopped signing in; fix it under Settings → Router |
 | 429 | `RATE_LIMITED` | Too many failed sign-ins; try again after `retryAfterSec` seconds |
+| 429 | `SMS_RATE_LIMITED` | A token's SMS beyond the agents' hourly budget (shared with MCP `send_sms`); nothing was sent |
 | 429 | `SSE_LIMIT_REACHED` | Too many live event connections |
 | 500 | `INTERNAL_ERROR` | Something went wrong inside FengSui |
 | 502 | `CPE_UPSTREAM_ERROR` | The router did not answer, or answered with an error |

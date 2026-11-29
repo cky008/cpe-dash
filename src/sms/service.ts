@@ -7,6 +7,7 @@ import { type RouterBackend, SessionBackend, type SmsListing, type SmsSendOutcom
 import { maskPhoneNumber } from "../sanitize.ts";
 import type { ControlSummary, MutexSessionScheduler, SchedulerPriority } from "../scheduler.ts";
 import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "./text-mode.ts";
+import { AgentSmsGuard, type AgentSmsSendPolicy } from "./agent-guard.ts";
 import type { ContactBook, VcardImportSummary } from "./contacts.ts";
 import { type SmsMirrorStore, computeSmsUid, mirrorDate } from "./mirror.ts";
 import { COUNTRY_DIAL_CODES, canonicalThreadKey, resolveRecipientPhone } from "./phone.ts";
@@ -30,7 +31,7 @@ import type {
 } from "./types.ts";
 
 export type SmsSyncMode = "incremental" | "full";
-export type SmsSendSource = "web" | "mcp" | "telegram" | "cli";
+export type SmsSendSource = "web" | "token" | "mcp" | "telegram" | "cli";
 
 export interface SmsSyncSummary {
   mode: SmsSyncMode;
@@ -117,6 +118,13 @@ export interface SmsServiceOptions {
   yieldPollIntervalMs?: number;
   /** Days a deleted message stays in Recently deleted, or a function read each time (the console's setting, else SMS_TRASH_RETENTION_DAYS); default 30. */
   trashDays?: number | (() => number);
+  /**
+   * The recipient policy and hourly budget for SMS sent by agents and tokens (MCP `send_sms` and REST
+   * with a Bearer token share it): values or functions read per send (the console's settings, else
+   * `MCP_SMS_SEND_POLICY` / `MCP_SMS_SEND_LIMIT_PER_HOUR`); default `known` and 10 per hour.
+   */
+  agentSendPolicy?: AgentSmsSendPolicy | (() => AgentSmsSendPolicy);
+  agentSendLimitPerHour?: number | (() => number);
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -146,6 +154,8 @@ export class SmsService extends EventEmitter {
   readonly monitor: CpeMonitor;
   readonly mirror: SmsMirrorStore;
   readonly contacts: ContactBook;
+  /** The recipient policy and hourly budget every agent or token send passes, whichever way it comes in (MCP or REST). */
+  readonly agentGuard: AgentSmsGuard;
   /** The backend of the router's family: every SMS read and write goes through it, whatever the brand. */
   readonly #backend: RouterBackend;
   #defaultCountryCode: string;
@@ -193,6 +203,12 @@ export class SmsService extends EventEmitter {
     this.recentFetchCount = Math.min(50, Math.max(5, opts.recentFetchCount ?? 20));
     this.yieldPollIntervalMs = Math.max(1000, opts.yieldPollIntervalMs ?? 5000);
     this.#sleep = opts.sleep;
+    this.agentGuard = new AgentSmsGuard({
+      knowsRecipient: (phone) => this.knowsRecipient(phone, { ownerSavedOnly: true }),
+      sendPolicy: opts.agentSendPolicy ?? "known",
+      sendLimitPerHour: opts.agentSendLimitPerHour ?? 10,
+      now: this.#now,
+    });
   }
 
   /**

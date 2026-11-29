@@ -10,12 +10,13 @@ import { SMS_UNTRUSTED_NOTICE } from "../operations/sms.ts";
 import { MCP_TOOLS, type ToolHandlers, type ToolInputOf, operationRecord, providerOperation, runTool, toolDefinition } from "../operations/registry.ts";
 import { CpeApiError } from "../session-errors.ts";
 import { isRefusal } from "../scheduler.ts";
+import { AgentSmsGuard, type AgentSmsReservation, AgentSmsRefusal, type AgentSmsSendPolicy } from "./agent-guard.ts";
 import { resolveRecipientPhone } from "./phone.ts";
 import type { SmsService } from "./service.ts";
 import type { SmsMessageRecord, SmsThreadSummary } from "./types.ts";
 
 export type McpSmsAccess = "none" | "read" | "full";
-export type McpSmsSendPolicy = "known" | "any";
+export type McpSmsSendPolicy = AgentSmsSendPolicy;
 
 const UNTRUSTED_NOTICE = SMS_UNTRUSTED_NOTICE;
 
@@ -29,7 +30,7 @@ const WRITE_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.filter((op) 
  * router connection, a connection that changed while the send waited) or answered with a CPE error
  * code. Transport failures stay charged, since send-sms may have reached the router.
  */
-function neverSent(err: unknown): boolean {
+export function neverSent(err: unknown): boolean {
   // The scheduler's own refusals (the write gate, a missing or changed connection among them) come before any session
   return err instanceof CpeControlValidationError || isRefusal(err) || err instanceof CpeApiError;
 }
@@ -67,25 +68,30 @@ function compactMessage(m: SmsMessageRecord) {
 export class SmsMcpTools implements McpToolProvider {
   readonly sms: SmsService;
   readonly #access: () => McpSmsAccess;
-  readonly #sendPolicy: () => McpSmsSendPolicy;
-  readonly #sendLimitPerHour: () => number;
-  readonly #now: () => number;
-  #sendTimestamps: number[] = [];
+  /** The recipient policy and hourly budget; shared with token REST sends when the daemon passes `sms.agentGuard`. */
+  readonly guard: AgentSmsGuard;
 
   /** Each limit is a value or a function read per call (the console's settings, else `.env`). */
   constructor(opts: {
     sms: SmsService;
     access: McpSmsAccess | (() => McpSmsAccess);
-    sendPolicy: McpSmsSendPolicy | (() => McpSmsSendPolicy);
-    sendLimitPerHour: number | (() => number);
+    sendPolicy?: McpSmsSendPolicy | (() => McpSmsSendPolicy);
+    sendLimitPerHour?: number | (() => number);
+    /** The guard to share (the daemon passes `sms.agentGuard`); otherwise one is built from the two limits above. */
+    guard?: AgentSmsGuard;
     now?: () => number;
   }) {
     this.sms = opts.sms;
-    const { access, sendPolicy, sendLimitPerHour } = opts;
+    const { access, sms } = opts;
     this.#access = typeof access === "function" ? access : () => access;
-    this.#sendPolicy = typeof sendPolicy === "function" ? sendPolicy : () => sendPolicy;
-    this.#sendLimitPerHour = typeof sendLimitPerHour === "function" ? sendLimitPerHour : () => sendLimitPerHour;
-    this.#now = opts.now ?? Date.now;
+    this.guard =
+      opts.guard ??
+      new AgentSmsGuard({
+        knowsRecipient: (phone) => sms.knowsRecipient(phone, { ownerSavedOnly: true }),
+        sendPolicy: opts.sendPolicy ?? "known",
+        sendLimitPerHour: opts.sendLimitPerHour ?? 10,
+        ...(opts.now ? { now: opts.now } : {}),
+      });
   }
 
   get access(): McpSmsAccess {
@@ -93,11 +99,11 @@ export class SmsMcpTools implements McpToolProvider {
   }
 
   get sendPolicy(): McpSmsSendPolicy {
-    return this.#sendPolicy();
+    return this.guard.sendPolicy;
   }
 
   get sendLimitPerHour(): number {
-    return this.#sendLimitPerHour();
+    return this.guard.sendLimitPerHour;
   }
 
   getToolDefinitions(): ReadonlyArray<McpToolDefinition> {
@@ -192,28 +198,20 @@ export class SmsMcpTools implements McpToolProvider {
         `Message needs ${preview.encoding.segments} segments; the limit is ${preview.maxSegments}`
       );
     }
-    // Contacts filed by an agent do not count: otherwise upsert_contact would whitelist any number
-    if (this.sendPolicy === "known" && !this.sms.knowsRecipient(resolved.phone, { ownerSavedOnly: true })) {
-      throw new McpToolError(
-        "RECIPIENT_NOT_ALLOWED",
-        "MCP_SMS_SEND_POLICY=known: the recipient must be a contact the user saved (not one added through MCP) or have been messaged from this router before"
-      );
+    // Contacts filed by an agent or a token do not count: otherwise upsert_contact would whitelist any number.
+    // The budget slot is taken before awaiting; it is refunded only when no message was sent.
+    let reservation: AgentSmsReservation;
+    try {
+      reservation = this.guard.admit([resolved.phone]);
+    } catch (err) {
+      if (err instanceof AgentSmsRefusal) throw new McpToolError(err.code, err.message);
+      throw err;
     }
-    const now = this.#now();
-    this.#sendTimestamps = this.#sendTimestamps.filter((ts) => now - ts < 3_600_000);
-    if (this.#sendTimestamps.length >= this.sendLimitPerHour) {
-      throw new McpToolError("SMS_RATE_LIMITED", `MCP send budget exhausted (${this.sendLimitPerHour} per hour)`);
-    }
-    // Reserve before awaiting so concurrent calls cannot overshoot; refund only when no message was sent.
-    this.#sendTimestamps.push(now);
     let outcome: Awaited<ReturnType<SmsService["send"]>>;
     try {
       outcome = await this.sms.send({ phones: [resolved.phone], content, source: "mcp" });
     } catch (err) {
-      if (neverSent(err)) {
-        const slot = this.#sendTimestamps.lastIndexOf(now);
-        if (slot >= 0) this.#sendTimestamps.splice(slot, 1);
-      }
+      if (neverSent(err)) reservation.refund();
       throw err;
     }
     if (!outcome.result.ok) {

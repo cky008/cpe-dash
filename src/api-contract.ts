@@ -188,6 +188,8 @@ export type ApiErrorCode =
   | "CIRCUIT_BREAKER_OPEN"
   | "CPE_UPSTREAM_ERROR"
   | "SMS_SEND_FAILED"
+  | "RECIPIENT_NOT_ALLOWED"       // 403: a token's SMS to a number the owner never saved or messaged, under the agent send policy `known` (nothing was sent)
+  | "SMS_RATE_LIMITED"            // 429: a token's SMS beyond the agent send budget per hour, shared with MCP send_sms (nothing was sent)
   | "SSE_LIMIT_REACHED"
   | "READ_ONLY_TOKEN"
   | "TOKEN_NOT_PERMITTED"         // 403: the token lacks the permission this request needs (`permission`; v1.8.0)

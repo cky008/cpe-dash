@@ -17,9 +17,20 @@ import type {
   SmsTrashResponse,
   VcardImportResponse,
 } from "../api-contract.ts";
-import { type AuditActor, runAsActor } from "../audit-log.ts";
+import { type AuditActor, currentActor, runAsActor } from "../audit-log.ts";
 import { type OperationHandlers, type SmsRestOperation, restBinding, runOperation, smsOperation } from "../operations/registry.ts";
+import { type AgentSmsReservation, AgentSmsRefusal } from "./agent-guard.ts";
+import { neverSent } from "./mcp-tools.ts";
+import { resolveRecipientPhone } from "./phone.ts";
 import type { SmsService } from "./service.ts";
+
+/**
+ * Only the console (a cookie session) is the owner. A Bearer token, whoever holds it, sends under the
+ * same recipient policy and hourly budget as MCP `send_sms`.
+ */
+function byOwner(): boolean {
+  return currentActor().channel === "web";
+}
 
 /** Minimal request surface the HTTP server hands to domain route modules. */
 export interface ApiRouteContext {
@@ -78,7 +89,29 @@ export class SmsHttpRoutes {
         ctx.sendJson(200, { ok: true, summary, status: sms.getStatus() } satisfies SmsSyncResponse);
       },
       smsSend: async (request, ctx) => {
-        const outcome = await sms.send({ ...request, source: "web" });
+        const owner = byOwner();
+        let reservation: AgentSmsReservation | null = null;
+        if (!owner) {
+          const countryCode = request.countryCode ?? sms.defaultCountryCode;
+          const phones = request.phones.map((raw) => {
+            const r = resolveRecipientPhone(raw, countryCode);
+            return r.ok ? r.phone : raw;
+          });
+          try {
+            reservation = sms.agentGuard.admit([...new Set(phones)]);
+          } catch (err) {
+            if (!(err instanceof AgentSmsRefusal)) throw err;
+            ctx.sendJson(err.statusCode, { ok: false, errorCode: err.code, message: err.message } satisfies ApiErrorEnvelope);
+            return;
+          }
+        }
+        let outcome: Awaited<ReturnType<SmsService["send"]>>;
+        try {
+          outcome = await sms.send({ ...request, source: owner ? "web" : "token" });
+        } catch (err) {
+          if (neverSent(err)) reservation?.refund();
+          throw err;
+        }
         if (!outcome.result.ok) {
           ctx.sendJson(502, {
             ok: false,

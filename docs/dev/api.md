@@ -102,6 +102,8 @@ export interface ApiErrorEnvelope {
     | "CIRCUIT_BREAKER_OPEN"     // 423: 防爆破断路器已熔断（108006/108002/108001 密码错误、108007 锁定、115002 需先改密码，或旧式 user/login 的应答无法判断：未知错误码，或既不是 OK 也不是错误码，包括重定向（code 为 "unconfirmed"）；识别为未验证型号的路由器上 SCRAM 证明的应答无法判断时同样熔断，附 circuitBreaker）；触发熔断的那次请求与熔断期间的写操作都返回它，后者不尝试登录
     | "CPE_UPSTREAM_ERROR"       // 502: CPE 超时/不可达、CPE 返回错误码、会话超过占用上限（CpeSessionDeadlineError）、读-改-写所需的当前状态读取失败
     | "SMS_SEND_FAILED"          // 502: CPE 接受了短信提交但 send-status 报告失败（附 result 与 resolvedPhones）
+    | "RECIPIENT_NOT_ALLOWED"    // 403: 用 Bearer 令牌发短信，智能体发送策略为 known，而收件人不是主人保存的联系人、也没发过短信（与 MCP send_sms 同一条规则；什么都没发）
+    | "SMS_RATE_LIMITED"         // 429: 用 Bearer 令牌发短信超过智能体每小时额度（MCP send_sms 与令牌的 REST 发送共用一份，每个收件人占一个；什么都没发）
     | "SSE_LIMIT_REACHED"        // 429: SSE 全局 (SSE_MAX_CLIENTS，默认 32) 或单 IP 桶 (6) 连接数达上限
     | "READ_ONLY_TOKEN"          // 403: 不能做任何改动的令牌（只有读取，最多加读短信）发起写操作（控制写、短信发送 / 已读 / 删除、通讯录、reset-breaker）
     | "TOKEN_NOT_PERMITTED"      // 403: 令牌缺少这个请求需要的权限（附 `permission`：`sms-read` / `control` / `access` / `sms-write` / `all`，v1.8.0，见 2.8 节）
@@ -485,7 +487,7 @@ export type AlertCode =
 | `GET /api/sms/thread` | `?key=<threadKey 或号码>`（别名 `phone=`，≤64 字符） | `{ ok: true, thread: SmsThreadDetail }`，消息按时间正序；无记录时 `messages` 为空数组 |
 | `GET /api/sms/contacts` | `?search=<≤100 字符>&limit=1..5000`（默认 500） | `{ ok: true, total: number, contacts: ContactRecord[] }` |
 | `POST /api/sms/preview` | `{ phone?: string; content: string; countryCode?: string }` | `{ ok: true, preview: SmsSendPreview }`（不发送） |
-| `POST /api/sms/send` | `{ phone: string } \| { phones: string[] }`（≤5 个收件人）`+ { content: string; countryCode?: string }`（≤2000 字符且 ≤4 段） | `{ ok: true, result: SmsSendResult, resolvedPhones: string[], messages: EnrichedSmsMessage[] }`；CPE 报告失败时 `502 SMS_SEND_FAILED`（附 `result`、`resolvedPhones`）；CPE 接受提交后即使会话超时或服务停机也返回 `200`（`result.timedOutWaitingStatus: true`） |
+| `POST /api/sms/send` | `{ phone: string } \| { phones: string[] }`（≤5 个收件人）`+ { content: string; countryCode?: string }`（≤2000 字符且 ≤4 段） | `{ ok: true, result: SmsSendResult, resolvedPhones: string[], messages: EnrichedSmsMessage[] }`；CPE 报告失败时 `502 SMS_SEND_FAILED`（附 `result`、`resolvedPhones`）；CPE 接受提交后即使会话超时或服务停机也返回 `200`（`result.timedOutWaitingStatus: true`）；**用 Bearer 令牌调用时**与 MCP `send_sms` 同一套收件人策略与每小时额度（`agentSmsSendPolicy` / `agentSmsSendLimitPerHour`，额度两边共用，每个收件人占一个；在任何会话之前以 `403 RECIPIENT_NOT_ALLOWED` / `429 SMS_RATE_LIMITED` 拒绝，未把短信交给 CPE 的尝试退还额度），控制台会话不受限 |
 | `POST /api/sms/read` | `{ uids?: string[] }`（≤200）或 `{ threadKey: string }` | `{ ok: true, count: number, uids: string[] }` |
 | `POST /api/sms/delete` | `{ uids: string[] }`（1..50；任一 uid 未知则在任何会话前返回 `400`） | `{ ok: true, deleted: number, uids: string[], trashDays: number }`：从 CPE 删除（恢复过的、只保存在烽燧的副本不发路由器请求），镜像把它们移进「最近删除」保留 `trashDays` 天（v1.8.0；`0` 时彻底删除） |
 | `GET /api/sms/trash` | — | `{ ok: true, messages: DeletedSmsMessage[], trashDays: number }`：「最近删除」，最近删除的在前（v1.8.0） |
@@ -958,7 +960,7 @@ export type AlertCode =
 | `control:applied` | 任一控制写操作成功后 | `ControlAppliedEvent` |
 | `alert` | 断路器**首次**熔断时（`CIRCUIT_<code>`），以及 AlertEngine 触发任一告警时（见 2.2 节 `AlertCode`） | `AlertEventRecord` |
 | `sms:new` | 同步发现**新到达的未读来信**（首次同步时已存在的短信不推送），每条一帧 | `EnrichedSmsMessage` |
-| `sms:sent` | 任一入口（Web / MCP / Telegram）发送完成 | `{ source: "web" \| "mcp" \| "telegram" \| "cli", result: SmsSendResult, messages: EnrichedSmsMessage[] }` |
+| `sms:sent` | 任一入口（Web / 令牌 / MCP / Telegram）发送完成 | `{ source: "web" \| "token" \| "mcp" \| "telegram" \| "cli", result: SmsSendResult, messages: EnrichedSmsMessage[] }`（`token`：用 Bearer 令牌调用 REST；`web` 只指控制台会话） |
 | `sms:updated` | 标记已读、删除（移进「最近删除」）、恢复或彻底删除完成 | `{ action: "read" \| "deleted" \| "restored" \| "purged", uids: string[], expired?: true }`（`restored` / `purged` 为 v1.8.0；`expired: true` 表示超过保留天数自动清理，而不是有人操作） |
 | `sms:sync` | 每次增量或全量同步完成 | `SmsSyncSummary` |
 | `sms:status` | 计数、同步状态或镜像发生变化 | `SmsStatusSnapshot` |
@@ -1063,7 +1065,7 @@ export interface McpToolErrorPayload {
     | "CONFIRMATION_REQUIRED"    // 任何写工具未传 confirm: true（在 Schema 校验与任何会话之前）
     | "SMS_ACCESS_DENIED"        // 短信工具超出 MCP_SMS_ACCESS 权限
     | "RECIPIENT_NOT_ALLOWED"    // MCP_SMS_SEND_POLICY=known 且收件人既非主人保存的联系人、也未曾发过短信（智能体自建的联系人不算）
-    | "SMS_RATE_LIMITED"         // 超出 MCP_SMS_SEND_LIMIT_PER_HOUR
+    | "SMS_RATE_LIMITED"         // 超出 MCP_SMS_SEND_LIMIT_PER_HOUR（与令牌的 REST 发送共用一份额度）
     | "UNREAD_PROTECTED"         // delete_sms 目标含未读短信且未传 includeUnread: true
     | "VALIDATION_ERROR"         // 参数非法或违反 inputSchema（在任何写入前返回，不产生 CPE 会话）
     | "CELL_NOT_OBSERVED"        // lock_cell 的目标不是已观测到的小区

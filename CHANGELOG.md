@@ -30,6 +30,12 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **The console no longer fetches an empty script.** esbuild kept a chunk for `src/control-error.ts` even though nothing of it is used in the console, so every visit made one extra request for an empty file. The web build now treats that module as free of side effects, and fails if it ever emits an empty chunk again.
 - **With cookies blocked, the console opens dark on a dark system.** When Safari blocks all cookies, reading the browser's storage throws, and the pre-paint script then skipped the system's dark mode too, so the console flashed light before switching. It now takes the default preferences and still follows the system.
 
+### Security
+- **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.
+
+### Upgrading
+- **Scripts that send SMS with a token:** under the default policy `known`, the recipient must be a contact you saved in the console or a number you messaged before, and at most `MCP_SMS_SEND_LIMIT_PER_HOUR` (default 10) messages go out per hour across MCP and REST. Save the number in the console, or set the agent send policy to `any` and raise the limit if a script needs more.
+
 ## [1.9.6] — 2026-11-19
 
 ### Highlights

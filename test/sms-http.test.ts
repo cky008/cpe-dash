@@ -19,7 +19,7 @@ import { type MockSmsCpeOptions, createMockSmsCpe } from "./helpers/mock-sms-cpe
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
 
-async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSmsCpeOptions } = {}) {
+async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSmsCpeOptions; agentSendPolicy?: "known" | "any"; agentSendLimitPerHour?: number } = {}) {
   const mock = createMockSmsCpe({
     messages: [
       { index: 40001, phone: "DemoBank", content: "Your verification code is 482913", date: "2026-10-29 09:00:00", smstat: "0", box: 1 },
@@ -57,7 +57,17 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
   const cipher = StorageCipher.fromSecret(config.dataEncryptionKey);
   const contacts = new ContactBook({ filePath: config.contactsFile, cipher, defaultCountryCode: "+353" });
   const mirror = new SmsMirrorStore({ filePath: config.smsFile, cipher, defaultCountryCode: "+353", contacts });
-  const sms = new SmsService({ scheduler, monitor: core.monitor, mirror, contacts, defaultCountryCode: "+353", sleep: async () => undefined });
+  // Token sends follow the agents' send policy; most tests here are about the routes, so they lift it
+  const sms = new SmsService({
+    scheduler,
+    monitor: core.monitor,
+    mirror,
+    contacts,
+    defaultCountryCode: "+353",
+    sleep: async () => undefined,
+    agentSendPolicy: opts.agentSendPolicy ?? "any",
+    agentSendLimitPerHour: opts.agentSendLimitPerHour ?? 100,
+  });
   const sseBus = new SseEventBus({ heartbeatMs: 2000 });
   sseBus.attachCore(core);
   sseBus.attachSms(sms);
@@ -83,10 +93,20 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
     const res = await fetch(`${baseUrl}${p}`, { method: "POST", headers: { ...headers, ...extraHeaders }, body: JSON.stringify(asSent("POST", p, body)) });
     return { status: res.status, body: (await res.json()) as Record<string, unknown> };
   };
+  /** A signed-in console session's POST (the owner, not a token). */
+  const consolePost = async (p: string, body: unknown) => {
+    const consoleHeaders = (cookie: string) => ({ "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: baseUrl, Cookie: cookie });
+    const login = await fetch(`${baseUrl}/api/auth/login`, { method: "POST", headers: consoleHeaders(""), body: JSON.stringify({ password: "sms_http_api_token" }) });
+    assert.equal(login.status, 200);
+    const cookie = `fengsui_sid=${/fengsui_sid=([0-9a-f]{64})/.exec(login.headers.get("set-cookie") ?? "")?.[1] ?? ""}`;
+    const res = await fetch(`${baseUrl}${p}`, { method: "POST", headers: consoleHeaders(cookie), body: JSON.stringify(asSent("POST", p, body)) });
+    return { status: res.status, body: (await res.json()) as Record<string, unknown> };
+  };
   return {
     mock,
     scheduler,
     sms,
+    consolePost,
     hub,
     sseBus,
     baseUrl,
@@ -341,6 +361,45 @@ describe("/api/sms REST routes, /api/alerts and SMS SSE events", () => {
     }
   });
 
+  it("holds a token's REST sends to the agents' recipient policy and hourly budget, shared with MCP", async () => {
+    const fx = await createSmsHttpFixture({ agentSendPolicy: "known", agentSendLimitPerHour: 2 });
+    try {
+      // A number that only wrote to us is not known: refused before any session
+      const before = fx.mock.sentRequests.length;
+      const stranger = await fx.post("/api/sms/send", { phone: "+353830000001", content: "x" });
+      assert.deepEqual([stranger.status, stranger.body["errorCode"]], [403, "RECIPIENT_NOT_ALLOWED"]);
+      assert.equal(fx.mock.sentRequests.length, before, "nothing reached the router");
+
+      // The owner's console is not held to it, and what the owner saves becomes known
+      const owner = await fx.consolePost("/api/sms/send", { phone: "+353830000001", content: "From the console" });
+      assert.equal(owner.status, 200);
+      await fx.consolePost("/api/sms/contacts/upsert", { phone: "+353830000002", name: "Saved by the owner" });
+
+      // One slot per recipient: two known numbers spend the whole budget of two
+      const both = await fx.post("/api/sms/send", { phones: ["+353830000001", "+353830000002"], content: "x" });
+      assert.equal(both.status, 200);
+      const over = await fx.post("/api/sms/send", { phone: "+353830000001", content: "x" });
+      assert.deepEqual([over.status, over.body["errorCode"]], [429, "SMS_RATE_LIMITED"]);
+      // MCP draws from the same budget
+      assert.throws(() => fx.sms.agentGuard.admit(["+353830000001"]), /send budget exhausted/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("refunds a token's budget slot when the router never got the message", async () => {
+    const fx = await createSmsHttpFixture({ agentSendPolicy: "any", agentSendLimitPerHour: 1 });
+    try {
+      // Too long a message is refused before any session: the slot comes back
+      const tooLong = await fx.post("/api/sms/send", { phone: "+353830000001", content: "é".repeat(1500) });
+      assert.equal(tooLong.status, 400);
+      assert.equal((await fx.post("/api/sms/send", { phone: "+353830000001", content: "x" })).status, 200);
+      assert.equal((await fx.post("/api/sms/send", { phone: "+353830000001", content: "x" })).status, 429);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("manages contacts including large vCard imports beyond the default 64 KiB body cap", async () => {
     const fx = await createSmsHttpFixture();
     const saved = await fx.post("/api/sms/contacts/upsert", { phone: "0830000001", name: "Aoife", note: "neighbour" });
@@ -373,7 +432,7 @@ describe("/api/sms REST routes, /api/alerts and SMS SSE events", () => {
     await fx.post("/api/sms/contacts/upsert", { phone: "0830000009", name: "Brian" });
     const frames = await pending;
     assert.match(frames, /event: hello\ndata: .*"sms":\{"counters"/);
-    assert.match(frames, /event: sms:sent\ndata: .*"source":"web"/);
+    assert.match(frames, /event: sms:sent\ndata: .*"source":"token"/, "a Bearer token is not the console");
     assert.match(frames, /event: sms:status/);
     assert.match(frames, /event: contacts:updated\ndata: \{"total":1\}/);
 
