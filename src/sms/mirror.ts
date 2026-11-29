@@ -62,6 +62,14 @@ interface PersistedSmsMirror extends SmsMirrorMeta {
   trash?: SmsTrashRecord[];
 }
 
+/**
+ * How a caller sees each stored message before threads are built from it (a token or an agent: with
+ * old one-time codes hidden), so search and the OTP filter only match what that caller may read.
+ */
+export type MessageView = (message: SmsMessageRecord) => SmsMessageRecord;
+
+const asStored: MessageView = (message) => message;
+
 function defaultMeta(): SmsMirrorMeta {
   return { seeded: false, lastSyncAt: null, lastFullSyncAt: null, via: null, counters: null };
 }
@@ -393,13 +401,13 @@ export class SmsMirrorStore {
    * Conversation list (newest activity first) with unread / OTP filters and search over names,
    * numbers, country, bodies and OTP codes.
    */
-  listThreads(opts: { filter?: SmsThreadFilter; search?: string; limit?: number } = {}): SmsThreadSummary[] {
-    return listSmsThreads(this.#messages.values(), this.#view, opts);
+  listThreads(opts: { filter?: SmsThreadFilter; search?: string; limit?: number } = {}, view: MessageView = asStored): SmsThreadSummary[] {
+    return listSmsThreads([...this.#messages.values()].map(view), this.#view, opts);
   }
 
   /** Full conversation (oldest first) for a thread key (`+353…`, `alpha:<brand>`) or any phone spelling. */
-  getThread(keyOrPhone: string): SmsThreadDetail {
-    return getSmsThread(this.#messages.values(), this.#view, keyOrPhone);
+  getThread(keyOrPhone: string, view: MessageView = asStored): SmsThreadDetail {
+    return getSmsThread([...this.#messages.values()].map(view), this.#view, keyOrPhone);
   }
 
   stats(): { messagesTotal: number; unreadTotal: number; threadsTotal: number; trashTotal: number } {

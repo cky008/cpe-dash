@@ -34,6 +34,11 @@ export interface SmsMessageRecord extends SmsWireMessage {
   /** Opaque stable id derived from `(index, date, phone)`; never contains the phone number. */
   uid: string;
   verificationCode: string | null;
+  /**
+   * Only on a copy a token or an agent reads: the message had a one-time code, taken out of
+   * `content` and `verificationCode` because FengSui saw the message more than ten minutes ago.
+   */
+  codeHidden?: true;
   /** Provisional outgoing record kept only until the router copy is read back. */
   pending?: true;
   /**

@@ -483,14 +483,14 @@ export type AlertCode =
 | :--- | :--- | :--- |
 | `GET /api/sms/status` | — | `{ ok: true, status: SmsStatusSnapshot }` |
 | `GET /api/sms/countries` | — | `{ ok: true, defaultCountryCode: string, countries: CountryDialInfo[] }`（54 个国家/地区）。`defaultCountryCode` 取 `DEFAULT_COUNTRY_CODE`，未设置时取 SIM 卡的国家（IMSI 前三位），两者都不知道时为 `""`，此时不带 `+` 的号码返回 `VALIDATION_ERROR` |
-| `GET /api/sms/threads` | `?filter=all\|unread\|otp&search=<≤100 字符>&limit=1..500`（默认 `all` / 500） | `{ ok: true, threads: SmsThreadSummary[], status: SmsStatusSnapshot }`，按最新消息倒序 |
-| `GET /api/sms/thread` | `?key=<threadKey 或号码>`（别名 `phone=`，≤64 字符） | `{ ok: true, thread: SmsThreadDetail }`，消息按时间正序；无记录时 `messages` 为空数组 |
+| `GET /api/sms/threads` | `?filter=all\|unread\|otp&search=<≤100 字符>&limit=1..500`（默认 `all` / 500） | `{ ok: true, threads: SmsThreadSummary[], status: SmsStatusSnapshot }`，按最新消息倒序。用令牌调用时，验证码只在烽燧收到这条短信后 10 分钟内可见，之后从正文和 `verificationCode` 里拿掉（见 `codeHidden`），`latestOtp`、`filter=otp` 和 `search` 也只按看得到的算 |
+| `GET /api/sms/thread` | `?key=<threadKey 或号码>`（别名 `phone=`，≤64 字符） | `{ ok: true, thread: SmsThreadDetail }`，消息按时间正序；无记录时 `messages` 为空数组。令牌看到的验证码同 `GET /api/sms/threads` |
 | `GET /api/sms/contacts` | `?search=<≤100 字符>&limit=1..5000`（默认 500） | `{ ok: true, total: number, contacts: ContactRecord[] }` |
 | `POST /api/sms/preview` | `{ phone?: string; content: string; countryCode?: string }` | `{ ok: true, preview: SmsSendPreview }`（不发送） |
 | `POST /api/sms/send` | `{ phone: string } \| { phones: string[] }`（≤5 个收件人）`+ { content: string; countryCode?: string }`（≤2000 字符且 ≤4 段） | `{ ok: true, result: SmsSendResult, resolvedPhones: string[], messages: EnrichedSmsMessage[] }`；CPE 报告失败时 `502 SMS_SEND_FAILED`（附 `result`、`resolvedPhones`）；CPE 接受提交后即使会话超时或服务停机也返回 `200`（`result.timedOutWaitingStatus: true`）；**用 Bearer 令牌调用时**与 MCP `send_sms` 同一套收件人策略与每小时额度（`agentSmsSendPolicy` / `agentSmsSendLimitPerHour`，额度两边共用，每个收件人占一个；在任何会话之前以 `403 RECIPIENT_NOT_ALLOWED` / `429 SMS_RATE_LIMITED` 拒绝，未把短信交给 CPE 的尝试退还额度），控制台会话不受限 |
 | `POST /api/sms/read` | `{ uids?: string[] }`（≤200）或 `{ threadKey: string }` | `{ ok: true, count: number, uids: string[] }` |
 | `POST /api/sms/delete` | `{ uids: string[] }`（1..50；任一 uid 未知则在任何会话前返回 `400`） | `{ ok: true, deleted: number, uids: string[], trashDays: number }`：从 CPE 删除（恢复过的、只保存在烽燧的副本不发路由器请求），镜像把它们移进「最近删除」保留 `trashDays` 天（v1.8.0；`0` 时彻底删除） |
-| `GET /api/sms/trash` | — | `{ ok: true, messages: DeletedSmsMessage[], trashDays: number }`：「最近删除」，最近删除的在前（v1.8.0） |
+| `GET /api/sms/trash` | — | `{ ok: true, messages: DeletedSmsMessage[], trashDays: number }`：「最近删除」，最近删除的在前（v1.8.0）。令牌看到的验证码同 `GET /api/sms/threads` |
 | `POST /api/sms/trash/restore` | `{ uids: string[] }`（1..200，必须都在「最近删除」里，否则 `400`） | `{ ok: true, restored: number, uids: string[] }`：放回原来的会话，标 `localOnly: true`（路由器上的已删除，全量同步不会移除它；路由器之后又列出同一条时改回路由器的副本）；不产生 CPE 会话 |
 | `POST /api/sms/trash/purge` | `{ uids: string[] }`（1..200，必须都在「最近删除」里）或 `{ all: true }` | `{ ok: true, purged: number, uids: string[] }`：彻底删除。**只接受控制台 Cookie 会话**：令牌（任何权限）返回 `403 CONSOLE_ONLY` |
 | `POST /api/sms/sync` | `{ mode?: "full" \| "incremental" }`（默认 `full`） | `{ ok: true, summary: SmsSyncSummary \| null, status: SmsStatusSnapshot }`；真人在线让位时 `summary` 为 `null` |
@@ -518,6 +518,7 @@ export type AlertCode =
   - `date`："yyyy-MM-dd HH:mm:ss"（路由器本地时间）
   - `smstat`："0" 未读、"1" 已读、"3"/"4" 发件
   - `verificationCode`：自动提取的验证码
+  - `codeHidden`：只出现在令牌和智能体读到的副本里：这条短信有验证码，但烽燧收到它已超过 10 分钟（或是首次同步时就在路由器上、或在烽燧重启前收到），验证码已从 `content` 换成 `[code hidden]`，`verificationCode` 为 `null`。控制台和 Telegram 照常看到全部验证码
   - `pending`：发送后尚未从 CPE 回读的临时记录，下次同步时替换
   - `localOnly`：从「最近删除」恢复：路由器上已删除，只有烽燧保存（v1.8.0）
 - **`DeletedSmsMessage`**：「最近删除」里的一条（v1.8.0）
@@ -1107,8 +1108,8 @@ export interface McpToolErrorPayload {
 
 | 工具 | 参数 | 约束与返回 |
 | :--- | :--- | :--- |
-| `list_sms_threads` | `filter?: "all" \| "unread" \| "otp"`、`search?`、`limit?: 1..50`（默认 20） | 精简会话（最新消息预览 ≤200 字符、`latestOtp`）+ `status`；零会话 |
-| `get_sms_thread` | `threadKey`（或任意写法号码）、`limit?: 1..100`（默认 30，取最近 N 条） | 发件人信息、联系人、消息（`uid`、方向、未读、正文、验证码）；零会话 |
+| `list_sms_threads` | `filter?: "all" \| "unread" \| "otp"`、`search?`、`limit?: 1..50`（默认 20） | 精简会话（最新消息预览 ≤200 字符、`latestOtp`）+ `status`；零会话。验证码只在烽燧收到短信后 10 分钟内可见（见 `codeHidden`），`otp` 过滤和搜索也只按看得到的算 |
+| `get_sms_thread` | `threadKey`（或任意写法号码）、`limit?: 1..100`（默认 30，取最近 N 条） | 发件人信息、联系人、消息（`uid`、方向、未读、正文、验证码，超过 10 分钟的验证码为 `codeHidden: true`）；零会话 |
 | `get_sms_status` | — | `SmsStatusSnapshot` |
 | `search_contacts` | `query?`、`limit?: 1..50` | `ContactRecord[]` |
 | `preview_sms` | `phone`、`content`、`countryCode?` | `SmsSendPreview` + `recipientKnown` + `wouldBeAllowed`（按当前发送策略）；不发送 |

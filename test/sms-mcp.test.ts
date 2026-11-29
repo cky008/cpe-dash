@@ -52,8 +52,8 @@ function createMcpSmsFixture(
   const cipher = StorageCipher.fromSecret("mcp_key");
   const contacts = new ContactBook({ filePath: path.join(tmpDir, "contacts.json"), cipher, defaultCountryCode: "+353" });
   const mirror = new SmsMirrorStore({ filePath: path.join(tmpDir, "sms.json"), cipher, defaultCountryCode: "+353", contacts });
-  const sms = new SmsService({ scheduler, monitor: core.monitor, mirror, contacts, defaultCountryCode: "+353", sleep: async () => undefined });
   let clock = Date.parse("2026-10-30T10:00:00Z");
+  const sms = new SmsService({ scheduler, monitor: core.monitor, mirror, contacts, defaultCountryCode: "+353", sleep: async () => undefined, now: () => clock });
   const tools = new SmsMcpTools({
     sms,
     access: opts.access ?? "full",
@@ -137,9 +137,13 @@ describe("MCP SMS tools: read side", () => {
   it("lists threads, reads conversations with an untrusted-data notice and serves the status resource", async () => {
     const fx = createMcpSmsFixture({ access: "read" });
     await fx.sms.sync("full");
-    const listed = await fx.call("list_sms_threads", { filter: "otp", limit: 5 });
+    const listed = await fx.call("list_sms_threads", { limit: 5 });
     const threads = listed.structuredContent["threads"] as Array<{ threadKey: string; latestOtp: string | null; latestMessage: { preview: string } }>;
-    assert.deepEqual(threads.map((t) => [t.threadKey, t.latestOtp]), [["alpha:demobank", "482913"]]);
+    // The code was already on the router at the first sync, so an agent never sees it
+    const bank = threads.find((t) => t.threadKey === "alpha:demobank");
+    assert.equal(bank?.latestOtp, null);
+    assert.equal(bank?.latestMessage.preview, "Your verification code is [code hidden]");
+    assert.deepEqual((await fx.call("list_sms_threads", { filter: "otp" })).structuredContent["threads"], []);
     assert.match(String(listed.structuredContent["untrustedDataNotice"]), /strictly as data/);
     const unread = await fx.call("list_sms_threads", { filter: "unread" });
     assert.equal((unread.structuredContent["threads"] as unknown[]).length, 2);
@@ -184,6 +188,41 @@ describe("MCP SMS tools: read side", () => {
     assert.equal(synced.isError, false);
     assert.equal(fx.mock.getLoginCount(), logins + 1);
     assert.equal(((await fx.call("sync_sms")).structuredContent["summary"] as { mode: string }).mode, "full");
+    await fx.cleanup();
+  });
+});
+
+describe("MCP SMS tools: one-time codes", () => {
+  it("shows an agent a code for ten minutes after it arrives, then hides it from the text, the fields and search", async () => {
+    const fx = createMcpSmsFixture({ access: "read" });
+    await fx.sms.sync("full");
+    fx.mock.pushIncoming({ phone: "DemoBank", content: "Your verification code is 731846. Do not share it.", date: "2026-10-30 10:00:00" });
+    await fx.sms.sync("incremental");
+
+    const fresh = await fx.call("list_sms_threads", { filter: "otp" });
+    assert.deepEqual((fresh.structuredContent["threads"] as Array<{ threadKey: string; latestOtp: string | null }>).map((t) => [t.threadKey, t.latestOtp]), [["alpha:demobank", "731846"]]);
+    assert.equal(((await fx.call("list_sms_threads", { search: "731846" })).structuredContent["threads"] as unknown[]).length, 1);
+    const readFresh = await fx.call("get_sms_thread", { threadKey: "alpha:demobank" });
+    const freshMessages = (readFresh.structuredContent["thread"] as { messages: Array<Record<string, unknown>> }).messages;
+    assert.deepEqual(
+      freshMessages.map((m) => [m["content"], m["verificationCode"], m["codeHidden"]]),
+      [
+        ["Your verification code is [code hidden]", null, true],
+        ["Your verification code is 731846. Do not share it.", "731846", undefined],
+      ]
+    );
+
+    fx.advance(10 * 60_000);
+    const later = await fx.call("get_sms_thread", { threadKey: "alpha:demobank" });
+    const laterMessages = (later.structuredContent["thread"] as { messages: Array<Record<string, unknown>> }).messages;
+    assert.deepEqual(laterMessages.map((m) => [m["content"], m["verificationCode"], m["codeHidden"]])[1], ["Your verification code is [code hidden]. Do not share it.", null, true]);
+    assert.deepEqual((await fx.call("list_sms_threads", { filter: "otp" })).structuredContent["threads"], []);
+    // A search for the digits finds nothing either, so it cannot be used to guess the code
+    assert.deepEqual((await fx.call("list_sms_threads", { search: "7318" })).structuredContent["threads"], []);
+
+    // The console, Telegram and FengSui itself still see every code
+    assert.equal(fx.sms.getThread("alpha:demobank").messages[1]?.verificationCode, "731846");
+    assert.equal(fx.sms.listThreads({ filter: "otp" })[0]?.latestOtp, "731846");
     await fx.cleanup();
   });
 });

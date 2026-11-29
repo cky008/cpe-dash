@@ -119,6 +119,8 @@ If you edit `.env`, apply it with `docker compose up -d --force-recreate` (why: 
 
 Every token can read the router's data. What else it may do, you tick when you create it under Settings → Tokens & AI, or later with "Permissions" on an existing one: "Read SMS and codes", "Change the router", "Manage devices' internet access", "Send and delete SMS, edit contacts".
 
+"Read SMS and codes" reads every message, but a token or an agent sees a verification code only for ten minutes after FengSui received it: an older code reads `[code hidden]` in the text, `verificationCode` is empty, and search does not find it. The code an agent waits for while signing in usually arrives within those ten minutes; older codes stay in the console and Telegram.
+
 A token sees only the tools it may use. Calling another one by name is refused: `TOKEN_NOT_PERMITTED` (naming the missing permission), or `READ_ONLY_TOKEN` when the token may change nothing at all. For an agent that only reads, use a token with no permission ticked.
 
 ### `{ "confirm": true }` on every call

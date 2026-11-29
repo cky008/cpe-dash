@@ -19,7 +19,7 @@ import { type MockSmsCpeOptions, createMockSmsCpe } from "./helpers/mock-sms-cpe
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
 
-async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSmsCpeOptions; agentSendPolicy?: "known" | "any"; agentSendLimitPerHour?: number } = {}) {
+async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSmsCpeOptions; agentSendPolicy?: "known" | "any"; agentSendLimitPerHour?: number; now?: () => number } = {}) {
   const mock = createMockSmsCpe({
     messages: [
       { index: 40001, phone: "DemoBank", content: "Your verification code is 482913", date: "2026-10-29 09:00:00", smstat: "0", box: 1 },
@@ -67,6 +67,7 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
     sleep: async () => undefined,
     agentSendPolicy: opts.agentSendPolicy ?? "any",
     agentSendLimitPerHour: opts.agentSendLimitPerHour ?? 100,
+    ...(opts.now ? { now: opts.now } : {}),
   });
   const sseBus = new SseEventBus({ heartbeatMs: 2000 });
   sseBus.attachCore(core);
@@ -226,8 +227,9 @@ describe("/api/sms REST routes, /api/alerts and SMS SSE events", () => {
     assert.equal(countries.body["defaultCountryCode"], "+353");
     assert.equal((countries.body["countries"] as unknown[]).length, 54);
 
+    // The bank's code was already on the router at the first sync: a token never sees it
     const threads = await fx.get("/api/sms/threads?filter=otp&limit=5");
-    assert.deepEqual((threads.body["threads"] as Array<{ threadKey: string }>).map((t) => t.threadKey), ["alpha:demobank"]);
+    assert.deepEqual(threads.body["threads"], []);
     const searched = await fx.get("/api/sms/threads?search=dinner");
     assert.equal((searched.body["threads"] as unknown[]).length, 1);
     for (const bad of ["/api/sms/threads?filter=spam", "/api/sms/threads?limit=-1", "/api/sms/thread", `/api/sms/thread?key=${"x".repeat(65)}`]) {
@@ -241,6 +243,48 @@ describe("/api/sms REST routes, /api/alerts and SMS SSE events", () => {
     assert.deepEqual(contacts.body, { ok: true, total: 0, contacts: [] });
     assert.equal((await fx.get("/api/sms/nope")).status, 404);
     await fx.cleanup();
+  });
+
+  it("shows a token a one-time code only for ten minutes after it arrived, and the console every code", async () => {
+    let clock = Date.parse("2026-10-30T10:00:00Z");
+    const fx = await createSmsHttpFixture({ now: () => clock });
+    try {
+      await fx.sms.sync("full");
+      fx.mock.pushIncoming({ phone: "DemoBank", content: "Your verification code is 731846", date: "2026-10-30 10:00:00" });
+      await fx.sms.sync("incremental");
+      type Message = { content: string; verificationCode: string | null; codeHidden?: true };
+      const bankMessages = async (headers?: Record<string, string>): Promise<Message[]> => {
+        const res = await fetch(`${fx.baseUrl}/api/sms/thread?key=alpha:demobank`, headers ? { headers } : { headers: fx.headers });
+        return ((await res.json()) as { thread: { messages: Message[] } }).thread.messages;
+      };
+      const view = (messages: Message[]) => messages.map((m) => [m.content, m.verificationCode, m.codeHidden ?? false]);
+
+      assert.deepEqual(view(await bankMessages()), [
+        ["Your verification code is [code hidden]", null, true],
+        ["Your verification code is 731846", "731846", false],
+      ]);
+      const fresh = await fx.get("/api/sms/threads?filter=otp");
+      assert.deepEqual((fresh.body["threads"] as Array<{ latestOtp: string }>).map((t) => t.latestOtp), ["731846"]);
+
+      clock += 10 * 60_000;
+      assert.deepEqual(view(await bankMessages())[1], ["Your verification code is [code hidden]", null, true]);
+      assert.deepEqual((await fx.get("/api/sms/threads?search=731846")).body["threads"], []);
+      const uid = fx.sms.getThread("alpha:demobank").messages[1]!.uid;
+      await fx.post("/api/sms/delete", { uids: [uid] });
+      const trash = (await fx.get("/api/sms/trash")).body["messages"] as Message[];
+      assert.deepEqual(view(trash), [["Your verification code is [code hidden]", null, true]]);
+
+      // The signed-in console still reads every code
+      const login = await fetch(`${fx.baseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: fx.baseUrl },
+        body: JSON.stringify({ password: "sms_http_api_token" }),
+      });
+      const cookie = `fengsui_sid=${/fengsui_sid=([0-9a-f]{64})/.exec(login.headers.get("set-cookie") ?? "")?.[1] ?? ""}`;
+      assert.deepEqual(view(await bankMessages({ Cookie: cookie })), [["Your verification code is 482913", "482913", false]]);
+    } finally {
+      await fx.cleanup();
+    }
   });
 
   it("previews, sends, marks read, deletes and syncs through the guarded POST routes", async () => {

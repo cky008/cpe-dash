@@ -12,7 +12,7 @@ import { CpeApiError } from "../session-errors.ts";
 import { isRefusal } from "../scheduler.ts";
 import { AgentSmsGuard, type AgentSmsReservation, AgentSmsRefusal, type AgentSmsSendPolicy } from "./agent-guard.ts";
 import { resolveRecipientPhone } from "./phone.ts";
-import type { SmsService } from "./service.ts";
+import { type SmsService, runAsAgent } from "./service.ts";
 import type { SmsMessageRecord, SmsThreadSummary } from "./types.ts";
 
 export type McpSmsAccess = "none" | "read" | "full";
@@ -57,6 +57,8 @@ function compactMessage(m: SmsMessageRecord) {
     isUnread: m.isUnread,
     content: m.content,
     verificationCode: m.verificationCode,
+    // An agent sees a code for ten minutes after FengSui first saw its message, then this mark
+    ...(m.codeHidden ? { codeHidden: true } : {}),
     ...(m.pending ? { pending: true } : {}),
   };
 }
@@ -147,7 +149,8 @@ export class SmsMcpTools implements McpToolProvider {
         `SMS tool "${toolName}" is not available with MCP_SMS_ACCESS=${this.access}`
       );
     }
-    return await runTool(this.#handlers, op, args);
+    // Whoever reached this provider is an agent, so old one-time codes stay hidden whatever the transport
+    return await runAsAgent(() => runTool(this.#handlers, op, args));
   }
 
   readonly #handlers: ToolHandlers<"sms"> = {

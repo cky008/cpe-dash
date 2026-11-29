@@ -1,5 +1,7 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
 import { SMS_LIMITS } from "./limits.ts";
+import { currentActor } from "../audit-log.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../cpe-domain.ts";
 import type { CpeMonitor } from "../cpe-monitor.ts";
 import { t } from "../i18n.ts";
@@ -10,6 +12,7 @@ import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "./text-mode.ts";
 import { AgentSmsGuard, type AgentSmsSendPolicy } from "./agent-guard.ts";
 import type { ContactBook, VcardImportSummary } from "./contacts.ts";
 import { type SmsMirrorStore, computeSmsUid, mirrorDate } from "./mirror.ts";
+import { AGENT_CODE_WINDOW_MS, hideVerificationCode } from "./otp.ts";
 import { COUNTRY_DIAL_CODES, canonicalThreadKey, resolveRecipientPhone } from "./phone.ts";
 import { prepareSmsSubmission, unconfirmedSendResult } from "./submission.ts";
 import type {
@@ -179,6 +182,8 @@ export class SmsService extends EventEmitter {
   #fullTimer: ReturnType<typeof setInterval> | null = null;
   #yieldTimer: ReturnType<typeof setInterval> | null = null;
   #started = false;
+  /** When FengSui first saw each new message that holds a one-time code (in memory: a restart hides them all). */
+  readonly #codeSeenAtMs = new Map<string, number>();
 
   readonly #onTelemetry = (snap: GlobalTelemetrySnapshot): void => {
     if (snap.sms) this.observeCounters(snap.sms);
@@ -303,12 +308,38 @@ export class SmsService extends EventEmitter {
     return COUNTRY_DIAL_CODES;
   }
 
+  /** A token or an agent sees one-time codes only for ten minutes after FengSui first saw their message (`seenByCaller`). */
   listThreads(opts: { filter?: SmsThreadFilter; search?: string; limit?: number } = {}): SmsThreadSummary[] {
-    return this.mirror.listThreads(opts);
+    return this.mirror.listThreads(opts, this.#callerView());
   }
 
   getThread(keyOrPhone: string): SmsThreadDetail {
-    return this.mirror.getThread(keyOrPhone);
+    return this.mirror.getThread(keyOrPhone, this.#callerView());
+  }
+
+  /**
+   * The message as the current caller may read it. The console, Telegram and FengSui itself see every
+   * code; a token (REST) or an agent (MCP) sees a code only while its message is under ten minutes old
+   * here, so an agent can still sign in with a code it just asked for but cannot collect old ones.
+   */
+  seenByCaller<T extends SmsMessageRecord>(message: T): T {
+    if (!message.verificationCode || !callerIsAgent()) return message;
+    const seenAt = this.#codeSeenAtMs.get(message.uid);
+    return seenAt !== undefined && this.#now() - seenAt < AGENT_CODE_WINDOW_MS ? message : hideVerificationCode(message);
+  }
+
+  #callerView(): ((message: SmsMessageRecord) => SmsMessageRecord) | undefined {
+    return callerIsAgent() ? (message) => this.seenByCaller(message) : undefined;
+  }
+
+  #noteFreshCodes(messages: ReadonlyArray<SmsMessageRecord>): void {
+    const now = this.#now();
+    for (const [uid, seenAt] of this.#codeSeenAtMs) {
+      if (now - seenAt >= AGENT_CODE_WINDOW_MS) this.#codeSeenAtMs.delete(uid);
+    }
+    for (const m of messages) {
+      if (m.verificationCode && !this.#codeSeenAtMs.has(m.uid)) this.#codeSeenAtMs.set(m.uid, now);
+    }
   }
 
   listContacts(query = "", limit = 500): ContactRecord[] {
@@ -510,7 +541,7 @@ export class SmsService extends EventEmitter {
   listTrash(): DeletedSmsMessage[] {
     const keepMs = this.#trashDays() * DAY_MS;
     return this.mirror.listTrash().map((record) => ({
-      ...this.mirror.enrich(record),
+      ...this.mirror.enrich(this.seenByCaller(record)),
       deletedAtIso: record.deletedAtIso,
       purgeAtIso: new Date(Date.parse(record.deletedAtIso) + keepMs).toISOString(),
     }));
@@ -622,7 +653,9 @@ export class SmsService extends EventEmitter {
    * stored is history (when `seedExistingOnStart`), so a fresh install never floods notifications.
    */
   #announceFreshIncoming(added: ReadonlyArray<SmsMessageRecord>): EnrichedSmsMessage[] {
-    if (!this.mirror.getMeta().seeded) {
+    // What the very first sync finds was already on the router: no code in it counts as fresh
+    const seeded = this.mirror.getMeta().seeded;
+    if (!seeded) {
       this.mirror.markSeeded();
       if (this.seedExistingOnStart) {
         this.mirror.markNotified(this.mirror.list().filter((m) => m.direction === "in").map((m) => m.uid));
@@ -631,6 +664,7 @@ export class SmsService extends EventEmitter {
     }
     const inbound = added.filter((m) => m.direction === "in" && !m.pending && !this.mirror.isNotified(m.uid));
     if (inbound.length === 0) return [];
+    if (seeded) this.#noteFreshCodes(inbound);
     this.mirror.markNotified(inbound.map((m) => m.uid));
     const fresh = inbound
       .filter((m) => m.isUnread)
@@ -689,6 +723,20 @@ export class SmsService extends EventEmitter {
       }
     }
   }
+}
+
+const agentCalls = new AsyncLocalStorage<true>();
+
+/** Run `fn` as an agent's call: the SMS it reads come as `seenByCaller` gives them to an agent. The MCP SMS tools run in it. */
+export function runAsAgent<T>(fn: () => T): T {
+  return agentCalls.run(true, fn);
+}
+
+/** A token (REST with a Bearer token) or an agent (MCP), as opposed to the console, Telegram or FengSui itself. */
+function callerIsAgent(): boolean {
+  if (agentCalls.getStore() === true) return true;
+  const { channel } = currentActor();
+  return channel === "token" || channel === "mcp";
 }
 
 /** A message the router still stores: not a provisional send, not FengSui's own restored copy. */

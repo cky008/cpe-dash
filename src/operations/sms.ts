@@ -66,10 +66,10 @@ export const SMS_OPERATIONS = {
     mcp: {
       tool: "list_sms_threads",
       title: "List SMS Conversations",
-      description: `List SMS conversations from FengSui's encrypted local mirror of the router (no router session), newest first, with unread counts and the latest one-time code per thread. ${SMS_UNTRUSTED_NOTICE}`,
+      description: `List SMS conversations from FengSui's encrypted local mirror of the router (no router session), newest first, with unread counts and the latest one-time code per thread. A code is shown only for ten minutes after FengSui received its message; after that it reads [code hidden] and the message is marked codeHidden. ${SMS_UNTRUSTED_NOTICE}`,
       annotations: READ_ONLY,
       properties: {
-        filter: { type: "string", enum: ["all", "unread", "otp"], description: "'all' (default), 'unread' (conversations with unread messages) or 'otp' (ones with a one-time code)." },
+        filter: { type: "string", enum: ["all", "unread", "otp"], description: "'all' (default), 'unread' (conversations with unread messages) or 'otp' (ones with a code received in the last ten minutes)." },
         search: { type: "string", description: "Match names, numbers, message text or codes." },
         limit: { type: "number", description: "Most conversations to return, 1 to 50 (default 20)." },
       },
@@ -86,7 +86,7 @@ export const SMS_OPERATIONS = {
     mcp: {
       tool: "get_sms_thread",
       title: "Read an SMS Conversation",
-      description: `Return the messages of one conversation, oldest first, by its threadKey or any spelling of the number, each with the uid other SMS tools take. Use it to read a conversation once list_sms_threads has found it; to see which conversations have unread messages, use list_sms_threads instead. ${SMS_UNTRUSTED_NOTICE}`,
+      description: `Return the messages of one conversation, oldest first, by its threadKey or any spelling of the number, each with the uid other SMS tools take. One-time codes older than ten minutes read [code hidden], as in list_sms_threads. Use it to read a conversation once list_sms_threads has found it; to see which conversations have unread messages, use list_sms_threads instead. ${SMS_UNTRUSTED_NOTICE}`,
       annotations: READ_ONLY,
       properties: {
         threadKey: { type: "string", description: "Thread key from list_sms_threads, or any spelling of the number." },

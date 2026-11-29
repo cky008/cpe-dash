@@ -35,3 +35,19 @@ export function extractVerificationCode(content: string): string | null {
   const candidate = sanitized.match(/(?<![0-9.+-])([0-9]{4,8})(?![0-9.%元GBMB])/);
   return candidate?.[1] ?? null;
 }
+
+/** How long a one-time code stays readable by a token or an agent after FengSui first saw its message. */
+export const AGENT_CODE_WINDOW_MS = 10 * 60_000;
+
+/** What a token or an agent reads in place of a code it may no longer see. */
+export const HIDDEN_CODE = "[code hidden]";
+
+/**
+ * A copy of the message with its one-time code taken out of the text and the `verificationCode`
+ * field, marked `codeHidden`. A message without a code comes back as it is.
+ */
+export function hideVerificationCode<T extends { content: string; verificationCode: string | null }>(message: T): T & { codeHidden?: true } {
+  const code = message.verificationCode;
+  if (!code) return message;
+  return { ...message, content: message.content.split(code).join(HIDDEN_CODE), verificationCode: null, codeHidden: true };
+}
