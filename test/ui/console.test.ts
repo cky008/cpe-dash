@@ -1223,12 +1223,19 @@ describe("the console in a browser", () => {
     await page.waitUntil("window.__picker === 1", "the file picker opened from the keyboard");
     // The hidden input itself is not a second tab stop
     assert.equal(await page.evaluate<number>("document.querySelector('#contactsDialog input[type=file]').tabIndex"), -1);
-    // With the pointer away, a contact's buttons are hidden until one of them has focus
-    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
-    const wrap = "document.querySelector('#contactsDialog .reveal-on-hover')";
-    await page.waitUntil(`getComputedStyle(${wrap}).opacity === '0'`, "the buttons hidden");
-    await page.evaluate(`${wrap}.querySelector('button').focus(); true`);
-    await page.waitUntil(`getComputedStyle(${wrap}).opacity === '1'`, "the buttons shown while one has focus");
+    // With a mouse (headless Chrome reports no hover) and the pointer away, a contact's buttons are hidden until one of them has focus
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "hover", value: "hover" }, { name: "pointer", value: "fine" }] });
+    try {
+      assert.equal(await page.evaluate<boolean>("matchMedia('(hover: hover) and (pointer: fine)').matches"), true);
+      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+      const wrap = "document.querySelector('#contactsDialog .reveal-on-hover')";
+      await page.evaluate("document.activeElement?.blur(); true");
+      await page.waitUntil(`getComputedStyle(${wrap}).opacity === '0'`, "the buttons hidden");
+      await page.evaluate(`${wrap}.querySelector('button').focus(); true`);
+      await page.waitUntil(`getComputedStyle(${wrap}).opacity === '1'`, "the buttons shown while one has focus");
+    } finally {
+      await page.send("Emulation.setEmulatedMedia", { features: [] });
+    }
     await closeDialogs(page);
   });
 
