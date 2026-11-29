@@ -355,7 +355,9 @@ export class OpenwrtSession implements DriverSessionHandle {
     this.#identity = {
       model: model ?? (this.#brand === "quectel" ? "Quectel 5G Module" : "Fibocom 5G Module"),
       softwareVersion: version,
-      hardwareVersion: this.#brand,
+      // The module's make is the form of the interface it speaks, not a hardware revision the router names
+      hardwareVersion: null,
+      variant: this.#brand,
     };
   }
 
@@ -375,7 +377,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     const servingRaw = await this.#ubus.execAt('AT+QENG="servingcell"').catch(() => "");
     if (isAtError(servingRaw)) {
       this.#brand = "fibocom";
-      this.#identity = { ...this.#identity!, hardwareVersion: "fibocom" };
+      this.#identity = { ...this.#identity!, variant: "fibocom" };
       return await this.#fibocomTelemetry();
     }
     const serving = parseQuectelServingCell(servingRaw);
@@ -399,6 +401,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       model: this.#identity!.model,
       softwareVersion: this.#identity!.softwareVersion,
       hardwareVersion: this.#identity!.hardwareVersion,
+      variant: this.#brand,
       operatorName: await this.#operatorName(),
       plmn: serving.plmn,
       mode: serving.mode,
@@ -466,6 +469,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       model: this.#identity!.model,
       softwareVersion: this.#identity!.softwareVersion,
       hardwareVersion: this.#identity!.hardwareVersion,
+      variant: this.#brand,
       operatorName: await this.#operatorName(),
       plmn: cc.plmn,
       mode: cc.mode,

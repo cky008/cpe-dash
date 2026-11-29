@@ -209,7 +209,8 @@ describe("openwrt: session and Quectel integration", () => {
     const identity = await client.withSession(async (s) => s.identify());
     assert.ok(identity);
     assert.equal(identity.model, "RM520N-GL");
-    assert.equal(identity.hardwareVersion, "quectel");
+    assert.equal(identity.variant, "quectel");
+    assert.equal(identity.hardwareVersion, null, "the module's make is no hardware version");
     assert.equal(identity.softwareVersion, "RM520NGLAAR01A07M4G");
 
     // Login call used OPENWRT_ANONYMOUS_SESSION
@@ -334,7 +335,7 @@ describe("openwrt: session and Fibocom integration", () => {
     await client.withSession(async (s) => {
       const identity = await s.identify();
       assert.equal(identity.model, "FM650-CN");
-      assert.equal(identity.hardwareVersion, "fibocom");
+      assert.equal(identity.variant, "fibocom");
       assert.equal(identity.softwareVersion, "19001.1000.00.01.01.01");
 
       const telem = await s.telemetry();
@@ -527,7 +528,7 @@ describe("openwrt: telling the module's make apart", () => {
     });
     await client.withSession(async (s) => {
       const identity = await s.identify();
-      assert.equal(identity.hardwareVersion, "fibocom");
+      assert.equal(identity.variant, "fibocom");
       assert.equal(identity.model, "FM160-NA");
       assert.equal(identity.softwareVersion, "19001.1000.00.01.01.01");
 
@@ -554,7 +555,7 @@ describe("openwrt: telling the module's make apart", () => {
     });
     await client.withSession(async (s) => {
       const identity = await s.identify();
-      assert.equal(identity.hardwareVersion, "fibocom");
+      assert.equal(identity.variant, "fibocom");
       assert.equal(identity.model, "5G Module");
 
       const telem = await s.telemetry();
@@ -570,11 +571,11 @@ describe("openwrt: telling the module's make apart", () => {
   it("switches to the Fibocom commands when a module taken for Quectel answers the serving-cell query with ERROR", async () => {
     const { state, client } = openwrtRouter({ brand: "fibocom", ati: "Quectel\nRM500Q-GL\n\nOK\n", qengError: true });
     await client.withSession(async (s) => {
-      assert.equal((await s.identify()).hardwareVersion, "quectel");
+      assert.equal((await s.identify()).variant, "quectel");
       const telem = await s.telemetry();
       assert.equal(telem.mode, "SA");
-      assert.equal(telem.hardwareVersion, "fibocom");
-      assert.equal((await s.identify()).hardwareVersion, "fibocom");
+      assert.equal(telem.variant, "fibocom");
+      assert.equal((await s.identify()).variant, "fibocom");
 
       // From here on the session speaks Fibocom
       const check = newCheck();
