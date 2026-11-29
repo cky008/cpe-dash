@@ -27,6 +27,30 @@ export function mountAlerts(ctx: AppContext): { open(): void } {
     void ctx.api.agentTest({ action: "ack", alertId: reminder.id }).catch(() => undefined);
   };
 
+  /**
+   * The browser's own notifications (new SMS and the AI agent test's reminder while the tab is in the
+   * background) are asked for here, when the person chooses them: never on a stray first click.
+   */
+  const browserNotifyRow = (): HTMLElement | null => {
+    if (!("Notification" in window)) return null;
+    const permission = Notification.permission;
+    const row = h("div", { class: "px-5 py-3 border-t border-base-content/[0.06] text-xs flex flex-wrap items-center gap-x-3 gap-y-1.5" }, h("span", { class: "fs-label" }, ctx.t("alerts.browser_notify")));
+    if (permission === "default") {
+      const enable = h("button", { class: "btn btn-ghost btn-xs rounded-lg ml-auto", attrs: { type: "button" } }, ctx.t("alerts.browser_notify_enable"));
+      enable.addEventListener("click", () => {
+        void Notification.requestPermission()
+          .catch(() => Notification.permission)
+          .then(() => {
+            if (dialog.open) render();
+          });
+      });
+      row.append(h("span", { class: "muted" }, ctx.t("alerts.browser_notify_hint")), enable);
+    } else {
+      row.append(h("span", { class: permission === "granted" ? "text-success" : "muted" }, ctx.t(permission === "granted" ? "alerts.browser_notify_on" : "alerts.browser_notify_blocked")));
+    }
+    return row;
+  };
+
   const render = (): void => {
     const alerts = [...ctx.store.state.alerts].reverse();
     const now = ctx.now();
@@ -70,6 +94,7 @@ export function mountAlerts(ctx: AppContext): { open(): void } {
                 })
               )
         ),
+        browserNotifyRow(),
         h(
           "div",
           { class: "px-5 py-3 border-t border-base-content/[0.06] text-xs space-y-1" },

@@ -345,10 +345,6 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
           renderVersion();
         })
         .catch(() => undefined);
-      // Once per page, not per sign-in: a re-login submitted with Enter would stack another listener
-      if ("Notification" in window && Notification.permission === "default") {
-        document.body.addEventListener("click", () => void Notification.requestPermission().catch(() => undefined), { once: true });
-      }
     }
     startStreams();
     void loadSnapshots();

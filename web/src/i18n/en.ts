@@ -486,6 +486,11 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "alerts.info": "Info",
   "alerts.warning": "Warning",
   "alerts.critical": "Critical",
+  "alerts.browser_notify": "Browser notifications",
+  "alerts.browser_notify_hint": "Show new SMS and agent test reminders as system notifications while this tab is in the background",
+  "alerts.browser_notify_enable": "Turn on",
+  "alerts.browser_notify_on": "On: system notifications show while this tab is in the background",
+  "alerts.browser_notify_blocked": "This browser blocks FengSui's notifications. To turn them on, allow them in the browser's site settings",
 
   "err.unauthorized": "Session expired, please log in again",
   "err.rate_limited": "Too many requests, try again shortly",

@@ -484,6 +484,11 @@ export const zhCN = {
   "alerts.info": "信息",
   "alerts.warning": "警告",
   "alerts.critical": "严重",
+  "alerts.browser_notify": "浏览器提醒",
+  "alerts.browser_notify_hint": "标签页在后台时，新短信和智能体测试提醒也会弹出系统通知",
+  "alerts.browser_notify_enable": "开启",
+  "alerts.browser_notify_on": "已开启：标签页在后台时会弹出系统通知",
+  "alerts.browser_notify_blocked": "这个浏览器阻止了烽燧的通知，要开启请到浏览器的网站设置里允许",
 
   "err.unauthorized": "登录已过期，请重新登录",
   "err.rate_limited": "请求过于频繁，请稍后重试",
