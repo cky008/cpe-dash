@@ -5,7 +5,7 @@ import type { LinkChange } from "../src/cellular.ts";
 import type { WanRepairOutcome } from "../src/cpe-controls.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState } from "../src/cpe-domain.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { BrowserSessionYieldedError, CircuitBreakerOpenError, DeviceReadOnlyError } from "../src/scheduler.ts";
+import { BrowserSessionYieldedError, CircuitBreakerOpenError, ConnectionChangedError, CpeNotConfiguredError, DeviceNotIdentifiedError, DeviceReadOnlyError } from "../src/scheduler.ts";
 import { EXPERIMENT_GUARD_MS, ROLLBACK_GIVE_UP_MS, WanSelfHeal } from "../src/self-heal.ts";
 import type { AlertEventRecord } from "../src/state-store.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -186,6 +186,21 @@ describe("self-heal: a changed setting that cut the WAN", () => {
       await fx.at(13, "902");
       assert.deepEqual([fx.heal.linkWatches, fx.codes()], [[], []]);
       assert.ok(fx.logs.some((line) => /mobile data is switched off; not putting the sim_slot change back/.test(line)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("never counts a refusal that sent nothing to the router as a failed way back", async () => {
+    const fx = fixture();
+    try {
+      fx.change(0, SLOT);
+      // Each of these was refused before anything was written: three of them are not three failures
+      for (const [minute, refusal] of [[3, new DeviceNotIdentifiedError()], [4.1, new ConnectionChangedError()], [5.2, new CpeNotConfiguredError()], [6.3, new DeviceNotIdentifiedError()]] as const) {
+        fx.plan.push(async () => Promise.reject(refusal));
+        await fx.at(minute, "902");
+      }
+      assert.deepEqual([fx.heal.linkWatches.length, fx.codes()], [1, []]);
     } finally {
       await fx.cleanup();
     }

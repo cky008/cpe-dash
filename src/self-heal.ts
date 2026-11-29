@@ -7,14 +7,11 @@ import { runAsActor } from "./audit-log.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { sanitizeFreeText } from "./sanitize.ts";
 import {
-  BrowserSessionYieldedError,
   CircuitBreakerOpenError,
-  ConnectionPausedError,
   type ControlAppliedEvent,
   DeviceReadOnlyError,
   type MutexSessionScheduler,
   PeerDaemonStandbyError,
-  SchedulerQueueFullError,
   SchedulerStoppedError,
   isRefusal,
 } from "./scheduler.ts";
@@ -384,8 +381,8 @@ export class WanSelfHeal {
       // The gate refuses the write now (turned off meanwhile), the breaker is latched, or another daemon leads: no retry reaches the router
       if (err instanceof DeviceReadOnlyError || err instanceof CircuitBreakerOpenError || err instanceof PeerDaemonStandbyError) return failed(reason);
       watch.retryAtMs = at + SELF_HEAL_RETRY_MS;
-      // A human on the router's page is not a failure: wait for them
-      if (!(err instanceof BrowserSessionYieldedError) && !isQueueRefusal(err)) watch.failures += 1;
+      // A human on the router's page, or any other refusal that sent nothing, is not a failure: wait and try again
+      if (!isWaitNotFailure(err)) watch.failures += 1;
       if (watch.failures >= MAX_ROLLBACK_FAILURES) failed(reason);
       return;
     }
@@ -552,8 +549,8 @@ export class WanSelfHeal {
         return;
       }
       watch.retryAtMs = at + SELF_HEAL_RETRY_MS;
-      // A human on the WebUI is not a failure of the rollback: wait for them, never fight them
-      if (!(err instanceof BrowserSessionYieldedError) && !isQueueRefusal(err)) watch.failures += 1;
+      // A human on the WebUI is not a failure of the rollback (wait for them, never fight them), nor is any other refusal that sent nothing
+      if (!isWaitNotFailure(err)) watch.failures += 1;
       if (watch.failures >= MAX_ROLLBACK_FAILURES) {
         this.#endWatch(watch);
         this.#raise("critical", "LOCK_ROLLBACK_FAILED", "alerts.lock_rollback_failed", { reason });
@@ -760,9 +757,14 @@ function budgetKey(reconnects: ReadonlyArray<number>, backoffIndex: number): str
   return `${reconnects.join(",")}/${backoffIndex}`;
 }
 
-/** A refusal that says nothing about the router or the write: the queue is full, FengSui is stopping, or the connection is paused. */
-function isQueueRefusal(err: unknown): boolean {
-  return err instanceof SchedulerQueueFullError || err instanceof SchedulerStoppedError || err instanceof ConnectionPausedError;
+/**
+ * A way back that did not happen but did not fail either: the scheduler refused it before anything was
+ * written (a person on the router's page, the model not read, another router connected, no
+ * connection yet, the queue full, the connection paused), or FengSui is stopping. The refusals that
+ * no retry can get past (the gate, the breaker, another daemon) end the watch before this is asked.
+ */
+function isWaitNotFailure(err: unknown): boolean {
+  return isRefusal(err) || err instanceof SchedulerStoppedError;
 }
 
 function describe(err: unknown): string {

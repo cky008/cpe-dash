@@ -8,7 +8,7 @@ import type { SavedBandSetting, WanRepairOutcome } from "../src/cpe-controls.ts"
 import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState } from "../src/cpe-domain.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { BrowserSessionYieldedError, CircuitBreakerOpenError, type ControlAppliedEvent, DeviceReadOnlyError, PeerDaemonStandbyError } from "../src/scheduler.ts";
+import { BrowserSessionYieldedError, CircuitBreakerOpenError, ConnectionChangedError, type ControlAppliedEvent, CpeNotConfiguredError, DeviceNotIdentifiedError, DeviceReadOnlyError, PeerDaemonStandbyError } from "../src/scheduler.ts";
 import { RECONNECT_MAX_PER_DAY, SELF_HEAL_OFF, type SelfHealStatus, WanSelfHeal } from "../src/self-heal.ts";
 import type { AlertEventRecord } from "../src/state-store.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -237,6 +237,31 @@ describe("WanSelfHeal lock rollback (LOCK_ROLLBACK_AFTER_MIN)", () => {
       assert.equal(fx.logs.filter((l) => l.includes("125003")).length, 1, "one log line per distinct reason");
       await fx.at(20, "902");
       assert.equal(fx.calls.rollback, 4);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("does not count refusals that sent nothing as failed rollbacks", async () => {
+    const fx = fixture({ lockMin: 10 });
+    try {
+      fx.lockAt(0);
+      fx.rollbackPlan.push(
+        async () => {
+          throw new DeviceNotIdentifiedError();
+        },
+        async () => {
+          throw new ConnectionChangedError();
+        },
+        async () => {
+          throw new CpeNotConfiguredError();
+        }
+      );
+      await fx.at(10, "902");
+      await fx.at(11, "902");
+      await fx.at(12, "902");
+      assert.equal(fx.calls.rollback, 3);
+      assert.deepEqual(fx.codes(), [], "nothing reached the router, so nothing failed");
     } finally {
       await fx.cleanup();
     }
