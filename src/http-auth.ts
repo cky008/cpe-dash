@@ -18,6 +18,8 @@ export interface WebSessionRecord {
   id: string;
   createdAtMs: number;
   expiresAtMs: number;
+  /** The last request the session signed in (a session unused for `sessionIdleMs` ends). */
+  lastSeenMs: number;
   clientBucket: string;
 }
 
@@ -217,11 +219,14 @@ export class HttpAuthGuard {
     if (!sid || !/^[0-9a-f]{64}$/.test(sid)) return null;
     const record = this.#sessions.get(sid);
     if (!record) return null;
-    if (Date.now() >= record.expiresAtMs) {
+    const nowMs = Date.now();
+    if (this.#ended(record, nowMs)) {
       this.#sessions.delete(sid);
       return null;
     }
-    return record.clientBucket === bucketKey ? record : null;
+    if (record.clientBucket !== bucketKey) return null;
+    record.lastSeenMs = nowMs;
+    return record;
   }
 
   /** Start a fresh session (rotating any previous one presented by the request: no fixation). */
@@ -233,7 +238,7 @@ export class HttpAuthGuard {
     }
     const nowMs = Date.now();
     for (const [id, rec] of this.#sessions.entries()) {
-      if (nowMs >= rec.expiresAtMs) this.#sessions.delete(id);
+      if (this.#ended(rec, nowMs)) this.#sessions.delete(id);
     }
     while (this.#sessions.size >= MAX_ACTIVE_SESSIONS) {
       const oldestKey = this.#sessions.keys().next().value;
@@ -244,10 +249,31 @@ export class HttpAuthGuard {
       id: crypto.randomBytes(32).toString("hex"),
       createdAtMs: nowMs,
       expiresAtMs: nowMs + this.#getConfig().sessionTtlMs,
+      lastSeenMs: nowMs,
       clientBucket,
     };
     this.#sessions.set(session.id, session);
     return session;
+  }
+
+  /** Past its lifetime, or unused for `sessionIdleMs`. */
+  #ended(record: WebSessionRecord, nowMs: number): boolean {
+    return nowMs >= record.expiresAtMs || nowMs - record.lastSeenMs >= this.#getConfig().sessionIdleMs;
+  }
+
+  /**
+   * Whether a session still stands, without counting as a use: an open event stream is not activity,
+   * so a console left unused in a background tab stops receiving events once its session goes idle.
+   */
+  sessionLive(sessionId: string): boolean {
+    const record = this.#sessions.get(sessionId);
+    if (!record) return false;
+    const nowMs = Date.now();
+    if (this.#ended(record, nowMs)) {
+      this.#sessions.delete(sessionId);
+      return false;
+    }
+    return true;
   }
 
   revokeSession(sessionId: string): void {

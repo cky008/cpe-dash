@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { loadConfig } from "../src/config.ts";
-import { type CredentialDirectory, type CredentialVerdict, HttpAuthGuard } from "../src/http-auth.ts";
+import type { IncomingMessage } from "node:http";
+import { type CredentialDirectory, type CredentialVerdict, HttpAuthGuard, SESSION_COOKIE_NAME } from "../src/http-auth.ts";
 
 /**
  * The console sign-in limit: every wrong password counts against the client's bucket, and a password
@@ -72,5 +73,44 @@ describe("the console sign-in limit (HttpAuthGuard.guardLogin)", () => {
     // As many failed checks as the limit allows: none of them is left counted as still running
     for (let i = 0; i < 3; i += 1) await assert.rejects(guard.guardLogin("192.168.8.50", "x"), /could not be read/);
     assert.deepEqual(await guard.guardLogin("192.168.8.50", "x"), { ok: true });
+  });
+});
+
+describe("console sessions (HttpAuthGuard)", () => {
+  const HOUR = 60 * 60_000;
+  const directory: CredentialDirectory = { verifyLogin: async () => true, resolveBearer: () => null };
+  const request = (sid?: string) => ({ headers: sid ? { cookie: `${SESSION_COOKIE_NAME}=${sid}` } : {} }) as unknown as IncomingMessage;
+
+  it("ends a session left unused for two hours, keeps one in use until its lifetime, and an open stream is no use (audit 1.6)", (t) => {
+    let nowMs = Date.parse("2026-11-29T08:00:00Z");
+    t.mock.method(Date, "now", () => nowMs);
+    const guard = new HttpAuthGuard(() => config, directory);
+    assert.equal(config.sessionIdleMs, 2 * HOUR, "two hours by default");
+
+    const used = guard.createSession(request(), "192.168.8.10");
+    const idle = guard.createSession(request(), "192.168.8.11");
+    for (let hour = 1; hour <= 23; hour++) {
+      nowMs += HOUR;
+      assert.ok(guard.authenticateCookie(request(used.id), "192.168.8.10", false), `in use at hour ${hour}`);
+      if (hour === 1) assert.equal(guard.sessionLive(idle.id), true, "an hour unused: still signed in");
+    }
+    assert.equal(guard.authenticateCookie(request(idle.id), "192.168.8.11", false), null, "unused for hours: signed out");
+    assert.equal(guard.sessionLive(idle.id), false);
+    nowMs += HOUR;
+    assert.equal(guard.authenticateCookie(request(used.id), "192.168.8.10", false), null, "the 24-hour lifetime still ends a session in use");
+
+    // An event stream checks the session without counting as a use
+    const watched = guard.createSession(request(), "192.168.8.12");
+    nowMs += HOUR;
+    assert.equal(guard.sessionLive(watched.id), true);
+    nowMs += HOUR;
+    assert.equal(guard.sessionLive(watched.id), false, "two hours with only the stream open: ended");
+    assert.equal(guard.authenticateCookie(request(watched.id), "192.168.8.12", false), null);
+  });
+
+  it("takes the idle time from SESSION_IDLE_MS, a minute at the least", () => {
+    const read = (value: string) => loadConfig({ envPath: "/nonexistent/.env", ignoreProcessEnv: true, overrides: { SESSION_IDLE_MS: value } }).sessionIdleMs;
+    assert.equal(read("600000"), 600_000);
+    assert.equal(read("1000"), 60_000);
   });
 });

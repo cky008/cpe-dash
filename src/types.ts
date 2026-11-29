@@ -67,6 +67,7 @@ export interface AppConfig {
   rateLimitWindowMs: number;
   rateLimitMaxAuthFailures: number;
   sessionTtlMs: number;
+  sessionIdleMs: number;
   staticDir: string;
   redactSensitiveInApi: boolean;
   pollIntervalMs: number;

@@ -23,6 +23,7 @@
 1. **浏览器前端会话（`HttpOnly` Cookie + 客户端 IP 桶绑定）**：
    - 登录端点：`POST /api/auth/login`
    - 成功登录后服务端签发 `Set-Cookie: fengsui_sid=<64-hex>; HttpOnly; SameSite=Strict; Path=/; Max-Age=<SESSION_TTL_MS / 1000>`（默认 `86400`；若直连 TLS 或可信反代 `TRUSTED_PROXIES` 传递 `X-Forwarded-Proto: https`，自动追加 `; Secure`）。服务端最多保留 `128` 个活跃会话，超出时淘汰最早签发的会话。
+   - 会话另有空闲超时 `SESSION_IDLE_MS`（默认 2 小时）：这么久没有一个带此 Cookie 的请求，会话即失效（`401`），其名下的 `/api/events` 流在下一次心跳或事件时关闭；SSE 流本身不算一次使用。
    - 会话绑定至登录时的客户端 IP 桶（IPv4 为精确地址，IPv6 为 `/64` 前缀），跨桶重放 Cookie 将被拒绝（`401`）。
    - 登录时自动轮换（销毁）旧 `fengsui_sid`，防范会话固定（Session Fixation）；登出（`POST /api/auth/logout`）时同步销毁会话并**立即强制断开该会话名下所有活跃 `/api/events` SSE 长连接**；在控制台修改登录密码时，除当前会话外的所有会话及其 SSE 流立即吊销；用重置码重设密码时全部吊销。
    - 登录凭据是**控制台密码**（v1.5.0 起）：以 scrypt（`N=2^15, r=8, p=1`）哈希保存在加密的 `settings.json`，校验在线程池中进行，不阻塞事件循环；已被限流的 IP 桶在哈希前即被拒绝。

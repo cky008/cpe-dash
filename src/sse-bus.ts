@@ -53,6 +53,8 @@ interface SseClientEntry {
   /** The Bearer token a stream was opened with (closed when the token is revoked). */
   tokenId: string | null;
   expiresAtMs: number | null;
+  /** `false` once what opened the stream has ended another way (a console session left unused). */
+  isLive: (() => boolean) | null;
   /** Bearer subscriber under REDACT_SENSITIVE_IN_API: receives the redacted copy of an event. */
   redact: boolean;
   /** Receives SMS and contact events (a token without the sms-read permission does not). */
@@ -198,6 +200,8 @@ export class SseEventBus {
     sessionId?: string | null;
     tokenId?: string | null;
     expiresAtMs?: number | null;
+    /** Checked with every event and heartbeat: the stream closes once it answers `false`. */
+    isLive?: () => boolean;
     /** Send redacted copies of later telemetry / topology events (the initial snapshot is the caller's). */
     redact?: boolean;
     /** Send SMS and contact events (default); `false` for a token without the sms-read permission. */
@@ -241,6 +245,7 @@ export class SseEventBus {
       sessionId: params.sessionId ?? null,
       tokenId: params.tokenId ?? null,
       expiresAtMs: params.expiresAtMs ?? null,
+      isLive: params.isLive ?? null,
       redact: params.redact === true,
       sms: params.sms !== false,
       res,
@@ -332,7 +337,7 @@ export class SseEventBus {
     const nowMs = Date.now();
     const smsEvent = (SMS_SSE_EVENTS as ReadonlyArray<string>).includes(eventName);
     for (const [id, entry] of this.#clients.entries()) {
-      if (entry.expiresAtMs !== null && nowMs >= entry.expiresAtMs) {
+      if ((entry.expiresAtMs !== null && nowMs >= entry.expiresAtMs) || entry.isLive?.() === false) {
         this.#clients.delete(id);
         this.#closeClient(entry);
         continue;
@@ -355,7 +360,7 @@ export class SseEventBus {
     const comment = `: heartbeat ${nowMs}\n\n`;
     let alive = 0;
     for (const [id, entry] of this.#clients.entries()) {
-      if (entry.expiresAtMs !== null && nowMs >= entry.expiresAtMs) {
+      if ((entry.expiresAtMs !== null && nowMs >= entry.expiresAtMs) || entry.isLive?.() === false) {
         this.#clients.delete(id);
         this.#closeClient(entry);
         continue;

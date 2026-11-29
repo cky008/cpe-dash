@@ -50,6 +50,7 @@ These settings are imported only on the **first startup**. After that, values in
 | `ALLOWED_HOSTS` | Empty | Additional permitted hostnames, such as `cpe.example.com`. Local network IPs, `localhost`, `*.local`, `*.lan`, `*.internal`, and `*.ts.net` are always allowed |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxy IP addresses or subnets. FengSui trusts `X-Forwarded-For` and `X-Forwarded-Proto` only for requests from these addresses (see [Security and privacy](security.md#access-behind-a-reverse-proxy)) |
 | `SESSION_TTL_MS` | `86400000` | Console login session duration (24 hours) |
+| `SESSION_IDLE_MS` | `7200000` | A console login unused this long signs out (2 hours). An open console in view checks its login every few seconds, so it stays signed in |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX_AUTH_FAILURES` | `60000` / `8` | Login failure rate limiting: maximum of 8 failed attempts per minute |
 | `API_TOKEN` | Empty | Imported on the first startup only: becomes the console login password and a token with every permission. Managed in the console afterward, so you can leave it blank |
 | `API_TOKEN_READONLY` | Empty | Imported on the first startup only as a token that can read the data and SMS and change nothing. Generate new tokens under "Settings → Tokens & AI" |

@@ -422,6 +422,8 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     parseIntSafe(get("RATE_LIMIT_MAX_AUTH_FAILURES"), 8)
   );
   const sessionTtlMs = Math.max(60000, parseIntSafe(get("SESSION_TTL_MS"), 24 * 60 * 60 * 1000));
+  // A console left unused this long signs out (an open, visible console checks its session every few seconds)
+  const sessionIdleMs = Math.max(60000, parseIntSafe(get("SESSION_IDLE_MS"), 2 * 60 * 60 * 1000));
   const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const distWebPublic = path.join(pkgRoot, "dist", "web", "public");
   const defaultStaticDir = fs.existsSync(distWebPublic)
@@ -500,6 +502,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     rateLimitWindowMs,
     rateLimitMaxAuthFailures,
     sessionTtlMs,
+    sessionIdleMs,
     staticDir,
     redactSensitiveInApi,
     pollIntervalMs,

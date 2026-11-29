@@ -50,6 +50,7 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 | `ALLOWED_HOSTS` | 空 | 额外允许的访问域名，如 `cpe.example.com`。局域网 IP、`localhost`、`*.local`、`*.lan`、`*.internal`、`*.ts.net` 总是允许 |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | 反向代理的 IP 或网段。只有来自这里的请求，烽燧才相信 `X-Forwarded-For` / `X-Forwarded-Proto`（见[安全与隐私](security.md#经反向代理访问)） |
 | `SESSION_TTL_MS` | `86400000` | 控制台登录有效期（24 小时） |
+| `SESSION_IDLE_MS` | `7200000` | 控制台登录这么久没用就退出（2 小时）。开着且在前台的控制台每隔几秒会确认一次登录，不会被退出 |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX_AUTH_FAILURES` | `60000` / `8` | 登录失败限流：每分钟最多 8 次失败 |
 | `API_TOKEN` | 空 | 只在第一次启动时导入：成为控制台登录密码，也成为一个拥有全部权限的令牌。之后在控制台管理，不必填写 |
 | `API_TOKEN_READONLY` | 空 | 只在第一次启动时导入为一个能查看数据和读短信、不能改动任何东西的令牌。新令牌请在「设置 → 令牌与 AI」生成 |

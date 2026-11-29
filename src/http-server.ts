@@ -643,6 +643,7 @@ export class FengSuiHttpServer {
         tokenId: identity?.tokenId ?? null,
         // The stream ends when what opened it does: the console session, or an expiring token
         expiresAtMs: session?.expiresAtMs ?? identity?.expiresAtMs ?? null,
+        ...(session ? { isLive: () => this.#auth.sessionLive(session.id) } : {}),
         redact,
         sms: smsAllowed,
         initialSnapshot: this.api.hello(redact, smsAllowed),

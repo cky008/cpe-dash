@@ -588,6 +588,15 @@ describe("SseEventBus fan-out, lifecycle, rate caps, backpressure & event valida
       expiresAtMs: Date.now() - 1000,
     });
 
+    // Sub 4: what opened it ended another way (a console session left unused)
+    let live = true;
+    bus.subscribe({
+      req: dummyReq,
+      res: createTrackedRes(),
+      clientIp: "192.168.8.40",
+      isLive: () => live,
+    });
+
     // Sub 3: backpressured socket
     bus.subscribe({
       req: dummyReq,
@@ -595,13 +604,14 @@ describe("SseEventBus fan-out, lifecycle, rate caps, backpressure & event valida
       clientIp: "192.168.8.30",
     });
 
-    assert.equal(bus.getClientCount(), 3);
+    assert.equal(bus.getClientCount(), 4);
 
     // Broadcast triggers expired eviction on Sub 2
     bus.broadcast("telemetry", { sample: 1 });
-    assert.equal(bus.getClientCount(), 2);
+    assert.equal(bus.getClientCount(), 3);
 
-    // Send heartbeat triggers keepalive comment
+    // Send heartbeat triggers keepalive comment, and closes Sub 4 once it is no longer live
+    live = false;
     const heartbeats = bus.sendHeartbeat();
     assert.equal(heartbeats, 2);
 
