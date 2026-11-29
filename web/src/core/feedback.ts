@@ -46,3 +46,19 @@ export function serialQueue(): <T>(task: () => Promise<T>) => Promise<T> {
     return run;
   };
 }
+
+/**
+ * A lazily loaded module, loaded once. A load that fails (a chunk the daemon no longer serves after an
+ * upgrade, a dropped connection) is not kept: `onError` hears it and the next call loads again.
+ */
+export function lazyLoad<T>(load: () => Promise<T>, onError: (error: unknown) => void): () => Promise<T> {
+  let loading: Promise<T> | null = null;
+  return () => {
+    loading ??= load().catch((error: unknown) => {
+      loading = null;
+      onError(error);
+      throw error;
+    });
+    return loading;
+  };
+}

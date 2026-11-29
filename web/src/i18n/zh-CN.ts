@@ -502,6 +502,7 @@ export const zhCN = {
   "err.not_found": "接口不存在：{message}",
   "err.sms_disabled": "短信功能已关闭（SMS_ENABLED=false）",
   "err.unknown": "操作失败：{message}",
+  "err.reload_after_update": "这个面板没能载入，烽燧可能刚刚升级过。请刷新页面后再试",
 
   "sms.inbox": "收件箱",
   "sms.unread": "未读",

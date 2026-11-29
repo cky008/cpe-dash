@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { TOAST_DURATION_MS, TOAST_LIMIT, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
+import { TOAST_DURATION_MS, TOAST_LIMIT, lazyLoad, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
 
 describe("the console's toasts", () => {
   it("keep a warning or an error on screen longer than a success, so a failure can be read to the end", () => {
@@ -58,5 +58,30 @@ describe("one confirmation at a time", () => {
     const next = queue(async () => 42);
     await assert.rejects(failed, /boom/);
     assert.equal(await next, 42);
+  });
+});
+
+describe("a lazily loaded panel", () => {
+  it("loads once and hands out the same module after that", async () => {
+    let loads = 0;
+    const load = lazyLoad(async () => ({ id: ++loads }), () => assert.fail("no error"));
+    const [a, b] = await Promise.all([load(), load()]);
+    assert.equal(a, b);
+    assert.equal((await load()).id, 1);
+    assert.equal(loads, 1);
+  });
+
+  it("says when it could not load, and tries again on the next call", async () => {
+    let attempts = 0;
+    const errors: unknown[] = [];
+    const load = lazyLoad(async () => {
+      attempts++;
+      if (attempts === 1) throw new Error("chunk 404");
+      return "panel";
+    }, (error) => errors.push(error));
+    await assert.rejects(load(), /chunk 404/);
+    assert.equal(errors.length, 1);
+    assert.equal(await load(), "panel");
+    assert.equal(attempts, 2);
   });
 });

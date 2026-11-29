@@ -504,6 +504,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "err.not_found": "Endpoint not found: {message}",
   "err.sms_disabled": "SMS is disabled (SMS_ENABLED=false)",
   "err.unknown": "Action failed: {message}",
+  "err.reload_after_update": "This panel didn't load. FengSui may have just been updated: reload the page and try again",
 
   "sms.inbox": "Inbox",
   "sms.unread": "Unread",

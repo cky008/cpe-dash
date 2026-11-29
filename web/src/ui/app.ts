@@ -2,6 +2,7 @@ import { ApiClient, ApiError } from "../core/api.ts";
 import { RECOVERY_COMMANDS, passwordProblem } from "../core/console-view.ts";
 import { versionLabel } from "../core/device-access-view.ts";
 import { createEndpoints } from "../core/endpoints.ts";
+import { lazyLoad } from "../core/feedback.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { type KeyValueStorage, loadPreferences, savePreference } from "../core/prefs.ts";
 import { PrivacyState, maskValue } from "../core/privacy.ts";
@@ -122,19 +123,20 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   applyTheme(prefs, false);
   watchSystemTheme(prefs);
 
-  // Dialogs and drawers are lazy chunks, loaded on first use
-  let appearanceLoading: Promise<{ open(): void }> | null = null;
-  let alertsLoading: Promise<{ open(): void }> | null = null;
+  // Dialogs and drawers are lazy chunks, loaded on first use. A chunk that fails to load (most often one an
+  // upgraded daemon no longer serves to a tab left open) says so, and the next click loads it again
+  const lazy = <T>(load: () => Promise<T>): (() => Promise<T>) => lazyLoad(load, () => ctx.toast(tr.t("err.reload_after_update"), "error"));
+  const ignore = (): undefined => undefined;
+  const loadAppearance = lazy(() => import("./appearance.ts").then((m) => m.mountAppearance(ctx, switchLocale)));
+  const loadAlerts = lazy(() => import("./alerts.ts").then((m) => m.mountAlerts(ctx)));
   const openAlerts = (): void => {
-    alertsLoading ??= import("./alerts.ts").then((m) => m.mountAlerts(ctx));
-    void alertsLoading.then((panel) => panel.open());
+    void loadAlerts().then((panel) => panel.open(), ignore);
   };
-  let controlsLoading: Promise<{ open(): void }> | null = null;
-  let mcpGuideLoading: Promise<{ open(): void }> | null = null;
-  let settingsLoading: Promise<{ open(tab?: SettingsTab, guided?: boolean): void }> | null = null;
+  const loadControls = lazy(() => import("./controls.ts").then((m) => m.mountControls(ctx)));
+  const loadMcpGuide = lazy(() => import("./mcp-guide.ts").then((m) => m.mountMcpGuide(ctx)));
+  const loadSettings = lazy(() => import("./settings.ts").then((m) => m.mountSettings(ctx)));
   const openSettings = (tab?: SettingsTab, guided = false): void => {
-    settingsLoading ??= import("./settings.ts").then((m) => m.mountSettings(ctx));
-    void settingsLoading.then((dialog) => dialog.open(tab, guided));
+    void loadSettings().then((dialog) => dialog.open(tab, guided), ignore);
   };
   let appMounted = false;
   let sse: SseClient | null = null;
@@ -314,11 +316,10 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     appView.classList.remove("hidden");
     if (!appMounted) {
       appMounted = true;
-      // The SMS centre is a lazy chunk, loaded the first time its view is shown
-      let smsLoading: Promise<void> | null = null;
+      // The SMS centre is a lazy chunk, loaded the first time its view is shown (again on the next visit if that failed)
+      const loadSms = lazy(() => import("./sms/index.ts").then((m) => m.mountSms(ctx, true)));
       document.addEventListener(VIEW_EVENT, (event) => {
-        if ((event as CustomEvent<ViewName>).detail !== "sms" || smsLoading) return;
-        smsLoading = import("./sms/index.ts").then((m) => m.mountSms(ctx, true));
+        if ((event as CustomEvent<ViewName>).detail === "sms") void loadSms().catch(ignore);
       });
       mountHeader(ctx);
       mountBanners(ctx, { reconnectNow: () => sse?.reconnectNow(), refreshStatus: refreshSessionStatus });
@@ -417,22 +418,19 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-action]") : null;
     switch (target?.dataset["action"]) {
       case "toggle-locale":
-        void switchLocale(tr.locale === "zh-CN" ? "en" : "zh-CN");
+        void switchLocale(tr.locale === "zh-CN" ? "en" : "zh-CN").catch(() => ctx.toast(tr.t("err.reload_after_update"), "error"));
         return;
       case "open-appearance":
-        appearanceLoading ??= import("./appearance.ts").then((m) => m.mountAppearance(ctx, switchLocale));
-        void appearanceLoading.then((dialog) => dialog.open());
+        void loadAppearance().then((dialog) => dialog.open(), ignore);
         return;
       case "open-alerts":
         openAlerts();
         return;
       case "open-controls":
-        controlsLoading ??= import("./controls.ts").then((m) => m.mountControls(ctx));
-        void controlsLoading.then((controls) => controls.open());
+        void loadControls().then((controls) => controls.open(), ignore);
         return;
       case "open-mcp-guide":
-        mcpGuideLoading ??= import("./mcp-guide.ts").then((m) => m.mountMcpGuide(ctx));
-        void mcpGuideLoading.then((guide) => guide.open());
+        void loadMcpGuide().then((guide) => guide.open(), ignore);
         return;
       case "open-settings":
         openSettings();
