@@ -15,6 +15,7 @@ import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { SmsService } from "../src/sms/service.ts";
 import type { EnrichedSmsMessage } from "../src/sms/types.ts";
 import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.ts";
+import { DeviceNotIdentifiedError } from "../src/scheduler.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
@@ -1566,13 +1567,13 @@ describe("TelegramBot notification outbox", () => {
 });
 
 /** A bot on a daemon core of any brand, in private chat 1001, English. */
-function cellularBot(core: FengSuiCore) {
+function cellularBot(core: FengSuiCore, locale: "en" | "zh-CN" = "en") {
   const dir = tempDir("fengsui-tg-cell-");
   const tg = createFakeTelegram();
   const api = new TelegramApi({ token: TOKEN, fetchImpl: tg.fetchImpl });
   const state = new TelegramStateStore({ filePath: path.join(dir, "telegram.json"), cipher: StorageCipher.fromSecret("bot_key") });
   const logs: string[] = [];
-  const bot = new TelegramBot({ api, core, state, sms: null, authToken: "dashboard_api_token", allowedChatIds: ["1001"], defaultCountryCode: "+353", locale: "en", log: (line) => logs.push(line) });
+  const bot = new TelegramBot({ api, core, state, sms: null, authToken: "dashboard_api_token", allowedChatIds: ["1001"], defaultCountryCode: "+353", locale, log: (line) => logs.push(line) });
   let updateId = 0;
   const message = (text: string, extra: Partial<NonNullable<TelegramUpdate["message"]>> = {}) =>
     bot.handleUpdate({ update_id: ++updateId, message: { message_id: 500 + updateId, chat: { id: 1001, type: "private" }, text, ...extra } });
@@ -1680,6 +1681,28 @@ describe("Telegram: cellular settings behind a confirm card", () => {
       await tg.callback(tg.card().buttons.find((data) => data.startsWith("nmok:")) ?? "nmok:missing");
       assert.match(tg.card().text, /The connection to the router is paused.*nothing was sent to the router.*Resume under Settings → Router/s, "the whole sentence, not its first 180 characters");
       assert.equal(router.mock.requests.length, before, "nothing reached the router");
+    } finally {
+      await tg.close();
+      await daemon.cleanup();
+    }
+  });
+
+  it("gives any other refusal of the scheduler whole and in the chat's language, as REST and MCP give it", async () => {
+    const router = zteRouter({ sim: true, simSlot: "0" });
+    const daemon = daemonOn("zte-goform", router.mock.fetchImpl, "http://192.168.0.1", ZTE_PASSWORD);
+    const tg = cellularBot(daemon.core, "zh-CN");
+    try {
+      await daemon.core.monitor.refreshTelemetry();
+      const refusal = new DeviceNotIdentifiedError();
+      // The write's own session found no model it could read: the scheduler refuses it before anything is written
+      daemon.core.controls.setNetworkMode = async () => {
+        throw refusal;
+      };
+      await tg.message("/netmode");
+      await tg.callback("nm:lte");
+      await tg.callback(tg.card().buttons.find((data) => data.startsWith("nmok:")) ?? "nmok:missing");
+      assert.ok(tg.card().text.includes(refusal.messageZh), "the Chinese sentence in a Chinese chat");
+      assert.ok(!tg.card().text.includes(refusal.messageEn.slice(0, 40)), "not the English one");
     } finally {
       await tg.close();
       await daemon.cleanup();
