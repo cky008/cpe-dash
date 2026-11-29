@@ -10,6 +10,7 @@ import { MCP_MAX_DELETE_PER_CALL, MCP_MAX_READ_PER_CALL, SMS_UNTRUSTED_NOTICE } 
 import { MCP_TOOLS, type ToolHandlers, operationRecord, providerOperation, runTool, toolDefinition } from "../operations/registry.ts";
 import { CpeApiError } from "../session-errors.ts";
 import { isRefusal } from "../scheduler.ts";
+import { numberLimit, oneOf, optionalString, requiredString, stringArray } from "../input/fields.ts";
 import { resolveRecipientPhone } from "./phone.ts";
 import type { SmsService } from "./service.ts";
 import type { SmsMessageRecord, SmsThreadSummary } from "./types.ts";
@@ -36,31 +37,17 @@ function neverSent(err: unknown): boolean {
   return err instanceof CpeControlValidationError || isRefusal(err) || err instanceof CpeApiError;
 }
 
+// The agents' field checks are the shared ones (src/input/fields.ts), in the same words as REST's
 function str(args: Record<string, unknown>, key: string, required: boolean, maxLength = 2000): string | undefined {
-  const value = args[key];
-  if (value === undefined && !required) return undefined;
-  if (typeof value !== "string" || (required && !value.trim())) {
-    throw new CpeControlValidationError(`Parameter "${key}" must be a${required ? " non-empty" : ""} string`);
-  }
-  if (value.length > maxLength) throw new CpeControlValidationError(`Parameter "${key}" exceeds ${maxLength} characters`);
-  return value;
+  return required ? requiredString(args, key, maxLength) : optionalString(args, key, maxLength);
 }
 
 function strArray(args: Record<string, unknown>, key: string, maxItems: number): string[] | undefined {
-  const value = args[key];
-  if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.some((v) => typeof v !== "string")) {
-    throw new CpeControlValidationError(`Parameter "${key}" must be an array of strings`);
-  }
-  if (value.length > maxItems) throw new CpeControlValidationError(`Parameter "${key}" accepts at most ${maxItems} items`);
-  return value as string[];
+  return stringArray(args, key, { maxItems });
 }
 
 function limit(args: Record<string, unknown>, fallback: number, max: number): number {
-  const value = args["limit"];
-  if (value === undefined) return fallback;
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new CpeControlValidationError('Parameter "limit" must be a number');
-  return Math.min(max, Math.max(1, Math.trunc(value)));
+  return numberLimit(args, "limit", { fallback, max });
 }
 
 function compactThread(t: SmsThreadSummary) {
@@ -175,10 +162,7 @@ export class SmsMcpTools implements McpToolProvider {
 
   readonly #handlers: ToolHandlers<"sms"> = {
     smsThreads: (args) => {
-      const filter = str(args, "filter", false, 16) ?? "all";
-      if (filter !== "all" && filter !== "unread" && filter !== "otp") {
-        throw new CpeControlValidationError('Parameter "filter" must be all, unread or otp');
-      }
+      const filter = oneOf(args, "filter", ["all", "unread", "otp"] as const, "all");
       const threads = this.sms.listThreads({ filter, search: str(args, "search", false, 100), limit: limit(args, 20, 50) });
       return { ok: true, untrustedDataNotice: UNTRUSTED_NOTICE, threads: threads.map(compactThread), status: this.sms.getStatus() };
     },
@@ -211,8 +195,7 @@ export class SmsMcpTools implements McpToolProvider {
       return { ok: true, preview, recipientKnown: known, wouldBeAllowed: this.sendPolicy === "any" || known };
     },
     smsSync: async (args) => {
-      const mode = str(args, "mode", false, 16) ?? "full";
-      if (mode !== "full" && mode !== "incremental") throw new CpeControlValidationError('Parameter "mode" must be full or incremental');
+      const mode = oneOf(args, "mode", ["full", "incremental"] as const, "full");
       return { ok: true, summary: await this.sms.sync(mode, { priority: "normal" }) };
     },
     smsSend: async (args) => await this.#send(args),

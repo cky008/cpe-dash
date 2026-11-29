@@ -1,6 +1,7 @@
 import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange } from "./access-plan.ts";
 import type { BandInput } from "./rf-bounds.ts";
 import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
+import { type Fields, optionalString, requiredString, stringArray } from "./input/fields.ts";
 import type { AntennaModeName, CellLockCandidate, CellLockCommand, FirewallSwitchState } from "./cpe-domain.ts";
 import { MAX_LOCK_CELLS, parseBandNumber } from "./rf-bounds.ts";
 import type { DriverCellLockTarget } from "./drivers/types.ts";
@@ -15,7 +16,7 @@ import { TimeSeriesValidationError, type TimeSeriesPreset } from "./timeseries.t
  * No Node built-ins: the static web demo validates its requests with the same guards.
  */
 
-type Args = Readonly<Record<string, unknown>>;
+type Args = Fields;
 
 const TIME_SERIES_PRESETS: ReadonlyArray<TimeSeriesPreset> = ["1h", "6h", "12h", "24h", "custom"];
 const ANTENNA_MODES: ReadonlyArray<AntennaModeName> = ["auto", "internal", "external", "hybrid"];
@@ -233,13 +234,13 @@ export function readTimeSeriesPreset(value: unknown): TimeSeriesPreset {
   return preset;
 }
 
+/** The longest text an access field takes (a MAC address, a device's name, a rule's id or times). */
+const MAX_ACCESS_FIELD_CHARS = 256;
+
 function readString(args: Args, key: string, opts: { optional: true }): string | undefined;
 function readString(args: Args, key: string, opts?: { optional?: false }): string;
 function readString(args: Args, key: string, opts: { optional?: boolean } = {}): string | undefined {
-  const value = args[key];
-  if (value === undefined && opts.optional) return undefined;
-  if (typeof value !== "string") throw new CpeControlValidationError(`"${key}" must be a string`);
-  return value;
+  return opts.optional ? optionalString(args, key, MAX_ACCESS_FIELD_CHARS) : requiredString(args, key, MAX_ACCESS_FIELD_CHARS);
 }
 
 function isRecord(value: unknown): value is Args {
@@ -247,7 +248,7 @@ function isRecord(value: unknown): value is Args {
 }
 
 function readRecord(value: unknown, key: string): Args {
-  if (!isRecord(value)) throw new CpeControlValidationError(`"${key}" must be an object`);
+  if (!isRecord(value)) throw new CpeControlValidationError(`Field "${key}" must be an object`);
   return value;
 }
 
@@ -256,7 +257,7 @@ export function readMacFilterEntries(args: Args, key: string): MacFilterEntry[] 
   const value = args[key];
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length > 256) {
-    throw new CpeControlValidationError(`"${key}" must be an array of { macAddress, name } (at most 256)`);
+    throw new CpeControlValidationError(`Field "${key}" must be an array of { macAddress, name } (at most 256)`);
   }
   return value.map((item, i) => {
     const entry = readRecord(item, `${key}[${i}]`);
@@ -286,11 +287,7 @@ export function readWifiMacFilterChange(args: Args): WifiAccessChange {
     return entries === undefined ? { kind: "mode", mode } : { kind: "mode", mode, entries };
   }
   const add = readMacFilterEntries(args, "add") ?? [];
-  const removeRaw = args["remove"] ?? [];
-  if (!Array.isArray(removeRaw) || removeRaw.some((m) => typeof m !== "string")) {
-    throw new CpeControlValidationError('"remove" must be an array of MAC addresses');
-  }
-  const remove = removeRaw.filter((m): m is string => typeof m === "string");
+  const remove = stringArray(args, "remove", { maxItems: 256 }) ?? [];
   if (add.length === 0 && remove.length === 0) {
     throw new CpeControlValidationError('Specify "mode", or "add" / "remove" entries');
   }

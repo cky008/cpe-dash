@@ -1,3 +1,4 @@
+import type { Fields } from "./input/fields.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 
 /**
@@ -11,7 +12,7 @@ import { CpeControlValidationError } from "./control-error.ts";
  * checked here and never kept in a log, a summary or a record.
  */
 
-type Args = Readonly<Record<string, unknown>>;
+type Args = Fields;
 
 // ── Network mode ─────────────────────────────────────────────────────────────
 

@@ -1,4 +1,5 @@
 import type { TokenPermission } from "../console-policy.ts";
+import type { Fields } from "../input/fields.ts";
 import { readOptionalBoolean } from "../control-input.ts";
 import type { ControlAction, ReadSection } from "../features.ts";
 import type { JsonSchemaProperty } from "../mcp-schema.ts";
@@ -16,7 +17,7 @@ export type DocLocale = "zh-CN" | "en";
 /** A line of the API reference, in both languages. */
 export type Text = Readonly<Record<DocLocale, string>>;
 /** A request's JSON body, its query string, or an MCP tool's arguments. */
-export type Fields = Readonly<Record<string, unknown>>;
+export type { Fields } from "../input/fields.ts";
 /**
  * The first layer of an operation's input check: the brand-neutral shape and range, before anything
  * is queued; throws `CpeControlValidationError` (each entry answers `VALIDATION_ERROR`).
