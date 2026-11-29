@@ -33,7 +33,8 @@ export function runBusy(button: HTMLButtonElement, task: () => Promise<void>): v
   if (button.disabled || isBusy(button)) return;
   // Held by place, so a redraw while the task runs keeps the new button busy too (see `mount`)
   const done = holdBusy(button);
-  task().finally(done);
+  // Not awaited: the button frees itself when the task ends; the task reports its own errors
+  void task().finally(done);
 }
 
 /** A section this model does not provide (multi-model phase 2), with the router's code when it gave one. */
