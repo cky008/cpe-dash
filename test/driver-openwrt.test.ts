@@ -499,6 +499,27 @@ describe("openwrt: session and Fibocom integration", () => {
   });
 });
 
+describe("openwrt: finding the modem's AT service", () => {
+  it("passes over a service that answers nothing and takes the one that answers", async () => {
+    const { client, calls } = openwrtRouter({ brand: "quectel", modemRpcObject: "modem_ctrl", silentRpcObjects: ["gl-modem"] });
+    const identity = await client.withSession((s) => s.identify());
+    assert.equal(identity?.model, "RM520N-GL", "ATI was read from the service that answered");
+    const atCalls = calls.filter((c) => c.object === "gl-modem" || c.object === "modem_ctrl");
+    const lastSilent = atCalls.map((c) => c.object).lastIndexOf("gl-modem");
+    assert.equal(lastSilent, 0, "asked once, then never again once the modem's own service answered");
+  });
+
+  it("takes a service that answers nothing when nothing else answers at all", async () => {
+    const { client, calls } = openwrtRouter({ brand: "quectel", modemRpcObject: "none", silentRpcObjects: ["gl-modem"] });
+    await client.withSession(async (s) => {
+      assert.equal((await s.identify()).model, "Quectel 5G Module", "no answer: the make's fallback name");
+      const before = calls.filter((c) => c.object === "modem_ctrl").length;
+      await s.telemetry().catch(() => null);
+      assert.equal(calls.filter((c) => c.object === "modem_ctrl").length, before, "the silent service stays the one used in the session");
+    });
+  });
+});
+
 describe("openwrt: telling the module's make apart", () => {
   it("names the make from ATI / CGMM text, or none", () => {
     assert.equal(modemBrandOf("Fibocom Wireless Inc.\nFM650-CN\nOK"), "fibocom");

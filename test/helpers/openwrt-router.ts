@@ -22,6 +22,8 @@ export interface UbusCall {
 export interface OpenwrtRouterOptions {
   brand?: "quectel" | "fibocom";
   modemRpcObject?: string;
+  /** Objects that take an AT command and answer it with nothing (a service of that name that is not the modem's). */
+  silentRpcObjects?: ReadonlyArray<string>;
   loginStatus?: number;
   loginPayload?: Record<string, unknown>;
   /** What `ATI` answers (default: the make's usual banner). */
@@ -222,6 +224,8 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
       if (cmd === "ATI") return reply({ at_cfg: { status: "1", res: "Quectel\nRM520N-GL\nRevision: RM520NGLAAR01A07M4G\n\nOK\n" } });
       return reply({ at_cfg: { status: "1", res: "OK\n" } });
     }
+
+    if (opts.silentRpcObjects?.includes(object) && (method === "send_at" || method === "at_cmd" || method === "at" || method === "send")) return reply({});
 
     // AT dispatch object
     if (object === rpcObj && (method === "send_at" || method === "at_cmd" || method === "at" || method === "send")) {

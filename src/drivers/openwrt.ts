@@ -263,12 +263,18 @@ export class OpenwrtUbusClient extends UbusRpc {
 
   /** Find the service that runs AT commands, with the read-only `probe`; its answer is returned. */
   async #resolveAtChannel(probe: string, timeoutMs?: number): Promise<string> {
+    // The first candidate whose answer has text in it is the modem's: one that answers nothing (a
+    // service of that name that is not the modem's) is passed over, and taken only when nothing else answers
+    let silent: UbusRpcCallTarget | null = null;
     for (const target of MODEM_RPC_CANDIDATES) {
       try {
         const res = await this.call(target.object, target.method, { [target.cmdKey]: probe }, timeoutMs);
         const text = extractAtResponse(res);
-        this.#resolvedModemRpc = target;
-        return text;
+        if (text !== "") {
+          this.#resolvedModemRpc = target;
+          return text;
+        }
+        silent ??= target;
       } catch {
         // try next candidate
       }
@@ -279,6 +285,10 @@ export class OpenwrtUbusClient extends UbusRpc {
       const text = await this.#qmodemAt(qmodem, probe, timeoutMs);
       this.#atViaQmodem = true;
       return text;
+    }
+    if (silent) {
+      this.#resolvedModemRpc = silent;
+      return "";
     }
     throw new CpeApiError("no-modem-rpc", "No known modem AT RPC service found on OpenWrt (tried gl-modem, modem_ctrl, QModem, at, modem, qmodem)");
   }
