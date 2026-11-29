@@ -1,4 +1,8 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
+import https from "node:https";
+import net from "node:net";
 import type { TLSSocket } from "node:tls";
 import type { AgentTestService } from "./agent-test-service.ts";
 import {
@@ -75,7 +79,9 @@ export class FengSuiHttpServer {
   readonly sseBus: SseEventBus;
   readonly mcpServer: FengSuiMcpServer;
 
-  #server: http.Server | null = null;
+  #server: net.Server | null = null;
+  /** The HTTP servers behind `#server` (one, or three with TLS), whose connections a close ends. */
+  #apps: Array<http.Server | https.Server> = [];
   readonly #auth: HttpAuthGuard;
   readonly settings: ConsoleSettings;
   readonly #audit: AuditLog | null;
@@ -128,7 +134,7 @@ export class FengSuiHttpServer {
       return { host: this.#config.webHost, port };
     }
 
-    const srv = http.createServer((req, res) => {
+    const handler = (req: IncomingMessage, res: ServerResponse): void => {
       void this.#handleRequest(req, res).catch((err: unknown) => {
         // A bug's message can carry internal detail: it goes to the daemon's log, the client gets a generic answer
         const where = `${req.method ?? "?"} ${((req.url ?? "").split("?")[0] ?? "").slice(0, 120)}`;
@@ -143,11 +149,34 @@ export class FengSuiHttpServer {
           res.end();
         }
       });
-    });
+    };
 
-    srv.headersTimeout = 10_000;
-    srv.requestTimeout = 15_000;
-    srv.maxConnections = 512;
+    const plain = tuneServer(http.createServer(handler));
+    let srv: net.Server = plain;
+    this.#apps = [plain];
+    const tlsFiles = this.#config.tls;
+    if (tlsFiles) {
+      const read = (file: string, name: string): string => {
+        try {
+          return fs.readFileSync(file, "utf8");
+        } catch (err) {
+          throw new Error(`${name} (${file}) cannot be read: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+        }
+      };
+      const cert = read(tlsFiles.certFile, "TLS_CERT_FILE");
+      const key = read(tlsFiles.keyFile, "TLS_KEY_FILE");
+      let secure: https.Server;
+      try {
+        secure = tuneServer(https.createServer({ cert, key, minVersion: "TLSv1.2" }, handler));
+      } catch (err) {
+        throw new Error(`TLS_CERT_FILE / TLS_KEY_FILE are not a PEM certificate and its key: ${err instanceof Error ? err.message : String(err)}`, { cause: err });
+      }
+      const upgrade = tuneServer(http.createServer(redirectToHttps));
+      this.#apps.push(secure, upgrade);
+      srv = servePlainAndTls({ secure, plainLoopback: plain, plainOther: upgrade });
+      for (const app of this.#apps) trackConnections(app);
+      this.#log(`[http] serving HTTPS; certificate SHA-256 ${new crypto.X509Certificate(cert).fingerprint256}`);
+    }
 
     await new Promise<void>((resolve, reject) => {
       srv.once("error", reject);
@@ -173,12 +202,20 @@ export class FengSuiHttpServer {
     this.#auth.stop();
     if (!this.#server) return;
     const srv = this.#server;
+    const apps = this.#apps;
     this.#server = null;
+    this.#apps = [];
     const closed = new Promise<void>((resolve) => {
       srv.close(() => resolve());
     });
-    const sweep = setInterval(() => srv.closeIdleConnections(), 50);
-    const force = setTimeout(() => srv.closeAllConnections(), graceMs);
+    // The servers behind a TLS front never listened: closing them only stops their timeout checks
+    for (const app of apps) if (app !== srv) app.close(() => undefined);
+    const sweep = setInterval(() => {
+      for (const app of apps) app.closeIdleConnections();
+    }, 50);
+    const force = setTimeout(() => {
+      for (const app of apps) app.closeAllConnections();
+    }, graceMs);
     try {
       await closed;
     } finally {
@@ -830,4 +867,61 @@ export class FengSuiHttpServer {
 
     this.#sendJson(res, outcome.status, rpcResponse);
   }
+}
+
+function tuneServer<T extends http.Server | https.Server>(srv: T): T {
+  srv.headersTimeout = 10_000;
+  srv.requestTimeout = 15_000;
+  srv.maxConnections = 512;
+  return srv;
+}
+
+/**
+ * Node starts an HTTP server's connection tracking, and with it the headers and request timeouts and
+ * `closeIdleConnections()`, when the server emits `listening`. A server that is handed its sockets by
+ * a front server never listens itself, so it is told it does.
+ */
+export function trackConnections(server: http.Server | https.Server): void {
+  server.emit("listening");
+}
+
+const LOOPBACK = /^(?:::ffff:)?127\.\d{1,3}\.\d{1,3}\.\d{1,3}$|^::1$/;
+
+/**
+ * One port for HTTPS and plain HTTP, told apart by the first byte a client sends (a TLS handshake
+ * starts with 0x16). Plain HTTP goes on to the console only from loopback, where the container's
+ * health check and the CLI ask; any other client is sent to the same address over HTTPS.
+ */
+export function servePlainAndTls(
+  servers: { secure: https.Server; plainLoopback: http.Server; plainOther: http.Server },
+  isLoopback: (remoteAddress: string) => boolean = (address) => LOOPBACK.test(address)
+): net.Server {
+  const front = net.createServer({ pauseOnConnect: true }, (socket) => {
+    socket.setTimeout(10_000, () => socket.destroy());
+    socket.once("data", (chunk: Buffer) => {
+      socket.setTimeout(0);
+      socket.pause();
+      socket.unshift(chunk);
+      const target = chunk[0] === 0x16 ? servers.secure : isLoopback(socket.remoteAddress ?? "") ? servers.plainLoopback : servers.plainOther;
+      target.emit("connection", socket);
+      process.nextTick(() => socket.resume());
+    });
+    socket.on("error", () => socket.destroy());
+    socket.resume();
+  });
+  front.maxConnections = 512;
+  return front;
+}
+
+/** Plain HTTP from the network when HTTPS is on: the same address over HTTPS (308 keeps a POST a POST). */
+export function redirectToHttps(req: IncomingMessage, res: ServerResponse): void {
+  const host = typeof req.headers.host === "string" ? req.headers.host : "";
+  const path = req.url ?? "/";
+  if (!/^[A-Za-z0-9.-]+(?::\d{1,5})?$|^\[[0-9A-Fa-f:.]+\](?::\d{1,5})?$/.test(host) || !path.startsWith("/") || path.startsWith("//")) {
+    res.writeHead(400, { "Content-Type": "text/plain; charset=utf-8", Connection: "close" });
+    res.end("This console is served over HTTPS.\n");
+    return;
+  }
+  res.writeHead(308, { Location: `https://${host}${path}`, "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store", Connection: "close" });
+  res.end("This console is served over HTTPS.\n");
 }

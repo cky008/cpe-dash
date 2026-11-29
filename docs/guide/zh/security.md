@@ -10,12 +10,31 @@ order: 17
 ## 不要直接暴露到公网
 
 > [!CAUTION]
-> 不要在路由器上把 `18384` 端口转发到公网，也不要给这台机器开 DMZ。控制台使用普通 HTTP，登录密码和会话会以明文经过网络。
+> 不要在路由器上把 `18384` 端口转发到公网，也不要给这台机器开 DMZ。除非[打开 HTTPS](#https)，控制台使用普通 HTTP，登录密码、会话、令牌和短信验证码都会以明文经过网络。
 
 要在外面访问，用下面任意一种：
 
 - **Tailscale 或其他 VPN**（最简单）：手机连上 VPN 后访问 NAS 的内网地址。`*.ts.net` 主机名默认就被允许。
 - **HTTPS 反向代理**：例如群晖自带的反向代理、Caddy、Nginx，并且设置一个足够强的控制台密码。
+
+<a id="https"></a>
+
+## 用 HTTPS 提供控制台
+
+普通 HTTP 能被同一网络里的任何设备读到，包括同一 Wi-Fi 里被攻破的摄像头或电视。要在内网也加密，给烽燧一份证书和它的私钥（PEM 文件）：
+
+1. 生成证书，例如用 `mkcert`、`tailscale cert`、自己的 CA，或者自签名：
+   ```bash
+   mkdir -p data/tls
+   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+     -keyout data/tls/key.pem -out data/tls/cert.pem -subj "/CN=fengsui" \
+     -addext "subjectAltName=IP:192.168.1.10"
+   ```
+   把 `192.168.1.10` 换成你打开控制台用的地址，并让容器用户（`PUID`）能读这两个文件。
+2. 在 `.env` 里设置 `TLS_CERT_FILE=/app/data/tls/cert.pem` 和 `TLS_KEY_FILE=/app/data/tls/key.pem`（容器内的路径），然后重建容器。
+3. 打开 `https://<NAS 地址>:18384`。守护进程启动时会在日志里打印证书的 SHA-256 指纹；用自签名证书时，先和浏览器显示的指纹比对一致再信任。
+
+HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器的健康检查和 `cpe-dash` 命令用它），其他设备会被转到 HTTPS 地址。HTTPS 下登录 Cookie 带 `Secure`。
 
 <a id="reverse-proxy"></a>
 

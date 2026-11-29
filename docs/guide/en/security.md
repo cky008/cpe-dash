@@ -10,12 +10,31 @@ FengSui can modify your router and read your SMS messages, so treat it with the 
 ## Do not expose directly to the public internet
 
 > [!CAUTION]
-> Do not forward port `18384` to the public internet on your router, and do not place this machine in a DMZ. The console uses plain HTTP, so login passwords and sessions travel over the network unencrypted.
+> Do not forward port `18384` to the public internet on your router, and do not place this machine in a DMZ. Unless you [turn on HTTPS](#https), the console uses plain HTTP, so login passwords, sessions, tokens and SMS codes travel over the network unencrypted.
 
 To access the console remotely, use either of the following approaches:
 
 - **Tailscale or another VPN** (simplest): Connect your phone or laptop to the VPN, then access the local NAS IP address. Hostnames matching `*.ts.net` are allowed by default.
 - **HTTPS reverse proxy**: Use tools such as Synology's built-in reverse proxy, Caddy, or Nginx, and configure a strong console password.
+
+<a id="https"></a>
+
+## Serve the console over HTTPS
+
+Plain HTTP can be read by any device on the same network, including a compromised camera or TV on the same Wi-Fi. To encrypt the console on your LAN, give FengSui a certificate and its key (PEM files):
+
+1. Make them, for example with `mkcert`, `tailscale cert`, your own CA, or a self-signed pair:
+   ```bash
+   mkdir -p data/tls
+   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 825 \
+     -keyout data/tls/key.pem -out data/tls/cert.pem -subj "/CN=fengsui" \
+     -addext "subjectAltName=IP:192.168.1.10"
+   ```
+   Replace `192.168.1.10` with the address you open the console at. Make the files readable by the container user (`PUID`).
+2. In `.env`, set `TLS_CERT_FILE=/app/data/tls/cert.pem` and `TLS_KEY_FILE=/app/data/tls/key.pem` (paths inside the container), then recreate the container.
+3. Open `https://<nas-ip>:18384`. The daemon's log shows the certificate's SHA-256 fingerprint at start-up: with a self-signed certificate, compare it with the one your browser shows before you trust it.
+
+HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine itself (the container's health check and the `cpe-dash` commands use it); any other device is sent to the HTTPS address. Over HTTPS the login cookie carries `Secure`.
 
 <a id="reverse-proxy"></a>
 

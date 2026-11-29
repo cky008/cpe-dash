@@ -6,6 +6,8 @@ import { once } from "node:events";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import http, { type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from "node:http";
+import https from "node:https";
+import net from "node:net";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -21,6 +23,9 @@ import { computeScram } from "../src/protocols/hilink/crypto.ts";
 import {
   constantTimeSecretMatch,
   FengSuiHttpServer,
+  redirectToHttps,
+  servePlainAndTls,
+  trackConnections,
 } from "../src/http-server.ts";
 import { FengSuiMcpServer } from "../src/mcp-server.ts";
 import {
@@ -38,6 +43,7 @@ import type { AppConfig } from "../src/types.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 import { mockConnection } from "./helpers/connection.ts";
 import { testHttpServer } from "./helpers/http-server.ts";
+import { selfSignedCertificate } from "./helpers/self-signed.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 function rawHttpRequest(opts: {
@@ -280,6 +286,8 @@ async function createTestHttpServer(opts: {
   nonExistentStaticDir?: boolean;
   sessionTtlMs?: number;
   log?: (line: string) => void;
+  /** Serve HTTPS with this certificate and key (PEM). */
+  tls?: { cert: string; key: string };
 } = {}): Promise<TestServerContext> {
   const tmpDir = tempDir("fengsui-http-test-");
   const staticDir = opts.nonExistentStaticDir
@@ -313,8 +321,13 @@ async function createTestHttpServer(opts: {
     `TRUSTED_PROXIES=${opts.trustedProxies ?? "127.0.0.1"}`,
     `SSE_MAX_CLIENTS=${opts.sseMaxClients ?? 16}`,
     `SESSION_TTL_MS=${opts.sessionTtlMs ?? 86400000}`,
-  ].join("\n");
-  fs.writeFileSync(envPath, dummyEnv, "utf8");
+  ];
+  if (opts.tls) {
+    fs.writeFileSync(path.join(tmpDir, "cert.pem"), opts.tls.cert, "utf8");
+    fs.writeFileSync(path.join(tmpDir, "key.pem"), opts.tls.key, "utf8");
+    dummyEnv.push(`TLS_CERT_FILE=${path.join(tmpDir, "cert.pem")}`, `TLS_KEY_FILE=${path.join(tmpDir, "key.pem")}`);
+  }
+  fs.writeFileSync(envPath, dummyEnv.join("\n"), "utf8");
 
   const config = loadConfig({ envPath, ignoreProcessEnv: true });
   const mockFetch = createMockCpeFetch({
@@ -625,6 +638,105 @@ describe("constantTimeSecretMatch utility", () => {
     assert.equal(constantTimeSecretMatch("wrong_token", "my_secret_token"), false);
     assert.equal(constantTimeSecretMatch("", "my_secret_token"), false);
     assert.equal(constantTimeSecretMatch("my_secret_token", ""), false);
+  });
+});
+
+/** A request over HTTPS that trusts the test's self-signed certificate (fetch cannot be told to). */
+function httpsRequest(url: string, init: { method?: string; headers?: Record<string, string>; body?: string; ca: string }): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = https.request(url, { method: init.method ?? "GET", headers: init.headers ?? {}, ca: init.ca, servername: "localhost" }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk: string) => (body += chunk));
+      res.on("end", () => resolve({ status: res.statusCode ?? 0, headers: res.headers, body }));
+    });
+    req.on("error", reject);
+    req.end(init.body);
+  });
+}
+
+describe("FengSuiHttpServer over HTTPS (TLS_CERT_FILE / TLS_KEY_FILE)", () => {
+  it("serves HTTPS and loopback plain HTTP on one port, and logs the certificate's fingerprint", async () => {
+    const identity = selfSignedCertificate("localhost");
+    const logged: string[] = [];
+    const fx = await createTestHttpServer({ tls: identity, log: (line) => logged.push(line) });
+    try {
+      const secureBase = `https://127.0.0.1:${fx.port}`;
+      assert.ok(logged.some((line) => line.includes(identity.fingerprint256.replace(/(..)(?!$)/g, "$1:"))), "the certificate's fingerprint is logged");
+      const health = await httpsRequest(`${secureBase}/api/health`, { ca: identity.cert });
+      assert.equal(health.status, 200);
+      assert.equal((await fetch(`${fx.baseUrl}/api/health`)).status, 200, "the health check and the CLI still ask over loopback HTTP");
+
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("takes the certificate and the key together, or neither", () => {
+    const load = (overrides: Record<string, string>) => loadConfig({ envPath: "/nonexistent/.env", ignoreProcessEnv: true, overrides: { API_TOKEN: "test_api_token_abc", ...overrides } });
+    assert.equal(load({}).tls, null, "plain HTTP by default");
+    assert.deepEqual(load({ TLS_CERT_FILE: " /app/data/tls/cert.pem ", TLS_KEY_FILE: "/app/data/tls/key.pem" }).tls, { certFile: "/app/data/tls/cert.pem", keyFile: "/app/data/tls/key.pem" });
+    assert.throws(() => load({ TLS_CERT_FILE: "/app/data/tls/cert.pem" }), /TLS_CERT_FILE and TLS_KEY_FILE go together/);
+    assert.throws(() => load({ TLS_KEY_FILE: "/app/data/tls/key.pem" }), /go together/);
+  });
+
+  it("refuses to start with a certificate it cannot read or use, naming the setting", async () => {
+    const identity = selfSignedCertificate("localhost");
+    const dir = tempDir("fengsui-tls-bad-");
+    try {
+      fs.writeFileSync(path.join(dir, "cert.pem"), "not a certificate", "utf8");
+      fs.writeFileSync(path.join(dir, "key.pem"), identity.key, "utf8");
+      const serverWith = (certFile: string) => {
+        const config = loadConfig({
+          envPath: "/nonexistent/.env",
+          ignoreProcessEnv: true,
+          overrides: {
+            API_TOKEN: "test_api_token_abc",
+            DATA_ENCRYPTION_KEY: "tls_test_data_key",
+            WEB_HOST: "127.0.0.1",
+            WEB_PORT: "0",
+            STATE_FILE: path.join(dir, "state.json"),
+            TLS_CERT_FILE: certFile,
+            TLS_KEY_FILE: path.join(dir, "key.pem"),
+          },
+        });
+        return testHttpServer({ config, core: {} as FengSuiCore, sseBus: new SseEventBus({ heartbeatMs: 2000, maxClients: 1, maxClientsPerIp: 1 }), mcpServer: {} as FengSuiMcpServer });
+      };
+      await assert.rejects(serverWith(path.join(dir, "absent.pem")).listen(), /TLS_CERT_FILE \(.*absent\.pem\) cannot be read/);
+      await assert.rejects(serverWith(path.join(dir, "cert.pem")).listen(), /TLS_CERT_FILE \/ TLS_KEY_FILE are not a PEM certificate/);
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
+  it("sends a plain HTTP client from the network to HTTPS, and refuses a Host it cannot send it to", async () => {
+    const identity = selfSignedCertificate("localhost");
+    const secure = https.createServer({ cert: identity.cert, key: identity.key }, (_req, res) => res.end("secure"));
+    const local = http.createServer((_req, res) => res.end("local"));
+    const other = http.createServer(redirectToHttps);
+    // The redirect is the server's own: served here to a loopback client taken for a remote one
+    for (const server of [secure, local, other]) trackConnections(server);
+    const front = servePlainAndTls({ secure, plainLoopback: local, plainOther: other }, () => false);
+    await new Promise<void>((resolve) => front.listen(0, "127.0.0.1", resolve));
+    try {
+      const port = (front.address() as { port: number }).port;
+      const answer = await fetch(`http://127.0.0.1:${port}/console?tab=sms`, { method: "POST", redirect: "manual" });
+      assert.equal(answer.status, 308);
+      assert.equal(answer.headers.get("location"), `https://127.0.0.1:${port}/console?tab=sms`);
+      const raw = await new Promise<string>((resolve, reject) => {
+        const socket = net.connect(port, "127.0.0.1", () => socket.end("GET / HTTP/1.1\r\nHost: evil.example/x\r\n\r\n"));
+        let text = "";
+        socket.on("data", (chunk) => (text += chunk.toString()));
+        socket.on("end", () => resolve(text));
+        socket.on("error", reject);
+      });
+      assert.match(raw, /^HTTP\/1\.1 400/);
+      assert.equal((await httpsRequest(`https://127.0.0.1:${port}/`, { ca: identity.cert })).body, "secure");
+    } finally {
+      const closed = new Promise<void>((resolve) => front.close(() => resolve()));
+      for (const server of [secure, local, other]) server.closeAllConnections();
+      await closed;
+    }
   });
 });
 

@@ -394,6 +394,10 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
   const webEnabled = parseBool(get("WEB_ENABLED", "WEB_UI_ENABLED"), true);
   const webPort = Math.max(0, parseIntSafe(get("WEB_PORT"), 18384));
   const webHost = get("WEB_HOST") ?? "0.0.0.0";
+  const tlsCertFile = get("TLS_CERT_FILE")?.trim() ?? "";
+  const tlsKeyFile = get("TLS_KEY_FILE")?.trim() ?? "";
+  if (Boolean(tlsCertFile) !== Boolean(tlsKeyFile)) throw new Error("TLS_CERT_FILE and TLS_KEY_FILE go together: set both for HTTPS, or neither");
+  const tls = tlsCertFile ? { certFile: tlsCertFile, keyFile: tlsKeyFile } : null;
   const defaultLocale = normalizeLocale(get("DEFAULT_LOCALE"), "zh-CN");
 
   const mcpHttpEnabled = parseBool(get("MCP_HTTP_ENABLED"), true);
@@ -477,6 +481,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     webEnabled,
     webPort,
     webHost,
+    tls,
     defaultLocale,
     mcpHttpEnabled,
     mcpAllowMutations,

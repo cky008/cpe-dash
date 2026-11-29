@@ -44,6 +44,7 @@ These settings are imported only on the **first startup**. After that, values in
 | :--- | :--- | :--- |
 | `WEB_ENABLED` | `true` | Whether to start the web console, API, and MCP. When set to `false`, FengSui only polls metrics, syncs SMS, and sends notifications |
 | `WEB_HOST` / `WEB_PORT` | `0.0.0.0` / `18384` | Listen address and port. Under Docker, `WEB_PORT` determines the host port |
+| `TLS_CERT_FILE` / `TLS_KEY_FILE` | Empty | A PEM certificate and its key: the console is served over HTTPS on `WEB_PORT`, and plain HTTP on that port answers only the machine itself. Set both or neither (see [Serve the console over HTTPS](security.md#https)) |
 | `ALLOWED_HOSTS` | Empty | Additional permitted hostnames, such as `cpe.example.com`. Local network IPs, `localhost`, `*.local`, `*.lan`, `*.internal`, and `*.ts.net` are always allowed |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | Reverse proxy IP addresses or subnets. FengSui trusts `X-Forwarded-For` and `X-Forwarded-Proto` only for requests from these addresses (see [Security and privacy](security.md#access-behind-a-reverse-proxy)) |
 | `SESSION_TTL_MS` | `86400000` | Console login session duration (24 hours) |

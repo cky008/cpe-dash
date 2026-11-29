@@ -31,6 +31,12 @@ export interface AppConfig {
   webEnabled: boolean;
   webPort: number;
   webHost: string;
+  /**
+   * `TLS_CERT_FILE` / `TLS_KEY_FILE` (PEM): serve the console over HTTPS on `WEB_PORT`. Plain HTTP on
+   * that port then answers only loopback clients (the health check, the CLI); others are sent to HTTPS.
+   * `null` when unset: plain HTTP as before.
+   */
+  tls: { certFile: string; keyFile: string } | null;
   defaultLocale: SupportedLocale;
   mcpHttpEnabled: boolean;
   mcpAllowMutations: boolean;
