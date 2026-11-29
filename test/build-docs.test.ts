@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { buildDocsSite, inlineDiagram, webpSize } from "../scripts/build-docs.ts";
+import { SPECULATION_RULES, buildDocsSite, inlineDiagram, webpSize } from "../scripts/build-docs.ts";
 import { escapeHtml } from "../scripts/markdown.ts";
 import { SHOWCASE_THEMES, showcaseImage } from "../scripts/site-home.ts";
 import { THEME_META } from "../web/src/core/prefs.ts";
@@ -127,16 +127,28 @@ describe("documentation site (scripts/build-docs.ts)", () => {
   it("keeps to its CSP: no inline script or style, and no outside script, style or font", () => {
     for (const file of htmlFiles(site)) {
       const html = fs.readFileSync(file, "utf8");
-      assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self';/, file);
+      assert.match(html, /<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'inline-speculation-rules'; style-src 'self';/, file);
       assert.doesNotMatch(html, /\sstyle="/, `${file}: inline style attribute`);
       for (const m of html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)) {
         const attrs = m[1] ?? "";
         if (attrs.includes('type="application/ld+json"')) continue;
+        // Speculation rules are data, the one inline script CSP lets through ('inline-speculation-rules')
+        if (attrs === ' type="speculationrules"') {
+          assert.deepEqual(JSON.parse(m[2] ?? ""), SPECULATION_RULES, file);
+          continue;
+        }
         assert.match(attrs, /src="[^"]*assets\/site\.[0-9a-f]{10}\.js"/, `${file}: only the site's own script`);
         assert.equal(m[2]?.trim(), "", `${file}: inline script`);
       }
       assert.doesNotMatch(html, /<link rel="stylesheet" href="https?:/, file);
     }
+  });
+
+  it("prefetches a same-site page when the reader is about to open it, never one that opens in a new tab", () => {
+    assert.deepEqual(SPECULATION_RULES, {
+      prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { selector_matches: "[target=_blank]" } }] }, eagerness: "moderate" }],
+    });
+    for (const file of htmlFiles(site)) assert.ok(fs.readFileSync(file, "utf8").includes('<script type="speculationrules">'), file);
   });
 
   it("gives search engines what they need when the site URL is known, and nothing absolute otherwise", () => {

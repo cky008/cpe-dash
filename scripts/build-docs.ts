@@ -28,8 +28,17 @@ export const SPONSOR_URLS = { github: "https://github.com/sponsors/cky008", coff
 const SITE_NAME = "烽燧 FengSui";
 /** Other names people search for: Google reads "fengsui" alone as a misspelling of "feng shui". */
 const ALTERNATE_NAMES = ["FengSui", "烽燧", "cpe-dash"];
+/**
+ * Prefetch a page of the site when the reader is about to open it (hover or press, "moderate"), never a
+ * link that opens in a new tab. Prefetch only: a prerender would run the page's script unseen. Browsers
+ * without speculation rules ignore the script, and CSP lets it through as 'inline-speculation-rules'.
+ */
+export const SPECULATION_RULES = {
+  prefetch: [{ where: { and: [{ href_matches: "/*" }, { not: { selector_matches: "[target=_blank]" } }] }, eagerness: "moderate" }],
+};
+const SPECULATION_SCRIPT = `<script type="speculationrules">${JSON.stringify(SPECULATION_RULES)}</script>`;
 const CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'";
+  "default-src 'self'; script-src 'self' 'inline-speculation-rules'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'";
 const ICONS_USED = ["i-signal", "i-lock", "i-inbox", "i-network", "i-bell", "i-cpu", "i-eye", "i-shield", "i-key", "i-layers", "i-search", "i-sun", "i-moon", "i-copy", "i-github", "i-languages", "i-x", "i-heart"];
 const MENU_ICON = '<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M4 12h16"/><path d="M4 18h16"/></symbol>';
 
@@ -392,6 +401,7 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
         `<link rel="icon" href="${r}favicon.svg" type="image/svg+xml">`,
         `<link rel="stylesheet" href="${r}${cssFile}">`,
         `<script src="${r}${jsFile}" defer></script>`,
+        SPECULATION_SCRIPT,
         meta.jsonLd ? `<script type="application/ld+json">${meta.jsonLd}</script>` : "",
       ]
         .filter(Boolean)
@@ -569,6 +579,7 @@ ${searchDialog}
 <link rel="icon" href="${siteBase}favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="${siteBase}${cssFile}">
 <script src="${siteBase}${jsFile}" defer></script>
+${SPECULATION_SCRIPT}
 </head>
 <body>
 ${icons}
