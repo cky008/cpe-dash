@@ -76,7 +76,7 @@ export const LIVE_CAPACITY = 720;
 
 export function initialState(): AppState {
   return {
-    sse: { state: "stopped", attempt: 0, nextRetryAtMs: null },
+    sse: { state: "stopped", attempt: 0, nextRetryAtMs: null, downSinceMs: null },
     scheduler: null,
     selfHeal: null,
     avoidance: null,

@@ -479,6 +479,26 @@ describe("web core: SSE reconnect state machine", () => {
     assert.equal(h.statuses.at(-1)?.attempt, 0);
   });
 
+  it("remembers when the live connection was lost, across attempts, until it is live again", async () => {
+    const h = sseHarness(async () => true);
+    h.client.start();
+    assert.equal(h.statuses.at(-1)?.downSinceMs, null, "a first connection was never lost");
+    h.sources[0]?.emit("hello", "{}");
+    h.sources[0]?.emit("error");
+    assert.equal(h.statuses.at(-1)?.downSinceMs, 1_000, "set when it drops");
+    assert.equal(h.statuses.at(-1)?.nextRetryAtMs, null, "no next try while the session is checked");
+    await tick();
+    h.flushTimers();
+    h.sources[1]?.emit("error");
+    await tick();
+    assert.equal(h.statuses.at(-1)?.downSinceMs, 1_000, "kept by a later attempt");
+    h.flushTimers();
+    h.sources[2]?.emit("hello", "{}");
+    assert.equal(h.statuses.at(-1)?.downSinceMs, null, "cleared once live");
+    h.client.stop();
+    assert.equal(h.statuses.at(-1)?.downSinceMs, null);
+  });
+
   it("stops for good when the session is gone, and stop() clears pending retries", async () => {
     const gone = sseHarness(async () => false);
     gone.client.start();

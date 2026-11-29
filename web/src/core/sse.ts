@@ -64,8 +64,10 @@ export interface SseStatus {
   state: SseConnectionState;
   /** Consecutive failed attempts since the last `hello`. */
   attempt: number;
-  /** When the next reconnect fires (`reconnecting` only). */
+  /** When the next reconnect fires (`reconnecting` only; null while it checks the session first). */
   nextRetryAtMs: number | null;
+  /** When the live connection was lost (null while live, connecting for the first time or stopped). */
+  downSinceMs: number | null;
 }
 
 /** One parsed frame, discriminated by name so a `switch` narrows the payload. */
@@ -102,6 +104,7 @@ export class SseClient {
   #source: EventSourceLike | null = null;
   #retryTimer: unknown = null;
   #attempt = 0;
+  #downSinceMs: number | null = null;
   #generation = 0;
   #state: SseConnectionState = "stopped";
 
@@ -120,11 +123,13 @@ export class SseClient {
   start(): void {
     if (this.#state !== "stopped" && this.#state !== "unauthorized") return;
     this.#attempt = 0;
+    this.#downSinceMs = null;
     this.#open("connecting");
   }
 
   stop(): void {
     this.#teardown();
+    this.#downSinceMs = null;
     this.#setStatus("stopped", null);
   }
 
@@ -145,6 +150,7 @@ export class SseClient {
         if (generation !== this.#generation) return;
         if (name === "hello") {
           this.#attempt = 0;
+          this.#downSinceMs = null;
           this.#setStatus("live", null);
         }
         this.#dispatch(name, event.data);
@@ -174,6 +180,7 @@ export class SseClient {
     this.#source = null;
     // A new generation: late frames from the closed stream are ignored from here on
     const generation = ++this.#generation;
+    this.#downSinceMs ??= this.#now();
     this.#setStatus("reconnecting", null);
     let authenticated = true;
     try {
@@ -209,6 +216,6 @@ export class SseClient {
 
   #setStatus(state: SseConnectionState, nextRetryAtMs: number | null): void {
     this.#state = state;
-    this.#opts.onStatus({ state, attempt: this.#attempt, nextRetryAtMs });
+    this.#opts.onStatus({ state, attempt: this.#attempt, nextRetryAtMs, downSinceMs: this.#downSinceMs });
   }
 }

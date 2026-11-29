@@ -307,6 +307,9 @@ describe("the console in a browser", () => {
     const resumeBanner = '#bannerArea [data-action="resume-connection"]';
     await page.waitUntil(`Boolean(document.querySelector(${literal(resumeBanner)}))`, "the pause banner");
     assert.match(await page.evaluate<string>(`document.getElementById(${literal("sessionPill")})?.textContent ?? ""`), /Paused/);
+    // The banner's title is announced from a region that was there before it, and the banner itself is no live region
+    assert.equal(await page.evaluate<string>("document.getElementById('bannerLive').textContent"), "The connection to the router is paused");
+    assert.equal(await page.evaluate<number>("document.querySelectorAll('#bannerArea [role]').length"), 0);
 
     await page.click(resumeBanner);
     await until(() => !d.stack.scheduler.getStatus().pause.active, "the daemon to resume");
