@@ -108,7 +108,7 @@ describe("MCP and experimental writes", () => {
       const names = listed.map((t) => t.name).filter((name) => ROUTER_WRITES.includes(name));
       assert.deepEqual(names, ["lock_band", "unlock_rf_locks", "reconnect_cellular", "reboot_cpe", "send_sms", "mark_sms_read", "delete_sms"]);
       for (const tool of listed.filter((t) => names.includes(t.name))) {
-        assert.match(tool.description, new RegExp(`^EXPERIMENTAL on this router \\(${MODEL}, a model FengSui was not verified on; FengSui sends this write once`), tool.name);
+        assert.match(tool.description, new RegExp(`^EXPERIMENTAL on this router \\(model "${MODEL}" as the router reports it, a model FengSui was not verified on; FengSui sends this write once`), tool.name);
         assert.doesNotMatch(tool.description, /its owner turned this write on/, tool.name);
       }
       assert.ok(listed.some((t) => t.name === "upsert_contact"));
@@ -155,7 +155,7 @@ describe("MCP and experimental writes", () => {
       const names = listed.map((t) => t.name).filter((name) => ROUTER_WRITES.includes(name));
       assert.deepEqual(names, ["lock_band", "unlock_rf_locks", "reboot_cpe", "send_sms", "mark_sms_read", "delete_sms"]);
       for (const tool of listed.filter((t) => names.includes(t.name))) {
-        assert.match(tool.description, new RegExp(`^EXPERIMENTAL on this router \\(${MODEL}`), tool.name);
+        assert.match(tool.description, new RegExp(`^EXPERIMENTAL on this router \\(model "${MODEL}"`), tool.name);
         assert.ok(tool.inputSchema.required?.includes("confirm") && tool.inputSchema.properties["confirm"] !== undefined, `${tool.name} asks for confirm`);
       }
       const lockBand = listed.find((t) => t.name === "lock_band");

@@ -12,6 +12,7 @@ import { mcpBinding, operationActions, operationRecord, toolDefinition, toolOper
 import { type AvoidanceBroadcastPayload, DeviceReadOnlyError, type MutexSessionScheduler } from "./scheduler.ts";
 import { refusalOf } from "./refusal.ts";
 import type { SelfHealStatus } from "./self-heal-status.ts";
+import { inertRouterText } from "./firmware.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
 /**
@@ -174,6 +175,15 @@ export interface FengSuiMcpServerOptions {
  * This class is the protocol engine (versions, routing headers, confirmation and schema gates, the
  * mutation switch, error mapping); the tools and resources come from `McpToolProvider`s.
  */
+/**
+ * The router's model as an agent reads it in a tool description or the instructions: what the router
+ * reports, as inert text in quotes and said to be the router's, so a tampered answer cannot read as
+ * an instruction (audit 3.7).
+ */
+export function routerModelForAgents(model: string | null | undefined): string {
+  return `model "${inertRouterText(model ?? "")}" as the router reports it`;
+}
+
 export class FengSuiMcpServer {
   readonly #allowMutations: () => boolean;
   /** `CoreMcpTools` followed by the configured domain providers, in listing order. */
@@ -235,7 +245,7 @@ export class FengSuiMcpServer {
     const closed = needs.find((need) => gateRefuses(need.access)) ?? null;
     if (closed) return { definition: null, refused: closed.feature, disabled: closed.access === "disabled" };
     const experimental = needs.some((need) => need.access === "experimental");
-    const model = device.snapshot().model ?? "?";
+    const model = routerModelForAgents(device.snapshot().model);
     // A brand with a driver of its own writes that driver's forms, not the generic ones of an unverified model
     const generic = (op === null ? undefined : mcpBinding(op).onUnverified?.(tool, { lteBands: device.experimentalLteBands, ownDriver: !this.#scheduler.driver.hasVerifiedModel })) ?? tool;
     return {
@@ -371,7 +381,7 @@ export class FengSuiMcpServer {
 
   #instructions(): string {
     const device = this.#scheduler.device;
-    const model = device.snapshot().model ?? "?";
+    const model = routerModelForAgents(device.snapshot().model);
     const open = WRITE_FEATURES.filter((feature) => !gateRefuses(device.writeAccess(feature)));
     let unverified: string[] = [];
     if (device.writes === "experimental") {

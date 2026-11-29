@@ -693,7 +693,7 @@ describe("driver runtime: what an agent is told on another brand's router", () =
       const instructions = String((await rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"]);
       assert.doesNotMatch(instructions, /Huawei|H168|192\.168\.8\.1/, "written for the router that is connected");
       assert.match(instructions, /Never sign in to the router yourself/);
-      assert.match(instructions, /This router \(MC888\) is a model FengSui was not verified on/);
+      assert.match(instructions, /This router \(model "MC888" as the router reports it\) is a model FengSui was not verified on/);
       const status = await tool("get_cpe_session_status");
       assert.doesNotMatch(status.description, /192\.168\.8\.1|108006/, "no other router's address or error codes");
       assert.match(status.inputSchema.properties["probeLive"]?.description ?? "", /Huawei routers only/);
@@ -707,7 +707,7 @@ describe("driver runtime: what an agent is told on another brand's router", () =
     try {
       const lockBand = await tool("lock_band");
       assert.deepEqual(Object.keys(lockBand.inputSchema.properties), ["lteBands", "nrBands", "confirm"]);
-      assert.match(lockBand.description, /^EXPERIMENTAL on this router \(MC888, a model FengSui was not verified on/);
+      assert.match(lockBand.description, /^EXPERIMENTAL on this router \(model "MC888" as the router reports it, a model FengSui was not verified on/);
       assert.doesNotMatch(lockBand.description, /H168-383|no NR band on this model|none advertised/);
       assert.doesNotMatch(lockBand.inputSchema.properties["lteBands"]?.description ?? "", /B1, B3, B5|none advertised/, "no other router's band list");
       const locked = (await rpc("tools/call", { name: "lock_band", arguments: { nrBands: ["N78"], confirm: true } })) as unknown as {

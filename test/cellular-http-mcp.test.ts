@@ -234,7 +234,7 @@ describe("MCP: the cellular settings", () => {
       );
       for (const tool of listed.slice(1)) {
         assert.ok(tool.inputSchema.required?.includes("confirm"), tool.name);
-        assert.match(tool.description, /^EXPERIMENTAL on this router \(MC888, a model FengSui was not verified on/, tool.name);
+        assert.match(tool.description, /^EXPERIMENTAL on this router \(model "MC888" as the router reports it, a model FengSui was not verified on/, tool.name);
       }
       assert.equal(listed[0]?.annotations?.readOnlyHint, true);
       // Every write tool maps to one feature of the gate, and every feature has a tool
