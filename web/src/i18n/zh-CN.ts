@@ -112,6 +112,7 @@ export const zhCN = {
   "banner.drift_title": "锁定配置与路由器实际状态不一致",
 
   "op.title": "运营商与 SIM",
+  "op.signal_bars": "信号 {level}/4 格",
   "op.sim": "SIM",
   "op.sim_ready": "就绪",
   "op.sim_invalid": "无效",

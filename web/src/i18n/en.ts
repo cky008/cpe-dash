@@ -114,6 +114,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "banner.drift_title": "Applied lock differs from what the router reports",
 
   "op.title": "Operator & SIM",
+  "op.signal_bars": "Signal {level} of 4 bars",
   "op.sim": "SIM",
   "op.sim_ready": "Ready",
   "op.sim_invalid": "Invalid",

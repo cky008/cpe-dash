@@ -120,7 +120,8 @@ export function mountTopology(ctx: AppContext): void {
       showOffline = offlineToggle.checked;
       render();
     });
-    agoLabel = h("span", { class: "text-[0.6875rem] faint hidden md:inline" });
+    // On every width: on a phone it is the card's only sign of how old the list is
+    agoLabel = h("span", { class: "text-[0.6875rem] faint" });
 
     let body: HTMLElement;
     if (missing) {

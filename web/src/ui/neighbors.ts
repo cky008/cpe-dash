@@ -136,7 +136,8 @@ export function mountNeighbors(ctx: AppContext): void {
         return button;
       })
     );
-    agoLabel = h("span", { class: "text-[0.6875rem] faint hidden md:inline" });
+    // On every width: on a phone it is the card's only sign of how old the list is
+    agoLabel = h("span", { class: "text-[0.6875rem] faint" });
 
     const cells = snapshot ? [...snapshot.nrNeighbors, ...snapshot.lteNeighbors].filter((c) => filter === "all" || c.rat === filter) : [];
     cells.sort((a, b) => (a.rat === b.rat ? (b.rsrpDbm ?? -999) - (a.rsrpDbm ?? -999) : a.rat === "NR" ? -1 : 1));

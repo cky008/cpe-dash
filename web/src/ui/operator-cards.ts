@@ -9,11 +9,13 @@ import { withHelp } from "./help.ts";
 
 const SIM_KEYS: Readonly<Record<string, MessageKey>> = { "1": "op.sim_ready", "0": "op.sim_invalid", "255": "op.sim_absent" };
 
-function signalBarsEl(level: number): HTMLElement {
+/** Four signal bars; `role="img"` so the label (which says how many are lit) is read out. */
+function signalBarsEl(ctx: AppContext, level: number): HTMLElement {
   const heights = ["h-[30%]", "h-[52%]", "h-[76%]", "h-full"];
+  const label = ctx.t("op.signal_bars", { level });
   return h(
     "span",
-    { class: "inline-flex items-end gap-[2px] h-3.5", attrs: { "aria-label": `${level}/4` } },
+    { class: "inline-flex items-end gap-[2px] h-3.5", title: label, attrs: { role: "img", "aria-label": label } },
     ...heights.map((height, i) => h("i", { class: `w-[3px] rounded-sm ${height} ${i < level ? "bg-base-content/75" : "bg-base-content/15"}` }))
   );
 }
@@ -37,7 +39,7 @@ export function mountOperatorCards(ctx: AppContext): void {
     const airplane = airplaneLine(status?.airplaneMode ?? null, ctx.t);
     mount(
       operatorRoot,
-      cardHead(ctx.t("op.title"), rf ? signalBarsEl(signalBars(rf)) : null),
+      cardHead(ctx.t("op.title"), rf ? signalBarsEl(ctx, signalBars(rf)) : null),
       h(
         "div",
         { class: "fs-card-body" },
