@@ -1404,6 +1404,7 @@ describe("the console in a browser", () => {
     assert.equal(seen["appearanceDialog"], "Appearance");
     assert.equal(seen["settingsDialog"], "Settings");
     await page.click('[data-view="sms"]');
+    await page.waitUntil("[...document.querySelectorAll('#smsView .nav-item')].some((b) => b.textContent.includes('Contacts'))", "the contacts button");
     await page.evaluate("[...document.querySelectorAll('#smsView .nav-item')].find((b) => b.textContent.includes('Contacts')).click(); true");
     await page.waitUntil("document.getElementById('contactsDialog').open", "the contacts");
     assert.equal(await named("contactsDialog"), "Contacts");
