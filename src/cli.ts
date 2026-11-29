@@ -411,10 +411,13 @@ export function beaconKeyMaterial(connection: CpeConnection | null): BeaconKeyMa
   }
 }
 
+/** A data key shorter than this draws a startup notice (`openssl rand -hex 32` gives 64). */
+export const MIN_DATA_KEY_LENGTH = 32;
+
 /**
  * Notices for configuration that works but leaks or risks something, printed to stderr at startup:
- * a data key that falls back to CPE_PASSWORD, the saved router password still opening the console
- * (`reuse`, from the console store), and a switch meant to be on only for a while.
+ * a data key that falls back to CPE_PASSWORD or is short, the saved router password still opening
+ * the console (`reuse`, from the console store), and a switch meant to be on only for a while.
  */
 export function startupNotices(
   config: Pick<AppConfig, "cpePassword" | "dataEncryptionKey"> & Partial<Pick<AppConfig, "cpeAllowLegacyLoginAfterScram" | "cpeAllowPlaintextLogin">>,
@@ -424,6 +427,10 @@ export function startupNotices(
   if (config.cpePassword !== "" && config.dataEncryptionKey === config.cpePassword) {
     notices.push(
       "DATA_ENCRYPTION_KEY is not set, so the encrypted data is keyed to CPE_PASSWORD in .env: keep that value even though the router password is now managed in the console. Move to a dedicated key with `cpe-dash rekey`; restarting with a different key instead leaves the files unreadable (quarantined as *.unreadable-<timestamp>)."
+    );
+  } else if (config.dataEncryptionKey !== "" && config.dataEncryptionKey.length < MIN_DATA_KEY_LENGTH) {
+    notices.push(
+      `DATA_ENCRYPTION_KEY is shorter than ${MIN_DATA_KEY_LENGTH} characters: a copy of data/ (a backup, an old disk) could be opened by guessing it. Make a long random one with \`openssl rand -hex 32\` and move to it with \`cpe-dash rekey\`; restarting with a different key instead leaves the files unreadable.`
     );
   }
   if (reuse.tokenName !== null) {

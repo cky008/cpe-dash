@@ -17,7 +17,7 @@ After editing `.env`, apply it with `docker compose up -d --force-recreate` (why
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
-| `DATA_ENCRYPTION_KEY` | None (required) | Master key that encrypts all files in `data/`. Generate one with `openssl rand -hex 32` and back it up separately; if you lose it, your data cannot be recovered. To change it, use `rekey` (see [Backup and restore](backup.md)) |
+| `DATA_ENCRYPTION_KEY` | None (required) | Master key that encrypts all files in `data/`. Generate one with `openssl rand -hex 32` and back it up separately; if you lose it, your data cannot be recovered. A key shorter than 32 characters draws a notice at start. To change it, use `rekey` (see [Backup and restore](backup.md)) |
 | `TZ` | `UTC` | Time zone, such as `Asia/Shanghai`. Sent SMS messages are timestamped using this time zone, so match the router's physical location |
 | `DEFAULT_LOCALE` | `zh-CN` | Default language for the interface and notifications (`zh-CN` or `en`) |
 | `PUID` / `PGID` | `1000` / `1000` | For Docker Compose only: user under which the container runs. Set to the owner of `data/` and `.env` |

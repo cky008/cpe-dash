@@ -17,7 +17,7 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 
 | 设置 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `DATA_ENCRYPTION_KEY` | 无（必填） | 加密 `data/` 里所有文件的主密钥。用 `openssl rand -hex 32` 生成，另外保存一份；丢失后数据无法打开。更换请用 `rekey`（见[备份与恢复](backup.md)） |
+| `DATA_ENCRYPTION_KEY` | 无（必填） | 加密 `data/` 里所有文件的主密钥。用 `openssl rand -hex 32` 生成，另外保存一份；丢失后数据无法打开。短于 32 个字符时，启动时会提醒。更换请用 `rekey`（见[备份与恢复](backup.md)） |
 | `TZ` | `UTC` | 时区，如 `Asia/Shanghai`。发出的短信按这个时区打时间戳，请和路由器所在地一致 |
 | `DEFAULT_LOCALE` | `zh-CN` | 界面和通知的默认语言（`zh-CN` 或 `en`） |
 | `PUID` / `PGID` | `1000` / `1000` | 只给 Docker Compose 用：容器以哪个用户运行。填 `data/` 和 `.env` 的属主 |

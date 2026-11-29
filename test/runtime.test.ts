@@ -495,11 +495,11 @@ describe("createFengSuiRuntime", () => {
     assert.match(fallback[0] ?? "", /DATA_ENCRYPTION_KEY is not set/);
     assert.match(fallback[1] ?? "", /also the token "API_TOKEN \(\.env\)"[\s\S]*Settings → Tokens/);
     assert.match(fallback[2] ?? "", /console password is the router's admin password[\s\S]*Settings → Password/);
-    assert.deepEqual(startupNotices({ cpePassword: "router_pw", dataEncryptionKey: "random_data_key" }, { tokenName: null, login: false }), []);
+    assert.deepEqual(startupNotices({ cpePassword: "router_pw", dataEncryptionKey: "random_data_key_placeholder_0123456" }, { tokenName: null, login: false }), []);
     // The README's setup: only DATA_ENCRYPTION_KEY in .env, the router and console passwords set in the console
     const dir = tempDir("fengsui-notices-");
     try {
-      fs.writeFileSync(path.join(dir, ".env"), "DATA_ENCRYPTION_KEY=random_data_key\n");
+      fs.writeFileSync(path.join(dir, ".env"), "DATA_ENCRYPTION_KEY=random_data_key_placeholder_0123456\n");
       assert.deepEqual(startupNotices(loadConfig({ envPath: path.join(dir, ".env"), ignoreProcessEnv: true })), []);
     } finally {
       removeTempDir(dir);

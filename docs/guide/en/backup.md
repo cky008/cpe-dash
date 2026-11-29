@@ -7,6 +7,8 @@ order: 18
 
 FengSui stores all its data in `data/`, encrypted with `DATA_ENCRYPTION_KEY`. The two most critical items are the **`data/` directory** and your **encryption key**: with both, you can restore everything on another machine exactly as it was.
 
+Keep them apart: a backup that holds both `.env` and `data/` opens all your messages to whoever gets it. Back up `.env` (or just the key) somewhere other than the backup of `data/`, such as a password manager.
+
 None of the commands below log in to the router. The examples assume Docker Compose and a container named `cpe-dash`.
 
 ## Run diagnostics

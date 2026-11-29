@@ -4,7 +4,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { startupNotices } from "../src/cli.ts";
+import { MIN_DATA_KEY_LENGTH, startupNotices } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { CpeLoginMethodError } from "../src/protocols/hilink/auth.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
@@ -455,11 +455,17 @@ describe("login methods and token flows (mock family)", () => {
       };
       assert.equal(cfg("").cpeAllowLegacyLoginAfterScram, false);
       assert.equal(cfg("CPE_ALLOW_LEGACY_LOGIN_AFTER_SCRAM=true\n").cpeAllowLegacyLoginAfterScram, true);
-      const keys = { cpePassword: "router_pw", apiToken: "login_token", dataEncryptionKey: "login_key" };
+      const keys = { cpePassword: "router_pw", apiToken: "login_token", dataEncryptionKey: "login_key_placeholder_0123456789ab" };
       assert.deepEqual(startupNotices({ ...keys, cpeAllowLegacyLoginAfterScram: false }), []);
       const on = startupNotices({ ...keys, cpeAllowLegacyLoginAfterScram: true });
       assert.equal(on.length, 1);
       assert.match(on[0] ?? "", /CPE_ALLOW_LEGACY_LOGIN_AFTER_SCRAM=true[\s\S]*back to false/);
+      // A short data key: a copy of data/ could be opened by guessing it (audit 5.1)
+      const short = startupNotices({ ...keys, dataEncryptionKey: "1234" });
+      assert.equal(short.length, 1);
+      assert.match(short[0] ?? "", /shorter than 32 characters[\s\S]*openssl rand -hex 32[\s\S]*cpe-dash rekey/);
+      assert.deepEqual(startupNotices({ ...keys, dataEncryptionKey: "k".repeat(MIN_DATA_KEY_LENGTH) }), [], "32 characters are enough");
+      assert.equal(startupNotices({ ...keys, dataEncryptionKey: "router_pw" }).filter((n) => /shorter than/.test(n)).length, 0, "the CPE_PASSWORD notice says it already");
     } finally {
       removeTempDir(dir);
     }
@@ -475,7 +481,7 @@ describe("login methods and token flows (mock family)", () => {
       };
       assert.equal(cfg("").cpeAllowPlaintextLogin, false);
       assert.equal(cfg("CPE_ALLOW_PLAINTEXT_LOGIN=true\n").cpeAllowPlaintextLogin, true);
-      const keys = { cpePassword: "router_pw", apiToken: "login_token", dataEncryptionKey: "login_key" };
+      const keys = { cpePassword: "router_pw", apiToken: "login_token", dataEncryptionKey: "login_key_long_enough_for_no_notice" };
       assert.deepEqual(startupNotices({ ...keys, cpeAllowPlaintextLogin: false }), []);
       const on = startupNotices({ ...keys, cpeAllowPlaintextLogin: true });
       assert.equal(on.length, 1);
