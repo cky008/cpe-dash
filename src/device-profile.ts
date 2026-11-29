@@ -1,4 +1,4 @@
-import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-access.ts";
+import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { type DeviceVerification, deviceVerification, isVerifiedModel } from "./firmware.ts";
 import { type ProbeAnswer, type ProbeSign, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
 import { DEVICE_FEATURES, type DeviceFeature, type ReadSection, type StatusReadFeature, WRITE_FEATURES, type WriteFeature, featureRecord, isStatusReadFeature } from "./features.ts";

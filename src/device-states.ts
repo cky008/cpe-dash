@@ -1,0 +1,76 @@
+import type { ControlAction, WriteFeature } from "./features.ts";
+
+/**
+ * The states the write gate (`device-access.ts`) and the device report (`device-profile.ts`) share:
+ * what a write feature or a read section is on this router, and what a generic write's read-back
+ * showed. Types only, so the report never imports the gate (`test/import-cycles.test.ts`);
+ * `device-access.ts` exports them as well.
+ */
+
+/**
+ * What a write feature is on the router the gate goes by:
+ * - `verified`: a verified model, or a write users verified on this model (`VERIFIED_FEATURES`): open;
+ * - `enabled`: a write FengSui implements for this router, which nobody verified on a real one: open
+ *   by default, sent as an experimental write;
+ * - `disabled`: such a write (or one users verified on this model) its owner turned off: refused;
+ * - `unsupported`: FengSui implements it for the family, but the probe did not find what it needs: refused;
+ * - `not_implemented`: FengSui has no implementation of it for this router: refused;
+ * - `unknown`: no model identified yet (a write reads it in its own session first).
+ */
+export type WriteFeatureState = "verified" | "enabled" | "disabled" | "unsupported" | "not_implemented" | "unknown";
+
+/**
+ * What reading a generic write back showed (multi-model phase 3): `match`, `mismatch`, `unknown`
+ * (the read-back could not tell), `pending` (a redial or reboot, checked by the next polls),
+ * `accepted` (the router took a write that leaves nothing to read back: a search for networks, a USSD
+ * code the operator answered) or `none` (nothing was written to check).
+ */
+export type ReadbackOutcome = "match" | "mismatch" | "unknown" | "pending" | "accepted" | "none";
+
+/**
+ * Why a read-back is not a match, from a fixed set so a result never carries a value: `differs` (the
+ * router reports another value than written), `unreadable` (the read-back failed or named nothing),
+ * `send_failed` / `send_unconfirmed` (send-status lists the recipient as failed / never settled),
+ * `no_change` / `unclear_change` (the SMS counts did not move / moved by another amount), `no_restart`
+ * (a redial or reboot the polls show did not happen), `no_evidence` (no poll could tell in time).
+ */
+export type ReadbackReason = "differs" | "unreadable" | "send_failed" | "send_unconfirmed" | "no_change" | "unclear_change" | "no_restart" | "no_evidence";
+
+/**
+ * One generic write on a model nobody verified, as FengSui keeps it for the device report (the last
+ * 20, `state.json`): the endpoints, the router's code and the read-back, never a value it wrote.
+ */
+export interface WriteResultRecord {
+  id: string;
+  atIso: string;
+  action: ControlAction;
+  feature: WriteFeature;
+  /** The router's model as it may be shown (`?` when it is not plain text). */
+  model: string;
+  endpoints: string[];
+  /** `applied`: the router took the write; `failed`: it refused it (`code`) or the session broke. */
+  outcome: "applied" | "failed";
+  code: string | null;
+  readback: ReadbackOutcome;
+  reason: ReadbackReason | null;
+}
+
+/**
+ * `allowed`: a verified model; `experimental`: every other model, whose writes are experimental and
+ * go by `features` (open where FengSui implements them, unless turned off); `unknown`: no model
+ * identified yet.
+ */
+export type WriteAccess = "allowed" | "experimental" | "unknown";
+
+/**
+ * `verified`: a verified model, read the verified way; `available`: this model answered it;
+ * `unavailable`: it answered without it (`100002` / `100003`, or an answer FengSui cannot read), so it
+ * is not on this model; `unknown`: not read yet.
+ */
+export type ReadState = "verified" | "available" | "unavailable" | "unknown";
+
+export interface ReadCapability {
+  state: ReadState;
+  /** The router's error code when `unavailable` (`null`: an answer FengSui could not read). */
+  code: string | null;
+}
