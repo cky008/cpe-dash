@@ -273,7 +273,7 @@ export const ZWRT_DEVICE_INFO = "bat_online,bat_percent,bat_charger_connect,bat_
 
 /** `sim_states` as the router's app reads it, else `modem_main_state` (open-u60-pro, the app's SIM page). */
 function zwrtSimState(sim: Record<string, unknown>): SimState | null {
-  switch (textOf(sim["sim_states"])?.toLowerCase()) {
+  switch (textOf(sim["sim_states"])?.toLowerCase() ?? "") {
     case "sim ready":
       return "ready";
     case "sim undetected":
