@@ -325,6 +325,35 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("turns the controls off while the connection is paused, says why, and resumes it from the drawer", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "Router");
+    const pauseButton = '[data-role="pause"] [data-action="pause"]';
+    await page.waitUntil(`Boolean(document.querySelector(${literal(pauseButton)}))`, "the pause control");
+    await page.click(pauseButton);
+    await until(() => d.stack.scheduler.getStatus().pause.active, "the daemon to pause");
+    await closeDialogs(page);
+    await page.waitUntil(`Boolean(document.querySelector('#bannerArea [data-action="resume-connection"]'))`, "the pause banner");
+
+    await page.click('[data-action="open-controls"]');
+    await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+    const notice = "document.querySelector('#controlsDialog [data-block=paused]')";
+    await page.waitUntil(`${notice} !== null`, "the paused notice");
+    assert.match(await page.evaluate<string>(`${notice}.textContent`), /nothing here can be sent until it resumes/);
+    const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
+    assert.equal(await page.evaluate<boolean>(`${upnp}.disabled`), true, "a write the daemon would refuse is not offered");
+    assert.equal(await page.evaluate<boolean>("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.includes('Reboot router'))?.disabled ?? null"), true);
+    const resume = `${notice}.querySelector('[data-action="resume-connection"]')`;
+    assert.equal(await page.evaluate<boolean>(`${resume}.disabled`), false, "the way out stays on");
+
+    await page.evaluate(`${resume}.click(); true`);
+    await until(() => !d.stack.scheduler.getStatus().pause.active, "the daemon to resume");
+    await page.waitUntil(`document.querySelector('#controlsDialog [data-block]') === null && ${upnp} && !${upnp}.disabled`, "the controls on again");
+    assert.deepEqual(page.exceptions, []);
+    await closeDialogs(page);
+  });
+
   it("takes a token it just showed off the page when the settings close, not only off the screen", async () => {
     await signIn(page, live());
     await openSettings(page, "Tokens & AI");

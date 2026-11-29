@@ -473,6 +473,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "ctl.reboot_body": "The router goes offline for about 45–90 seconds and every LAN device drops.",
   "ctl.reboot_word": "reboot",
   "ctl.experimental_note": "This write was never checked on a real router of this model: FengSui sends it once and reads it back, and the result is under Settings → Device.",
+  "ctl.blocked_paused": "The connection to the router is paused: nothing here can be sent until it resumes.",
+  "ctl.blocked_unreachable": "FengSui can't reach the router right now: these controls are off until it can.",
   "ctl.mobile_data_on": "Turn mobile data on",
   "ctl.mobile_data_off": "Turn mobile data off",
   "ctl.turn_on": "Turn on {name}",

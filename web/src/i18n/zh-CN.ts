@@ -471,6 +471,8 @@ export const zhCN = {
   "ctl.reboot_body": "路由器将断网约 45–90 秒，局域网内所有设备都会掉线。",
   "ctl.reboot_word": "重启",
   "ctl.experimental_note": "这项写入没有在真机上验证过：烽燧只发一次，写入后回读核对，结果在「设置 → 设备」。",
+  "ctl.blocked_paused": "与路由器的连接已暂停：恢复之前，这里的操作都发不出去。",
+  "ctl.blocked_unreachable": "暂时连不上路由器：连上之前，这里的操作先停用。",
   "ctl.mobile_data_on": "开启移动数据",
   "ctl.mobile_data_off": "关闭移动数据",
   "ctl.turn_on": "开启{name}",

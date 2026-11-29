@@ -5,6 +5,7 @@ import { ApiError } from "../core/api.ts";
 import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
+import { type ControlsBlock, controlsBlock } from "../core/controls-block.ts";
 import { experimentalWrites, reportVerified, unconfirmedWrite, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
@@ -110,9 +111,20 @@ function switchAction(ctx: AppContext, next: boolean, name: string): string {
   return ctx.t(next ? "ctl.turn_on" : "ctl.turn_off", { name: ctx.tr.locale === "zh-CN" && /^[A-Za-z0-9]/.test(name) ? ` ${name}` : name });
 }
 
+/** What the drawer says above its controls when the daemon would refuse every write. */
+const BLOCK_TEXT: Record<ControlsBlock, MessageKey> = {
+  breaker: "err.breaker",
+  peer_standby: "err.peer_standby",
+  paused: "ctl.blocked_paused",
+  yielded: "err.yielded",
+  unreachable: "ctl.blocked_unreachable",
+};
+
 /** Right-hand drawer with every router write the contract offers, each confirmed and re-validated server-side. */
 export function mountControls(ctx: AppContext): { open(): void } {
   const dialog = byId<HTMLDialogElement>("controlsDialog");
+  /** The block the drawer was last drawn under: a poll that changes it draws the drawer again. */
+  let shownBlock: ControlsBlock | null = null;
   const lteSelected = new Set<number>(H168_383_LTE_BANDS);
   const nrSelected = new Set<number>(H168_383_NR_BANDS);
   /** An experimental band lock (a model nobody verified): LTE only, among the bands the router advertises. */
@@ -550,7 +562,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
       h("div", { class: "flex gap-2 justify-end" }, unlockBtn, applyBtn)
     );
 
-    const readBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("refresh"), ctx.t("ctl.settings_read"));
+    // A read: offered while writes are refused too
+    const readBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { allowWhenBlocked: "" } }, icon("refresh"), ctx.t("ctl.settings_read"));
     readBtn.addEventListener("click", () =>
       runBusy(readBtn, async () => {
         try {
@@ -811,13 +824,34 @@ export function mountControls(ctx: AppContext): { open(): void } {
       h("div", { class: "flex flex-wrap gap-2 justify-end pt-1" }, reconnectBtn, rebootBtn)
     );
 
-    const blocked = avoidance?.active || scheduler?.circuitBreaker.tripped || scheduler?.peerStandby.active;
+    const block = controlsBlock(scheduler, avoidance);
+    shownBlock = block;
+    let blockNotice: HTMLElement | null = null;
+    if (block) {
+      // Paused by its owner: resumed from here, as from the banner
+      const resume =
+        block === "paused"
+          ? h("button", { class: "btn btn-primary btn-xs rounded-lg gap-1 mt-2", attrs: { type: "button" }, data: { allowWhenBlocked: "", action: "resume-connection" } }, icon("refresh"), ctx.t("banner.paused_resume"))
+          : null;
+      resume?.addEventListener("click", () =>
+        runBusy(resume, async () => {
+          try {
+            await ctx.api.resumeConnection();
+            const { status } = await ctx.api.sessionStatus();
+            ctx.store.update({ scheduler: status, avoidance: status.avoidance }, ["scheduler"]);
+          } catch (err) {
+            fail(err);
+          }
+        })
+      );
+      blockNotice = h("div", { class: "fs-notice", data: { tone: "danger", block } }, icon("alert", "text-error mt-0.5"), h("div", { class: "text-xs" }, h("span", null, ctx.t(BLOCK_TEXT[block])), resume ? h("div", null, resume) : null));
+    }
     // A model FengSui was not verified on: say so instead of offering the H168-383's controls, and
     // offer the experimental writes open there (those FengSui implements for it, unless turned off)
     const lockedModel = unverifiedModel(scheduler);
     const open = experimentalWrites(scheduler);
     const otherBrand = driverFamilyOf(scheduler);
-    const deviceBtn = h("button", { class: "btn btn-sm btn-primary rounded-lg gap-1.5", attrs: { type: "button" }, data: { action: "open-device" } }, icon("cpu"), ctx.t("dev.open_device"));
+    const deviceBtn = h("button", { class: "btn btn-sm btn-primary rounded-lg gap-1.5", attrs: { type: "button" }, data: { action: "open-device", allowWhenBlocked: "" } }, icon("cpu"), ctx.t("dev.open_device"));
     deviceBtn.addEventListener("click", () => dialog.close());
     renderSelfHeal();
     const selfHealSection = section(withHelp(ctx, ctx.t("ctl.self_heal"), "self-heal"), selfHealList, h("p", { class: "text-[0.6875rem] faint" }, ctx.t("heal.hint")));
@@ -869,9 +903,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         h(
           "div",
           { class: "flex-1 overflow-y-auto px-5 py-4 space-y-6", data: { scroll: "controls" } },
-          blocked
-            ? h("div", { class: "fs-notice", data: { tone: "danger" } }, icon("alert", "text-error mt-0.5"), h("span", { class: "text-xs" }, ctx.t(scheduler?.circuitBreaker.tripped ? "err.breaker" : scheduler?.peerStandby.active ? "err.peer_standby" : "err.yielded")))
-            : null,
+          blockNotice,
           ...sections
         )
       ),
@@ -879,6 +911,12 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
     const scroller = dialog.querySelector<HTMLElement>("[data-scroll]");
     if (scroller && scrolledTo > 0) scroller.scrollTop = scrolledTo;
+    // A write the daemon would refuse is not offered: no confirmation gone through for nothing
+    if (block) {
+      for (const el of dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[data-scroll] button, [data-scroll] input, [data-scroll] select, [data-scroll] textarea")) {
+        if (!el.closest("[data-allow-when-blocked]")) el.disabled = true;
+      }
+    }
   };
 
   // Not on "scheduler": its 10 s poll would reset a half-typed DMZ address
@@ -886,7 +924,11 @@ export function mountControls(ctx: AppContext): { open(): void } {
     if (dialog.open) render();
   });
   ctx.store.subscribe(["scheduler"], () => {
-    if (dialog.open) renderSelfHeal();
+    if (!dialog.open) return;
+    // A block that starts or ends turns the controls off or on again; otherwise only the self-heal rows change
+    const { scheduler, avoidance } = ctx.store.state;
+    if (controlsBlock(scheduler, avoidance) !== shownBlock) render();
+    else renderSelfHeal();
   });
   ctx.tr.onChange(() => {
     if (dialog.open) render();
