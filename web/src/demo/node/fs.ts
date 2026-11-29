@@ -176,17 +176,16 @@ export class FileHandle {
   }
 }
 
+/** Arrow functions, not methods: `./fs-promises.ts` takes them out of the object, as `node:fs/promises` exports them. */
 export const promises = {
-  async mkdir(path: string | URL, options?: { recursive?: boolean; mode?: number }): Promise<void> {
+  mkdir: async (path: string | URL, options?: { recursive?: boolean; mode?: number }): Promise<void> => {
     mkdirSync(path, options);
   },
-  async open(path: string | URL, flags?: string, mode?: number): Promise<FileHandle> {
-    return new FileHandle(openSync(path, flags, mode));
-  },
-  async rename(from: string | URL, to: string | URL): Promise<void> {
+  open: async (path: string | URL, flags?: string, mode?: number): Promise<FileHandle> => new FileHandle(openSync(path, flags, mode)),
+  rename: async (from: string | URL, to: string | URL): Promise<void> => {
     renameSync(from, to);
   },
-  async rm(path: string | URL, options?: { force?: boolean; recursive?: boolean }): Promise<void> {
+  rm: async (path: string | URL, options?: { force?: boolean; recursive?: boolean }): Promise<void> => {
     rmSync(path, options);
   },
 };

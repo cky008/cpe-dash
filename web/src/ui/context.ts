@@ -22,7 +22,8 @@ export interface ConfirmOptions {
 /** Services every view receives; views never reach for globals. */
 export interface AppContext {
   tr: Translator<MessageKey>;
-  t(key: MessageKey, params?: MessageParams): string;
+  /** A function, not a method: views hand it on unbound (`rows(state, ctx.t)`). */
+  t: (key: MessageKey, params?: MessageParams) => string;
   store: Store;
   api: Endpoints;
   privacy: PrivacyState;

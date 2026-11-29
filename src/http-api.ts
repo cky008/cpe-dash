@@ -72,9 +72,12 @@ export interface ApiExchange {
   method: string;
   pathname: string;
   searchParams: URLSearchParams;
-  /** The JSON body as an object (a `HttpPayloadError` when it is too large, not JSON or not an object). */
-  readJsonBody(maxBytes?: number): Promise<Record<string, unknown>>;
-  sendJson(statusCode: number, body: unknown, headers?: Record<string, string>): void;
+  /**
+   * The JSON body as an object (a `HttpPayloadError` when it is too large, not JSON or not an object).
+   * Functions, not methods: the routes are handed them unbound.
+   */
+  readJsonBody: (maxBytes?: number) => Promise<Record<string, unknown>>;
+  sendJson: (statusCode: number, body: unknown, headers?: Record<string, string>) => void;
 }
 
 /** Who asks, as the transport authenticated them. */
