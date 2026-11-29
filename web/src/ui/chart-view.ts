@@ -64,6 +64,8 @@ export class TimeChart<T extends { tsMs: number }> {
   #xs: number[] = [];
   /** The point the tooltip shows, -1 when hidden or out of date: the pointer moving within one point redraws nothing. */
   #hoverIndex = -1;
+  /** A finger's tap keeps the tooltip up (a finger has no hover to keep it); a tap elsewhere puts it away. */
+  #pinned = false;
 
   readonly #axes: boolean;
 
@@ -82,7 +84,20 @@ export class TimeChart<T extends { tsMs: number }> {
     this.el.append(this.#svg, this.#labels, this.#empty, this.#tooltip);
     if (interactive) {
       this.el.addEventListener("pointermove", (event) => this.#hover(event));
-      this.el.addEventListener("pointerleave", () => this.#hideHover());
+      this.el.addEventListener("pointerdown", (event) => {
+        if (event.pointerType === "mouse") return;
+        this.#pinned = true;
+        this.#hover(event);
+      });
+      this.el.addEventListener("pointerleave", (event) => {
+        if (event.pointerType === "mouse" || !this.#pinned) this.#hideHover();
+      });
+      document.addEventListener("pointerdown", (event) => {
+        if (this.#pinned && !(event.target instanceof Node && this.el.contains(event.target))) {
+          this.#pinned = false;
+          this.#hideHover();
+        }
+      });
     }
   }
 
@@ -221,7 +236,7 @@ export class Brush {
   constructor(overview: HTMLElement, onChange: (win: BrushWindow | null) => void) {
     this.#onChange = onChange;
     this.#window = h("div", { class: "fs-brush hidden" }, h("span", { class: "handle is-left", data: { edge: "start" } }), h("span", { class: "handle is-right", data: { edge: "end" } }));
-    this.el = h("div", { class: "relative" }, overview, this.#window);
+    this.el = h("div", { class: "fs-brush-track relative" }, overview, this.#window);
     this.el.addEventListener("pointerdown", (event) => this.#start(event));
   }
 

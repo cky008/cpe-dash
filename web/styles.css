@@ -1256,16 +1256,27 @@ body {
     position: absolute;
     top: 15%;
     bottom: 15%;
-    width: 0.4375rem;
+    width: 0.75rem;
     border-radius: 9999px;
     background: var(--color-primary);
     cursor: ew-resize;
   }
   .fs-brush .handle.is-left {
-    left: -0.25rem;
+    left: -0.375rem;
   }
   .fs-brush .handle.is-right {
-    right: -0.25rem;
+    right: -0.375rem;
+  }
+  /* A finger-sized target (about 36px) around the visible handle */
+  .fs-brush .handle::before {
+    content: "";
+    position: absolute;
+    inset: -0.5rem -0.75rem;
+  }
+  /* Sideways drags belong to the chart and the brush; up and down still scroll the page */
+  .fs-chart,
+  .fs-brush-track {
+    touch-action: pan-y;
   }
 
   /* SMS centre (inherited from cpe-sms 素笺) */

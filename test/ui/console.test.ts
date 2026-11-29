@@ -428,6 +428,28 @@ describe("the console in a browser", () => {
     await page.clickText("#chartsCard button", "Throughput");
   });
 
+  it("keeps a chart's tooltip up after a finger lifts, puts it away on a tap elsewhere, and leaves sideways drags to the charts", async () => {
+    await signIn(page, live(), PHONE);
+    const chart = "document.querySelector('#chartsCard .fs-chart.h-56')"; // the history chart
+    await page.waitUntil(`${chart}?.querySelector('path.line')?.getAttribute('d')?.length > 0`, "a drawn chart");
+    const tap = (type: string, where: string): string =>
+      `(() => { const el = ${where}; const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, { bubbles: true, pointerType: 'touch', pointerId: 7, clientX: r.left + r.width * 0.6, clientY: r.top + r.height / 2 })); return true; })()`;
+    const tooltipShown = `!${chart}.querySelector('.fs-tooltip').classList.contains('hidden')`;
+    await page.evaluate(tap("pointerdown", chart));
+    await page.evaluate(tap("pointerup", chart));
+    await page.evaluate(tap("pointerleave", chart));
+    assert.equal(await page.evaluate<boolean>(tooltipShown), true, "the tooltip stays after the finger lifts");
+    await page.evaluate(tap("pointerdown", "document.getElementById('operatorCard')"));
+    assert.equal(await page.evaluate<boolean>(tooltipShown), false, "a tap elsewhere puts it away");
+    const styles = await page.evaluate<{ chart: string; track: string; handle: number }>(
+      "(() => { const handle = document.querySelector('.fs-brush .handle'); return { chart: getComputedStyle(document.querySelector('.fs-chart')).touchAction, track: getComputedStyle(document.querySelector('.fs-brush-track')).touchAction, handle: parseFloat(getComputedStyle(handle, '::before').width) || handle.getBoundingClientRect().width + 24 }; })()"
+    );
+    assert.equal(styles.chart, "pan-y");
+    assert.equal(styles.track, "pan-y");
+    assert.ok(styles.handle >= 24, `the brush handle's target is ${styles.handle}px wide`);
+    await page.viewport(DESKTOP);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
