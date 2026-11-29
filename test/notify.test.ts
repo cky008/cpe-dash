@@ -9,7 +9,7 @@ import { StorageCipher } from "../src/encrypted-file.ts";
 import { NotificationHub, type NotificationChannel, isAlertSeverity } from "../src/notify/hub.ts";
 import { TelegramApi, TelegramApiError, normalizeTelegramApiBase } from "../src/notify/telegram-api.ts";
 import { BOT_MENU, TelegramBot, type TelegramBotOptions, TelegramStateStore, type TelegramUpdate, escapeTelegramHtml, truncateTelegramHtml } from "../src/notify/telegram-bot.ts";
-import { WebhookNotifier, normalizeWebhookUrl, signWebhookPayload } from "../src/notify/webhook.ts";
+import { WebhookNotifier, normalizeWebhookUrl, signWebhookPayload, webhookSigningWarnings } from "../src/notify/webhook.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { SmsService } from "../src/sms/service.ts";
@@ -305,6 +305,12 @@ describe("WebhookNotifier", () => {
     const body = JSON.parse(first.body) as { event: string; data: { alert: { code: string } } };
     assert.equal(body.event, "alert");
     assert.equal(body.data.alert.code, "WAN_DOWN");
+    // One delivery id per event, in the signed body and its header, the same on the retry (audit 3.8)
+    const deliveryId = first.headers.get("x-fengsui-delivery") ?? "";
+    assert.match(deliveryId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    assert.equal((JSON.parse(first.body) as { deliveryId: string }).deliveryId, deliveryId);
+    assert.equal(seen[1]?.headers.get("x-fengsui-delivery"), deliveryId);
+    assert.equal(seen[1]?.body, first.body);
 
     let attempts = 0;
     const flaky = new WebhookNotifier({
@@ -318,6 +324,14 @@ describe("WebhookNotifier", () => {
     });
     await flaky.notifySms({ uid: "u1" } as unknown as EnrichedSmsMessage);
     assert.equal(attempts, 2);
+  });
+
+  it("warns at start of an unsigned webhook outside the LAN and of a short secret (audit 3.8)", () => {
+    assert.equal(webhookSigningWarnings("https://hooks.example.com/fengsui", "").length, 1);
+    assert.match(webhookSigningWarnings("https://hooks.example.com/fengsui", "")[0] ?? "", /WEBHOOK_SECRET is empty/);
+    assert.deepEqual(webhookSigningWarnings("http://192.168.8.10:9000/hook", ""), [], "inside the LAN, unsigned is a choice");
+    assert.match(webhookSigningWarnings("https://hooks.example.com/fengsui", "short")[0] ?? "", /shorter than 32 bytes/);
+    assert.deepEqual(webhookSigningWarnings("https://hooks.example.com/fengsui", "x".repeat(32)), []);
   });
 
   it("does not retry client errors, omits the signature without a secret, and validates the URL", async () => {

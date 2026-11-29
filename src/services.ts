@@ -14,7 +14,7 @@ import { t } from "./i18n.ts";
 import { type NotificationChannel, NotificationHub } from "./notify/hub.ts";
 import { TelegramApi } from "./notify/telegram-api.ts";
 import { TelegramBot, TelegramStateStore } from "./notify/telegram-bot.ts";
-import { WebhookNotifier } from "./notify/webhook.ts";
+import { WebhookNotifier, webhookSigningWarnings } from "./notify/webhook.ts";
 import type { ControlAuditEvent, MutexSessionScheduler } from "./scheduler.ts";
 import { DEFAULT_SESSION_MAX_HOLD_MS } from "./session-errors.ts";
 import { WanSelfHeal } from "./self-heal.ts";
@@ -152,6 +152,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
           fetchImpl: options.notifyFetchImpl,
         })
       : null;
+  if (config.webhookUrl) for (const line of webhookSigningWarnings(config.webhookUrl, config.webhookSecret)) log(line);
   const webhook =
     config.webhookUrl
       ? new WebhookNotifier({

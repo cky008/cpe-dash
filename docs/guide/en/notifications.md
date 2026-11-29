@@ -86,3 +86,5 @@ import crypto from "node:crypto";
 const expected = "sha256=" + crypto.createHmac("sha256", secret).update(`${req.headers["x-fengsui-timestamp"]}.${rawBody}`).digest("hex");
 // Compare expected and req.headers["x-fengsui-signature"] in constant time, and reject requests with a large timestamp drift
 ```
+
+Use a random secret of 32 bytes or more (`openssl rand -hex 32`). Requests carry SMS bodies and one-time codes, so FengSui logs a warning at start when `WEBHOOK_URL` leaves your local network without a secret, or when the secret is shorter. Each event also has an id, `deliveryId` in the body and `X-FengSui-Delivery` in the headers, the same on the one retry: a receiver that keeps the ids it has seen drops a repeated delivery.

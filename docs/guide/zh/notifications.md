@@ -86,3 +86,5 @@ import crypto from "node:crypto";
 const expected = "sha256=" + crypto.createHmac("sha256", secret).update(`${req.headers["x-fengsui-timestamp"]}.${rawBody}`).digest("hex");
 // 用常量时间比较 expected 和 req.headers["x-fengsui-signature"]，并拒绝时间戳偏差过大的请求
 ```
+
+密钥请用 32 字节以上的随机值（`openssl rand -hex 32`）。请求里有短信正文和验证码，所以 `WEBHOOK_URL` 指向局域网以外却没有设置密钥，或者密钥太短时，烽燧启动时会在日志里提醒。每个事件还有一个编号：请求体里的 `deliveryId` 和请求头 `X-FengSui-Delivery`，唯一的一次重试也是同一个编号；接收端记下见过的编号，就能丢掉重复的投递。

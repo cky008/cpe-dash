@@ -29,6 +29,26 @@ export function signWebhookPayload(secret: string, timestamp: string, body: stri
   return `sha256=${crypto.createHmac("sha256", secret).update(`${timestamp}.${body}`, "utf8").digest("hex")}`;
 }
 
+/** The shortest `WEBHOOK_SECRET` warned of: 32 bytes, a SHA-256 key's own length. */
+export const MIN_WEBHOOK_SECRET_BYTES = 32;
+
+/**
+ * What the owner should hear at start about the webhook's signing (audit 3.8): its payloads carry SMS
+ * bodies and one-time codes, so a target outside the LAN with no secret, or a short secret, is
+ * worth a log line. Nothing is refused: an unsigned webhook inside the LAN is a choice.
+ */
+export function webhookSigningWarnings(url: string, secret: string): string[] {
+  const host = new URL(url).hostname;
+  if (!secret) {
+    return isAllowedCpeHost(host)
+      ? []
+      : ["[fengsui] WEBHOOK_URL leaves the LAN and WEBHOOK_SECRET is empty: its requests (SMS bodies and one-time codes) are not signed, so the receiver cannot tell them from forged ones. Set WEBHOOK_SECRET to a random value of 32 bytes or more and check X-FengSui-Signature."];
+  }
+  return Buffer.byteLength(secret, "utf8") < MIN_WEBHOOK_SECRET_BYTES
+    ? [`[fengsui] WEBHOOK_SECRET is shorter than ${MIN_WEBHOOK_SECRET_BYTES} bytes: a short secret can be guessed from a signed request. Set a random value of 32 bytes or more (for example openssl rand -hex 32).`]
+    : [];
+}
+
 class WebhookDeliveryError extends Error {
   readonly retryable: boolean;
 
@@ -81,11 +101,14 @@ export class WebhookNotifier implements NotificationChannel {
 
   async deliver(event: WebhookEventName, data: Record<string, unknown>): Promise<void> {
     const timestamp = String(Math.floor(this.#now() / 1000));
-    const body = JSON.stringify({ event, deliveredAt: new Date(this.#now()).toISOString(), data });
+    // One id per event, kept on the retry: the body carries it, so the signature covers it, and a receiver drops a delivery it has seen
+    const deliveryId = crypto.randomUUID();
+    const body = JSON.stringify({ event, deliveryId, deliveredAt: new Date(this.#now()).toISOString(), data });
     const headers: Record<string, string> = {
       "Content-Type": "application/json; charset=utf-8",
       "User-Agent": "cpe-dash (FengSui) webhook",
       "X-FengSui-Event": event,
+      "X-FengSui-Delivery": deliveryId,
       "X-FengSui-Timestamp": timestamp,
     };
     if (this.#secret) headers["X-FengSui-Signature"] = signWebhookPayload(this.#secret, timestamp, body);
