@@ -2,6 +2,8 @@ import { type BrushWindow, clampBrush } from "../core/time-range.ts";
 import { type Point, areaPath, linearScale, monotonePath, nearestIndex, niceTicks, scaleValues, splitByGap, timeTicks } from "../core/chart.ts";
 import { formatClock } from "../core/format.ts";
 import { h, svg } from "./dom.ts";
+// Its own line: the import above is one that other changes touch
+import { summaryLines } from "../core/chart.ts";
 
 /**
  * Reusable SVG time-series chart. The SVG is built once; updates only rewrite `d` attributes and
@@ -38,6 +40,8 @@ export interface ChartUpdate<T> {
   formatY: (value: number, top: boolean) => string;
   formatTooltip: (item: T) => ReadonlyArray<[label: string, value: string, cls: string]>;
   emptyText: string;
+  /** The chart in words for a screen reader, from each line's latest and highest value (peaks left out). */
+  summarize?: (lines: ReadonlyArray<{ label: string; latest: string; highest: string }>) => string;
 }
 
 /** The SVG nodes one series owns; reused frame to frame, removed together when the series goes away. */
@@ -78,10 +82,11 @@ export class TimeChart<T extends { tsMs: number }> {
     this.#plot = svg("g");
     this.#crosshair = svg("line", { class: "crosshair", y1: 0, y2: VB_H, x1: -10, x2: -10, visibility: "hidden" });
     this.#svg = svg("svg", { viewBox: `0 0 ${VB_W} ${VB_H}`, preserveAspectRatio: "none", "aria-hidden": "true" }, this.#defs, this.#grid, this.#plot, this.#crosshair);
-    this.#labels = h("div", { class: "absolute inset-0 pointer-events-none" });
-    this.#tooltip = h("div", { class: "fs-tooltip hidden" });
+    // The tick labels and the tooltip are for the eye: read out they were a run of numbers. The chart says itself in its name
+    this.#labels = h("div", { class: "absolute inset-0 pointer-events-none", attrs: { "aria-hidden": "true" } });
+    this.#tooltip = h("div", { class: "fs-tooltip hidden", attrs: { "aria-hidden": "true" } });
     this.#empty = h("div", { class: "absolute inset-0 hidden flex items-center justify-center text-sm muted" });
-    this.el = h("div", { class: `fs-chart ${heightClass}` });
+    this.el = h("div", { class: `fs-chart ${heightClass}`, attrs: interactive ? { role: "img" } : { "aria-hidden": "true" } });
     this.el.append(this.#svg, this.#labels, this.#empty, this.#tooltip);
     if (interactive) {
       this.el.addEventListener("pointermove", (event) => this.#hover(event));
@@ -145,6 +150,7 @@ export class TimeChart<T extends { tsMs: number }> {
       paths.gradient?.remove(); // a series toggled back on creates it again under the same id
       this.#paths.delete(key);
     }
+    if (this.#axes) this.el.setAttribute("aria-label", hasData && spec.summarize ? spec.summarize(summaryLines(spec.items, spec.series, (value) => spec.formatY(value, true))) : spec.emptyText);
   }
 
   #pathsFor(s: Series<T>): SeriesPaths {

@@ -292,6 +292,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "chart.bucket": "{bucket} buckets",
   "chart.zoomed": "Zoomed {from} – {to}",
   "chart.brush_hint": "Drag the timeline below to zoom",
+  "chart.summary_line": "{label}: now {latest}, highest {highest}",
+  "chart.summary_sep": "; ",
   "chart.metric_throughput": "Throughput",
   "chart.metric_signal": "Signal",
   "chart.lte_rsrp": "LTE RSRP",

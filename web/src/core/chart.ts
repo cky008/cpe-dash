@@ -159,6 +159,31 @@ export function areaPath(points: ReadonlyArray<Point>, baselineY: number): strin
   return `${monotonePath(points)}L${fmt(last.x)},${fmt(baselineY)}L${fmt(first.x)},${fmt(baselineY)}Z`;
 }
 
+/**
+ * Each line's latest and highest value, formatted as its axis is, for the chart's words to a screen
+ * reader. Peak lines are left out (the line they belong to says it), and so is a line with no value.
+ */
+export function summaryLines<T>(
+  items: ReadonlyArray<T>,
+  series: ReadonlyArray<{ label: string; peak?: boolean; value: (item: T) => number | null }>,
+  format: (value: number) => string
+): Array<{ label: string; latest: string; highest: string }> {
+  const lines: Array<{ label: string; latest: string; highest: string }> = [];
+  for (const s of series) {
+    if (s.peak) continue;
+    let latest: number | null = null;
+    let highest = Number.NEGATIVE_INFINITY;
+    for (const item of items) {
+      const v = s.value(item);
+      if (v === null || !Number.isFinite(v)) continue;
+      latest = v;
+      highest = Math.max(highest, v);
+    }
+    if (latest !== null) lines.push({ label: s.label, latest: format(latest), highest: format(highest) });
+  }
+  return lines;
+}
+
 /** Index of the item whose x is nearest to `x` (items sorted by x); -1 when empty. */
 export function nearestIndex(xs: ReadonlyArray<number>, x: number): number {
   if (xs.length === 0) return -1;

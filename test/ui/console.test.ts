@@ -1405,6 +1405,24 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("says each chart in words and hides its tick labels and tooltip from a screen reader", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    const charts = "[...document.querySelectorAll('#chartsCard .fs-chart[role=img]')]";
+    // The live chart and the history: each an image named by its lines' latest and highest value
+    await page.waitUntil(`${charts}.length === 2 && ${charts}.every((c) => /^Down: now .+, highest .+; Up: now .+, highest .+$/.test(c.getAttribute('aria-label') ?? ''))`, "both charts in words");
+    const shape = await page.evaluate<{ labelsHidden: boolean; tipsHidden: boolean; overview: string | null; status: string | null }>(`({
+      labelsHidden: ${charts}.every((c) => c.querySelector('.fs-axis')?.parentElement.getAttribute('aria-hidden') === 'true'),
+      tipsHidden: ${charts}.every((c) => c.querySelector('.fs-tooltip').getAttribute('aria-hidden') === 'true'),
+      overview: document.querySelector('#chartsCard .fs-chart:not([role])')?.getAttribute('aria-hidden') ?? null,
+      status: [...document.querySelectorAll('#chartsCard [aria-live]')].some((el) => el.textContent.includes('buckets')) ? 'polite' : null,
+    })`);
+    assert.deepEqual(shape, { labelsHidden: true, tipsHidden: true, overview: "true", status: "polite" });
+    // The signal view words its own lines
+    await page.evaluate("[...document.querySelectorAll('#chartsCard .join button')].find((b) => b.textContent.trim() === 'Signal').click(); true");
+    await page.waitUntil(`/RSRP: now .+ dBm/.test(${charts}[1].getAttribute('aria-label') ?? '')`, "the signal chart in words");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

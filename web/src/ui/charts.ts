@@ -34,6 +34,8 @@ function bucketLabel(ms: number): string {
 /** Live 15-minute throughput from SSE `speed` frames plus the multi-scale history with zoom. */
 export function mountCharts(ctx: AppContext): void {
   const root = byId("chartsCard");
+  const summarize = (lines: ReadonlyArray<{ label: string; latest: string; highest: string }>): string =>
+    lines.map((line) => ctx.t("chart.summary_line", line)).join(ctx.t("chart.summary_sep"));
   const liveChart = new TimeChart<LiveSample>("h-44 mt-1 mb-5");
   const historyChart = new TimeChart<TimeSeriesBucketPoint>("h-56 mt-1 mb-5");
   const overview = new TimeChart<TimeSeriesBucketPoint>("h-12", false);
@@ -46,7 +48,8 @@ export function mountCharts(ctx: AppContext): void {
   let requestSeq = 0;
 
   const liveNow = h("div", { class: "flex items-center gap-4 text-sm" });
-  const statusLine = h("div", { class: "text-[0.6875rem] faint num" });
+  // Polite: a zoom or a new range changes it, and that is how a screen reader learns what the chart now shows
+  const statusLine = h("div", { class: "text-[0.6875rem] faint num", attrs: { "aria-live": "polite" } });
   const rangeError = h("div", { class: "text-xs text-error", attrs: { id: "chartRangeError", "aria-live": "polite" } });
   const fromInput = h("input", { class: "input input-xs rounded-md num", attrs: { type: "datetime-local" } });
   const toInput = h("input", { class: "input input-xs rounded-md num", attrs: { type: "datetime-local" } });
@@ -117,6 +120,7 @@ export function mountCharts(ctx: AppContext): void {
       formatY: metric === "throughput" ? mbpsTick : (v, top) => (top ? `${tickNumber(v)} dBm` : tickNumber(v)),
       formatTooltip: historyTooltip,
       emptyText: ctx.t("chart.empty"),
+      summarize,
     });
     if (base) {
       overview.update({
@@ -199,6 +203,7 @@ export function mountCharts(ctx: AppContext): void {
         [ctx.t("chart.upload"), joinScaled(formatBitRate(s.uploadBps)), "is-ul"],
       ],
       emptyText: ctx.t("chart.waiting_live"),
+      summarize,
     });
     const dl = formatBitRate(last?.downloadBps ?? 0);
     const ul = formatBitRate(last?.uploadBps ?? 0);

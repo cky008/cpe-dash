@@ -290,6 +290,8 @@ export const zhCN = {
   "chart.bucket": "聚合 {bucket}",
   "chart.zoomed": "缩放 {from} – {to}",
   "chart.brush_hint": "拖动下方时间轴滑块缩放",
+  "chart.summary_line": "{label}：当前 {latest}，最高 {highest}",
+  "chart.summary_sep": "；",
   "chart.metric_throughput": "吞吐",
   "chart.metric_signal": "信号",
   "chart.lte_rsrp": "LTE RSRP",
