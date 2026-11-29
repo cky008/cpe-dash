@@ -55,7 +55,7 @@ export function mountTrafficCard(ctx: AppContext): void {
     const monthly = h("input", { class: "input input-sm w-full rounded-lg num", attrs: { type: "text", placeholder: ctx.t("traffic.caps_placeholder") } });
     daily.value = ctx.prefs.dailyCapBytes ? joinScaled(formatBytes(ctx.prefs.dailyCapBytes)).replace(" ", "").replace("iB", "B") : "";
     monthly.value = ctx.prefs.monthlyCapBytes ? joinScaled(formatBytes(ctx.prefs.monthlyCapBytes)).replace(" ", "").replace("iB", "B") : "";
-    const error = h("div", { class: "text-xs text-error min-h-4" });
+    const error = h("div", { class: "text-xs text-error min-h-4", attrs: { id: "capsError", "aria-live": "polite" } });
     const save = h("button", { class: "btn btn-primary btn-sm rounded-lg", attrs: { type: "submit" } }, ctx.t("common.save"));
     const form = h(
       "form",
@@ -81,8 +81,23 @@ export function mountTrafficCard(ctx: AppContext): void {
       };
       const d = parse(daily);
       const m = parse(monthly);
+      for (const [input, value] of [
+        [daily, d],
+        [monthly, m],
+      ] as const) {
+        const bad = value === "invalid";
+        input.classList.toggle("input-error", bad);
+        if (bad) {
+          input.setAttribute("aria-invalid", "true");
+          input.setAttribute("aria-describedby", error.id);
+        } else {
+          input.removeAttribute("aria-invalid");
+          input.removeAttribute("aria-describedby");
+        }
+      }
       if (d === "invalid" || m === "invalid") {
         error.textContent = ctx.t("traffic.caps_invalid", { value: d === "invalid" ? daily.value : monthly.value });
+        (d === "invalid" ? daily : monthly).focus();
         return;
       }
       ctx.prefs.dailyCapBytes = d;

@@ -1332,6 +1332,38 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("ties a usage cap or chart range error to its field, so it is read with it", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    // Usage caps: a cap that is no size marks that field, says why beside it, and puts focus there
+    await page.waitUntil("[...document.querySelectorAll('#trafficCard button')].some((b) => b.textContent.includes('Usage caps'))", "the caps button");
+    await page.evaluate("[...document.querySelectorAll('#trafficCard button')].find((b) => b.textContent.includes('Usage caps')).click(); true");
+    await page.waitUntil(isOpen("capsDialog"), "the caps dialog");
+    await page.evaluate(`(() => { const [daily, monthly] = document.querySelectorAll('#capsDialog input'); daily.value = ''; monthly.value = 'lots'; document.querySelector('#capsDialog form').requestSubmit(); return true; })()`);
+    await page.waitUntil("document.getElementById('capsError').textContent.length > 0", "the caps error");
+    const caps = await page.evaluate<[string | null, string | null, string | null, boolean, string | null]>(`(() => {
+      const [daily, monthly] = document.querySelectorAll('#capsDialog input');
+      return [monthly.getAttribute('aria-invalid'), monthly.getAttribute('aria-describedby'), daily.getAttribute('aria-invalid'), document.activeElement === monthly, document.getElementById('capsError').getAttribute('aria-live')];
+    })()`);
+    assert.deepEqual(caps, ["true", "capsError", null, true, "polite"]);
+    await closeDialogs(page);
+    // The chart's own range: an end before its start marks both fields
+    await page.waitUntil("[...document.querySelectorAll('#chartsCard .join button')].some((b) => b.textContent.trim() === 'Custom')", "the custom range button");
+    await page.evaluate("[...document.querySelectorAll('#chartsCard .join button')].find((b) => b.textContent.trim() === 'Custom').click(); true");
+    await page.evaluate(`(() => {
+      const [from, to] = document.querySelectorAll('#chartsCard input[type=datetime-local]');
+      const at = (h) => { const t = new Date(Date.now() - h * 3600000); t.setSeconds(0, 0); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+      from.value = at(1); to.value = at(3);
+      from.form.requestSubmit();
+      return true;
+    })()`);
+    await page.waitUntil("document.getElementById('chartRangeError').textContent.length > 0", "the range error");
+    assert.deepEqual(
+      await page.evaluate<Array<[string | null, string | null]>>("[...document.querySelectorAll('#chartsCard input[type=datetime-local]')].map((i) => [i.getAttribute('aria-invalid'), i.getAttribute('aria-describedby')])"),
+      [["true", "chartRangeError"], ["true", "chartRangeError"]]
+    );
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
@@ -1970,8 +2002,16 @@ describe("the console on routers of other brands", () => {
       await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
       const lock = "[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Lock the selected bands')";
       await page.waitUntil(`${lock} !== undefined`, "the band lock");
+      // Something that is no band first: the field says so, tied to it, and the mark goes once it is a band
+      await page.evaluate("const input = document.querySelector('#controlsDialog input[data-bands=lte]'); input.value = 'B3x'; input.dispatchEvent(new Event('input')); true");
+      const bandsField = "document.querySelector('#controlsDialog input[data-bands=lte]')";
+      assert.deepEqual(
+        await page.evaluate<[string | null, string]>(`[${bandsField}.getAttribute('aria-invalid'), document.getElementById(${bandsField}.getAttribute('aria-describedby'))?.textContent ?? '']`),
+        ["true", "The 4G field holds something that is not a 3GPP band number."]
+      );
       // A 4G band typed in (a lock needs one), then the lock
       await page.evaluate("const input = document.querySelector('#controlsDialog input[data-bands=lte]'); input.value = '3'; input.dispatchEvent(new Event('input')); true");
+      assert.deepEqual(await page.evaluate<[boolean, boolean]>(`[${bandsField}.hasAttribute('aria-invalid'), ${bandsField}.hasAttribute('aria-describedby')]`), [false, false]);
       await page.evaluate(`${lock}.click(); true`);
       await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
       const text = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
@@ -2205,12 +2245,17 @@ describe("the console on routers of other brands", () => {
       await page.evaluate(
         `(() => { const [rat, band] = document.querySelectorAll('#cellLockDialog form > div.grid select'); rat.value = 'LTE'; rat.dispatchEvent(new Event('change', { bubbles: true })); band.value = '3'; band.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`
       );
+      // A PCI out of range is marked on the field itself and read with it; the error line is polite, not an alert
+      await page.evaluate(`(() => { const inputs = document.querySelectorAll('#cellLockDialog form > label input[type=number]'); inputs[0].value = '1850'; inputs[1].value = '99999'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      const pciField = "document.querySelectorAll('#cellLockDialog form > label input[type=number]')[1]";
+      assert.deepEqual(await page.evaluate<[string | null, string | null, string | null, string | null]>(`[${pciField}.getAttribute('aria-invalid'), ${pciField}.getAttribute('aria-describedby'), document.getElementById('clFormError').getAttribute('aria-live'), document.getElementById('clFormError').getAttribute('role')]`), ["true", "clFormError", "polite", null]);
       await page.evaluate(`(() => { const inputs = document.querySelectorAll('#cellLockDialog form > label input[type=number]'); inputs[0].value = '1850'; inputs[1].value = '211'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      assert.equal(await page.evaluate<boolean>(`${pciField}.hasAttribute('aria-invalid')`), false);
       await page.evaluate(`[...document.querySelectorAll('#cellLockDialog button')].find((b) => b.textContent.includes('Add a candidate cell')).click(); true`);
       await page.waitUntil(`document.querySelectorAll('#cellLockDialog [aria-label="Remove this cell"]').length === 1`, "a candidate row");
       // The same cell twice is caught before anything is sent
       await page.evaluate(`(() => { const row = document.querySelector('#cellLockDialog [aria-label="Remove this cell"]').parentElement; const [band, arfcn, pci] = row.querySelectorAll('select, input'); band.value = '3'; arfcn.value = '1850'; pci.value = '211'; pci.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-      assert.match(await page.evaluate<string>(`document.querySelector('#cellLockDialog [role="alert"]').textContent`), /Candidate cell 2: The same cell is named twice/);
+      assert.match(await page.evaluate<string>(`document.getElementById('clFormError').textContent`), /Candidate cell 2: The same cell is named twice/);
       assert.equal(await page.evaluate<boolean>(`document.querySelector('#cellLockDialog button[type="submit"]').disabled`), true);
       await page.evaluate(`(() => { const row = document.querySelector('#cellLockDialog [aria-label="Remove this cell"]').parentElement; const [band, arfcn, pci] = row.querySelectorAll('select, input'); band.value = '1'; arfcn.value = '300'; pci.value = '142'; pci.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
       await page.waitUntil(`document.querySelector('#cellLockDialog button[type="submit"]').disabled === false`, "the lock allowed");

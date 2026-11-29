@@ -34,7 +34,8 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
   const arfcnHint = h("p", { class: "text-[0.6875rem] faint mt-1" });
   const pciHint = h("p", { class: "text-[0.6875rem] faint mt-1" });
   const bandHint = h("p", { class: "text-[0.6875rem] faint mt-1" });
-  const formError = h("div", { class: "text-sm text-error min-h-5", attrs: { role: "alert" } });
+  // Polite, not an alert: it changes as each key is typed, and an alert would cut in every time
+  const formError = h("div", { class: "text-sm text-error min-h-5", attrs: { id: "clFormError", "aria-live": "polite" } });
   const submit = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "submit" } }, icon("lock"), ctx.t("cl.confirm"));
   // Whether a lock that cuts the WAN is rolled back on its own, said before it is applied
   const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry);
@@ -122,7 +123,16 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
       [arfcnInput, "arfcn"],
       [pciInput, "pci"],
     ] as const) {
-      el.classList.toggle("input-error", !check.ok && check.field === field && el.value.trim() !== "");
+      const bad = !check.ok && check.field === field && el.value.trim() !== "";
+      el.classList.toggle("input-error", bad);
+      // Tied to the field, so the error is read when it has focus, not only shown in red
+      if (bad) {
+        el.setAttribute("aria-invalid", "true");
+        el.setAttribute("aria-describedby", "clFormError");
+      } else {
+        el.removeAttribute("aria-invalid");
+        el.removeAttribute("aria-describedby");
+      }
     }
     const more = check.ok && moreRows.length > 0 ? readMore(check.value) : null;
     if (check.ok && more && !more.ok) {

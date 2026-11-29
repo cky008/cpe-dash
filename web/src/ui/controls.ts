@@ -390,11 +390,23 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const field = (rat: "LTE" | "NR", key: "lte" | "nr", placeholder: string): HTMLElement => {
       const input = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "text", spellcheck: "false", autocomplete: "off", placeholder }, data: { bands: key } });
       input.value = typedBands[key];
+      // The field's own error line, tied to it, so a screen reader hears why it is marked
+      const error = h("p", { class: "text-xs text-error hidden", attrs: { id: `ctlBandsError-${key}`, "aria-live": "polite" } });
       input.addEventListener("input", () => {
         typedBands[key] = input.value;
-        input.classList.toggle("input-error", parseBandText(rat, input.value) === null);
+        const bad = parseBandText(rat, input.value) === null;
+        input.classList.toggle("input-error", bad);
+        error.textContent = bad ? ctx.t("ctl.bands_invalid", { rat: rat === "LTE" ? "4G" : "5G" }) : "";
+        error.classList.toggle("hidden", !bad);
+        if (bad) {
+          input.setAttribute("aria-invalid", "true");
+          input.setAttribute("aria-describedby", error.id);
+        } else {
+          input.removeAttribute("aria-invalid");
+          input.removeAttribute("aria-describedby");
+        }
       });
-      return h("label", { class: "block space-y-1" }, h("span", { class: "text-xs font-semibold" }, ctx.t(rat === "LTE" ? "ctl.lte_bands" : "ctl.nr_bands")), input);
+      return h("label", { class: "block space-y-1" }, h("span", { class: "text-xs font-semibold" }, ctx.t(rat === "LTE" ? "ctl.lte_bands" : "ctl.nr_bands")), input, error);
     };
     const nrShown = locksNrBands(family);
     const applyBtn = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("lock"), ctx.t("ctl.apply_bands"));

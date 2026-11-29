@@ -47,7 +47,7 @@ export function mountCharts(ctx: AppContext): void {
 
   const liveNow = h("div", { class: "flex items-center gap-4 text-sm" });
   const statusLine = h("div", { class: "text-[0.6875rem] faint num" });
-  const rangeError = h("div", { class: "text-xs text-error" });
+  const rangeError = h("div", { class: "text-xs text-error", attrs: { id: "chartRangeError", "aria-live": "polite" } });
   const fromInput = h("input", { class: "input input-xs rounded-md num", attrs: { type: "datetime-local" } });
   const toInput = h("input", { class: "input input-xs rounded-md num", attrs: { type: "datetime-local" } });
   const customRow = h("form", { class: "hidden flex flex-wrap items-center gap-2 text-xs" });
@@ -257,9 +257,17 @@ export function mountCharts(ctx: AppContext): void {
     const check = checkCustomRange(parseDateTimeLocalValue(fromInput.value), parseDateTimeLocalValue(toInput.value), ctx.now());
     if (!check.ok) {
       rangeError.textContent = ctx.t(RANGE_ERRORS[check.reason]);
+      for (const input of [fromInput, toInput]) {
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", rangeError.id);
+      }
       return;
     }
     rangeError.textContent = "";
+    for (const input of [fromInput, toInput]) {
+      input.removeAttribute("aria-invalid");
+      input.removeAttribute("aria-describedby");
+    }
     custom = { fromMs: check.fromMs, toMs: check.toMs };
     brush.reset();
     zoomed = null;
