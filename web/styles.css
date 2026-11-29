@@ -1792,8 +1792,10 @@ body {
       opacity: 0;
       transition: opacity 0.15s ease;
     }
+    /* focus-within too: on a wrapper of buttons, focus lands on a button inside it, not on the wrapper */
     .group:hover .reveal-on-hover,
-    .reveal-on-hover:focus-visible {
+    .reveal-on-hover:focus-visible,
+    .reveal-on-hover:focus-within {
       opacity: 1;
     }
   }

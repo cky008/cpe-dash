@@ -23,7 +23,9 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
   const list = h("div", { class: "flex-1 min-h-40 overflow-y-auto px-3 pb-3" });
   const count = h("span", { class: "text-sm muted num" });
   const searchInput = h("input", { attrs: { type: "search", autocomplete: "off", placeholder: ctx.t("contacts.search") } });
-  const fileInput = h("input", { class: "hidden", attrs: { type: "file", accept: ".vcf,text/vcard,text/x-vcard" } });
+  const fileInput = h("input", { class: "hidden", attrs: { type: "file", accept: ".vcf,text/vcard,text/x-vcard", tabindex: "-1", "aria-hidden": "true" } });
+  // A real button opens the file picker: a label around a hidden input can't take focus, so the keyboard couldn't import
+  const importBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal", title: ctx.t("contacts.import_hint"), attrs: { type: "button" }, data: { contactsImport: "1" }, on: { click: () => fileInput.click() } }, icon("upload"), ctx.t("contacts.import"));
 
   const showForm = (values?: { phone: string; name: string; note: string }): void => {
     form.classList.remove("hidden");
@@ -155,7 +157,8 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
         h(
           "div",
           { class: "ml-auto flex items-center gap-0.5" },
-          h("label", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal cursor-pointer", title: ctx.t("contacts.import_hint") }, icon("upload"), ctx.t("contacts.import"), fileInput),
+          importBtn,
+          fileInput,
           addBtn,
           h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": ctx.t("common.close") } }, icon("x", "text-base")))
         )

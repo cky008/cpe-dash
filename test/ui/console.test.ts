@@ -1196,6 +1196,42 @@ describe("the console in a browser", () => {
     await page.waitUntil("document.querySelectorAll('#smsListPane [aria-current=true]').length === 1 && !document.querySelector('#smsListPane [data-thread-key=\"+353830000001\"] .thread-row').hasAttribute('aria-current')", "the mark moved");
   });
 
+  it("imports a vCard from the keyboard, and shows a contact's buttons while one of them has focus", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("[...document.querySelectorAll('#smsView .nav-item')].some((b) => b.textContent.includes('Contacts'))", "the contacts button");
+    await page.evaluate("[...document.querySelectorAll('#smsView .nav-item')].find((b) => b.textContent.includes('Contacts')).click(); true");
+    await page.waitUntil("document.getElementById('contactsDialog').open", "the contacts");
+    // One contact of our own, so a row with its buttons exists
+    await page.evaluate(`(() => {
+      const dialog = document.getElementById('contactsDialog');
+      dialog.querySelector('[aria-label="New contact"]').click();
+      const form = dialog.querySelector('form:not([method=dialog])');
+      const [name, phone] = form.querySelectorAll('input');
+      name.value = 'Aoife Test'; phone.value = '+353830000777';
+      form.requestSubmit();
+      return true;
+    })()`);
+    await page.waitUntil("document.querySelector('#contactsDialog .reveal-on-hover') !== null", "the contact with its buttons");
+    // The import control is a real button that takes focus; Enter on it opens the file picker
+    const btn = "document.querySelector('#contactsDialog [data-contacts-import]')";
+    assert.deepEqual(await page.evaluate<[string, number]>(`[${btn}.tagName, ${btn}.tabIndex]`), ["BUTTON", 0]);
+    await page.evaluate(`(() => { const input = document.querySelector('#contactsDialog input[type=file]'); window.__picker = 0; input.click = () => { window.__picker++; }; ${btn}.focus(); return true; })()`);
+    await page.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await page.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    await page.waitUntil("window.__picker === 1", "the file picker opened from the keyboard");
+    // The hidden input itself is not a second tab stop
+    assert.equal(await page.evaluate<number>("document.querySelector('#contactsDialog input[type=file]').tabIndex"), -1);
+    // With the pointer away, a contact's buttons are hidden until one of them has focus
+    await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+    const wrap = "document.querySelector('#contactsDialog .reveal-on-hover')";
+    await page.waitUntil(`getComputedStyle(${wrap}).opacity === '0'`, "the buttons hidden");
+    await page.evaluate(`${wrap}.querySelector('button').focus(); true`);
+    await page.waitUntil(`getComputedStyle(${wrap}).opacity === '1'`, "the buttons shown while one has focus");
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
