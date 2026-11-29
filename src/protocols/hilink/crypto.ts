@@ -138,10 +138,10 @@ function checkScramParams(saltHex: string, iterations: number): void {
  */
 export async function computeScramAsync(password: string, saltHex: string, iterations: number, firstNonce: string, serverNonce: string): Promise<ScramProof> {
   checkScramParams(saltHex, iterations);
-  const saltedPwd = await new Promise<Buffer>((resolve, reject) =>
+  const saltedKey = await new Promise<Buffer>((resolve, reject) =>
     crypto.pbkdf2(Buffer.from(password, "latin1"), Buffer.from(saltHex, "hex"), iterations, 32, "sha256", (err, key) => (err ? reject(err) : resolve(key)))
   );
-  return scramFromSaltedPassword(saltedPwd, firstNonce, serverNonce);
+  return scramFromSaltedKey(saltedKey, firstNonce, serverNonce);
 }
 
 /**
@@ -157,18 +157,18 @@ export function computeScram(
   serverNonce: string
 ): ScramProof {
   checkScramParams(saltHex, iterations);
-  const saltedPwd = crypto.pbkdf2Sync(Buffer.from(password, "latin1"), Buffer.from(saltHex, "hex"), iterations, 32, "sha256");
-  return scramFromSaltedPassword(saltedPwd, firstNonce, serverNonce);
+  const saltedKey = crypto.pbkdf2Sync(Buffer.from(password, "latin1"), Buffer.from(saltHex, "hex"), iterations, 32, "sha256");
+  return scramFromSaltedKey(saltedKey, firstNonce, serverNonce);
 }
 
-function scramFromSaltedPassword(saltedPwd: Buffer, firstNonce: string, serverNonce: string): ScramProof {
+function scramFromSaltedKey(saltedKey: Buffer, firstNonce: string, serverNonce: string): ScramProof {
   const clientKey = crypto
     .createHmac("sha256", Buffer.from("Client Key", "utf8"))
-    .update(saltedPwd)
+    .update(saltedKey)
     .digest();
   const serverKey = crypto
     .createHmac("sha256", Buffer.from("Server Key", "utf8"))
-    .update(saltedPwd)
+    .update(saltedKey)
     .digest();
   const storedKey = crypto.createHash("sha256").update(clientKey).digest();
 
