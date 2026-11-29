@@ -280,6 +280,29 @@ describe("the console in a browser", () => {
     assert.deepEqual(problems, []);
   });
 
+  it("makes every field at least 16px on a touch screen, so iOS does not zoom in on focus, and keeps the small fields with a mouse", async () => {
+    await signIn(page, live(), PHONE);
+    const sizes = `(() => {
+      const probe = document.createElement('div');
+      probe.innerHTML = '<input class="input input-sm"><input class="input input-xs"><select class="select select-sm"><option>x</option></select><textarea class="textarea textarea-sm"></textarea><label class="field-soft"><input></label><div class="composer"><textarea></textarea></div>';
+      document.body.append(probe);
+      const out = [...probe.querySelectorAll('input, select, textarea')].map((el) => parseFloat(getComputedStyle(el).fontSize));
+      probe.remove();
+      return out;
+    })()`;
+    try {
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      assert.equal(await page.evaluate<boolean>("matchMedia('(pointer: coarse)').matches"), true, "the touch screen is emulated");
+      const touch = await page.evaluate<number[]>(sizes);
+      assert.deepEqual(touch.filter((px) => px < 16), [], `field sizes on touch: ${touch.join(", ")}`);
+    } finally {
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    }
+    assert.equal(await page.evaluate<boolean>("matchMedia('(pointer: coarse)').matches"), false);
+    const mouse = await page.evaluate<number[]>(sizes);
+    assert.ok(mouse[0] !== undefined && mouse[0] < 16, `a small field stays small with a mouse: ${mouse.join(", ")}`);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

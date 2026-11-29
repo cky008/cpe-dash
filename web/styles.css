@@ -1860,6 +1860,20 @@ dialog::backdrop {
 }
 
 /*
+ * iOS Safari zooms the page when a field under 16px takes focus and does not zoom back. On touch
+ * screens every field is at least 16px; mouse-driven screens keep the denser sizes.
+ */
+@media (pointer: coarse) {
+  .field-soft input,
+  .composer textarea,
+  .input,
+  .select,
+  textarea {
+    font-size: max(16px, 1em);
+  }
+}
+
+/*
  * Quiet text (WCAG 1.4.3): muted, faint and label text are the ink at a share of opacity. Light
  * palettes need more of it than dark ones to reach 4.5:1 on a card. Faint stays about 3.7:1 on light
  * palettes, so it is for text of 14px or more, or text nothing depends on.
