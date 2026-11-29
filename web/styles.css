@@ -679,7 +679,8 @@ body {
     box-shadow:
       0 1px 2px oklch(0% 0 0 / 0.04),
       0 14px 34px -22px oklch(0% 0 0 / 0.28);
-    backdrop-filter: blur(6px);
+    /* No backdrop blur (B26): behind a card there is only a flat colour or a fine texture, so a dozen
+       blurred layers cost a low-end phone its scrolling for nothing to see. The header keeps its blur. */
   }
   :root[data-scheme="dark"] .fs-card {
     box-shadow:
@@ -2128,5 +2129,12 @@ dialog::backdrop {
 @media (min-width: 80rem) {
   #dashboardView > section:has(> #caCard) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* A browser without backdrop-filter gets a solid header, so what scrolls under it does not show through (B26) */
+@supports not (backdrop-filter: blur(1px)) {
+  .fs-header {
+    background: var(--surface-solid);
   }
 }

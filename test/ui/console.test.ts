@@ -635,6 +635,13 @@ describe("the console in a browser", () => {
     assert.deepEqual(problems, []);
   });
 
+  it("blurs only the header, not each of the cards, so a phone scrolls without compositing a dozen blurs", async () => {
+    await signIn(page, live());
+    const blurred = await page.evaluate<string[]>("[...document.querySelectorAll('.fs-card')].filter((el) => getComputedStyle(el).backdropFilter !== 'none').map((el) => el.id)");
+    assert.deepEqual(blurred, []);
+    assert.match(await page.evaluate<string>("getComputedStyle(document.querySelector('.fs-header')).backdropFilter"), /blur/);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
