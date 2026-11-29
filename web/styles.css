@@ -1961,3 +1961,18 @@ dialog::backdrop {
 .fs-toasts {
   top: max(0.875rem, env(safe-area-inset-top));
 }
+
+/*
+ * The SMS view fills what the header and any banners leave of the screen, instead of 100dvh minus a
+ * guessed constant: a banner no longer pushes the reply box off the screen or makes the page scroll
+ * under the conversation list. On Android the keyboard shrinks the layout (interactive-widget).
+ */
+#appView:has(> #smsView:not(.hidden)) {
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+#smsView:not(.hidden) {
+  display: flex;
+  flex-direction: column;
+}

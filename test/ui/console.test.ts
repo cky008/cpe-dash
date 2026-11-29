@@ -340,6 +340,29 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("fits the SMS view in what the header and banners leave, so a banner does not push it off a phone's screen", async () => {
+    await signIn(page, live(), PHONE);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane')?.innerText.trim().length > 0", "the SMS page");
+    const fits = `(() => {
+      const card = document.querySelector('#smsView > .fs-card').getBoundingClientRect();
+      return { pageScrolls: document.scrollingElement.scrollHeight > innerHeight + 1, cardBottom: Math.round(card.bottom), height: innerHeight, cardHeight: Math.round(card.height) };
+    })()`;
+    type Fit = { pageScrolls: boolean; cardBottom: number; height: number; cardHeight: number };
+    const plain = await page.evaluate<Fit>(fits);
+    assert.ok(!plain.pageScrolls && plain.cardBottom <= plain.height, `without a banner: ${JSON.stringify(plain)}`);
+    // A banner the size of the reconnect one
+    await page.evaluate("const b = document.createElement('div'); b.id = 'testBanner'; b.style.height = '88px'; document.getElementById('bannerArea').append(b); true");
+    try {
+      const banner = await page.evaluate<Fit>(fits);
+      assert.ok(!banner.pageScrolls && banner.cardBottom <= banner.height, `with a banner: ${JSON.stringify(banner)}`);
+      assert.ok(banner.cardHeight < plain.cardHeight, "the card gave the banner its room");
+    } finally {
+      await page.evaluate("document.getElementById('testBanner')?.remove(); true");
+      await page.click('[data-view="dashboard"]');
+    }
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
