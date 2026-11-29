@@ -7,7 +7,7 @@ import { atValueLine, detectModemBrand, isAtError, modemBrandOf, parseCfun, pars
 import { parseQuectelCaInfo, parseQuectelCsi, parseQuectelDataCounter, parseQuectelNeighbours, parseQuectelRsrp, parseQuectelServingCell, parseQuectelTemp, parseQuectelTempSensors, quectelLteSinr } from "../src/protocols/at/quectel.ts";
 import { parseFibocomAct, parseFibocomCaInfo, parseFibocomCcInfo } from "../src/protocols/at/fibocom.ts";
 import { LanHttp } from "../src/protocols/transport.ts";
-import { OPENWRT_SESSION_TOKEN as SESSION_TOKEN, openwrtRouter } from "./helpers/openwrt-router.ts";
+import { OPENWRT_PASSWORD, OPENWRT_SESSION_TOKEN as SESSION_TOKEN, openwrtRouter } from "./helpers/openwrt-router.ts";
 
 function newCheck(): WriteCheck {
   return { endpoints: [], readback: "none", reason: null };
@@ -603,6 +603,19 @@ describe("openwrt: the router's and the module's status", () => {
     const before = calls.filter((c) => JSON.stringify(c.args).includes("AT+CIMI")).length;
     await client.withSession((s) => s.telemetry());
     assert.equal(calls.filter((c) => JSON.stringify(c.args).includes("AT+CIMI")).length, before);
+    forgetOpenwrtSimReads();
+  });
+
+  it("reads the card again once the connection is pointed elsewhere, within the minute", async () => {
+    forgetOpenwrtSimReads();
+    const { client, calls } = openwrtRouter({ brand: "quectel" });
+    const asked = (): number => calls.filter((c) => JSON.stringify(c.args).includes("AT+CIMI")).length;
+    await client.withSession((s) => s.telemetry());
+    const first = asked();
+    client.reconfigure({ cpeUrl: "http://192.168.1.1", cpeUsername: "", cpePassword: OPENWRT_PASSWORD });
+    await client.withSession((s) => s.telemetry());
+    assert.equal(asked(), first + 1, "a SIM read of the last connection is not shown for the new one");
+    assert.equal(openwrtProtocol.forgetConnection, forgetOpenwrtSimReads);
     forgetOpenwrtSimReads();
   });
 

@@ -46,6 +46,11 @@ export interface DriverProtocol {
   precheck?(http: LanHttp): Promise<DriverPrecheck | null>;
   /** Submit the password once; throw `CpeApiError` with a login code when the router refuses it. */
   login(http: LanHttp, credentials: DriverCredentials): Promise<DriverSessionHandle>;
+  /**
+   * Drop what the family keeps between sessions about the router it talked to (OpenWrt's SIM read):
+   * called when a client is built for a connection and when it is pointed at another one.
+   */
+  forgetConnection?(): void;
 }
 
 export interface DriverCpeClientOptions {
@@ -202,6 +207,13 @@ export class DriverCpeClient extends SessionClient<DriverSession> {
     });
     this.driver = options.protocol;
     this.#memory = memory;
+    this.driver.forgetConnection?.();
+  }
+
+  /** Another router, address or account: nothing the family kept about the last one is used again. */
+  override reconfigure(next: { cpeUrl: string; cpeUsername: string; cpePassword: string }): void {
+    super.reconfigure(next);
+    this.driver.forgetConnection?.();
   }
 
   /** The strongest way this router has logged in (`null`: not known yet, or a family with one way only). */

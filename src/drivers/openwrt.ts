@@ -182,7 +182,7 @@ const SIM_READ_MAX_AGE_MS = 60_000;
 /** By the router's address (each session has a connection of its own); a few routers at most. */
 const SIM_READS = new Map<string, { atMs: number; read: SimRead }>();
 
-/** Forget the SIM reads kept (tests, and a router connection that changed). */
+/** Forget the SIM reads kept: a connection built or pointed elsewhere (`forgetConnection`), and tests. */
 export function forgetOpenwrtSimReads(): void {
   SIM_READS.clear();
 }
@@ -1034,6 +1034,7 @@ export class OpenwrtSession implements DriverSessionHandle {
 
 export const openwrtProtocol: DriverProtocol = {
   family: FAMILY,
+  forgetConnection: forgetOpenwrtSimReads,
 
   async detect(http: LanHttp): Promise<boolean> {
     try {
