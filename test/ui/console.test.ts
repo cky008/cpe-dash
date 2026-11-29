@@ -1291,6 +1291,47 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("names every text field and list by more than its placeholder", async () => {
+    const d = live();
+    // A field's own name: aria-label, aria-labelledby or the text of a label around it, never the placeholder alone
+    const unnamed = (scope: string) =>
+      page.evaluate<string[]>(`[...document.querySelectorAll(${JSON.stringify(scope)})].filter((el) => el.type !== 'hidden' && el.type !== 'file' && el.getClientRects().length > 0).filter((el) => {
+        const by = (el.getAttribute('aria-labelledby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent.trim() ?? '').join('');
+        const labels = [...(el.labels ?? [])].map((l) => l.textContent.trim()).join('');
+        return !(el.getAttribute('aria-label') ?? '').trim() && !by && !labels;
+      }).map((el) => el.outerHTML.slice(0, 120))`);
+    await page.viewport(DESKTOP);
+    await page.goto(`${d.baseUrl}/`);
+    await page.evaluate(`localStorage.setItem("fengsui.locale", "en"); true`);
+    await page.goto(`${d.baseUrl}/`);
+    await page.waitUntil("document.getElementById('loginToken')?.getClientRects().length > 0", "the sign-in form");
+    assert.deepEqual(await unnamed("#loginView input, #loginView select"), []);
+    assert.equal(await page.evaluate<string>("document.getElementById('loginToken').getAttribute('aria-label')"), await page.evaluate<string>("document.getElementById('loginToken').placeholder"));
+    await signIn(page, d, DESKTOP);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil(`document.querySelector('#smsListPane [data-thread-key^="+"]') !== null`, "the conversations");
+    await page.click('#smsListPane [data-thread-key^="+"] .thread-row');
+    await page.waitUntil("document.querySelector('#smsChatPane form textarea[placeholder]')?.placeholder.length > 0", "the reply box");
+    assert.deepEqual(await unnamed("#smsView input, #smsView textarea, #smsView select"), []);
+    await page.evaluate("document.querySelector('.fab-compose').click(); true");
+    await page.waitUntil(isOpen("newSmsDialog"), "the new message panel");
+    assert.deepEqual(await unnamed("#newSmsDialog input, #newSmsDialog textarea, #newSmsDialog select"), []);
+    await closeDialogs(page);
+    await page.evaluate("[...document.querySelectorAll('#smsView .nav-item')].find((b) => b.textContent.includes('Contacts')).click(); true");
+    await page.waitUntil("document.getElementById('contactsDialog').open", "the contacts");
+    await page.evaluate("document.querySelector('#contactsDialog [aria-label=\"New contact\"]').click(); true");
+    await page.waitUntil("document.querySelector('#contactsDialog form:not([method=dialog]):not(.hidden)') !== null", "the contact form");
+    assert.deepEqual(await unnamed("#contactsDialog input, #contactsDialog textarea, #contactsDialog select"), []);
+    await closeDialogs(page);
+    // Wi-Fi access control: the device pickers and the MAC and label fields
+    await page.click('[data-view="dashboard"]');
+    await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some((b) => b.textContent.includes('Access control'))", "the access control button");
+    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Access control')).click(); true");
+    await page.waitUntil("document.getElementById('accessDialog').open && document.querySelector('#accessDialog select, #accessDialog input') !== null", "the access control panel");
+    assert.deepEqual(await unnamed("#accessDialog input, #accessDialog textarea, #accessDialog select"), []);
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

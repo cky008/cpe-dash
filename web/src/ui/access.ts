@@ -275,7 +275,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
 
     const addForm = (): HTMLElement | null => {
       if (mode === "off") return null;
-      const select = h("select", { class: "select select-sm w-full" }, h("option", { attrs: { value: "" } }, t("add_pick")));
+      const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("add_pick") } }, h("option", { attrs: { value: "" } }, t("add_pick")));
       for (const x of hosts(ctx)) {
         const mac = normalizeMac(x.macAddress);
         if (!mac || list.some((e) => e.macAddress === mac)) continue;
@@ -286,10 +286,10 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         addName = select.value ? labelFor(ctx, select.value) : "";
         render();
       });
-      const macInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("mac_placeholder"), autocomplete: "off", spellcheck: "false" } });
+      const macInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("mac_placeholder"), "aria-label": t("mac_label"), autocomplete: "off", spellcheck: "false" } });
       macInput.value = addMac;
       macInput.addEventListener("input", () => (addMac = macInput.value));
-      const nameInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("name_placeholder"), maxlength: "32" } });
+      const nameInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("name_placeholder"), "aria-label": t("name_placeholder"), maxlength: "32" } });
       nameInput.value = addName;
       nameInput.addEventListener("input", () => (addName = nameInput.value));
       const add = h("button", { class: "btn btn-primary btn-sm rounded-lg gap-1", attrs: { type: "button" } }, icon("plus"), t("add"));
@@ -345,7 +345,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     if (!draft) return null;
     const t = texts(ctx);
     const current = draft;
-    const select = h("select", { class: "select select-sm w-full" }, h("option", { attrs: { value: "" } }, t("pick_device")));
+    const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("pick_device") } }, h("option", { attrs: { value: "" } }, t("pick_device")));
     for (const x of hosts(ctx)) {
       const mac = normalizeMac(x.macAddress);
       if (mac) select.appendChild(h("option", { attrs: { value: mac } }, labelFor(ctx, mac, x.displayName)));

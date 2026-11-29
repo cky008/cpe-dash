@@ -96,15 +96,15 @@
           </div>
           <label id="loginCodeRow" class="hidden field-soft h-11">
             <svg class="ico"><use href="#i-shield" /></svg>
-            <input id="loginCode" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="16" data-i18n-placeholder="login.setup_code" />
+            <input id="loginCode" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="16" data-i18n-placeholder="login.setup_code" data-i18n-aria="login.setup_code" />
           </label>
           <label class="field-soft h-11">
             <svg class="ico"><use href="#i-key" /></svg>
-            <input id="loginToken" type="password" autocomplete="current-password" required data-i18n-placeholder="login.placeholder" />
+            <input id="loginToken" type="password" autocomplete="current-password" required data-i18n-placeholder="login.placeholder" data-i18n-aria="login.placeholder" />
           </label>
           <label id="loginConfirmRow" class="hidden field-soft h-11">
             <svg class="ico"><use href="#i-key" /></svg>
-            <input id="loginConfirm" type="password" autocomplete="new-password" data-i18n-placeholder="login.confirm_password" />
+            <input id="loginConfirm" type="password" autocomplete="new-password" data-i18n-placeholder="login.confirm_password" data-i18n-aria="login.confirm_password" />
           </label>
           <div id="loginError" class="hidden text-sm text-error" role="alert"></div>
           <button id="loginSubmit" type="submit" class="btn btn-primary w-full rounded-xl" data-i18n="login.submit">进入控制台</button>

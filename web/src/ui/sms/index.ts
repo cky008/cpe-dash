@@ -600,6 +600,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     else mount(nonDialable, icon("info"), ctx.t("chat.non_dialable"));
     replyHint.textContent = detail.replyPhone ? ctx.t("chat.reply_to", { phone: shownNumber(ctx, detail.replyPhone) }) : "";
     replyArea.placeholder = ctx.t("chat.reply_placeholder");
+    // A placeholder goes once typing starts, and some readers and voice control ignore it: a name of its own
+    replyArea.setAttribute("aria-label", replyArea.placeholder);
     replySend.title = ctx.t("chat.send");
     syncComposer();
   };

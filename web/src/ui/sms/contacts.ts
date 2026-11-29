@@ -11,9 +11,9 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
   let contacts: ReadonlyArray<ContactRecord> = shared.contacts;
   let query = "";
 
-  const name = h("input", { class: "input input-sm w-full rounded-lg", attrs: { type: "text", required: "", maxlength: "64", placeholder: ctx.t("contacts.name") } });
-  const phone = h("input", { class: "input input-sm w-full rounded-lg num", attrs: { type: "text", required: "", maxlength: "64", placeholder: ctx.t("contacts.phone") } });
-  const note = h("input", { class: "input input-sm flex-1 min-w-0 rounded-lg", attrs: { type: "text", maxlength: "200", placeholder: ctx.t("contacts.note") } });
+  const name = h("input", { class: "input input-sm w-full rounded-lg", attrs: { type: "text", required: "", maxlength: "64", placeholder: ctx.t("contacts.name"), "aria-label": ctx.t("contacts.name") } });
+  const phone = h("input", { class: "input input-sm w-full rounded-lg num", attrs: { type: "text", required: "", maxlength: "64", placeholder: ctx.t("contacts.phone"), "aria-label": ctx.t("contacts.phone") } });
+  const note = h("input", { class: "input input-sm flex-1 min-w-0 rounded-lg", attrs: { type: "text", maxlength: "200", placeholder: ctx.t("contacts.note"), "aria-label": ctx.t("contacts.note") } });
   const form = h(
     "form",
     { class: "hidden mx-5 mb-3 p-3 rounded-xl bg-base-200/70 space-y-2" },
@@ -22,7 +22,7 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
   );
   const list = h("div", { class: "flex-1 min-h-40 overflow-y-auto px-3 pb-3" });
   const count = h("span", { class: "text-sm muted num" });
-  const searchInput = h("input", { attrs: { type: "search", autocomplete: "off", placeholder: ctx.t("contacts.search") } });
+  const searchInput = h("input", { attrs: { type: "search", autocomplete: "off", placeholder: ctx.t("contacts.search"), "aria-label": ctx.t("contacts.search") } });
   const fileInput = h("input", { class: "hidden", attrs: { type: "file", accept: ".vcf,text/vcard,text/x-vcard", tabindex: "-1", "aria-hidden": "true" } });
   // A real button opens the file picker: a label around a hidden input can't take focus, so the keyboard couldn't import
   const importBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal", title: ctx.t("contacts.import_hint"), attrs: { type: "button" }, data: { contactsImport: "1" }, on: { click: () => fileInput.click() } }, icon("upload"), ctx.t("contacts.import"));

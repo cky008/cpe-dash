@@ -28,6 +28,9 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
   const content = h("textarea", { class: "block w-full resize-none bg-transparent px-5 py-4 text-[0.9375rem] leading-relaxed outline-none", attrs: { rows: "5", placeholder: ctx.t("new.content_placeholder") } });
   content.value = prefill?.content ?? "";
   const mode = h("span", { class: "text-xs muted num" });
+  // A name of its own: the placeholder goes once typing starts, and the "To" text beside it isn't tied to it
+  phone.setAttribute("aria-label", ctx.t("new.recipient"));
+  content.setAttribute("aria-label", ctx.t("new.content_placeholder"));
   const noticeSlot = h("div", { class: "px-5" });
   const send = h("button", { class: "btn btn-primary btn-sm rounded-lg gap-1.5", attrs: { type: "submit" } }, icon("send"), ctx.t("new.send"));
 
