@@ -1,5 +1,5 @@
 import type { OperatorChoice } from "../../../src/cellular.ts";
-import { maskToBands } from "../../../src/device-profile.ts";
+import { hexToBands } from "../../../src/band-mask.ts";
 import { getXmlBlocks, getXmlTag } from "../../../src/protocols/hilink/xml.ts";
 import { H168_383_LTE_BANDS } from "../../../src/rf-bounds.ts";
 import { type FamilySms, createCpeFamily } from "../../../test/helpers/cpe-family.ts";
@@ -176,7 +176,7 @@ function lockFreqOf(block: string): RatLock | null {
 
 /** An LTE mask as a lock: every band the H168-383 has (or the auto mask) is no lock at all. */
 function lteMaskLock(hex: string): RatLock {
-  const bands = maskToBands(hex) ?? [];
+  const bands = hexToBands(hex) ?? [];
   return H168_383_LTE_BANDS.every((band) => bands.includes(band)) ? UNLOCKED : { kind: "bands", bands };
 }
 
@@ -525,7 +525,7 @@ function zteLocks(values: Record<string, string>): { lte: RatLock; nr: RatLock }
   const lteCell = Number(values["lte_earfcn_lock"] ?? "0");
   const ltePci = Number(values["lte_pci_lock"] ?? "0");
   const lteMaskHex = (values["lte_band_lock"] ?? "").replace(/^0x/i, "");
-  const lteBands = maskToBands(lteMaskHex) ?? [];
+  const lteBands = hexToBands(lteMaskHex) ?? [];
   const lte: RatLock =
     lteCell > 0
       ? { kind: "cell", band: HOUSEHOLD_LTE.find((cell) => cell.arfcn === lteCell)?.band ?? 1, arfcn: lteCell, pci: Number.isFinite(ltePci) ? ltePci : null }

@@ -4,7 +4,7 @@ import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import type { WanRepairSkipReason } from "../../cpe-domain.ts";
 import { type WriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
-import { LTE_ALL_BANDS_MASK, isAllBandsMask, maskToBands } from "../../device-profile.ts";
+import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../../band-mask.ts";
 import { USSD_POLLS, USSD_POLL_MS, emptyUssd, settleUssd, ussdText } from "../ussd.ts";
 import { MAX_SCAN_ROWS, operatorChoice } from "../at/common.ts";
 import { bandsToHexMask } from "../../rf-bounds.ts";
@@ -57,8 +57,8 @@ function lteMask(raw: string | null): string | null {
 
 /** The bands a mask locks: `"all"` for the all-bands mask or one with every advertised band on. */
 function bandsOfMask(mask: string, advertised: ReadonlyArray<number>): number[] | "all" {
-  const bands = maskToBands(mask) ?? [];
-  return isAllBandsMask(mask) || (advertised.length > 0 && advertised.every((band) => bands.includes(band))) ? "all" : bands;
+  const bands = hexToBands(mask) ?? [];
+  return isAllBands64(mask) || (advertised.length > 0 && advertised.every((band) => bands.includes(band))) ? "all" : bands;
 }
 
 /**
@@ -77,7 +77,7 @@ export async function genericBandLock(
 ): Promise<GenericBandLockResult> {
   let mask: string;
   if (target === "all") {
-    mask = LTE_ALL_BANDS_MASK;
+    mask = ALL_BANDS_64_HEX;
   } else if ("savedMask" in target) {
     const saved = lteMask(target.savedMask);
     if (saved === null) throw new CpeControlValidationError("A saved LTE band mask must be hexadecimal");
@@ -99,8 +99,8 @@ export async function genericBandLock(
   if (read === null || !/^[0-9A-Fa-f]{1,32}$/.test(read)) {
     settleCheck(check, null);
   } else if (target === "all") {
-    const enabled = new Set(maskToBands(read) ?? []);
-    settleCheck(check, isAllBandsMask(read) ? true : advertised.length === 0 ? null : advertised.every((band) => enabled.has(band)));
+    const enabled = new Set(hexToBands(read) ?? []);
+    settleCheck(check, isAllBands64(read) ? true : advertised.length === 0 ? null : advertised.every((band) => enabled.has(band)));
   } else {
     settleCheck(check, BigInt(`0x${read}`) === BigInt(`0x${mask}`));
   }

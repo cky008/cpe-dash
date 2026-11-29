@@ -1,6 +1,7 @@
 import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { type DeviceVerification, deviceVerification, isVerifiedModel } from "./firmware.ts";
 import { type ProbeAnswer, type ProbeSign, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
+import { hexToBands, isAllBands64 } from "./band-mask.ts";
 import { DEVICE_FEATURES, type DeviceFeature, type ReadSection, type StatusReadFeature, WRITE_FEATURES, type WriteFeature, featureRecord, isStatusReadFeature } from "./features.ts";
 
 /**
@@ -384,26 +385,6 @@ export function observeFields(leaves: ReadonlyArray<StructureLeaf>, valueOf: (ta
   return [...byTag].map(([tag, seen]) => ({ tag, shape: seen.shapes.join("|"), count: seen.count, ...(seen.value === null ? {} : { value: seen.value }) }));
 }
 
-/** LTE band numbers of a `net-mode-list` mask (bit `n - 1` is band `n`); `null` for anything but hex. */
-export function maskToBands(hex: string): number[] | null {
-  const clean = hex.trim();
-  if (!/^[0-9a-fA-F]{1,64}$/.test(clean)) return null;
-  const bands: number[] = [];
-  let mask = BigInt(`0x${clean}`);
-  for (let band = 1; mask > 0n; band += 1, mask >>= 1n) {
-    if ((mask & 1n) === 1n) bands.push(band);
-  }
-  return bands;
-}
-
-/** The LTE mask that means "every band" (`7fffffffffffffff`; case and leading zeros aside). */
-export const LTE_ALL_BANDS_MASK = "7fffffffffffffff";
-
-export function isAllBandsMask(hex: string): boolean {
-  const clean = hex.trim().toLowerCase().replace(/^0+/, "");
-  return clean === LTE_ALL_BANDS_MASK;
-}
-
 // ── Probe ────────────────────────────────────────────────────────────────────
 
 /** The router's error code on an error thrown for its answer (`CpeApiError`), else `null`. */
@@ -460,8 +441,8 @@ export async function probeDevice(session: ProbeSession, opts: { nowIso: string;
     if (leaf.path.toLowerCase() !== "ltebandlist.lteband.value") continue;
     const mask = decodeEntities(leaf.raw);
     // An entry that stands for every band (the reference project's LTE "ALL") names no band
-    if (isAllBandsMask(mask)) continue;
-    const bands = maskToBands(mask);
+    if (isAllBands64(mask)) continue;
+    const bands = hexToBands(mask);
     if (bands) lteBands = [...new Set([...(lteBands ?? []), ...bands])].sort((a, b) => a - b);
   }
 

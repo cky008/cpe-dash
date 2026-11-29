@@ -9,7 +9,6 @@ import {
   buildDeviceReport,
   deviceProfileOf,
   endpointState,
-  maskToBands,
   probeDevice,
   readStructure,
   valueShape,
@@ -157,6 +156,12 @@ describe("device profile: the probe", () => {
       "nothing of an unreadable answer is observed"
     );
     assert.deepEqual([probe.identity.model, probe.identity.softwareVersion, probe.lteBands], ["H168-383", "4.4.0.1(H1006SP19C00)", [1, 3, 20]]);
+  });
+
+  it("reads the band list's masks the way every driver reads a mask", async () => {
+    const list = "<response><LTEBandList><LTEBand><Name>All</Name><Value>0x7FFFFFFFFFFFFFFF</Value></LTEBand><LTEBand><Name>B1/B3</Name><Value>0x5</Value></LTEBand><LTEBand><Name>B20</Name><Value>0080000</Value></LTEBand></LTEBandList></response>";
+    const profile = deviceProfileOf(await probeDevice(fakeSession({ ...H168_BODIES, "/api/net/net-mode-list": list }), { nowIso: NOW, origin: "connection-test" }));
+    assert.deepEqual(profile.capabilities.lteBands, [1, 3, 20], "0x and leading zeros read, the every-band entry names no band");
   });
 
   it("identifies model, builds and login from the answers and the session", async () => {
@@ -346,12 +351,6 @@ describe("device profile: structure and shapes", () => {
     assert.ok(readStructure(deep).leaves.every((leaf) => leaf.path.split(".").length <= 8));
   });
 
-  it("turns LTE band masks into band numbers", () => {
-    assert.deepEqual(maskToBands("40000007a0880800d5"), [1, 3, 5, 7, 8, 20, 28, 32, 38, 40, 41, 42, 43, 71]);
-    assert.deepEqual(maskToBands("0"), []);
-    assert.equal(maskToBands("zz"), null);
-    assert.equal(maskToBands("f".repeat(70)), null, "longer than any band mask");
-  });
 });
 
 describe("device profile: API error tally", () => {
