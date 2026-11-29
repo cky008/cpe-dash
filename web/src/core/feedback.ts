@@ -33,3 +33,16 @@ export function toastToEvict(tones: ReadonlyArray<ToastTone>, limit = TOAST_LIMI
   const index = tones.findIndex((tone) => tone !== "error");
   return index === -1 ? 0 : index;
 }
+
+/**
+ * Runs one task at a time, each after the one before has settled (whatever its outcome). A second
+ * confirmation asked for while one is open waits for it instead of sharing its buttons.
+ */
+export function serialQueue(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return <T>(task: () => Promise<T>): Promise<T> => {
+    const run = tail.then(task, task);
+    tail = run.catch(() => undefined);
+    return run;
+  };
+}

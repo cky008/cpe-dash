@@ -449,7 +449,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       reboot.addEventListener("click", () => {
         void confirmExperimental(["reboot"], {
           title: ctx.t("ctl.reboot_title"),
-          body: [ctx.t("ctl.reboot_body"), ctx.t("common.type_to_confirm", { word: ctx.t("ctl.reboot_word") })],
+          body: [ctx.t("ctl.reboot_body")],
           confirmLabel: ctx.t("ctl.reboot"),
           tone: "error",
           typeToConfirm: ctx.t("ctl.reboot_word"),
@@ -753,7 +753,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       void ctx
         .confirm({
           title: ctx.t("ctl.reboot_title"),
-          body: [ctx.t("ctl.reboot_body"), ctx.t("common.type_to_confirm", { word: ctx.t("ctl.reboot_word") })],
+          body: [ctx.t("ctl.reboot_body")],
           confirmLabel: ctx.t("ctl.reboot"),
           tone: "error",
           typeToConfirm: ctx.t("ctl.reboot_word"),

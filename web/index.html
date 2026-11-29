@@ -206,7 +206,7 @@
     </div>
 
     <!-- Dialogs -->
-    <dialog id="confirmDialog" class="modal modal-bottom sm:modal-middle">
+    <dialog id="confirmDialog" class="modal modal-bottom sm:modal-middle" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
       <div class="modal-box sm:max-w-md">
         <h3 id="confirmTitle" class="text-lg font-bold serif"></h3>
         <div id="confirmBody" class="mt-2 text-sm muted space-y-2"></div>
@@ -223,7 +223,7 @@
           <button type="button" id="confirmOk" class="btn btn-sm rounded-lg"></button>
         </div>
       </div>
-      <form method="dialog" class="modal-backdrop"><button>close</button></form>
+      <form method="dialog" class="modal-backdrop"><button tabindex="-1" data-i18n="common.close">关闭</button></form>
     </dialog>
 
     <dialog id="appearanceDialog" class="modal modal-bottom sm:modal-middle"></dialog>

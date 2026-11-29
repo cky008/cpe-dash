@@ -102,7 +102,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     prefs,
     storage,
     toast: (message, tone) => showToast(tr, message, tone),
-    confirm: (options) => confirmDialog(options),
+    confirm: (options) => confirmDialog(tr, options),
     describeError: (error) => describeError(tr, error),
     now: () => Date.now(),
     demo: transport.demo === true,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { TOAST_DURATION_MS, TOAST_LIMIT, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
+import { TOAST_DURATION_MS, TOAST_LIMIT, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
 
 describe("the console's toasts", () => {
   it("keep a warning or an error on screen longer than a success, so a failure can be read to the end", () => {
@@ -24,5 +24,39 @@ describe("the console's toasts", () => {
     assert.equal(toastToEvict(["error", "info", "success", "info", "info"]), 1, "the error stays");
     assert.equal(toastToEvict(["error", "error", "error", "error", "error"]), 0, "only errors: the oldest goes");
     assert.equal(toastToEvict(["info", "info", "info"], 2), 0);
+  });
+});
+
+describe("one confirmation at a time", () => {
+  it("runs a second task only once the first has settled, whatever its outcome", async () => {
+    const queue = serialQueue();
+    const order: string[] = [];
+    let releaseFirst = (): void => undefined;
+    const first = queue(
+      () =>
+        new Promise<string>((resolve) => {
+          order.push("first starts");
+          releaseFirst = () => resolve("first");
+        })
+    );
+    const second = queue(async () => {
+      order.push("second starts");
+      return "second";
+    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    assert.deepEqual(order, ["first starts"], "the second waits");
+    releaseFirst();
+    assert.deepEqual(await Promise.all([first, second]), ["first", "second"]);
+    assert.deepEqual(order, ["first starts", "second starts"]);
+  });
+
+  it("goes on after a task that failed", async () => {
+    const queue = serialQueue();
+    const failed = queue(async () => {
+      throw new Error("boom");
+    });
+    const next = queue(async () => 42);
+    await assert.rejects(failed, /boom/);
+    assert.equal(await next, 42);
   });
 });

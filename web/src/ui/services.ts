@@ -1,5 +1,5 @@
 import { ApiError, type ApiErrorKind } from "../core/api.ts";
-import { TOAST_DURATION_MS, type ToastTone, toastDuration, toastToEvict } from "../core/feedback.ts";
+import { TOAST_DURATION_MS, type ToastTone, serialQueue, toastDuration, toastToEvict } from "../core/feedback.ts";
 import type { Translator } from "../core/i18n.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { ConfirmOptions } from "./context.ts";
@@ -139,11 +139,19 @@ export function showToast(tr: Translator<MessageKey>, message: string, tone: Toa
   }
 }
 
+/** One confirmation at a time: a second one waits for the first instead of sharing its buttons. */
+const confirmQueue = serialQueue();
+
 /**
  * Promise-based confirmation on the static `#confirmDialog`. With `typeToConfirm` the confirm
- * button stays disabled until the word is typed (二次防误触 for reboot-class actions).
+ * button stays disabled until the word is typed (二次防误触 for reboot-class actions); Enter in that
+ * box confirms once it is.
  */
-export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
+export function confirmDialog(tr: Translator<MessageKey>, options: ConfirmOptions): Promise<boolean> {
+  return confirmQueue(() => askOnce(tr, options));
+}
+
+function askOnce(tr: Translator<MessageKey>, options: ConfirmOptions): Promise<boolean> {
   const dialog = byId<HTMLDialogElement>("confirmDialog");
   const ok = byId<HTMLButtonElement>("confirmOk");
   const cancel = byId<HTMLButtonElement>("confirmCancel");
@@ -163,7 +171,8 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
   typeRow.classList.toggle("hidden", !word);
   typeInput.value = "";
   ok.disabled = Boolean(word);
-  if (word) byId("confirmTypeLabel").textContent = word;
+  // The box is named by what to type, not by the word alone (which would read as a button's name)
+  if (word) byId("confirmTypeLabel").textContent = tr.t("common.type_to_confirm", { word });
 
   return new Promise<boolean>((resolve) => {
     let settled = false;
@@ -173,6 +182,7 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
       ok.removeEventListener("click", onOk);
       cancel.removeEventListener("click", onCancel);
       typeInput.removeEventListener("input", onType);
+      typeInput.removeEventListener("keydown", onTypeKey);
       checkInput.removeEventListener("change", onCheck);
       dialog.removeEventListener("close", onClose);
       if (dialog.open) dialog.close();
@@ -185,13 +195,20 @@ export function confirmDialog(options: ConfirmOptions): Promise<boolean> {
     const onClose = (): void => {
       if (!dialog.open) finish(false);
     };
+    const matches = (): boolean => typeInput.value.trim().toLowerCase() === (word ?? "").toLowerCase();
     const onType = (): void => {
-      ok.disabled = typeInput.value.trim().toLowerCase() !== (word ?? "").toLowerCase();
+      ok.disabled = !matches();
+    };
+    const onTypeKey = (event: KeyboardEvent): void => {
+      if (event.key !== "Enter" || event.isComposing) return;
+      event.preventDefault();
+      if (matches()) finish(true);
     };
     const onCheck = (): void => check?.onChange(checkInput.checked);
     ok.addEventListener("click", onOk);
     cancel.addEventListener("click", onCancel);
     typeInput.addEventListener("input", onType);
+    typeInput.addEventListener("keydown", onTypeKey);
     checkInput.addEventListener("change", onCheck);
     dialog.addEventListener("close", onClose);
     dialog.showModal();
