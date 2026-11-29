@@ -61,3 +61,11 @@ describe("documentation site stylesheet: links", () => {
     assert.match(rule(".article a:hover"), /text-decoration-color: var\(--link\);/);
   });
 });
+
+describe("documentation site stylesheet: viewport units", () => {
+  it("sizes against the visible viewport, so a phone's toolbar never hides the bottom of the search or a sidebar", () => {
+    assert.deepEqual([...CSS.matchAll(/[\d.]+vh\b|100vw/g)].map((m) => m[0]), [], "svh, dvh or a percentage instead of vh and 100vw");
+    assert.match(rule("#search"), /max-height: min\(36rem, calc\(100dvh - 6rem\)\);/);
+    assert.match(rule("body"), /min-height: 100svh;/);
+  });
+});

@@ -101,7 +101,7 @@ html {
 
 body {
   background: var(--bg);
-  min-height: 100vh;
+  min-height: 100svh;
 }
 
 a {
@@ -381,7 +381,7 @@ kbd {
     position: sticky;
     top: 5rem;
     align-self: start;
-    max-height: calc(100vh - 6rem);
+    max-height: calc(100svh - 6rem);
     overflow-y: auto;
   }
 }
@@ -419,7 +419,7 @@ kbd {
     position: sticky;
     top: 5rem;
     align-self: start;
-    max-height: calc(100vh - 6rem);
+    max-height: calc(100svh - 6rem);
     overflow-y: auto;
     font-size: 0.85rem;
   }
@@ -734,9 +734,9 @@ kbd {
 
 /* ---------- Search ---------- */
 #search {
-  width: min(42rem, calc(100vw - 2rem));
-  max-height: min(36rem, calc(100vh - 6rem));
-  margin: 10vh auto auto;
+  width: min(42rem, calc(100% - 2rem));
+  max-height: min(36rem, calc(100dvh - 6rem));
+  margin: 10dvh auto auto;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 20px;
@@ -919,7 +919,7 @@ kbd {
 
 /* ---------- Not found (404.html) ---------- */
 .not-found {
-  min-height: calc(100vh - 4rem);
+  min-height: calc(100svh - 4rem);
   display: grid;
   place-items: center;
   gap: 4rem;
