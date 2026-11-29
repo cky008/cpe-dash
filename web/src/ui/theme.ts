@@ -21,7 +21,11 @@ export function systemIsDark(): boolean {
   return darkQuery().matches;
 }
 
-/** Switch between the day and night themes with the system while "follow system" is on. */
+/**
+ * Switch between the day and night themes with the system while "follow system" is on.
+ * The listener keeps this `prefs` object: the appearance settings change it in place (Object.assign),
+ * so a change reaches it. Replacing the object instead would leave the listener on the old one (B22).
+ */
 export function watchSystemTheme(prefs: ThemePrefs, onChange?: () => void): void {
   darkQuery().addEventListener("change", () => {
     if (!prefs.followSystem) return;
