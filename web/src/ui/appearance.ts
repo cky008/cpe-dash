@@ -133,7 +133,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
           ...schemes.map((scheme) =>
             h(
               "button",
-              { class: `btn btn-xs join-item ${custom.scheme === scheme ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button" }, data: { customScheme: scheme } },
+              { class: `btn btn-xs join-item ${custom.scheme === scheme ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(custom.scheme === scheme) }, data: { customScheme: scheme } },
               icon(scheme === "light" ? "sun" : "moon"),
               t(scheme === "light" ? "scheme_light" : "scheme_dark")
             )
@@ -170,7 +170,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
         {
           class: `swatch ${id === current ? "is-selected" : ""}`,
           title: ACCENT_NAMES[ctx.tr.locale][id],
-          attrs: { type: "button", "aria-label": ACCENT_NAMES[ctx.tr.locale][id] },
+          attrs: { type: "button", "aria-label": ACCENT_NAMES[ctx.tr.locale][id], "aria-pressed": String(id === current) },
           data: { accentOption: id },
           style: `background:${ACCENT_SWATCH[id]}`,
         },
@@ -229,7 +229,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
               "div",
               { class: "join" },
               ...modes.map(([follow, key]) =>
-                h("button", { class: `btn btn-xs join-item ${prefs.followSystem === follow ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button" }, data: { followOption: follow ? "1" : "0" } }, t(key))
+                h("button", { class: `btn btn-xs join-item ${prefs.followSystem === follow ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(prefs.followSystem === follow) }, data: { followOption: follow ? "1" : "0" } }, t(key))
               )
             )
           ),
@@ -272,7 +272,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
             "div",
             { class: "join w-full" },
             ...languages.map(([code, name]) =>
-              h("button", { class: `btn btn-sm join-item flex-1 ${ctx.tr.locale === code ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button" }, data: { localeOption: code } }, name)
+              h("button", { class: `btn btn-sm join-item flex-1 ${ctx.tr.locale === code ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(ctx.tr.locale === code) }, data: { localeOption: code } }, name)
             )
           )
         ),
@@ -293,6 +293,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
     for (const el of dialog.querySelectorAll<HTMLElement>("[data-accent-option]")) {
       const selected = el.dataset["accentOption"] === ctx.prefs.accent;
       el.classList.toggle("is-selected", selected);
+      if (el instanceof HTMLButtonElement) el.setAttribute("aria-pressed", String(selected));
       if (el instanceof HTMLButtonElement) el.replaceChildren(...(selected ? [icon("check", "text-white text-sm")] : []));
     }
     const name = dialog.querySelector<HTMLElement>("[data-accent-name]");

@@ -31,7 +31,13 @@ export function mountHeader(ctx: AppContext): void {
 
   const setView = (view: ViewName, pushHistory: boolean): void => {
     for (const [name, el] of Object.entries(views)) el.classList.toggle("hidden", name !== view);
-    for (const button of navButtons) button.classList.toggle("is-active", button.dataset["view"] === view);
+    for (const button of navButtons) {
+      const on = button.dataset["view"] === view;
+      button.classList.toggle("is-active", on);
+      // The class alone said nothing to a screen reader: the shown view is the current page
+      if (on) button.setAttribute("aria-current", "page");
+      else button.removeAttribute("aria-current");
+    }
     if (pushHistory) history.replaceState(null, "", view === "sms" ? "#sms" : "#");
     document.dispatchEvent(new CustomEvent<ViewName>(VIEW_EVENT, { detail: view }));
   };

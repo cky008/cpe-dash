@@ -213,7 +213,7 @@ export function mountCharts(ctx: AppContext): void {
     mount(
       presetBar,
       ...[...FIXED_PRESETS, "custom" as const].map((p) => {
-        const button = h("button", { class: `btn btn-xs join-item ${p === preset ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button" } }, p === "custom" ? ctx.t("chart.custom") : p);
+        const button = h("button", { class: `btn btn-xs join-item ${p === preset ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(p === preset) } }, p === "custom" ? ctx.t("chart.custom") : p);
         button.addEventListener("click", () => {
           preset = p;
           customRow.classList.toggle("hidden", p !== "custom");
@@ -233,7 +233,7 @@ export function mountCharts(ctx: AppContext): void {
     mount(
       metricBar,
       ...(["throughput", "signal"] as const).map((m) => {
-        const button = h("button", { class: `btn btn-xs join-item ${m === metric ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button" } }, ctx.t(m === "throughput" ? "chart.metric_throughput" : "chart.metric_signal"));
+        const button = h("button", { class: `btn btn-xs join-item ${m === metric ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(m === metric) } }, ctx.t(m === "throughput" ? "chart.metric_throughput" : "chart.metric_signal"));
         button.addEventListener("click", () => {
           metric = m;
           renderControls();

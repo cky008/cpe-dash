@@ -216,7 +216,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
         const count = navCounts[f.id];
         return h(
           "button",
-          { class: `nav-item ${filter === f.id ? "is-active" : ""}`, attrs: { type: "button" }, on: { click: () => setFilter(f.id) } },
+          { class: `nav-item ${filter === f.id ? "is-active" : ""}`, attrs: { type: "button", "aria-pressed": String(filter === f.id) }, on: { click: () => setFilter(f.id) } },
           icon(f.icon, f.cls),
           ctx.t(f.key),
           h("span", { class: "count" }, count > 0 ? String(count) : "")
@@ -251,7 +251,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     mount(
       mobileFilters,
       ...FILTERS.map((f) =>
-        h("button", { class: filter === f.id ? "is-active flex-1 justify-center" : "flex-1 justify-center", attrs: { type: "button" }, on: { click: () => setFilter(f.id) } }, ctx.t(f.key))
+        h("button", { class: filter === f.id ? "is-active flex-1 justify-center" : "flex-1 justify-center", attrs: { type: "button", "aria-pressed": String(filter === f.id) }, on: { click: () => setFilter(f.id) } }, ctx.t(f.key))
       ),
       h("button", { class: "flex-1 justify-center", attrs: { type: "button" }, on: { click: () => shared.openContacts() } }, ctx.t("sms.contacts"))
     );

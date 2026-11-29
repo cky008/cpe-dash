@@ -1232,6 +1232,39 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("says which view, range, filter and option is the chosen one, not only by colour", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    const current = "[...document.querySelectorAll('[data-view][aria-current=page]')].map((b) => b.dataset.view)";
+    assert.deepEqual(await page.evaluate<string[]>(current), ["dashboard"]);
+    // The chart's range and metric: exactly one of each pressed, and a click moves it
+    await page.waitUntil("document.querySelectorAll('#chartsCard .join button[aria-pressed]').length >= 4", "the chart's controls");
+    const pressed = "[...document.querySelectorAll('#chartsCard .join button[aria-pressed=true]')].map((b) => b.textContent.trim())";
+    const before = await page.evaluate<string[]>(pressed);
+    assert.equal(before.length, 2, before.join(" | "));
+    await page.evaluate("[...document.querySelectorAll('#chartsCard .join button[aria-pressed=false]')].find((b) => b.textContent.trim() === 'Signal').click(); true");
+    await page.waitUntil(`${pressed}.includes('Signal')`, "Signal pressed");
+    assert.equal((await page.evaluate<string[]>(pressed)).length, 2);
+    // Appearance: the language, the follow-system choice and the accent swatch
+    await page.click('[data-action="open-appearance"]');
+    await page.waitUntil(isOpen("appearanceDialog"), "appearance");
+    const opts = await page.evaluate<{ locale: string[]; follow: number; accent: number }>(`({
+      locale: [...document.querySelectorAll('#appearanceDialog [data-locale-option][aria-pressed=true]')].map((b) => b.dataset.localeOption),
+      follow: document.querySelectorAll('#appearanceDialog [data-follow-option][aria-pressed=true]').length,
+      accent: document.querySelectorAll('#appearanceDialog button[data-accent-option][aria-pressed=true]').length,
+    })`);
+    assert.deepEqual(opts, { locale: ["en"], follow: 1, accent: 1 });
+    await page.evaluate("document.querySelector('#appearanceDialog button[data-accent-option][aria-pressed=false]').click(); true");
+    await page.waitUntil("document.querySelectorAll('#appearanceDialog button[data-accent-option][aria-pressed=true]').length === 1 && document.querySelector('#appearanceDialog button[data-accent-option][aria-pressed=true]').classList.contains('is-selected')", "the swatch moved");
+    await closeDialogs(page);
+    // The SMS view becomes the current page, and its list filter says which one is on
+    await page.click('[data-view="sms"]');
+    assert.deepEqual(await page.evaluate<string[]>(current), ["sms"]);
+    await page.waitUntil("document.querySelectorAll('#smsView .nav-item[aria-pressed=true]').length === 1", "one filter pressed");
+    await page.evaluate("document.querySelector('#smsView .nav-item[aria-pressed=false]').click(); true");
+    await page.waitUntil("document.querySelectorAll('#smsView .nav-item[aria-pressed=true]').length === 1 && document.querySelector('#smsView .nav-item[aria-pressed=true]').classList.contains('is-active')", "the filter moved");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

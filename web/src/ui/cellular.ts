@@ -190,6 +190,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
         ...slots.map(({ slot, current }) => {
           const pick = button(slotName(slot), current ? "btn-primary" : "btn-ghost");
           pick.disabled = current;
+          pick.setAttribute("aria-pressed", String(current));
           pick.addEventListener("click", () => write("simSlot", pick, { title: t("slot_title"), body: [t("slot_body", { slot: slotName(slot) }), rollback()], confirmLabel: slotName(slot), tone: "warning" }, () => ctx.api.simSlot(slot)));
           return pick;
         })
