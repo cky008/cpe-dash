@@ -1,5 +1,5 @@
 import type { StatusLine } from "../core/status-view.ts";
-import { type Child, h, icon } from "./dom.ts";
+import { type Child, h, holdBusy, icon, isBusy } from "./dom.ts";
 
 /** Shared building blocks: card heads, key/value rows, busy buttons and empty states. */
 
@@ -29,16 +29,10 @@ export function kv(label: Child, value: Child, valueClass = "num text-right"): H
 
 /** Spinner-guarded async button action. */
 export function runBusy(button: HTMLButtonElement, task: () => Promise<void>): void {
-  if (button.disabled) return;
-  button.disabled = true;
-  button.classList.add("btn-disabled");
-  const spinner = h("span", { class: "loading loading-spinner loading-xs" });
-  button.prepend(spinner);
-  task().finally(() => {
-    spinner.remove();
-    button.disabled = false;
-    button.classList.remove("btn-disabled");
-  });
+  if (button.disabled || isBusy(button)) return;
+  // Held by place, so a redraw while the task runs keeps the new button busy too (see `mount`)
+  const done = holdBusy(button);
+  task().finally(done);
 }
 
 /** A section this model does not provide (multi-model phase 2), with the router's code when it gave one. */

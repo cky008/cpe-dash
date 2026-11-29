@@ -85,7 +85,7 @@ export function mountRfCard(ctx: AppContext): void {
 
   const render = (): void => {
     const telemetry = ctx.store.state.telemetry;
-    const refreshBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("refresh"), ctx.t("rf.refresh"));
+    const refreshBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { focusKey: "rf-refresh" } }, icon("refresh"), ctx.t("rf.refresh"));
     refreshBtn.addEventListener("click", () => refresh(refreshBtn));
     agoLabel = h("span", { class: "text-[0.6875rem] faint hidden sm:inline" });
 

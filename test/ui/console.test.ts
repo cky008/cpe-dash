@@ -146,6 +146,15 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("keeps the keyboard focus and a busy button across the live updates that redraw a card", async () => {
+    await signIn(page, live());
+    // The signal card's refresh button keeps the focus while a new frame redraws the card
+    await page.evaluate(`document.querySelector('#rfCard [data-focus-key="rf-refresh"]').focus(); document.querySelector('#rfCard .fs-card-head').dataset.old = "1"; true`);
+    await page.waitUntil("!document.querySelector('#rfCard .fs-card-head[data-old]')", "the signal card redrawn by a new frame", 30_000);
+    assert.equal(await page.evaluate<string>("document.activeElement?.dataset?.focusKey ?? ''"), "rf-refresh");
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

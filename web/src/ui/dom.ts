@@ -71,10 +71,136 @@ export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   return el as T;
 }
 
-/** Replace all children (old nodes become unreachable and are collected with their listeners). */
+/** Where an element sits: the nearest ancestor with an id, the element indices down from it, and its name. */
+export interface Place {
+  anchor: string;
+  path: number[];
+  tag: string;
+  label: string;
+}
+
+/** What names a control for the person using it: its own key, else its accessible label or text. */
+function nameOf(el: Element): string {
+  if (el instanceof HTMLElement && el.dataset["focusKey"]) return `#${el.dataset["focusKey"]}`;
+  const own = el.getAttribute("aria-label") ?? el.getAttribute("name") ?? el.getAttribute("placeholder");
+  return (own ?? el.textContent ?? "").trim().slice(0, 80);
+}
+
+/** The place of `el`, or null when no ancestor has an id. */
+export function placeOf(el: Element): Place | null {
+  const path: number[] = [];
+  let node: Element = el;
+  while (!node.id) {
+    const parent = node.parentElement;
+    if (!parent) return null;
+    path.unshift(Array.prototype.indexOf.call(parent.children, node) as number);
+    node = parent;
+  }
+  return { anchor: node.id, path, tag: el.tagName, label: nameOf(el) };
+}
+
+/**
+ * The element now at `place`, if it is the same kind of control with the same name. A control with
+ * its own `data-focus-key` is found by that key anywhere under the anchor (table rows move). One
+ * without is found only where nothing else under the anchor shares its kind and name, so the focus
+ * never lands on another row's "Lock" button.
+ */
+export function findPlace(place: Place): HTMLElement | null {
+  const anchor = document.getElementById(place.anchor);
+  if (!anchor) return null;
+  if (place.label.startsWith("#")) {
+    const keyed = anchor.querySelector(`[data-focus-key="${CSS.escape(place.label.slice(1))}"]`);
+    return keyed instanceof HTMLElement && keyed.tagName === place.tag ? keyed : null;
+  }
+  let node: Element | null = anchor;
+  for (const index of place.path) node = node?.children[index] ?? null;
+  if (!(node instanceof HTMLElement) || node.tagName !== place.tag || nameOf(node) !== place.label) return null;
+  let alike = 0;
+  for (const other of anchor.getElementsByTagName(place.tag)) if (nameOf(other) === place.label && ++alike > 1) return null;
+  return node;
+}
+
+/** Async actions under way, by the place of the button that started them (see `widgets.ts` runBusy). */
+const busyPlaces = new Set<Place>();
+
+export function markBusy(button: HTMLElement): void {
+  button.setAttribute("aria-busy", "true");
+  // Not `disabled`: a disabled button drops the keyboard focus to the page
+  button.setAttribute("aria-disabled", "true");
+  button.classList.add("btn-disabled");
+  if (!button.querySelector(":scope > .fs-busy-spinner")) button.prepend(h("span", { class: "fs-busy-spinner loading loading-spinner loading-xs", attrs: { "aria-hidden": "true" } }));
+}
+
+export function clearBusy(button: HTMLElement): void {
+  button.removeAttribute("aria-busy");
+  button.removeAttribute("aria-disabled");
+  button.classList.remove("btn-disabled");
+  button.querySelector(":scope > .fs-busy-spinner")?.remove();
+}
+
+export function isBusy(button: HTMLElement): boolean {
+  return button.getAttribute("aria-busy") === "true";
+}
+
+/** Keep an action's button busy across redraws until `done` is called. */
+export function holdBusy(button: HTMLElement): () => void {
+  markBusy(button);
+  const place = placeOf(button);
+  if (place) busyPlaces.add(place);
+  return () => {
+    if (place) {
+      busyPlaces.delete(place);
+      const now = findPlace(place);
+      if (now) clearBusy(now);
+    }
+    clearBusy(button);
+  };
+}
+
+/**
+ * Replace all children (old nodes become unreachable and are collected with their listeners).
+ *
+ * Views redraw on every telemetry frame, so a redraw keeps what the person was doing: the focused
+ * control gets the focus back (found where it was, by its name or `data-focus-key`), with its text and
+ * caret if it is a text box; a box marked `data-keep-scroll` keeps its scroll position; and a button
+ * whose action is still under way stays busy, so it cannot be pressed twice.
+ */
 export function mount(parent: Element, ...children: Child[]): void {
+  const active = document.activeElement;
+  const focused = active instanceof HTMLElement && active !== parent && parent.contains(active) ? placeOf(active) : null;
+  const text = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? { value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
+  const scrolled: Array<[Place, number, number]> = [];
+  for (const box of parent.querySelectorAll<HTMLElement>("[data-keep-scroll]")) {
+    const place = box.scrollTop || box.scrollLeft ? placeOf(box) : null;
+    if (place) scrolled.push([place, box.scrollTop, box.scrollLeft]);
+  }
   parent.replaceChildren();
   append(parent, children);
+  if (parent.isConnected) restore(parent, focused, text, scrolled);
+}
+
+function restore(parent: Element, focused: Place | null, text: { value: string; start: number | null; end: number | null } | null, scrolled: ReadonlyArray<[Place, number, number]>): void {
+  for (const [place, top, left] of scrolled) {
+    const box = findPlace(place);
+    if (box) {
+      box.scrollTop = top;
+      box.scrollLeft = left;
+    }
+  }
+  for (const place of busyPlaces) {
+    const button = findPlace(place);
+    if (button && parent.contains(button)) markBusy(button);
+  }
+  if (!focused) return;
+  const target = findPlace(focused);
+  if (!target || !parent.contains(target)) return;
+  if (text && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.type !== "checkbox" && target.type !== "radio") {
+    target.value = text.value;
+    target.focus({ preventScroll: true });
+    if (text.start !== null && text.end !== null) target.setSelectionRange(text.start, text.end);
+    return;
+  }
+  target.focus({ preventScroll: true });
 }
 
 export function setText(el: Element, text: string): void {
