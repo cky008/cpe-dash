@@ -220,7 +220,7 @@ describe("driver runtime: the connection in use", () => {
       await fx.core.scheduler.applyConnection({ ...OPENWRT, family: "openwrt" });
       assert.equal(fx.core.scheduler.getStatus().totalSessionsCompleted, 2);
       assert.equal(fx.core.scheduler.getStatus().device.confirmed, false, "possibly another router: its model is confirmed again");
-      assert.deepEqual(fx.core.scheduler.knownLogin, { loginScheme: null, eccSigned: false }, "a brand whose login learns nothing");
+      assert.deepEqual(fx.core.scheduler.knownLogin, { loginScheme: null, eccSigned: false }, "a brand that logs in one way only learns nothing");
       assert.ok(fx.onlyUbus());
     } finally {
       await fx.cleanup();
@@ -902,6 +902,31 @@ describe("driver runtime: the connection's family", () => {
       const status = daemon.core.scheduler.getStatus();
       assert.deepEqual([status.mode, status.circuitBreaker.tripped], ["idle", false]);
       assert.ok(!zte.mock.requests.some((r) => r.method === "POST"), "nothing was posted");
+    } finally {
+      await daemon.cleanup();
+    }
+  });
+
+  it("remembers the strongest way a ZTE router logged in, keeps it over a restart, and sends no password by a weaker one", async () => {
+    const strong = zteRouter();
+    // The same address answering as someone in the middle would: no nonce, a page that asks for one unsalted SHA-256
+    const weaker = zteRouter({ ld: null, configJs: "WEB_ATTR_IF_SUPPORT_SHA256:1" });
+    let answering = strong.mock.fetchImpl;
+    const fetchImpl: typeof fetch = (input, init) => answering(input, init);
+    const daemon = daemonOn("zte-goform", fetchImpl, "http://192.168.0.1", ZTE_PASSWORD);
+    try {
+      const tested = await daemon.core.scheduler.testConnectionDetailed({ url: "http://192.168.0.1", username: "", password: ZTE_PASSWORD, family: "zte-goform" });
+      assert.deepEqual(tested.result.ok ? [tested.result.loginScheme, tested.probe?.identity.loginScheme] : null, ["sha256", "sha256"], "a test reports how it logged in");
+      assert.equal(daemon.core.scheduler.knownLogin.loginScheme, null, "an unsaved test teaches the live connection nothing");
+      assert.ok(await daemon.core.monitor.refreshTelemetry());
+      assert.equal(daemon.core.scheduler.knownLogin.loginScheme, "sha256");
+      assert.equal(daemon.core.stateStore.getState().knownLoginScheme, "sha256", "kept in state.json");
+      answering = weaker.mock.fetchImpl;
+      await assert.rejects(daemon.core.monitor.refreshTelemetry(), /weaker than the sha256 it logged in with before/);
+      const result = await daemon.core.scheduler.testConnection({ url: "http://192.168.0.1", username: "", password: ZTE_PASSWORD, family: "zte-goform" });
+      assert.deepEqual(result.ok ? null : result.reason, "unsupported_login", "a test of the same brand keeps to it as well");
+      assert.ok(!weaker.mock.requests.some((r) => r.method === "POST"), "no password went out");
+      assert.equal(daemon.core.scheduler.getStatus().circuitBreaker.tripped, false);
     } finally {
       await daemon.cleanup();
     }

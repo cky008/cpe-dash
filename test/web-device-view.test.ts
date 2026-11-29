@@ -87,6 +87,7 @@ describe("web core: device view", () => {
       "where the tokens came from"
     );
     assert.equal(schemeText("base64", en), "Base64");
+    assert.deepEqual([schemeText("sha256-unsalted", en), schemeText("sha256-unsalted", zh)], ["SHA-256 (unsalted)", "SHA-256（不加盐）"], "an older ZTE page's one SHA-256");
     assert.match(detectedText(profile(), NOW, "zh-CN", zh), /3 分钟前/);
     assert.match(detectedText({ ...profile(), origin: "connection-test" }, NOW, "en", en), /3m ago/);
     assert.notEqual(detectedText(profile(), NOW, "en", en), detectedText({ ...profile(), origin: "connection-test" }, NOW, "en", en));

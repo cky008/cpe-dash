@@ -1,5 +1,5 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TelemetryPart, TrafficTelemetryDto, CaBannerComponent, NeighborCellEntry, RfSignalSnapshot, SecondaryCellEntry } from "../cpe-domain.ts";
-import type { DeviceProbeResult, ProbeOrigin } from "../device-profile.ts";
+import type { DeviceProbeResult, LoginScheme, ProbeOrigin } from "../device-profile.ts";
 import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull } from "../router-status.ts";
 import type { SmsCounters } from "../sms/types.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../units.ts";
@@ -308,10 +308,10 @@ export function cellHasData(cell: DriverCell): boolean {
 /**
  * A driver family's identification in the shape the HiLink probe produces (`DeviceProbeResult`), so
  * the device report, the console and the write gate keep one record of who the router is: the model
- * and firmware the driver read, no HiLink endpoints (none were probed) and no login scheme (the
- * family's own login is not one of HiLink's).
+ * and firmware the driver read, no HiLink endpoints (none were probed), and the login scheme the
+ * session used where its family picks one per router (`unknown` where it logs in one way only).
  */
-export function driverDeviceProbe(identity: DriverIdentity, opts: { nowIso: string; origin: ProbeOrigin }): DeviceProbeResult {
+export function driverDeviceProbe(identity: DriverIdentity, opts: { nowIso: string; origin: ProbeOrigin; loginScheme?: LoginScheme | undefined }): DeviceProbeResult {
   return {
     identity: {
       model: identity.model,
@@ -319,7 +319,7 @@ export function driverDeviceProbe(identity: DriverIdentity, opts: { nowIso: stri
       softwareVersion: identity.softwareVersion,
       webUiVersion: null,
       passwordType: null,
-      loginScheme: "unknown",
+      loginScheme: opts.loginScheme ?? "unknown",
       ecc: false,
       tokenFlow: "unknown",
       detectedAtIso: opts.nowIso,

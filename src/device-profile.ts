@@ -74,7 +74,24 @@ export interface EndpointProbe {
   code: string | null;
 }
 
-export type LoginScheme = "scram" | "sha256" | "base64" | "unknown";
+/**
+ * How FengSui logged in to the router. `sha256`: a SHA-256 bound to a nonce or token the router hands
+ * out for that login (HiLink `password_type` 4, ZTE's nonce); `sha256-unsalted`: one SHA-256 of the
+ * password, the same at every login (an older ZTE page), so whoever reads it can log in with it;
+ * `base64`: the password itself, encoded.
+ */
+export type LoginScheme = "scram" | "sha256" | "sha256-unsalted" | "base64" | "unknown";
+
+const LOGIN_STRENGTH: Readonly<Record<LoginScheme, number>> = { base64: 0, "sha256-unsalted": 1, sha256: 2, scram: 3, unknown: -1 };
+
+/**
+ * How well a login scheme keeps the password from someone on the network, to compare two of them:
+ * higher is stronger, `-1` for none known. A router that logged in one way and later asks for a
+ * weaker one gets no password (a downgrade is what someone in the middle would ask for).
+ */
+export function loginSchemeStrength(scheme: LoginScheme | null): number {
+  return scheme === null ? -1 : LOGIN_STRENGTH[scheme];
+}
 export type TokenFlow = "webserver-token" | "sestokinfo" | "unknown";
 
 export interface DeviceIdentity {
@@ -469,7 +486,7 @@ export async function probeDevice(session: ProbeSession, opts: { nowIso: string;
 }
 
 const ENDPOINT_STATES: ReadonlySet<string> = new Set<EndpointState>(["supported", "unsupported", "restricted", "unknown"]);
-const LOGIN_SCHEMES: ReadonlySet<string> = new Set<LoginScheme>(["scram", "sha256", "base64", "unknown"]);
+const LOGIN_SCHEMES: ReadonlySet<string> = new Set<LoginScheme>(["scram", "sha256", "sha256-unsalted", "base64", "unknown"]);
 const TOKEN_FLOWS: ReadonlySet<string> = new Set<TokenFlow>(["webserver-token", "sestokinfo", "unknown"]);
 const PROBE_PATHS: ReadonlySet<string> = new Set<string>([...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS]);
 const FORMATS: ReadonlySet<string> = new Set<StructureKind>(["xml", "json", "text"]);

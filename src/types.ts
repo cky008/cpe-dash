@@ -18,6 +18,11 @@ export interface AppConfig {
    */
   cpeRequireEccSignature: boolean;
   /**
+   * `CPE_ALLOW_PLAINTEXT_LOGIN` (default `false`): a router whose login page asks for its password
+   * Base64-encoded (the password itself, readable on the network) may be sent it that way.
+   */
+  cpeAllowPlaintextLogin: boolean;
+  /**
    * Canonical IANA zone from `TZ` (e.g. `Europe/Dublin`), or `null` when unset. `.env` values never
    * reach `process.env` on their own, so the CLI applies it (it stamps the `<Date>` of sent SMS).
    */

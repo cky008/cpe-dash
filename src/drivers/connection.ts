@@ -13,7 +13,8 @@ import { CounterRates } from "./snapshot.ts";
 
 /**
  * What a connection learns about how its router logs in, kept in state.json so that a restart starts
- * from it. HiLink learns both; a brand whose login learns nothing has `NO_KNOWN_LOGIN`.
+ * from it. HiLink learns both; another brand learns the strongest scheme its login used, when its
+ * driver picks one per router (`DriverSession.loginScheme`).
  */
 export interface KnownLogin {
   /** How the router last logged in (`null`: not known yet). */
@@ -21,8 +22,6 @@ export interface KnownLogin {
   /** The router has signed its encryption key at a login. */
   eccSigned: boolean;
 }
-
-const NO_KNOWN_LOGIN: KnownLogin = Object.freeze({ loginScheme: null, eccSigned: false });
 
 /** The router a connection points at. */
 export interface ConnectionTarget {
@@ -90,6 +89,8 @@ export interface ConnectionOptions {
   apiErrors?: ApiErrorTally;
   /** `CPE_REQUIRE_ECC_SIGNATURE` (HiLink; default `true`): end a session whose router, known to sign its encryption key, sends it unsigned. */
   requireEccSignature?: boolean;
+  /** `CPE_ALLOW_PLAINTEXT_LOGIN` (default `false`): a login may send the password Base64-encoded, as older pages ask. */
+  allowPlainLogin?: boolean;
 }
 
 /** `ConnectionOptions` with the usual values filled in. */
@@ -103,6 +104,7 @@ export interface ConnectionSettings extends ConnectionTarget {
   sessionMaxHoldMs?: number;
   apiErrors: ApiErrorTally;
   requireEccSignature?: boolean;
+  allowPlainLogin?: boolean;
 }
 
 /**
@@ -133,6 +135,7 @@ export function connectionSettings(options: ConnectionOptions): ConnectionSettin
     ...(options.sessionMaxHoldMs !== undefined ? { sessionMaxHoldMs: options.sessionMaxHoldMs } : {}),
     apiErrors: options.apiErrors ?? new ApiErrorTally(),
     ...(options.requireEccSignature !== undefined ? { requireEccSignature: options.requireEccSignature } : {}),
+    ...(options.allowPlainLogin !== undefined ? { allowPlainLogin: options.allowPlainLogin } : {}),
   };
 }
 
@@ -175,16 +178,21 @@ export function routerConnection(family: RouterFamily, settings: ConnectionSetti
       loginFree: { get: (apiPath) => client.getPublic(apiPath), loginState: () => client.getLoginState() },
     };
   }
-  const client = createDriverClient(family, shared);
+  const client = createDriverClient(family, { ...shared, allowPlainLogin: settings.allowPlainLogin === true });
   const rates = new CounterRates();
   return {
     driver: driverFamilyDriver(family),
     client,
     open: (fn, opts) => client.withSessionDetailed((session) => fn(new DriverRouterSession(session, ctx, rates)), opts),
-    knownLogin: NO_KNOWN_LOGIN,
-    rememberLogin: () => undefined,
-    reconfigure(next) {
+    get knownLogin(): KnownLogin {
+      return { loginScheme: client.knownLoginScheme, eccSigned: false };
+    },
+    rememberLogin(known) {
+      client.rememberLoginScheme(known.loginScheme);
+    },
+    reconfigure(next, loginScheme) {
       client.reconfigure(next);
+      client.rememberLoginScheme(loginScheme);
       // Another router's counters are not comparable with the last ones seen
       rates.reset();
     },

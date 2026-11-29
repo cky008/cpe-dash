@@ -170,6 +170,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       requestTimeoutMs: config.requestTimeoutMs,
       respectBrowserSession: config.respectBrowserSession,
       requireEccSignature: config.cpeRequireEccSignature,
+      allowPlainLogin: config.cpeAllowPlaintextLogin,
       ...(fetchImpl !== undefined ? { fetchImpl } : {}),
       // A router trusted by its certificate's fingerprint (an HTTPS page with a certificate of its own)
       certFingerprint: connection?.certFingerprint ?? null,

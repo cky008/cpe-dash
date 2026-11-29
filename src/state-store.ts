@@ -162,7 +162,7 @@ function createDefaultState(): PersistedRuntimeState {
   };
 }
 
-const KNOWN_LOGIN_SCHEMES: ReadonlySet<unknown> = new Set<LoginScheme>(["scram", "sha256", "base64"]);
+const KNOWN_LOGIN_SCHEMES: ReadonlySet<unknown> = new Set<LoginScheme>(["scram", "sha256", "sha256-unsalted", "base64"]);
 
 /**
  * Fill device fields added after a snapshot was persisted (identifiers came with Phase 3), so the

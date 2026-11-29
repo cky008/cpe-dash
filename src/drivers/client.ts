@@ -1,4 +1,4 @@
-import type { ApiErrorTally } from "../device-profile.ts";
+import { type ApiErrorTally, type LoginScheme, loginSchemeStrength } from "../device-profile.ts";
 import type { DriverFamily } from "../router-family.ts";
 import { type SessionAttempt, type SessionAttemptContext, SessionClient, type SessionPrecheck, type SessionProtocol, raceSignal } from "../session-client.ts";
 import { CpeApiError } from "../session-errors.ts";
@@ -25,6 +25,13 @@ export interface DriverPrecheck {
 export interface DriverCredentials {
   username: string;
   password: string;
+  /**
+   * The strongest way this router has logged in before (`null`: not known yet). A family that picks
+   * its method per login sends no password by a weaker one: someone in the middle could ask for it.
+   */
+  knownScheme: LoginScheme | null;
+  /** `CPE_ALLOW_PLAINTEXT_LOGIN` (default `false`): a router may be sent the password itself, Base64-encoded. */
+  allowPlainLogin: boolean;
 }
 
 /** How one family opens a session. */
@@ -54,6 +61,15 @@ export interface DriverCpeClientOptions {
   apiErrors?: ApiErrorTally;
   /** How long the `finally` logout may take (default 4 s; lower only in tests). */
   logoutTimeoutMs?: number;
+  /** `CPE_ALLOW_PLAINTEXT_LOGIN` (default `false`): a login may send the password Base64-encoded. */
+  allowPlainLogin?: boolean;
+}
+
+/** What a driver client remembers of its router's login between sessions. */
+interface DriverLoginMemory {
+  /** The strongest way the router has logged in (`null`: not known yet). */
+  scheme: LoginScheme | null;
+  readonly allowPlainLogin: boolean;
 }
 
 /** How long the `finally` logout may take once the session itself is over. */
@@ -84,7 +100,7 @@ export function isInsideDriverSession(client: DriverCpeClient): boolean {
  * session still owes the router (a connect its work was cut off from sending); after it the
  * transport is closed, so work a cut left behind sends nothing once the session is over.
  */
-function driverSessionProtocol(protocol: DriverProtocol, logoutTimeoutMs: number): SessionProtocol<DriverSession> {
+function driverSessionProtocol(protocol: DriverProtocol, logoutTimeoutMs: number, memory: DriverLoginMemory): SessionProtocol<DriverSession> {
   return {
     retryOccupiedLogin: false,
     attempt(ctx: SessionAttemptContext): SessionAttempt<DriverSession> {
@@ -107,9 +123,11 @@ function driverSessionProtocol(protocol: DriverProtocol, logoutTimeoutMs: number
           return { occupied: pre.occupied, stateCode: "occupied", locked };
         },
         async login(): Promise<void> {
-          loggingIn = protocol.login(http, { username: ctx.username, password: ctx.password });
+          loggingIn = protocol.login(http, { username: ctx.username, password: ctx.password, knownScheme: memory.scheme, allowPlainLogin: memory.allowPlainLogin });
           handle = await loggingIn;
           transports.set(handle, http);
+          const used = handle.loginScheme;
+          if (used !== undefined && loginSchemeStrength(used) > loginSchemeStrength(memory.scheme)) memory.scheme = used;
         },
         async logout(): Promise<number | null> {
           // The deadline or a stop cut the login short: wait (bounded) for it to end on the session's own
@@ -167,9 +185,11 @@ function driverSessionProtocol(protocol: DriverProtocol, logoutTimeoutMs: number
 /** The session client of a driver family: the shared `SessionClient` with the family's protocol. */
 export class DriverCpeClient extends SessionClient<DriverSession> {
   readonly driver: DriverProtocol;
+  readonly #memory: DriverLoginMemory;
 
   constructor(options: DriverCpeClientOptions) {
-    super(driverSessionProtocol(options.protocol, options.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS), {
+    const memory: DriverLoginMemory = { scheme: null, allowPlainLogin: options.allowPlainLogin === true };
+    super(driverSessionProtocol(options.protocol, options.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS, memory), {
       cpeUrl: options.cpeUrl,
       cpeUsername: options.cpeUsername ?? "",
       cpePassword: options.cpePassword,
@@ -181,6 +201,17 @@ export class DriverCpeClient extends SessionClient<DriverSession> {
       ...(options.apiErrors !== undefined ? { apiErrors: options.apiErrors } : {}),
     });
     this.driver = options.protocol;
+    this.#memory = memory;
+  }
+
+  /** The strongest way this router has logged in (`null`: not known yet, or a family with one way only). */
+  get knownLoginScheme(): LoginScheme | null {
+    return this.#memory.scheme;
+  }
+
+  /** Take over how the router logs in (state.json, a test of it); `unknown` or `null` forgets it. */
+  rememberLoginScheme(scheme: LoginScheme | null): void {
+    this.#memory.scheme = scheme === "unknown" ? null : scheme;
   }
 
   get family(): DriverFamily {

@@ -27,6 +27,7 @@ export type NoticeTone = "info" | "pending" | "success" | "danger";
 const LOGIN_KEYS: Readonly<Record<LoginScheme, SettingsTextKey>> = {
   scram: "login_scram",
   sha256: "login_sha256",
+  "sha256-unsalted": "login_sha256_unsalted",
   base64: "login_base64",
   unknown: "login_unknown",
 };
@@ -37,7 +38,7 @@ const TOKEN_FLOW_KEYS: Readonly<Record<TokenFlow, SettingsTextKey>> = {
   unknown: "token_flow_unknown",
 };
 
-/** A login scheme's name (SCRAM, SHA-256, Base64, unknown). */
+/** A login scheme's name (SCRAM, SHA-256, unsalted SHA-256, Base64, unknown). */
 export function schemeText(scheme: LoginScheme, t: (key: SettingsTextKey) => string): string {
   return t(LOGIN_KEYS[scheme]);
 }

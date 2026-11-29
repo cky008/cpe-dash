@@ -17,6 +17,8 @@ import {
   zteGoformProtocol,
   zteLoginMethodOf,
   zteLoginPassword,
+  zteLoginScheme,
+  zteMethodRefusal,
   zteLteBandForm,
   zteNrBandForm,
   ZTE_STATUS_KEYS,
@@ -111,10 +113,64 @@ describe("zte-goform: login and digests", () => {
 
   it("logs in with the single SHA-256 or Base64 the page announces, and signs writes with MD5", async () => {
     for (const configJs of ["WEB_ATTR_IF_SUPPORT_SHA256:1", "var x = 1;"]) {
-      const { state, client } = zteRouter({ ld: null, configJs });
+      const { state, client } = zteRouter({ ld: null, configJs, allowPlainLogin: true });
       await client.withSession(async (s) => s.reboot(newCheck()));
       assert.deepEqual(state.posts.map((p) => p.goformId), ["REBOOT_DEVICE"]);
     }
+  });
+
+  it("sends a Base64 password only when CPE_ALLOW_PLAINTEXT_LOGIN allows it", async () => {
+    for (const configJs of ["var x = 1;", "WEB_ATTR_IF_SUPPORT_SHA256:0"]) {
+      const { mock, client } = zteRouter({ ld: null, configJs });
+      await assert.rejects(client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof DriverLoginMethodError && /CPE_ALLOW_PLAINTEXT_LOGIN=true/.test(err.message));
+      assert.ok(!mock.requests.some((r) => r.method === "POST"), "no password went out");
+      assert.equal(client.getCircuitBreakerState().tripped, false);
+      assert.equal(client.knownLoginScheme, null);
+    }
+  });
+
+  it("remembers the strongest method a router logged in with, and sends no password by a weaker one", async () => {
+    // The scheme each method is remembered and compared as
+    assert.equal(zteLoginScheme({ kind: "sha256-ld", ld: LD }), "sha256");
+    assert.equal(zteLoginScheme({ kind: "sha256" }), "sha256-unsalted");
+    assert.equal(zteLoginScheme({ kind: "base64" }), "base64");
+    const allowAll = { knownScheme: null, allowPlainLogin: true };
+    assert.equal(zteMethodRefusal({ kind: "base64" }, allowAll), null);
+    assert.match(zteMethodRefusal({ kind: "sha256" }, { ...allowAll, knownScheme: "sha256" }) ?? "", /weaker than the sha256/);
+    assert.match(zteMethodRefusal({ kind: "base64" }, { ...allowAll, knownScheme: "sha256-unsalted" }) ?? "", /weaker than the sha256-unsalted/);
+    assert.equal(zteMethodRefusal({ kind: "sha256-ld", ld: LD }, { ...allowAll, knownScheme: "base64" }), null, "a stronger method is fine");
+
+    const nonce = zteRouter();
+    await nonce.client.withSession((s) => s.telemetry());
+    assert.equal(nonce.client.knownLoginScheme, "sha256");
+
+    // The same address, now without a nonce and with a page that asks for less: what someone in the middle would serve
+    for (const configJs of ["WEB_ATTR_IF_SUPPORT_SHA256:1", "var x = 1;"]) {
+      const { mock, client } = zteRouter({ ld: null, configJs, allowPlainLogin: true });
+      client.rememberLoginScheme(nonce.client.knownLoginScheme);
+      await assert.rejects(client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof DriverLoginMethodError && /weaker than the sha256 it logged in with before/.test(err.message));
+      assert.ok(!mock.requests.some((r) => r.method === "POST"), "no password went out");
+      assert.equal(client.getCircuitBreakerState().tripped, false);
+      assert.equal(client.knownLoginScheme, "sha256", "a refused login teaches nothing");
+    }
+
+    // A stronger method than the one remembered is taken, and remembered from then on; "unknown" forgets
+    const upgraded = zteRouter();
+    upgraded.client.rememberLoginScheme("sha256-unsalted");
+    await upgraded.client.withSession((s) => s.telemetry());
+    assert.equal(upgraded.client.knownLoginScheme, "sha256");
+    upgraded.client.rememberLoginScheme("unknown");
+    assert.equal(upgraded.client.knownLoginScheme, null);
+  });
+
+  it("logs in by the unsalted SHA-256 again after it, and the reqproc login counts as nonce-bound", async () => {
+    const unsalted = zteRouter({ ld: null, configJs: "WEB_ATTR_IF_SUPPORT_SHA256:1" });
+    await unsalted.client.withSession((s) => s.telemetry());
+    assert.equal(unsalted.client.knownLoginScheme, "sha256-unsalted");
+    await unsalted.client.withSession((s) => s.telemetry());
+    const reqproc = zteRouter({ reqproc: true });
+    await reqproc.client.withSession((s) => s.telemetry());
+    assert.equal(reqproc.client.knownLoginScheme, "sha256");
   });
 
   it("sends no password for a nonce it does not know", async () => {

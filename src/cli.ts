@@ -417,7 +417,7 @@ export function beaconKeyMaterial(connection: CpeConnection | null): BeaconKeyMa
  * (`reuse`, from the console store), and a switch meant to be on only for a while.
  */
 export function startupNotices(
-  config: Pick<AppConfig, "cpePassword" | "dataEncryptionKey"> & Partial<Pick<AppConfig, "cpeAllowLegacyLoginAfterScram">>,
+  config: Pick<AppConfig, "cpePassword" | "dataEncryptionKey"> & Partial<Pick<AppConfig, "cpeAllowLegacyLoginAfterScram" | "cpeAllowPlaintextLogin">>,
   reuse: RouterPasswordReuse = { tokenName: null, login: false }
 ): string[] {
   const notices: string[] = [];
@@ -437,6 +437,11 @@ export function startupNotices(
   if (config.cpeAllowLegacyLoginAfterScram === true) {
     notices.push(
       "CPE_ALLOW_LEGACY_LOGIN_AFTER_SCRAM=true: a connection test in the console may send the password the legacy way to a router that has logged in with SCRAM, which costs one of its login attempts if it is still that router. Use it only to set up a router that replaced it at the same address, and set it back to false once the new one is saved."
+    );
+  }
+  if (config.cpeAllowPlaintextLogin === true) {
+    notices.push(
+      "CPE_ALLOW_PLAINTEXT_LOGIN=true: a router whose login page asks for its password Base64-encoded gets it that way, which anyone on the network between FengSui and the router can read. Keep it on only for such a router, on a network you trust."
     );
   }
   return notices;

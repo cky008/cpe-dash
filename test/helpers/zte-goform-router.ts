@@ -89,6 +89,8 @@ export interface ZteRouterOptions {
   apn?: { profiles: string[]; mode?: "auto" | "manual"; room?: string };
   /** The router's address (default `http://192.168.0.1`). */
   url?: string;
+  /** `CPE_ALLOW_PLAINTEXT_LOGIN`: the client may send the password Base64-encoded (default `false`). */
+  allowPlainLogin?: boolean;
 }
 
 /** An access point profile the way the goform pages store one. */
@@ -362,6 +364,6 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
     }
     return { status: 404, text: "" };
   });
-  const client = new DriverCpeClient({ protocol: zteGoformProtocol, cpeUrl: opts.url ?? "http://192.168.0.1", cpePassword: password, fetchImpl: mock.fetchImpl, requestTimeoutMs: 2000 });
+  const client = new DriverCpeClient({ protocol: zteGoformProtocol, cpeUrl: opts.url ?? "http://192.168.0.1", cpePassword: password, fetchImpl: mock.fetchImpl, requestTimeoutMs: 2000, allowPlainLogin: opts.allowPlainLogin === true });
   return { mock, state, client };
 }

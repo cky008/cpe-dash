@@ -2,6 +2,7 @@ import type { ApnChoice, ApnRestore, ApnView, DataLimitSetting, NetworkMode, Ope
 import type { AntennaModeName, WcdmaSignal } from "../cpe-domain.ts";
 import type { WriteCheck } from "../device-access.ts";
 import type { CellLockState, DriverCarrier, DriverCell, DriverNeighbour, DriverNetworkMode, DriverRat, DriverTraffic, ServingMode, SubcarrierSpacingKhz } from "../protocols/readings.ts";
+import type { LoginScheme } from "../device-profile.ts";
 import type { DriverFamily } from "../router-family.ts";
 import type { RouterStatusSnapshot, TemperatureSensor } from "../router-status.ts";
 import type { SmsCounters, SmsWireMessage } from "../sms/types.ts";
@@ -234,6 +235,11 @@ export interface DriverSession {
   readonly family: DriverFamily;
   /** `false` once the session is over: nothing goes out any more. */
   readonly open: boolean;
+  /**
+   * How this session logged in, for a family whose login method is chosen per router (ZTE's goform
+   * pages); left out where the family logs in one way only. The client remembers the strongest one.
+   */
+  readonly loginScheme?: LoginScheme;
   identify(): Promise<DriverIdentity>;
   telemetry(): Promise<DriverTelemetry>;
   /** Nearby cells; a family without a documented read throws `SectionUnavailableError`. */

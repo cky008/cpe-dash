@@ -426,6 +426,26 @@ describe("login methods and token flows (mock family)", () => {
     }
   });
 
+  it("reads CPE_ALLOW_PLAINTEXT_LOGIN from .env (off by default) and reminds the owner while it is on", () => {
+    const dir = tempDir("fengsui-login-cfg-");
+    try {
+      const file = path.join(dir, ".env");
+      const cfg = (extra: string) => {
+        fs.writeFileSync(file, `CPE_URL=http://192.168.8.1\nDATA_ENCRYPTION_KEY=login_key\nAPI_TOKEN=login_token\n${extra}`);
+        return loadConfig({ envPath: file, ignoreProcessEnv: true });
+      };
+      assert.equal(cfg("").cpeAllowPlaintextLogin, false);
+      assert.equal(cfg("CPE_ALLOW_PLAINTEXT_LOGIN=true\n").cpeAllowPlaintextLogin, true);
+      const keys = { cpePassword: "router_pw", apiToken: "login_token", dataEncryptionKey: "login_key" };
+      assert.deepEqual(startupNotices({ ...keys, cpeAllowPlaintextLogin: false }), []);
+      const on = startupNotices({ ...keys, cpeAllowPlaintextLogin: true });
+      assert.equal(on.length, 1);
+      assert.match(on[0] ?? "", /CPE_ALLOW_PLAINTEXT_LOGIN=true[\s\S]*network you trust/);
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
   it("tests a connection with each method: model, login method, token flow and encryption in the result", async () => {
     for (const login of FAMILY_LOGINS) {
       for (const tokenFlow of FAMILY_TOKEN_FLOWS) {

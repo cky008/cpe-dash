@@ -107,15 +107,15 @@ export class DriverRouterSession implements RouterSession {
   }
 
   async identify(origin: ProbeOrigin): Promise<DeviceProbeResult> {
-    return driverDeviceProbe(await this.#identity(), { nowIso: new Date().toISOString(), origin });
+    return driverDeviceProbe(await this.#identity(), { nowIso: new Date().toISOString(), origin, loginScheme: this.#session.loginScheme });
   }
 
-  /** One identification serves both: no HiLink endpoints to probe, no HiLink login to describe. */
+  /** One identification serves both: no HiLink endpoints to probe; the login scheme where the family picks one. */
   async testIdentity(): Promise<{ identified: TestedIdentity; probe: DeviceProbeResult }> {
     const identity = await this.#identity();
     return {
-      identified: { model: identity.model, firmware: identity.softwareVersion, loginScheme: "unknown", tokenFlow: "unknown", ecc: false },
-      probe: driverDeviceProbe(identity, { nowIso: new Date().toISOString(), origin: "connection-test" }),
+      identified: { model: identity.model, firmware: identity.softwareVersion, loginScheme: this.#session.loginScheme ?? "unknown", tokenFlow: "unknown", ecc: false },
+      probe: driverDeviceProbe(identity, { nowIso: new Date().toISOString(), origin: "connection-test", loginScheme: this.#session.loginScheme }),
     };
   }
 

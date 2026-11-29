@@ -953,7 +953,7 @@ export class MutexSessionScheduler extends EventEmitter {
     try {
       test = routerConnection(
         routerFamilyOf(candidate.family),
-        { cpeUrl: candidate.url, cpeUsername: candidate.username, cpePassword: candidate.password, fetchImpl: this.#settings.fetchImpl, certFingerprint: candidate.certFingerprint ?? null, requestTimeoutMs: this.#settings.requestTimeoutMs, respectBrowserSession: true, apiErrors: this.#settings.apiErrors },
+        { cpeUrl: candidate.url, cpeUsername: candidate.username, cpePassword: candidate.password, fetchImpl: this.#settings.fetchImpl, certFingerprint: candidate.certFingerprint ?? null, requestTimeoutMs: this.#settings.requestTimeoutMs, respectBrowserSession: true, apiErrors: this.#settings.apiErrors, ...(this.#settings.allowPlainLogin !== undefined ? { allowPlainLogin: this.#settings.allowPlainLogin } : {}) },
         this.#sessionContext
       );
     } catch (err) {
@@ -970,9 +970,11 @@ export class MutexSessionScheduler extends EventEmitter {
       if (this.#paused()) return paused();
       // A router this daemon has seen log in with SCRAM keeps to SCRAM in a test as well (the owner's
       // decision): a refused challenge then sends no legacy password, unless re-detection is allowed.
+      // Another brand's driver keeps to the strongest method it has seen the same way. Only a test of
+      // the same brand takes it over: another brand's router logs in its own way.
       // (A router identified as another model latches an answer to the password it cannot place: the
       // test's logins are planned with the same view of the model as the live ones.)
-      if (!this.#allowLegacyLoginAfterScram) test.rememberLogin({ loginScheme: this.#connection.knownLogin.loginScheme, eccSigned: false });
+      if (!this.#allowLegacyLoginAfterScram && routerFamilyOf(candidate.family) === this.#family) test.rememberLogin({ loginScheme: this.#connection.knownLogin.loginScheme, eccSigned: false });
       const client = test.client;
       this.#testClient = client;
       try {

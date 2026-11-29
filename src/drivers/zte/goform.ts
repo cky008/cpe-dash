@@ -1,5 +1,6 @@
 import type { ApnChoice, ApnRestore, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../../cellular.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
+import { type LoginScheme, loginSchemeStrength } from "../../device-profile.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
 import { type WriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
@@ -145,6 +146,27 @@ export function zteBranch(version: Pick<ZteVersion, "hardwareVersion" | "modelNa
 
 /** `sha256-ld`: double SHA-256 with the login nonce; `sha256`: one SHA-256; `base64`: the oldest pages. */
 export type ZteLoginMethod = { kind: "sha256-ld"; ld: string } | { kind: "sha256" } | { kind: "base64" };
+
+/** The login scheme of a method, as the client remembers and compares it (`loginSchemeStrength`). */
+export function zteLoginScheme(method: ZteLoginMethod): LoginScheme {
+  if (method.kind === "sha256-ld") return "sha256";
+  return method.kind === "sha256" ? "sha256-unsalted" : "base64";
+}
+
+/**
+ * Why `method` may not carry the password (`null`: it may). The nonce and the page's configuration
+ * come before any login and nobody signs them, so someone in the middle could blank the nonce and
+ * serve a page that asks for less: a router that logged in one way gets nothing by a weaker one,
+ * and Base64, the password itself, goes out only where its owner allowed it.
+ */
+export function zteMethodRefusal(method: ZteLoginMethod, credentials: Pick<DriverCredentials, "knownScheme" | "allowPlainLogin">): string | null {
+  const scheme = zteLoginScheme(method);
+  if (credentials.knownScheme !== null && loginSchemeStrength(scheme) < loginSchemeStrength(credentials.knownScheme)) {
+    return `the router now asks for ${scheme}, weaker than the ${credentials.knownScheme} it logged in with before. Another router at this address? See CPE_ALLOW_LEGACY_LOGIN_AFTER_SCRAM`;
+  }
+  if (scheme === "base64" && !credentials.allowPlainLogin) return "the router asks for its password Base64-encoded, which is the password itself; set CPE_ALLOW_PLAINTEXT_LOGIN=true to allow it";
+  return null;
+}
 
 /** The `password` field of `goformId=LOGIN`, as the router's page computes it. */
 export function zteLoginPassword(method: ZteLoginMethod, password: string): string {
@@ -910,13 +932,15 @@ class ZteGoformSession implements DriverSessionHandle {
   readonly #branch: ZteBranch;
   readonly #password: string;
   readonly #configJs: string | null;
+  readonly loginScheme: LoginScheme;
   #developerUnlocked = false;
   /** The router's mode read back as `NETWORK_auto`: it writes the 4G firmware's names. */
   #fourGModes = false;
   #open = true;
 
-  constructor(http: LanHttp, version: ZteVersion, hash: "sha256" | "md5" | "csrf", password = "", configJs: string | null = null, at: ZteEndpoints = GOFORM) {
+  constructor(http: LanHttp, version: ZteVersion, hash: "sha256" | "md5" | "csrf", password = "", configJs: string | null = null, at: ZteEndpoints = GOFORM, loginScheme: LoginScheme = "sha256") {
     this.#http = http;
+    this.loginScheme = loginScheme;
     this.#version = version;
     this.#hash = hash;
     this.#at = at;
@@ -946,8 +970,10 @@ class ZteGoformSession implements DriverSessionHandle {
     try {
       const devLd = textOf((await getCmd(this.#http, ["LD"], false, this.#at))["LD"]);
       const devMethod = zteLoginMethodOf(devLd, this.#configJs);
+      // Never by a weaker method than this session's own login: the password goes out again here
+      if (devMethod === null || loginSchemeStrength(zteLoginScheme(devMethod)) < loginSchemeStrength(this.loginScheme)) return;
       // Signed like every write but LOGIN (notes library A; the community's ZTE script signs it as well)
-      if (devMethod !== null) await this.#send(check, "DEVELOPER_OPTION_LOGIN", [["password", zteLoginPassword(devMethod, this.#password)]]);
+      await this.#send(check, "DEVELOPER_OPTION_LOGIN", [["password", zteLoginPassword(devMethod, this.#password)]]);
     } catch {
       // The lock write that follows reports what the router makes of it
     }
@@ -1636,7 +1662,7 @@ export const zteGoformProtocol: DriverProtocol = {
         at
       );
       const result = textOf(answer["result"]);
-      if (result === "0") return new ZteGoformSession(http, version, "csrf", credentials.password, null, at);
+      if (result === "0") return new ZteGoformSession(http, version, "csrf", credentials.password, null, at, "sha256");
       if (result === "4") throw alreadySignedIn();
       return await zteLoginRefusal(http, at, result, answer["result"]);
     }
@@ -1648,13 +1674,15 @@ export const zteGoformProtocol: DriverProtocol = {
     }
     const method = zteLoginMethodOf(ld, configJs);
     if (method === null) throw new DriverLoginMethodError(ld !== null ? "a login nonce FengSui does not know" : "no login nonce and no page configuration");
+    const refused = zteMethodRefusal(method, credentials);
+    if (refused !== null) throw new DriverLoginMethodError(refused);
     const answer = await setCmd(http, [
       ["isTest", "false"],
       ["goformId", "LOGIN"],
       ["password", zteLoginPassword(method, credentials.password)],
     ]);
     const result = textOf(answer["result"]);
-    if (result === "0") return new ZteGoformSession(http, version, method.kind === "sha256-ld" ? "sha256" : "md5", credentials.password, configJs);
+    if (result === "0") return new ZteGoformSession(http, version, method.kind === "sha256-ld" ? "sha256" : "md5", credentials.password, configJs, GOFORM, zteLoginScheme(method));
     if (result === "4") throw alreadySignedIn();
     return await zteLoginRefusal(http, at, result, answer["result"]);
   },
