@@ -1,0 +1,35 @@
+/**
+ * The rules behind the console's transient feedback (toasts, confirmations, lazily loaded panels), kept
+ * free of the DOM so they are unit-tested: how long a toast stays, which one makes room for a new one,
+ * one confirmation at a time, and a lazy load that can be tried again after it failed.
+ */
+
+export type ToastTone = "info" | "success" | "warning" | "error";
+
+/** How long a toast of each tone stays at least: a failure has to be read to the end. */
+export const TOAST_DURATION_MS: Readonly<Record<ToastTone, number>> = { info: 3600, success: 3000, warning: 6000, error: 9000 };
+
+/** Toasts on screen at once. */
+export const TOAST_LIMIT = 4;
+
+/** Reading time for a longer message, about 15 characters a second, on top of the tone's own time. */
+const MS_PER_CHAR = 65;
+const BASE_CHARS = 40;
+
+/** How long a toast stays: the tone's time, longer for a long message (capped at twice the tone's time). */
+export function toastDuration(tone: ToastTone, message: string): number {
+  const base = TOAST_DURATION_MS[tone];
+  const extra = Math.max(0, [...message].length - BASE_CHARS) * MS_PER_CHAR;
+  return Math.min(base * 2, base + extra);
+}
+
+/**
+ * Which toast makes room when there are more than `limit` on screen: the oldest that is not an error,
+ * so a stream of new-SMS notices does not push a failure off before it is read. With only errors, the
+ * oldest error goes. `null` while there is room.
+ */
+export function toastToEvict(tones: ReadonlyArray<ToastTone>, limit = TOAST_LIMIT): number | null {
+  if (tones.length <= limit) return null;
+  const index = tones.findIndex((tone) => tone !== "error");
+  return index === -1 ? 0 : index;
+}

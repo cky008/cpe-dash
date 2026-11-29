@@ -174,6 +174,12 @@ describe("the console in a browser", () => {
     const audited = () => d.stack.audit.list(500).find((e) => e.action === "set_security_switches");
     await until(() => audited() !== undefined, "the audit entry");
     assert.deepEqual([audited()?.outcome, audited()?.channel], ["applied", "web"]);
+    // The write's notice shows in the drawer, the dialog on top: on the page it would sit under the drawer, inert
+    await page.waitUntil("document.querySelector('#controlsDialog > .fs-toasts .toast-item') !== null", "the write's notice in the drawer");
+    assert.equal(await page.evaluate<number>("document.getElementById('toasts').querySelectorAll('.toast-item').length"), 0);
+    // It can be closed by hand
+    await page.evaluate("document.querySelector('#controlsDialog > .fs-toasts .toast-close').click(); true");
+    await page.waitUntil("document.querySelector('#controlsDialog > .fs-toasts .toast-item') === null", "the notice to close");
     // The drawer then shows what the router reports again (this model answers the same either way)
     await page.waitUntil(`!${upnp}.disabled`, "the switch to settle");
     await closeDialogs(page);

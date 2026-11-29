@@ -1,7 +1,8 @@
 import { ApiError, type ApiErrorKind } from "../core/api.ts";
+import { TOAST_DURATION_MS, type ToastTone, toastDuration, toastToEvict } from "../core/feedback.ts";
 import type { Translator } from "../core/i18n.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
-import type { ConfirmOptions, ToastTone } from "./context.ts";
+import type { ConfirmOptions } from "./context.ts";
 import { byId, h, icon } from "./dom.ts";
 
 const TOAST_ICONS: Readonly<Record<ToastTone, [string, string]>> = {
@@ -11,17 +12,131 @@ const TOAST_ICONS: Readonly<Record<ToastTone, [string, string]>> = {
   error: ["x", "text-error"],
 };
 
-/** Transient notice at the top; at most four stay on screen. */
-export function showToast(message: string, tone: ToastTone = "info", durationMs = 3600): void {
-  const container = byId("toasts");
+/** Words a screen reader hears before a toast's message, since its icon is hidden from it. */
+const TOAST_KIND_KEYS: Readonly<Record<ToastTone, MessageKey | null>> = { info: null, success: "toast.kind_success", warning: "toast.kind_warning", error: "toast.kind_error" };
+
+/** The open dialogs in the order they opened (the top layer's order: the last is on top). */
+const openDialogs: HTMLDialogElement[] = [];
+/** Each modal dialog's own toast region: inside the dialog, since the rest of the page is inert and below the top layer then. */
+const dialogHosts = new WeakMap<HTMLDialogElement, HTMLElement>();
+/** Ends a toast's timer when the toast goes before it runs out. */
+const toastTimers = new WeakMap<HTMLElement, () => void>();
+
+function dialogHost(dialog: HTMLDialogElement): HTMLElement {
+  let host = dialogHosts.get(dialog);
+  if (!host) {
+    host = h("div", { class: "fs-toasts is-in-dialog", attrs: { role: "status", "aria-live": "polite" } });
+    dialogHosts.set(dialog, host);
+  }
+  // A dialog that redraws its content (mount) takes the region out with it: put it back, toasts and all
+  if (host.parentNode !== dialog) dialog.append(host);
+  return host;
+}
+
+function topModal(): HTMLDialogElement | null {
+  for (let i = openDialogs.length - 1; i >= 0; i--) {
+    const dialog = openDialogs[i];
+    if (dialog?.open && dialog.matches(":modal")) return dialog;
+  }
+  return null;
+}
+
+/** Where a toast shows: in the dialog on top when one is open, at the top of the page otherwise. */
+function toastHost(): HTMLElement {
+  const dialog = topModal();
+  return dialog ? dialogHost(dialog) : byId("toasts");
+}
+
+/**
+ * Follows the console's dialogs (all of them are in index.html) so a toast raised while one is open
+ * shows in it, and the toasts still on screen move back to the page when it closes. Called once.
+ */
+export function watchDialogsForToasts(): void {
+  const observer = new MutationObserver((records) => {
+    for (const record of records) {
+      const dialog = record.target;
+      if (!(dialog instanceof HTMLDialogElement)) continue;
+      if (record.type === "childList") {
+        const host = dialogHosts.get(dialog);
+        if (host && dialog.open && host.parentNode !== dialog) dialog.append(host);
+        continue;
+      }
+      const at = openDialogs.indexOf(dialog);
+      if (at !== -1) openDialogs.splice(at, 1);
+      if (dialog.open) {
+        openDialogs.push(dialog);
+        // In place before the first toast, so a screen reader hears that toast
+        if (dialog.matches(":modal")) dialogHost(dialog);
+      } else {
+        const host = dialogHosts.get(dialog);
+        if (host && host.childElementCount > 0) toastHost().append(...host.children);
+      }
+    }
+  });
+  for (const dialog of document.querySelectorAll("dialog")) observer.observe(dialog, { attributes: true, attributeFilter: ["open"], childList: true });
+}
+
+function removeToast(item: HTMLElement): void {
+  toastTimers.get(item)?.();
+  toastTimers.delete(item);
+  item.remove();
+}
+
+/**
+ * A short notice at the top of the screen (or of the dialog on top), at most four at once. It stays
+ * longer for a warning or an error and for a long message, pauses while the pointer or the focus is on
+ * it, and can be closed. The same notice again replaces the one on screen instead of stacking.
+ */
+export function showToast(tr: Translator<MessageKey>, message: string, tone: ToastTone = "info"): void {
+  const host = toastHost();
+  for (const other of host.querySelectorAll<HTMLElement>(":scope > .toast-item")) {
+    if (other.dataset["message"] === message && other.dataset["tone"] === tone) removeToast(other);
+  }
   const [name, color] = TOAST_ICONS[tone];
-  const item = h("div", { class: "toast-item" }, icon(name, `text-base ${color}`), h("span", null, message));
-  container.appendChild(item);
-  while (container.childElementCount > 4) container.firstElementChild?.remove();
-  setTimeout(() => {
+  const kindKey = TOAST_KIND_KEYS[tone];
+  const close = h("button", { class: "toast-close", attrs: { type: "button", "aria-label": tr.t("common.close") } }, icon("x"));
+  const item = h(
+    "div",
+    { class: "toast-item", data: { message, tone }, attrs: tone === "error" ? { role: "alert" } : {} },
+    icon(name, `text-base ${color}`),
+    kindKey ? h("span", { class: "sr-only" }, tr.t(kindKey)) : null,
+    h("span", { class: "min-w-0" }, message),
+    close
+  );
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const leave = (): void => {
+    toastTimers.delete(item);
     item.classList.add("is-leaving");
     setTimeout(() => item.remove(), 260);
-  }, durationMs);
+  };
+  const start = (ms: number): void => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(leave, ms);
+  };
+  const pause = (): void => {
+    if (timer) clearTimeout(timer);
+    timer = null;
+  };
+  // After a pause, enough time to finish reading
+  const resume = (): void => {
+    if (!item.matches(":hover, :focus-within")) start(Math.max(2000, TOAST_DURATION_MS[tone] / 2));
+  };
+  item.addEventListener("mouseenter", pause);
+  item.addEventListener("mouseleave", resume);
+  item.addEventListener("focusin", pause);
+  item.addEventListener("focusout", resume);
+  close.addEventListener("click", () => removeToast(item));
+  toastTimers.set(item, pause);
+  host.appendChild(item);
+  start(toastDuration(tone, message));
+  for (;;) {
+    const items = [...host.querySelectorAll<HTMLElement>(":scope > .toast-item:not(.is-leaving)")];
+    const evict = toastToEvict(items.map((el) => (el.dataset["tone"] ?? "info") as ToastTone));
+    if (evict === null) break;
+    const gone = items[evict];
+    if (!gone) break;
+    removeToast(gone);
+  }
 }
 
 /**

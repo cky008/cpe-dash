@@ -18,7 +18,7 @@ import { mountIdentityCards } from "./identity-cards.ts";
 import { mountNeighbors } from "./neighbors.ts";
 import { mountOperatorCards } from "./operator-cards.ts";
 import { mountRfCard } from "./rf-card.ts";
-import { applyI18n, confirmDialog, describeError, showToast } from "./services.ts";
+import { applyI18n, confirmDialog, describeError, showToast, watchDialogsForToasts } from "./services.ts";
 import type { SettingsTab } from "./settings.ts";
 import { applyTheme, watchSystemTheme } from "./theme.ts";
 import { mountTopology } from "./topology.ts";
@@ -101,7 +101,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     privacy,
     prefs,
     storage,
-    toast: (message, tone) => showToast(message, tone),
+    toast: (message, tone) => showToast(tr, message, tone),
     confirm: (options) => confirmDialog(options),
     describeError: (error) => describeError(tr, error),
     now: () => Date.now(),
@@ -112,6 +112,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     },
   };
 
+  watchDialogsForToasts();
   applyI18n(tr);
   tr.onChange((locale) => {
     savePreference(storage, "locale", locale);

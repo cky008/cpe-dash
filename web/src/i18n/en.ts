@@ -634,6 +634,9 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "toast.sync_yielded": "Someone is using the router's admin page; the SMS sync paused and catches up later",
   "toast.refreshed": "Refreshed",
   "toast.refresh_skipped": "No router login this time ({reason}); showing the last data read",
+  "toast.kind_success": "Done: ",
+  "toast.kind_warning": "Warning: ",
+  "toast.kind_error": "Error: ",
 
   "common.cancel": "Cancel",
   "common.close": "Close",

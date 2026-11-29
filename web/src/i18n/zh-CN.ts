@@ -632,6 +632,9 @@ export const zhCN = {
   "toast.sync_yielded": "有人在用路由器管理页，短信同步已暂停，稍后自动补上",
   "toast.refreshed": "已刷新",
   "toast.refresh_skipped": "这次没有登录路由器（{reason}），显示的是上次读取的数据",
+  "toast.kind_success": "成功：",
+  "toast.kind_warning": "注意：",
+  "toast.kind_error": "出错了：",
 
   "common.cancel": "取消",
   "common.close": "关闭",
