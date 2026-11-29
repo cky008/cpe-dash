@@ -1245,9 +1245,7 @@ body {
     font-size: 0.875rem;
     text-align: left;
     color: color-mix(in oklab, var(--color-base-content) 82%, transparent);
-    transition:
-      background-color 0.18s ease,
-      transform 0.12s ease;
+    transition: background-color 0.18s ease;
   }
   .nav-item:hover {
     background: color-mix(in oklab, var(--color-base-content) 5.5%, transparent);
@@ -1282,15 +1280,16 @@ body {
     border-radius: 0.875rem;
     text-align: left;
     cursor: pointer;
+    scale: 1;
     transition:
       background-color 0.18s ease,
-      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+      scale 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .thread-row:hover {
     background: color-mix(in oklab, var(--color-base-content) 4.5%, transparent);
   }
   .thread-row:active {
-    transform: scale(0.99);
+    scale: 0.99;
   }
   .thread-row.is-active {
     background: color-mix(in oklab, var(--color-primary) 12%, transparent);
@@ -1330,17 +1329,18 @@ body {
     border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
     background: var(--surface-solid);
     color: color-mix(in oklab, var(--color-base-content) 75%, transparent);
+    scale: 1;
     transition:
       border-color 0.18s ease,
       color 0.18s ease,
-      transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+      scale 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
   }
   .otp-chip:hover {
     border-color: color-mix(in oklab, var(--color-primary) 50%, transparent);
     color: var(--color-primary);
   }
   .otp-chip:active {
-    transform: scale(0.95);
+    scale: 0.95;
   }
   .otp-chip .code {
     font-family: var(--font-mono);
@@ -1450,13 +1450,19 @@ body {
     box-shadow:
       0 10px 24px -8px color-mix(in oklab, var(--color-primary) 70%, transparent),
       0 2px 6px oklch(0% 0 0 / 0.14);
-    transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+    /* Separate translate and scale: pressing a hovered button shrinks it and keeps the lift */
+    translate: 0;
+    scale: 1;
+    transition:
+      translate 0.28s cubic-bezier(0.34, 1.56, 0.64, 1),
+      scale 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
   }
   .fab-compose:hover {
-    transform: translateY(-2px) scale(1.06);
+    translate: 0 -2px;
+    scale: 1.06;
   }
   .fab-compose:active {
-    transform: scale(0.92);
+    scale: 0.92;
   }
 
   /* Appearance picker */
@@ -1477,12 +1483,13 @@ body {
     outline: 2px solid transparent;
     outline-offset: 2px;
     box-shadow: 0 0 0 1px var(--hairline);
+    translate: 0;
     transition:
       outline-color 0.2s ease,
-      transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      translate 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .theme-card:hover .preview {
-    transform: translateY(-2px);
+    translate: 0 -2px;
   }
   .theme-card.is-selected .preview {
     outline-color: var(--color-primary);
@@ -1607,10 +1614,11 @@ body {
     height: 1.75rem;
     border-radius: 9999px;
     cursor: pointer;
-    transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
+    scale: 1;
+    transition: scale 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
   }
   .swatch:hover {
-    transform: scale(1.13);
+    scale: 1.13;
   }
   .swatch.is-selected {
     box-shadow:

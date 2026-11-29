@@ -47,3 +47,34 @@ describe("console dialogs: viewport units", () => {
     assert.match(fs.readFileSync("web/src/ui/settings.ts", "utf8"), /max-h-\[90dvh\]/);
   });
 });
+
+describe("console stylesheet: individual transforms", () => {
+  /** The declarations of the first rule whose selector is exactly `selector`. */
+  const rule = (selector: string): string => {
+    const start = CSS.indexOf(`  ${selector} {`);
+    assert.ok(start >= 0, `web/styles.css has no rule for ${selector}`);
+    return CSS.slice(start, CSS.indexOf("}", start));
+  };
+
+  it("lifts and presses with translate and scale, so pressing a hovered button keeps its lift", () => {
+    assert.match(rule(".fab-compose"), /translate: 0;\s*scale: 1;/, "an identity transform on the base: no new stacking context on hover");
+    assert.match(rule(".fab-compose:hover"), /translate: 0 -2px;\s*scale: 1\.06;/);
+    assert.match(rule(".fab-compose:active"), /scale: 0\.92;/);
+    assert.doesNotMatch(rule(".fab-compose:active"), /translate|transform/, "the hover's lift stays while pressed");
+    for (const [base, state] of [
+      [".swatch", ".swatch:hover"],
+      [".thread-row", ".thread-row:active"],
+      [".otp-chip", ".otp-chip:active"],
+    ] as const) {
+      assert.match(rule(base), /scale: 1;/, `${base} starts from an identity scale`);
+      assert.match(rule(state), /scale: [\d.]+;/);
+      assert.doesNotMatch(rule(state), /transform:/);
+    }
+    assert.match(rule(".theme-card .preview"), /translate: 0;/);
+    assert.match(rule(".theme-card:hover .preview"), /translate: 0 -2px;/);
+  });
+
+  it("transitions only what changes", () => {
+    assert.doesNotMatch(rule(".nav-item"), /transform/, "nothing ever moves a nav item");
+  });
+});
