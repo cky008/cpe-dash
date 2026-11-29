@@ -410,6 +410,28 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       });
   });
 
+  /**
+   * Sign out, and reload only once the daemon has ended the session: a failed request leaves the console as
+   * it is with a notice, so nobody walks away from a console that is still signed in. On a touch screen,
+   * where the button sits next to Settings, a mistap is asked about first.
+   */
+  const logout = (button: HTMLButtonElement): void => {
+    if (button.disabled) return;
+    const coarse = window.matchMedia("(pointer: coarse)").matches;
+    const asked = coarse ? ctx.confirm({ title: tr.t("logout.confirm_title"), body: [tr.t("logout.confirm_body")], confirmLabel: tr.t("nav.logout"), tone: "warning" }) : Promise.resolve(true);
+    void asked.then((ok) => {
+      if (!ok) return;
+      button.disabled = true;
+      api
+        .logout()
+        .then(() => window.location.reload())
+        .catch((err: unknown) => {
+          button.disabled = false;
+          ctx.toast(tr.t("logout.failed", { message: describeError(tr, err) }), "error");
+        });
+    });
+  };
+
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-action]") : null;
     switch (target?.dataset["action"]) {
@@ -438,10 +460,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         privacy.setGlobal(!privacy.globalMasked);
         return;
       case "logout":
-        void api
-          .logout()
-          .catch(() => undefined)
-          .finally(() => window.location.reload());
+        if (target instanceof HTMLButtonElement) logout(target);
         return;
       default:
         return;

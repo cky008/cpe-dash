@@ -650,6 +650,9 @@ export const zhCN = {
   "common.unknown": "未知",
   "common.type_to_confirm": "输入「{word}」以确认",
   "common.opens_new_tab": "在新标签页打开",
+  "logout.confirm_title": "退出登录？",
+  "logout.confirm_body": "退出后要重新输入控制台密码才能回来。",
+  "logout.failed": "没能退出登录，你仍然是登录状态：{message}",
 } as const;
 
 export type MessageKey = keyof typeof zhCN;
