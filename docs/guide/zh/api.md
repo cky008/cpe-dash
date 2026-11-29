@@ -98,6 +98,7 @@ curl -X POST \
 | 502 | `CPE_UPSTREAM_ERROR` | 路由器没有应答，或返回了错误 |
 | 502 | `SMS_SEND_FAILED` | 路由器收下了短信，但报告发送失败 |
 | 503 | `QUEUE_FULL` | 排队的请求太多，或烽燧正在停止 |
+| 503 | `WRITE_OUTCOME_UNKNOWN` | 这项写入正在会话里时烽燧停止了，可能已经生效，也可能没有：先读一下当前状态，不要直接重发 |
 <!-- api-errors:end -->
 
 <a id="endpoints"></a>

@@ -330,7 +330,9 @@ export class FengSuiApi {
     // Another brand's connection took over while the write waited: it went to neither router
     if (err instanceof ConnectionChangedError) return [409, { ok: false, errorCode: "CONNECTION_CHANGED", message: err.messageEn, messageZh: err.messageZh }];
     if (err instanceof CircuitBreakerOpenError) return [423, { ok: false, errorCode: "CIRCUIT_BREAKER_OPEN", message: err.message, circuitBreaker: err.circuitBreaker }];
-    if (err instanceof SchedulerQueueFullError || err instanceof SchedulerStoppedError) return [503, { ok: false, errorCode: "QUEUE_FULL", message: err.message }];
+    // A write the stop cut short in its session may have reached the router: sending it again could repeat it
+    if (err instanceof SchedulerStoppedError && err.interrupted) return [503, { ok: false, errorCode: "WRITE_OUTCOME_UNKNOWN", message: err.message, retrySafe: false }];
+    if (err instanceof SchedulerQueueFullError || err instanceof SchedulerStoppedError) return [503, { ok: false, errorCode: "QUEUE_FULL", message: err.message, retrySafe: true }];
     return [502, { ok: false, errorCode: "CPE_UPSTREAM_ERROR", message: err instanceof Error ? err.message : String(err) }];
   }
 

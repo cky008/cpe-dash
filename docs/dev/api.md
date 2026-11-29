@@ -97,7 +97,8 @@ export interface ApiErrorEnvelope {
     // ── CPE 会话调度 ──
     | "BROWSER_SESSION_YIELDED"  // 409: 真人管理员正在使用 http://192.168.8.1，写操作礼貌让位中止（仅 RESPECT_BROWSER_SESSION=true）
     | "PEER_DAEMON_ACTIVE"       // 409: 另一台主机上的「烽燧」守护进程正在管理这台 CPE，本进程待机（附 peerAddress）
-    | "QUEUE_FULL"               // 503: 瞬时会话互斥队列已满（读取与写入各 32 个位置：读取占满时写入和断网回退照样排得进去），或守护进程正在停机（排队中的请求立即拒绝；在途会话宽限 2s 后被取消并登出。被取消的是一项已经进了会话的写入时，`message` 写明「可能已经生效」，审计记为失败而不是拒绝）
+    | "QUEUE_FULL"               // 503: 瞬时会话互斥队列已满（读取与写入各 32 个位置：读取占满时写入和断网回退照样排得进去），或守护进程正在停机而这个请求还没开始（排队中的请求立即拒绝）；什么都没发出，附 `retrySafe: true`
+    | "WRITE_OUTCOME_UNKNOWN"    // 503: 守护进程停机时这项写入已经进了会话（在途会话宽限 2s 后被取消并登出）：可能已经生效，也可能没有，附 `retrySafe: false`；先读当前状态再决定要不要重发，绝不按「稍后重试」自动重放；审计记为失败而不是拒绝
     | "CIRCUIT_BREAKER_OPEN"     // 423: 防爆破断路器已熔断（108006/108002/108001 密码错误、108007 锁定、115002 需先改密码，或旧式 user/login 的应答无法判断：未知错误码，或既不是 OK 也不是错误码，包括重定向（code 为 "unconfirmed"）；识别为未验证型号的路由器上 SCRAM 证明的应答无法判断时同样熔断，附 circuitBreaker）；触发熔断的那次请求与熔断期间的写操作都返回它，后者不尝试登录
     | "CPE_UPSTREAM_ERROR"       // 502: CPE 超时/不可达、CPE 返回错误码、会话超过占用上限（CpeSessionDeadlineError）、读-改-写所需的当前状态读取失败
     | "SMS_SEND_FAILED"          // 502: CPE 接受了短信提交但 send-status 报告失败（附 result 与 resolvedPhones）
@@ -353,7 +354,7 @@ export type AlertCode =
 >
 > **会话占用上限**：单个 CPE 会话（从登录到登出）最长占用 `90s`（运行时取 `max(90s, SMS_SEND_STATUS_TIMEOUT_MS + 30s)`）。超时后该会话的全部请求被中止、`finally` 登出照常执行、队列继续处理下一个任务，调用方收到 `502`（`CpeSessionDeadlineError`）。超时会话中仍在运行的代码再发出的请求会在本地直接失败，不会再到达路由器。唯一的例外是短信发送：CPE 一旦接受 `send-sms`，此后无论会话超时、停机还是连接中断，`POST /api/sms/send` 都返回 `200`（`result.timedOutWaitingStatus: true`，消息为 `pending` 临时记录），以免调用方重发。
 >
-> **停机语义**（`SIGTERM` / `SIGINT`，整个过程控制在 `docker stop` 的 10s 宽限内）：先停止接受新连接并停止 Telegram 长轮询；排队中的 CPE 请求立即返回 `503 QUEUE_FULL`；在途会话有 2s 宽限自然完成（避免把一次控制写切成两半），之后被取消，`finally` 登出照常执行，路由器的管理员槽位在进程退出前释放；被取消的请求返回 `503`。随后刷新加密存储，剩余 HTTP 连接最多再等 5s。启动失败（如端口被占用）时按同样的顺序关闭后再退出。
+> **停机语义**（`SIGTERM` / `SIGINT`，整个过程控制在 `docker stop` 的 10s 宽限内）：先停止接受新连接并停止 Telegram 长轮询；排队中的 CPE 请求立即返回 `503 QUEUE_FULL`；在途会话有 2s 宽限自然完成（避免把一次控制写切成两半），之后被取消，`finally` 登出照常执行，路由器的管理员槽位在进程退出前释放；被取消的请求返回 `503`：读取是 `QUEUE_FULL`，已经进了会话的写入是 `WRITE_OUTCOME_UNKNOWN`（可能已经生效，`retrySafe: false`）。随后刷新加密存储，剩余 HTTP 连接最多再等 5s。启动失败（如端口被占用）时按同样的顺序关闭后再退出。
 
 #### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `custom`）
 - **Query 参数**（整数参数必须是严格十进制整数字符串，否则返回 `400 BAD_PAYLOAD`）：
@@ -1075,7 +1076,8 @@ export interface McpToolErrorPayload {
     | "SMS_SEND_FAILED"          // send_sms：CPE 报告发送失败（附 result 与 resolvedPhones，额度不退还）
     | "BROWSER_SESSION_YIELDED"  // 真人在线让位（附 messageZh 与 avoidance）
     | "CIRCUIT_BREAKER_OPEN"     // 防爆破断路器已熔断（附 circuitBreaker）：不会尝试登录，需人工修正 .env 并 reset-breaker
-    | "QUEUE_FULL"               // 调度队列已满或守护进程正在停机，可稍后重试
+    | "QUEUE_FULL"               // 调度队列已满或守护进程正在停机而这个请求还没开始，可稍后重试（附 retrySafe: true）
+    | "WRITE_OUTCOME_UNKNOWN"    // 写工具已经进了会话时守护进程停机：可能已经生效，不要直接重试（附 retrySafe: false）
     | "EXPERIMENTAL_NOT_ALLOWED" // 主人没有允许智能体测试这台路由器（probe_router_endpoints、set_experimental_write）
     | "EXPERIMENTAL_UNAVAILABLE" // set_experimental_write：已验证或尚未识别的型号，或这项写入在这台路由器上没有开关（附 state）
     | "PROBE_TOO_SOON"           // probe_router_endpoints：离上次调用不到 10 s 或上一次还在进行（附 retryAfterSec）

@@ -26,6 +26,7 @@ import { FengSuiMcpServer } from "../src/mcp-server.ts";
 import {
   MutexSessionScheduler,
   SchedulerQueueFullError,
+  SchedulerStoppedError,
 } from "../src/scheduler.ts";
 import {
   SseEventBus,
@@ -1397,6 +1398,33 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
       });
       assert.equal(res503.status, 503);
       assert.equal(((await res503.json()) as { errorCode: string }).errorCode, "QUEUE_FULL");
+
+      // A write the stop cut short in its session may have reached the router: never "retry shortly"
+      fxErr.core.controls.unlockAllLocks = async () => {
+        throw new SchedulerStoppedError(true);
+      };
+      const resCut = await fetch(`${fxErr.baseUrl}/api/control/unlock`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${fxErr.apiToken}`, "Content-Type": "application/json" },
+        body: '{"confirm":true}',
+      });
+      assert.equal(resCut.status, 503);
+      const cutBody = (await resCut.json()) as { errorCode: string; retrySafe: boolean; message: string };
+      assert.equal(cutBody.errorCode, "WRITE_OUTCOME_UNKNOWN");
+      assert.equal(cutBody.retrySafe, false);
+      assert.match(cutBody.message, /may or may not have taken effect/);
+      fxErr.core.controls.unlockAllLocks = async () => {
+        throw new SchedulerStoppedError();
+      };
+      const resStopping = await fetch(`${fxErr.baseUrl}/api/control/unlock`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${fxErr.apiToken}`, "Content-Type": "application/json" },
+        body: '{"confirm":true}',
+      });
+      assert.equal(resStopping.status, 503);
+      const stoppingBody = (await resStopping.json()) as { errorCode: string; retrySafe: boolean };
+      assert.equal(stoppingBody.errorCode, "QUEUE_FULL");
+      assert.equal(stoppingBody.retrySafe, true);
 
       fxErr.core.controls.unlockAllLocks = async () => {
         throw new Error("Baseband socket dropped");

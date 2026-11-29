@@ -68,6 +68,7 @@ export const API_ERRORS: ReadonlyArray<{ readonly code: ApiErrorCode; readonly s
   { code: "CPE_UPSTREAM_ERROR", status: "502", summary: { "zh-CN": "路由器没有应答，或返回了错误", en: "The router did not answer, or answered with an error" } },
   { code: "SMS_SEND_FAILED", status: "502", summary: { "zh-CN": "路由器收下了短信，但报告发送失败", en: "The router took the message but reports that sending failed" } },
   { code: "QUEUE_FULL", status: "503", summary: { "zh-CN": "排队的请求太多，或烽燧正在停止", en: "Too many requests queued, or FengSui is stopping" } },
+  { code: "WRITE_OUTCOME_UNKNOWN", status: "503", summary: { "zh-CN": "这项写入正在会话里时烽燧停止了，可能已经生效，也可能没有：先读一下当前状态，不要直接重发", en: "FengSui stopped while this write was in its session: it may or may not have taken effect. Read the current state before sending it again" } },
 ];
 
 /**

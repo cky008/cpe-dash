@@ -35,6 +35,7 @@ describe("REST / SSE contract module", () => {
       BROWSER_SESSION_YIELDED: true,
       PEER_DAEMON_ACTIVE: true,
       QUEUE_FULL: true,
+      WRITE_OUTCOME_UNKNOWN: true,
       CIRCUIT_BREAKER_OPEN: true,
       CPE_UPSTREAM_ERROR: true,
       SMS_SEND_FAILED: true,

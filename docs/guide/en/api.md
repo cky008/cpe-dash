@@ -98,6 +98,7 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 | 502 | `CPE_UPSTREAM_ERROR` | The router did not answer, or answered with an error |
 | 502 | `SMS_SEND_FAILED` | The router took the message but reports that sending failed |
 | 503 | `QUEUE_FULL` | Too many requests queued, or FengSui is stopping |
+| 503 | `WRITE_OUTCOME_UNKNOWN` | FengSui stopped while this write was in its session: it may or may not have taken effect. Read the current state before sending it again |
 <!-- api-errors:end -->
 
 <a id="endpoints"></a>

@@ -11,6 +11,7 @@ import {
   type JsonRpcErrorResponse,
   type JsonRpcSuccessResponse,
 } from "../src/mcp-server.ts";
+import { SchedulerQueueFullError, SchedulerStoppedError } from "../src/scheduler.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
@@ -1149,6 +1150,40 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
       };
       assert.equal(payloadStr.isError, true);
       assert.match(payloadStr.structuredContent.message, /String hardware exception/);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("never tells an agent to retry a write the stop cut short in its session", async () => {
+    const fx = createMockSchedulerFixture();
+    try {
+      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const call = async (id: number) => {
+        const res = (await server.handleRawJsonMessage(
+          JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "lock_band", arguments: { lteBands: ["B1"], confirm: true } } })
+        )) as JsonRpcSuccessResponse;
+        return (res.result as { isError: boolean; structuredContent: Record<string, unknown> }).structuredContent;
+      };
+      // The write was in its session when FengSui stopped: it may have reached the router, so it is not safe to send again
+      fx.core.controls.lockBands = async () => {
+        throw new SchedulerStoppedError(true);
+      };
+      const cut = await call(201);
+      assert.equal(cut["errorCode"], "WRITE_OUTCOME_UNKNOWN");
+      assert.equal(cut["retrySafe"], false);
+      assert.match(String(cut["message"]), /may or may not have taken effect/);
+      // Nothing started: still waiting, or FengSui was already stopping, and a full queue
+      fx.core.controls.lockBands = async () => {
+        throw new SchedulerStoppedError();
+      };
+      const stopping = await call(202);
+      assert.equal(stopping["errorCode"], "QUEUE_FULL");
+      assert.equal(stopping["retrySafe"], true);
+      fx.core.controls.lockBands = async () => {
+        throw new SchedulerQueueFullError(32);
+      };
+      assert.equal((await call(203))["errorCode"], "QUEUE_FULL");
     } finally {
       fx.cleanup();
     }

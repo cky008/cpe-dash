@@ -497,6 +497,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "err.connection_changed": "The router connection changed while this was waiting, so it was not carried out and nothing was sent. Check the router that is connected now, then try again",
   "err.breaker": "FengSui stopped logging in after a wrong password, so this did not try to log in. Fix the password under Settings → Router, or choose “Try logging in again” once the router's lock expires",
   "err.unavailable": "FengSui is busy or stopping (503). Try again shortly",
+  "err.outcome_unknown": "FengSui stopped while this change was being made, so it may or may not have taken effect. Check the router's current state before trying again",
   "err.upstream": "CPE communication failed: {message}",
   "err.network": "Can't reach FengSui",
   "err.timeout": "Request timed out",

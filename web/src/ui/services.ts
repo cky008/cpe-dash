@@ -95,6 +95,7 @@ const ERROR_KEYS: Readonly<Record<ApiErrorKind, MessageKey>> = {
   router_paused: "err.router_paused",
   breaker: "err.breaker",
   unavailable: "err.unavailable",
+  outcome_unknown: "err.outcome_unknown",
   upstream: "err.upstream",
   sms_send_failed: "err.upstream",
   sms_disabled: "err.sms_disabled",
