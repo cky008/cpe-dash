@@ -649,6 +649,7 @@ export const zhCN = {
   "common.off": "关",
   "common.unknown": "未知",
   "common.type_to_confirm": "输入「{word}」以确认",
+  "common.opens_new_tab": "在新标签页打开",
 } as const;
 
 export type MessageKey = keyof typeof zhCN;

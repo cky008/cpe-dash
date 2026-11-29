@@ -651,4 +651,5 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "common.off": "Off",
   "common.unknown": "Unknown",
   "common.type_to_confirm": "Type “{word}” to confirm",
+  "common.opens_new_tab": "opens in a new tab",
 };

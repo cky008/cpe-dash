@@ -15,6 +15,8 @@ const GAP_PX = 8;
 let tip: HTMLElement | null = null;
 /** The mark whose line is shown: the only one that points at the tip (`aria-describedby`). */
 let shownFor: HTMLElement | null = null;
+/** On a touch screen, the mark whose line the last tap showed: the next tap on it opens the guide. */
+let tapped: HTMLElement | null = null;
 let installed = false;
 
 function tipElement(): HTMLElement {
@@ -51,6 +53,7 @@ function show(mark: HTMLElement): void {
 }
 
 function hide(): void {
+  tapped = null;
   if (tip) tip.hidden = true;
   shownFor?.removeAttribute("aria-describedby");
   shownFor = null;
@@ -88,6 +91,20 @@ function install(): void {
     event.preventDefault();
     hide();
   });
+  // A touch has no hover: the first tap on a "?" shows its line, a second tap opens the guide (which a LAN
+  // without internet could not open anyway). A tap anywhere else puts the line away
+  document.addEventListener("click", (event) => {
+    const mark = markOf(event.target);
+    const touch = event instanceof PointerEvent ? event.pointerType === "touch" || event.pointerType === "pen" : window.matchMedia("(pointer: coarse)").matches;
+    if (!mark) {
+      if (touch && tapped) hide();
+      return;
+    }
+    if (!touch || tapped === mark) return;
+    event.preventDefault();
+    show(mark);
+    tapped = mark;
+  });
   window.addEventListener("scroll", hide, true);
   window.addEventListener("resize", hide);
 }
@@ -103,7 +120,9 @@ export function helpMark(ctx: AppContext, id: HelpTopicId): HTMLElement {
         href: helpUrl(id, locale),
         target: "_blank",
         rel: "noopener noreferrer",
-        "aria-label": helpLabel(id, locale),
+        "aria-label": `${helpLabel(id, locale)} (${ctx.t("common.opens_new_tab")})`,
+        // The line is heard with the mark itself, not only while the tip is shown
+        "aria-description": HELP_TOPICS[id].tip[locale],
         "data-tip": HELP_TOPICS[id].tip[locale],
       },
     },
