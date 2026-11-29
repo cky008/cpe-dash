@@ -450,6 +450,15 @@ describe("the console in a browser", () => {
     await page.viewport(DESKTOP);
   });
 
+  it("writes the history chart's y axis once with its unit, without trailing zeros, on a plate over the plot", async () => {
+    await signIn(page, live());
+    const labels = "[...document.querySelectorAll('#chartsCard .fs-chart.h-56 .fs-axis.is-y')].map((el) => el.textContent)";
+    await page.waitUntil(`${labels}.length >= 2`, "the y axis");
+    const ticks = await page.evaluate<string[]>(labels);
+    assert.equal(ticks.filter((t) => t.includes("Mbps")).length, 1, ticks.join(" | "));
+    assert.deepEqual(ticks.filter((t) => /\.0\b/.test(t)), []);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

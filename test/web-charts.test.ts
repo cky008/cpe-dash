@@ -7,7 +7,9 @@ import {
   nearestIndex,
   niceStep,
   niceTicks,
+  scaleValues,
   splitByGap,
+  tickNumber,
   timeTicks,
 } from "../web/src/core/chart.ts";
 import { brushToRange, checkCustomRange, clampBrush, timeseriesQuery } from "../web/src/core/time-range.ts";
@@ -108,6 +110,22 @@ describe("web core: chart geometry", () => {
     assert.equal(nearestIndex([0, 10, 20], 16), 2);
     assert.equal(nearestIndex([0, 10, 20], 99), 2);
     assert.equal(nearestIndex([], 1), -1);
+  });
+});
+
+describe("web core: chart y axis", () => {
+  it("scales to the averages, not to the peaks, unless only peaks have data", () => {
+    assert.deepEqual(scaleValues([{ values: [20, null, 40] }, { peak: true, values: [900, 35] }]), [20, 40]);
+    assert.deepEqual(scaleValues([{ values: [null, Number.NaN] }, { peak: true, values: [900, null] }]), [900]);
+    assert.deepEqual(scaleValues([]), []);
+  });
+
+  it("writes tick numbers without trailing zeros", () => {
+    assert.equal(tickNumber(30), "30");
+    assert.equal(tickNumber(2.5), "2.5");
+    assert.equal(tickNumber(0.25), "0.25");
+    assert.equal(tickNumber(0.1 + 0.2), "0.3");
+    assert.equal(tickNumber(-95), "-95");
   });
 });
 

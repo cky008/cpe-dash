@@ -1,5 +1,5 @@
 import { type BrushWindow, clampBrush } from "../core/time-range.ts";
-import { type Point, areaPath, linearScale, monotonePath, nearestIndex, niceTicks, splitByGap, timeTicks } from "../core/chart.ts";
+import { type Point, areaPath, linearScale, monotonePath, nearestIndex, niceTicks, scaleValues, splitByGap, timeTicks } from "../core/chart.ts";
 import { formatClock } from "../core/format.ts";
 import { h, svg } from "./dom.ts";
 
@@ -34,7 +34,8 @@ export interface ChartUpdate<T> {
   maxGapMs: number;
   /** `true`: the axis starts at 0 (throughput); otherwise it fits the data (dBm). */
   zeroBased: boolean;
-  formatY: (value: number) => string;
+  /** A y tick's label; `top` is the highest tick, the one place a unit needs to be written. */
+  formatY: (value: number, top: boolean) => string;
   formatTooltip: (item: T) => ReadonlyArray<[label: string, value: string, cls: string]>;
   emptyText: string;
 }
@@ -105,13 +106,7 @@ export class TimeChart<T extends { tsMs: number }> {
     this.#last = spec;
     this.#hoverIndex = -1;
     this.#xs = spec.items.map((item) => item.tsMs);
-    const values: number[] = [];
-    for (const item of spec.items) {
-      for (const s of spec.series) {
-        const v = s.value(item);
-        if (v !== null && Number.isFinite(v)) values.push(v);
-      }
-    }
+    const values = scaleValues(spec.series.map((s) => ({ peak: s.peak ?? false, values: spec.items.map((item) => s.value(item)) })));
     const hasData = values.length > 0;
     this.#empty.textContent = spec.emptyText;
     this.#empty.classList.toggle("hidden", hasData);
@@ -123,7 +118,7 @@ export class TimeChart<T extends { tsMs: number }> {
     const x = linearScale(spec.fromMs, spec.toMs, 0, VB_W);
     const y = linearScale(bottom, top, VB_H - PAD_BOTTOM, PAD_TOP);
 
-    this.#drawGrid(ticks.map((t) => ({ y: y(t), label: spec.formatY(t) })), timeTicks(spec.fromMs, spec.toMs, 6).map((t) => ({ x: x(t), label: formatClock(t, spec.toMs - spec.fromMs > 20 * 3_600_000) })));
+    this.#drawGrid(ticks.map((t, i) => ({ y: y(t), label: spec.formatY(t, i === ticks.length - 1) })), timeTicks(spec.fromMs, spec.toMs, 6).map((t) => ({ x: x(t), label: formatClock(t, spec.toMs - spec.fromMs > 20 * 3_600_000) })));
 
     const live = new Set<string>();
     for (const s of spec.series) {
@@ -136,7 +131,9 @@ export class TimeChart<T extends { tsMs: number }> {
         (item) => item.tsMs,
         spec.maxGapMs
       );
-      const pointRuns: Point[][] = runs.map((run) => run.map((item) => ({ x: x(item.tsMs), y: y(s.value(item) ?? 0) })));
+      // A peak above the scale runs along the top edge (the tooltip still gives its value)
+      const yOf = (v: number): number => (s.peak ? Math.max(0, y(v)) : y(v));
+      const pointRuns: Point[][] = runs.map((run) => run.map((item) => ({ x: x(item.tsMs), y: yOf(s.value(item) ?? 0) })));
       const paths = this.#pathsFor(s);
       paths.line.setAttribute("d", pointRuns.map((pts) => monotonePath(pts)).join(""));
       paths.area?.setAttribute("d", pointRuns.map((pts) => areaPath(pts, y(bottom))).join(""));
@@ -179,7 +176,7 @@ export class TimeChart<T extends { tsMs: number }> {
     this.#grid.replaceChildren(...rows.map((r) => svg("line", { class: "grid-line", x1: 0, x2: VB_W, y1: r.y, y2: r.y })));
     const labels: HTMLElement[] = [];
     for (const r of rows) {
-      labels.push(h("span", { class: "fs-axis", style: `left:2px;top:calc(${(r.y / VB_H) * 100}% - 0.8rem)` }, r.label));
+      labels.push(h("span", { class: "fs-axis is-y", style: `left:2px;top:calc(${(r.y / VB_H) * 100}% - 0.8rem)` }, r.label));
     }
     for (const c of cols) {
       if (c.x < 30 || c.x > VB_W - 30) continue;

@@ -1,6 +1,7 @@
 import type { TimeSeriesBucketPoint, TimeSeriesPreset } from "../../../src/api-contract.ts";
 import { DASH, formatBitRate, formatClock, formatSigned, joinScaled, parseDateTimeLocalValue, toDateTimeLocalValue, toMbps } from "../core/format.ts";
 import { type LiveSample, seedLive } from "../core/store.ts";
+import { tickNumber } from "../core/chart.ts";
 import { type BrushWindow, FIXED_PRESETS, brushToRange, checkCustomRange, timeseriesQuery } from "../core/time-range.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
@@ -21,8 +22,9 @@ const RANGE_ERRORS: Readonly<Record<"invalid" | "order" | "future" | "too_old" |
   too_short: "chart.range_too_short",
 };
 
-function mbpsLabel(v: number): string {
-  return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : String(Math.round(v * 100) / 100);
+/** A y tick in Mbps: the number alone, with the unit on the top tick only. */
+function mbpsTick(v: number, top: boolean): string {
+  return top && v !== 0 ? `${tickNumber(v)} Mbps` : tickNumber(v);
 }
 
 function bucketLabel(ms: number): string {
@@ -112,7 +114,7 @@ export function mountCharts(ctx: AppContext): void {
       series: metric === "throughput" ? throughputSeries(true) : signalSeries(),
       maxGapMs: shown.bucketMs * 2.5,
       zeroBased: metric === "throughput",
-      formatY: metric === "throughput" ? (v) => `${mbpsLabel(v)}${v === 0 ? "" : " Mbps"}` : (v) => `${v} dBm`,
+      formatY: metric === "throughput" ? mbpsTick : (v, top) => (top ? `${tickNumber(v)} dBm` : tickNumber(v)),
       formatTooltip: historyTooltip,
       emptyText: ctx.t("chart.empty"),
     });
@@ -191,7 +193,7 @@ export function mountCharts(ctx: AppContext): void {
       ],
       maxGapMs: 20_000,
       zeroBased: true,
-      formatY: (v) => `${mbpsLabel(v)}${v === 0 ? "" : " Mbps"}`,
+      formatY: mbpsTick,
       formatTooltip: (s) => [
         [ctx.t("chart.download"), joinScaled(formatBitRate(s.downloadBps)), "is-dl"],
         [ctx.t("chart.upload"), joinScaled(formatBitRate(s.uploadBps)), "is-ul"],

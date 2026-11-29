@@ -172,3 +172,20 @@ export function nearestIndex(xs: ReadonlyArray<number>, x: number): number {
   if (lo > 0 && Math.abs((xs[lo - 1] ?? 0) - x) <= Math.abs((xs[lo] ?? 0) - x)) return lo - 1;
   return lo;
 }
+
+/**
+ * The values the y axis is scaled to: those of the series that are not peaks, so one speed test does
+ * not flatten the averages (peaks above the top are drawn along the top edge). All values when only
+ * peaks have data.
+ */
+export function scaleValues(series: ReadonlyArray<{ peak?: boolean; values: ReadonlyArray<number | null> }>): number[] {
+  const finite = (list: ReadonlyArray<{ values: ReadonlyArray<number | null> }>): number[] =>
+    list.flatMap((s) => s.values.filter((v): v is number => v !== null && Number.isFinite(v)));
+  const plain = finite(series.filter((s) => !s.peak));
+  return plain.length > 0 ? plain : finite(series);
+}
+
+/** A tick's number with no trailing zeros ("30", not "30.0"; "2.5"; "0.25"). */
+export function tickNumber(value: number): string {
+  return String(Math.round(value * 1000) / 1000);
+}

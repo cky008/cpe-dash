@@ -1230,6 +1230,12 @@ body {
     pointer-events: none;
     white-space: nowrap;
   }
+  /* y labels sit on the plot: a small plate keeps them off the lines and areas under them */
+  .fs-axis.is-y {
+    padding: 0 0.1875rem;
+    border-radius: 0.25rem;
+    background: color-mix(in oklab, var(--surface-solid) 85%, transparent);
+  }
   .fs-tooltip {
     position: absolute;
     z-index: 5;
