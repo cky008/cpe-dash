@@ -813,6 +813,19 @@ kbd {
 .hero-title {
   text-wrap: balance;
 }
+/* Headings in lines of even length, prose without a lone last word; ignored where unsupported */
+.article h1,
+.article h2,
+.article h3,
+.section-title {
+  text-wrap: balance;
+}
+.article p,
+.article li,
+.article blockquote,
+.lead {
+  text-wrap: pretty;
+}
 .shot-frame img {
   aspect-ratio: 16 / 10;
   object-fit: cover;

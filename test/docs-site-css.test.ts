@@ -69,3 +69,10 @@ describe("documentation site stylesheet: viewport units", () => {
     assert.match(rule("body"), /min-height: 100svh;/);
   });
 });
+
+describe("documentation site stylesheet: text wrapping", () => {
+  it("balances headings and keeps the guide's paragraphs free of a lone last word", () => {
+    assert.match(CSS, /\.article h1,\s*\.article h2,\s*\.article h3,\s*\.section-title \{\s*text-wrap: balance;\s*\}/);
+    assert.match(CSS, /\.article p,\s*\.article li,\s*\.article blockquote,\s*\.lead \{\s*text-wrap: pretty;\s*\}/);
+  });
+});
