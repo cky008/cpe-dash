@@ -96,7 +96,11 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     "header",
     { class: "px-4 pt-5 pb-3 space-y-3 shrink-0" },
     h("div", { class: "flex items-center gap-2.5" }, listTitleIcon, listTitle, listCount, trashButton, privacySlot),
-    h("label", { class: "field-soft" }, icon("search"), searchInput, h("kbd", { class: "kbd kbd-xs hidden md:inline-flex opacity-60" }, "/")),
+    h(
+      "search",
+      { class: "block", attrs: { role: "search" } },
+      h("label", { class: "field-soft" }, icon("search"), searchInput, h("kbd", { class: "kbd kbd-xs hidden md:inline-flex opacity-60" }, "/"))
+    ),
     mobileFilters
   );
 
