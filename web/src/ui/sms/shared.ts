@@ -1,6 +1,7 @@
 import type { ContactRecord, CountryDialInfo, SenderInfo } from "../../../../src/api-contract.ts";
 import { maskValue } from "../../core/privacy.ts";
 import { type TextSegment, initialsOf, linkifySegments } from "../../core/sms.ts";
+import { copyText } from "../clipboard.ts";
 import type { AppContext } from "../context.ts";
 import { h, icon } from "../dom.ts";
 
@@ -92,7 +93,8 @@ const copiedResets = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 export async function copyOtp(ctx: AppContext, chip: HTMLElement): Promise<void> {
   const code = chip.dataset["copyOtp"] ?? "";
   try {
-    await navigator.clipboard.writeText(code);
+    // The async clipboard is missing over plain HTTP on the LAN; copyText falls back, inside the open dialog if any
+    if (!(await copyText(chip.closest<HTMLElement>("dialog") ?? document.body, code))) throw new Error("copy failed");
     ctx.toast(ctx.t("toast.otp_copied"), "success");
     chip.classList.add("is-copied");
     const hint = chip.querySelector<HTMLElement>("[data-copy-hint]");
