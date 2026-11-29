@@ -292,6 +292,16 @@ describe("Third-party notices", () => {
     assert.deepEqual(imported.filter((file) => !copied.includes(file)), [], "COPY these into the build stage");
   });
 
+  it("runs node alone in the image, with source maps, and no package manager beside it", () => {
+    const dockerfile = read("Dockerfile");
+    const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+    assert.match(runtime, /\nRUN rm -rf [^\n]*\/usr\/local\/lib\/node_modules\/npm[\s\S]*?\/usr\/local\/bin\/npm \/usr\/local\/bin\/npx /);
+    assert.match(runtime, /^CMD \["node", "--enable-source-maps", "dist\/cli\.js", "serve"\]$/m);
+    assert.match(read(".github/workflows/ci-docker.yml"), /! command -v npm && ! command -v npx/);
+    // The maps point at the TypeScript sources, which the compiler writes beside the JavaScript
+    assert.match(read("tsconfig.json"), /"sourceMap": true/);
+  });
+
   it("ships the notices with the console, the demo and the container image", () => {
     assert.match(read("scripts/build-web.ts"), /THIRD_PARTY_NOTICES\.md[\s\S]{0,200}THIRD_PARTY_NOTICES\.txt/);
     assert.match(read(".dockerignore"), /^!THIRD_PARTY_NOTICES\.md$/m);

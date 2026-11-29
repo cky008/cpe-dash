@@ -28,6 +28,10 @@ ENV NODE_ENV=production \
     WEB_PORT=18384 \
     STATE_FILE=/app/data/state.json
 WORKDIR /app
+# The runtime needs node alone: the base image's npm and npx are never used, yet they count in a vulnerability scan
+# and are tools for whoever gets a shell in the container
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 COPY package.json ./
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 COPY --from=build /src/dist ./dist
@@ -43,4 +47,5 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
 # The daemon handles SIGTERM itself: queued CPE work answers 503, the in-flight session logs out,
 # encrypted stores flush — all inside docker stop's 10 s grace.
 STOPSIGNAL SIGTERM
-CMD ["node", "dist/cli.js", "serve"]
+# Source maps on: a stack trace in the log names the TypeScript file and line, not the compiled JavaScript's
+CMD ["node", "--enable-source-maps", "dist/cli.js", "serve"]

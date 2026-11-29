@@ -90,6 +90,8 @@ jobs:
           test "$(docker image inspect cpe-dash:ci --format '{{.Config.User}}')" = node
           docker run --rm --entrypoint id cpe-dash:ci | grep -q 'uid=1000(node)'
           docker run --rm --entrypoint sh cpe-dash:ci -c 'test ! -e /app/node_modules && test -f /app/dist/web/public/index.html'
+          # node alone: no package manager in the runtime
+          docker run --rm --entrypoint sh cpe-dash:ci -c '! command -v npm && ! command -v npx && ! command -v yarn && test ! -e /usr/local/lib/node_modules/npm'
           docker image ls cpe-dash:ci
 
       - name: Start the container (no router reachable, CPE_URL points at a dead loopback port)

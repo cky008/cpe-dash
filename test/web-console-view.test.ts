@@ -166,7 +166,7 @@ describe("web core: console settings view", () => {
       assert.doesNotMatch(zh[key] + english[key], /<\/?[a-z][a-z0-9]*[\s>]/i, key);
     }
     // The recovery commands run the container's own entrypoint and find the line the daemon logs
-    assert.match(fs.readFileSync("Dockerfile", "utf8"), /CMD \["node", "dist\/cli\.js", "serve"\]/);
+    assert.match(fs.readFileSync("Dockerfile", "utf8"), /CMD \["node", (?:"--[a-z-]+", )*"dist\/cli\.js", "serve"\]/);
     assert.match(fs.readFileSync("src/cli.ts", "utf8"), /enter the setup code \$\{/);
     assert.ok(RECOVERY_COMMANDS.setup.includes('grep "setup code"'));
     for (const text of [zh.telegram_reset_note, english.telegram_reset_note]) assert.ok(text.includes(RECOVERY_COMMANDS.reset), text);
