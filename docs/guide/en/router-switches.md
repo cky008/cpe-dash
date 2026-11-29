@@ -84,7 +84,7 @@ Some models include external antenna ports. You can select "Auto," "Built-in," o
 
 <a id="mobile-data"></a>
 
-- **Mobile data**: When turned off, the router stops using the SIM card for internet access, while the local network continues to work.
+- **Mobile data**: When turned off, the router stops using the SIM card for internet access, while the local network continues to work. Turning it off asks for a confirmation word, since reaching FengSui over the mobile connection, you cannot get back in once it is off.
 - **Reconnect cellular data**: Disconnects and reconnects to the operator network, similar to toggling airplane mode on a phone. The connection restores within a few seconds to half a minute. Try this first if your connection stalls.
 - **Reboot router**: Reboots the entire router, interrupting your home internet connection for one to two minutes. Requires entering a confirmation phrase.
 
@@ -133,7 +133,7 @@ You can do two things: enter the PIN when the SIM card is waiting for it, and tu
 
 ### Airplane mode
 
-When on, the router switches its cellular radio off and disconnects from the mobile network; the local network and Wi-Fi keep working. You have to come back to FengSui to turn it off. If you reach FengSui remotely through this mobile connection, you lose it once airplane mode is on. See [Dashboard](dashboard.md#airplane-mode).
+When on, the router switches its cellular radio off and disconnects from the mobile network; the local network and Wi-Fi keep working. You have to come back to FengSui to turn it off. If you reach FengSui remotely through this mobile connection, you lose it once airplane mode is on, so turning it on asks for a confirmation word. See [Dashboard](dashboard.md#airplane-mode).
 
 ### Data roaming
 
