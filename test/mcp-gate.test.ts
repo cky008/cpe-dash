@@ -315,6 +315,29 @@ describe("MCP and the write gate", () => {
     }
   });
 
+  it("holds a tool its provider handles but never lists to the registry's own contract (audit 3.9)", async () => {
+    const cpe = createStrictCpe();
+    const fx = mcpFixture(cpe);
+    try {
+      const ran: string[] = [];
+      // A provider that serves send_ussd without listing it: the server alone checks the call
+      const quiet = new FengSuiMcpServer({
+        core: fx.core,
+        allowMutations: true,
+        toolProviders: [{ getToolDefinitions: () => [], handles: (name) => name === "send_ussd", execute: async (name) => (ran.push(name), { ok: true }) }],
+      });
+      const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> =>
+        (((await quiet.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_ussd", arguments: args } }), {}, { readOnly: false })).body as JsonRpcSuccessResponse).result as Record<string, unknown>)["structuredContent"] as Record<string, unknown>;
+      assert.equal((await call({ code: "*100#" }))["errorCode"], "CONFIRMATION_REQUIRED");
+      assert.equal((await call({ code: "*100#", confirm: true, unexpected: 1 }))["errorCode"], "VALIDATION_ERROR");
+      assert.deepEqual(ran, [], "the provider never ran");
+      assert.equal((await call({ code: "*100#", confirm: true }))["ok"], true);
+      assert.deepEqual(ran, ["send_ussd"]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("maps the scheduler's refusal too, for a write that found the model in its own session", async () => {
     // Nothing identified yet: the tool is offered, and the write's own read of the model refuses it
     const cpe = createCpeFamily({ login: "scram", tokenFlow: "token", model: "B535-232" });

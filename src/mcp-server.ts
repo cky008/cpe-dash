@@ -8,7 +8,7 @@ import { MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO, decodeMcpHeaderValue, 
 import { validateToolArguments } from "./mcp-schema.ts";
 import { McpToolError, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
 import type { OperationRecord } from "./operations/record.ts";
-import { mcpBinding, operationActions, operationRecord, toolOperation } from "./operations/registry.ts";
+import { mcpBinding, operationActions, operationRecord, toolDefinition, toolOperation } from "./operations/registry.ts";
 import { type AvoidanceBroadcastPayload, DeviceReadOnlyError, type MutexSessionScheduler } from "./scheduler.ts";
 import { refusalOf } from "./refusal.ts";
 import type { SelfHealStatus } from "./self-heal-status.ts";
@@ -513,8 +513,10 @@ export class FengSuiMcpServer {
       return wrapErr(refused.errorCode, refused.messageEn, { messageZh: refused.messageZh, model: refused.model, feature: refused.feature });
     }
     // Enforce the advertised contract before any work: explicit confirmation first, then the schema
-    // (also for a tool left out of the list because this router lacks what it reads: called by name, it still runs)
-    const definition = shown?.definition ?? listed;
+    // (also for a tool left out of the list because this router lacks what it reads: called by name, it still runs;
+    // a tool its provider does not list at all is checked against the registry's own definition)
+    const op = toolOperation(toolName);
+    const definition = shown?.definition ?? listed ?? (provider && op !== null ? toolDefinition(op) : undefined);
     if (definition) {
       if (definition.inputSchema.properties["confirm"] !== undefined && args["confirm"] !== true) {
         return wrapErr("CONFIRMATION_REQUIRED", `${toolName} requires explicit { confirm: true }`);
