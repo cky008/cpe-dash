@@ -147,6 +147,10 @@ describe("The local gate (npm run check)", () => {
     assert.equal(scripts["test:ui"], "npm run build:web && npm run test:browser");
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     assert.match(ci, /\n\s+run: npm run check\n/);
+    // The web console is built once, by the gate itself (npm run build would build it a second time)
+    assert.match(ci, /\n\s+run: npm run build:server\n/);
+    assert.doesNotMatch(ci, /run: npm run build(?:\s|$)/);
+    assert.doesNotMatch(ci, /run: npm run build:web\b/);
     // No second browser run beside the gate (it was skipped once before a push, and CI went red)
     assert.doesNotMatch(ci, /npm run test:(?:ui|browser)/);
   });

@@ -40,8 +40,9 @@ jobs:
           cache: npm
       - name: Install dev toolchain (no lifecycle scripts)
         run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build daemon and web dashboard
-        run: npm run build
+      # The daemon only: npm run check builds the web console itself, so the gate checks the build it made
+      - name: Build the daemon
+        run: npm run build:server
       # The Claude Desktop extension, as a release attaches it (the gate's test/mcpb.test.ts also builds and runs it)
       - name: Build the Claude Desktop extension (.mcpb)
         run: npm run build:mcpb
