@@ -42,7 +42,7 @@ export function mountHealthCard(ctx: AppContext): void {
     const temperature =
       thermal?.temperatureSupported && thermal.temperatureCelsius !== null
         ? h("span", { class: `num font-semibold ${thermal.temperatureCelsius >= 70 ? "text-error" : thermal.temperatureCelsius >= 55 ? "text-warning" : "text-success"}` }, `${thermal.temperatureCelsius.toFixed(1)} °C`)
-        : h("span", { class: "text-xs faint", title: ctx.t("health.temp_na") }, ctx.t("health.temp_na"));
+        : h("span", { class: "text-xs faint", title: ctx.t("health.temp_na_hint") }, ctx.t("health.temp_na"));
     const uptime = uptimeNow();
     uptimeEl = h("span", { class: "num" }, uptime === null ? DASH : formatDuration(uptime, ctx.tr.locale));
     // countsByMedium counts active HostInfo clients; summary.* describes the mesh tree only

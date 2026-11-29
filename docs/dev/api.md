@@ -1173,7 +1173,7 @@ Phase 3 前端工程师在实现 Web 仪表盘时，**必须严格遵守以下�
 4. **原生双语 (`zh-CN` / `en`) 对齐**：
    - 可直接调用 `GET /api/i18n/zh-CN` 与 `GET /api/i18n/en`（或复用 [`locales/`](../../locales/) 词条命名空间），确保前后端状态提示、避让横幅与告警文案 100% 同构。
 5. **优雅空值呈现（温度与 NSA 5G 指标）**：
-   - 当 `telemetry.thermal.temperatureSupported === false` 或 `temperatureAvgCelsius === null` 时，UI 必须优雅展示 `N/A / 固件未开放温度传感器` 或折叠温度曲线，严禁显示误导性的 `0°C`。
+   - 当 `telemetry.thermal.temperatureSupported === false` 或 `temperatureAvgCelsius === null` 时，UI 必须优雅展示 `固件未开放`（悬停说明「这台路由器的固件没有开放温度传感器」）或折叠温度曲线，严禁显示误导性的 `0°C`。
 
 ---
 

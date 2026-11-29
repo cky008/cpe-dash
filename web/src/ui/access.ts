@@ -14,6 +14,7 @@ import {
 } from "../../../src/access-plan.ts";
 import type { AccessControlChangeResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, isOvernight, previewGuard, rulesByDevice } from "../core/access-view.ts";
+import { DASH } from "../core/format.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { maskValue } from "../core/privacy.ts";
 import { ACCESS_ERRORS, ACCESS_TEXT, type AccessTextKey } from "../i18n/access.ts";
@@ -116,7 +117,7 @@ export const topologyAccess = {
 
   cell(ctx: AppContext, host: TerminalHostEntry): HTMLElement {
     const t = texts(ctx);
-    if (!host.medium.startsWith("WIFI") || !ctx.store.state.accessControl) return h("td", { class: "text-right faint" }, "—");
+    if (!host.medium.startsWith("WIFI") || !ctx.store.state.accessControl) return h("td", { class: "text-right faint" }, DASH);
     const blocked = topologyAccess.isBlocked(ctx, host);
     const guard = ctx.store.state.accessGuard;
     const mac = normalizeMac(host.macAddress);

@@ -584,6 +584,19 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("says a missing temperature sensor the same way as the other firmware gaps, with the detail on hover", async () => {
+    await signIn(page, live());
+    await page.waitUntil("document.getElementById('healthCard').textContent.includes('Temperature')", "the status card");
+    const rows = await page.evaluate<Record<string, { text: string; title: string }>>(
+      "Object.fromEntries([...document.querySelectorAll('#healthCard .fs-kv')].map((r) => { const v = r.lastElementChild.querySelector('[title]') ?? r.lastElementChild; return [r.firstElementChild.textContent.trim(), { text: r.lastElementChild.textContent.trim(), title: v.getAttribute('title') ?? '' }]; }))"
+    );
+    const temperature = rows["Temperature"];
+    const conntrack = Object.entries(rows).find(([label]) => label.startsWith("Connections"))?.[1];
+    assert.ok(temperature && conntrack, Object.keys(rows).join(", "));
+    assert.equal(temperature.text, conntrack.text);
+    assert.match(temperature.title, /temperature sensor/);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

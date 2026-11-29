@@ -122,6 +122,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "op.connection": "Data",
   "op.connected": "Connected",
   "op.disconnected": "Disconnected ({code})",
+  "op.disconnected_plain": "Disconnected",
   "op.mode": "Access",
   "op.sim_slot": "SIM slot",
   "op.sim_pin": "PIN",
@@ -194,7 +195,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
 
   "health.title": "Status",
   "health.temperature": "Temperature",
-  "health.temp_na": "N/A · firmware exposes no sensor",
+  "health.temp_na": "Not exposed by firmware",
+  "health.temp_na_hint": "This router's firmware exposes no temperature sensor",
   "health.uptime": "Uptime",
   "health.clients": "Devices online",
   "health.clients_value": "{active}",

@@ -61,7 +61,7 @@ export function mountOperatorCards(ctx: AppContext): void {
           device
             ? device.connectionStatus === "901"
               ? h("span", { class: "text-success" }, ctx.t("op.connected"))
-              : h("span", { class: "text-warning" }, ctx.t("op.disconnected", { code: device.connectionStatus || "?" }))
+              : h("span", { class: "text-warning" }, device.connectionStatus ? ctx.t("op.disconnected", { code: device.connectionStatus }) : ctx.t("op.disconnected_plain"))
             : DASH,
           "text-right"
         )

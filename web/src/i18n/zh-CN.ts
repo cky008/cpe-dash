@@ -120,6 +120,7 @@ export const zhCN = {
   "op.connection": "数据连接",
   "op.connected": "已连接",
   "op.disconnected": "未连接（{code}）",
+  "op.disconnected_plain": "未连接",
   "op.mode": "接入",
   "op.sim_slot": "卡槽",
   "op.sim_pin": "PIN 码",
@@ -192,7 +193,8 @@ export const zhCN = {
 
   "health.title": "运行状态",
   "health.temperature": "温度",
-  "health.temp_na": "N/A · 固件未开放温度传感器",
+  "health.temp_na": "固件未开放",
+  "health.temp_na_hint": "这台路由器的固件没有开放温度传感器",
   "health.uptime": "运行时长",
   "health.clients": "在线设备",
   "health.clients_value": "{active} 台",

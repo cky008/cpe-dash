@@ -73,7 +73,7 @@ import {
 import { PAUSE_CHOICES_MINUTES } from "../../../src/connection-pause.ts";
 import { formatFingerprint } from "../../../src/router-trust.ts";
 import { type RouterDraft, asksUsername, brandLabel, brandNote, brandOf, brandOptions, certificateOffer, connectionBody, draftOf, showsStored, switchBrand, usualAddress } from "../core/router-brand.ts";
-import { formatAgo, formatClock } from "../core/format.ts";
+import { DASH, formatAgo, formatClock } from "../core/format.ts";
 import { pauseView } from "../core/pause-view.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
 import { type RiskyChange, type Unsaved, fewAttemptsLeft, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
@@ -572,7 +572,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     if (profile) {
       const id = profile.identity;
       const row = (label: string, value: string | null): HTMLElement =>
-        h("div", { class: "flex flex-col sm:flex-row sm:items-baseline gap-x-3 py-1.5" }, h("dt", { class: "fs-label sm:w-28 shrink-0" }, label), h("dd", { class: "break-words" }, value ?? "—"));
+        h("div", { class: "flex flex-col sm:flex-row sm:items-baseline gap-x-3 py-1.5" }, h("dt", { class: "fs-label sm:w-28 shrink-0" }, label), h("dd", { class: "break-words" }, value ?? DASH));
       const features = DEVICE_FEATURES.map((feature) => {
         const capability = profile.capabilities.features[feature];
         const supported = capability.state === "supported";
