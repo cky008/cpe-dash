@@ -2117,7 +2117,8 @@ export class TelegramBot implements NotificationChannel {
     const who = message.contact
       ? `<b>${escapeTelegramHtml(message.contact.name)}</b> · ${escapeTelegramHtml(number)}`
       : message.sender.brandHint && message.sender.type !== "alphanumeric"
-        ? `<b>${escapeTelegramHtml(message.sender.brandHint)}</b> · ${escapeTelegramHtml(number)}`
+        ? // The text names the brand, not the network: a number can write "Bank:" whoever sends it, so the number leads and the brand is its claim (audit 3.7)
+          `<b>${escapeTelegramHtml(number)}</b> · ${escapeTelegramHtml(this.locale === "en" ? `says “${message.sender.brandHint}”` : `自称「${message.sender.brandHint}」`)}`
         : `<b>${escapeTelegramHtml(number)}</b>`;
     return `${who} ${message.sender.flag} ${escapeTelegramHtml(country)}`;
   }

@@ -810,6 +810,19 @@ describe("TelegramBot", () => {
     await fx.cleanup();
   });
 
+  it("shows a brand a number's text names as that number's claim, never in the sender's place (audit 3.7)", async () => {
+    const fx = createBotFixture();
+    const announced: EnrichedSmsMessage[] = [];
+    fx.service.on("sms:new", (m: EnrichedSmsMessage) => announced.push(m));
+    await fx.service.sync("full");
+    const personal = announced.find((m) => m.phone === "+353830000001")!;
+    await fx.bot.notifySms({ ...personal, contact: null, sender: { ...personal.sender, brandHint: "Revolut" } });
+    const text = String(fx.tg.sends("1001")[0]?.payload["text"]);
+    assert.doesNotMatch(text, /<b>Revolut<\/b>/);
+    assert.match(text, /<b>\+353830000001<\/b> · says “Revolut”/);
+    await fx.cleanup();
+  });
+
   it("delivers SMS cards with OTP, buttons and reply routing, then sends replies to the bound number", async () => {
     const fx = createBotFixture();
     fx.state.authorize("1002");
