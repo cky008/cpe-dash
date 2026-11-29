@@ -138,7 +138,8 @@ export function createEndpoints(api: ApiClient) {
     return api.post<T>(url, write ? { ...request.body, confirm: true } : (request.body ?? {}), request.options);
   };
   return {
-    health: () => call<HealthResponse>("health"),
+    // Only the version label reads it
+    health: () => call<HealthResponse>("health", { options: { priority: "low" } }),
     authStatus: () => api.get<AuthStatusResponse>("/api/auth/status"),
     login: (password: string) => api.post<AuthLoginResponse>("/api/auth/login", { password }),
     setupLogin: (code: string, password: string) => api.post<AuthLoginResponse>("/api/setup/login", { code, password }),
@@ -168,8 +169,8 @@ export function createEndpoints(api: ApiClient) {
 
     telemetry: () => call<TelemetryEndpointResponse>("telemetry"),
     refreshTelemetry: () => call<TelemetryRefreshResponse>("telemetryRefresh", { body: {}, options: control }),
-    sessionStatus: () => call<SessionStatusResponse>("sessionStatus"),
-    timeseries: (query: string) => call<TimeSeriesEndpointResponse>("timeseries", { query }),
+    sessionStatus: (options?: RequestOptions) => call<SessionStatusResponse>("sessionStatus", { options }),
+    timeseries: (query: string, options?: RequestOptions) => call<TimeSeriesEndpointResponse>("timeseries", { query, options }),
     neighbors: () => call<NeighborsEndpointResponse>("neighbors"),
     scanNeighbors: () => call<NeighborsEndpointResponse>("neighborsScan", { body: {}, options: control }),
     topology: () => call<TopologyEndpointResponse>("topology"),

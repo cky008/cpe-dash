@@ -150,9 +150,10 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const loginView = byId("loginView");
   const appView = byId("appView");
 
-  const refreshSessionStatus = async (): Promise<void> => {
+  /** `background`: the periodic poll, which nobody is waiting on. */
+  const refreshSessionStatus = async (background = false): Promise<void> => {
     try {
-      const { status, selfHeal } = await api.sessionStatus();
+      const { status, selfHeal } = await api.sessionStatus(background ? { priority: "low" } : undefined);
       store.update({ scheduler: status, avoidance: status.avoidance, selfHeal }, ["scheduler"]);
     } catch {
       // The SSE banner already reports an unreachable daemon
@@ -261,7 +262,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     sse.start();
     if (statusTimer) clearInterval(statusTimer);
     statusTimer = setInterval(() => {
-      if (!document.hidden) void refreshSessionStatus();
+      if (!document.hidden) void refreshSessionStatus(true);
     }, SESSION_STATUS_POLL_MS);
   };
 

@@ -116,10 +116,11 @@ export function mountCharts(ctx: AppContext): void {
 
   const maxPoints = (): number => Math.min(1440, Math.max(120, Math.round(historyChart.el.clientWidth / 2) || 360));
 
-  const loadBase = async (): Promise<void> => {
+  /** `background`: the periodic refresh, which nobody is waiting on. */
+  const loadBase = async (background = false): Promise<void> => {
     const seq = ++requestSeq;
     try {
-      const res = await ctx.api.timeseries(timeseriesQuery(preset, custom, maxPoints()));
+      const res = await ctx.api.timeseries(timeseriesQuery(preset, custom, maxPoints()), background ? { priority: "low" } : undefined);
       if (seq !== requestSeq) return;
       base = { fromMs: res.fromMs, toMs: res.toMs, points: res.points, bucketMs: res.bucketMs };
       if (brush.window) await loadZoom(brush.window);
@@ -277,7 +278,7 @@ export function mountCharts(ctx: AppContext): void {
   ctx.tr.onChange(render);
   setInterval(() => {
     // offsetParent is null while the dashboard is not displayed (SMS view, or signed out after expiry)
-    if (!document.hidden && root.offsetParent !== null && preset !== "custom" && brush.window === null) void loadBase();
+    if (!document.hidden && root.offsetParent !== null && preset !== "custom" && brush.window === null) void loadBase(true);
   }, HISTORY_REFRESH_MS);
   render();
   void loadBase();

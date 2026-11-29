@@ -90,6 +90,12 @@ export interface ApiClientOptions {
 
 export interface RequestOptions {
   timeoutMs?: number;
+  /**
+   * `low` for reads nobody is waiting on (polls, the version label): the daemon is HTTP/1.1 and the event stream
+   * holds one of the browser's connections, so they queue behind what the console is drawing. Browsers without
+   * Fetch priority ignore it (and so do TypeScript's own fetch types, hence the type spelled out here).
+   */
+  priority?: "high" | "low" | "auto";
 }
 
 export class ApiClient {
@@ -126,7 +132,7 @@ export class ApiClient {
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
     try {
-      res = await this.#fetch(path, { ...init, signal: controller.signal });
+      res = await this.#fetch(path, { ...init, signal: controller.signal, ...(options.priority ? { priority: options.priority } : {}) });
     } catch {
       clearTimeout(timer);
       const timedOut = controller.signal.aborted;
