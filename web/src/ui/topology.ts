@@ -57,7 +57,7 @@ export function mountTopology(ctx: AppContext): void {
     }
     return h(
       "tr",
-      { class: host.active ? "" : "opacity-50" },
+      { class: host.active ? "" : "is-offline" },
       h(
         "td",
         { class: "max-w-[14rem]" },

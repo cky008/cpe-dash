@@ -2063,3 +2063,11 @@ dialog::backdrop {
   --q3: oklch(82% 0.11 190);
   --q4: oklch(87% 0.13 155);
 }
+
+/*
+ * An offline device (B16): only its name goes quieter. Fading the whole row took its already faint
+ * MAC and IP lines to about 1.4:1 and dimmed the actions with them; the Offline badge says the rest.
+ */
+.fs-table tr.is-offline td:first-child .font-medium {
+  color: color-mix(in oklab, var(--color-base-content) var(--ink-muted), transparent);
+}

@@ -480,6 +480,18 @@ describe("the console in a browser", () => {
     await toggle("identityCard");
   });
 
+  it("keeps an offline device's addresses and actions at full strength and only quiets its name", async () => {
+    await signIn(page, live());
+    const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find((tr) => tr.textContent.includes('e-reader'))";
+    await page.waitUntil(`Boolean(${row})`, "the offline e-reader");
+    const seen = await page.evaluate<{ offline: boolean; faded: string[]; name: string; online: string }>(
+      `(() => { const tr = ${row}; const other = [...document.querySelectorAll('#topologyCard tbody tr')].find((r) => !r.classList.contains('is-offline')); return { offline: tr.classList.contains('is-offline'), faded: [tr, ...tr.children].map((el) => getComputedStyle(el).opacity).filter((o) => o !== '1'), name: getComputedStyle(tr.querySelector('.font-medium')).color, online: getComputedStyle(other.querySelector('.font-medium')).color }; })()`
+    );
+    assert.ok(seen.offline, "the row is marked offline");
+    assert.deepEqual(seen.faded, [], "nothing in the row is faded");
+    assert.notEqual(seen.name, seen.online, "the name is quieter than an online device's");
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
