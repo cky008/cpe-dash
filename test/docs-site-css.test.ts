@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { describe, it } from "node:test";
+
+/** Rules from the Chrome modern web guidance audit, read off the documentation site's stylesheet. */
+const CSS = fs.readFileSync("docs/site/site.css", "utf8");
+
+/** The custom properties of the first block that opens with `opener`. */
+function palette(opener: string): Record<string, string> {
+  const start = CSS.indexOf(`${opener} {`);
+  assert.ok(start >= 0, `docs/site/site.css has no ${opener}`);
+  const body = CSS.slice(start, CSS.indexOf("}", start));
+  return Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*(#[0-9a-f]{6});/g)].map((m) => [m[1] ?? "", m[2] ?? ""]));
+}
+
+/** WCAG 2 contrast ratio of two #rrggbb colours. */
+function contrast(a: string, b: string): number {
+  const luminance = (hex: string): number => {
+    const [r = 0, g = 0, bl = 0] = [1, 3, 5].map((i) => {
+      const c = Number.parseInt(hex.slice(i, i + 2), 16) / 255;
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+}
+
+describe("documentation site stylesheet: contrast", () => {
+  it("draws small text and callout titles at 4.5:1 or better on the page and the soft panels", () => {
+    for (const opener of [":root", ":root[data-theme=\"dark\"]"]) {
+      const colours = palette(opener);
+      for (const text of ["--muted", "--faint", "--tip", "--warning"]) {
+        for (const ground of ["--bg", "--bg-soft"]) {
+          const ratio = contrast(colours[text] ?? "", colours[ground] ?? "");
+          assert.ok(ratio >= 4.5, `${opener} ${text} on ${ground}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+  });
+});

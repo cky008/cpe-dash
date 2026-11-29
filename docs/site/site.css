@@ -14,7 +14,7 @@
   --surface: #ffffff;
   --ink: #1d1d1f;
   --muted: #6e6e73;
-  --faint: #86868b;
+  --faint: #707075;
   --line: rgb(0 0 0 / 0.08);
   --line-strong: rgb(0 0 0 / 0.14);
   --brand: #2e5672;
@@ -25,9 +25,9 @@
   --pre-bg: #16191d;
   --pre-ink: #e6e9ed;
   --note: #1f6fb2;
-  --tip: #1c8a5a;
+  --tip: #177a4f;
   --important: #6d4bc4;
-  --warning: #b26b00;
+  --warning: #9a5c00;
   --caution: #c0392b;
   --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 8px 24px rgb(0 0 0 / 0.06);
   --shadow-lg: 0 30px 80px rgb(16 32 48 / 0.18);
