@@ -483,6 +483,9 @@ describe("the console in a browser", () => {
   it("keeps an offline device's addresses and actions at full strength and only quiets its name", async () => {
     await signIn(page, live());
     const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find((tr) => tr.textContent.includes('e-reader'))";
+    // Offline devices are listed once "Show offline" is on
+    await page.waitUntil("Boolean(document.querySelector('#topologyCard input.toggle'))", "the device list");
+    await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
     await page.waitUntil(`Boolean(${row})`, "the offline e-reader");
     const seen = await page.evaluate<{ offline: boolean; faded: string[]; name: string; online: string }>(
       `(() => { const tr = ${row}; const other = [...document.querySelectorAll('#topologyCard tbody tr')].find((r) => !r.classList.contains('is-offline')); return { offline: tr.classList.contains('is-offline'), faded: [tr, ...tr.children].map((el) => getComputedStyle(el).opacity).filter((o) => o !== '1'), name: getComputedStyle(tr.querySelector('.font-medium')).color, online: getComputedStyle(other.querySelector('.font-medium')).color }; })()`
@@ -490,6 +493,7 @@ describe("the console in a browser", () => {
     assert.ok(seen.offline, "the row is marked offline");
     assert.deepEqual(seen.faded, [], "nothing in the row is faded");
     assert.notEqual(seen.name, seen.online, "the name is quieter than an online device's");
+    await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
   it("gives the small buttons and the term help a finger-sized hit area on a touch screen only", async () => {
