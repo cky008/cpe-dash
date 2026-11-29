@@ -129,10 +129,10 @@ export interface AppConfig {
   mcpUssdLimitPerHour: number;
 }
 
+/** The client's half of the key exchange and the shared key; the private scalar never leaves `generateEccSession`. */
 export interface EccSessionKeys {
   clientPubHex: string;
   shareKeyHex: string;
-  privateHex: string;
 }
 
 export interface ScramProof {

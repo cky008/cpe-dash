@@ -103,11 +103,7 @@ export function generateEccSession(serverPubHex: string): EccSessionKeys {
     const shareKeyHex = shared.toString(16);
 
     if (clientPubHex.length === 64 && shareKeyHex.length === 64) {
-      return {
-        clientPubHex,
-        shareKeyHex,
-        privateHex: priv.toString(16),
-      };
+      return { clientPubHex, shareKeyHex };
     }
   }
   throw new Error("Failed to generate 64-hex Curve25519 session key");

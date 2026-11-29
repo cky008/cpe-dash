@@ -169,6 +169,7 @@ describe("crypto primitives (Curve25519, SCRAM-SHA256, AES-256-GCM, XSS)", () =>
     const ecc = generateEccSession(serverPubHex);
     assert.equal(ecc.clientPubHex.length, 64);
     assert.equal(ecc.shareKeyHex.length, 64);
+    assert.deepEqual(Object.keys(ecc).sort(), ["clientPubHex", "shareKeyHex"], "the private scalar is not handed out (audit 2.9)");
 
     const serverShared = curve25519Mul(serverPriv, BigInt(`0x${ecc.clientPubHex}`)).toString(16);
     assert.equal(ecc.shareKeyHex, serverShared);
