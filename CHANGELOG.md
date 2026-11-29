@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Changed
 - **The console opens from the browser's cache after the first visit.** The daemon let the browser keep the console's content-hashed scripts and styles for an hour only, with nothing to check them against afterwards. It now keeps content-hashed files for a year as immutable, since a new build gives them new names, and answers a repeat request for any other file with `304 Not Modified` when it has not changed (a weak `ETag`). Each file is read once, until it changes on disk.
+- **The console loads compressed.** The daemon sent the console's files uncompressed (332 KiB for the sign-in page). It now sends text files gzip-compressed, or Brotli where the browser offers it (browsers do over HTTPS), about a third of the size. Each file is compressed once, until it changes on disk. API answers and the event stream are not compressed.
 
 ### Fixed
 - **REST and MCP answer the scheduler's refusals from one table.** An MCP tool called before a router connection was set up answered `CPE_EXECUTION_ERROR` where REST said `CPE_NOT_CONFIGURED`; it now says `CPE_NOT_CONFIGURED` too. Both read the same table (`src/refusal.ts`) for every refusal's code, status and sentences, so a refusal the scheduler adds is answered the same way on both. The REST envelopes are unchanged.

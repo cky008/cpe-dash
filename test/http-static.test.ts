@@ -3,6 +3,7 @@ import fs from "node:fs";
 import http, { type IncomingHttpHeaders } from "node:http";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import zlib from "node:zlib";
 import { serveStaticAsset } from "../src/http-static.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
 
@@ -37,7 +38,7 @@ function get(pathname: string, headers: Record<string, string> = {}, method = "G
   });
 }
 
-describe("static assets: validators and caching", () => {
+describe("static assets: compression, validators and caching", () => {
   before(async () => {
     root = tempDir("fengsui-static-");
     fs.mkdirSync(path.join(root, "assets"));
@@ -72,17 +73,62 @@ describe("static assets: validators and caching", () => {
     assert.equal((await get("/")).headers["cache-control"], "no-cache");
   });
 
-  it("answers a matching If-None-Match with 304 and no body", async () => {
-    const first = await get("/");
+  it("sends gzip to a client that accepts it, and the bytes decode to the file", async () => {
+    const res = await get("/assets/app.4KCBECBA.js", { "Accept-Encoding": "gzip, deflate" });
+    assert.equal(res.status, 200);
+    assert.equal(res.headers["content-encoding"], "gzip");
+    assert.equal(res.headers.vary, "Accept-Encoding");
+    assert.equal(res.headers["content-type"], "application/javascript; charset=utf-8");
+    assert.equal(Number(res.headers["content-length"]), res.body.length);
+    assert.ok(res.body.length < Buffer.byteLength(BIG_JS) / 2, "gzip actually shrinks the file");
+    assert.equal(zlib.gunzipSync(res.body).toString("utf8"), BIG_JS);
+    // Headers the console relies on are still there
+    assert.match(String(res.headers["content-security-policy"]), /default-src 'self'/);
+    assert.equal(res.headers["x-content-type-options"], "nosniff");
+  });
+
+  it("prefers Brotli when the client offers it (browsers do over HTTPS)", async () => {
+    const res = await get("/assets/app.0123456789.css", { "Accept-Encoding": "gzip, deflate, br, zstd" });
+    assert.equal(res.headers["content-encoding"], "br");
+    assert.equal(zlib.brotliDecompressSync(res.body).toString("utf8"), BIG_CSS);
+  });
+
+  it("sends the file as it is when the client asks for no encoding, refuses one with q=0, or the file is tiny or binary", async () => {
+    const plain = await get("/assets/app.4KCBECBA.js");
+    assert.equal(plain.headers["content-encoding"], undefined);
+    assert.equal(plain.body.toString("utf8"), BIG_JS);
+    assert.equal(plain.headers.vary, "Accept-Encoding");
+
+    const refused = await get("/assets/app.4KCBECBA.js", { "Accept-Encoding": "br;q=0, gzip;q=0" });
+    assert.equal(refused.headers["content-encoding"], undefined);
+    assert.equal(refused.body.toString("utf8"), BIG_JS);
+
+    const gzipOnly = await get("/assets/app.4KCBECBA.js", { "Accept-Encoding": "br;q=0, gzip;q=0.5" });
+    assert.equal(gzipOnly.headers["content-encoding"], "gzip");
+
+    const tiny = await get("/assets/tiny.js", { "Accept-Encoding": "gzip, br" });
+    assert.equal(tiny.headers["content-encoding"], undefined);
+    assert.equal(tiny.body.toString("utf8"), "export {};\n");
+
+    const png = await get("/photo.png", { "Accept-Encoding": "gzip, br" });
+    assert.equal(png.headers["content-encoding"], undefined);
+    assert.equal(png.headers.vary, undefined, "nothing to vary on: a PNG is never encoded");
+    assert.equal(png.body.length, 4096);
+  });
+
+  it("answers a matching If-None-Match with 304 and no body, for any encoding of the same file", async () => {
+    const first = await get("/", { "Accept-Encoding": "gzip" });
     const etag = first.headers.etag;
     assert.ok(etag && /^W\/"[A-Za-z0-9_-]{16,}"$/.test(etag), `weak validator, got ${String(etag)}`);
-    assert.equal((await get("/")).headers.etag, etag, "the same bytes keep the same validator");
+    // The identity and the gzip copy are the same resource: one validator for both
+    assert.equal((await get("/")).headers.etag, etag);
 
-    const revalidated = await get("/", { "If-None-Match": etag });
+    const revalidated = await get("/", { "If-None-Match": etag, "Accept-Encoding": "gzip" });
     assert.equal(revalidated.status, 304);
     assert.equal(revalidated.body.length, 0);
     assert.equal(revalidated.headers.etag, etag);
     assert.equal(revalidated.headers["cache-control"], "no-cache");
+    assert.equal(revalidated.headers["content-encoding"], undefined);
 
     // A list, with the validator anywhere in it, or the wildcard
     assert.equal((await get("/", { "If-None-Match": `"other", ${etag}` })).status, 304);
@@ -105,15 +151,12 @@ describe("static assets: validators and caching", () => {
   });
 
   it("HEAD carries the same headers as GET and no body", async () => {
-    const head = await get("/assets/app.4KCBECBA.js", {}, "HEAD");
-    const full = await get("/assets/app.4KCBECBA.js");
+    const head = await get("/assets/app.4KCBECBA.js", { "Accept-Encoding": "gzip" }, "HEAD");
+    const full = await get("/assets/app.4KCBECBA.js", { "Accept-Encoding": "gzip" });
     assert.equal(head.status, 200);
     assert.equal(head.body.length, 0);
     assert.equal(head.headers["content-length"], full.headers["content-length"]);
-    assert.equal(Number(full.headers["content-length"]), Buffer.byteLength(BIG_JS));
-    // Headers the console relies on are still there
-    assert.match(String(full.headers["content-security-policy"]), /default-src 'self'/);
-    assert.equal(full.headers["x-content-type-options"], "nosniff");
+    assert.equal(head.headers["content-encoding"], "gzip");
     assert.equal(head.headers.etag, full.headers.etag);
   });
 });
