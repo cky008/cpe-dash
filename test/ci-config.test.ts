@@ -204,6 +204,24 @@ describe("GitHub Actions supply chain", () => {
       assert.match(guide("install"), /docker compose run --rm cpe-dash node dist\/cli\.js restore /);
     }
   });
+
+  it("gives the same hardened systemd unit for a bare-metal install in both languages", () => {
+    const root = path.resolve(WORKFLOWS, "..", "..");
+    const unit = (lang: string): string => {
+      const page = fs.readFileSync(path.join(root, "docs", "guide", lang, "install.md"), "utf8");
+      const start = page.indexOf("```ini\n");
+      assert.ok(start > 0, lang);
+      return page.slice(start, page.indexOf("\n```\n", start));
+    };
+    assert.equal(unit("zh"), unit("en"));
+    const zh = unit("zh");
+    // node itself, not npm in between, so SIGTERM reaches the daemon; restarted after a crash; read-only but data/
+    assert.match(zh, /\nExecStart=\/usr\/bin\/node --enable-source-maps dist\/cli\.js serve\n/);
+    for (const line of ["Restart=on-failure", "KillSignal=SIGTERM", "UMask=0077", "NoNewPrivileges=yes", "CapabilityBoundingSet=", "ProtectSystem=strict", "ReadWritePaths=/opt/cpe-dash/data"]) {
+      assert.ok(zh.split("\n").includes(line), line);
+    }
+    assert.doesNotMatch(zh, /MemoryDenyWriteExecute/);
+  });
 });
 
 

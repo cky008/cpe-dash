@@ -60,6 +60,60 @@ npm start                                  # http://<本机 IP>:18384
 
 不想连真路由器、只想看看界面，可以运行 `npm run demo`：它在同一个进程里模拟一台路由器，不读 `.env`、不联网，打开 `http://127.0.0.1:18484`，登录口令 `fengsui-demo`。
 
+### 作为系统服务运行（systemd）
+
+`npm start` 在关掉终端时就停了，崩溃后不会重启，开机也不会自己启动。在树莓派、小主机这类 Linux 上长期运行，用 systemd 管理。下面假设源码在 `/opt/cpe-dash`，已经 `npm run build`。守护进程从工作目录读 `.env`，所以单元里不用 `EnvironmentFile`；`ExecStart` 里的 Node 路径用 `command -v node` 查到的那个。
+
+保存为 `/etc/systemd/system/fengsui.service`：
+
+```ini
+[Unit]
+Description=FengSui (cpe-dash) router console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fengsui
+Group=fengsui
+WorkingDirectory=/opt/cpe-dash
+ExecStart=/usr/bin/node --enable-source-maps dist/cli.js serve
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=15
+UMask=0077
+MemoryMax=1G
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/opt/cpe-dash/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+不要加 `MemoryDenyWriteExecute=yes`：Node 的 JIT 需要可写又可执行的内存。然后建一个专用用户并启动：
+
+```bash
+sudo useradd --system --home /opt/cpe-dash --shell /usr/sbin/nologin fengsui
+sudo mkdir -p /opt/cpe-dash/data
+sudo chown -R fengsui:fengsui /opt/cpe-dash && sudo chmod 700 /opt/cpe-dash/data && sudo chmod 600 /opt/cpe-dash/.env
+sudo systemctl daemon-reload && sudo systemctl enable --now fengsui
+until journalctl -u fengsui | grep "setup code"; do sleep 2; done
+```
+
+`systemctl stop fengsui` 发 `SIGTERM`：守护进程先登出路由器、保存数据再退出，和容器里一样。运行时不需要 `node_modules`，构建之后可以 `npm prune --omit=dev` 删掉开发依赖。
+
 ## 升级
 
 每个版本的变化和需要手动做的事写在 [GitHub Releases](https://github.com/cky008/cpe-dash/releases) 的「Before you upgrade」里，升级前看一眼。

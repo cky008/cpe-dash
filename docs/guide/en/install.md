@@ -60,6 +60,60 @@ npm start                                  # http://<local IP>:18384
 
 If you do not want to connect to a real router and only want to inspect the interface, run `npm run demo`: it simulates a router in the same process, does not read `.env`, requires no internet access, and opens `http://127.0.0.1:18484` with the login password `fengsui-demo`.
 
+### Run as a system service (systemd)
+
+`npm start` stops when you close the terminal, is not restarted after a crash and does not start at boot. To run FengSui for good on Linux (a Raspberry Pi or a small PC), let systemd manage it. The example assumes the source is in `/opt/cpe-dash` and `npm run build` has run. The daemon reads `.env` from its working directory, so the unit needs no `EnvironmentFile`; use the Node path that `command -v node` prints in `ExecStart`.
+
+Save as `/etc/systemd/system/fengsui.service`:
+
+```ini
+[Unit]
+Description=FengSui (cpe-dash) router console
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=fengsui
+Group=fengsui
+WorkingDirectory=/opt/cpe-dash
+ExecStart=/usr/bin/node --enable-source-maps dist/cli.js serve
+Restart=on-failure
+RestartSec=10
+KillSignal=SIGTERM
+TimeoutStopSec=15
+UMask=0077
+MemoryMax=1G
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/opt/cpe-dash/data
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Do not add `MemoryDenyWriteExecute=yes`: Node's JIT needs memory that is both writable and executable. Then create a user of its own and start it:
+
+```bash
+sudo useradd --system --home /opt/cpe-dash --shell /usr/sbin/nologin fengsui
+sudo mkdir -p /opt/cpe-dash/data
+sudo chown -R fengsui:fengsui /opt/cpe-dash && sudo chmod 700 /opt/cpe-dash/data && sudo chmod 600 /opt/cpe-dash/.env
+sudo systemctl daemon-reload && sudo systemctl enable --now fengsui
+until journalctl -u fengsui | grep "setup code"; do sleep 2; done
+```
+
+`systemctl stop fengsui` sends `SIGTERM`: the daemon logs out of the router and saves its data before it exits, as in the container. The running daemon needs no `node_modules`, so after the build `npm prune --omit=dev` removes the development dependencies.
+
 ## Upgrade
 
 Changes and manual steps for each release are documented under "Before you upgrade" in [GitHub Releases](https://github.com/cky008/cpe-dash/releases). Review them before upgrading.
