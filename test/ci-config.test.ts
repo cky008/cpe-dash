@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { releaseNotes } from "../scripts/release-notes.ts";
 
 const WORKFLOWS = path.resolve(import.meta.dirname, "..", ".github", "workflows");
 
@@ -89,6 +90,15 @@ describe("GitHub Actions supply chain", () => {
     // src/version.ts is written exactly as the check greps for it
     const pkg = JSON.parse(fs.readFileSync(path.join(WORKFLOWS, "..", "..", "package.json"), "utf8")) as { version: string };
     assert.ok(fs.readFileSync(path.join(WORKFLOWS, "..", "..", "src", "version.ts"), "utf8").split("\n").includes(`export const FENGSUI_VERSION = "${pkg.version}";`));
+  });
+
+  it("releases final X.Y.Z tags only, and pushes no image when run by hand", () => {
+    const release = fs.readFileSync(path.join(WORKFLOWS, "release.yml"), "utf8");
+    assert.match(release, /\non:\n {2}push:\n {4}tags: \["v\[0-9\]\+\.\[0-9\]\+\.\[0-9\]\+"\]\n {2}workflow_dispatch:\n/);
+    const publish = release.slice(release.indexOf("\n  publish:\n"), release.indexOf("\n  extension:\n"));
+    assert.match(publish, /\n {4}if: github\.ref_type == 'tag'\n/);
+    // The notes take the same tags only
+    assert.throws(() => releaseNotes("## [2.0.0-rc.1]\n\n### Fixed\n\n- x\n", "v2.0.0-rc.1"), /Not a release tag/);
   });
 
   it("lists the extension in the official MCP Registry once the release has the file, with GitHub's OIDC and no stored secret", () => {

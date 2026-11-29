@@ -1,8 +1,10 @@
 name: Release image
 
+# Final releases only: release-notes.ts and the MCP Registry take X.Y.Z, so a v2.0.0-rc.1 would push its image and
+# then fail. Run by hand (workflow_dispatch), it runs the gate and builds the extension, and pushes nothing
 on:
   push:
-    tags: ["v*.*.*"]
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
 
 permissions:
@@ -51,6 +53,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     needs: check
+    # A tag only: run by hand on a branch, the metadata action makes no tag and the push would fail
+    if: github.ref_type == 'tag'
     # The only job allowed to write: it pushes the image package and, once the repository is public, attests it
     permissions:
       contents: read
