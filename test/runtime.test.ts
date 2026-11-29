@@ -300,7 +300,10 @@ describe("createFengSuiRuntime", () => {
       assert.equal(bearerList.status, 403, "a token, even a full one, never reads the chat list");
       assert.equal(bot.unlinkAllChats(), 1);
       assert.equal(bot.state.isAuthorized("1001", bot.allowedChatIds), true, "TELEGRAM_CHAT_IDS stay authorized");
-      // /reset in a linked private chat answers with a one-time console reset code, unless turned off
+      // /reset is off until the owner turns it on; then a linked private chat gets a one-time console reset code
+      await bot.handleUpdate({ update_id: 40, message: { message_id: 40, chat: { id: 1001, type: "private" }, text: "/reset" } });
+      assert.match(notify.calls.filter((c) => c.url.endsWith("/sendMessage")).at(-1)?.body ?? "", /turned off|已在控制台关闭/);
+      stack.settings.setTelegramReset(true);
       await bot.handleUpdate({ update_id: 5, message: { message_id: 14, chat: { id: 1001, type: "private" }, text: "/reset" } });
       const resetText = notify.calls.filter((c) => c.url.endsWith("/sendMessage")).at(-1)?.body ?? "";
       const resetCode = /<code>([A-Z0-9]{4}-[A-Z0-9]{4})<\/code>/.exec(resetText)?.[1] ?? "";

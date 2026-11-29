@@ -119,8 +119,10 @@ interface PersistedConsoleSettings {
   /** The login is still the API_TOKEN imported from `.env`: the console suggests changing it. */
   loginFromEnv: boolean;
   tokens: TokenRecord[];
-  /** Linked private Telegram chats may ask for a password reset code with /reset. */
+  /** Linked private Telegram chats may ask for a password reset code with /reset (off until the owner turns it on). */
   telegramReset: boolean;
+  /** The owner set `telegramReset` in the console. Earlier versions turned it on unasked, so a value saved without this is not kept. */
+  telegramResetChosen?: true;
   /** `null` follows METRICS_ENABLED from `.env`. */
   metricsEnabled: boolean | null;
   /** AI master switches, self-healing, alerts and SMS behaviour set in the console; a missing key follows `.env`. */
@@ -227,7 +229,7 @@ function defaultState(): PersistedConsoleSettings {
     loginChangedAtIso: null,
     loginFromEnv: false,
     tokens: [],
-    telegramReset: true,
+    telegramReset: false,
     metricsEnabled: null,
     behaviour: {},
     reviewPending: false,
@@ -274,7 +276,9 @@ export class ConsoleSettings {
     // Versions before 1.9.0 kept the writes an owner had consented to (`experimental`): those writes
     // are on by default now, so the list has nothing left to say and is not carried over
     const { experimental: _consents, ...known } = parsed as Partial<PersistedConsoleSettings> & { experimental?: unknown };
-    this.#state = { ...defaultState(), ...known, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour) };
+    // /reset was on by default before; only a choice the owner made in the console turns it on now
+    const telegramReset = known.telegramResetChosen === true && known.telegramReset === true;
+    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour) };
     this.#reindex();
     return true;
   }
@@ -370,6 +374,7 @@ export class ConsoleSettings {
 
   setTelegramReset(enabled: boolean): void {
     this.#state.telegramReset = enabled;
+    this.#state.telegramResetChosen = true;
     this.#save();
   }
 

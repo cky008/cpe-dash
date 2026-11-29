@@ -172,6 +172,31 @@ describe("console settings store", () => {
     }
   });
 
+  it("keeps Telegram /reset off until the owner turns it on, an older store's unasked default included", async () => {
+    const fx = fixture();
+    try {
+      const settings = fx.open();
+      settings.importFromEnv(ENV);
+      assert.equal(settings.telegramReset, false, "off on a first start");
+      settings.setTelegramReset(true);
+      await settings.flush();
+      const chosen = fx.open();
+      chosen.load();
+      assert.equal(chosen.telegramReset, true, "the owner's choice is kept");
+
+      // An older version saved /reset on without being asked: it is off after the upgrade
+      const file = path.join(fx.dir, "settings.json");
+      const cipher = new StorageCipher("settings_key");
+      const { telegramResetChosen: _chosen, ...older } = cipher.readJsonFileOrQuarantine<Record<string, unknown>>(file) ?? {};
+      cipher.writeJsonFile(file, { ...older, telegramReset: true });
+      const upgraded = fx.open();
+      upgraded.load();
+      assert.equal(upgraded.telegramReset, false);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("issues one-time codes that work once, before they expire, for their own purpose only", async () => {
     const fx = fixture();
     try {
