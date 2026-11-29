@@ -1,4 +1,5 @@
 import { type Preferences, applyAppearance, resolveAppearance } from "../core/prefs.ts";
+import { syncThemeColor } from "../core/theme-color.ts";
 
 const darkQuery = (): MediaQueryList => window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -12,6 +13,8 @@ export function applyTheme(prefs: ThemePrefs, animate: boolean): void {
     setTimeout(() => root.classList.remove("theme-transition"), 380);
   }
   applyAppearance(root, resolveAppearance(prefs, darkQuery().matches));
+  // A custom property is not transitioned: this is the new theme's background at once
+  syncThemeColor(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'), getComputedStyle(root).getPropertyValue("--page-bg"));
 }
 
 export function systemIsDark(): boolean {
