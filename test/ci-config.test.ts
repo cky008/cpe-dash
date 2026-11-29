@@ -28,6 +28,17 @@ describe("GitHub Actions supply chain", () => {
     assert.ok(refs.length > 0, "found the workflows' actions");
   });
 
+  it("has Dependabot wait a week before proposing a new npm or action release, and group them", () => {
+    const config = fs.readFileSync(path.resolve(WORKFLOWS, "..", "dependabot.yml"), "utf8");
+    const entries = config.split(/\n(?= {2}- package-ecosystem: )/).slice(1);
+    const ecosystems = entries.map((entry) => /package-ecosystem: "([a-z-]+)"/.exec(entry)?.[1]);
+    assert.deepEqual(ecosystems, ["npm", "github-actions", "docker"]);
+    for (const entry of entries.slice(0, 2)) {
+      assert.match(entry, /\n {4}cooldown:\n {6}default-days: [7-9]\n/, entry.split("\n")[0]);
+      assert.match(entry, /\n {4}groups:\n/, entry.split("\n")[0]);
+    }
+  });
+
   it("publishes releases one at a time with write access only where images are pushed", () => {
     const release = fs.readFileSync(path.join(WORKFLOWS, "release.yml"), "utf8");
     assert.match(release, /^concurrency:\n {2}group: release\n {2}cancel-in-progress: false$/m);

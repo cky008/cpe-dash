@@ -1,19 +1,32 @@
 version: 2
 updates:
-  # Dev toolchain only (the runtime has no npm dependencies)
+  # Dev toolchain only (the runtime has no npm dependencies). A release waits 7 days before it is proposed (a
+  # poisoned release is usually found within days); minor and patch bumps come as one pull request, majors alone
   - package-ecosystem: "npm"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      dev-toolchain:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 10
 
-  # Actions are pinned to full commit SHAs (with the version in a comment); Dependabot bumps both
+  # Actions are pinned to full commit SHAs (with the version in a comment); Dependabot bumps both, together
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
     open-pull-requests-limit: 10
 
+  # The base image digest: no cooldown, as its updates are mostly security fixes of Alpine and Node
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
