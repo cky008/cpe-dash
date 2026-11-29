@@ -1,6 +1,7 @@
 import type { GlobalTelemetrySnapshot } from "../../../src/api-contract.ts";
 import { DASH, formatAgo, formatSigned } from "../core/format.ts";
 import { accessMode, bandLabel, bestModulation, carrierChips, qualityLevel, txPowerFraction } from "../core/rf.ts";
+import { sessionView } from "../core/freshness.ts";
 import type { AppContext } from "./context.ts";
 import { type Child, byId, h, icon, mount, setText } from "./dom.ts";
 import { gauge, meter, qualityClass } from "./gauge.ts";
@@ -77,7 +78,9 @@ export function mountRfCard(ctx: AppContext): void {
         const res = await ctx.api.refreshTelemetry();
         ctx.store.update({ scheduler: res.schedulerStatus, avoidance: res.schedulerStatus.avoidance, telemetry: res.telemetry ?? ctx.store.state.telemetry }, ["scheduler", "telemetry"]);
         const fresh = (res.telemetry?.capturedAtMs ?? 0) > before;
-        ctx.toast(fresh ? ctx.t("toast.refreshed") : ctx.t("toast.refresh_skipped", { reason: res.schedulerStatus.mode }), fresh ? "success" : "warning");
+        // Why nothing was read, in the header's words for the session (not the scheduler's mode name)
+        const reason = ctx.t(sessionView(res.schedulerStatus, res.schedulerStatus.avoidance).key);
+        ctx.toast(fresh ? ctx.t("toast.refreshed") : ctx.t("toast.refresh_skipped", { reason }), fresh ? "success" : "warning");
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");
       }

@@ -1,8 +1,8 @@
 import { experimentalWrites, reportVerified, unverifiedModel } from "../core/device-access-view.ts";
 import { loadAlertsSeen, saveAlertsSeen } from "../core/prefs.ts";
+import { sessionView } from "../core/freshness.ts";
 import { liveStreamPill } from "../core/sse.ts";
 import { unreadBadgeCount, unseenAlertCount } from "../core/store.ts";
-import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { byId, icon } from "./dom.ts";
 
@@ -44,21 +44,9 @@ export function mountHeader(ctx: AppContext): void {
   const sessionPill = byId("sessionPill");
   const renderSession = (): void => {
     const status = ctx.store.state.scheduler;
-    const avoidance = ctx.store.state.avoidance;
-    let tone: Tone = "none";
-    let key: MessageKey = "session.unknown";
-    let pulsing = false;
-    if (status) {
-      if (status.mode === "circuit_tripped") [tone, key] = ["danger", "session.breaker"];
-      else if (status.mode === "standby_peer") [tone, key] = ["warn", "session.standby"];
-      else if (status.mode === "paused") [tone, key] = ["warn", "session.paused"];
-      else if (status.mode === "yielding_browser" || avoidance?.active) [tone, key, pulsing] = ["warn", "session.yielding", true];
-      else if (status.mode === "cpe_unreachable") [tone, key] = ["danger", "session.unreachable"];
-      else if (status.mode === "polling") [tone, key, pulsing] = ["busy", "session.polling", true];
-      else [tone, key] = ["ok", "session.idle"];
-    }
-    setPill(sessionPill, tone, ctx.t(key), pulsing, status?.lastError ?? "");
-    sessionPill.classList.toggle("fs-breathe", key === "session.yielding");
+    const view = sessionView(status, ctx.store.state.avoidance);
+    setPill(sessionPill, view.tone, ctx.t(view.key), view.pulsing, status?.lastError ?? "");
+    sessionPill.classList.toggle("fs-breathe", view.key === "session.yielding");
   };
 
   // A model FengSui was not verified on: said in the header, one click away from its device page

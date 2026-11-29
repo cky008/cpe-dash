@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEFAULT_FRAME_MS, OFFLINE_AFTER_ATTEMPTS, OFFLINE_AFTER_MS, frameInterval, freshness, readingRouter, reconnectView } from "../web/src/core/freshness.ts";
+import { DEFAULT_FRAME_MS, OFFLINE_AFTER_ATTEMPTS, OFFLINE_AFTER_MS, frameInterval, freshness, readingRouter, reconnectView, sessionView } from "../web/src/core/freshness.ts";
 import type { SseStatus } from "../web/src/core/sse.ts";
 
 const NOW = 1_000_000;
@@ -38,6 +38,20 @@ describe("how current the dashboard's readings are", () => {
     assert.equal(readingRouter({ mode: "idle" }, { active: true }), false, "yielding to a human admin");
     for (const mode of ["yielding_browser", "circuit_tripped", "cpe_unreachable", "standby_peer", "paused"] as const) assert.equal(readingRouter({ mode }, null), false, mode);
     assert.equal(readingRouter(null, null), false);
+  });
+});
+
+describe("the router session in words", () => {
+  it("names each mode, the same words for the header and for a refresh that read nothing", () => {
+    assert.deepEqual(sessionView(null, null), { tone: "none", key: "session.unknown", pulsing: false });
+    assert.equal(sessionView({ mode: "idle" }, null).key, "session.idle");
+    assert.equal(sessionView({ mode: "polling" }, null).key, "session.polling");
+    assert.equal(sessionView({ mode: "yielding_browser" }, null).key, "session.yielding");
+    assert.equal(sessionView({ mode: "idle" }, { active: true }).key, "session.yielding", "an avoidance under way is yielding too");
+    assert.equal(sessionView({ mode: "circuit_tripped" }, { active: true }).key, "session.breaker", "the breaker comes first");
+    assert.equal(sessionView({ mode: "cpe_unreachable" }, null).tone, "danger");
+    assert.equal(sessionView({ mode: "standby_peer" }, null).key, "session.standby");
+    assert.equal(sessionView({ mode: "paused" }, null).key, "session.paused");
   });
 });
 

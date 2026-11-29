@@ -47,6 +47,22 @@ export function freshness(input: { capturedAtMs: number | null | undefined; sseL
   return "live";
 }
 
+export type SessionTone = "ok" | "busy" | "warn" | "danger" | "none";
+export type SessionKey = "session.idle" | "session.polling" | "session.yielding" | "session.breaker" | "session.unreachable" | "session.standby" | "session.paused" | "session.unknown";
+
+/** The router session in words, for the header pill and for a refresh that read nothing. */
+export function sessionView(scheduler: Pick<SchedulerStatusSnapshot, "mode"> | null, avoidance: Pick<AvoidanceBroadcastPayload, "active"> | null): { tone: SessionTone; key: SessionKey; pulsing: boolean } {
+  if (!scheduler) return { tone: "none", key: "session.unknown", pulsing: false };
+  const mode = scheduler.mode;
+  if (mode === "circuit_tripped") return { tone: "danger", key: "session.breaker", pulsing: false };
+  if (mode === "standby_peer") return { tone: "warn", key: "session.standby", pulsing: false };
+  if (mode === "paused") return { tone: "warn", key: "session.paused", pulsing: false };
+  if (mode === "yielding_browser" || avoidance?.active) return { tone: "warn", key: "session.yielding", pulsing: true };
+  if (mode === "cpe_unreachable") return { tone: "danger", key: "session.unreachable", pulsing: false };
+  if (mode === "polling") return { tone: "busy", key: "session.polling", pulsing: true };
+  return { tone: "ok", key: "session.idle", pulsing: false };
+}
+
 /** Failed attempts, or time without a live connection, after which "reconnecting" reads as offline. */
 export const OFFLINE_AFTER_ATTEMPTS = 5;
 export const OFFLINE_AFTER_MS = 60_000;
