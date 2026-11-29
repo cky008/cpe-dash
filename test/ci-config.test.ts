@@ -166,6 +166,11 @@ describe("The local gate (npm run check)", () => {
     assert.ok(chrome > 0 && chrome < ci.indexOf("run: npm run check"), "the Chrome version is logged before the gate");
   });
 
+  it("runs once a week on main as well, so drift in the runner, Chrome or Node shows up without a push", () => {
+    const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
+    assert.match(ci, /^ {2}schedule:\n {4}- cron: "\d+ \d+ \* \* [0-6]"$/m);
+  });
+
   it("cancels an older run only on a pull request, so every commit on main gets a result", () => {
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     assert.match(ci, /^concurrency:\n(?: {2}#.*\n)* {2}group: ci-\$\{\{ github\.ref \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m);

@@ -142,6 +142,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A push to `main` no longer cancels the run of the commit before it.** CI cancelled the running job of a branch whenever a newer commit arrived, on `main` too, so a commit pushed right after another one never got a result; only a pull request's older run is cancelled now.
 - **CI runs on a fixed runner image and logs its Chrome.** Both CI jobs ran on `ubuntu-latest`, which changes release, and the browser tests on the runner's Chrome, which the image updates every week, so a browser test could turn red with no change here. The jobs now run on `ubuntu-24.04`, and the gate prints the Chrome version before the browser tests.
 - **CI builds the web console once.** The gate job ran `npm run build` and then `npm run check`, which builds the console again; it now builds only the daemon first, so the browser tests run against the build the gate itself made.
+- **CI also runs once a week on `main`.** A new runner image, Chrome or Node release, or a fix in the base image, showed up only with the next push; a weekly run on Monday morning (UTC) now catches it.
 
 ### Upgrading
 - **Scripts that send SMS with a token:** under the default policy `known`, the recipient must be a contact you saved in the console or a number you messaged before, and at most `MCP_SMS_SEND_LIMIT_PER_HOUR` (default 10) messages go out per hour across MCP and REST. Save the number in the console, or set the agent send policy to `any` and raise the limit if a script needs more.
