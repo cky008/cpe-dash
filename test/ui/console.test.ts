@@ -244,6 +244,42 @@ describe("the console in a browser", () => {
     assert.deepEqual(low, []);
   });
 
+  it("fits the signal gauges in their panel at phone, tablet and laptop widths, without a sideways scroll", async () => {
+    const d = live();
+    const widths: Viewport[] = [
+      { width: 360, height: 780, scale: 2, mobile: true },
+      PHONE,
+      { width: 768, height: 1024, scale: 1, mobile: false },
+      DESKTOP,
+      { width: 1366, height: 768, scale: 1, mobile: false },
+    ];
+    const problems: string[] = [];
+    for (const viewport of widths) {
+      await signIn(page, d, viewport);
+      await page.waitUntil("document.querySelectorAll('#rfCard .fs-gauge').length >= 3", "the signal gauges");
+      problems.push(
+        ...(await page.evaluate<string[]>(`(() => {
+          const out = [];
+          const w = ${viewport.width};
+          if (document.documentElement.scrollWidth > innerWidth) out.push(w + ": the page scrolls sideways (" + document.documentElement.scrollWidth + " > " + innerWidth + ")");
+          for (const panel of document.querySelectorAll('#rfCard section')) {
+            const box = panel.getBoundingClientRect();
+            const rings = [...panel.querySelectorAll('.fs-gauge')].map((g) => g.getBoundingClientRect());
+            rings.forEach((r, i) => {
+              if (r.left < box.left - 0.5 || r.right > box.right + 0.5) out.push(w + ": gauge " + i + " sticks out of its panel");
+              if (r.width < 60) out.push(w + ": gauge " + i + " is only " + Math.round(r.width) + "px wide");
+              const next = rings[i + 1];
+              if (next && next.top < r.bottom && next.left < r.right - 0.5) out.push(w + ": gauges " + i + " and " + (i + 1) + " overlap");
+            });
+          }
+          return out;
+        })()`))
+      );
+    }
+    await page.viewport(DESKTOP);
+    assert.deepEqual(problems, []);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

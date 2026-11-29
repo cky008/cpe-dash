@@ -946,6 +946,11 @@ body {
     position: relative;
     display: grid;
     place-items: center;
+    container-type: inline-size;
+  }
+  /* The reading scales with the ring, which shrinks with its column (three gauges fit 270px) */
+  .fs-gauge .readout > .num {
+    font-size: clamp(0.95rem, 18cqi, 1.25rem);
   }
   .fs-gauge svg {
     width: 100%;

@@ -21,8 +21,8 @@ export function qualityLabel(ctx: AppContext, level: QualityLevel | null): strin
 const GAUGE_RADIUS = 42;
 const GAUGE_SWEEP = 0.75;
 
-/** 270° ring gauge: track + value arc coloured by the metric's quality level. */
-export function gauge(ctx: AppContext, metric: SignalMetric, value: number | null, label: string, unit: string, sizeClass = "size-28", help?: HelpTopicId): HTMLElement {
+/** 270° ring gauge: track + value arc coloured by the metric's quality level. It shrinks with its column (up to 7rem), and so does its reading. */
+export function gauge(ctx: AppContext, metric: SignalMetric, value: number | null, label: string, unit: string, sizeClass = "w-full max-w-28 aspect-square", help?: HelpTopicId): HTMLElement {
   const circumference = 2 * Math.PI * GAUGE_RADIUS;
   const level = qualityLevel(metric, value);
   const arc = gaugeFraction(metric, value) * GAUGE_SWEEP * circumference;
@@ -43,7 +43,7 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
   );
   return h(
     "div",
-    { class: "flex flex-col items-center gap-1", attrs: { role: "meter", "aria-label": label, "aria-valuenow": value === null ? "" : String(value) } },
+    { class: "flex flex-col items-center gap-1 min-w-0 w-full", attrs: { role: "meter", "aria-label": label, "aria-valuenow": value === null ? "" : String(value) } },
     h(
       "div",
       { class: `fs-gauge ${sizeClass}` },
@@ -51,7 +51,7 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
       h(
         "div",
         { class: "readout" },
-        h("span", { class: `num text-xl font-semibold ${qualityClass(level)}` }, value === null ? DASH : String(Math.round(value * 10) / 10)),
+        h("span", { class: `num font-semibold ${qualityClass(level)}` }, value === null ? DASH : String(Math.round(value * 10) / 10)),
         h("span", { class: "text-[0.625rem] faint" }, unit)
       )
     ),
