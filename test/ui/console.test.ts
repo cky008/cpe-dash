@@ -642,6 +642,19 @@ describe("the console in a browser", () => {
     assert.match(await page.evaluate<string>("getComputedStyle(document.querySelector('.fs-header')).backdropFilter"), /blur/);
   });
 
+  it("brings Language up in the appearance dialog on a phone, where the header has no language switch", async () => {
+    const order = "(() => { const box = document.querySelector('#appearanceDialog .modal-box'); return [...box.children].filter((el) => el.querySelector('h4')).sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((el) => el.querySelector('h4').textContent.trim()); })()";
+    for (const [viewport, first] of [[PHONE, "Language"], [DESKTOP, "Theme"]] as Array<[Viewport, string]>) {
+      await signIn(page, live(), viewport);
+      await page.click('[data-action="open-appearance"]');
+      await page.waitUntil(isOpen("appearanceDialog"), "the appearance dialog");
+      const sections = await page.evaluate<string[]>(order);
+      assert.ok(sections[0]?.startsWith(first), `${viewport.width}px: ${sections.join(" | ")}`);
+      await page.evaluate("document.getElementById('appearanceDialog').close(); true");
+    }
+    await page.viewport(DESKTOP);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

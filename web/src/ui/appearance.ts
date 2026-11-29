@@ -205,10 +205,11 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
       dialog,
       h(
         "div",
-        { class: "modal-box sm:max-w-lg p-6 space-y-6" },
+        // A flex column, so a phone can bring Language up: the header has no language switch there (B27)
+        { class: "modal-box sm:max-w-lg p-6 flex flex-col gap-6" },
         h(
           "div",
-          { class: "flex items-start justify-between" },
+          { class: "flex items-start justify-between order-first" },
           h(
             "div",
             null,
@@ -265,7 +266,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
         ),
         h(
           "section",
-          null,
+          { class: "max-sm:order-first" },
           h("h4", { class: "fs-label mb-3" }, t("language")),
           h(
             "div",
