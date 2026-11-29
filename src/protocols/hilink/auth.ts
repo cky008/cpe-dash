@@ -95,6 +95,20 @@ const COOKIE_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/;
 const COOKIE_VALUE = /^[A-Za-z0-9!#$%&'()*+./:<=>?@[\]^_`{|}~-]{1,512}$/;
 const TOKEN = /^[\x21-\x7e]{1,512}$/;
 
+/** The most cookies a session keeps, and request tokens it holds (a router hands out two at a time). */
+export const MAX_SESSION_COOKIES = 16;
+export const MAX_SESSION_TOKENS = 8;
+
+/** Whether a cookie the router set is one FengSui sends back (the checks of the other families' transport; an empty value clears one). */
+export function isSessionCookie(name: string, value: string): boolean {
+  return COOKIE_NAME.test(name) && (value === "" || COOKIE_VALUE.test(value));
+}
+
+/** Whether a request token from a header or an answer is one FengSui sends back (printable ASCII, no space). */
+export function isRequestToken(token: string): boolean {
+  return TOKEN.test(token);
+}
+
 /**
  * `GET /api/webserver/SesTokInfo`: the token (`TokInfo`, used whole) and, when `SesInfo` is a plain
  * `name=value` cookie, the session cookie it names. `null` without a usable token.

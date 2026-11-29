@@ -167,6 +167,34 @@ describe("HuaweiCpeClient ephemeral session, browser avoidance & 108006 circuit 
     assert.equal(telemetry.circuitBreaker.tripped, false);
   });
 
+  it("keeps only cookies and request tokens it can send back as they came, and a session's few (audit 2.9)", async () => {
+    const mock = createMockCpeFetch({ password: "unit_password" });
+    const sent: Array<{ path: string; cookie: string; token: string }> = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" ? input : input.toString());
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      sent.push({ path: url.pathname, cookie: headers["Cookie"] ?? "", token: headers["__RequestVerificationToken"] ?? "" });
+      if (url.pathname !== "/api/device/signal") return await mock.fetchImpl(input, init);
+      const answer = new Headers({ "content-type": "text/html; charset=utf-8", __requestverificationtokenone: "bad token", __requestverificationtokentwo: "tok_ok_0123456789abcdef0123456789" });
+      answer.append("set-cookie", 'Odd="a b"; Path=/');
+      for (let i = 0; i < 24; i++) answer.append("set-cookie", `Extra${i}=v${i}; Path=/`);
+      return new Response("<response><band>78</band></response>", { status: 200, headers: answer });
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: "unit_password", fetchImpl });
+    await client.withSession(async (session) => {
+      await session.get("/api/device/signal");
+      await session.get("/api/monitoring/status");
+    });
+    const after = sent.slice(sent.findIndex((r) => r.path === "/api/device/signal") + 1);
+    assert.ok(after.length > 0);
+    for (const r of after) {
+      assert.ok(!r.cookie.includes("Odd"), "a cookie with a quote and a space is not sent back");
+      assert.ok(r.cookie.split("; ").length <= 16, "at most 16 cookies");
+      assert.ok(r.cookie.includes("SessionID=mock_session_cookie"), "the session's own cookie stays");
+      assert.notEqual(r.token, "bad token", "a token with a space is not sent back");
+    }
+  });
+
   it("yields immediately when state-login != -1 (human user logged in via browser)", async () => {
     const { fetchImpl, calls } = createMockCpeFetch({
       password: "unit_password",

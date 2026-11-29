@@ -2,12 +2,16 @@ import crypto from "node:crypto";
 import {
   CpeLoginMethodError,
   LOGIN_RETRY_SAFE_CODES,
+  MAX_SESSION_COOKIES,
+  MAX_SESSION_TOKENS,
   type LegacyScheme,
   type LoginPlan,
   SCRAM_PROBE_FALLBACK_CODES,
   type ScramChallenge,
   encodeLegacyPassword,
   isNonChallengeAnswer,
+  isRequestToken,
+  isSessionCookie,
   planLogin,
   readScramChallenge,
   readSesTokInfo,
@@ -188,9 +192,13 @@ export class EphemeralCpeSession {
       if (!raw) continue;
       const pair = raw.split(";")[0] ?? "";
       const eq = pair.indexOf("=");
-      if (eq > 0) {
-        this.cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-      }
+      if (eq <= 0) continue;
+      const name = pair.slice(0, eq).trim();
+      const value = pair.slice(eq + 1).trim();
+      // A cookie FengSui could not send back as it came (a line break, a quote), or one past the
+      // session's few, is not kept: the other families' transport does the same
+      if (!isSessionCookie(name, value)) continue;
+      if (this.cookies.has(name) || this.cookies.size < MAX_SESSION_COOKIES) this.cookies.set(name, value);
     }
   }
 
@@ -207,11 +215,18 @@ export class EphemeralCpeSession {
     const t2 = headers.get("__requestverificationtokentwo");
     const t0 = headers.get("__requestverificationtoken");
     if (t1) {
-      this.tokens.push(t1.trim());
-      if (t2) this.tokens.push(t2.trim());
+      this.#keepToken(t1.trim());
+      if (t2) this.#keepToken(t2.trim());
     } else if (t0) {
-      this.tokens.push(t0.trim());
+      this.#keepToken(t0.trim());
     }
+  }
+
+  /** A request token for a later write: kept only when it can be sent back as it came, the newest few. */
+  #keepToken(token: string): void {
+    if (!isRequestToken(token)) return;
+    this.tokens.push(token);
+    if (this.tokens.length > MAX_SESSION_TOKENS) this.tokens.splice(0, this.tokens.length - MAX_SESSION_TOKENS);
   }
 
   async #ensureEcc(): Promise<{ clientPubHex: string; shareKeyHex: string }> {
@@ -295,7 +310,7 @@ export class EphemeralCpeSession {
           await this.#fetchSesTokInfo(timeoutMs, releasing);
         } else {
           const fullToken = getXmlTag(xml, "token");
-          if (!fullToken || fullToken.length < 32) {
+          if (!fullToken || fullToken.length < 32 || !isRequestToken(fullToken)) {
             throw new Error("Failed to acquire CSRF token from /api/webserver/token");
           }
           this.tokens.push(fullToken.length > 32 ? fullToken.slice(-32) : fullToken);
