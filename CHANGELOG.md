@@ -98,6 +98,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: the password and search fields have a visible edge at 3:1 or more against the card on every palette, and the gauge and meter tracks are drawn stronger so the full scale shows (B20).
 - Web console: with "reduce motion" on, switching the theme (or the system switching day and night) no longer fades the whole page, and a new SMS jumps into view instead of gliding (B21).
 - Web console: a router with no temperature sensor reads "Not exposed by firmware" like the other firmware gaps on the status card (the detail is on hover), a data connection with no status code reads "Disconnected" instead of "Disconnected (?)", and the last two hand-typed dashes use the shared placeholder (B23).
+- Web console: a screen reader reads each signal gauge on its own scale with the reading and its level in words ("-95 dBm, Fair") instead of "-95, 0 to 100" (B24).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

@@ -597,6 +597,21 @@ describe("the console in a browser", () => {
     assert.match(temperature.title, /temperature sensor/);
   });
 
+  it("gives each signal gauge its own scale and its reading in words for a screen reader", async () => {
+    await signIn(page, live());
+    await page.waitUntil("document.querySelectorAll('#rfCard [role=meter]').length >= 3", "the signal gauges");
+    const meters = await page.evaluate<Array<Record<string, string | null>>>(
+      "[...document.querySelectorAll('#rfCard [role=meter]')].map((m) => Object.fromEntries(['aria-label', 'aria-valuemin', 'aria-valuemax', 'aria-valuenow', 'aria-valuetext'].map((a) => [a, m.getAttribute(a)])))"
+    );
+    const rsrp = meters.find((m) => m["aria-label"] === "RSRP");
+    assert.ok(rsrp, JSON.stringify(meters));
+    assert.ok(Number(rsrp["aria-valuemin"]) < 0 && Number(rsrp["aria-valuemax"]) < 0, "RSRP has a dBm scale, not 0 to 100");
+    for (const m of meters) {
+      assert.ok(m["aria-valuemin"] !== null && m["aria-valuemax"] !== null, JSON.stringify(m));
+      if (m["aria-valuenow"] !== null) assert.match(m["aria-valuetext"] ?? "", /^-?[\d.]+ dBm?, \S/, JSON.stringify(m));
+    }
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

@@ -1,6 +1,6 @@
 import type { HelpTopicId } from "../core/help.ts";
 import { DASH } from "../core/format.ts";
-import { type QualityLevel, type SignalMetric, gaugeFraction, qualityLevel } from "../core/rf.ts";
+import { METRIC_SCALES, type QualityLevel, type SignalMetric, gaugeFraction, qualityLevel } from "../core/rf.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { h, svg } from "./dom.ts";
@@ -49,7 +49,18 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
   );
   return h(
     "div",
-    { class: "flex flex-col items-center gap-1 min-w-0 w-full", attrs: { role: "meter", "aria-label": label, "aria-valuenow": value === null ? "" : String(value) } },
+    {
+      class: "flex flex-col items-center gap-1 min-w-0 w-full",
+      // The metric's own scale and the reading in words, so a screen reader does not say "0 to 100" (B24)
+      attrs: {
+        role: "meter",
+        "aria-label": label,
+        "aria-valuemin": String(METRIC_SCALES[metric].min),
+        "aria-valuemax": String(METRIC_SCALES[metric].max),
+        ...(value === null ? {} : { "aria-valuenow": String(value) }),
+        "aria-valuetext": value === null ? ctx.t("common.unknown") : `${Math.round(value * 10) / 10} ${unit}, ${qualityLabel(ctx, level)}`,
+      },
+    },
     h(
       "div",
       { class: `fs-gauge ${sizeClass}` },
