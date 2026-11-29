@@ -76,6 +76,7 @@ import { type RouterDraft, asksUsername, brandLabel, brandNote, brandOf, brandOp
 import { formatAgo, formatClock } from "../core/format.ts";
 import { pauseView } from "../core/pause-view.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
+import { saveQueue } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
 import { copyText } from "./clipboard.ts";
@@ -160,8 +161,6 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   let pauseMinutes = 30;
   let pauseBusy = false;
   let pairingInFlight = false;
-  let savingSwitches = false;
-  let savingBehaviour = false;
   /** The new token's permissions, and the token whose permissions are being edited (with the edit so far). */
   let draftPermissions: TokenPermission[] = [...DEFAULT_PERMISSIONS];
   let editing: { id: string; permissions: TokenPermission[] } | null = null;
@@ -1188,22 +1187,17 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   };
 
   // ---------------------------------------------------------------- behaviour (general, AI agents)
-  const saveBehaviour = (body: BehaviourOverrides): void => {
-    if (savingBehaviour) return;
-    savingBehaviour = true;
-    void ctx.api
-      .consoleBehaviour(body)
-      .then((next) => {
+  // A change made while another is saved goes with the next request: none is dropped. A refused
+  // change puts its control back to the stored value once nothing is left to send
+  const behaviourQueue = saveQueue<BehaviourOverrides>(
+    (body) =>
+      ctx.api.consoleBehaviour(body).then((next) => {
         summary = next;
         ctx.toast(t("switch_saved"), "success");
-      })
-      // A refused change puts the control back to the stored value
-      .catch(fail)
-      .finally(() => {
-        savingBehaviour = false;
-        render();
-      });
-  };
+      }, fail),
+    () => render()
+  );
+  const saveBehaviour = (body: BehaviourOverrides): void => behaviourQueue.save(body);
 
   const settingBlock = (label: string, control: HTMLElement, ...notes: Array<HTMLElement | null>): HTMLElement =>
     h("div", { class: "space-y-1.5" }, h("div", { class: "fs-label" }, label), control, ...notes);
@@ -1220,7 +1214,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
       ...options.map(([, text], index) => h("option", { attrs: { value: String(index) } }, text))
     );
     select.value = entry.source === "env" ? "env" : String(options.findIndex(([option]) => option === entry.value));
-    select.disabled = savingBehaviour;
+    select.disabled = behaviourQueue.busy;
     select.addEventListener("change", () => {
       select.disabled = true;
       const picked = select.value === "env" ? null : (options[Number(select.value)]?.[0] ?? null);
@@ -1243,7 +1237,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     if (!entry) return null;
     const box = h("input", { class: "input input-sm rounded-lg w-28 num", attrs: { type: "number", step: "1", min: String(off ? 0 : range.min), max: String(range.max), "aria-label": label }, data: { setting: key } });
     box.value = String(entry.value);
-    box.disabled = savingBehaviour;
+    box.disabled = behaviourQueue.busy;
     box.addEventListener("change", () => {
       const value = Number(box.value);
       if (box.value.trim() === "" || value === entry.value) {
@@ -1269,7 +1263,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     box.classList.replace("w-full", "w-28");
     box.setAttribute("aria-label", t("country_code"));
     box.dataset["setting"] = "defaultCountryCode";
-    box.disabled = savingBehaviour;
+    box.disabled = behaviourQueue.busy;
     box.addEventListener("change", () => {
       const raw = box.value.trim();
       if (raw === entry.value) return;
@@ -1346,22 +1340,15 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   };
 
   // ---------------------------------------------------------------- security
-  const saveSwitches = (body: { telegramReset?: boolean; metricsEnabled?: boolean | null }): void => {
-    if (savingSwitches) return;
-    savingSwitches = true;
-    void ctx.api
-      .consoleSwitches(body)
-      .then((next) => {
+  const switchQueue = saveQueue<{ telegramReset?: boolean; metricsEnabled?: boolean | null }>(
+    (body) =>
+      ctx.api.consoleSwitches(body).then((next) => {
         summary = next;
         ctx.toast(t("switch_saved"), "success");
-      })
-      .catch(fail)
-      // A refused change puts the control back to the stored value
-      .finally(() => {
-        savingSwitches = false;
-        render();
-      });
-  };
+      }, fail),
+    () => render()
+  );
+  const saveSwitches = (body: { telegramReset?: boolean; metricsEnabled?: boolean | null }): void => switchQueue.save(body);
 
   const securityTab = (): HTMLElement => {
     const s = summary;
@@ -1371,7 +1358,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     if (s.telegram.configured) {
       toggle = h("input", { class: "toggle toggle-sm toggle-primary mt-0.5", attrs: { type: "checkbox" } });
       toggle.checked = s.telegram.resetEnabled;
-      toggle.disabled = savingSwitches;
+      toggle.disabled = switchQueue.busy;
       reset = h(
         "label",
         { class: "flex items-start gap-3 cursor-pointer" },
@@ -1387,19 +1374,17 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
       h("option", { attrs: { value: "off" } }, t("metrics_off"))
     );
     metrics.value = s.metrics.source === "env" ? "env" : s.metrics.enabled ? "on" : "off";
-    metrics.disabled = savingSwitches;
-    const disableControls = (): void => {
-      if (toggle) toggle.disabled = true;
-      metrics.disabled = true;
-    };
+    metrics.disabled = switchQueue.busy;
+    // The control changed waits for its save; the other stays free (its change goes with the next request)
     if (toggle) {
-      toggle.addEventListener("change", () => {
-        disableControls();
-        saveSwitches({ telegramReset: toggle.checked });
+      const reset = toggle;
+      reset.addEventListener("change", () => {
+        reset.disabled = true;
+        saveSwitches({ telegramReset: reset.checked });
       });
     }
     metrics.addEventListener("change", () => {
-      disableControls();
+      metrics.disabled = true;
       saveSwitches({ metricsEnabled: metrics.value === "env" ? null : metrics.value === "on" });
     });
     return h(
@@ -1550,8 +1535,6 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     minted = null;
     pairing = null;
     pairingInFlight = false;
-    savingSwitches = false;
-    savingBehaviour = false;
     agentToken = null;
     agentSms = true;
     agentBusy = false;

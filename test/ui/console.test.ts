@@ -367,6 +367,21 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("saves two settings changed one after the other, the second while the first is on its way", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "General");
+    const type = (key: string, value: string): string =>
+      `(() => { const box = document.querySelector(${literal(`#settingsDialog input[data-setting="${key}"]`)}); box.value = ${literal(value)}; box.dispatchEvent(new Event('change')); return true; })()`;
+    // One task: the second change comes before the first save has answered
+    await page.evaluate(`${type("alertRsrpThresholdDbm", "-111")} && ${type("alertSinrThresholdDb", "-3")}`);
+    await until(() => d.stack.settings.behaviourOverrides.alertSinrThresholdDb === -3, "the second change saved");
+    assert.equal(d.stack.settings.behaviourOverrides.alertRsrpThresholdDbm, -111);
+    await page.waitUntil(`document.querySelector('#settingsDialog input[data-setting="alertSinrThresholdDb"]')?.value === '-3' && !document.querySelector('#settingsDialog input[data-setting="alertSinrThresholdDb"]').disabled`, "both shown as saved");
+    assert.equal(await page.evaluate<string>(`document.querySelector('#settingsDialog input[data-setting="alertRsrpThresholdDbm"]').value`), "-111");
+    await closeDialogs(page);
+  });
+
   it("lists the Telegram chats with how they were linked and unlinks one", async () => {
     const d = live();
     const bot = d.stack.telegramBot;
