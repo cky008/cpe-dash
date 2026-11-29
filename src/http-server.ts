@@ -15,7 +15,7 @@ import { HttpPayloadError } from "./control-error.ts";
 import { CpeControlValidationError } from "./cpe-domain.ts";
 import { type AuditActor, type AuditLog, runAsActor } from "./audit-log.ts";
 import { tokenMay, validateNewPassword } from "./console-policy.ts";
-import { type BearerIdentity, type ConsoleSettings, verifyResetLoginProof } from "./console-settings.ts";
+import { type BearerIdentity, type ConsoleSettings, ResetLoginProofs } from "./console-settings.ts";
 import {
   type CredentialVerdict,
   HttpAuthGuard,
@@ -83,6 +83,7 @@ export class FengSuiHttpServer {
   /** The HTTP servers behind `#server` (one, or three with TLS), whose connections a close ends. */
   #apps: Array<http.Server | https.Server> = [];
   readonly #auth: HttpAuthGuard;
+  readonly #resetProofs = new ResetLoginProofs();
   readonly settings: ConsoleSettings;
   readonly #audit: AuditLog | null;
   readonly #log: (line: string) => void;
@@ -473,7 +474,7 @@ export class FengSuiHttpServer {
     if (pathname === "/api/setup/reset-code" && method === "POST") {
       const loopback = clientIp === "127.0.0.1" || clientIp === "::1" || clientIp === "::ffff:127.0.0.1";
       const proof = typeof req.headers["x-fengsui-proof"] === "string" ? req.headers["x-fengsui-proof"] : "";
-      const verdict = this.#auth.guard(bucketKey, loopback && verifyResetLoginProof(this.#config.dataEncryptionKey, proof, Date.now()));
+      const verdict = this.#auth.guard(bucketKey, loopback && this.#resetProofs.accept(this.#config.dataEncryptionKey, proof, Date.now()));
       if (!verdict.ok) {
         this.#sendAuthRejection(res, verdict, this.#apiAuthMessages(locale));
         return;

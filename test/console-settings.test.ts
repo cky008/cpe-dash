@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { ConsoleSettings, PAIRING_CODE_TTL_MS, RESET_CODE_TTL_MS, hashLogin, resetLoginProof, verifyLogin, verifyResetLoginProof } from "../src/console-settings.ts";
+import { ConsoleSettings, PAIRING_CODE_TTL_MS, RESET_CODE_TTL_MS, ResetLoginProofs, hashLogin, resetLoginProof, verifyLogin, verifyResetLoginProof } from "../src/console-settings.ts";
 import { DataFormatTooNewError, StorageCipher } from "../src/encrypted-file.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
@@ -314,6 +314,17 @@ describe("console settings store", () => {
     assert.equal(verifyResetLoginProof("other_key", proof, now), false, "another key");
     assert.equal(verifyResetLoginProof("data_key", proof.replace(/.$/, (c) => (c === "0" ? "1" : "0")), now), false, "tampered");
     for (const bad of ["", "x", "123.zz", `${now}.`, `abc.${"0".repeat(64)}`]) assert.equal(verifyResetLoginProof("data_key", bad, now), false, bad);
+  });
+
+  it("takes each reset-login proof once, and forgets it once its minute has passed (audit 1.6)", () => {
+    const now = Date.parse("2026-11-02T10:00:00.000Z");
+    const proofs = new ResetLoginProofs();
+    const proof = resetLoginProof("data_key", now);
+    assert.equal(proofs.accept("other_key", proof, now), false, "a proof that fails is not spent");
+    assert.equal(proofs.accept("data_key", proof, now + 1_000), true);
+    assert.equal(proofs.accept("data_key", proof, now + 2_000), false, "the same proof again, within its minute");
+    assert.equal(proofs.accept("data_key", resetLoginProof("data_key", now + 3_000), now + 3_000), true, "a new proof from the host");
+    assert.equal(proofs.accept("data_key", proof, now + 61_000), false, "stale as well");
   });
 });
 

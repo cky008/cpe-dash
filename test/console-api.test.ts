@@ -249,6 +249,11 @@ describe("console settings after an upgrade (.env imported)", () => {
       const direct = await ask({});
       assert.equal(direct.status, 200, "cpe-dash reset-login on the host itself");
       assert.match(String(((await direct.json()) as { code: string }).code), /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+      // A millisecond on, so it is never the proof just answered (both could fall in the same one)
+      const proof = resetLoginProof(fx.stack.config.dataEncryptionKey, Date.now() + 1);
+      const once = (): Promise<Response> => fetch(`${base}/api/setup/reset-code`, { method: "POST", headers: { "X-FengSui-Proof": proof } });
+      assert.equal((await once()).status, 200);
+      assert.equal((await once()).status, 401, "the same proof a second time gets no second code");
     } finally {
       await fx.cleanup();
     }

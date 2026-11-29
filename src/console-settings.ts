@@ -639,3 +639,20 @@ export function verifyResetLoginProof(dataKey: string, proof: string, nowMs: num
   return crypto.timingSafeEqual(Buffer.from(mac, "hex"), Buffer.from(expected, "hex"));
 }
 
+
+/**
+ * Reset-login proofs already answered: each is taken once, so a proof copied off the host within its
+ * minute gets no second reset code. Entries leave once the window has passed.
+ */
+export class ResetLoginProofs {
+  #spent = new Map<string, number>();
+
+  accept(dataKey: string, proof: string, nowMs: number): boolean {
+    for (const [mac, issuedMs] of this.#spent) if (Math.abs(nowMs - issuedMs) > RESET_PROOF_WINDOW_MS) this.#spent.delete(mac);
+    if (!verifyResetLoginProof(dataKey, proof, nowMs)) return false;
+    const [ts, mac = ""] = proof.split(".");
+    if (this.#spent.has(mac)) return false;
+    this.#spent.set(mac, Number(ts));
+    return true;
+  }
+}
