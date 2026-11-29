@@ -197,6 +197,19 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 When you need `PEER_DISCOVERY_ENABLED`: uncomment the `network_mode: host` line, delete `ports:` and the line under it, and run `docker compose up -d`. The console is on port `18384` of the host; to change it, change `WEB_PORT=18384` under `environment:`. With host networking the container shares the host's network, so you lose a layer of isolation.
 
+### The health check
+
+The image checks `GET /api/health` every 30 seconds, and Docker shows the container as `healthy` or `unhealthy`. Two things to know:
+
+- With `WEB_ENABLED=false` in `.env` (polling and notifications only), there is no web server to answer, so the container stays `unhealthy` although it works. Turn the check off under `cpe-dash:`:
+
+  ```yaml
+      healthcheck:
+        disable: true
+  ```
+
+- `restart: unless-stopped` restarts a container that exits, not one that is `unhealthy`: Docker only reports the state. A daemon that stops answering keeps running until you restart it (`docker compose restart cpe-dash`). Tools that restart unhealthy containers exist, but they need access to the Docker socket, which gives them control of the host, so the compose file does not add one.
+
 ### Limit processes on Linux other than Synology
 
 Uncomment `# pids_limit: 256` and run `docker compose up -d`.

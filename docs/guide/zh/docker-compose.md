@@ -197,6 +197,19 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 需要 `PEER_DISCOVERY_ENABLED` 时：取消 `network_mode: host` 一行的注释，删掉 `ports:` 和它下面的一行，再运行 `docker compose up -d`。控制台在宿主机的 `18384` 端口；要换端口，改 `environment:` 下的 `WEB_PORT=18384`。主机网络下容器和宿主机共用网络，少了一层隔离。
 
+### 健康检查
+
+镜像每 30 秒请求一次 `GET /api/health`，Docker 据此把容器显示为 `healthy`（健康）或 `unhealthy`（不健康）。有两点要知道：
+
+- `.env` 里设了 `WEB_ENABLED=false`（只做采集、短信同步和通知）时，没有网页服务来应答，容器明明在正常工作，却一直显示不健康。在 `cpe-dash:` 下关掉检查：
+
+  ```yaml
+      healthcheck:
+        disable: true
+  ```
+
+- `restart: unless-stopped` 只在容器退出时重启它，不会因为「不健康」重启：Docker 只报告这个状态。守护进程不再应答时，它会一直运行，直到你手动重启（`docker compose restart cpe-dash`）。有一些工具会自动重启不健康的容器，但它们要访问 Docker 套接字，等于拿到了整台主机的控制权，所以 compose 文件里没有加。
+
 ### 在群晖以外的 Linux 上限制进程数
 
 取消 `# pids_limit: 256` 的注释，再运行 `docker compose up -d`。
