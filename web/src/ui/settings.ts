@@ -76,7 +76,7 @@ import { type RouterDraft, asksUsername, brandLabel, brandNote, brandOf, brandOp
 import { formatAgo, formatClock } from "../core/format.ts";
 import { pauseView } from "../core/pause-view.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
-import { saveQueue } from "../core/settings-guard.ts";
+import { type RiskyChange, riskyChange, saveQueue } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
 import { copyText } from "./clipboard.ts";
@@ -1199,6 +1199,26 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   );
   const saveBehaviour = (body: BehaviourOverrides): void => behaviourQueue.save(body);
 
+  const RISK_TEXT: Readonly<Record<RiskyChange["kind"], { title: SettingsTextKey; body: SettingsTextKey[]; action: SettingsTextKey; tone: "warning" | "error" }>> = {
+    "trash-shorter": { title: "risk_trash_title", body: ["risk_trash_body"], action: "risk_trash_action", tone: "error" },
+    "trash-off": { title: "risk_trash_off_title", body: ["risk_trash_off_body"], action: "risk_trash_off_action", tone: "error" },
+    "agent-writes": { title: "risk_agent_writes_title", body: ["agent_writes_note", "risk_agent_writes_body"], action: "risk_agent_writes_action", tone: "warning" },
+    "agent-access": { title: "risk_agent_access_title", body: ["agent_access_note", "risk_agent_access_body"], action: "risk_agent_access_action", tone: "warning" },
+    "agent-sms-full": { title: "risk_agent_sms_title", body: ["agent_sms_note", "risk_agent_sms_body"], action: "risk_agent_sms_action", tone: "warning" },
+    "send-any": { title: "risk_send_any_title", body: ["risk_send_any_body"], action: "risk_send_any_action", tone: "warning" },
+    unmask: { title: "risk_unmask_title", body: ["redact_api_note", "risk_unmask_body"], action: "risk_unmask_action", tone: "warning" },
+  };
+  /**
+   * Save a behaviour change; one that clears data or gives agents and tokens more is asked about
+   * first (`next` is the value it puts in effect, `.env`'s for a return to it). A "no" shows the stored value again.
+   */
+  const saveAsked = (key: BehaviourKey, body: BehaviourOverrides, next: unknown): void => {
+    const risk = riskyChange(key, next, summary?.behaviour[key]?.value);
+    if (!risk) return saveBehaviour(body);
+    const text = RISK_TEXT[risk.kind];
+    void ctx.confirm({ title: t(text.title), body: text.body.map((key) => t(key)), confirmLabel: t(text.action), tone: text.tone }).then((yes) => (yes ? saveBehaviour(body) : render()));
+  };
+
   const settingBlock = (label: string, control: HTMLElement, ...notes: Array<HTMLElement | null>): HTMLElement =>
     h("div", { class: "space-y-1.5" }, h("div", { class: "fs-label" }, label), control, ...notes);
 
@@ -1218,7 +1238,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     select.addEventListener("change", () => {
       select.disabled = true;
       const picked = select.value === "env" ? null : (options[Number(select.value)]?.[0] ?? null);
-      saveBehaviour({ [key]: picked } as BehaviourOverrides);
+      saveAsked(key, { [key]: picked } as BehaviourOverrides, picked ?? entry.envValue);
     });
     return settingBlock(label, select, note ? h("p", { class: "text-xs muted" }, note) : null);
   };
@@ -1227,7 +1247,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   const sourceLine = (key: BehaviourKey, shown: string): HTMLElement => {
     const entry = summary?.behaviour[key];
     return entry?.source === "console"
-      ? h("p", { class: "text-xs faint" }, t("set_here"), " · ", button(t("back_to_env"), "btn-link btn-xs px-0 h-auto min-h-0", () => saveBehaviour({ [key]: null } as BehaviourOverrides)))
+      ? h("p", { class: "text-xs faint" }, t("set_here"), " · ", button(t("back_to_env"), "btn-link btn-xs px-0 h-auto min-h-0", () => saveAsked(key, { [key]: null } as BehaviourOverrides, entry.envValue)))
       : h("p", { class: "text-xs faint" }, t("from_env", { value: shown }));
   };
 
@@ -1250,7 +1270,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
         return;
       }
       box.disabled = true;
-      saveBehaviour({ [key]: value } as BehaviourOverrides);
+      saveAsked(key, { [key]: value } as BehaviourOverrides, value);
     });
     const envShown = off && entry.envValue === 0 ? t("off") : `${entry.envValue} ${unit}`;
     return settingBlock(label, h("div", { class: "flex items-center gap-2" }, box, h("span", { class: "text-xs muted" }, unit)), h("p", { class: "text-xs muted" }, note), sourceLine(key, envShown));

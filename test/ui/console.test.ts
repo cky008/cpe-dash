@@ -356,7 +356,11 @@ describe("the console in a browser", () => {
     // The agents' master switch, then a window typed on the General tab
     const pick = (key: string, value: string): string =>
       `(() => { const s = document.querySelector(${literal(`#settingsDialog select[data-setting="${key}"]`)}); s.value = ${literal(value)}; s.dispatchEvent(new Event('change')); return true; })()`;
+    // Letting agents change the router is asked about first, by what it allows
     await page.evaluate(pick("agentWrites", "0"));
+    await page.waitUntil(isOpen("confirmDialog"), "the agents' writes confirmation");
+    assert.equal(await page.evaluate<string>("document.getElementById('confirmOk').textContent.trim()"), "Allow router changes");
+    await page.click("#confirmOk");
     await page.waitUntil(`document.querySelector('#settingsDialog select[data-setting="agentWrites"]')?.value === '0' && !document.querySelector('#settingsDialog select[data-setting="agentWrites"]').disabled`, "the switch saved");
     assert.equal(d.stack.settings.behaviourOverrides.agentWrites, true);
     await openSettings(page, "General");
@@ -364,6 +368,14 @@ describe("the console in a browser", () => {
     await page.waitUntil(`document.querySelector('#settingsDialog input[data-setting="lockRollbackAfterMin"]')?.value === '15' && document.querySelector('#settingsDialog')?.textContent.includes('Follow .env again')`, "the window saved");
     assert.equal(d.stack.settings.behaviourOverrides.lockRollbackAfterMin, 15);
     assert.equal(d.stack.selfHeal?.lockRollbackAfterMs, 15 * 60_000, "the running watchdog follows at once");
+    // A shorter trash clears what is older: a "no" keeps the days and the messages
+    const days = await page.evaluate<string>(`document.querySelector('#settingsDialog input[data-setting="smsTrashDays"]').value`);
+    await page.evaluate(`(() => { const box = document.querySelector('#settingsDialog input[data-setting="smsTrashDays"]'); box.value = '1'; box.dispatchEvent(new Event('change')); return true; })()`);
+    await page.waitUntil(isOpen("confirmDialog"), "the shorter trash confirmation");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmBody').textContent"), /deleted for good at once/);
+    await page.click("#confirmCancel");
+    await page.waitUntil(`document.querySelector('#settingsDialog input[data-setting="smsTrashDays"]')?.value === ${literal(days)}`, "the days shown again");
+    assert.equal(d.stack.settings.behaviourOverrides.smsTrashDays, undefined);
     await closeDialogs(page);
   });
 

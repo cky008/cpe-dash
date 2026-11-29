@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { saveQueue } from "../web/src/core/settings-guard.ts";
+import { riskyChange, saveQueue } from "../web/src/core/settings-guard.ts";
 
 /** A request that ends when the test says so. */
 function deferred(): { promise: Promise<void>; resolve(): void; reject(err: Error): void } {
@@ -62,5 +62,29 @@ describe("the settings dialog's saves", () => {
     await tick();
     assert.deepEqual(sent, [{ a: 1 }, { b: 2 }]);
     assert.equal(settled, 1);
+  });
+});
+
+describe("the behaviour changes asked about first", () => {
+  it("asks before a shorter trash clears what is older, and before the trash keeps nothing", () => {
+    assert.deepEqual(riskyChange("smsTrashDays", 3, 30), { kind: "trash-shorter", days: 3 });
+    assert.deepEqual(riskyChange("smsTrashDays", 0, 30), { kind: "trash-off" });
+    assert.equal(riskyChange("smsTrashDays", 60, 30), null, "a longer trash clears nothing");
+    assert.equal(riskyChange("smsTrashDays", 30, 30), null);
+    assert.equal(riskyChange("smsTrashDays", 7, 0), null, "an empty trash has nothing to clear");
+  });
+
+  it("asks before agents and tokens get more, not before they get less", () => {
+    assert.deepEqual(riskyChange("agentWrites", true, false), { kind: "agent-writes" });
+    assert.equal(riskyChange("agentWrites", false, true), null);
+    assert.deepEqual(riskyChange("agentAccessControl", true, false), { kind: "agent-access" });
+    assert.equal(riskyChange("agentAccessControl", false, true), null);
+    assert.deepEqual(riskyChange("agentSms", "full", "read"), { kind: "agent-sms-full" });
+    assert.equal(riskyChange("agentSms", "read", "full"), null);
+    assert.deepEqual(riskyChange("agentSmsSendPolicy", "any", "known"), { kind: "send-any" });
+    assert.equal(riskyChange("agentSmsSendPolicy", "known", "any"), null);
+    assert.deepEqual(riskyChange("redactApi", false, true), { kind: "unmask" });
+    assert.equal(riskyChange("redactApi", true, false), null);
+    assert.equal(riskyChange("alertsEnabled", false, true), null, "other settings are saved as they are");
   });
 });

@@ -105,7 +105,7 @@ Agents can only read by default. For an agent to change anything, all three cond
 
 ### The matching switch
 
-Turn it on under Settings → Tokens & AI; it applies at once. You can also set it in `.env`: a switch you never changed in the console follows `.env`, one you changed there wins, and "Follow .env" hands it back.
+Turn it on under Settings → Tokens & AI; it applies at once. Before it turns on "Let agents change the router" or "Let agents manage devices' internet access", sets SMS access to read and write or sending to any number, or turns "Mask data for tokens" off, the console asks once; a change the other way is not asked about. You can also set it in `.env`: a switch you never changed in the console follows `.env`, one you changed there wins, and "Follow .env" hands it back.
 
 | What the agent should be able to do | Turn on in the console | Or set in `.env` |
 | :--- | :--- | :--- |
