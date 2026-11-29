@@ -2119,3 +2119,14 @@ dialog::backdrop {
     width: 100%;
   }
 }
+
+/*
+ * 1280 to 1535 px (B25): the four short top cards share one row from xl, as they already did from 2xl,
+ * instead of two rows of two with half of each card empty. Set here rather than on the section's
+ * classes so the markup around it stays as it is.
+ */
+@media (min-width: 80rem) {
+  #dashboardView > section:has(> #caCard) {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
