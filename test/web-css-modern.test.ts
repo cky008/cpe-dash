@@ -78,3 +78,14 @@ describe("console stylesheet: individual transforms", () => {
     assert.doesNotMatch(rule(".nav-item"), /transform/, "nothing ever moves a nav item");
   });
 });
+
+describe("console stylesheet: text wrapping", () => {
+  it("balances short headings and keeps paragraphs free of a lone last word", () => {
+    assert.match(CSS, /:where\(dialog h2, dialog h3, main h2, main h3\) \{\s*text-wrap: balance;\s*\}/);
+    assert.match(CSS, /:where\(\.fs-notice, \.fs-banner, dialog p, \.bubble\) \{\s*text-wrap: pretty;\s*\}/);
+  });
+
+  it("never balances everything, which would cost layout on every element", () => {
+    assert.doesNotMatch(CSS, /(^|\n)\s*(\*|html|body)\s*\{[^}]*text-wrap: balance/);
+  });
+});
