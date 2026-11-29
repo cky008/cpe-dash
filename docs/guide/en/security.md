@@ -34,7 +34,7 @@ Plain HTTP can be read by any device on the same network, including a compromise
 2. In `.env`, set `TLS_CERT_FILE=/app/data/tls/cert.pem` and `TLS_KEY_FILE=/app/data/tls/key.pem` (paths inside the container), then recreate the container.
 3. Open `https://<nas-ip>:18384`. The daemon's log shows the certificate's SHA-256 fingerprint at start-up: with a self-signed certificate, compare it with the one your browser shows before you trust it.
 
-HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine itself (the container's health check and the `cpe-dash` commands use it); any other device is sent to the HTTPS address. Over HTTPS the login cookie carries `Secure`.
+HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine itself (the container's health check and the `cpe-dash` commands use it); any other device is sent to the HTTPS address. Over HTTPS the login cookie is `__Host-fengsui_sid` with `Secure`, so other services on the same host cannot read or set it; you sign in again once after turning HTTPS on.
 
 <a id="reverse-proxy"></a>
 
@@ -44,7 +44,7 @@ HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine 
 2. Set `TRUSTED_PROXIES` to the **exact IP address** of your reverse proxy. FengSui trusts the real client IP address and HTTPS indicators only for requests originating from this address.
    - If the proxy and FengSui run on the same machine and FengSui uses host networking: keep the default `127.0.0.1,::1`.
    - If the proxy runs in a separate Docker container: specify the proxy container's address inside the Docker network, such as `172.18.0.2`.
-3. Once configured correctly, login cookies automatically receive the `Secure` flag, and login rate limiting applies to the actual client IP address.
+3. Once configured correctly, the login cookie becomes `__Host-fengsui_sid` with the `Secure` flag, and login rate limiting applies to the actual client IP address.
 
 > [!WARNING]
 > If `TRUSTED_PROXIES` is configured incorrectly, all visitors appear to arrive from the proxy IP address: failed login rate limits affect all users, and cookies will lack the `Secure` flag.

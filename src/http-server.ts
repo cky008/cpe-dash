@@ -461,7 +461,7 @@ export class FengSuiHttpServer {
       }
       this.#sendJson(res, 200, {
         ok: true,
-        authenticated: this.#auth.authenticateCookie(req, bucketKey) !== null,
+        authenticated: this.#auth.authenticateCookie(req, bucketKey, isHttps) !== null,
         locale,
         setupRequired: !this.settings.loginConfigured,
       } satisfies AuthStatusResponse);
@@ -548,7 +548,7 @@ export class FengSuiHttpServer {
         this.#sendJson(res, 403, { ok: false, errorCode: "CSRF_REJECTED", message: t(locale, "auth.csrf_rejected") });
         return;
       }
-      const session = this.#auth.authenticateCookie(req, bucketKey);
+      const session = this.#auth.authenticateCookie(req, bucketKey, isHttps);
       if (session) {
         this.#auth.revokeSession(session.id);
         this.sseBus.disconnectBySessionId(session.id);
@@ -575,7 +575,7 @@ export class FengSuiHttpServer {
       }
       identity = verdict.identity;
     } else {
-      session = this.#auth.authenticateCookie(req, bucketKey);
+      session = this.#auth.authenticateCookie(req, bucketKey, isHttps);
       if (!session) {
         this.#sendJson(res, 401, { ok: false, errorCode: "UNAUTHORIZED", message: authMessages.unauthorized });
         return;

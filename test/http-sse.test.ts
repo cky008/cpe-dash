@@ -656,7 +656,7 @@ function httpsRequest(url: string, init: { method?: string; headers?: Record<str
 }
 
 describe("FengSuiHttpServer over HTTPS (TLS_CERT_FILE / TLS_KEY_FILE)", () => {
-  it("serves HTTPS and loopback plain HTTP on one port, and logs the certificate's fingerprint", async () => {
+  it("serves HTTPS and loopback plain HTTP on one port, and signs in with a Secure __Host- cookie only over HTTPS", async () => {
     const identity = selfSignedCertificate("localhost");
     const logged: string[] = [];
     const fx = await createTestHttpServer({ tls: identity, log: (line) => logged.push(line) });
@@ -667,6 +667,22 @@ describe("FengSuiHttpServer over HTTPS (TLS_CERT_FILE / TLS_KEY_FILE)", () => {
       assert.equal(health.status, 200);
       assert.equal((await fetch(`${fx.baseUrl}/api/health`)).status, 200, "the health check and the CLI still ask over loopback HTTP");
 
+      const login = await httpsRequest(`${secureBase}/api/auth/login`, {
+        method: "POST",
+        ca: identity.cert,
+        headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: secureBase },
+        body: JSON.stringify(asSent("POST", "/api/auth/login", { token: fx.apiToken })),
+      });
+      assert.equal(login.status, 200, login.body);
+      const setCookie = (login.headers["set-cookie"] ?? []).join("\n");
+      assert.match(setCookie, /^__Host-fengsui_sid=[0-9a-f]{64}; HttpOnly; SameSite=Strict; Path=\/; Max-Age=\d+; Secure$/);
+      const sid = /__Host-fengsui_sid=([0-9a-f]{64})/.exec(setCookie)?.[1] ?? "";
+      const status = async (cookie: string) =>
+        JSON.parse((await httpsRequest(`${secureBase}/api/auth/status`, { ca: identity.cert, headers: { Cookie: cookie } })).body) as { authenticated: boolean };
+      assert.equal((await status(`__Host-fengsui_sid=${sid}`)).authenticated, true);
+      assert.equal((await status(`fengsui_sid=${sid}`)).authenticated, false, "over HTTPS the cookie without the prefix counts for nothing");
+      const plainStatus = (await (await fetch(`${fx.baseUrl}/api/auth/status`, { headers: { Cookie: `__Host-fengsui_sid=${sid}` } })).json()) as { authenticated: boolean };
+      assert.equal(plainStatus.authenticated, false, "nor does the HTTPS cookie over plain HTTP");
     } finally {
       await fx.cleanup();
     }
@@ -1091,7 +1107,10 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
       });
       assert.equal(resHttpsLogin.status, 200);
       const secureCookie = resHttpsLogin.headers.get("set-cookie") ?? "";
-      assert.match(secureCookie, /Secure/);
+      assert.match(secureCookie, /^__Host-fengsui_sid=[0-9a-f]{64};.*; Secure$/, "behind an HTTPS proxy too, the cookie is kept to this origin");
+      const proxiedSid = /__Host-fengsui_sid=([0-9a-f]{64})/.exec(secureCookie)?.[1] ?? "";
+      const proxiedStatus = await fetch(`${fx.baseUrl}/api/auth/status`, { headers: { Cookie: `__Host-fengsui_sid=${proxiedSid}`, "X-Forwarded-Proto": "https" } });
+      assert.equal(((await proxiedStatus.json()) as { authenticated: boolean }).authenticated, true);
     } finally {
       await fx.cleanup();
     }

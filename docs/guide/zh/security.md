@@ -34,7 +34,7 @@ order: 17
 2. 在 `.env` 里设置 `TLS_CERT_FILE=/app/data/tls/cert.pem` 和 `TLS_KEY_FILE=/app/data/tls/key.pem`（容器内的路径），然后重建容器。
 3. 打开 `https://<NAS 地址>:18384`。守护进程启动时会在日志里打印证书的 SHA-256 指纹；用自签名证书时，先和浏览器显示的指纹比对一致再信任。
 
-HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器的健康检查和 `cpe-dash` 命令用它），其他设备会被转到 HTTPS 地址。HTTPS 下登录 Cookie 带 `Secure`。
+HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器的健康检查和 `cpe-dash` 命令用它），其他设备会被转到 HTTPS 地址。HTTPS 下登录 Cookie 改名为 `__Host-fengsui_sid` 并带 `Secure`，同一台主机上的其他服务读不到也改不了它；打开 HTTPS 后需要重新登录一次。
 
 <a id="reverse-proxy"></a>
 
@@ -44,7 +44,7 @@ HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器�
 2. 在 `TRUSTED_PROXIES` 里写上反向代理的 **准确 IP**。只有来自这个地址的请求，烽燧才会相信它带来的真实客户端地址和 HTTPS 标记。
    - 代理和烽燧在同一台机器、且烽燧用 host 网络：保持默认的 `127.0.0.1,::1`。
    - 代理在另一个 Docker 容器里：写代理容器在 Docker 网络里的地址，例如 `172.18.0.2`。
-3. 设置正确后，登录 Cookie 会自动加上 `Secure`，登录限流也会按真实客户端计算。
+3. 设置正确后，登录 Cookie 会改名为 `__Host-fengsui_sid` 并加上 `Secure`，登录限流也会按真实客户端计算。
 
 > [!WARNING]
 > 如果 `TRUSTED_PROXIES` 没设对，所有访问者在烽燧看来都来自代理的地址：登录失败的限流会作用于所有人，Cookie 也不会带 `Secure`。

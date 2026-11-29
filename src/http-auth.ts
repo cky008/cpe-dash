@@ -4,6 +4,12 @@ import type { BearerIdentity } from "./console-settings.ts";
 import type { AppConfig } from "./types.ts";
 
 export const SESSION_COOKIE_NAME = "fengsui_sid";
+/** The session cookie over HTTPS: `__Host-` keeps it to this exact origin (no Domain, Secure, Path=/), so another service on the same host cannot set or share it. */
+export const SECURE_SESSION_COOKIE_NAME = "__Host-fengsui_sid";
+
+function sessionCookieName(isHttps: boolean): string {
+  return isHttps ? SECURE_SESSION_COOKIE_NAME : SESSION_COOKIE_NAME;
+}
 const MAX_ACTIVE_SESSIONS = 128;
 const MAX_TRACKED_BUCKETS = 4096;
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
@@ -205,9 +211,9 @@ export class HttpAuthGuard {
     return parsedOrigin.host.toLowerCase() === validatedHost.toLowerCase();
   }
 
-  /** The live cookie session for this request (bound to its IP bucket), or `null`. */
-  authenticateCookie(req: IncomingMessage, bucketKey: string): WebSessionRecord | null {
-    const sid = parseCookiesNullProto(req.headers.cookie)[SESSION_COOKIE_NAME];
+  /** The live cookie session for this request (bound to its IP bucket), or `null`. Over HTTPS only the `__Host-` cookie counts. */
+  authenticateCookie(req: IncomingMessage, bucketKey: string, isHttps: boolean): WebSessionRecord | null {
+    const sid = parseCookiesNullProto(req.headers.cookie)[sessionCookieName(isHttps)];
     if (!sid || !/^[0-9a-f]{64}$/.test(sid)) return null;
     const record = this.#sessions.get(sid);
     if (!record) return null;
@@ -220,8 +226,11 @@ export class HttpAuthGuard {
 
   /** Start a fresh session (rotating any previous one presented by the request: no fixation). */
   createSession(req: IncomingMessage, clientBucket: string): WebSessionRecord {
-    const previous = parseCookiesNullProto(req.headers.cookie)[SESSION_COOKIE_NAME];
-    if (previous) this.#sessions.delete(previous);
+    const cookies = parseCookiesNullProto(req.headers.cookie);
+    for (const name of [SESSION_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME]) {
+      const previous = cookies[name];
+      if (previous) this.#sessions.delete(previous);
+    }
     const nowMs = Date.now();
     for (const [id, rec] of this.#sessions.entries()) {
       if (nowMs >= rec.expiresAtMs) this.#sessions.delete(id);
@@ -258,7 +267,7 @@ export class HttpAuthGuard {
 
   sessionCookie(sessionId: string, maxAgeSec: number, isHttps: boolean): string {
     const parts = [
-      `${SESSION_COOKIE_NAME}=${sessionId}`,
+      `${sessionCookieName(isHttps)}=${sessionId}`,
       "HttpOnly",
       "SameSite=Strict",
       "Path=/",
