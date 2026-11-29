@@ -118,7 +118,9 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   const nonDialable = h("div", { class: "px-6 py-4 text-xs muted flex items-center justify-center gap-1.5" });
   const chatHeader = h("header", { class: "px-4 md:px-6 pt-4 pb-3 flex items-center gap-3 shrink-0 border-b border-base-content/[0.06]" });
   const chatEmpty = h("div", { class: "flex-1 flex flex-col items-center justify-center gap-5 p-8 text-center anim-fade" });
-  const chatActive = h("div", { class: "hidden flex-1 flex flex-col min-h-0" }, chatHeader, messagesList, noticeSlot, nonDialable, replyForm);
+  // A message that arrives in the open conversation is read out from here (the list itself is redrawn whole)
+  const arrivals = h("div", { class: "sr-only", attrs: { "aria-live": "polite", "aria-atomic": "true" }, data: { smsArrivals: "1" } });
+  const chatActive = h("div", { class: "hidden flex-1 flex flex-col min-h-0" }, chatHeader, messagesList, arrivals, noticeSlot, nonDialable, replyForm);
   /** The two panes as built here (again after a router without SMS made way for one that has it). */
   const mountPanes = (): void => {
     mount(listPane, listHeader, threadList, fab);
@@ -515,6 +517,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     const nodes: HTMLElement[] = [];
     let lastDay = "";
     const msgs = detail.messages;
+    const arrived: EnrichedSmsMessage[] = [];
     msgs.forEach((m, idx) => {
       const day = m.date.split(" ")[0] ?? "";
       if (day !== lastDay) {
@@ -530,6 +533,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
       const out = m.direction === "out";
       const isNew = !isSwitch && !renderedUids.has(m.uid);
       renderedUids.add(m.uid);
+      if (isNew && !out) arrived.push(m);
       const meta: Array<string | HTMLElement> = [m.date.split(" ")[1]?.slice(0, 5) ?? ""];
       if (m.isUnread) meta.push(h("span", { class: "text-primary font-medium" }, ctx.t("chat.unread")));
       if (m.pending) meta.push(h("span", { class: "text-warning font-medium" }, ctx.t("chat.pending")));
@@ -546,6 +550,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
         h(
           "div",
           { class: `group flex flex-col ${out ? "items-end" : "items-start"} ${sameAsPrev ? "mt-0.5" : "mt-3"} ${isNew ? "anim-pop-in" : ""}` },
+          // Who wrote it and when, for a screen reader: the bubble's side and colour say it only to the eye
+          h("span", { class: "sr-only" }, ctx.t("chat.said_by", { who: out ? ctx.t("chat.me_name") : title, time: m.date })),
           h(
             "div",
             { class: `flex items-center gap-1.5 max-w-[85%] sm:max-w-[72%] ${out ? "flex-row-reverse" : ""}` },
@@ -562,6 +568,9 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
       );
     });
     mount(messagesList, h("div", { class: "mx-auto max-w-3xl px-5 md:px-8 pt-2 pb-6" }, ...nodes));
+    const latest = arrived.at(-1);
+    if (latest) arrivals.textContent = ctx.t("chat.new_from", { who: title, text: latest.content });
+    else if (isSwitch) arrivals.textContent = "";
     if (isSwitch || !opts.preserveScroll) {
       messagesList.scrollTop = messagesList.scrollHeight;
     } else if (nearBottom) {

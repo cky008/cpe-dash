@@ -1122,6 +1122,26 @@ describe("the console in a browser", () => {
     assert.deepEqual(problems, []);
   });
 
+  it("says who wrote each message and when to a screen reader, and reads out one that arrives in the open conversation", async () => {
+    const d = live();
+    const cpe = d.router.cpe;
+    assert.ok(cpe, "the H168-383 world");
+    await signIn(page, d);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key=\"+353830000001\"]') !== null", "the SMS threads");
+    await page.click('#smsListPane [data-thread-key="+353830000001"]');
+    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length >= 2", "the conversation");
+    const said = await page.evaluate<string[]>("[...document.querySelectorAll('#smsChatPane .bubble')].map((b) => b.closest('.group').querySelector('.sr-only').textContent)");
+    assert.ok(said.some((t) => /^Me, \d{4}-\d\d-\d\d \d\d:\d\d/.test(t)), said.join(" | "));
+    assert.ok(said.some((t) => !t.startsWith("Me, ") && /, \d{4}-\d\d-\d\d /.test(t)), said.join(" | "));
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    cpe.pushIncoming({ phone: "+353830000001", content: "Running ten minutes late", date });
+    await page.waitUntil("document.querySelector('#smsChatPane [data-sms-arrivals]')?.textContent.includes('Running ten minutes late')", "the arrival read out");
+    assert.match(await page.evaluate<string>("document.querySelector('#smsChatPane [data-sms-arrivals]').textContent"), /^New message from .+: Running ten minutes late$/);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
