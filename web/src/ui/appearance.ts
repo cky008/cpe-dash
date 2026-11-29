@@ -1,4 +1,4 @@
-import { contrastRatio, normalizeHex } from "../core/colors.ts";
+import { customThemeIssues, normalizeHex } from "../core/colors.ts";
 import { type Locale, type MessageParams, interpolate } from "../core/i18n.ts";
 import {
   ACCENTS,
@@ -36,7 +36,6 @@ const ACCENT_SWATCH: Readonly<Record<Exclude<AccentId, "custom">, string>> = {
   graphite: "oklch(40% 0.012 260)",
 };
 
-const MIN_CONTRAST = 4.5;
 const CUSTOM_FIELDS = ["background", "text", "primary"] as const satisfies ReadonlyArray<keyof CustomTheme>;
 type CustomField = (typeof CUSTOM_FIELDS)[number];
 
@@ -102,10 +101,20 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
   const group = (label: string, ids: ReadonlyArray<ThemeId>): HTMLElement =>
     h("div", null, h("div", { class: "text-[0.6875rem] faint mb-2" }, label), h("div", { class: "grid grid-cols-3 sm:grid-cols-4 gap-x-3 gap-y-3.5" }, ...ids.map(themeCard)));
 
-  const contrastNote = (custom: CustomTheme): string => {
-    const ratio = contrastRatio(custom.background, custom.text);
-    return ratio < MIN_CONTRAST ? t("contrast_low", { ratio: ratio.toFixed(1) }) : "";
-  };
+  /** What would make the custom theme hard to read; a mode that does not match the background comes with a one-tap switch. */
+  const contrastNotes = (custom: CustomTheme): HTMLElement[] =>
+    customThemeIssues(custom).map((issue) => {
+      if (issue.kind === "scheme") {
+        const dark = issue.suggest === "dark";
+        return h(
+          "p",
+          { class: "flex flex-wrap items-center gap-x-2 gap-y-1" },
+          h("span", null, t(dark ? "scheme_mismatch_dark" : "scheme_mismatch_light")),
+          h("button", { class: "btn btn-xs btn-outline", attrs: { type: "button" }, data: { customScheme: issue.suggest } }, icon(dark ? "moon" : "sun"), t(dark ? "scheme_use_dark" : "scheme_use_light"))
+        );
+      }
+      return h("p", null, t(issue.kind === "text" ? "contrast_low" : "primary_low", { ratio: issue.ratio.toFixed(1) }));
+    });
 
   const customEditor = (): HTMLElement => {
     const custom = ctx.prefs.customTheme;
@@ -143,7 +152,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
           )
         )
       ),
-      h("p", { class: "text-xs text-warning", data: { contrastNote: "1" } }, contrastNote(custom)),
+      h("div", { class: "fs-notice flex-col text-xs empty:hidden", data: { tone: "danger", contrastNote: "1" }, attrs: { role: "status" } }, ...contrastNotes(custom)),
       h(
         "div",
         { class: "flex items-center justify-between gap-3" },
@@ -342,7 +351,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
       const hex = dialog.querySelector<HTMLElement>(`[data-hex-of="${field}"]`);
       if (hex) hex.textContent = value;
       const note = dialog.querySelector<HTMLElement>("[data-contrast-note]");
-      if (note) note.textContent = contrastNote(ctx.prefs.customTheme);
+      if (note) note.replaceChildren(...contrastNotes(ctx.prefs.customTheme));
     } else if (el.dataset["accentColor"]) {
       save({ accent: "custom", accentColor: value });
       applyTheme(ctx.prefs, false);

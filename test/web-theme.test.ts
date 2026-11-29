@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
-import { DARK_TEXT, LIGHT_TEXT, contrastRatio, normalizeHex, readableOn, relativeLuminance } from "../web/src/core/colors.ts";
+import { DARK_TEXT, LIGHT_TEXT, contrastRatio, customThemeIssues, normalizeHex, readableOn, relativeLuminance } from "../web/src/core/colors.ts";
 import {
   ACCENTS,
   DEFAULT_CUSTOM_THEMES,
@@ -106,6 +106,29 @@ describe("web core: theme colours", () => {
     assert.equal(Math.round(contrastRatio("#777777", "#ffffff") * 100) / 100, 4.48);
     assert.equal(readableOn("#2f6fe0"), LIGHT_TEXT);
     assert.equal(readableOn("#f6d365"), DARK_TEXT);
+  });
+});
+
+describe("web core: custom theme checks", () => {
+  const kinds = (c: Parameters<typeof customThemeIssues>[0]): string[] => customThemeIssues(c).map((issue) => (issue.kind === "scheme" ? `scheme:${issue.suggest}` : issue.kind));
+
+  it("passes both default custom themes", () => {
+    assert.deepEqual(customThemeIssues(DEFAULT_CUSTOM_THEMES.light), []);
+    assert.deepEqual(customThemeIssues(DEFAULT_CUSTOM_THEMES.dark), []);
+  });
+
+  it("suggests the mode that matches the background: dark on a light mode, light on a dark mode", () => {
+    assert.deepEqual(kinds({ scheme: "light", background: "#202020", text: "#f0f0f0", primary: "#5b9cf5" }), ["scheme:dark"]);
+    assert.deepEqual(kinds({ scheme: "dark", background: "#f0f0f0", text: "#202020", primary: "#2f6fe0" }), ["scheme:light"]);
+  });
+
+  it("asks for 7:1 text, so the muted text still reads, and 3:1 for the primary used as text", () => {
+    const weak = customThemeIssues({ scheme: "light", background: "#ffffff", text: "#6a6a6a", primary: "#2f6fe0" });
+    assert.equal(weak.length, 1);
+    assert.equal(weak[0]?.kind, "text");
+    assert.ok(weak[0]?.kind === "text" && weak[0].ratio > 4.5 && weak[0].ratio < 7);
+    assert.deepEqual(kinds({ scheme: "light", background: "#ffffff", text: "#1d2128", primary: "#f6d365" }), ["primary"]);
+    assert.deepEqual(kinds({ scheme: "light", background: "#202020", text: "#3a3a3a", primary: "#262626" }), ["scheme:dark", "text", "primary"]);
   });
 });
 

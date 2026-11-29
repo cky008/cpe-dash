@@ -99,7 +99,7 @@ Lists devices connected to the router: device name, connection type (wired or 2.
 
 ## Appearance
 
-Switch between Chinese and English and choose a theme in the top right corner. FengSui includes 14 themes (7 light and 7 dark). When following the system appearance, you can pick separate themes for day and night, or create a custom theme using three colors. Preferences are saved only in your browser.
+Switch between Chinese and English and choose a theme in the top right corner. FengSui includes 14 themes (7 light and 7 dark). When following the system appearance, you can pick separate themes for day and night, or create a custom theme using three colors; the editor warns when the text or the primary colour would be hard to read, or when the light or dark mode does not match the background, and offers the matching mode. Preferences are saved only in your browser.
 
 ## Add to your home screen
 

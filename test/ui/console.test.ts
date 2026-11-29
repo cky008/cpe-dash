@@ -363,6 +363,27 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("keeps a custom theme's cards as readable as its colours, and offers the matching mode when the background is dark in light mode", async () => {
+    const d = live();
+    await page.goto(`${d.baseUrl}/`);
+    await page.evaluate(`localStorage.setItem("fengsui.theme", "fengsui-custom"); localStorage.setItem("fengsui.customTheme", ${JSON.stringify(JSON.stringify({ scheme: "light", background: "#202020", text: "#f0f0f0", primary: "#5b9cf5" }))}); true`);
+    try {
+      await signIn(page, d);
+      const card = await cardContrast(page, "fengsui-custom", "light", ["text-base-content"]);
+      assert.ok(card["text-base-content"]! >= 12, `card text ${card["text-base-content"]}:1`);
+      await page.click('[data-action="open-appearance"]');
+      await page.waitUntil(isOpen("appearanceDialog"), "the appearance dialog");
+      const note = "document.querySelector('[data-contrast-note]')";
+      await page.waitUntil(`${note}?.textContent.includes('the mode is light')`, "the mode hint");
+      await page.click('[data-contrast-note] [data-custom-scheme="dark"]');
+      await page.waitUntil(`document.documentElement.dataset.scheme === 'dark' && !${note}?.textContent.includes('the mode is')`, "the dark mode, and no hint");
+      assert.equal(await page.evaluate<string>(`${note}.textContent`), "");
+    } finally {
+      await closeDialogs(page);
+      await page.evaluate('localStorage.removeItem("fengsui.theme"); localStorage.removeItem("fengsui.customTheme"); true');
+    }
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

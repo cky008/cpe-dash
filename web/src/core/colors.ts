@@ -38,3 +38,32 @@ export function contrastRatio(a: string, b: string): number {
 export function readableOn(fill: string): string {
   return contrastRatio(fill, LIGHT_TEXT) >= contrastRatio(fill, DARK_TEXT) ? LIGHT_TEXT : DARK_TEXT;
 }
+
+/** A custom theme's colours, as far as the checks below need them. */
+export interface CustomColours {
+  scheme: "light" | "dark";
+  background: string;
+  text: string;
+  primary: string;
+}
+
+/** Text on the background below this leaves the muted (two-thirds ink) text under 4.5:1. */
+export const CUSTOM_TEXT_MIN = 7;
+/** The primary is used as text (section heads, links): below this it does not read on the background. */
+export const CUSTOM_PRIMARY_MIN = 3;
+/** Backgrounds darker than this read as dark: the status and signal colours of the light scheme do not show on them. */
+const DARK_BACKGROUND = 0.18;
+
+export type CustomThemeIssue = { kind: "scheme"; suggest: "light" | "dark" } | { kind: "text"; ratio: number } | { kind: "primary"; ratio: number };
+
+/** What would make a custom theme hard to read, worst first: a light/dark mode that does not match the background, weak text, a primary that does not read. */
+export function customThemeIssues(colours: CustomColours): CustomThemeIssue[] {
+  const issues: CustomThemeIssue[] = [];
+  const darkBackground = relativeLuminance(colours.background) < DARK_BACKGROUND;
+  if (darkBackground !== (colours.scheme === "dark")) issues.push({ kind: "scheme", suggest: darkBackground ? "dark" : "light" });
+  const text = contrastRatio(colours.background, colours.text);
+  if (text < CUSTOM_TEXT_MIN) issues.push({ kind: "text", ratio: text });
+  const primary = contrastRatio(colours.background, colours.primary);
+  if (primary < CUSTOM_PRIMARY_MIN) issues.push({ kind: "primary", ratio: primary });
+  return issues;
+}

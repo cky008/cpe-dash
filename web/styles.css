@@ -448,9 +448,11 @@
   --color-accent-content: oklch(25% 0.05 75);
   --color-neutral: var(--custom-ink);
   --color-neutral-content: var(--custom-bg);
-  --page-bg: var(--custom-bg);
-  --surface: color-mix(in oklab, color-mix(in oklab, var(--custom-bg) 35%, white) 92%, transparent);
-  --surface-solid: color-mix(in oklab, var(--custom-bg) 35%, white);
+  /* The card is the user's own background, so its text has exactly the contrast the editor checks;
+     the page around it is nudged toward the ink (not toward white, which washed out a dark background) */
+  --page-bg: color-mix(in oklab, var(--custom-bg) 95%, var(--custom-ink));
+  --surface: color-mix(in oklab, var(--custom-bg) 94%, transparent);
+  --surface-solid: var(--custom-bg);
   --hairline: color-mix(in oklab, var(--custom-ink) 9%, transparent);
   --grid-line: color-mix(in oklab, var(--custom-ink) 5%, transparent);
 }
