@@ -74,6 +74,15 @@ export class CpeAnswerFormatError extends Error {
 }
 
 /**
+ * A router path as errors, logs and alerts show it: without its query, and with a session token
+ * carried in the path itself (TP-Link Deco's `;stok=<token>`) replaced, so the token never reaches
+ * `lastError`, a log line or an alert.
+ */
+export function routerPathLabel(path: string): string {
+  return (path.split("?")[0] ?? path).replace(/;stok=[^/]*/gi, ";stok=<redacted>");
+}
+
+/**
  * A request that never got an answer from the CPE (connection reset or refused, DNS, socket closed
  * mid-response). The message names the endpoint and the socket-level cause, which `fetch` hides
  * behind a bare "fetch failed".
@@ -94,10 +103,10 @@ export class CpeTransportError extends Error {
     const code = cause && "code" in cause && typeof cause.code === "string" ? cause.code : null;
     const detail = cause && "message" in cause && typeof cause.message === "string" ? cause.message : null;
     const base = err instanceof Error ? err.message : String(err);
-    super(`${method} ${apiPath.split("?")[0]}: ${base}${code || detail ? ` (${[code, detail].filter(Boolean).join(": ")})` : ""}`);
+    super(`${method} ${routerPathLabel(apiPath)}: ${base}${code || detail ? ` (${[code, detail].filter(Boolean).join(": ")})` : ""}`);
     this.name = "CpeTransportError";
     this.method = method;
-    this.apiPath = apiPath.split("?")[0] ?? apiPath;
+    this.apiPath = routerPathLabel(apiPath);
     this.causeCode = code;
     this.redirected = detail === "unexpected redirect";
   }

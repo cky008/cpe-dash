@@ -1,4 +1,4 @@
-import { CpeAnswerFormatError, CpeTransportError } from "../session-errors.ts";
+import { CpeAnswerFormatError, CpeTransportError, routerPathLabel } from "../session-errors.ts";
 import { readBoundedResponseText } from "../http-body.ts";
 import { parseJsonSafeNullProto } from "../json-safe.ts";
 
@@ -198,7 +198,7 @@ export class LanHttp {
 
   /** `http://<router>` + `path`, refused when it would leave the router's origin. */
   url(path: string, query: ReadonlyArray<readonly [string, string]> = []): string {
-    if (!path.startsWith("/") || path.startsWith("//") || /[\\@#\s]/.test(path)) throw new Error(`Refusing router path "${path.slice(0, 64)}"`);
+    if (!path.startsWith("/") || path.startsWith("//") || /[\\@#\s]/.test(path)) throw new Error(`Refusing router path "${routerPathLabel(path).slice(0, 64)}"`);
     const url = new URL(`${this.baseUrl}${path}`);
     if (url.origin !== this.#origin) throw new Error("Refusing a request outside the router's address");
     for (const [key, value] of query) url.searchParams.append(key, value);
@@ -212,7 +212,7 @@ export class LanHttp {
     if (req.contentType !== undefined) headers["Content-Type"] = req.contentType;
     const cookie = [...this.#cookies].map(([name, value]) => `${name}=${value}`).join("; ");
     if (cookie) headers["Cookie"] = cookie;
-    const label = `${req.method} ${req.path.split("?")[0] ?? req.path}`;
+    const label = `${req.method} ${routerPathLabel(req.path)}`;
     for (let attempt = 0; ; attempt++) {
       // A session that is cut short or over hands nothing to the socket
       if (this.#signal.aborted) throw this.#signal.reason instanceof Error ? this.#signal.reason : new Error("The router session is over");
@@ -246,20 +246,20 @@ export class LanHttp {
 
   /** A GET whose answer must be JSON (2xx). */
   async getJson(path: string, opts: Omit<LanRequest, "method" | "path" | "body"> = {}): Promise<unknown> {
-    return jsonAnswer(await this.request({ ...opts, method: "GET", path }), `GET ${path.split("?")[0] ?? path}`);
+    return jsonAnswer(await this.request({ ...opts, method: "GET", path }), `GET ${routerPathLabel(path)}`);
   }
 
   /** A POST of a JSON body whose answer must be JSON (2xx). */
   async postJson(path: string, body: unknown, opts: Omit<LanRequest, "method" | "path" | "body" | "contentType"> = {}): Promise<unknown> {
     const res = await this.request({ ...opts, method: "POST", path, body: JSON.stringify(body), contentType: "application/json; charset=UTF-8" });
-    return jsonAnswer(res, `POST ${path.split("?")[0] ?? path}`);
+    return jsonAnswer(res, `POST ${routerPathLabel(path)}`);
   }
 
   /** A POST of form fields (`application/x-www-form-urlencoded`) whose answer must be JSON (2xx). */
   async postForm(path: string, fields: ReadonlyArray<readonly [string, string]>, opts: Omit<LanRequest, "method" | "path" | "body" | "contentType"> = {}): Promise<unknown> {
     const body = new URLSearchParams(fields.map(([k, v]) => [k, v])).toString();
     const res = await this.request({ ...opts, method: "POST", path, body, contentType: "application/x-www-form-urlencoded; charset=UTF-8" });
-    return jsonAnswer(res, `POST ${path.split("?")[0] ?? path}`);
+    return jsonAnswer(res, `POST ${routerPathLabel(path)}`);
   }
 
   #keepCookies(headers: Headers): void {
