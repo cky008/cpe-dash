@@ -56,7 +56,7 @@ function fixture(cpe: { fetchImpl: typeof fetch; password: string }) {
   });
   let id = 0;
   const rpc = async (method: string, params: Record<string, unknown>, permissions?: string[]): Promise<Record<string, unknown>> =>
-    ((await server.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), {}, permissions ? { permissions: permissions as never } : {})).body as JsonRpcSuccessResponse)
+    ((await server.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), {}, permissions ? { permissions: permissions as never } : { readOnly: false })).body as JsonRpcSuccessResponse)
       .result as Record<string, unknown>;
   const tools = async (): Promise<string[]> => ((await rpc("tools/list", {}))["tools"] as Array<{ name: string }>).map((t) => t.name);
   const call = async (name: string, args: Record<string, unknown>, permissions?: string[]) => (await rpc("tools/call", { name, arguments: args }, permissions))["structuredContent"] as Record<string, unknown>;

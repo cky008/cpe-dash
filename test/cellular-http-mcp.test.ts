@@ -46,7 +46,7 @@ async function serve(core: FengSuiCore) {
   };
   let id = 0;
   const rpc = async (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> =>
-    ((await mcp.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), {})).body as JsonRpcSuccessResponse).result as Record<string, unknown>;
+    ((await mcp.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), {}, { readOnly: false })).body as JsonRpcSuccessResponse).result as Record<string, unknown>;
   const cellularNames = new Set(new CellularMcpTools({ core }).getToolDefinitions().map((tool) => tool.name));
   return {
     call,

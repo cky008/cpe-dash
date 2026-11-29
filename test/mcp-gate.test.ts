@@ -338,6 +338,26 @@ describe("MCP and the write gate", () => {
     }
   });
 
+  it("hands out no permission by default: every caller says what it may do (audit 3.9)", async () => {
+    const cpe = createStrictCpe();
+    const fx = mcpFixture(cpe);
+    try {
+      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+      const names = async (opts: Parameters<typeof server.handleHttpMessage>[2]): Promise<string[]> =>
+        (((await server.handleHttpMessage(list, {}, opts)).body as JsonRpcSuccessResponse).result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);
+      assert.ok(!(await names({ permissions: [] })).includes("reboot_cpe"));
+      assert.ok((await names({ permissions: ["control"] })).includes("reboot_cpe"));
+      assert.ok(!(await names({ readOnly: true })).includes("reboot_cpe"));
+      assert.ok((await names({ readOnly: false })).includes("reboot_cpe"));
+      // The grant is a required argument (a forgotten one fails the typecheck), and at run time no grant is no access
+      const untyped = server.handleHttpMessage.bind(server) as (...args: unknown[]) => Promise<unknown>;
+      await assert.rejects(untyped(list, {}), TypeError);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("maps the scheduler's refusal too, for a write that found the model in its own session", async () => {
     // Nothing identified yet: the tool is offered, and the write's own read of the model refuses it
     const cpe = createCpeFamily({ login: "scram", tokenFlow: "token", model: "B535-232" });

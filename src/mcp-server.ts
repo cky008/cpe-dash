@@ -273,15 +273,16 @@ export class FengSuiMcpServer {
    * and a modern request for an unknown method answers `404`. Legacy requests keep `200` throughout.
    */
   /**
-   * `permissions`: what the caller's token may do (it sees and calls only that); `readOnly` stands for a
-   * read token's (SMS reading); neither: everything (a trusted caller).
+   * `permissions`: what the caller's token may do (it sees and calls only that); `readOnly: true` stands
+   * for a read token's (SMS reading), `readOnly: false` for a trusted caller (everything). The caller
+   * always says which: no default hands out every permission (audit 3.9).
    */
   async handleHttpMessage(
     rawText: string,
     headers: McpHttpRequestHeaders,
-    opts: { readOnly?: boolean; permissions?: ReadonlyArray<TokenPermission> } = {}
+    opts: { readonly permissions: ReadonlyArray<TokenPermission> } | { readonly readOnly: boolean }
   ): Promise<McpHttpOutcome> {
-    return await this.#handle(rawText, headers, grantOf(opts.permissions ?? opts.readOnly === true));
+    return await this.#handle(rawText, headers, grantOf("permissions" in opts ? opts.permissions : opts.readOnly));
   }
 
   async #handle(rawText: string, http: McpHttpRequestHeaders | null, grant: Grant): Promise<McpHttpOutcome> {
