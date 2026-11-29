@@ -1,0 +1,53 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // `npm run lint`: oxlint with type information (oxlint-tsgolint), part of `npm run check`.
+  // Each folder's own tsconfig.json (src: the root one; test and scripts: tsconfig.test.json; web: tsconfig.web.json)
+  // gives the type-aware rules the same types `npm run typecheck` checks against.
+  "plugins": ["eslint", "typescript", "unicorn", "oxc", "import"],
+  "categories": { "correctness": "error" },
+  "rules": {
+    // Promises: one left floating or awaited by mistake is the bug class this gate is here for.
+    // node:test's describe/it/hooks return promises the runner tracks itself.
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          { "from": "package", "package": "node:test", "name": ["describe", "it", "test", "suite", "before", "after", "beforeEach", "afterEach"] }
+        ]
+      }
+    ],
+    "typescript/no-misused-promises": "error",
+    "typescript/await-thenable": "error",
+    "typescript/switch-exhaustiveness-check": ["error", { "considerDefaultExhaustiveForUnions": true }],
+    // `typeof import("./x.ts")` stays allowed: it is how a lazily loaded module's type is named.
+    "typescript/consistent-type-imports": ["error", { "disallowTypeAnnotations": false }],
+    "import/no-cycle": "error",
+
+    // Off, each because FengSui does the flagged thing on purpose:
+    // the sanitizers match control characters to strip them (src/text-sanitize.ts, the AT and USSD readers)
+    "eslint/no-control-regex": "off",
+    // `[...text].length` counts code points, which is what an SMS length or a JSON Schema length means
+    "typescript/no-misused-spread": "off",
+    // `String(value)` renders whatever a router or a caller sent into a message, objects included
+    "typescript/no-base-to-string": "off",
+    // `for (const x of [...set])` snapshots a set the loop changes (listeners that unsubscribe, files deleted)
+    "unicorn/no-useless-spread": "off",
+    // `...(x ?? {})` says plainly that `x` may be missing
+    "unicorn/no-useless-fallback-in-spread": "off",
+    // `new Array<number>(n).fill(0)` is a sized array of zeros, nothing else
+    "unicorn/no-new-array": "off"
+  },
+  "overrides": [
+    {
+      // Tests: reading past a missing value fails the test, which is what a test should do;
+      // `.sort()` puts two lists in one order before they are compared; a method is compared or checked, not called
+      "files": ["test/**"],
+      "rules": {
+        "eslint/no-unsafe-optional-chaining": "off",
+        "typescript/require-array-sort-compare": "off",
+        "typescript/unbound-method": "off"
+      }
+    }
+  ],
+  "ignorePatterns": ["dist/**", "coverage/**"]
+}

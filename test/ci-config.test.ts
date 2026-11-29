@@ -143,7 +143,7 @@ describe("The local gate (npm run check)", () => {
   it("builds the web console too, so its size limit fails the gate as it fails CI, a release and the Docker build (R1-03)", () => {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
     // The build takes well under a second and fails fast, before the tests
-    assert.deepEqual(scripts["check"]?.split("&&").map((step) => step.trim()), ["npm run typecheck", "npm run build:web", "npm run test:coverage", "npm run test:browser", "npm run audit:secrets"]);
+    assert.deepEqual(scripts["check"]?.split("&&").map((step) => step.trim()), ["npm run typecheck", "npm run lint", "npm run build:web", "npm run test:coverage", "npm run test:browser", "npm run audit:secrets"]);
     for (const doc of ["AGENTS.md", "CONTRIBUTING.md"]) {
       assert.ok(/`?npm run build:web`?\s*(?:→|：)/.test(fs.readFileSync(path.join(ROOT, doc), "utf8")), `${doc} lists the build among the gate's steps`);
     }
@@ -154,6 +154,24 @@ describe("The local gate (npm run check)", () => {
     const coverage = scripts["test:coverage"] ?? "";
     for (const metric of ["lines", "functions", "statements", "branches"]) assert.match(coverage, new RegExp(`--${metric} 90 `), metric);
     assert.match(coverage, /--check-coverage /);
+  });
+
+  it("lints with type information inside the gate, each folder against the types its typecheck uses", () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    // Without --type-aware the promise rules do not run at all; a warning fails the gate as an error does
+    assert.equal(scripts["lint"], "oxlint --type-aware --deny-warnings");
+    const config = fs.readFileSync(path.join(ROOT, ".oxlintrc.json"), "utf8");
+    for (const rule of ["no-floating-promises", "no-misused-promises", "await-thenable", "switch-exhaustiveness-check", "consistent-type-imports", "no-cycle"]) {
+      assert.match(config, new RegExp(`"(?:typescript|import)/${rule}": \\[?\\s*"error"`), rule);
+    }
+    // The linter takes each file's nearest tsconfig.json: the tests and scripts need Node's types, the console the DOM's
+    for (const [folder, base] of [["test", "../tsconfig.test.json"], ["scripts", "../tsconfig.test.json"], ["web", "../tsconfig.web.json"]] as const) {
+      const own = JSON.parse(fs.readFileSync(path.join(ROOT, folder, "tsconfig.json"), "utf8")) as { extends?: string };
+      assert.equal(own.extends, base, folder);
+    }
+    for (const doc of ["AGENTS.md", "CONTRIBUTING.md"]) {
+      assert.ok(/`npm run lint`\s*(?:→|：)/.test(fs.readFileSync(path.join(ROOT, doc), "utf8")), `${doc} lists the lint among the gate's steps`);
+    }
   });
 
   it("runs the browser tests inside the gate, against the build the gate just made, once per CI job", () => {
