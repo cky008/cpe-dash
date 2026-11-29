@@ -28,6 +28,8 @@ import {
   verifyLockState,
 } from "./cpe-domain.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
+import { currentActor } from "./audit-log.ts";
+import { UssdAgentGuard } from "./ussd-agent-guard.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
@@ -100,6 +102,8 @@ export class CpeControlService {
   readonly scheduler: MutexSessionScheduler;
   readonly monitor: CpeMonitor;
   readonly stateStore: EncryptedStateStore;
+  /** What a token or an AI agent may send as USSD (`MCP_USSD_CODES`, `MCP_USSD_LIMIT_PER_HOUR`). */
+  readonly ussdAgentGuard = new UssdAgentGuard();
 
   /** The backend of the router's family: every write both stacks have goes through it. */
   readonly #backend: RouterBackend;
@@ -361,6 +365,9 @@ export class CpeControlService {
   /** The code and the answer stay out of the summary: one is typed by a person, the other written by an operator. */
   async sendUssd(request: UssdRequest, opts: { confirm: boolean }): Promise<UssdAnswer> {
     requireCellularConfirmation(opts.confirm);
+    // A token or an agent is held to the owner's USSD limits; the console and Telegram are the owner
+    const channel = currentActor().channel;
+    if (channel === "token" || channel === "mcp") this.ussdAgentGuard.admit(request);
     return await this.#backend.sendUssd(request, summaryOf(request.kind === "cancel" ? "controls.ussd_cancelled" : "controls.ussd_sent"));
   }
 

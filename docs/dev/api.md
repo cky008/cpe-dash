@@ -918,13 +918,14 @@ export type AlertCode =
 | `/api/control/apn` | `{ mode: "auto" }` 或 `{ mode: "manual", apn, ipType?, auth?, username?, password? }` | `{ apnMode, cellular }` | `apn` 只能是字母、数字、点和连字符；账号密码只发给路由器 |
 | `/api/control/data-limit` | `{ enabled, bytes?, alertPercent? }` | `{ dataLimit, cellular }` | 路由器自己的月流量上限 |
 | `/api/control/traffic-reset` | `{}` | `{ reset: true }` | 清零路由器自己记的流量统计 |
-| `/api/control/ussd` | `{ action?: "send" \| "reply" \| "cancel", code? }` | `{ ussd: { state, text, awaitsReply } }` | `code` 为 1–40 个 `0-9`、`*`、`#`；`text` 是运营商写的文字 |
+| `/api/control/ussd` | `{ action?: "send" \| "reply" \| "cancel", code? }` | `{ ussd: { state, text, awaitsReply } }` | `code` 为 1–40 个 `0-9`、`*`、`#`；`text` 是运营商写的文字。令牌（以及 MCP 的 `send_ussd`）另有限制，见下面「令牌和智能体的 USSD 限制」 |
 
 带 `cellular` 的应答是写入之后另开一个读会话读到的设置（那次读没进去时为 `null`，不代表写入失败）。
 
 - **断网 3 分钟的回退**：`network-mode`、`operator`（手动）、`sim-slot`、`apn` 这四项会意外断网。写入的会话里先读原值，写入后 `WanSelfHeal` 看守 3 分钟（不管从哪个入口发起、自愈开没开、路由器验没验证过）：WAN 一直没恢复，就在一个控制会话里把这一项改回原值（`control:applied` 的 `action` 是 `auto_restore_network_mode` / `auto_restore_operator` / `auto_restore_sim_slot` / `auto_restore_apn`），告警 `SETTING_ROLLED_BACK`；WAN 连续在线 2 分钟则保留更改。会话里读到 WAN 已恢复、移动数据被关掉或飞行模式开着时不写。没读到原值时不回退，告警 `SETTING_NOT_ROLLED_BACK`。同一项在看守期内再改一次，改回的仍是第一次更改之前的值。看守记录在 `state.json`，守护进程重启后接着算。接入点改回的是路由器里原来那条配置的编号（或模组原来的 PDP 上下文），从不保存账号密码。
 - **飞行模式和关闭移动数据一样，是有意断网**：不回退，也不触发上面的回退。
 - **PIN**：`enter` 输入 PIN，`lock` / `unlock` 开关「开机要 PIN」。每次只发一次；写入的会话里先读剩余次数，路由器没有报告、只剩一次或已经没有时，烽燧不发，`400 VALIDATION_ERROR`，消息说明原因。卡不接受时应答是 `200`、`accepted: false` 和新的 `attemptsLeft`，烽燧不重试。烽燧不输入 PUK，不修改 PIN。
+- **令牌和智能体的 USSD 限制**（`src/ussd-agent-guard.ts`，审计 actor 为 `token` 或 `mcp` 时；控制台和 Telegram 不受限）：代码和回复里不能有 7 位以上连续数字；`MCP_USSD_CODES` 为空时，开始会话的代码不能以 `**`、`*#`、`##`、`#` 开头（3GPP TS 22.030 的补充业务，比如呼叫转移），设了时只能是列出的代码；代码和回复合计每小时最多 `MCP_USSD_LIMIT_PER_HOUR` 次（默认 5，滑动一小时，只在内存里，重启清零），`cancel` 不算。都在开会话之前拒绝，返回 `400 VALIDATION_ERROR`，被拒的不占额度。
 - **不留痕**：PIN、USSD 的指令与应答、APN 的名字与账号密码都不进 `control:applied` 的摘要、审计记录和写入记录（记录里只有指令名，如 `zte-goform:USSD_PROCESS`）。USSD 这类没有可回读状态的写入，运营商有应答时记录的 `readback` 是 `accepted`，摘要后缀是「（实验性写入，路由器收下了，没有可回读的内容）」；一直没有应答时是 `unknown`（`no_evidence`）。
 
 ## 3. `/api/events` 毫秒级 SSE 实时数据流协议

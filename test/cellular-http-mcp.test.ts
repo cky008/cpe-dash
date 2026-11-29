@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { runAsActor } from "../src/audit-log.ts";
 import { loadConfig } from "../src/config.ts";
 import type { FengSuiCore } from "../src/core.ts";
 import { testHttpServer } from "./helpers/http-server.ts";
@@ -277,6 +278,51 @@ describe("MCP: the cellular settings", () => {
       // A tool of a setting this router has no write for is not there to call
       const hidden = await fx.tool("set_airplane_mode", { enabled: true, confirm: true });
       assert.equal(hidden.isError, true);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("holds a token and an agent to the owner's USSD limits, before any router session; the console is not", async () => {
+    const fx = await zteFixture({ ussd: { text: "Balance: 5.00 EUR" } });
+    try {
+      const ussdPosts = (): number => fx.state.posts.filter((p) => p.goformId === "USSD_PROCESS").length;
+      const refusedOverRest = async (code: string, pattern: RegExp): Promise<void> => {
+        const res = await fx.call("POST", "/api/control/ussd", { code, confirm: true });
+        assert.equal(res.status, 400, code);
+        assert.equal(res.json["errorCode"], "VALIDATION_ERROR");
+        assert.match(String(res.json["message"]), pattern);
+      };
+      // Supplementary-service commands (call forwarding and the like) and anything with a phone number in it
+      for (const code of ["**21*0830000012#", "*#21#", "##002#", "#31#"]) await refusedOverRest(code, /seven digits|supplementary-service/);
+      await refusedOverRest("*130*0830000012*5#", /phone number/);
+      assert.equal(ussdPosts(), 0, "nothing reached the router");
+      // An agent over MCP is held to the same rules
+      const mcpRefused = await runAsActor({ channel: "mcp", label: "agent" }, () => fx.tool("send_ussd", { code: "*#21#", confirm: true }));
+      assert.deepEqual([mcpRefused.isError, mcpRefused.structuredContent["errorCode"]], [true, "VALIDATION_ERROR"]);
+      // A reply inside a session may be a menu choice, never a phone number
+      await assert.rejects(runAsActor({ channel: "token" }, () => fx.core.controls.sendUssd({ kind: "reply", code: "0830000012" }, { confirm: true })), /phone number/);
+      assert.equal(ussdPosts(), 0);
+
+      // The hour's budget, shared by tokens and agents
+      fx.core.controls.ussdAgentGuard.policy = { codes: [], limitPerHour: 2 };
+      assert.equal((await fx.call("POST", "/api/control/ussd", { code: "*100#", confirm: true })).status, 200);
+      const viaMcp = await runAsActor({ channel: "mcp", label: "agent" }, () => fx.tool("send_ussd", { code: "*100#", confirm: true }));
+      assert.notEqual(viaMcp.isError, true);
+      await refusedOverRest("*100#", /at most 2 USSD codes and answers an hour/);
+      assert.equal(ussdPosts(), 2);
+
+      // With MCP_USSD_CODES set, only those codes start a session
+      fx.core.controls.ussdAgentGuard.policy = { codes: ["*100#", "*#21#"], limitPerHour: 10 };
+      await refusedOverRest("*101#", /listed in MCP_USSD_CODES/);
+      assert.equal((await fx.call("POST", "/api/control/ussd", { code: "*#21#", confirm: true })).status, 200, "the owner listed it");
+
+      // The console and Telegram are the owner
+      fx.core.controls.ussdAgentGuard.policy = { codes: [], limitPerHour: 0 };
+      for (const channel of ["web", "telegram"] as const) {
+        const answer = await runAsActor({ channel }, () => fx.core.controls.sendUssd({ kind: "send", code: "*#21#" }, { confirm: true }));
+        assert.equal(answer.state, "answered", channel);
+      }
     } finally {
       await fx.cleanup();
     }

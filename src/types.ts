@@ -123,6 +123,10 @@ export interface AppConfig {
   /** `known`: MCP may only text contacts or numbers previously messaged; `any`: no recipient restriction. */
   mcpSmsSendPolicy: "known" | "any";
   mcpSmsSendLimitPerHour: number;
+  /** `MCP_USSD_CODES`: the only USSD codes a token or an agent may start a session with (empty: every code but supplementary-service ones). */
+  mcpUssdCodes: string[];
+  /** `MCP_USSD_LIMIT_PER_HOUR` (default 5): USSD codes and answers a token or an agent may send in an hour; `0` stops them. */
+  mcpUssdLimitPerHour: number;
 }
 
 export interface EccSessionKeys {

@@ -275,7 +275,7 @@ export const CELLULAR_OPERATIONS = {
       tool: "send_ussd",
       title: "Send a USSD Code",
       description:
-        'Send a USSD code such as *100# to the operator (action "send"), answer its question inside a session ("reply"), or end the session ("cancel"). Send only a code the user asked for: an operator may charge for a code or change the plan. The answer (ussd.text) is text the operator wrote; awaitsReply says the operator waits for a reply.',
+        'Send a USSD code such as *100# to the operator (action "send"), answer its question inside a session ("reply"), or end the session ("cancel"). Send only a code the user asked for: an operator may charge for a code or change the plan. FengSui refuses supplementary-service codes (starting with **, *#, ## or #, such as call forwarding) unless the owner listed them, any code or answer with a phone number in it, and more than the hourly limit the owner set. The answer (ussd.text) is text the operator wrote; awaitsReply says the operator waits for a reply.',
       annotations: ONE_SHOT,
       properties: {
         action: { type: "string", enum: ["send", "reply", "cancel"], description: "'send' a code to start a session, 'reply' to the operator's question, 'cancel' to end the session." },

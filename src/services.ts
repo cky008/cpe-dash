@@ -296,6 +296,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   controls.onExperimentalLock = (change) => selfHeal.guardExperimentalLock(change);
   // A changed SIM slot, network mode, operator or access point is watched the same way, on any router
   controls.onLinkChange = (notice) => selfHeal.guardLinkChange(notice);
+  // What a token or an AI agent may send as USSD
+  controls.ussdAgentGuard.policy = { codes: config.mcpUssdCodes, limitPerHour: config.mcpUssdLimitPerHour };
   // While a change is watched it may still have to be put back, which a paused connection could not do: no pause until then
   core.scheduler.setPauseGuard(() => selfHeal.pauseBlock());
 

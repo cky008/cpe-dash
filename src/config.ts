@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { normalizeLocale } from "./i18n.ts";
 import { isAllowedCpeHost, resolveDaemonMcpUrl } from "./lan-address.ts";
 import type { AppConfig } from "./types.ts";
+import { parseUssdCodes } from "./ussd-agent-guard.ts";
 
 // The LAN / private / Tailscale host checks and the daemon's /mcp URL live in lan-address.ts (no dependencies), so the
 // Claude Desktop extension can carry them without the rest of this module
@@ -537,5 +538,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     mcpSmsAccess: pickEnum(get("MCP_SMS_ACCESS"), ["none", "read", "full"] as const, "read"),
     mcpSmsSendPolicy: pickEnum(get("MCP_SMS_SEND_POLICY"), ["known", "any"] as const, "known"),
     mcpSmsSendLimitPerHour: Math.max(0, parseIntSafe(get("MCP_SMS_SEND_LIMIT_PER_HOUR"), 10)),
+    mcpUssdCodes: parseUssdCodes(get("MCP_USSD_CODES")),
+    mcpUssdLimitPerHour: Math.min(1000, Math.max(0, parseIntSafe(get("MCP_USSD_LIMIT_PER_HOUR"), 5))),
   };
 }
