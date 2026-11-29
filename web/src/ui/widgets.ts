@@ -23,8 +23,9 @@ export function toneSpan(line: StatusLine): HTMLElement {
   return h("span", { class: TONE_CLASS[line.tone] }, line.text);
 }
 
+/** A label and its value; a long value (an IPv6 address, an ICCID) wraps rather than being cut off. */
 export function kv(label: Child, value: Child, valueClass = "num text-right"): HTMLElement {
-  return h("div", { class: "fs-kv" }, h("span", { class: "muted shrink-0" }, label), h("span", { class: `${valueClass} min-w-0 truncate` }, value));
+  return h("div", { class: "fs-kv" }, h("span", { class: "muted shrink-0" }, label), h("span", { class: `${valueClass} min-w-0 [overflow-wrap:anywhere]` }, value));
 }
 
 /** Spinner-guarded async button action. */

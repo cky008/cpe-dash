@@ -42,7 +42,7 @@ export function mountIdentityCards(ctx: AppContext): void {
         { class: "fs-card-body" },
         kv(ctx.t("net.wan_ipv4"), sensitive(ctx, "ip", device?.wanIpv4 ?? "", "network")),
         kv(ctx.t("net.wan_ipv6"), sensitive(ctx, "ip", device?.wanIpv6 ?? "", "network")),
-        kv(ctx.t("net.dns"), dnsServers.length > 0 ? dnsServers.map((ip) => displayValue("ip", ip, dnsMasked)).join(" · ") : DASH),
+        kv(ctx.t("net.dns"), dnsServers.length > 0 ? h("span", { class: "flex flex-col items-end" }, ...dnsServers.map((ip) => h("span", {}, displayValue("ip", ip, dnsMasked)))) : DASH),
         kv(ctx.t("net.mac"), sensitive(ctx, "mac", device?.macAddress ?? "", "network"))
       )
     );

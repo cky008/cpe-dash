@@ -459,6 +459,27 @@ describe("the console in a browser", () => {
     assert.deepEqual(ticks.filter((t) => /\.0\b/.test(t)), []);
   });
 
+  it("wraps a long key/value instead of cutting it off, and lists each DNS server on its own line", async () => {
+    await signIn(page, live(), PHONE);
+    await page.waitUntil("document.querySelectorAll('#networkCard .fs-kv').length >= 3", "the network card");
+    const toggle = (card: string) => page.evaluate(`document.querySelector('#${card} button[aria-pressed]').click(); true`);
+    // Revealed, so the full addresses are the ones that have to fit
+    await toggle("networkCard");
+    await toggle("identityCard");
+    await page.waitUntil("document.getElementById('networkCard').textContent.includes('2001:db8::53')", "the revealed DNS servers");
+    const clipped = await page.evaluate<string[]>(
+      "[...document.querySelectorAll('#identityCard .fs-kv > :last-child, #networkCard .fs-kv > :last-child')].filter((el) => el.scrollWidth > el.clientWidth + 1 || getComputedStyle(el).textOverflow === 'ellipsis').map((el) => el.textContent)"
+    );
+    assert.deepEqual(clipped, []);
+    const dns = await page.evaluate<{ servers: number; lines: number }>(
+      "(() => { const row = [...document.querySelectorAll('#networkCard .fs-kv')].find((r) => r.firstElementChild.textContent.includes('DNS')); const list = row.lastElementChild.firstElementChild; return { servers: list ? list.children.length : 0, lines: list ? new Set([...list.children].map((c) => Math.round(c.getBoundingClientRect().top))).size : 0 }; })()"
+    );
+    assert.ok(dns.servers >= 1, "the DNS row lists its servers");
+    assert.equal(dns.lines, dns.servers, "one server per line");
+    await toggle("networkCard");
+    await toggle("identityCard");
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
