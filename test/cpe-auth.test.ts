@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CpeLoginMethodError, encodeLegacyPassword, planLogin, readScramChallenge, readSesTokInfo } from "../src/protocols/hilink/auth.ts";
-import { SCRAM_MAX_ITERATIONS, SCRAM_MIN_ITERATIONS, computeScram, computeScramAsync } from "../src/protocols/hilink/crypto.ts";
+import { SCRAM_MAX_ITERATIONS, SCRAM_MIN_ITERATIONS, computeScram, computeScramAsync, scramTakesPassword } from "../src/protocols/hilink/crypto.ts";
 import { isResponseDocument } from "../src/device-profile.ts";
 import type { LoginMethodError } from "../src/session-errors.ts";
 
@@ -59,6 +59,11 @@ describe("password encodings and SCRAM known answers", () => {
       assert.throws(() => computeScram(args[0], args[1], rounds, args[3], args[4]), /SCRAM iteration count/, String(rounds));
     }
     await assert.rejects(computeScramAsync(args[0], "xyz", 100, args[3], args[4]), /salt/);
+  });
+
+  it("tells a password SCRAM can take from one it would cut (audit 2.4)", () => {
+    for (const ok of ["s3cret", "caf\u00e9", "\u00ff", ""]) assert.equal(scramTakesPassword(ok), true, ok);
+    for (const wide of ["\u0100", "pass\u20ac", "\u5bc6\u7801", "emoji\ud83d\ude00"]) assert.equal(scramTakesPassword(wide), false, wide);
   });
 });
 

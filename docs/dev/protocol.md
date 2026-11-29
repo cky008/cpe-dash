@@ -60,7 +60,7 @@ sequenceDiagram
    - `expectedServerSig = HMAC-SHA256(key = authMsg, data = serverKey)`
    - `eccPubSigCheck = HMAC-SHA256(key = serverKey, data = hex(ecc_server_pubkey))`
    - 签名不符时登录失败。路由器签过一次之后（记在 `state.json` 的 `eccSigned`），不带签名的密钥同样结束并登出会话，`/api/webserver/publickey` 取到的未签名密钥也不再代替（`CPE_REQUIRE_ECC_SIGNATURE`，默认开启）；从没签过名的路由器照旧
-   - 路由器自己的登录页与上面逐项一致（2026-11-09 对照固件 4.4.0.1 不登录就能取到的 `js/main.js` 核实）：密码输入框里的字符串直接交给 node-forge 的 PBKDF2，没有先转成 UTF-8。forge 把字符串的每个 UTF-16 码元当作一个字节，U+0000–U+00FF 正好是 latin1；更高的码元没有确定的字节形式（烽燧取低字节，两边可能不同），所以路由器密码应只用可打印 ASCII。登录后 `serversignature` 与 `ecc_pubkey_signature` 两项都必须相符，缺一项也算登录失败（烽燧对从没签过名的其他型号放宽 ECC 签名，见上一条）
+   - 路由器自己的登录页与上面逐项一致（2026-11-09 对照固件 4.4.0.1 不登录就能取到的 `js/main.js` 核实）：密码输入框里的字符串直接交给 node-forge 的 PBKDF2，没有先转成 UTF-8。forge 把字符串的每个 UTF-16 码元当作一个字节，U+0000–U+00FF 正好是 latin1；更高的码元没有确定的字节形式，两边可能不同，所以路由器密码应只用可打印 ASCII。密码含 U+00FF 以上字符时烽燧不发送证明，直接以登录方式错误结束，免得错误的证明计入路由器的密码错误次数。登录后 `serversignature` 与 `ecc_pubkey_signature` 两项都必须相符，缺一项也算登录失败（烽燧对从没签过名的其他型号放宽 ECC 签名，见上一条）
    - 登录页还有一个烽燧没有实现的分支：`challenge_login` 的应答带 `newType=1`、`newSalt`、`newIterations` 时，页面用新的盐与迭代次数再派生一次，在 `authentication_login` 里附上 `newStoredKey`、`newServerKey` 与 `hashOldNewPwd`（这两项与 `clientproof` 的十六进制串拼接后取 SHA-256），让路由器换用新的密码哈希。这会改写路由器保存的凭据，烽燧不做；H168-383 4.4.0.1 上没有见过 `newType=1`
 2. **非钳位大端 Curve25519 (`curve25519Mul`)**：
    - 素数域 $p = 2^{255} - 19$，$A_{24} = 121665$，基点 $u = 9$；

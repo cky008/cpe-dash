@@ -122,6 +122,11 @@ export const SCRAM_MIN_ITERATIONS = 100;
 /** The most rounds taken (a challenge asking more is refused): derived off the event loop, it stays under a few seconds. */
 export const SCRAM_MAX_ITERATIONS = 1_000_000;
 
+/** Huawei's SCRAM takes the password as Latin-1 bytes: a character beyond U+00FF would be cut, and the proof would be wrong. */
+export function scramTakesPassword(password: string): boolean {
+  return !/[^\u0000-\u00ff]/.test(password);
+}
+
 function checkScramParams(saltHex: string, iterations: number): void {
   if (!/^[0-9a-fA-F]+$/.test(saltHex) || saltHex.length % 2 !== 0) {
     throw new Error("Invalid SCRAM salt hex");

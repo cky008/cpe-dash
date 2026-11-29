@@ -9,7 +9,7 @@ import { loadConfig } from "../src/config.ts";
 import { CpeLoginMethodError } from "../src/protocols/hilink/auth.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
-import { CpeApiError, CpeTransportError, LOGIN_UNCONFIRMED_CODE } from "../src/session-errors.ts";
+import { CpeApiError, CpeTransportError, LOGIN_UNCONFIRMED_CODE, LoginMethodError } from "../src/session-errors.ts";
 import type { DeviceProbeResult } from "../src/device-profile.ts";
 import { CircuitBreakerOpenError } from "../src/scheduler.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -243,7 +243,7 @@ describe("login methods and token flows (mock family)", () => {
     }
   });
 
-  it("sends no SCRAM proof for a challenge of too few or too many rounds, (audit 2.3)", async () => {
+  it("sends no SCRAM proof for a challenge of too few or too many rounds, or for a password SCRAM cannot take (audit 2.3, 2.4)", async () => {
     for (const iterations of ["1", "99", "1000001"]) {
       const cpe = createCpeFamily({ login: "scram", tokenFlow: "token" });
       const challenge = `<response><salt>${"ab".repeat(32)}</salt><iterations>${iterations}</iterations><servernonce>${"a".repeat(64)}${"b".repeat(32)}</servernonce><modeselected>1</modeselected></response>`;
@@ -251,6 +251,13 @@ describe("login methods and token flows (mock family)", () => {
       await assert.rejects(client.withSession(async () => "never"), /SCRAM iteration count/, iterations);
       assert.equal(cpe.stats.passwordSubmissions, 0, `${iterations} rounds: no proof went out`);
     }
+    // A character beyond Latin-1 would be cut from the proof, and the router would count a wrong password
+    const wide = createCpeFamily({ login: "scram", tokenFlow: "token", password: "placeholder\u20ac" });
+    await assert.rejects(clientFor(wide).withSession(async () => "never"), (err: unknown) => err instanceof LoginMethodError && /Latin-1/.test(err.message) && /no password was sent/.test(err.message));
+    assert.deepEqual([wide.stats.scramProbes, wide.stats.passwordSubmissions], [1, 0]);
+    // Latin-1 itself, accents included, logs in as before
+    const accented = createCpeFamily({ login: "scram", tokenFlow: "token", password: "caf\u00e9-placeholder" });
+    assert.equal(await clientFor(accented).withSession(async () => "in"), "in");
   });
 
   it("never sends a legacy password to a router that logged in with SCRAM before (the H168-383 stays as it is)", async () => {

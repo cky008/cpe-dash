@@ -12,13 +12,13 @@ import {
   readScramChallenge,
   readSesTokInfo,
 } from "./auth.ts";
-import { aesGcmDecrypt, aesGcmEncrypt, computeScramAsync, generateEccSession, verifyPubkeySignature } from "./crypto.ts";
+import { aesGcmDecrypt, aesGcmEncrypt, computeScramAsync, generateEccSession, scramTakesPassword, verifyPubkeySignature } from "./crypto.ts";
 import { timingSafeEqualString } from "../../constant-time.ts";
 import { ApiErrorTally, type LoginScheme, type TokenFlow } from "../../device-profile.ts";
 import { readBoundedResponseText } from "../../http-body.ts";
 import type { CpeLoginState, EncryptionType } from "../../types.ts";
 import { type SessionAttempt, type SessionAttemptContext, SessionClient, type SessionPrecheck, type SessionProtocol } from "../../session-client.ts";
-import { CpeApiError, CpeEncryptionUnavailableError, CpeSessionClosedError, CpeTransportError, LOGIN_UNCONFIRMED_CODE } from "../../session-errors.ts";
+import { CpeApiError, CpeEncryptionUnavailableError, CpeSessionClosedError, CpeTransportError, LOGIN_UNCONFIRMED_CODE, LoginMethodError } from "../../session-errors.ts";
 import { MAX_XML_BYTES, buildXmlRequest, getXmlTag, parseXmlError } from "./xml.ts";
 
 
@@ -509,6 +509,12 @@ export class EphemeralCpeSession {
    * the next one may try again.
    */
   async #scramLogin(firstNonce: string, challenge: ScramChallenge, strict: boolean): Promise<void> {
+    // The proof would be wrong and the router would count a wrong password (three lock it): nothing is sent
+    if (!scramTakesPassword(this.password)) {
+      throw new LoginMethodError(
+        "The router's password has a character its SCRAM login cannot take (it takes Latin-1 characters only); no password was sent. Set a password without it on the router and in FengSui"
+      );
+    }
     const scram = await computeScramAsync(this.password, challenge.salt, challenge.iterations, firstNonce, challenge.serverNonce);
     let answered = false;
     let authXml: string;
