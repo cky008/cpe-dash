@@ -159,7 +159,9 @@ const TEXT = {
     auth_group_ok:
       "<b>群组绑定成功</b>\n\n新短信、验证码与告警会推送到这里，群里所有成员都能看到。只有你本人可以在群里操作（发短信、标记已读、删除、静音等）。",
     auth_group_sender: "<b>无法确认是谁发送的 /auth</b>\n\n请以本人身份（不要匿名）在群组里发送：只有绑定群组的人可以在群里操作。",
-    group_owner_only: "只有绑定这个群组的人可以操作",
+    group_owner_only: "只有能在这个群里操作的人可以点",
+    group_push_only:
+      "<b>烽燧 · 这个群只接收通知</b>\n\n.env 的 TELEGRAM_CHAT_IDS 列了这个群，但没写谁能在群里操作。要让自己操作，在那里写成 <code>{chatId}:你的用户 ID</code>，或者在控制台「设置 → Telegram」用群组绑定码绑定这个群。",
     auth_ok: "<b>绑定成功</b>\n\n令牌消息已自动撤回。新短信与告警会推送到这里。",
     auth_already: "<b>当前会话已授权</b>",
     auth_bad: "<b>绑定码或令牌不正确</b>：绑定码 10 分钟内有效，只能用一次。",
@@ -317,7 +319,9 @@ const TEXT = {
     auth_group_ok:
       "<b>Group linked</b>\n\nNew SMS, codes and alerts are posted here, where every member can read them. Only you can act on them in this group (send, mark read, delete, mute and so on).",
     auth_group_sender: "<b>Cannot tell who sent /auth</b>\n\nSend it as yourself, not anonymously: only the person who links a group can act in it.",
-    group_owner_only: "Only the person who linked this group can do that",
+    group_owner_only: "Only someone allowed to act in this group can do that",
+    group_push_only:
+      "<b>FengSui · this group only receives notifications</b>\n\nTELEGRAM_CHAT_IDS in .env lists this group but no one who may act in it. To act here yourself, list it there as <code>{chatId}:YOUR_USER_ID</code>, or link the group with a group pairing code from the console (Settings → Telegram).",
     auth_ok: "<b>Linked</b>\n\nYour token message was deleted. New SMS and alerts will be delivered here.",
     auth_already: "<b>This chat is already authorized</b>",
     auth_bad: "<b>Wrong code or token</b>: a pairing code works once, within 10 minutes.",
@@ -752,6 +756,8 @@ export interface TelegramBotOptions {
   /** "Got it" under the AI agent test's reminder: no more reminders for that test (`false`: none was waiting). */
   acknowledgeAgentTest?: () => boolean;
   allowedChatIds?: ReadonlyArray<string>;
+  /** Who may act in a group `allowedChatIds` lists (TELEGRAM_CHAT_IDS `-100123:456789`); a group with no one only receives notifications. */
+  envGroupMembers?: Readonly<Record<string, ReadonlyArray<string>>>;
   locale?: SupportedLocale;
   /** A fixed dial code, or where to read the current one (it can become known after start; `""`: none yet). */
   defaultCountryCode: string | (() => string);
@@ -801,6 +807,7 @@ export class TelegramBot implements NotificationChannel {
   readonly locale: SupportedLocale;
   readonly #countryCode: () => string;
   readonly allowedChatIds: ReadonlyArray<string>;
+  readonly #envGroupMembers: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly #authToken: string;
   readonly #linkSecret: ((secret: string, where: "private" | "group") => TelegramLinkOutcome | TelegramLinkDecision) | null;
   /** The bot's own @username (from getMe), to tell commands meant for another bot in a group apart. */
@@ -845,6 +852,7 @@ export class TelegramBot implements NotificationChannel {
     this.#issueResetCode = opts.issueResetCode ?? null;
     this.#acknowledgeAgentTest = opts.acknowledgeAgentTest ?? null;
     this.allowedChatIds = (opts.allowedChatIds ?? []).map(String);
+    this.#envGroupMembers = new Map(Object.entries(opts.envGroupMembers ?? {}).map(([chatId, users]) => [chatId, users.map(String)]));
     this.locale = opts.locale ?? "zh-CN";
     const country = opts.defaultCountryCode;
     this.#countryCode = typeof country === "function" ? country : () => country;
@@ -866,6 +874,11 @@ export class TelegramBot implements NotificationChannel {
         commands: BOT_MENU.map((command) => ({ command, description: this.#tx(`cmd_${command}` as TextKey) })),
       })
       .catch(() => undefined);
+    for (const chatId of this.allowedChatIds) {
+      if (this.#groupActors(chatId)?.length === 0) {
+        this.#log(`[telegram] WARN group ${chatId} in TELEGRAM_CHAT_IDS names no one who may act in it, so it only receives notifications; list it as ${chatId}:<user ID> to let someone act there`);
+      }
+    }
     await this.#identify();
     this.#pollLoop = this.#runPollLoop();
   }
@@ -1239,9 +1252,12 @@ export class TelegramBot implements NotificationChannel {
       if (privateChat || text.startsWith("/")) await this.#send(to, this.#tx("unauthorized", { chatId }));
       return;
     }
-    // A group linked with a group code takes commands, replies and files from the member who linked it only
-    const group = this.state.groupLink(chatId);
-    if (group && (msg.sender_chat !== undefined || String(msg.from?.id ?? "") !== group.userId)) return;
+    // A group takes commands, replies and files only from who may act there (`#groupActors`); one with no one only gets notifications
+    const actors = this.#groupActors(chatId);
+    if (actors !== null && (msg.sender_chat !== undefined || !actors.includes(String(msg.from?.id ?? "")))) {
+      if (actors.length === 0 && text.startsWith("/")) await this.#send(to, this.#tx("group_push_only", { chatId }));
+      return;
+    }
     if (/^\/reset(?:@\S+)?$/i.test(text)) {
       await this.#cmdReset(to, privateChat);
       return;
@@ -1355,8 +1371,8 @@ export class TelegramBot implements NotificationChannel {
       await answer(this.#plain("unauthorized", { chatId }), true);
       return;
     }
-    const group = this.state.groupLink(chatId);
-    if (group && String(cq.from?.id ?? "") !== group.userId) {
+    const actors = this.#groupActors(chatId);
+    if (actors !== null && !actors.includes(String(cq.from?.id ?? ""))) {
       await answer(this.#plain("group_owner_only"), true);
       return;
     }
@@ -2154,6 +2170,18 @@ export class TelegramBot implements NotificationChannel {
   }
 
   /** Explain instead of writing when the gate refuses SMS writes on this router; `true` when it does. */
+  /**
+   * Who may act in a group chat: the member who linked it with a group code, or the users TELEGRAM_CHAT_IDS
+   * lists with it. A group it lists with no one gets `[]`: notifications only. `null`: anyone in the chat may
+   * act (a private chat, or a group linked before group codes existed).
+   */
+  #groupActors(chatId: string): ReadonlyArray<string> | null {
+    const link = this.state.groupLink(chatId);
+    if (link) return [link.userId];
+    if (!chatId.startsWith("-") || !this.allowedChatIds.includes(chatId)) return null;
+    return this.#envGroupMembers.get(chatId) ?? [];
+  }
+
   async #refuseReadOnly(to: ReplyTo): Promise<boolean> {
     const model = this.#readOnlyModel();
     if (model === null) return false;

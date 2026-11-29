@@ -448,10 +448,19 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     const v = raw?.trim().toLowerCase();
     return (allowed as ReadonlyArray<string>).includes(v ?? "") ? (v as T) : fallback;
   };
-  const telegramChatIds = (get("TELEGRAM_CHAT_IDS") ?? "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter((s) => /^-?\d{1,20}$/.test(s));
+  // `chatId` or `chatId:userId` (a group and who may act in it), comma-separated
+  const telegramChatIds: string[] = [];
+  const telegramGroupMembers: Record<string, string[]> = {};
+  for (const entry of (get("TELEGRAM_CHAT_IDS") ?? "").split(",")) {
+    const match = /^(-?\d{1,20})(?::(\d{1,20}))?$/.exec(entry.trim());
+    if (!match?.[1]) continue;
+    const chatId = match[1];
+    if (!telegramChatIds.includes(chatId)) telegramChatIds.push(chatId);
+    if (match[2] && chatId.startsWith("-")) {
+      const members = (telegramGroupMembers[chatId] ??= []);
+      if (!members.includes(match[2])) members.push(match[2]);
+    }
+  }
 
   return {
     cpeUrl,
@@ -502,6 +511,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     smsSendStatusTimeoutMs: Math.min(120_000, Math.max(5000, parseIntSafe(get("SMS_SEND_STATUS_TIMEOUT_MS"), 45_000))),
     telegramBotToken: get("TELEGRAM_BOT_TOKEN") ?? "",
     telegramChatIds,
+    telegramGroupMembers,
     telegramApiBase: get("TELEGRAM_API_BASE") ?? "https://api.telegram.org",
     telegramStateFile: dataFile("TELEGRAM_STATE_FILE", "telegram.json"),
     webhookUrl: get("WEBHOOK_URL") ?? "",

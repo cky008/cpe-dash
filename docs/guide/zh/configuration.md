@@ -92,7 +92,7 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 | 设置 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `TELEGRAM_BOT_TOKEN` | 空 | Telegram 机器人令牌（找 `@BotFather` 创建） |
-| `TELEGRAM_CHAT_IDS` | 空 | 预先授权的聊天 ID（逗号分隔）。一般用绑定码，不需要填。写在这里的群，每个成员都能使用机器人：看短信和验证码、发短信、执行命令。想在群里只让你自己操作，改用群组绑定码 |
+| `TELEGRAM_CHAT_IDS` | 空 | 预先授权的聊天 ID（逗号分隔）。一般用绑定码，不需要填。只写群 ID（负数）的群只收通知。要让人在群里操作（看短信和验证码、发短信、执行命令），每人写一项 `群ID:用户ID`，例如 `-1001234:42,-1001234:43`；群里其他人不会得到回应。用群组绑定码绑定的群只有你能操作 |
 | `TELEGRAM_API_BASE` | `https://api.telegram.org` | 自建 Bot API 时改成你的地址 |
 | `TELEGRAM_STATE_FILE` | `data/telegram.json` | 加密的 Telegram 状态文件 |
 | `WEBHOOK_URL` / `WEBHOOK_SECRET` | 空 | 新短信和告警的推送地址，以及签名密钥 |

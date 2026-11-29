@@ -114,6 +114,7 @@ function createBotFixture(
     rateLimitPolls?: number;
     linkSecret?: TelegramBotOptions["linkSecret"];
     allowedChatIds?: string[];
+    envGroupMembers?: Record<string, string[]>;
     /** Where the bot reads the default country (the daemon passes the SIM's once it is known). */
     country?: () => string;
     /** "Got it" under the AI agent test's reminder. */
@@ -157,6 +158,7 @@ function createBotFixture(
     ...(opts.linkSecret ? { linkSecret: opts.linkSecret } : {}),
     ...(opts.acknowledgeAgentTest ? { acknowledgeAgentTest: opts.acknowledgeAgentTest } : {}),
     allowedChatIds: opts.allowedChatIds ?? ["1001"],
+    ...(opts.envGroupMembers ? { envGroupMembers: opts.envGroupMembers } : {}),
     defaultCountryCode: opts.country ?? "+353",
     locale: "en",
     now: () => clock,
@@ -523,10 +525,48 @@ describe("TelegramBot", () => {
     await fx.cleanup();
   });
 
-  it("answers in the forum topic a command, a reply or a button came from in a TELEGRAM_CHAT_IDS group", async () => {
-    const fx = createBotFixture({ allowedChatIds: ["1001", "-1004"] });
+  it("lets only the members TELEGRAM_CHAT_IDS names act in its groups, and a group it names no one for only receives notifications", async () => {
+    const fx = createBotFixture({ allowedChatIds: ["1001", "-1004", "-1005"], envGroupMembers: { "-1005": ["7001"] } });
     try {
-      const topic = { message_thread_id: 77, is_topic_message: true };
+      await fx.bot.start();
+      await fx.bot.stop();
+      assert.ok(fx.logs.some((line) => /WARN group -1004 in TELEGRAM_CHAT_IDS names no one who may act in it/.test(line)), "warned at start");
+      assert.ok(!fx.logs.some((line) => /group -1005/.test(line)), "a group with a member is not warned about");
+
+      // Named no one: notifications still arrive, but no command, reply or button is taken
+      await fx.bot.notifyAlert({ id: "a1", tsIso: "2026-10-30T10:00:00.000Z", severity: "warning", code: "SIGNAL_WEAK", messageZh: "信号弱", messageEn: "Signal weak" });
+      assert.match(fx.tg.lastText("-1004"), /SIGNAL_WEAK/);
+      await fx.message(-1004, "/status", { from: { id: 7001 } });
+      assert.match(fx.tg.lastText("-1004"), /this group only receives notifications[\s\S]*-1004:YOUR_USER_ID/);
+      const sends = fx.tg.sends("-1004").length;
+      await fx.message(-1004, "chatter", { from: { id: 7001 } });
+      await fx.message(-1004, "/send +353830000001 hi", { from: { id: 7001 }, sender_chat: { id: -1004 } } as Partial<NonNullable<TelegramUpdate["message"]>>);
+      assert.equal(fx.tg.sends("-1004").length, sends + 1, "chatter gets no answer, a command only the notice");
+      assert.match(fx.tg.lastText("-1004"), /this group only receives notifications/);
+      await fx.callback(-1004, "status:1", 777, 7001);
+      assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Only someone allowed to act in this group/);
+
+      // Named a member: only they act there
+      const toMember = fx.tg.sends("-1005").length;
+      await fx.message(-1005, "/status", { from: { id: 7002 } });
+      assert.equal(fx.tg.sends("-1005").length, toMember, "another member is not answered");
+      await fx.callback(-1005, "status:1", 777, 7002);
+      assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Only someone allowed to act in this group/);
+      await fx.message(-1005, "/status", { from: { id: 7001 } });
+      assert.match(fx.tg.lastText("-1005"), /SMS: unread/);
+      // A private chat in TELEGRAM_CHAT_IDS acts as before
+      await fx.message(1001, "/status");
+      assert.match(fx.tg.lastText("1001"), /SMS: unread/);
+      assert.deepEqual(fx.mock.sentRequests, []);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("answers in the forum topic a command, a reply or a button came from in a TELEGRAM_CHAT_IDS group", async () => {
+    const fx = createBotFixture({ allowedChatIds: ["1001", "-1004"], envGroupMembers: { "-1004": ["1001"] } });
+    try {
+      const topic = { message_thread_id: 77, is_topic_message: true, from: { id: 1001 } };
       const lastTopic = () => fx.tg.sends("-1004").at(-1)?.payload["message_thread_id"];
       for (const command of ["/status", "/help", "/alerts", "/unread", "/inbox", "/contacts", "/mute 1h", "/mute off", "/reset", "/chat", "/nope", "/cancel"]) {
         const before = fx.tg.sends("-1004").length;
@@ -544,15 +584,15 @@ describe("TelegramBot", () => {
       assert.match(fx.tg.lastText("-1004"), /New SMS · confirm/);
       assert.equal(lastTopic(), 77, "the confirmation");
       // A button on a card in the topic answers there too
-      await fx.callback(-1004, "status:1", 778, undefined, 77);
+      await fx.callback(-1004, "status:1", 778, 1001, 77);
       assert.equal(lastTopic(), 77, "status button");
-      await fx.callback(-1004, "inbox:1", 779, undefined, 77);
+      await fx.callback(-1004, "inbox:1", 779, 1001, 77);
       assert.equal(lastTopic(), 77, "inbox button");
 
       // The General topic and the group's notifications have no topic to answer in
-      await fx.message(-1004, "/status");
+      await fx.message(-1004, "/status", { from: { id: 1001 } });
       assert.equal(lastTopic(), undefined, "General");
-      await fx.callback(-1004, "status:1");
+      await fx.callback(-1004, "status:1", 777, 1001);
       assert.equal(lastTopic(), undefined, "a button in General");
       await fx.bot.notifyAlert({ id: "a1", tsIso: "2026-10-30T10:00:00.000Z", severity: "warning", code: "SIGNAL_WEAK", messageZh: "信号弱", messageEn: "Signal weak" });
       assert.equal(lastTopic(), undefined, "notifications");
@@ -645,9 +685,9 @@ describe("TelegramBot", () => {
     assert.equal(fx.tg.sends("-1003").length, sendsBefore);
     const uid = fx.service.getThread("alpha:demobank").messages[0]!.uid;
     await fx.callback(-1003, `del:${uid}`, 777, 7002);
-    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Only the person who linked this group/);
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Only someone allowed to act in this group/);
     await fx.callback(-1003, `del:${uid}`, 777);
-    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Only the person who linked this group/);
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Only someone allowed to act in this group/);
 
     await fx.message(-1003, "/status", owner);
     assert.match(fx.tg.lastText("-1003"), /SMS: unread/);

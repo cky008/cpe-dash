@@ -76,6 +76,11 @@ export interface AppConfig {
   smsSendStatusTimeoutMs: number;
   telegramBotToken: string;
   telegramChatIds: string[];
+  /**
+   * Who may act in each group TELEGRAM_CHAT_IDS lists (`-100123:456789`, a chat and a user ID; the chat
+   * repeated for more users). A group listed with no one only receives notifications.
+   */
+  telegramGroupMembers: Record<string, string[]>;
   telegramApiBase: string;
   telegramStateFile: string;
   webhookUrl: string;

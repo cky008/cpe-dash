@@ -92,7 +92,7 @@ Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section
 | Setting | Default | Description |
 | :--- | :--- | :--- |
 | `TELEGRAM_BOT_TOKEN` | Empty | Telegram bot token (created with `@BotFather`) |
-| `TELEGRAM_CHAT_IDS` | Empty | Pre-authorized chat IDs (comma-separated). You typically pair chats using pairing codes, so you can leave this blank. Every member of a group listed here can use the bot: read SMS and verification codes, send SMS and run commands. To let only yourself act in a group, pair it with a group pairing code instead |
+| `TELEGRAM_CHAT_IDS` | Empty | Pre-authorized chat IDs (comma-separated). You typically pair chats using pairing codes, so you can leave this blank. A group (a negative ID) listed on its own only receives notifications. To let people act in it (read SMS and verification codes, send SMS, run commands), list it once per person as `chatId:userId`, e.g. `-1001234:42,-1001234:43`; nobody else in the group gets an answer. Pairing the group with a group pairing code lets only you act in it |
 | `TELEGRAM_API_BASE` | `https://api.telegram.org` | Custom Bot API address if self-hosting |
 | `TELEGRAM_STATE_FILE` | `data/telegram.json` | Encrypted Telegram state file |
 | `WEBHOOK_URL` / `WEBHOOK_SECRET` | Empty | Endpoint URL for pushing new SMS messages and alerts, and signature secret |

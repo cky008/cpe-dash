@@ -345,6 +345,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       issueResetCode: () => (settings.telegramReset ? settings.issueCode("reset") : null),
       acknowledgeAgentTest: () => agentTest.acknowledge(),
       allowedChatIds: config.telegramChatIds,
+      envGroupMembers: config.telegramGroupMembers,
       locale: config.defaultLocale,
       defaultCountryCode: () => countryCode,
       log,

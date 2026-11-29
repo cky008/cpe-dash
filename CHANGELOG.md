@@ -53,11 +53,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **The “Connect an AI agent” guide says its read-only token reads every SMS.** It said the token saw “SMS status”; it reads every message, including verification codes for ten minutes after FengSui receives them.
 - **The prompt the “Connect an AI agent” guide copies no longer carries the token.** The prompt is pasted into an AI chat, which keeps it with the model's provider; it now holds a placeholder and asks the agent to leave it for you to replace. The Claude Code command and the JSON configuration, which stay on your machine, still carry the real token.
 - **A reply to an SMS card in Telegram asks before it sends.** Replying to a card sent the text at once, unlike `/send` and the send wizard, so a reply made by mistake (or to a paid short code) went out for real. The reply is now shown on the same confirmation card, and goes out only when Send is tapped within two minutes.
+- **Only the members `TELEGRAM_CHAT_IDS` names can act in a group it lists.** Every member of a group listed in `TELEGRAM_CHAT_IDS` could read messages and codes, send SMS and run commands through the bot. A group is now listed as `chatId:userId` (once per member who may act, e.g. `-1001234:42,-1001234:43`), and only those users can use it; anyone else in the group gets no answer. A group listed without user IDs only receives notifications.
 
 ### Upgrading
 - **Scripts that send SMS with a token:** under the default policy `known`, the recipient must be a contact you saved in the console or a number you messaged before, and at most `MCP_SMS_SEND_LIMIT_PER_HOUR` (default 10) messages go out per hour across MCP and REST. Save the number in the console, or set the agent send policy to `any` and raise the limit if a script needs more.
 - **Scripts and agents that read old verification codes with a token get `[code hidden]`.** Read a code within ten minutes of its arrival, or read it in the console.
 - **Replying to an SMS card in Telegram takes one more tap.** Tap Send on the confirmation card that follows the reply.
+- **A group listed in `TELEGRAM_CHAT_IDS` without user IDs now only receives notifications.** To act in it again, list it once per member who may act, as `chatId:userId` (the bot's warning at start-up names each such group), or pair the group with a group pairing code instead. Private chat IDs and paired groups are unchanged.
 
 ## [1.9.6] — 2026-11-19
 

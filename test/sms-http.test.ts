@@ -166,6 +166,7 @@ describe("SMS / alert / notification configuration", () => {
       assert.equal(defaults.mcpSmsSendLimitPerHour, 10);
       assert.equal(defaults.telegramApiBase, "https://api.telegram.org");
       assert.deepEqual(defaults.telegramChatIds, []);
+      assert.deepEqual(defaults.telegramGroupMembers, {});
 
       const custom = loadConfig({
         overrides: {
@@ -177,7 +178,7 @@ describe("SMS / alert / notification configuration", () => {
           SMS_SEND_STATUS_TIMEOUT_MS: "999999",
           SMS_AUTO_MARK_READ: "yes",
           SMS_SEED_EXISTING_ON_START: "off",
-          TELEGRAM_CHAT_IDS: "123, -1001234, bad, ",
+          TELEGRAM_CHAT_IDS: "123, -1001234, bad, , -1001234:42, -1005:7, -1005:8, -1005:7, 9:10",
           ALERT_NOTIFY_MIN_SEVERITY: "CRITICAL",
           ALERTS_ENABLED: "0",
           ALERT_RSRP_THRESHOLD_DBM: "-105",
@@ -196,7 +197,9 @@ describe("SMS / alert / notification configuration", () => {
       assert.equal(custom.smsSendStatusTimeoutMs, 120_000);
       assert.equal(custom.smsAutoMarkRead, true);
       assert.equal(custom.smsSeedExistingOnStart, false);
-      assert.deepEqual(custom.telegramChatIds, ["123", "-1001234"]);
+      assert.deepEqual(custom.telegramChatIds, ["123", "-1001234", "-1005", "9"]);
+      // A user ID names who may act in a group; on a private chat it means nothing
+      assert.deepEqual(custom.telegramGroupMembers, { "-1001234": ["42"], "-1005": ["7", "8"] });
       assert.equal(custom.alertNotifyMinSeverity, "critical");
       assert.equal(custom.alertsEnabled, false);
       assert.equal(custom.alertRsrpThresholdDbm, -105);
