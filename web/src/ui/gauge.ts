@@ -38,6 +38,7 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
       "stroke-width": 8,
       stroke: "currentColor",
       "stroke-dasharray": `${arc} ${circumference}`,
+      "data-anim": "stroke-dasharray",
     })
   );
   return h(
@@ -60,8 +61,9 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
 }
 
 /** Horizontal bar 0..1 (`toneClass` colours the fill via currentColor). */
-export function meter(fraction: number, toneClass: string, gradient = false): HTMLElement {
+export function meter(fraction: number, toneClass: string, gradient = false, animate = false): HTMLElement {
   const pct = `${Math.round(Math.min(1, Math.max(0, fraction)) * 1000) / 10}%`;
-  const fill = h("span", { style: `width:${pct}${gradient ? `;--meter-full:${fraction > 0 ? (100 / fraction).toFixed(1) : "100"}%` : ""}` });
+  // `animate` only where the meter keeps its place between redraws (not in a table that re-sorts)
+  const fill = h("span", { style: `width:${pct}${gradient ? `;--meter-full:${fraction > 0 ? (100 / fraction).toFixed(1) : "100"}%` : ""}`, attrs: animate ? { "data-anim": "style" } : {} });
   return h("div", { class: `fs-meter ${toneClass} ${gradient ? "is-gradient" : ""}` }, fill);
 }

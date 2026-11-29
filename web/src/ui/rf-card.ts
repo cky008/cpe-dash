@@ -39,7 +39,7 @@ function txRows(power: TxPower): HTMLElement {
       "div",
       { class: "grid grid-cols-[3.75rem_1fr_3.5rem] items-center gap-2 text-xs" },
       h("span", { class: "muted" }, name),
-      meter(txPowerFraction(dbm), dbm !== null && dbm >= 20 ? "q-1" : "q-3"),
+      meter(txPowerFraction(dbm), dbm !== null && dbm >= 20 ? "q-1" : "q-3", false, true),
       h("span", { class: "num text-right" }, formatSigned(dbm, "dBm"))
     );
   // SRS and PRACH where the router reports them (a HiLink router's `<txpower>` / `<nrtxpower>` does)

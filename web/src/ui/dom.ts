@@ -169,6 +169,14 @@ export function mount(parent: Element, ...children: Child[]): void {
   const active = document.activeElement;
   const focused = active instanceof HTMLElement && active !== parent && parent.contains(active) ? placeOf(active) : null;
   const text = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement ? { value: active.value, start: active.selectionStart, end: active.selectionEnd } : null;
+  // An instrument marked `data-anim` starts from the value it showed, so its CSS transition plays
+  const drawn: Array<[Place, string]> = [];
+  for (const el of parent.querySelectorAll<Element>("[data-anim]")) {
+    const place = placeOf(el);
+    const attr = el.getAttribute("data-anim") ?? "";
+    const value = attr ? el.getAttribute(attr) : null;
+    if (place && value !== null) drawn.push([place, value]);
+  }
   const scrolled: Array<[Place, number, number]> = [];
   for (const box of parent.querySelectorAll<HTMLElement>("[data-keep-scroll]")) {
     const place = box.scrollTop || box.scrollLeft ? placeOf(box) : null;
@@ -176,7 +184,26 @@ export function mount(parent: Element, ...children: Child[]): void {
   }
   parent.replaceChildren();
   append(parent, children);
-  if (parent.isConnected) restore(parent, focused, text, scrolled);
+  if (parent.isConnected) {
+    animateFrom(drawn);
+    restore(parent, focused, text, scrolled);
+  }
+}
+
+function animateFrom(drawn: ReadonlyArray<[Place, string]>): void {
+  const moved: Array<[Element, string, string]> = [];
+  for (const [place, before] of drawn) {
+    const el = findPlace(place);
+    const attr = el?.getAttribute("data-anim") ?? "";
+    const after = attr ? el?.getAttribute(attr) : null;
+    if (!el || after === null || after === undefined || after === before) continue;
+    el.setAttribute(attr, before);
+    moved.push([el, attr, after]);
+  }
+  if (moved.length === 0) return;
+  // One layout read so the old values are drawn, then the new ones animate from them
+  void moved[0]?.[0].getBoundingClientRect();
+  for (const [el, attr, after] of moved) el.setAttribute(attr, after);
 }
 
 function restore(parent: Element, focused: Place | null, text: { value: string; start: number | null; end: number | null } | null, scrolled: ReadonlyArray<[Place, number, number]>): void {
