@@ -18,7 +18,7 @@ import {
 } from "./auth.ts";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScramAsync, generateEccSession, scramTakesPassword, verifyPubkeySignature } from "./crypto.ts";
 import { timingSafeEqualString } from "../../constant-time.ts";
-import { ApiErrorTally, type LoginScheme, type TokenFlow } from "../../device-profile.ts";
+import type { ApiErrorTally, LoginScheme, TokenFlow } from "../../device-profile.ts";
 import { readBoundedResponseText } from "../../http-body.ts";
 import type { CpeLoginState, EncryptionType } from "../../types.ts";
 import { type SessionAttempt, type SessionAttemptContext, SessionClient, type SessionPrecheck, type SessionProtocol } from "../../session-client.ts";

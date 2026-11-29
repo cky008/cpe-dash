@@ -22,14 +22,14 @@ import { loadConfig } from "../src/config.ts";
 import { computeScram } from "../src/protocols/hilink/crypto.ts";
 import {
   constantTimeSecretMatch,
-  FengSuiHttpServer,
+  type FengSuiHttpServer,
   redirectToHttps,
   servePlainAndTls,
   trackConnections,
 } from "../src/http-server.ts";
 import { FengSuiMcpServer } from "../src/mcp-server.ts";
 import {
-  MutexSessionScheduler,
+  type MutexSessionScheduler,
   SchedulerQueueFullError,
   SchedulerStoppedError,
 } from "../src/scheduler.ts";
