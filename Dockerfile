@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # 烽燧 FengSui (cpe-dash) — zero-runtime-dependency daemon + offline web dashboard.
 #
 # Stage 1 compiles TypeScript and the web bundle on the build platform (its output is plain JS/CSS,

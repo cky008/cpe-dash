@@ -107,6 +107,8 @@ describe("GitHub Actions supply chain", () => {
     const froms = dockerfile.split("\n").filter((line) => line.startsWith("FROM "));
     assert.equal(froms.length, 2);
     for (const line of froms) assert.match(line, /node:\d+-alpine@sha256:[0-9a-f]{64}\s/, line);
+    // A syntax directive pulls its frontend image on every build: pinned by digest, or none (BuildKit's own then)
+    for (const line of dockerfile.split("\n").filter((entry) => /^#\s*syntax\s*=/i.test(entry))) assert.match(line, /@sha256:[0-9a-f]{64}$/, line);
     const digests = froms.map((line) => /sha256:[0-9a-f]{64}/.exec(line)?.[0]);
     assert.equal(digests.length, 2);
     assert.ok(digests[0], "first FROM line has a digest");
