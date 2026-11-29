@@ -137,6 +137,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A Huawei router's cookies and request tokens are checked as the other brands' are.** FengSui kept every cookie and request token a HiLink router set, of any form and in any number, and sent them back. It now keeps only cookies and tokens it can send back as they came, at most 16 cookies and the newest 8 tokens, as it already did for the other brands.
 - **A Huawei session's private key exchange value is no longer kept.** The key exchange handed its private scalar back with the keys, though nothing used it; it now stays inside the exchange.
 
+### Tests
+- **The coverage gate counts branches too.** Statements, lines and functions had to stay at 90 % or more, branches did not, though a parser's or an error path's worth is mostly in its branches (an error code, a missing field). Branches now have the same 90 % floor (92 % today).
+
 ### Container and CI
 - **CI runs the gate on the Node floor itself.** The first entry of the matrix was `22.x`, which installs the newest Node 22, so the floor in `engines` was never what got tested; it is now exactly `22.12.0`. The floor rises from 22.6 to 22.12, because the dev toolchain (c8, yargs) needs 22.12 on Node 22 and nothing tested anything older.
 - **A push to `main` no longer cancels the run of the commit before it.** CI cancelled the running job of a branch whenever a newer commit arrived, on `main` too, so a commit pushed right after another one never got a result; only a pull request's older run is cancelled now.

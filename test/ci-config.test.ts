@@ -147,6 +147,13 @@ describe("The local gate (npm run check)", () => {
     }
   });
 
+  it("holds branches to the same 90 % floor as statements, lines and functions", () => {
+    const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    const coverage = scripts["test:coverage"] ?? "";
+    for (const metric of ["lines", "functions", "statements", "branches"]) assert.match(coverage, new RegExp(`--${metric} 90 `), metric);
+    assert.match(coverage, /--check-coverage /);
+  });
+
   it("runs the browser tests inside the gate, against the build the gate just made, once per CI job", () => {
     const { scripts } = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
     // test/*.test.ts does not reach test/ui/: coverage never needs a browser, and the browser tests are their own step
