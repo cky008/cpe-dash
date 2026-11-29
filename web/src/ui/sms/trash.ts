@@ -49,8 +49,9 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
     });
   };
 
-  const purge = async (title: string, body: { uids: string[] } | { all: true }): Promise<void> => {
-    const ok = await ctx.confirm({ title, body: [ctx.t("trash.purge_body")], confirmLabel: ctx.t("trash.purge"), tone: "error" });
+  /** The button says how many go: "Delete 12 for good", or this one. */
+  const purge = async (title: string, body: { uids: string[] } | { all: true }, confirmLabel: string): Promise<void> => {
+    const ok = await ctx.confirm({ title, body: [ctx.t("trash.purge_body")], confirmLabel, tone: "error" });
     if (!ok) {
       if (!dialog.open) dialog.showModal();
       return;
@@ -78,7 +79,7 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
         const back = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1 font-normal", attrs: { type: "button" }, data: { trash: "restore" } }, icon("history", "text-sm"), ctx.t("trash.restore"));
         back.addEventListener("click", () => restore(m));
         const gone = h("button", { class: "btn btn-ghost btn-xs btn-square rounded-lg hover:text-error", title: ctx.t("trash.purge"), attrs: { type: "button", "aria-label": ctx.t("trash.purge") }, data: { trash: "purge" } }, icon("trash", "text-sm"));
-        gone.addEventListener("click", () => void purge(ctx.t("trash.purge_title"), { uids: [m.uid] }));
+        gone.addEventListener("click", () => void purge(ctx.t("trash.purge_title"), { uids: [m.uid] }, ctx.t("trash.purge_one_action")));
         return h(
           "div",
           { class: "flex items-start gap-3 px-2 py-2 rounded-xl hover:bg-base-200/70 anim-rise", style: `--i:${i}`, data: { uid: m.uid } },
@@ -97,7 +98,7 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
     );
   };
 
-  purgeAll.addEventListener("click", () => void purge(ctx.t("trash.purge_all_title", { count: messages.length }), { all: true }));
+  purgeAll.addEventListener("click", () => void purge(ctx.t("trash.purge_all_title", { count: messages.length }), { all: true }, ctx.t("trash.purge_all_action", { count: messages.length })));
 
   mount(
     dialog,

@@ -367,7 +367,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
               withHelp(ctx, t("airplane"), "airplane-mode"),
               t("airplane"),
               status?.airplaneMode === true,
-              (next) => (next ? { title: t("airplane_on_title"), body: [t("airplane_on_body"), t("airplane_on_remote")], confirmLabel: t("airplane"), tone: "error" } : { title: t("airplane_off_title"), body: [t("airplane_off_body")], confirmLabel: t("airplane") }),
+              (next) => (next ? { title: t("airplane_on_title"), body: [t("airplane_on_body"), t("airplane_on_remote")], confirmLabel: t("airplane_on_action"), tone: "error" } : { title: t("airplane_off_title"), body: [t("airplane_off_body")], confirmLabel: t("airplane_off_action") }),
               (next) => ctx.api.airplaneMode(next)
             )
           : null,
@@ -377,7 +377,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
               withHelp(ctx, t("roaming"), "roaming"),
               t("roaming"),
               (status?.roaming?.dataAllowed ?? cellular?.dataRoaming) === true,
-              (next) => (next ? { title: t("roaming_on_title"), body: [t("roaming_on_body")], confirmLabel: t("roaming"), tone: "warning" } : { title: t("roaming_off_title"), body: [t("roaming_off_body")], confirmLabel: t("roaming"), tone: "warning" }),
+              (next) => (next ? { title: t("roaming_on_title"), body: [t("roaming_on_body")], confirmLabel: t("roaming_on_action"), tone: "warning" } : { title: t("roaming_off_title"), body: [t("roaming_off_body")], confirmLabel: t("roaming_off_action"), tone: "warning" }),
               (next) => ctx.api.roaming(next)
             )
           : null,

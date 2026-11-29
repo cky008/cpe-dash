@@ -183,6 +183,8 @@ describe("the console in a browser", () => {
 
     await page.evaluate(`${upnp}.click(); true`);
     await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
+    // Its button says what it does to which switch, not a bare On or Off
+    assert.equal(await page.evaluate<string>("document.getElementById('confirmOk').textContent.trim()"), `Turn ${wasOn ? "off" : "on"} UPnP`);
     await page.click("#confirmCancel");
     await page.waitUntil(`!${isOpen("confirmDialog")}`, "the confirmation to close");
     assert.equal(await page.evaluate<boolean>(`${upnp}.checked`), wasOn, "the switch went back");

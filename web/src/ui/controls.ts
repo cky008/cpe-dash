@@ -102,6 +102,14 @@ function section(title: Child, ...children: Child[]): HTMLElement {
   return h("section", { class: "space-y-2.5" }, h("h4", { class: "fs-card-title text-[0.9rem]" }, title), ...children);
 }
 
+/**
+ * A confirm button that names what it does to which switch ("Turn on UPnP"), not a bare "On". In
+ * Chinese a Latin name is set off by a space, as elsewhere in the console.
+ */
+function switchAction(ctx: AppContext, next: boolean, name: string): string {
+  return ctx.t(next ? "ctl.turn_on" : "ctl.turn_off", { name: ctx.tr.locale === "zh-CN" && /^[A-Za-z0-9]/.test(name) ? ` ${name}` : name });
+}
+
 /** Right-hand drawer with every router write the contract offers, each confirmed and re-validated server-side. */
 export function mountControls(ctx: AppContext): { open(): void } {
   const dialog = byId<HTMLDialogElement>("controlsDialog");
@@ -424,12 +432,12 @@ export function mountControls(ctx: AppContext): { open(): void } {
       const on = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("signal"), ctx.t("ctl.mobile_data_on"));
       const off = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("x"), ctx.t("ctl.mobile_data_off"));
       on.addEventListener("click", () => {
-        void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_data_on"), body: [], confirmLabel: ctx.t("common.on") }).then((ok) => {
+        void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_data_on"), body: [], confirmLabel: ctx.t("ctl.mobile_data_on") }).then((ok) => {
           if (ok) runBusy(on, () => ctx.api.mobileData(true).then(() => undefined, fail));
         });
       });
       off.addEventListener("click", () => {
-        void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_off_title"), body: [ctx.t("ctl.mobile_off_body")], confirmLabel: ctx.t("common.off"), tone: "warning" }).then((ok) => {
+        void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_off_title"), body: [ctx.t("ctl.mobile_off_body")], confirmLabel: ctx.t("ctl.mobile_data_off"), tone: "warning" }).then((ok) => {
           if (ok) runBusy(off, () => ctx.api.mobileData(false).then(() => undefined, fail));
         });
       });
@@ -560,7 +568,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         .confirm({
           title: ctx.t(next ? "ctl.dmz_on_title" : "ctl.dmz_off_title"),
           body: [ctx.t(next ? "ctl.dmz_on_body" : "ctl.dmz_off_body", { ip })],
-          confirmLabel: ctx.t(next ? "common.on" : "common.off"),
+          confirmLabel: switchAction(ctx, next, ctx.t("ctl.dmz")),
           ...(next ? { tone: "warning" as const } : {}),
         })
         .then((ok) => {
@@ -593,7 +601,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             .confirm({
               title: ctx.t(next ? "ctl.upnp_on_title" : "ctl.upnp_off_title"),
               body: [ctx.t(next ? "ctl.upnp_on_body" : "ctl.upnp_off_body")],
-              confirmLabel: ctx.t(next ? "common.on" : "common.off"),
+              confirmLabel: switchAction(ctx, next, ctx.t("ctl.upnp")),
               ...(next ? { tone: "warning" as const } : {}),
             })
             .then((ok) => {
@@ -625,7 +633,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
               .confirm({
                 title: ctx.t(next ? conf.onTitle : conf.offTitle),
                 body: [ctx.t(next ? conf.onBody : conf.offBody)],
-                confirmLabel: ctx.t(next ? "common.on" : "common.off"),
+                confirmLabel: switchAction(ctx, next, ctx.t(label)),
                 ...(tone ? { tone } : {}),
               })
               .then((ok) => {
@@ -657,7 +665,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             .confirm({
               title: ctx.t(next ? "ctl.mlo_on_title" : "ctl.mlo_off_title"),
               body: [ctx.t(next ? "ctl.mlo_on_body" : "ctl.mlo_off_body")],
-              confirmLabel: ctx.t(next ? "common.on" : "common.off"),
+              confirmLabel: switchAction(ctx, next, ctx.t("ctl.mlo")),
             })
             .then((ok) => {
               if (!ok) {
@@ -678,7 +686,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             .confirm({
               title: ctx.t(next ? "ctl.dbho_on_title" : "ctl.dbho_off_title"),
               body: [ctx.t(next ? "ctl.dbho_on_body" : "ctl.dbho_off_body")],
-              confirmLabel: ctx.t(next ? "common.on" : "common.off"),
+              confirmLabel: switchAction(ctx, next, ctx.t("ctl.dbho")),
             })
             .then((ok) => {
               if (!ok) {
@@ -782,7 +790,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             run();
             return;
           }
-          void ctx.confirm({ title: ctx.t("ctl.mobile_off_title"), body: [ctx.t("ctl.mobile_off_body")], confirmLabel: ctx.t("common.off"), tone: "warning" }).then((ok) => {
+          void ctx.confirm({ title: ctx.t("ctl.mobile_off_title"), body: [ctx.t("ctl.mobile_off_body")], confirmLabel: ctx.t("ctl.mobile_data_off"), tone: "warning" }).then((ok) => {
             if (ok) run();
             else input.checked = true;
           });
