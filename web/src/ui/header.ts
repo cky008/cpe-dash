@@ -94,7 +94,10 @@ export function mountHeader(ctx: AppContext): void {
   const renderUnread = (): void => {
     const count = unreadBadgeCount(ctx.store.state.sms);
     unreadBadge.textContent = count > 99 ? "99+" : String(count);
-    unreadBadge.classList.toggle("hidden", count === 0 || !ctx.store.state.smsEnabled);
+    const shown = count > 0 && ctx.store.state.smsEnabled;
+    unreadBadge.classList.toggle("hidden", !shown);
+    // The button's aria-label is its whole name, so the badge's number has to be in it to be heard
+    unreadBadge.closest("button")?.setAttribute("aria-label", shown ? ctx.t("nav.sms_unread", { count }) : ctx.t("nav.sms"));
   };
 
   // Kept per browser: a reload must not show the alerts it already looked at as new
@@ -104,6 +107,7 @@ export function mountHeader(ctx: AppContext): void {
     const unseen = unseenAlertCount(ctx.store.state.alerts, alertsSeenAt);
     alertsBadge.textContent = unseen > 9 ? "9+" : String(unseen);
     alertsBadge.classList.toggle("hidden", unseen === 0);
+    alertsBadge.closest("button")?.setAttribute("aria-label", unseen > 0 ? ctx.t("nav.alerts_unseen", { count: unseen }) : ctx.t("nav.alerts"));
   };
   document.addEventListener(ALERTS_SEEN_EVENT, () => {
     const newest = ctx.store.state.alerts.at(-1)?.tsIso;
@@ -134,6 +138,8 @@ export function mountHeader(ctx: AppContext): void {
     renderReadOnly();
     renderSse();
     renderPrivacy();
+    renderUnread();
+    renderAlerts();
   });
   renderSession();
   renderReadOnly();

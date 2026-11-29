@@ -1265,6 +1265,32 @@ describe("the console in a browser", () => {
     await page.waitUntil("document.querySelectorAll('#smsView .nav-item[aria-pressed=true]').length === 1 && document.querySelector('#smsView .nav-item[aria-pressed=true]').classList.contains('is-active')", "the filter moved");
   });
 
+  it("puts the unread and new-alert counts in the header buttons' names, in either language", async () => {
+    const d = live();
+    const cpe = d.router.cpe;
+    assert.ok(cpe, "the H168-383 world");
+    await signIn(page, d, DESKTOP);
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    cpe.pushIncoming({ phone: "+353830000001", content: "Are you home?", date });
+    const sms = "document.querySelector('[data-view=sms]')";
+    await page.waitUntil(`/^Messages, \\d+ unread$/.test(${sms}.getAttribute('aria-label'))`, "the unread count in the name");
+    const [label, badge] = await page.evaluate<[string, string]>(`[${sms}.getAttribute('aria-label'), document.getElementById('smsUnreadBadge').textContent]`);
+    assert.equal(label, `Messages, ${badge} unread`);
+    // The alerts button says its count only while the badge shows one
+    const alerts = await page.evaluate<[string, boolean, string]>("[document.getElementById('alertsBtn').getAttribute('aria-label'), document.getElementById('alertsBadge').classList.contains('hidden'), document.getElementById('alertsBadge').textContent]");
+    if (alerts[1]) assert.equal(alerts[0], "Alerts");
+    else assert.match(alerts[0], new RegExp(`^Alerts, ${alerts[2] === "9+" ? "\\d+" : alerts[2]} new$`));
+    // A language switch keeps the count rather than putting the bare name back
+    await page.click('[data-action="open-appearance"]');
+    await page.waitUntil(isOpen("appearanceDialog"), "appearance");
+    await page.evaluate("document.querySelector('#appearanceDialog [data-locale-option=\"zh-CN\"]').click(); true");
+    await page.waitUntil(`/^短信中心，\\d+ 条未读$/.test(${sms}.getAttribute('aria-label'))`, "the count in Chinese");
+    await page.evaluate("document.querySelector('#appearanceDialog [data-locale-option=\"en\"]').click(); true");
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

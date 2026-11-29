@@ -34,8 +34,10 @@ export const en: Readonly<Record<MessageKey, string>> = {
 
   "nav.dashboard": "Dashboard",
   "nav.sms": "Messages",
+  "nav.sms_unread": "Messages, {count} unread",
   "nav.controls": "Controls",
   "nav.alerts": "Alerts",
+  "nav.alerts_unseen": "Alerts, {count} new",
   "nav.privacy_on": "Privacy mask on (click to reveal)",
   "nav.privacy_off": "Privacy mask off (click to mask identifiers)",
   "nav.language": "Switch language",

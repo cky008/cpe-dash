@@ -32,8 +32,10 @@ export const zhCN = {
 
   "nav.dashboard": "控制台",
   "nav.sms": "短信中心",
+  "nav.sms_unread": "短信中心，{count} 条未读",
   "nav.controls": "控制",
   "nav.alerts": "告警",
+  "nav.alerts_unseen": "告警，{count} 条新告警",
   "nav.privacy_on": "隐私遮罩已开启（点击显示明文）",
   "nav.privacy_off": "隐私遮罩已关闭（点击遮罩敏感标识）",
   "nav.language": "切换语言",
