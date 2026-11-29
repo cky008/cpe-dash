@@ -11,6 +11,7 @@ import { MCP_TOOLS, type ToolHandlers, operationRecord, providerOperation, runTo
 import { CpeApiError } from "../session-errors.ts";
 import { isRefusal } from "../scheduler.ts";
 import { numberLimit, oneOf, optionalString, requiredString, stringArray } from "../input/fields.ts";
+import { SMS_LIMITS } from "./limits.ts";
 import { resolveRecipientPhone } from "./phone.ts";
 import type { SmsService } from "./service.ts";
 import type { SmsMessageRecord, SmsThreadSummary } from "./types.ts";
@@ -163,7 +164,7 @@ export class SmsMcpTools implements McpToolProvider {
   readonly #handlers: ToolHandlers<"sms"> = {
     smsThreads: (args) => {
       const filter = oneOf(args, "filter", ["all", "unread", "otp"] as const, "all");
-      const threads = this.sms.listThreads({ filter, search: str(args, "search", false, 100), limit: limit(args, 20, 50) });
+      const threads = this.sms.listThreads({ filter, search: str(args, "search", false, 100), limit: limit(args, SMS_LIMITS.mcpThreads.fallback, SMS_LIMITS.mcpThreads.max) });
       return { ok: true, untrustedDataNotice: UNTRUSTED_NOTICE, threads: threads.map(compactThread), status: this.sms.getStatus() };
     },
     smsThread: (args) => {
@@ -178,12 +179,12 @@ export class SmsMcpTools implements McpToolProvider {
           contact: thread.contact,
           sender: { type: thread.sender.type, e164: thread.sender.e164, countryEn: thread.sender.countryEn, brandHint: thread.sender.brandHint },
           totalCount: thread.messages.length,
-          messages: thread.messages.slice(-limit(args, 30, 100)).map(compactMessage),
+          messages: thread.messages.slice(-limit(args, SMS_LIMITS.mcpThreadMessages.fallback, SMS_LIMITS.mcpThreadMessages.max)).map(compactMessage),
         },
       };
     },
     smsStatus: () => ({ ok: true, status: this.sms.getStatus() }),
-    contacts: (args) => ({ ok: true, contacts: this.sms.listContacts(str(args, "query", false, 100) ?? "", limit(args, 20, 50)) }),
+    contacts: (args) => ({ ok: true, contacts: this.sms.listContacts(str(args, "query", false, 100) ?? "", limit(args, SMS_LIMITS.mcpContacts.fallback, SMS_LIMITS.mcpContacts.max)) }),
     smsPreview: (args) => {
       const phone = str(args, "phone", true, 64) ?? "";
       const preview = this.sms.previewSend({

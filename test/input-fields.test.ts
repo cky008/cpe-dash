@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { numberLimit, oneOf, optionalString, queryLimit, requiredString, stringArray } from "../src/input/fields.ts";
+import { operationInput } from "../src/operations/registry.ts";
+import { SMS_LIMITS } from "../src/sms/limits.ts";
 
 /**
  * One set of field checks for every entrance (src/input/fields.ts): the same words for the same
- * mistake, whether it came over REST, from an agent or in the demo.
+ * mistake, whether it came over REST, from an agent or in the demo; and one place for the SMS
+ * limits (src/sms/limits.ts), so no layer lets through what the next one refuses.
  */
 
+
+const uids = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
 
 describe("the shared field checks", () => {
   it("refuse a mistake in one wording, and take null as left out", () => {
@@ -29,5 +34,15 @@ describe("the shared field checks", () => {
     assert.throws(() => numberLimit({ limit: "4" }, "limit", { fallback: 3, max: 5 }), /Field "limit" must be a number/);
     assert.equal(queryLimit("9", { fallback: 3, max: 5 }), 5);
     assert.throws(() => queryLimit("4x", { fallback: 3, max: 5 }), /Invalid limit "4x"/);
+  });
+});
+
+describe("one limit for the same list, whichever layer checks it", () => {
+  it("refuses a REST delete of more messages than the service deletes, at the first check", () => {
+    assert.deepEqual(operationInput("smsDelete", { uids: uids(SMS_LIMITS.deletePerRequest) }), { uids: uids(SMS_LIMITS.deletePerRequest) });
+    assert.throws(() => operationInput("smsDelete", { uids: uids(SMS_LIMITS.deletePerRequest + 1) }), /Field "uids" accepts at most 50 items/);
+    // Restoring and deleting for good still take the larger batch
+    assert.equal(operationInput("smsRestore", { uids: uids(SMS_LIMITS.uidsPerRequest) }).uids.length, SMS_LIMITS.uidsPerRequest);
+    assert.throws(() => operationInput("smsRestore", { uids: uids(SMS_LIMITS.uidsPerRequest + 1) }), /accepts at most 200 items/);
   });
 });

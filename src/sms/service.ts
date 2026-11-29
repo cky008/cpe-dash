@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { SMS_LIMITS } from "./limits.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../cpe-domain.ts";
 import type { CpeMonitor } from "../cpe-monitor.ts";
 import { t } from "../i18n.ts";
@@ -121,9 +122,9 @@ export interface SmsServiceOptions {
 }
 
 const SYNC_RETRY_BACKOFF_MS = 60_000;
-const MAX_UIDS_PER_REQUEST = 200;
+const MAX_UIDS_PER_REQUEST = SMS_LIMITS.uidsPerRequest;
 const DAY_MS = 24 * 60 * 60_000;
-export const MAX_DELETE_BATCH = 50;
+export const MAX_DELETE_BATCH = SMS_LIMITS.deletePerRequest;
 
 function sameCounters(a: SmsCounters, b: SmsCounters): boolean {
   return a.localUnread === b.localUnread && a.localInbox === b.localInbox && a.localOutbox === b.localOutbox && (a.newest ?? 0) === (b.newest ?? 0);

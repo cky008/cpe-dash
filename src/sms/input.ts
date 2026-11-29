@@ -1,17 +1,17 @@
 import { CpeControlValidationError } from "../control-error.ts";
 import { type Fields, oneOf, optionalString, queryLimit, queryValue, requiredString, stringArray } from "../input/fields.ts";
+import { SMS_LIMITS } from "./limits.ts";
 import type { SmsSyncMode } from "./service.ts";
 import { MAX_SMS_RECIPIENTS } from "./submission.ts";
 import type { SmsThreadFilter } from "./types.ts";
 
 /**
  * The first layer of the check on the SMS REST routes' fields (`/api/sms/*`): types, lengths and list
- * sizes, before anything is queued. Each reader takes a request's JSON body or its query string and
- * throws `CpeControlValidationError` (`400 VALIDATION_ERROR`). No Node built-ins: the static demo
- * checks its requests with the same readers.
+ * sizes (`SMS_LIMITS`), before anything is queued. Each reader takes a request's JSON body or its
+ * query string and throws `CpeControlValidationError` (`400 VALIDATION_ERROR`). No Node built-ins: the static
+ * demo checks its requests with the same readers.
  */
 
-export const MAX_VCF_BODY_BYTES = 4 * 1024 * 1024;
 export const MAX_CONTENT_CHARS = 2000;
 
 const SYNC_MODES: ReadonlyArray<SmsSyncMode> = ["full", "incremental"];
@@ -22,7 +22,7 @@ export function readThreadsQuery(query: Fields): { filter: SmsThreadFilter; sear
   if (filter !== "all" && filter !== "unread" && filter !== "otp") {
     throw new CpeControlValidationError(`Unsupported filter "${filter}" (all | unread | otp)`);
   }
-  return { filter, search: (queryValue(query, "search") ?? "").slice(0, 100), limit: queryLimit(queryValue(query, "limit"), { fallback: 500, max: 500 }) };
+  return { filter, search: (queryValue(query, "search") ?? "").slice(0, 100), limit: queryLimit(queryValue(query, "limit"), { fallback: SMS_LIMITS.restThreads, max: SMS_LIMITS.restThreads }) };
 }
 
 /** `GET /api/sms/thread?key=` (or `?phone=`): a thread key or any spelling of the number. */
@@ -34,7 +34,7 @@ export function readThreadKeyQuery(query: Fields): string {
 
 /** `GET /api/sms/contacts?search=&limit=`. */
 export function readContactsQuery(query: Fields): { search: string; limit: number } {
-  return { search: (queryValue(query, "search") ?? "").slice(0, 100), limit: queryLimit(queryValue(query, "limit"), { fallback: 500, max: 5000 }) };
+  return { search: (queryValue(query, "search") ?? "").slice(0, 100), limit: queryLimit(queryValue(query, "limit"), SMS_LIMITS.restContacts) };
 }
 
 /** `POST /api/sms/preview`: nothing is required, a preview of nothing is a preview. */
@@ -54,18 +54,23 @@ export function readSend(body: Fields): { phones: string[]; content: string; cou
 
 /** `POST /api/sms/read`: messages by `uids`, or a whole thread by `threadKey`. */
 export function readMarkRead(body: Fields): { uids: string[] | undefined; threadKey: string | undefined } {
-  return { uids: stringArray(body, "uids", { maxItems: 200 }), threadKey: optionalString(body, "threadKey", 64) };
+  return { uids: stringArray(body, "uids", { maxItems: SMS_LIMITS.uidsPerRequest }), threadKey: optionalString(body, "threadKey", 64) };
 }
 
-/** `POST /api/sms/delete` and `POST /api/sms/trash/restore`: the messages' `uids`. */
+/** `POST /api/sms/trash/restore`: the messages' `uids`. */
 export function readUids(body: Fields): { uids: string[] } {
-  return { uids: stringArray(body, "uids", { maxItems: 200 }) ?? [] };
+  return { uids: stringArray(body, "uids", { maxItems: SMS_LIMITS.uidsPerRequest }) ?? [] };
+}
+
+/** `POST /api/sms/delete`: the messages' `uids`, as many as one delete takes. */
+export function readDeleteUids(body: Fields): { uids: string[] } {
+  return { uids: stringArray(body, "uids", { maxItems: SMS_LIMITS.deletePerRequest }) ?? [] };
 }
 
 /** `POST /api/sms/trash/purge`: `{ all: true }`, or the `uids` to delete for good. */
 export function readPurge(body: Fields): { all: true } | { uids: string[] } {
   if (body["all"] !== undefined && body["all"] !== true) throw new CpeControlValidationError('Field "all" must be true when given');
-  return body["all"] === true ? { all: true } : { uids: stringArray(body, "uids", { maxItems: 200 }) ?? [] };
+  return body["all"] === true ? { all: true } : { uids: stringArray(body, "uids", { maxItems: SMS_LIMITS.uidsPerRequest }) ?? [] };
 }
 
 /** `POST /api/sms/sync`: `full` (default) or `incremental`. */
@@ -85,5 +90,5 @@ export function readContactId(body: Fields): string {
 
 /** `POST /api/sms/contacts/import-vcf`: the text of a `.vcf` file. */
 export function readVcard(body: Fields): string {
-  return requiredString(body, "vcf", MAX_VCF_BODY_BYTES);
+  return requiredString(body, "vcf", SMS_LIMITS.vcfBytes);
 }

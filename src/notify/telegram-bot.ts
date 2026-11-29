@@ -21,6 +21,7 @@ import type { AlertEventRecord } from "../state-store.ts";
 import type { SupportedLocale } from "../types.ts";
 import type { NotificationChannel } from "./hub.ts";
 import { type TelegramApi, TelegramApiError } from "./telegram-api.ts";
+import { SMS_LIMITS } from "../sms/limits.ts";
 
 export interface TelegramUpdate {
   update_id: number;
@@ -77,7 +78,7 @@ function isTransientTelegramError(err: unknown): boolean {
 
 const WIZARD_TTL_MS = 15 * 60_000;
 const QUICK_COUNTRIES = ["+353", "+86", "+44", "+1", "+852"] as const;
-const MAX_VCF_BYTES = 4 * 1024 * 1024;
+const MAX_VCF_BYTES = SMS_LIMITS.vcfBytes;
 const MAX_TELEGRAM_TEXT = 3900;
 const MAX_REPLY_TARGETS = 500;
 const AUTH_WINDOW_MS = 10 * 60_000;
@@ -1429,7 +1430,7 @@ export class TelegramBot implements NotificationChannel {
           const uids = sms
             .listThreads({ filter: "unread" })
             .flatMap((thread) => sms.getThread(thread.threadKey).messages.filter((m) => m.isUnread).map((m) => m.uid))
-            .slice(0, 200);
+            .slice(0, SMS_LIMITS.uidsPerRequest);
           if (uids.length > 0) await sms.markRead({ uids });
           await answer(this.#plain("btn_read_all"));
           return;
