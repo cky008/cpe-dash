@@ -21,6 +21,11 @@ describe("GitHub Actions supply chain", () => {
         const ref = /^\s*(?:-\s+)?uses:\s*(\S+)(.*)$/.exec(line);
         if (!ref) continue;
         refs.push(ref[1] ?? "");
+        // A workflow of this repository runs from the same commit as its caller, so it has nothing to pin
+        if (/^\.\/\.github\/workflows\/[\w.-]+\.yml$/.test(ref[1] ?? "")) {
+          assert.ok(fs.existsSync(path.join(WORKFLOWS, path.basename(ref[1] ?? ""))), `${path.basename(file)}: ${line.trim()}`);
+          continue;
+        }
         // A tag such as @v7 can be moved by whoever controls the action's repository; a SHA cannot
         assert.match(ref[1] ?? "", /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${path.basename(file)}: ${line.trim()}`);
         assert.match(ref[2] ?? "", /^\s+# v\d+\.\d+\.\d+$/, `${path.basename(file)}: version comment for Dependabot`);
@@ -99,6 +104,23 @@ describe("GitHub Actions supply chain", () => {
     assert.match(publish, /\n {4}if: github\.ref_type == 'tag'\n/);
     // The notes take the same tags only
     assert.throws(() => releaseNotes("## [2.0.0-rc.1]\n\n### Fixed\n\n- x\n", "v2.0.0-rc.1"), /Not a release tag/);
+  });
+
+  it("publishes the demo only after a release has passed its gate, from the commit it built", () => {
+    const demo = fs.readFileSync(path.join(WORKFLOWS, "demo-pages.yml"), "utf8");
+    const release = fs.readFileSync(path.join(WORKFLOWS, "release.yml"), "utf8");
+    assert.match(demo, /\non:\n {2}workflow_call:\n {4}secrets:\n {6}DEMO_DEPLOY_KEY:\n {8}required: true\n {2}workflow_dispatch:\n/);
+    // Neither a push of its own nor a workflow_run, which runs with the secrets on the commit another run names
+    assert.doesNotMatch(demo, /\n {2}(?:push|workflow_run):\n/);
+    assert.doesNotMatch(demo, /github\.event\.workflow_run/);
+    // The release calls it once the image is out, which comes after the gate
+    const job = /\n {2}demo:\n([\s\S]*?)\n {2}[a-z]+:\n/.exec(release)?.[1] ?? "";
+    assert.match(job, /\n {4}needs: publish\n/);
+    assert.match(job, /\n {4}uses: \.\/\.github\/workflows\/demo-pages\.yml\n/);
+    assert.match(job, /DEMO_DEPLOY_KEY: \$\{\{ secrets\.DEMO_DEPLOY_KEY \}\}/);
+    assert.doesNotMatch(job, /secrets: inherit/);
+    assert.match(release, /\n {2}publish:\n[\s\S]*?\n {4}needs: check\n/);
+    assert.doesNotMatch(demo, /\$\{GITHUB_REF_NAME\}/);
   });
 
   it("lists the extension in the official MCP Registry once the release has the file, with GitHub's OIDC and no stored secret", () => {

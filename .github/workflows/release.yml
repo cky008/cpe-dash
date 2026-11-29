@@ -148,6 +148,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  demo:
+    name: Online demo of this release
+    needs: publish
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/demo-pages.yml
+    secrets:
+      DEMO_DEPLOY_KEY: ${{ secrets.DEMO_DEPLOY_KEY }}
+
   notes:
     name: GitHub release notes from CHANGELOG.md
     runs-on: ubuntu-latest

@@ -5,17 +5,18 @@ name: Demo site
 # repository's gh-pages branch, which GitHub Pages serves. Only built files go there. Needs the
 # DEMO_DEPLOY_KEY secret (a deploy key with write access to that one repository) and, for the
 # custom domain, the DEMO_DOMAIN variable (kept out of the source tree).
+# Called by the release workflow once a tag has passed its gate and the image is published (a tag whose gate fails
+# leaves the demo as it is), from the tag's own commit; by hand, the demo of the branch it is run on. A call, not a
+# workflow_run trigger: that would run with this repository's secrets on whatever commit the other run names.
 on:
-  push:
-    tags: ["v*"]
+  workflow_call:
+    secrets:
+      DEMO_DEPLOY_KEY:
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: demo-pages
-  cancel-in-progress: false
 
 jobs:
   publish:
@@ -23,8 +24,13 @@ jobs:
     if: github.repository == 'cky008/cpe-dash'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: demo-pages
+      cancel-in-progress: false
     env:
       DEMO_REPO: cky008/fengsui-demo
+      # The release's tag, or the branch run by hand
+      DEMO_REF: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,7 +69,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
           git add -A
-          git commit -q -m "deploy: FengSui demo ${GITHUB_REF_NAME}"
+          git commit -q -m "deploy: FengSui demo ${DEMO_REF}"
           GIT_SSH_COMMAND="ssh -i $ssh_dir/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh_dir/known_hosts" \
             git push --force --quiet "git@github.com:${DEMO_REPO}.git" gh-pages
           echo "Published $(git rev-parse --short HEAD) to ${DEMO_REPO}@gh-pages"
