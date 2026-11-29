@@ -87,7 +87,7 @@ export function mountMcpGuide(ctx: AppContext): { open(): void } {
       dialog,
       h(
         "div",
-        { class: "modal-box sm:max-w-2xl p-0 flex flex-col max-h-[90vh]" },
+        { class: "modal-box sm:max-w-2xl p-0 flex flex-col max-h-[90dvh]" },
         h(
           "div",
           { class: "flex items-center gap-2 px-5 pt-5 pb-3" },

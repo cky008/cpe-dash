@@ -58,7 +58,7 @@ export function mountAlerts(ctx: AppContext): { open(): void } {
       dialog,
       h(
         "div",
-        { class: "modal-box sm:max-w-lg p-0 flex flex-col max-h-[85vh]" },
+        { class: "modal-box sm:max-w-lg p-0 flex flex-col max-h-[85dvh]" },
         h(
           "div",
           { class: "flex items-center gap-2 px-5 pt-5 pb-3" },

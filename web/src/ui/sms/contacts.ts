@@ -146,7 +146,7 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
     dialog,
     h(
       "div",
-      { class: "modal-box p-0 sm:max-w-xl flex flex-col max-h-[85vh] overflow-hidden" },
+      { class: "modal-box p-0 sm:max-w-xl flex flex-col max-h-[85dvh] overflow-hidden" },
       h(
         "div",
         { class: "px-5 pt-5 pb-3 flex items-center gap-2" },

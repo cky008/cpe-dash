@@ -31,3 +31,19 @@ describe("console stylesheet: scrollbars", () => {
     assert.equal(CSS.split("::-webkit-scrollbar {").length - 1, 1, "no WebKit scrollbar rule outside the @supports block");
   });
 });
+
+describe("console dialogs: viewport units", () => {
+  it("caps dialog heights with the dynamic viewport, so a phone's toolbar never hides a dialog's buttons", () => {
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(file);
+        else if (file.endsWith(".ts") && /max-h-\[\d+vh\]/.test(fs.readFileSync(file, "utf8"))) offenders.push(file);
+      }
+    };
+    walk("web/src/ui");
+    assert.deepEqual(offenders, []);
+    assert.match(fs.readFileSync("web/src/ui/settings.ts", "utf8"), /max-h-\[90dvh\]/);
+  });
+});
