@@ -5,6 +5,7 @@ import { createEndpoints } from "../core/endpoints.ts";
 import { lazyLoad } from "../core/feedback.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
+import { prefetchOnIntent } from "../core/prefetch.ts";
 import { type KeyValueStorage, loadPreferences, savePreference } from "../core/prefs.ts";
 import { rememberSignedIn } from "../core/preload.ts";
 import { PrivacyState, maskValue } from "../core/privacy.ts";
@@ -150,6 +151,20 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
 
   const loginView = byId("loginView");
   const appView = byId("appView");
+  // Start a dialog's chunk downloading when its button is about to be pressed (core/prefetch.ts)
+  const loadSettingsChunk = (): Promise<unknown> => import("./settings.ts");
+  prefetchOnIntent(
+    (type, listener) => document.addEventListener(type, listener, { capture: true, passive: true }),
+    (target) => (target instanceof Element ? target.closest<HTMLElement>("[data-action]")?.dataset["action"] : undefined),
+    {
+      "open-settings": loadSettingsChunk,
+      "open-device": loadSettingsChunk,
+      "open-controls": () => import("./controls.ts"),
+      "open-alerts": () => import("./alerts.ts"),
+      "open-appearance": () => import("./appearance.ts"),
+      "open-mcp-guide": () => import("./mcp-guide.ts"),
+    }
+  );
 
   /** `background`: the periodic poll, which nobody is waiting on. */
   const refreshSessionStatus = async (background = false): Promise<void> => {
