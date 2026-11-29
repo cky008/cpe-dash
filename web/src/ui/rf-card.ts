@@ -4,7 +4,7 @@ import { accessMode, bandLabel, bestModulation, carrierChips, qualityLevel, txPo
 import { sessionView } from "../core/freshness.ts";
 import type { AppContext } from "./context.ts";
 import { type Child, byId, h, icon, mount, setText } from "./dom.ts";
-import { gauge, meter, qualityClass } from "./gauge.ts";
+import { gauge, meter, qualityReading } from "./gauge.ts";
 import { revealButton, sensitive } from "./sensitive.ts";
 import { helpMark, withHelp } from "./help.ts";
 import { cardHead, emptyState, kv, runBusy, unavailableState } from "./widgets.ts";
@@ -218,7 +218,7 @@ export function mountRfCard(ctx: AppContext): void {
                   "span",
                   { class: "fs-ca-chip", data: { rat: cell.rat } },
                   `${bandLabel(cell.rat, cell.band)} · ${cell.arfcn ?? DASH} · PCI ${cell.pci ?? DASH}`,
-                  h("span", { class: `${qualityClass(level)}` }, formatSigned(cell.rsrpDbm, "dBm"))
+                  qualityReading(ctx, level, formatSigned(cell.rsrpDbm, "dBm"))
                 );
               })
             )

@@ -18,6 +18,12 @@ export function qualityLabel(ctx: AppContext, level: QualityLevel | null): strin
   return level === null ? DASH : ctx.t(QUALITY_KEYS[level]);
 }
 
+/** A reading coloured by its quality level, with the level in words for a tooltip and a screen reader (the colour is not the only sign). */
+export function qualityReading(ctx: AppContext, level: QualityLevel | null, text: string, extraClass = ""): HTMLElement {
+  const words = level === null ? "" : qualityLabel(ctx, level);
+  return h("span", { class: `${extraClass} ${qualityClass(level)}`.trim(), title: words || undefined }, text, words ? h("span", { class: "sr-only" }, ` (${words})`) : null);
+}
+
 const GAUGE_RADIUS = 42;
 const GAUGE_SWEEP = 0.75;
 

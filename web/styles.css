@@ -1978,3 +1978,24 @@ dialog::backdrop {
   display: flex;
   flex-direction: column;
 }
+
+/*
+ * Signal quality levels (q0 poor … q4 excellent). Lightness changes in one direction from poor to
+ * excellent (darker on light palettes, lighter on dark ones), so neighbouring levels differ in more
+ * than hue for colour-blind readers, and on light palettes every level reads as text at 4.5:1 or
+ * more on a card.
+ */
+:root[data-scheme="light"] {
+  --q0: oklch(55% 0.2 27);
+  --q1: oklch(51% 0.16 48);
+  --q2: oklch(47% 0.12 80);
+  --q3: oklch(43% 0.09 185);
+  --q4: oklch(39% 0.11 150);
+}
+:root[data-scheme="dark"] {
+  --q0: oklch(66% 0.2 25);
+  --q1: oklch(71% 0.16 55);
+  --q2: oklch(77% 0.14 85);
+  --q3: oklch(82% 0.11 190);
+  --q4: oklch(87% 0.13 155);
+}

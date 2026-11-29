@@ -5,7 +5,7 @@ import { bandLabel, gaugeFraction, qualityLevel } from "../core/rf.ts";
 import type { CellLockPrefill } from "./cell-lock.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, markBusy, mount, perFrame, setText } from "./dom.ts";
-import { meter, qualityClass } from "./gauge.ts";
+import { meter, qualityReading } from "./gauge.ts";
 import { isDriverFamily } from "../../../src/router-family.ts";
 import { canWrite, unavailableSection } from "../core/device-access-view.ts";
 import { cardHead, emptyState, unavailableState } from "./widgets.ts";
@@ -98,11 +98,11 @@ export function mountNeighbors(ctx: AppContext): void {
       h(
         "td",
         { class: "sm:min-w-[9rem]" },
-        h("div", { class: "flex items-center gap-2" }, h("span", { class: `num whitespace-nowrap sm:w-16 ${qualityClass(level)}` }, formatSigned(cell.rsrpDbm, "dBm")), h("div", { class: "flex-1 hidden sm:block" }, meter(gaugeFraction("rsrp", cell.rsrpDbm), "", true)))
+        h("div", { class: "flex items-center gap-2" }, qualityReading(ctx, level, formatSigned(cell.rsrpDbm, "dBm"), "num whitespace-nowrap sm:w-16"), h("div", { class: "flex-1 hidden sm:block" }, meter(gaugeFraction("rsrp", cell.rsrpDbm), "", true)))
       ),
       // Phones keep the columns needed to pick a cell; RAT, RSRQ and SINR appear from the sm breakpoint
       h("td", { class: "num hidden sm:table-cell" }, formatSigned(cell.rsrqDb, "dB", 1)),
-      h("td", { class: `num hidden sm:table-cell ${qualityClass(qualityLevel("sinr", cell.sinrDb))}` }, formatSigned(cell.sinrDb, "dB")),
+      h("td", { class: "num hidden sm:table-cell" }, qualityReading(ctx, qualityLevel("sinr", cell.sinrDb), formatSigned(cell.sinrDb, "dB"))),
       h("td", { class: "text-right" }, locked ? null : lockBtn)
     );
   };

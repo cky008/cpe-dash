@@ -384,6 +384,27 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("tells the signal quality levels apart by lightness as well as hue, readable as text on every palette, and names the level where only a colour showed it", async () => {
+    await signIn(page, live());
+    const problems: string[] = [];
+    const levels = ["q-0", "q-1", "q-2", "q-3", "q-4"];
+    for (const [id, meta] of Object.entries(THEME_META) as Array<[ThemeId, (typeof THEME_META)[ThemeId]]>) {
+      if (meta.scheme === null) continue;
+      const ratios = await cardContrast(page, id, meta.scheme, levels);
+      levels.forEach((level, i) => {
+        const ratio = ratios[level]!;
+        if (ratio < 4.5) problems.push(`${id} ${level} ${ratio}:1`);
+        const worse = i > 0 ? ratios[levels[i - 1]!]! : null;
+        // Poor to excellent: each level stands further from the card than the one before
+        if (worse !== null && ratio < worse * 1.08) problems.push(`${id} ${levels[i - 1]} ${worse}:1 and ${level} ${ratio}:1 are too close`);
+      });
+    }
+    assert.deepEqual(problems, []);
+    await page.waitUntil("document.querySelectorAll('#neighborsCard tbody tr').length > 0", "the nearby cells");
+    const named = await page.evaluate<string[]>("[...document.querySelectorAll('#neighborsCard tbody td span[title]')].slice(0, 2).map((el) => el.title + '|' + el.querySelector('.sr-only')?.textContent)");
+    assert.ok(named.length > 0 && named.every((pair) => /^[^|]+\| \(.+\)$/.test(pair)), `named levels: ${named.join(", ")}`);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
