@@ -494,7 +494,8 @@ kbd {
 }
 .article h2:hover .anchor,
 .article h3:hover .anchor,
-.article h4:hover .anchor {
+.article h4:hover .anchor,
+.article .anchor:focus-visible {
   opacity: 1;
 }
 .article p,

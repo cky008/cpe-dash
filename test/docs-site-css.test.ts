@@ -39,3 +39,16 @@ describe("documentation site stylesheet: contrast", () => {
     }
   });
 });
+
+/** The declarations of the rule whose selector list ends with exactly `selector` at the start of a line. */
+function rule(selector: string): string {
+  const match = new RegExp(`(?:^|\\n)([^{}]*\\n)?${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(CSS);
+  assert.ok(match, `docs/site/site.css has no rule for ${selector}`);
+  return `${match[1] ?? ""}${selector} {${match[2] ?? ""}}`;
+}
+
+describe("documentation site stylesheet: heading anchors", () => {
+  it("shows a heading's anchor when the keyboard reaches it, not only under the mouse", () => {
+    assert.match(rule(".article .anchor:focus-visible"), /opacity: 1;/);
+  });
+});
