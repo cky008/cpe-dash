@@ -28,6 +28,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A REST delete of more than 50 messages is refused at the first check.** `POST /api/sms/delete` let up to 200 uids through its input check and the SMS service then refused more than 50 in other words; it now refuses more than 50 before anything else, as the API reference says. The SMS limits of every layer (input, service, the agents' tools, the Telegram bot, the vCard size) are now defined once, in `src/sms/limits.ts`.
 - **An agent's Wi-Fi MAC filter list with an item that is no string is refused.** `set_wifi_mac_filter` turned such an item into an empty MAC address, relying on the schema check before it; it is now refused as `Field "add" must be an array of strings` whichever way the call came in.
 - **The console no longer fetches an empty script.** esbuild kept a chunk for `src/control-error.ts` even though nothing of it is used in the console, so every visit made one extra request for an empty file. The web build now treats that module as free of side effects, and fails if it ever emits an empty chunk again.
+- **With cookies blocked, the console opens dark on a dark system.** When Safari blocks all cookies, reading the browser's storage throws, and the pre-paint script then skipped the system's dark mode too, so the console flashed light before switching. It now takes the default preferences and still follows the system.
 
 ## [1.9.6] — 2026-11-19
 

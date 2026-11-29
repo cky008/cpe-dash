@@ -188,6 +188,18 @@ export function loadPreferences(storage: KeyValueStorage): Preferences {
 }
 
 /** Persist one field; storage failures (private mode, quota) only lose persistence, never the change. */
+/**
+ * The saved preferences, or the defaults when reaching storage throws at all (Safari's "Block all
+ * cookies" throws on `window.localStorage` itself), so the caller can still follow the system theme.
+ */
+export function preferencesFrom(storage: () => KeyValueStorage): Preferences {
+  try {
+    return loadPreferences(storage());
+  } catch {
+    return { ...DEFAULT_PREFERENCES };
+  }
+}
+
 export function savePreference<K extends keyof Preferences>(storage: KeyValueStorage, key: K, value: Preferences[K]): void {
   const storageKey = PREF_KEYS[key];
   try {

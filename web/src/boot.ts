@@ -1,5 +1,5 @@
 import { detectLocale } from "./core/i18n.ts";
-import { applyAppearance, loadPreferences, resolveAppearance } from "./core/prefs.ts";
+import { applyAppearance, preferencesFrom, resolveAppearance } from "./core/prefs.ts";
 import { preloadSignedInChunks } from "./core/preload.ts";
 
 /*
@@ -8,17 +8,17 @@ import { preloadSignedInChunks } from "./core/preload.ts";
  * first frame so there is no flash. When the last visit ended signed in, it also asks for the console's
  * chunks alongside the entry script (core/preload.ts).
  */
+const prefs = preferencesFrom(() => window.localStorage);
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+const root = document.documentElement;
+applyAppearance(root, resolveAppearance(prefs, systemDark));
+root.lang = detectLocale(prefs.locale, navigator.languages ?? [navigator.language]);
+root.dataset["help"] = prefs.showHelp ? "on" : "off";
 try {
-  const prefs = loadPreferences(window.localStorage);
-  const systemDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  const root = document.documentElement;
-  applyAppearance(root, resolveAppearance(prefs, systemDark));
-  root.lang = detectLocale(prefs.locale, navigator.languages ?? [navigator.language]);
-  root.dataset["help"] = prefs.showHelp ? "on" : "off";
   preloadSignedInChunks<HTMLLinkElement>(
     { querySelector: (selector) => document.querySelector<HTMLMetaElement>(selector), createElement: () => document.createElement("link"), head: document.head },
     window.localStorage,
   );
 } catch {
-  // Storage blocked (private mode): the defaults in index.html apply
+  // Storage blocked (private mode): no record of a signed-in visit, so nothing to preload
 }
