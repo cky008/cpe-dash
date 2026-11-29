@@ -57,11 +57,35 @@ function mappedIpv4(ip: string): string | null {
 }
 
 /**
+ * A cloud's instance metadata service: link-local, so it passed as a LAN address, but it hands out a
+ * cloud machine's credentials, and no router answers there.
+ */
+const METADATA_ADDRESSES = new Set(["169.254.169.254", "fd00:ec2::254"]);
+
+/** An IPv6 address as the WHATWG URL parser writes it (`fd00:0ec2:0::254` → `fd00:ec2::254`). Not `net.BlockList`: the live demo's `node:net` has only `isIP`. */
+function canonicalIpv6(ip: string): string {
+  try {
+    return new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+  } catch {
+    return ip;
+  }
+}
+
+function isMetadataAddress(ip: string): boolean {
+  const version = net.isIP(ip);
+  if (version === 4) return METADATA_ADDRESSES.has(ip);
+  if (version !== 6) return false;
+  const canonical = canonicalIpv6(ip);
+  return METADATA_ADDRESSES.has(mappedIpv4(canonical) ?? canonical);
+}
+
+/**
  * Validate that a CPE target hostname is a safe private/LAN/local target to prevent SSRF.
  */
 export function isAllowedCpeHost(hostname: string): boolean {
   const clean = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (!clean) return false;
+  if (isMetadataAddress(clean)) return false;
   if (
     clean === "localhost" ||
     clean.endsWith(".local") ||

@@ -120,6 +120,16 @@ describe("config & SSRF / XFF security guards", () => {
     assert.equal(normalizeCpeUrl("http://example.com", { allowPublicHost: true }), "http://example.com");
   });
 
+  it("refuses a cloud's metadata address, however it is written, and keeps the rest of link-local (audit 4.3)", () => {
+    for (const host of ["169.254.169.254", "[::ffff:169.254.169.254]", "::ffff:a9fe:a9fe", "fd00:ec2::254", "fd00:0ec2:0:0:0:0:0:254", "FD00:EC2::254"]) {
+      assert.equal(isAllowedCpeHost(host), false, host);
+    }
+    assert.throws(() => normalizeCpeUrl("http://169.254.169.254"), /SSRF guard blocked/);
+    assert.throws(() => normalizeCpeUrl("http://[fd00:ec2::254]"), /SSRF guard blocked/);
+    assert.equal(isAllowedCpeHost("169.254.1.1"), true, "a router on a link-local address");
+    assert.equal(isAllowedCpeHost("fd00:ec2::1"), true, "another address of the same ULA prefix");
+  });
+
   it("reads an IPv4-mapped address in the form the URL parser writes it (audit 4.3)", () => {
     assert.equal(new URL("http://[::ffff:192.168.8.1]/").hostname, "[::ffff:c0a8:801]", "what a URL makes of it");
     assert.equal(isPrivateOrLanIpv6("::ffff:c0a8:801"), true);
