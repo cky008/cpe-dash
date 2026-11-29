@@ -4,6 +4,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+- **The console opens from the browser's cache after the first visit.** The daemon let the browser keep the console's content-hashed scripts and styles for an hour only, with nothing to check them against afterwards. It now keeps content-hashed files for a year as immutable, since a new build gives them new names, and answers a repeat request for any other file with `304 Not Modified` when it has not changed (a weak `ETag`). Each file is read once, until it changes on disk.
+
 ### Fixed
 - **REST and MCP answer the scheduler's refusals from one table.** An MCP tool called before a router connection was set up answered `CPE_EXECUTION_ERROR` where REST said `CPE_NOT_CONFIGURED`; it now says `CPE_NOT_CONFIGURED` too. Both read the same table (`src/refusal.ts`) for every refusal's code, status and sentences, so a refusal the scheduler adds is answered the same way on both. The REST envelopes are unchanged.
 - **The Telegram bot gives every refusal in the chat's language.** It knew four of the scheduler's refusals; the rest (a model that could not be read, a latched breaker, another daemon managing the router, a full queue) came out as a cut-off English sentence, even in a Chinese chat. It now reads the same table as REST and MCP and gives each refusal whole, in the chat's language where FengSui has both.

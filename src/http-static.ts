@@ -1,6 +1,7 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
@@ -18,14 +19,61 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
 export const STATIC_CSP =
   "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
+/** Build output named by its content hash (scripts/build-web.ts: `emit` and esbuild's `[hash]`): its bytes never change under its URL. */
+const HASHED_ASSET = /^assets\/[a-z]+\.[0-9A-Za-z]{8,10}\.(?:js|css)$/;
+/** The console is a few dozen files; keep each one's bytes and validator until it changes on disk. */
+const MAX_CACHED_FILES = 256;
+const MAX_CACHED_BYTES = 4 * 1024 * 1024;
+
+interface CachedFile {
+  size: number;
+  mtimeMs: number;
+  raw: Buffer;
+  etag: string;
+}
+
+const FILE_CACHE = new Map<string, CachedFile>();
+
+async function loadFile(realTarget: string, size: number, mtimeMs: number): Promise<CachedFile> {
+  const cached = FILE_CACHE.get(realTarget);
+  if (cached && cached.size === size && cached.mtimeMs === mtimeMs) return cached;
+  const raw = await fsp.readFile(realTarget);
+  const etag = `W/"${crypto.createHash("sha256").update(raw).digest("base64url").slice(0, 22)}"`;
+  const file: CachedFile = { size, mtimeMs, raw, etag };
+  if (raw.length <= MAX_CACHED_BYTES) {
+    FILE_CACHE.delete(realTarget);
+    FILE_CACHE.set(realTarget, file);
+    // Oldest first: drop whatever has not been touched the longest
+    while (FILE_CACHE.size > MAX_CACHED_FILES) {
+      const oldest = FILE_CACHE.keys().next().value;
+      if (oldest === undefined) break;
+      FILE_CACHE.delete(oldest);
+    }
+  }
+  return file;
+}
+
+/** RFC 9110 §13.1.2: a list of entity tags, or `*`, compared weakly. */
+function ifNoneMatch(header: string | string[] | undefined, etag: string): boolean {
+  const value = Array.isArray(header) ? header.join(",") : header;
+  if (!value) return false;
+  const opaque = (tag: string): string => tag.trim().replace(/^W\//, "");
+  return value
+    .slice(0, 2048)
+    .split(",")
+    .some((tag) => tag.trim() === "*" || opaque(tag) === opaque(etag));
+}
+
 type SendJson = (res: ServerResponse, statusCode: number, body: unknown) => void;
 
 /**
- * Serve the prebuilt offline frontend from `rootDir` (GET/HEAD only) with a strict CSP. Blocks NUL
+ * Serve the prebuilt offline frontend from `rootDir` (GET/HEAD only) with a strict CSP, a weak ETag answered with 304, and a year's immutable caching for content-hashed build output
+ * (the page itself is `no-cache`, so it always names the current files). Blocks NUL
  * bytes, dot/`@` path segments (`.env`, `.git`, Synology `@eaDir`), traversal outside the root and
  * symlinks that resolve outside it.
  */
 export async function serveStaticAsset(
+  req: IncomingMessage,
   res: ServerResponse,
   method: string,
   pathname: string,
@@ -75,21 +123,37 @@ export async function serveStaticAsset(
     }
 
     const ext = path.extname(realTarget).toLowerCase();
-    const fileBytes = await fsp.readFile(realTarget);
-    res.writeHead(200, {
-      "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
-      "Content-Length": String(fileBytes.length),
-      "Cache-Control": ext === ".html" ? "no-cache" : "public, max-age=3600",
+    const { size, mtimeMs } = await fsp.stat(realTarget);
+    const file = await loadFile(realTarget, size, mtimeMs);
+    const headers: Record<string, string> = {
+      ETag: file.etag,
+      // A content-hashed file never changes under its URL; the page itself is checked every time
+      "Cache-Control": HASHED_ASSET.test(path.relative(realRoot, realTarget).split(path.sep).join("/"))
+        ? "public, max-age=31536000, immutable"
+        : ext === ".html"
+          ? "no-cache"
+          : "public, max-age=3600",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Cross-Origin-Resource-Policy": "same-origin",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "Content-Security-Policy": STATIC_CSP,
+    };
+    if (ifNoneMatch(req.headers["if-none-match"], file.etag)) {
+      res.writeHead(304, headers);
+      res.end();
+      return;
+    }
+    const body = file.raw;
+    res.writeHead(200, {
+      ...headers,
+      "Content-Type": MIME_TYPES[ext] ?? "application/octet-stream",
+      "Content-Length": String(body.length),
     });
     if (method === "HEAD") {
       res.end();
     } else {
-      res.end(fileBytes);
+      res.end(body);
     }
   } catch {
     sendJson(res, 404, { ok: false, errorCode: "ASSET_NOT_FOUND", message: `Asset not found: ${pathname}` });

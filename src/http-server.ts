@@ -522,7 +522,7 @@ export class FengSuiHttpServer {
 
     // 4. Non-API routes -> serve offline static frontend bundle
     if (!pathname.startsWith("/api/")) {
-      await serveStaticAsset(res, method, pathname, this.#config.staticDir, (r, code, body) => this.#sendJson(r, code, body));
+      await serveStaticAsset(req, res, method, pathname, this.#config.staticDir, (r, code, body) => this.#sendJson(r, code, body));
       return;
     }
 
