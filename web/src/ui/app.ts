@@ -79,6 +79,11 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const storage = browserStorage();
   const prefs = loadPreferences(storage);
   const initialLocale = detectLocale(prefs.locale, navigator.languages ?? [navigator.language]);
+  let handleUnauthorized = (): void => undefined;
+  const api = createEndpoints(new ApiClient({ fetchImpl: transport.fetchImpl, onUnauthorized: () => handleUnauthorized() }));
+  // Whether a session exists has nothing to do with the dictionary: ask while the language chunk loads
+  const authStatus = api.authStatus();
+  authStatus.catch(() => undefined); // answered at the end of startApp
   const tr = new Translator<MessageKey>(initialLocale, await DICTIONARIES[initialLocale]());
   const switchLocale = async (locale: Locale): Promise<void> => {
     if (!tr.has(locale)) tr.add(locale, await DICTIONARIES[locale]());
@@ -86,8 +91,6 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
   const store = new Store();
   const privacy = new PrivacyState(true);
-  let handleUnauthorized = (): void => undefined;
-  const api = createEndpoints(new ApiClient({ fetchImpl: transport.fetchImpl, onUnauthorized: () => handleUnauthorized() }));
   const tickers = new Set<() => void>();
   setInterval(() => {
     if (document.hidden) return;
@@ -518,8 +521,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     }
   });
 
-  api
-    .authStatus()
+  authStatus
     .then((status) => (status.authenticated ? enterApp() : showLogin(false, status.setupRequired)))
     .catch(() => {
       // Say at once that the daemon cannot be reached, not only after a password was typed
