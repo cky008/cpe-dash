@@ -1223,19 +1223,22 @@ describe("the console in a browser", () => {
     await page.waitUntil("window.__picker === 1", "the file picker opened from the keyboard");
     // The hidden input itself is not a second tab stop
     assert.equal(await page.evaluate<number>("document.querySelector('#contactsDialog input[type=file]').tabIndex"), -1);
-    // With a mouse (headless Chrome reports no hover) and the pointer away, a contact's buttons are hidden until one of them has focus
-    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "hover", value: "hover" }, { name: "pointer", value: "fine" }] });
-    try {
-      assert.equal(await page.evaluate<boolean>("matchMedia('(hover: hover) and (pointer: fine)').matches"), true);
-      await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
-      const wrap = "document.querySelector('#contactsDialog .reveal-on-hover')";
-      await page.evaluate("document.activeElement?.blur(); true");
-      await page.waitUntil(`getComputedStyle(${wrap}).opacity === '0'`, "the buttons hidden");
-      await page.evaluate(`${wrap}.querySelector('button').focus(); true`);
-      await page.waitUntil(`getComputedStyle(${wrap}).opacity === '1'`, "the buttons shown while one has focus");
-    } finally {
-      await page.send("Emulation.setEmulatedMedia", { features: [] });
-    }
+    // A contact's buttons hide only with a mouse, which headless Chrome cannot pretend to have: read the
+    // rule itself. Where they hide, focus on a button inside the wrapper shows them too
+    const rule = await page.evaluate<{ media: string; opacity: string } | null>(`(() => {
+      for (const sheet of document.styleSheets) {
+        const walk = (rules, media) => {
+          for (const r of rules) {
+            if (r.selectorText && r.selectorText.split(',').map((x) => x.trim()).includes('.reveal-on-hover:focus-within')) return { media, opacity: r.style.opacity };
+            if (r.cssRules?.length) { const got = walk(r.cssRules, r.media ? r.media.mediaText : media); if (got) return got; }
+          }
+          return null;
+        };
+        try { const got = walk(sheet.cssRules, ''); if (got) return got; } catch {}
+      }
+      return null;
+    })()`);
+    assert.deepEqual(rule, { media: "(hover: hover) and (pointer: fine)", opacity: "1" });
     await closeDialogs(page);
   });
 
