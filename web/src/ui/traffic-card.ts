@@ -35,7 +35,7 @@ function usageRing(label: string, usedBytes: number, capBytes: number | null, ca
         "div",
         { class: "readout" },
         h("span", { class: "num text-lg font-semibold" }, used.value),
-        h("span", { class: "text-[0.625rem] faint" }, used.unit),
+        h("span", { class: "text-[0.6875rem] faint" }, used.unit),
         ratio === null ? null : h("span", { class: `num text-[0.6875rem] font-semibold ${LEVEL_CLASS[level]}` }, `${Math.round(ratio * 100)}%`)
       )
     ),

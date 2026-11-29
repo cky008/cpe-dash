@@ -58,7 +58,7 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
         "div",
         { class: "readout" },
         h("span", { class: `num font-semibold ${qualityClass(level)}` }, value === null ? DASH : String(Math.round(value * 10) / 10)),
-        h("span", { class: "text-[0.625rem] faint" }, unit)
+        h("span", { class: "text-[0.6875rem] faint" }, unit)
       )
     ),
     h("div", { class: "text-xs font-semibold" }, help ? withHelp(ctx, label, help) : label),

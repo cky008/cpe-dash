@@ -515,6 +515,16 @@ describe("the console in a browser", () => {
     assert.equal(await reach(".fs-help", 12), false, "with a mouse the help keeps its own size");
   });
 
+  it("sets no text on the dashboard smaller than 11px (the badge counters aside)", async () => {
+    await signIn(page, live());
+    await page.waitUntil("document.querySelectorAll('#rfCard .fs-gauge').length >= 3 && document.querySelectorAll('#chartsCard .fs-axis').length > 0", "the gauges and the chart");
+    const small = await page.evaluate<string[]>(`[...document.querySelectorAll('body *')]
+      .filter((el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim()) && el.getClientRects().length > 0 && !el.closest('.badge'))
+      .filter((el) => parseFloat(getComputedStyle(el).fontSize) < 11)
+      .map((el) => el.className + ' ' + getComputedStyle(el).fontSize + ' ' + el.textContent.trim().slice(0, 20))`);
+    assert.deepEqual(small, []);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
