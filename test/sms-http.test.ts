@@ -370,10 +370,20 @@ describe("/api/sms REST routes, /api/alerts and SMS SSE events", () => {
       assert.deepEqual([stranger.status, stranger.body["errorCode"]], [403, "RECIPIENT_NOT_ALLOWED"]);
       assert.equal(fx.mock.sentRequests.length, before, "nothing reached the router");
 
+      // A contact the token files is agent-made, whether saved one by one or in a vCard
+      await fx.post("/api/sms/contacts/upsert", { phone: "+353830000002", name: "Filed by a script" });
+      await fx.post("/api/sms/contacts/import-vcf", { vcf: "BEGIN:VCARD\nFN:Card\nTEL:+353830000003\nEND:VCARD" });
+      assert.equal(fx.sms.contacts.resolvePhone("+353830000002")?.source, "mcp");
+      assert.equal(fx.sms.contacts.resolvePhone("+353830000003")?.source, "mcp");
+      for (const phone of ["+353830000002", "+353830000003"]) {
+        assert.equal((await fx.post("/api/sms/send", { phone, content: "x" })).body["errorCode"], "RECIPIENT_NOT_ALLOWED");
+      }
+
       // The owner's console is not held to it, and what the owner saves becomes known
       const owner = await fx.consolePost("/api/sms/send", { phone: "+353830000001", content: "From the console" });
       assert.equal(owner.status, 200);
-      await fx.consolePost("/api/sms/contacts/upsert", { phone: "+353830000002", name: "Saved by the owner" });
+      const saved = await fx.consolePost("/api/sms/contacts/upsert", { phone: "+353830000002", name: "Saved by the owner" });
+      assert.equal((saved.body["contact"] as { source: string }).source, "manual");
 
       // One slot per recipient: two known numbers spend the whole budget of two
       const both = await fx.post("/api/sms/send", { phones: ["+353830000001", "+353830000002"], content: "x" });

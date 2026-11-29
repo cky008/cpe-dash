@@ -494,9 +494,9 @@ export type AlertCode =
 | `POST /api/sms/trash/restore` | `{ uids: string[] }`（1..200，必须都在「最近删除」里，否则 `400`） | `{ ok: true, restored: number, uids: string[] }`：放回原来的会话，标 `localOnly: true`（路由器上的已删除，全量同步不会移除它；路由器之后又列出同一条时改回路由器的副本）；不产生 CPE 会话 |
 | `POST /api/sms/trash/purge` | `{ uids: string[] }`（1..200，必须都在「最近删除」里）或 `{ all: true }` | `{ ok: true, purged: number, uids: string[] }`：彻底删除。**只接受控制台 Cookie 会话**：令牌（任何权限）返回 `403 CONSOLE_ONLY` |
 | `POST /api/sms/sync` | `{ mode?: "full" \| "incremental" }`（默认 `full`） | `{ ok: true, summary: SmsSyncSummary \| null, status: SmsStatusSnapshot }`；真人在线让位时 `summary` 为 `null` |
-| `POST /api/sms/contacts/upsert` | `{ phone: string; name: string; note?: string }`（姓名 ≤64，备注 ≤200；同号码已存在则更新） | `{ ok: true, contact: ContactRecord }` |
+| `POST /api/sms/contacts/upsert` | `{ phone: string; name: string; note?: string }`（姓名 ≤64，备注 ≤200；同号码已存在则更新） | `{ ok: true, contact: ContactRecord }`；用 Bearer 令牌新建的联系人记为 `source: "mcp"`（不计入 `known`，主人在控制台保存后才算） |
 | `POST /api/sms/contacts/delete` | `{ id: string }` | `{ ok: true, deleted: boolean }` |
-| `POST /api/sms/contacts/import-vcf` | `{ vcf: string }`（请求体上限 4 MiB，最多 5000 位联系人） | `{ ok: true, summary: { parsed: number; added: number; updated: number; total: number } }` |
+| `POST /api/sms/contacts/import-vcf` | `{ vcf: string }`（请求体上限 4 MiB，最多 5000 位联系人） | `{ ok: true, summary: { parsed: number; added: number; updated: number; total: number } }`；用 Bearer 令牌导入时，新建的联系人记为 `source: "mcp"`，也不会把智能体建的联系人升级为 `vcard` |
 
 类型定义以源码为准：[`SmsCounters`](../../src/sms/types.ts) · [`SmsStatusSnapshot`](../../src/sms/service.ts) · [`SmsMessageRecord`](../../src/sms/types.ts) · [`EnrichedSmsMessage`](../../src/sms/types.ts) · [`DeletedSmsMessage`](../../src/sms/types.ts) · [`SenderInfo`](../../src/sms/types.ts) · [`SmsThreadSummary`](../../src/sms/types.ts) · [`SmsThreadDetail`](../../src/sms/types.ts) · [`CountryDialInfo`](../../src/sms/types.ts) · [`SmsSendPreview`](../../src/sms/service.ts) · [`SmsSendResult`](../../src/sms/types.ts) · [`SmsSyncSummary`](../../src/sms/service.ts) · [`ContactRecord`](../../src/sms/types.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
@@ -1064,7 +1064,7 @@ export interface McpToolErrorPayload {
     | "TOKEN_NOT_PERMITTED"      // 令牌缺少这个工具需要的权限（附 `permission`）；令牌只看得到自己能用的工具（v1.8.0）
     | "CONFIRMATION_REQUIRED"    // 任何写工具未传 confirm: true（在 Schema 校验与任何会话之前）
     | "SMS_ACCESS_DENIED"        // 短信工具超出 MCP_SMS_ACCESS 权限
-    | "RECIPIENT_NOT_ALLOWED"    // MCP_SMS_SEND_POLICY=known 且收件人既非主人保存的联系人、也未曾发过短信（智能体自建的联系人不算）
+    | "RECIPIENT_NOT_ALLOWED"    // MCP_SMS_SEND_POLICY=known 且收件人既非主人保存的联系人、也未曾发过短信（智能体自建的联系人、用令牌经 REST 存的联系人都不算）
     | "SMS_RATE_LIMITED"         // 超出 MCP_SMS_SEND_LIMIT_PER_HOUR（与令牌的 REST 发送共用一份额度）
     | "UNREAD_PROTECTED"         // delete_sms 目标含未读短信且未传 includeUnread: true
     | "VALIDATION_ERROR"         // 参数非法或违反 inputSchema（在任何写入前返回，不产生 CPE 会话）

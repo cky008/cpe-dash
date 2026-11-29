@@ -569,8 +569,8 @@ export class SmsService extends EventEmitter {
     return removed;
   }
 
-  importVcard(vcfText: string): VcardImportSummary {
-    const summary = this.contacts.importVcard(vcfText);
+  importVcard(vcfText: string, opts: { source?: "owner" | "mcp" } = {}): VcardImportSummary {
+    const summary = this.contacts.importVcard(vcfText, opts);
     this.#contactsChanged();
     return summary;
   }

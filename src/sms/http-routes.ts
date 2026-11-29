@@ -26,7 +26,7 @@ import type { SmsService } from "./service.ts";
 
 /**
  * Only the console (a cookie session) is the owner. A Bearer token, whoever holds it, sends under the
- * same recipient policy and hourly budget as MCP `send_sms`.
+ * same recipient policy and hourly budget as MCP `send_sms`, and the contacts it files are agent-made.
  */
 function byOwner(): boolean {
   return currentActor().channel === "web";
@@ -129,9 +129,11 @@ export class SmsHttpRoutes {
       smsRestore: async (request, ctx) => ctx.sendJson(200, { ok: true, ...(await sms.restoreMessages(request)) } satisfies SmsRestoreResponse),
       // A console session only (the server refuses tokens before this)
       smsPurge: (request, ctx) => ctx.sendJson(200, { ok: true, ...sms.purgeTrash(request) } satisfies SmsPurgeResponse),
-      contactUpsert: (contact, ctx) => ctx.sendJson(200, { ok: true, contact: sms.upsertContact(contact) } satisfies ContactUpsertResponse),
+      contactUpsert: (contact, ctx) =>
+        ctx.sendJson(200, { ok: true, contact: sms.upsertContact(contact, { source: byOwner() ? "manual" : "mcp" }) } satisfies ContactUpsertResponse),
       contactDelete: (id, ctx) => ctx.sendJson(200, { ok: true, deleted: sms.removeContact(id) } satisfies ContactDeleteResponse),
-      contactImport: (vcf, ctx) => ctx.sendJson(200, { ok: true, summary: sms.importVcard(vcf) } satisfies VcardImportResponse),
+      contactImport: (vcf, ctx) =>
+        ctx.sendJson(200, { ok: true, summary: sms.importVcard(vcf, { source: byOwner() ? "owner" : "mcp" }) } satisfies VcardImportResponse),
     };
   }
 }

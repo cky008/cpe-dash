@@ -73,7 +73,7 @@ export class AgentSmsGuard {
       if (unknown.length > 0) {
         throw new AgentSmsRefusal(
           "RECIPIENT_NOT_ALLOWED",
-          "MCP_SMS_SEND_POLICY=known: the recipient must be a contact the user saved (not one added through MCP) or have been messaged from this router before"
+          "MCP_SMS_SEND_POLICY=known: the recipient must be a contact the user saved (not one added through MCP or a token) or have been messaged from this router before"
         );
       }
     }

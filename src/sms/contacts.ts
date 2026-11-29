@@ -166,9 +166,11 @@ export class ContactBook {
 
   /**
    * Merge a vCard export: numbers already known extend the matching contact (manual names win),
-   * unknown cards are added as `source: "vcard"`.
+   * unknown cards are added as `source: "vcard"`. With `source: "mcp"` (a file a token sent, not the
+   * owner's console) unknown cards are filed as agent-made and vouch for no number an agent filed.
    */
-  importVcard(vcfText: string): VcardImportSummary {
+  importVcard(vcfText: string, opts: { source?: "owner" | "mcp" } = {}): VcardImportSummary {
+    const byAgent = opts.source === "mcp";
     const parsed = parseVcardContacts(vcfText, MAX_CONTACTS);
     let added = 0;
     let updated = 0;
@@ -186,7 +188,7 @@ export class ContactBook {
       if (matched) {
         if (matched.source !== "manual") matched.name = entry.name;
         // The owner's own export vouches for a number an agent filed
-        if (matched.source === "mcp") matched.source = "vcard";
+        if (matched.source === "mcp" && !byAgent) matched.source = "vcard";
         const extra = phones.filter((p) => !matched.phones.includes(p));
         matched.phones.push(...extra);
         matched.updatedAt = now;
@@ -198,7 +200,7 @@ export class ContactBook {
           name: entry.name.slice(0, MAX_NAME_LENGTH),
           phones,
           ...(entry.org ? { note: entry.org.slice(0, MAX_NOTE_LENGTH) } : {}),
-          source: "vcard",
+          source: byAgent ? "mcp" : "vcard",
           updatedAt: now,
         };
         this.#contacts.push(created);
