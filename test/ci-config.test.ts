@@ -186,6 +186,21 @@ describe("The local gate (npm run check)", () => {
     assert.ok(chrome > 0 && chrome < ci.indexOf("run: npm run check"), "the Chrome version is logged before the gate");
   });
 
+  it("scans the image it builds and fails on a fixable HIGH or CRITICAL CVE", () => {
+    const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
+    const docker = ci.slice(ci.indexOf("\n  docker:\n"));
+    const scan = docker.slice(docker.indexOf("uses: anchore/scan-action@"));
+    assert.match(scan, /^uses: anchore\/scan-action@[0-9a-f]{40} # v\d+\.\d+\.\d+\n/);
+    const inputs = scan.slice(0, scan.indexOf("\n\n"));
+    assert.match(inputs, /\n {10}image: cpe-dash:ci\n/);
+    assert.match(inputs, /\n {10}fail-build: true\n/);
+    assert.match(inputs, /\n {10}severity-cutoff: high\n/);
+    assert.match(inputs, /\n {10}only-fixed: true\n/);
+    // After the build, before the container is started
+    assert.ok(docker.indexOf("tags: cpe-dash:ci") < docker.indexOf("anchore/scan-action@"));
+    assert.ok(docker.indexOf("anchore/scan-action@") < docker.indexOf("up -d"));
+  });
+
   it("starts the image on both architectures a release ships, from the compose file users run", () => {
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     const docker = ci.slice(ci.indexOf("\n  docker:\n"));

@@ -105,6 +105,17 @@ jobs:
           docker run --rm --entrypoint sh cpe-dash:ci -c '! command -v npm && ! command -v npx && ! command -v yarn && test ! -e /usr/local/lib/node_modules/npm'
           docker image ls cpe-dash:ci
 
+      # The image's own packages are nearly all of its attack surface (no runtime npm dependencies): a fixable HIGH or
+      # CRITICAL CVE fails the build, on pull requests and in the weekly run
+      - name: Scan the image (fail on fixable HIGH / CRITICAL)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: cpe-dash:ci
+          fail-build: true
+          severity-cutoff: high
+          only-fixed: true
+          output-format: table
+
       # The settings users get: the compose file as it is, with a .env (no router reachable, CPE_URL points at a dead
       # loopback port) and data/ owned by the runner's user, as the guide has users set PUID / PGID
       - name: Prepare the compose project
