@@ -76,3 +76,13 @@ describe("documentation site stylesheet: text wrapping", () => {
     assert.match(CSS, /\.article p,\s*\.article li,\s*\.article blockquote,\s*\.lead \{\s*text-wrap: pretty;\s*\}/);
   });
 });
+
+describe("documentation site stylesheet: individual transforms", () => {
+  it("lifts buttons and feature cards with translate, from an identity value, and keeps transform for the multi-axis tilt", () => {
+    assert.match(rule(".btn-primary"), /translate: 0;/);
+    assert.match(rule(".btn-primary:hover"), /translate: 0 -1px;/);
+    assert.match(rule(".feature"), /translate: 0;[\s\S]*transition: translate 0\.2s, box-shadow 0\.2s;/);
+    assert.match(rule(".feature:hover"), /translate: 0 -2px;/);
+    assert.doesNotMatch(CSS, /transform: translateY\(-\d+px\);/);
+  });
+});

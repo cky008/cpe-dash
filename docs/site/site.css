@@ -190,14 +190,15 @@ kbd {
   border-radius: 999px;
   font-weight: 600;
   font-size: 1rem;
-  transition: transform 0.15s, background 0.15s, box-shadow 0.15s;
+  translate: 0;
+  transition: translate 0.15s, background 0.15s, box-shadow 0.15s;
 }
 .btn-primary {
   background: var(--ink);
   color: var(--bg);
 }
 .btn-primary:hover {
-  transform: translateY(-1px);
+  translate: 0 -1px;
   box-shadow: var(--shadow);
 }
 .btn-secondary {
@@ -319,10 +320,11 @@ kbd {
   padding: 1.75rem;
   background: var(--surface);
   border: 1px solid var(--line);
-  transition: transform 0.2s, box-shadow 0.2s;
+  translate: 0;
+  transition: translate 0.2s, box-shadow 0.2s;
 }
 .feature:hover {
-  transform: translateY(-2px);
+  translate: 0 -2px;
   box-shadow: var(--shadow);
 }
 .feature-icon {
