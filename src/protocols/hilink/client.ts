@@ -431,16 +431,19 @@ export class EphemeralCpeSession {
    * Log in once, with the method settled before any password goes out (`planLogin`): the router's
    * `password_type` from `state-login`, then the SCRAM challenge, which carries no password. Only a
    * challenge refused the way appendix A.8 allows (or redirected, A.5) leads to the legacy `user/login`; a router known to
-   * use SCRAM (`scramKnown`) never gets there. Without options it is SCRAM only, as on the H168-383.
+   * use SCRAM (`scramKnown`) never gets there, one known to use SHA-256 (`sha256Known`) gets no Base64, and Base64 goes
+   * out only with `allowPlainLogin`. Without options it is SCRAM only, as on the H168-383.
    */
-  async login(opts: { passwordType?: string | null; scramKnown?: boolean; unverifiedModel?: boolean; eccSignatureRequired?: boolean } = {}): Promise<void> {
+  async login(opts: { passwordType?: string | null; scramKnown?: boolean; sha256Known?: boolean; allowPlainLogin?: boolean; unverifiedModel?: boolean; eccSignatureRequired?: boolean } = {}): Promise<void> {
     this.#eccSignatureRequired = opts.eccSignatureRequired === true;
     if (!this.password) {
       throw new Error("The router password is not set: the daemon takes it from Settings → Router in the console, the probes from CPE_PASSWORD in .env");
     }
     const scramKnown = opts.passwordType === undefined || opts.scramKnown === true;
     const passwordType = opts.passwordType ?? null;
-    const plan: LoginPlan = planLogin(passwordType, { scramKnown });
+    const sha256Known = opts.sha256Known === true;
+    const allowPlain = opts.allowPlainLogin === true;
+    const plan: LoginPlan = planLogin(passwordType, { scramKnown, sha256Known, allowPlain });
 
     await this.get("/api/monitoring/status", { "Update-Cookie": "UpdateCookie" });
 
@@ -475,7 +478,7 @@ export class EphemeralCpeSession {
       return;
     }
     // Refused the way an older model refuses it (appendix A.8); a router known to use SCRAM never gets further
-    if (!plan.legacy) throw new CpeLoginMethodError(passwordType, refusedWith, { scramKnown });
+    if (!plan.legacy) throw new CpeLoginMethodError(passwordType, refusedWith, { scramKnown, sha256Known, plainRefused: !allowPlain });
     await this.#legacyLogin(plan.legacy.scheme, plan.legacy.passwordType);
   }
 
@@ -608,6 +611,8 @@ export interface HuaweiCpeClientOptions {
   respectBrowserSession?: boolean;
   /** `CPE_REQUIRE_ECC_SIGNATURE` (default true): end a session whose router, known to sign its encryption key, sends it unsigned. */
   requireEccSignature?: boolean;
+  /** `CPE_ALLOW_PLAINTEXT_LOGIN` (default false): a router that asks for Base64 (`password_type` 0 / 3) may get the password that way. */
+  allowPlainLogin?: boolean;
   allowPublicCpeHost?: boolean;
   fetchImpl?: typeof fetch;
   /** Hard upper bound for one session, login to logout (default `DEFAULT_SESSION_MAX_HOLD_MS`). */
@@ -673,6 +678,8 @@ interface HilinkMemory {
   loginScheme: LoginScheme | null;
   eccSigned: boolean;
   readonly requireEccSignature: boolean;
+  /** `CPE_ALLOW_PLAINTEXT_LOGIN`: a router that asks for Base64 (`password_type` 0 / 3) may get it. */
+  readonly allowPlainLogin: boolean;
   /** Asked at each login, not remembered: the daemon's view of the model moves between sessions. */
   readonly unverifiedModel: () => boolean;
 }
@@ -712,6 +719,8 @@ function hilinkProtocol(memory: HilinkMemory): SessionProtocol<EphemeralCpeSessi
           await session.login({
             passwordType,
             scramKnown: memory.loginScheme === "scram",
+            sha256Known: memory.loginScheme === "sha256",
+            allowPlainLogin: memory.allowPlainLogin,
             unverifiedModel: memory.unverifiedModel(),
             eccSignatureRequired: memory.requireEccSignature && memory.eccSigned,
           });
@@ -734,7 +743,13 @@ export class HuaweiCpeClient extends SessionClient<EphemeralCpeSession> {
   readonly #memory: HilinkMemory;
 
   constructor(config: HuaweiCpeClientOptions) {
-    const memory: HilinkMemory = { loginScheme: null, eccSigned: false, requireEccSignature: config.requireEccSignature !== false, unverifiedModel: config.unverifiedModel ?? (() => false) };
+    const memory: HilinkMemory = {
+      loginScheme: null,
+      eccSigned: false,
+      requireEccSignature: config.requireEccSignature !== false,
+      allowPlainLogin: config.allowPlainLogin === true,
+      unverifiedModel: config.unverifiedModel ?? (() => false),
+    };
     super(hilinkProtocol(memory), {
       cpeUrl: config.cpeUrl,
       cpeUsername: config.cpeUsername ?? "admin",

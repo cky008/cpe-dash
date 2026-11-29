@@ -37,8 +37,9 @@ const SCHEME: Readonly<Record<FamilyLogin, string>> = { scram: "scram", "scram-e
 const FLOW: Readonly<Record<FamilyTokenFlow, string>> = { token: "webserver-token", sestokinfo: "sestokinfo" };
 const SUBMIT_PATHS = ["/api/user/authentication_login", "/api/user/login"];
 
-function clientFor(cpe: { fetchImpl: typeof fetch; password: string }, password = cpe.password): HuaweiCpeClient {
-  return new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: password, fetchImpl: cpe.fetchImpl, requestTimeoutMs: 2000 });
+/** A client of the mock family; its Base64 routers are reached as with `CPE_ALLOW_PLAINTEXT_LOGIN=true`. */
+function clientFor(cpe: { fetchImpl: typeof fetch; password: string }, password = cpe.password, allowPlainLogin = true): HuaweiCpeClient {
+  return new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: password, fetchImpl: cpe.fetchImpl, requestTimeoutMs: 2000, allowPlainLogin });
 }
 
 /** Swap one answer of the mock (keeps its request log and rules for everything else). */
@@ -70,7 +71,7 @@ function coreFixture(
   const stateStore = new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "login_key" });
   if (opts.deviceProbe) stateStore.update({ deviceProbe: opts.deviceProbe });
   const core = createFengSuiCore({
-    connection: mockConnection({ password: opts.password ?? cpe.password, fetchImpl: cpe.fetchImpl }, { requestTimeoutMs: 2000 }),
+    connection: mockConnection({ password: opts.password ?? cpe.password, fetchImpl: cpe.fetchImpl }, { requestTimeoutMs: 2000, allowPlainLogin: true }),
     stateStore,
     timeseries: new TimeSeriesRingBuffer({ retentionHours: 1 }),
     pollIntervalMs: 600_000,
@@ -195,17 +196,17 @@ describe("login methods and token flows (mock family)", () => {
 
   it("never falls back on other probe answers, and sends no password for an unknown password_type", async () => {
     const html = createCpeFamily({ login: "sha256", tokenFlow: "token" });
-    const htmlClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: html.password, fetchImpl: answerWith(html, "/api/user/challenge_login", () => "<!DOCTYPE html><html><body>login</body></html>") });
+    const htmlClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: html.password, fetchImpl: answerWith(html, "/api/user/challenge_login", () => "<!DOCTYPE html><html><body>login</body></html>") });
     await assert.rejects(htmlClient.withSession(async () => "never"), /Invalid SCRAM challenge response/);
     assert.deepEqual([submissions(html), html.isSlotTaken(), htmlClient.getCircuitBreakerState().tripped], [0, false, false], "an HTML page is no router answer");
 
     const busy = createCpeFamily({ login: "sha256", tokenFlow: "token" });
-    const busyClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: busy.password, fetchImpl: answerWith(busy, "/api/user/challenge_login", () => "<error><code>108003</code></error>") });
+    const busyClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: busy.password, fetchImpl: answerWith(busy, "/api/user/challenge_login", () => "<error><code>108003</code></error>") });
     assert.equal(await busyClient.withSession(async () => "never"), null, "108003 on the probe yields, it does not fall back");
     assert.equal(submissions(busy), 0);
 
     const odd = createCpeFamily({ login: "sha256", tokenFlow: "token" });
-    const oddClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: odd.password, fetchImpl: answerWith(odd, "/api/user/challenge_login", () => "<error><code>108006</code></error>") });
+    const oddClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: odd.password, fetchImpl: answerWith(odd, "/api/user/challenge_login", () => "<error><code>108006</code></error>") });
     await assert.rejects(oddClient.withSession(async () => "never"), CpeApiError);
     assert.deepEqual([submissions(odd), oddClient.getCircuitBreakerState().code], [0, "108006"], "a login error on the probe latches without a submission");
 
@@ -218,7 +219,28 @@ describe("login methods and token flows (mock family)", () => {
     }
     const typeThree = createCpeFamily({ login: "base64", tokenFlow: "token", passwordType: "3" });
     assert.equal(await clientFor(typeThree).withSession(async (session) => session.loginScheme), "base64");
-    assert.deepEqual([typeThree.stats.scramProbes, typeThree.stats.passwordSubmissions], [0, 1], "password_type 3 logs in with base64 and no probe");
+    assert.deepEqual([typeThree.stats.scramProbes, typeThree.stats.passwordSubmissions], [1, 1], "password_type 3 asks the SCRAM challenge first, then logs in with base64");
+  });
+
+  it("sends a Base64 password only with CPE_ALLOW_PLAINTEXT_LOGIN, and asks the SCRAM challenge first whatever password_type says", async () => {
+    for (const passwordType of ["0", "3"]) {
+      // Off (the default): the challenge is asked, refused, and nothing carrying the password follows
+      const plain = createCpeFamily({ login: "base64", tokenFlow: "token", passwordType });
+      const off = clientFor(plain, plain.password, false);
+      await assert.rejects(off.withSession(async () => "never"), (err: unknown) => err instanceof CpeLoginMethodError && err.passwordType === passwordType && /CPE_ALLOW_PLAINTEXT_LOGIN=true/.test(err.message));
+      assert.deepEqual([plain.stats.scramProbes, plain.stats.passwordSubmissions, plain.isSlotTaken(), off.getCircuitBreakerState().tripped], [1, 0, false, false], `password_type ${passwordType}`);
+      // A SCRAM router that someone in the middle reports as password_type 0 / 3 still logs in with SCRAM
+      const scram = createCpeFamily({ login: "scram", tokenFlow: "token", passwordType });
+      const scramClient = clientFor(scram, scram.password, false);
+      assert.equal(await scramClient.withSession(async (session) => session.loginScheme), "scram", `password_type ${passwordType} on a SCRAM router`);
+      assert.equal(scram.stats.passwordSubmissions, 1);
+      // A router that logged in with SHA-256 before gets no Base64, even where it is allowed
+      const downgraded = createCpeFamily({ login: "base64", tokenFlow: "token", passwordType });
+      const known = clientFor(downgraded);
+      known.rememberLoginScheme("sha256");
+      await assert.rejects(known.withSession(async () => "never"), (err: unknown) => err instanceof CpeLoginMethodError && /logged in with SHA-256 before and now asks for Base64/.test(err.message));
+      assert.deepEqual([downgraded.stats.passwordSubmissions, known.knownLoginScheme], [0, "sha256"]);
+    }
   });
 
   it("never sends a legacy password to a router that logged in with SCRAM before (the H168-383 stays as it is)", async () => {
@@ -650,7 +672,7 @@ describe("login methods and token flows (mock family)", () => {
       assert.equal(plainClient.getCircuitBreakerState().tripped, false, `${label}: not identified`);
 
       const cpe = createCpeFamily({ login: "scram", tokenFlow: "token" });
-      const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: swap(cpe), requestTimeoutMs: 2000, unverifiedModel: () => true });
+      const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: cpe.password, fetchImpl: swap(cpe), requestTimeoutMs: 2000, unverifiedModel: () => true });
       await assert.rejects(client.withSession(async () => "never"), (err: unknown) => err instanceof CpeApiError && err.latchesBreaker, label);
       const breaker = client.getCircuitBreakerState();
       assert.deepEqual([breaker.tripped, breaker.code], [true, label === "unknown code" ? "100006" : LOGIN_UNCONFIRMED_CODE], label);
@@ -660,7 +682,7 @@ describe("login methods and token flows (mock family)", () => {
     }
     // Codes that refuse before the password is checked still let the next session try
     const token = createCpeFamily({ login: "scram", tokenFlow: "token" });
-    const tokenClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: token.password, fetchImpl: answerWith(token, "/api/user/authentication_login", () => "<error><code>125002</code></error>"), requestTimeoutMs: 2000, unverifiedModel: () => true });
+    const tokenClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: token.password, fetchImpl: answerWith(token, "/api/user/authentication_login", () => "<error><code>125002</code></error>"), requestTimeoutMs: 2000, unverifiedModel: () => true });
     await assert.rejects(tokenClient.withSession(async () => "never"), CpeApiError);
     assert.equal(tokenClient.getCircuitBreakerState().tripped, false);
 
@@ -751,13 +773,13 @@ describe("login methods and token flows (mock family)", () => {
       const body = (await res.text()).replace(/<serversignature>[^<]*<\/serversignature>/, "");
       return new Response(body, { status: res.status, headers: res.headers });
     };
-    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: stripped });
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: cpe.password, fetchImpl: stripped });
     await assert.rejects(client.withSession(async () => "never"), /server signature missing/);
     assert.deepEqual([cpe.stats.logins, cpe.stats.logouts, cpe.isSlotTaken(), client.getCircuitBreakerState().tripped], [1, 1, false, false]);
 
     // A legacy login answer that is not OK may still have logged in, or may have been a wrong attempt: logged out and latched (R1-01)
     const legacy = createCpeFamily({ login: "base64", tokenFlow: "token" });
-    const unsure = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: legacy.password, fetchImpl: answerWith(legacy, "/api/user/login", () => "<response>maybe</response>") });
+    const unsure = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: legacy.password, fetchImpl: answerWith(legacy, "/api/user/login", () => "<response>maybe</response>") });
     await assert.rejects(unsure.withSession(async () => "never"), (err: unknown) => err instanceof CpeApiError && err.code === LOGIN_UNCONFIRMED_CODE && /neither OK nor an error code/.test(err.message));
     assert.deepEqual([legacy.count("/api/user/logout", "POST"), unsure.getCircuitBreakerState().tripped], [1, true]);
   });
@@ -783,7 +805,7 @@ describe("login methods and token flows (mock family)", () => {
       rewrites += 1;
       return new Response((await res.text()).replace(/SessionID=[0-9a-f]+/, "SessionID=0000"), { status: res.status, headers: res.headers });
     };
-    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: ses.password, fetchImpl: rewriting });
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", allowPlainLogin: true, cpePassword: ses.password, fetchImpl: rewriting });
     await client.withSession(async (session) => {
       await session.postXml("/api/net/reconnect", { reconnect_action: 1 });
       await session.postXml("/api/net/reconnect", { reconnect_action: 1 });

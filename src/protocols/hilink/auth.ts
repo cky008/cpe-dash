@@ -23,11 +23,19 @@ export interface LoginPlan {
  * The plan for the `password_type` that `state-login` reported (`null` when it named none).
  * `scramKnown`: this router has logged in with SCRAM before, so a refused challenge is a fault, never
  * a reason to try a legacy method (a SCRAM-only router counts the legacy hash as a wrong password).
+ * `sha256Known`: it has logged in with the SHA-256 one, so it gets no Base64 either.
+ *
+ * `password_type` comes from `state-login`, which nobody signs, so every plan asks the SCRAM challenge
+ * first (it carries no password and spends no attempt): someone in the middle who reports `0` or `3`
+ * gets nothing from a router that answers it. Base64 is the password itself and goes out only with
+ * `allowPlain` (`CPE_ALLOW_PLAINTEXT_LOGIN`).
  */
-export function planLogin(passwordType: string | null, opts: { scramKnown: boolean }): LoginPlan {
+export function planLogin(passwordType: string | null, opts: { scramKnown: boolean; sha256Known?: boolean; allowPlain?: boolean }): LoginPlan {
   if (opts.scramKnown) return { probeScram: true, legacy: null };
   if (passwordType === "4") return { probeScram: true, legacy: { scheme: "sha256", passwordType: "4" } };
-  if (passwordType === "0" || passwordType === "3") return { probeScram: false, legacy: { scheme: "base64", passwordType } };
+  if (passwordType === "0" || passwordType === "3") {
+    return { probeScram: true, legacy: opts.allowPlain === true && opts.sha256Known !== true ? { scheme: "base64", passwordType } : null };
+  }
   return { probeScram: true, legacy: null };
 }
 
@@ -111,13 +119,18 @@ export function readSesTokInfo(xml: string): { token: string; sessionCookie: { n
 export class CpeLoginMethodError extends LoginMethodError {
   readonly passwordType: string | null;
 
-  constructor(passwordType: string | null, probeCode: string | null, opts: { scramKnown?: boolean } = {}) {
+  constructor(passwordType: string | null, probeCode: string | null, opts: { scramKnown?: boolean; sha256Known?: boolean; plainRefused?: boolean } = {}) {
     const refused = `SCRAM challenge refused${probeCode ? ` with ${probeCode}` : ""}`;
     const type = passwordType === null ? "password_type missing" : `password_type=${passwordType}`;
+    const base64 = passwordType === "0" || passwordType === "3";
     super(
       opts.scramKnown === true
         ? `Router logged in with SCRAM before (${refused}); no password was sent. Another model? See CPE_ALLOW_LEGACY_LOGIN_AFTER_SCRAM`
-        : `Unsupported router login method (${type}, ${refused}): no password was sent`,
+        : base64 && opts.sha256Known === true
+          ? `Router logged in with SHA-256 before and now asks for Base64 (${type}, ${refused}); no password was sent. Another model? See CPE_ALLOW_LEGACY_LOGIN_AFTER_SCRAM`
+          : base64 && opts.plainRefused === true
+            ? `The router asks for its password Base64-encoded, which is the password itself (${type}, ${refused}); no password was sent. Set CPE_ALLOW_PLAINTEXT_LOGIN=true to allow it`
+            : `Unsupported router login method (${type}, ${refused}): no password was sent`,
       { refusalCode: probeCode, refusesKnownMethod: opts.scramKnown === true }
     );
     this.name = "CpeLoginMethodError";

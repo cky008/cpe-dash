@@ -15,7 +15,7 @@ order: 19
 
 **Then the model.** After startup, and whenever you test or save a connection, FengSui reads the model and supported features once (read-only, without altering settings). The results appear in "Settings → Device".
 
-FengSui settles the login method before sending the password (on Huawei, SCRAM for newer models, SHA-256 or Base64 for older ones). It never retries the same password another way, so it cannot use up the router's login attempts.
+FengSui settles the login method before sending the password (on Huawei, SCRAM for newer models, SHA-256 or Base64 for older ones). It never retries the same password another way, so it cannot use up the router's login attempts. It remembers the strongest way each router has logged in and sends no password when the router later asks for a weaker one, and it sends a Base64 password (the password itself) only when `CPE_ALLOW_PLAINTEXT_LOGIN=true` is set ([configuration](configuration.md)).
 
 <a id="https"></a>
 

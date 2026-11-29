@@ -45,7 +45,7 @@ const MAILBOX: ReadonlyArray<FamilySms> = [
 function readFixture(cpe: { fetchImpl: typeof fetch; password: string }, opts: { neighborScanIntervalMs?: number; dir?: string } = {}) {
   const dir = opts.dir ?? tempDir("fengsui-reads-");
   const core = createFengSuiCore({
-    connection: mockConnection(cpe, { requestTimeoutMs: 2000 }),
+    connection: mockConnection(cpe, { requestTimeoutMs: 2000, allowPlainLogin: true }),
     stateStore: new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "reads_key" }),
     timeseries: new TimeSeriesRingBuffer({ retentionHours: 1 }),
     pollIntervalMs: 600_000,

@@ -160,6 +160,7 @@ export function routerConnection(family: RouterFamily, settings: ConnectionSetti
     const client = new HuaweiCpeClient({
       ...shared,
       ...(settings.requireEccSignature !== undefined ? { requireEccSignature: settings.requireEccSignature } : {}),
+      allowPlainLogin: settings.allowPlainLogin === true,
       unverifiedModel: () => ctx.device.unverifiedModel,
     });
     return {

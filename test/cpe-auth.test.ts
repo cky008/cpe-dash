@@ -14,8 +14,13 @@ import type { LoginMethodError } from "../src/session-errors.ts";
 describe("login method plan", () => {
   it("probes SCRAM before any password and falls back only where the router's password_type allows", () => {
     assert.deepEqual(planLogin("4", { scramKnown: false }), { probeScram: true, legacy: { scheme: "sha256", passwordType: "4" } });
-    assert.deepEqual(planLogin("0", { scramKnown: false }), { probeScram: false, legacy: { scheme: "base64", passwordType: "0" } });
-    assert.deepEqual(planLogin("3", { scramKnown: false }), { probeScram: false, legacy: { scheme: "base64", passwordType: "3" } });
+    // password_type comes unsigned: 0 / 3 ask the SCRAM challenge first too, and get Base64 only where the owner allowed it
+    for (const type of ["0", "3"] as const) {
+      assert.deepEqual(planLogin(type, { scramKnown: false }), { probeScram: true, legacy: null }, `password_type ${type}: no Base64 by default`);
+      assert.deepEqual(planLogin(type, { scramKnown: false, allowPlain: true }), { probeScram: true, legacy: { scheme: "base64", passwordType: type } });
+      assert.deepEqual(planLogin(type, { scramKnown: false, sha256Known: true, allowPlain: true }), { probeScram: true, legacy: null }, "a router known to use SHA-256 gets no Base64");
+    }
+    assert.deepEqual(planLogin("4", { scramKnown: false, sha256Known: true }), { probeScram: true, legacy: { scheme: "sha256", passwordType: "4" } });
     for (const unknown of [null, "", "1", "2", "5", "04", " 4"]) {
       assert.deepEqual(planLogin(unknown, { scramKnown: false }), { probeScram: true, legacy: null }, `password_type ${String(unknown)}: no guessed legacy method`);
     }
@@ -84,5 +89,9 @@ describe("router answers", () => {
     // What the scheduler reads of it, as of every brand's: the refusing code, and whether SCRAM was known before
     const known: LoginMethodError = new CpeLoginMethodError("4", "100003", { scramKnown: true });
     assert.deepEqual([err.refusalCode, err.refusesKnownMethod, known.refusalCode, known.refusesKnownMethod], ["100002", false, "100003", true]);
+    // A Base64 login refused before the password: what to set, or that the router used SHA-256 before
+    assert.match(new CpeLoginMethodError("0", "100002", { plainRefused: true }).message, /Base64-encoded[\s\S]*no password was sent[\s\S]*CPE_ALLOW_PLAINTEXT_LOGIN=true/);
+    assert.match(new CpeLoginMethodError("3", null, { sha256Known: true, plainRefused: true }).message, /logged in with SHA-256 before and now asks for Base64/);
+    assert.match(new CpeLoginMethodError("4", "100002", { plainRefused: true }).message, /Unsupported router login method/, "only a Base64 router is told about the switch");
   });
 });
