@@ -16,7 +16,8 @@ COPY web ./web
 COPY locales ./locales
 COPY scripts/build-web.ts scripts/brand.ts scripts/brand-icon.ts scripts/operation-routes.ts scripts/web-app.ts ./scripts/
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
-RUN npm run build
+# The type declarations (.d.ts) are for code importing the package, never for the running daemon
+RUN npm run build && find dist -name '*.d.ts' -delete
 
 FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runtime
 LABEL org.opencontainers.image.title="cpe-dash (烽燧 FengSui)" \

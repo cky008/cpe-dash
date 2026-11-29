@@ -298,6 +298,8 @@ describe("Third-party notices", () => {
     assert.match(runtime, /\nRUN rm -rf [^\n]*\/usr\/local\/lib\/node_modules\/npm[\s\S]*?\/usr\/local\/bin\/npm \/usr\/local\/bin\/npx /);
     assert.match(runtime, /^CMD \["node", "--enable-source-maps", "dist\/cli\.js", "serve"\]$/m);
     assert.match(read(".github/workflows/ci-docker.yml"), /! command -v npm && ! command -v npx/);
+    // The build stage drops the type declarations before the runtime copies dist/
+    assert.match(dockerfile, /^RUN npm run build && find dist -name '\*\.d\.ts' -delete$/m);
     // The maps point at the TypeScript sources, which the compiler writes beside the JavaScript
     assert.match(read("tsconfig.json"), /"sourceMap": true/);
   });
