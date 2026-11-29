@@ -1311,6 +1311,8 @@ describe("the console in a browser", () => {
         return !(el.getAttribute('aria-label') ?? '').trim() && !by && !labels;
       }).map((el) => el.outerHTML.slice(0, 120))`);
     await page.viewport(DESKTOP);
+    // Signed out, so the sign-in form shows
+    await page.send("Network.clearBrowserCookies");
     await page.goto(`${d.baseUrl}/`);
     await page.evaluate(`localStorage.setItem("fengsui.locale", "en"); true`);
     await page.goto(`${d.baseUrl}/`);
