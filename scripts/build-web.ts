@@ -102,6 +102,22 @@ async function bundleBoot(): Promise<string> {
  */
 type ChunkRole = "eager" | "locale" | "lazy";
 
+/**
+ * esbuild keeps a chunk for a shared module even when tree shaking leaves nothing of it in the console (the
+ * validation errors are thrown by the daemon's code paths only), and every chunk that imports it then fetches
+ * an empty file. These modules have no side effects, so an unused import of them can go.
+ */
+const SIDE_EFFECT_FREE: ReadonlySet<string> = new Set([path.join(ROOT, "src", "control-error.ts")]);
+const SIDE_EFFECT_FREE_PLUGIN: Plugin = {
+  name: "side-effect-free",
+  setup(b) {
+    b.onResolve({ filter: /^\.\.?\/.*\.ts$/ }, (args) => {
+      const resolved = path.resolve(args.resolveDir, args.path);
+      return SIDE_EFFECT_FREE.has(resolved) ? { path: resolved, sideEffects: false } : undefined;
+    });
+  },
+};
+
 async function bundleApp(): Promise<{ entryUrl: string; files: Array<{ name: string; text: string; role: ChunkRole }> }> {
   const result = await build({
     ...ESBUILD_COMMON,
@@ -113,6 +129,7 @@ async function bundleApp(): Promise<{ entryUrl: string; files: Array<{ name: str
     chunkNames: "chunk.[hash]",
     write: false,
     metafile: true,
+    plugins: [...(ESBUILD_COMMON.plugins ?? []), SIDE_EFFECT_FREE_PLUGIN],
   });
   // Dynamic-import targets are entry points in the metafile too: match the entry itself
   const outputs = result.metafile?.outputs ?? {};
@@ -135,6 +152,8 @@ async function bundleApp(): Promise<{ entryUrl: string; files: Array<{ name: str
     const key = path.relative(ROOT, file.path);
     // Exactly one language chunk loads with the page (the active locale)
     const role: ChunkRole = eager.has(key) ? "eager" : outputs[key]?.entryPoint?.includes("/i18n/") ? "locale" : "lazy";
+    // A request for nothing: find the module that left it (metafile inputs) and keep its import out
+    if (file.text.trim() === "") throw new Error(`esbuild emitted an empty chunk ${name}; add the module it came from to SIDE_EFFECT_FREE`);
     files.push({ name, text: file.text, role });
     fs.writeFileSync(path.join(ASSETS, name), file.text);
   }

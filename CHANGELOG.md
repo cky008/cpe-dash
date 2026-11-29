@@ -25,6 +25,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **On a touch screen, a "?" shows its line first.** Tapping a help mark opened the user guide in a new tab at once, without the one-line explanation (and with no internet on a LAN-only setup, an error page). The first tap now shows the line; a second tap opens the guide. Each mark also says it opens a new tab, and its line is heard with it.
 - **A REST delete of more than 50 messages is refused at the first check.** `POST /api/sms/delete` let up to 200 uids through its input check and the SMS service then refused more than 50 in other words; it now refuses more than 50 before anything else, as the API reference says. The SMS limits of every layer (input, service, the agents' tools, the Telegram bot, the vCard size) are now defined once, in `src/sms/limits.ts`.
 - **An agent's Wi-Fi MAC filter list with an item that is no string is refused.** `set_wifi_mac_filter` turned such an item into an empty MAC address, relying on the schema check before it; it is now refused as `Field "add" must be an array of strings` whichever way the call came in.
+- **The console no longer fetches an empty script.** esbuild kept a chunk for `src/control-error.ts` even though nothing of it is used in the console, so every visit made one extra request for an empty file. The web build now treats that module as free of side effects, and fails if it ever emits an empty chunk again.
 
 ## [1.9.6] — 2026-11-19
 
