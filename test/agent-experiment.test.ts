@@ -179,7 +179,7 @@ describe("AI agents testing a model nobody verified", () => {
     }
   });
 
-  it("lets an agent read endpoints FengSui does not use only while the owner allows it, for every token, one probe at a time, each one audited", async () => {
+  it("lets an agent read endpoints FengSui does not use only while the owner allows it, with a token that may change the router, one probe at a time, each one audited", async () => {
     const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: MODEL, endpoints: { ...ENDPOINTS, "/api/device/autorun-version": "<response><Version>9.9.9-placeholder</Version></response>" } });
     const fx = fixture(cpe);
     try {
@@ -192,7 +192,12 @@ describe("AI agents testing a model nobody verified", () => {
       assert.equal((await fx.call("probe_router_endpoints", { paths: ["/api/../etc"] }))["errorCode"], "VALIDATION_ERROR");
       assert.deepEqual(fx.probes, [], "nothing to record before a valid call");
 
-      const probe = await fx.call("probe_router_endpoints", { paths: ["/api/device/autorun-version", "/api/net/plmn-list", "/api/net/net-mode"] }, []);
+      // Each call takes the router's one admin session: a token that may only read gets none (audit 3.6)
+      const readOnly = await fx.call("probe_router_endpoints", { paths: ["/api/device/autorun-version"] }, ["sms-read"]);
+      assert.deepEqual([readOnly["errorCode"], readOnly["permission"]], ["TOKEN_NOT_PERMITTED", "control"]);
+      assert.deepEqual([await fx.call("probe_router_endpoints", { paths: ["/api/device/autorun-version"] }, []).then((r) => r["errorCode"]), fx.probes], ["TOKEN_NOT_PERMITTED", []]);
+
+      const probe = await fx.call("probe_router_endpoints", { paths: ["/api/device/autorun-version", "/api/net/plmn-list", "/api/net/net-mode"] }, ["control"]);
       assert.equal(probe["ok"], true);
       const endpoints = probe["endpoints"] as Array<{ path: string; state: string; known: boolean }>;
       assert.deepEqual(

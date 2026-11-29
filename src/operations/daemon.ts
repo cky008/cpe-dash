@@ -74,7 +74,8 @@ export const DAEMON_OPERATIONS = {
   },
   probeEndpoints: {
     access: "read",
-    permission: null,
+    // It opens a router session (the router's one admin session) for each call: a token that may only read gets none
+    permission: "control",
     mcp: {
       tool: "probe_router_endpoints",
       title: "Probe Router API Endpoints (Read-Only)",
