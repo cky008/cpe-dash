@@ -303,6 +303,43 @@ describe("the console in a browser", () => {
     assert.ok(mouse[0] !== undefined && mouse[0] < 16, `a small field stays small with a mouse: ${mouse.join(", ")}`);
   });
 
+  it("keeps the header, the page, the toasts and the SMS buttons out of the notch and off the home indicator", async () => {
+    await signIn(page, live(), PHONE);
+    const insets = { top: 47, bottom: 34, left: 44, right: 44 };
+    const applied = await page.send("Emulation.setSafeAreaInsetsOverride", { insets }).then(
+      () => true,
+      () => false
+    );
+    try {
+      if (!applied) {
+        // A Chrome without the override: the rules must still be there
+        const rules = await page.evaluate<string>("[...document.styleSheets].flatMap((s) => [...s.cssRules].map((r) => r.cssText)).join('\\n')");
+        for (const side of ["top", "bottom", "left", "right"]) assert.match(rules, new RegExp(`env\\(safe-area-inset-${side}\\)`));
+        return;
+      }
+      await page.waitUntil("parseFloat(getComputedStyle(document.querySelector('.fs-header > div')).paddingLeft) >= 44", "the header clear of the notch");
+      const at = await page.evaluate<Record<string, number>>(`(() => {
+        const px = (sel, prop) => parseFloat(getComputedStyle(document.querySelector(sel))[prop]);
+        return {
+          headerLeft: px('.fs-header > div', 'paddingLeft'),
+          headerRight: px('.fs-header > div', 'paddingRight'),
+          pageLeft: px('#dashboardView', 'paddingLeft'),
+          pageBottom: px('#dashboardView', 'paddingBottom'),
+          toastsTop: px('.fs-toasts', 'top'),
+        };
+      })()`);
+      assert.ok(at["headerLeft"]! >= 44 && at["headerRight"]! >= 44, `header ${JSON.stringify(at)}`);
+      assert.ok(at["pageLeft"]! >= 44 && at["pageBottom"]! >= 34, `page ${JSON.stringify(at)}`);
+      assert.ok(at["toastsTop"]! >= 47, `toasts ${JSON.stringify(at)}`);
+      await page.click('[data-view="sms"]');
+      await page.waitUntil("document.querySelector('.fab-compose')?.getClientRects().length > 0", "the compose button");
+      const fab = await page.evaluate<number>("innerHeight - document.querySelector('.fab-compose').getBoundingClientRect().bottom");
+      assert.ok(fab >= 34, `the compose button is ${fab}px above the bottom edge`);
+    } finally {
+      if (applied) await page.send("Emulation.setSafeAreaInsetsOverride", { insets: {} });
+    }
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

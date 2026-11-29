@@ -1919,3 +1919,45 @@ dialog::backdrop {
 :root[data-scheme="light"] .fs-badge[data-kind="wifi24"] {
   color: color-mix(in oklab, var(--color-warning) 55%, var(--color-base-content));
 }
+
+/*
+ * Safe areas: the page asks for viewport-fit=cover, so it keeps its own content out of the notch,
+ * the rounded corners and the home indicator. env() is 0 wherever there is no such area.
+ */
+.fs-header > div,
+#bannerArea,
+#dashboardView {
+  padding-left: max(0.75rem, env(safe-area-inset-left));
+  padding-right: max(0.75rem, env(safe-area-inset-right));
+}
+#smsView {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+@media (min-width: 40rem) {
+  .fs-header > div,
+  #bannerArea,
+  #dashboardView,
+  #smsView {
+    padding-left: max(1.25rem, env(safe-area-inset-left));
+    padding-right: max(1.25rem, env(safe-area-inset-right));
+  }
+}
+#dashboardView {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+/* Sheets and drawers keep their own padding; a transparent border (painted with the box's own
+   background) adds just the home indicator's height under their buttons */
+.modal-bottom .modal-box,
+.modal-end .modal-box {
+  border-bottom: env(safe-area-inset-bottom) solid transparent;
+}
+.fab-compose {
+  bottom: max(1.5rem, calc(env(safe-area-inset-bottom) + 0.75rem));
+}
+#smsChatPane form:has(> .composer) {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
+.fs-toasts {
+  top: max(0.875rem, env(safe-area-inset-top));
+}
