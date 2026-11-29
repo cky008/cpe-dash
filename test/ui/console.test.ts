@@ -525,6 +525,17 @@ describe("the console in a browser", () => {
     assert.deepEqual(small, []);
   });
 
+  it("sets card titles in a Latin serif before the Song faces, without SimSun or a faux bold", async () => {
+    await signIn(page, live());
+    const title = await page.evaluate<{ family: string; synthesis: string }>(
+      "(() => { const s = getComputedStyle(document.querySelector('.fs-card-title')); return { family: s.fontFamily, synthesis: s.fontSynthesisWeight }; })()"
+    );
+    const faces = title.family.split(",").map((f) => f.trim().replace(/"/g, ""));
+    assert.ok(faces.indexOf("Georgia") >= 0 && faces.indexOf("Georgia") < faces.indexOf("Songti SC"), title.family);
+    assert.ok(!faces.includes("SimSun"), title.family);
+    assert.equal(title.synthesis, "none");
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

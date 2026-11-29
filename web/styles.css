@@ -481,8 +481,13 @@
 @theme {
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", "Noto Sans CJK SC", "Helvetica Neue", Arial, sans-serif;
-  --font-serif: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", "Noto Serif SC", "SimSun", Georgia,
-    serif;
+  /*
+   * Latin serifs first so "SIM", "5G" and every English title get a real Latin face, then the Song faces
+   * for the Chinese; with no Song face (most Windows and Android) the Chinese falls back to a clean sans
+   * rather than SimSun, which smears at 15 px bold (B19).
+   */
+  --font-serif: "Iowan Old Style", "Source Serif 4", Georgia, "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC",
+    "Noto Serif SC", "PingFang SC", "Microsoft YaHei", serif;
   --font-mono: "SF Mono", ui-monospace, "JetBrains Mono", "Cascadia Mono", Menlo, Consolas, monospace;
 }
 
@@ -697,7 +702,9 @@ body {
     gap: 0.5rem;
     font-family: var(--font-serif);
     font-size: 0.95rem;
-    font-weight: 700;
+    /* Songti SC has no bold: a faux bold smears the strokes, so the weight is what the face has */
+    font-weight: 600;
+    font-synthesis-weight: none;
     letter-spacing: 0.02em;
   }
   /* Small seal before every card title, in the theme's (or the chosen accent's) primary colour */
