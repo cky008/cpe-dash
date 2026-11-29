@@ -536,6 +536,42 @@ describe("the console in a browser", () => {
     assert.equal(title.synthesis, "none");
   });
 
+  it("draws a text field's edge at 3:1 or more against the card on every palette", async () => {
+    await signIn(page, live());
+    const low: string[] = [];
+    for (const [id, meta] of Object.entries(THEME_META) as Array<[ThemeId, (typeof THEME_META)[ThemeId]]>) {
+      if (meta.scheme === null) continue;
+      const ratio = await page.evaluate<number>(`(() => {
+        const root = document.documentElement;
+        const was = { theme: root.dataset.theme, scheme: root.dataset.scheme };
+        root.dataset.theme = ${JSON.stringify(id)};
+        root.dataset.scheme = ${JSON.stringify(meta.scheme)};
+        const card = document.createElement('div');
+        card.className = 'fs-card';
+        const field = document.createElement('label');
+        field.className = 'field-soft';
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--field-edge)';
+        field.append(probe);
+        card.append(field);
+        document.body.append(card);
+        const g = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        const paint = (...layers) => { g.clearRect(0, 0, 1, 1); for (const fill of layers) { g.fillStyle = fill; g.fillRect(0, 0, 1, 1); } return [...g.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+        const lum = ([r, gg, b]) => { const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(gg) + 0.0722 * f(b); };
+        const pageBg = getComputedStyle(root).getPropertyValue('--page-bg').trim() || getComputedStyle(document.body).backgroundColor;
+        const surface = getComputedStyle(card).backgroundColor;
+        const under = lum(paint(pageBg, surface));
+        const edge = lum(paint(pageBg, surface, getComputedStyle(probe).color));
+        card.remove();
+        for (const [k, v] of Object.entries(was)) { if (v === undefined) delete root.dataset[k]; else root.dataset[k] = v; }
+        return Math.round(((Math.max(edge, under) + 0.05) / (Math.min(edge, under) + 0.05)) * 100) / 100;
+      })()`);
+      if (ratio < 3) low.push(`${id} ${ratio}:1`);
+    }
+    assert.deepEqual(low, []);
+    assert.match(await page.evaluate<string>("getComputedStyle(document.querySelector('.field-soft')).boxShadow"), /inset/);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
