@@ -43,6 +43,10 @@ describe("BandMask bitwise codec & Cell Lock payload builders", () => {
     assert.deepEqual(hexMaskToBands("0"), []);
     assert.deepEqual(hexMaskToBands(""), []);
     assert.throws(() => hexMaskToBands("not-hex"), /Invalid hexadecimal/);
+    assert.deepEqual(hexMaskToBands("0x0"), [], "an all-zero mask with 0x is no band");
+    assert.throws(() => hexMaskToBands("f".repeat(73)), /Invalid hexadecimal/, "longer than any band mask");
+    assert.deepEqual(hexMaskToBands(`2${"0".repeat(64)}`), [258], "an NR FR2 band above 255 is read as the drivers read it");
+    assert.throws(() => bandsToHexMask([256]), /expected integer 1..255/, "a lock still names no band above 255");
   });
 
   it("builds LTE net-mode band lock and reset XML payloads", () => {

@@ -32,6 +32,7 @@ import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "../src/sms/text-mode.ts";
  */
 const BROWSER_SHARED_MODULES = [
   "src/agent-test.ts",
+  "src/band-mask.ts",
   "src/rf-bounds.ts",
   "src/rf-math.ts",
   "src/sms/text-mode.ts",

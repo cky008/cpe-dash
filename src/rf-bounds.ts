@@ -1,7 +1,10 @@
 /**
- * H168-383 band, ARFCN and PCI bounds for band and cell locks. This module imports nothing, so the
- * web dashboard bundles it and validates lock forms with exactly the rules the daemon enforces.
+ * H168-383 band, ARFCN and PCI bounds for band and cell locks. This module imports only the shared
+ * band mask (which imports nothing), so the web dashboard bundles it and validates lock forms with
+ * exactly the rules the daemon enforces.
  */
+
+import { hexToBands, maskOfBands, maskToHex } from "./band-mask.ts";
 
 export type BandInput = number | string;
 
@@ -130,36 +133,23 @@ export function validatePci(rat: RatName, pci: number): number {
 }
 
 /**
- * Compute Huawei's lowercase hexadecimal BandMask from 1-indexed 3GPP band numbers:
- * `Mask = sum(1n << BigInt(band - 1))`.
+ * Compute Huawei's lowercase hexadecimal BandMask from 1-indexed 3GPP band numbers
+ * (`src/band-mask.ts`; every label must be a band, else a plain `Error`), `"0"` for none.
  */
 export function bandsToHexMask(bands: ReadonlyArray<BandInput>): string {
-  if (bands.length === 0) return "0";
-  let mask = 0n;
-  for (const item of bands) {
-    const band = parseBandNumber(item);
-    mask |= 1n << BigInt(band - 1);
-  }
-  return mask.toString(16).toLowerCase();
+  return maskToHex(maskOfBands(bands.map(parseBandNumber)) ?? 0n, { zero: "0" });
 }
 
 /**
- * Decode a Huawei hexadecimal BandMask back into sorted ascending 3GPP band numbers (1..255).
+ * Decode a Huawei hexadecimal BandMask back into sorted ascending 3GPP band numbers
+ * (`src/band-mask.ts`): `[]` for an empty or all-zero mask, a plain `Error` for anything that is not a mask.
  */
 export function hexMaskToBands(hexMask: string): number[] {
   const clean = hexMask.trim().replace(/^0x/i, "");
   if (!clean || /^0+$/.test(clean)) return [];
-  if (!/^[0-9a-fA-F]{1,64}$/.test(clean)) {
-    throw new Error(`Invalid hexadecimal band mask "${hexMask}"`);
-  }
-  const mask = BigInt(`0x${clean}`);
-  const out: number[] = [];
-  for (let band = 1; band <= 255; band++) {
-    if ((mask & (1n << BigInt(band - 1))) !== 0n) {
-      out.push(band);
-    }
-  }
-  return out;
+  const bands = hexToBands(clean);
+  if (bands === null) throw new Error(`Invalid hexadecimal band mask "${hexMask}"`);
+  return bands;
 }
 
 export interface CellLockInput {
