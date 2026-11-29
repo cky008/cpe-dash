@@ -2071,3 +2071,34 @@ dialog::backdrop {
 .fs-table tr.is-offline td:first-child .font-medium {
   color: color-mix(in oklab, var(--color-base-content) var(--ink-muted), transparent);
 }
+
+/*
+ * Touch targets (B17): on a touch screen the small buttons, the "?" term help and the small toggles
+ * answer a finger over at least 44 px without growing on screen. The hit area is an empty ::after
+ * (daisyUI's .btn and .fs-help use neither pseudo element; .toggle draws its knob in ::before).
+ * Buttons that sit side by side (the header, a .join group) only grow up and down, so a press
+ * never lands on the neighbour.
+ */
+@media (pointer: coarse) {
+  .btn-xs,
+  .btn-sm,
+  .fs-help {
+    position: relative;
+  }
+  .btn-xs::after,
+  .btn-sm::after,
+  .fs-help::after,
+  .toggle-xs::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  .fs-header .btn-sm::after,
+  .join > .btn::after {
+    width: 100%;
+  }
+}

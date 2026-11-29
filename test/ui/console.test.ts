@@ -492,6 +492,29 @@ describe("the console in a browser", () => {
     assert.notEqual(seen.name, seen.online, "the name is quieter than an online device's");
   });
 
+  it("gives the small buttons and the term help a finger-sized hit area on a touch screen only", async () => {
+    await signIn(page, live(), PHONE);
+    // The element a press lands on at the given offset from a target's centre, as the target or not
+    const reach = (selector: string, dy: number) =>
+      page.evaluate<boolean>(`(() => {
+        const el = [...document.querySelectorAll('${selector}')].find((e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().top > 60);
+        if (!el) return false;
+        el.scrollIntoView({ block: 'center' });
+        const box = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2 + ${dy});
+        return Boolean(hit && (hit === el || el.contains(hit)));
+      })()`);
+    await page.waitUntil("document.querySelectorAll('.fs-help').length > 0 && document.querySelectorAll('main .btn-xs').length > 0", "the small controls");
+    try {
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      for (const dy of [-20, 20]) assert.equal(await reach("main .btn-xs", dy), true, `a small button answers ${dy}px from its centre`);
+      for (const dy of [-12, 12]) assert.equal(await reach(".fs-help", dy), true, `the term help answers ${dy}px from its centre`);
+    } finally {
+      await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    }
+    assert.equal(await reach(".fs-help", 12), false, "with a mouse the help keeps its own size");
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
