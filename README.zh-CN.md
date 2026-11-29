@@ -47,11 +47,13 @@
 
 ```bash
 mkdir -p ~/cpe-dash/data && cd ~/cpe-dash
-curl -fsSLO https://raw.githubusercontent.com/cky008/cpe-dash/main/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/cky008/cpe-dash/main/.env.example
-# 编辑 .env：填 DATA_ENCRYPTION_KEY（用 openssl rand -hex 32 生成）和 TZ
+curl -fsSLO https://github.com/cky008/cpe-dash/releases/latest/download/docker-compose.yml
+curl -fsSL -o .env https://github.com/cky008/cpe-dash/releases/latest/download/env.example
+chmod 600 .env && chmod 700 data
+sed -i.bak "s/^DATA_ENCRYPTION_KEY=$/DATA_ENCRYPTION_KEY=$(openssl rand -hex 32)/; s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env && rm .env.bak
+# 再编辑 .env：TZ 改成你的时区，并把 DATA_ENCRYPTION_KEY 另外保存一份
 docker compose pull && docker compose up -d
-docker compose logs cpe-dash | grep "setup code"
+until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 ```
 
 打开 `http://<这台机器的 IP>:18384`，输入日志里的设置码，按引导连上路由器。完整步骤（包括群晖图形界面）见[快速开始](https://fengsui.iocky.com/docs/quick-start/)。

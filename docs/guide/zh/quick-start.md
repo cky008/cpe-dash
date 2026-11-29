@@ -19,12 +19,12 @@ order: 3
 
 ## 1. 下载配置文件
 
-新建一个目录，放入仓库里的 `docker-compose.yml` 和 `.env.example`：
+新建一个目录，从最新的发布版下载 `docker-compose.yml` 和 `.env.example`（发布页上的附件名是 `env.example`）。两份文件都写着这个发布版的镜像版本，配置项和你运行的版本一致：
 
 ```bash
 mkdir -p ~/cpe-dash/data && cd ~/cpe-dash
-curl -fsSLO https://raw.githubusercontent.com/cky008/cpe-dash/main/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/cky008/cpe-dash/main/.env.example
+curl -fsSLO https://github.com/cky008/cpe-dash/releases/latest/download/docker-compose.yml
+curl -fsSL -o .env https://github.com/cky008/cpe-dash/releases/latest/download/env.example
 chmod 600 .env && chmod 700 data
 ```
 
@@ -47,7 +47,7 @@ openssl rand -hex 32
 ```bash
 docker compose pull          # 下载镜像（不需要源码）
 docker compose up -d
-docker compose logs cpe-dash | grep "setup code"
+until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 ```
 
 日志里会有一行一次性**设置码**（1 小时内有效，重启容器会生成新的）。

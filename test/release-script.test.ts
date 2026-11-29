@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { isNewer, prepareRelease, type ReleaseFiles } from "../scripts/release.ts";
+import { pinCompose, pinEnv } from "../scripts/release-assets.ts";
 import { releaseNotes } from "../scripts/release-notes.ts";
 
 const REPO = "https://github.com/cky008/cpe-dash";
@@ -74,5 +75,43 @@ describe("release preparation (scripts/release.ts)", () => {
     // With nothing unreleased the script stops there, after the version files were found
     if (hasUnreleased) assert.doesNotThrow(() => prepareRelease(files, `${major}.${minor}.${patch + 1}`, "2026-12-31"));
     else assert.throws(() => prepareRelease(files, `${major}.${minor}.${patch + 1}`, "2026-12-31"), /lists no change/);
+  });
+});
+
+describe("release assets (scripts/release-assets.ts)", () => {
+  it("attaches docker-compose.yml and env.example naming the release's own image", () => {
+    const compose = fs.readFileSync("docker-compose.yml", "utf8");
+    const env = fs.readFileSync(".env.example", "utf8");
+    const pinnedCompose = pinCompose(compose, "v1.9.7");
+    assert.match(pinnedCompose, /^ {4}image: ghcr\.io\/cky008\/cpe-dash:\$\{FENGSUI_IMAGE_TAG:-1\.9\.7\}$/m);
+    // Only that line changes
+    assert.equal(pinnedCompose.split("\n").filter((line, i) => line !== compose.split("\n")[i]).length, 1);
+    const pinnedEnv = pinEnv(env, "v1.9.7");
+    assert.match(pinnedEnv, /^FENGSUI_IMAGE_TAG=1\.9\.7$/m);
+    assert.equal(pinnedEnv.split("\n").filter((line, i) => line !== env.split("\n")[i]).length, 1);
+    assert.throws(() => pinCompose(compose, "1.9.7"), /Not a release tag/);
+    assert.throws(() => pinEnv(env, "v2.0.0-rc.1"), /Not a release tag/);
+    assert.throws(() => pinCompose(compose.replace("FENGSUI_IMAGE_TAG:-1}", "FENGSUI_IMAGE_TAG:-2}"), "v1.9.7"), /no image line/);
+    assert.throws(() => pinEnv("TZ=UTC\n", "v1.9.7"), /no FENGSUI_IMAGE_TAG=1 line/);
+
+    const release = fs.readFileSync(".github/workflows/release.yml", "utf8");
+    const notes = release.slice(release.indexOf("\n  notes:\n"), release.indexOf("\n  registry:\n"));
+    assert.match(notes, /scripts\/release-assets\.ts "\$TAG" "\$RUNNER_TEMP\/assets"\n/);
+    assert.match(notes, /gh release upload "\$TAG" "\$RUNNER_TEMP\/assets\/docker-compose\.yml" "\$RUNNER_TEMP\/assets\/env\.example" --clobber\n/);
+  });
+
+  it("has the quick start download those files, keep .env private and wait for the setup code", () => {
+    for (const file of ["README.md", "README.zh-CN.md", "docs/guide/en/quick-start.md", "docs/guide/zh/quick-start.md", "docs/guide/en/install.md", "docs/guide/zh/install.md"]) {
+      const text = fs.readFileSync(file, "utf8");
+      assert.ok(text.includes("curl -fsSLO https://github.com/cky008/cpe-dash/releases/latest/download/docker-compose.yml\n"), file);
+      assert.ok(text.includes("curl -fsSL -o .env https://github.com/cky008/cpe-dash/releases/latest/download/env.example\n"), file);
+      assert.ok(!text.includes("raw.githubusercontent.com/cky008/cpe-dash/main/"), file);
+      assert.ok(text.includes("chmod 600 .env && chmod 700 data"), file);
+    }
+    for (const file of ["README.md", "README.zh-CN.md", "docs/guide/en/quick-start.md", "docs/guide/zh/quick-start.md"]) {
+      const text = fs.readFileSync(file, "utf8");
+      assert.ok(text.includes('until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done\n'), file);
+    }
+    for (const file of ["README.md", "README.zh-CN.md"]) assert.match(fs.readFileSync(file, "utf8"), /s\/\^PUID=\.\*\/PUID=\$\(id -u\)\//, file);
   });
 });

@@ -47,11 +47,13 @@ You need a NAS or computer that runs Docker, on the same network as the router.
 
 ```bash
 mkdir -p ~/cpe-dash/data && cd ~/cpe-dash
-curl -fsSLO https://raw.githubusercontent.com/cky008/cpe-dash/main/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/cky008/cpe-dash/main/.env.example
-# Edit .env: set DATA_ENCRYPTION_KEY (generate one with openssl rand -hex 32) and TZ
+curl -fsSLO https://github.com/cky008/cpe-dash/releases/latest/download/docker-compose.yml
+curl -fsSL -o .env https://github.com/cky008/cpe-dash/releases/latest/download/env.example
+chmod 600 .env && chmod 700 data
+sed -i.bak "s/^DATA_ENCRYPTION_KEY=$/DATA_ENCRYPTION_KEY=$(openssl rand -hex 32)/; s/^PUID=.*/PUID=$(id -u)/; s/^PGID=.*/PGID=$(id -g)/" .env && rm .env.bak
+# Edit .env: set TZ to your time zone, and keep a copy of DATA_ENCRYPTION_KEY somewhere safe
 docker compose pull && docker compose up -d
-docker compose logs cpe-dash | grep "setup code"
+until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 ```
 
 Open `http://<this machine's IP>:18384`, enter the setup code from the log and follow the steps to connect your router. The full walkthrough, including Synology's Container Manager, is in the [quick start](https://fengsui.iocky.com/en/docs/quick-start/).

@@ -193,6 +193,9 @@ jobs:
           fi
           # The Claude Desktop extension beside the notes (replaced when the release is made again)
           gh release upload "$TAG" "$RUNNER_TEMP"/mcpb/fengsui-*.mcpb --clobber
+          # The quick start's files, naming this release's image (releases/latest/download/docker-compose.yml, env.example)
+          node --experimental-strip-types scripts/release-assets.ts "$TAG" "$RUNNER_TEMP/assets"
+          gh release upload "$TAG" "$RUNNER_TEMP/assets/docker-compose.yml" "$RUNNER_TEMP/assets/env.example" --clobber
 
   registry:
     name: List the extension in the MCP Registry

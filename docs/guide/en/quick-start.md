@@ -19,12 +19,12 @@ This is the shortest path: a machine that runs Docker, on the same local network
 
 ## 1. Download configuration files
 
-Create a directory and download `docker-compose.yml` and `.env.example` from the repository:
+Create a directory and download `docker-compose.yml` and `.env.example` (attached to each release as `env.example`) from the latest release. Both name that release's image, so the settings match the version you run:
 
 ```bash
 mkdir -p ~/cpe-dash/data && cd ~/cpe-dash
-curl -fsSLO https://raw.githubusercontent.com/cky008/cpe-dash/main/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/cky008/cpe-dash/main/.env.example
+curl -fsSLO https://github.com/cky008/cpe-dash/releases/latest/download/docker-compose.yml
+curl -fsSL -o .env https://github.com/cky008/cpe-dash/releases/latest/download/env.example
 chmod 600 .env && chmod 700 data
 ```
 
@@ -47,7 +47,7 @@ Then set two more variables in `.env`: `TZ` (timezone, such as `Asia/Shanghai`),
 ```bash
 docker compose pull          # Download the image (no source code required)
 docker compose up -d
-docker compose logs cpe-dash | grep "setup code"
+until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 ```
 
 The logs will show a one-time **setup code** (valid for an hour; restarting the container gives a new one).

@@ -19,8 +19,8 @@ Applies to DSM 7.2 and above.
 
    ```bash
    mkdir -p /volume1/docker/cpe-dash/data && cd /volume1/docker/cpe-dash
-   curl -fsSLO https://raw.githubusercontent.com/cky008/cpe-dash/main/docker-compose.yml
-   curl -fsSL -o .env https://raw.githubusercontent.com/cky008/cpe-dash/main/.env.example
+   curl -fsSLO https://github.com/cky008/cpe-dash/releases/latest/download/docker-compose.yml
+   curl -fsSL -o .env https://github.com/cky008/cpe-dash/releases/latest/download/env.example
    chmod 600 .env && chmod 700 data
    id -u && id -g      # For example 1026 and 100; fill these into PUID / PGID in .env
    ```
