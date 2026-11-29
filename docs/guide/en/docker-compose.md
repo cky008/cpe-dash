@@ -27,7 +27,6 @@ services:
     # FENGSUI_IMAGE_TAG in .env: 1 follows the newest 1.x release; a version such as 1.9.6 stays on it, so an
     # upgrade or a rollback is a change of that one line
     image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}
-    build: .
     container_name: cpe-dash
     restart: unless-stopped
     init: true
@@ -90,7 +89,6 @@ The entries under `environment:` reach the container as environment variables. W
 | Entry | What it does |
 | :--- | :--- |
 | `image` | The image to run. `ghcr.io/cky008/cpe-dash` is built for amd64 and arm64. The tag comes from `FENGSUI_IMAGE_TAG` in `.env`, `1` when it is not set: the newest 1.x release. A version such as `1.9.6` stays on that version; see "Pin a version" below |
-| `build` | Builds the image locally when the source code is in the directory. With only the compose file downloaded this does no harm: Compose pulls `image` first and builds only if it cannot [[Docker: Compose Build Specification](https://docs.docker.com/reference/compose-file/build/)]. To build from source, see "Common changes" below |
 | `container_name` | Names the container `cpe-dash`, the name logs and commands use. A second container with the same name cannot be created on the same host |
 | `restart: unless-stopped` | Starts the container again after it exits or the NAS restarts, but not after you stop it yourself [[Docker: Define services](https://docs.docker.com/reference/compose-file/services/#restart)] |
 | `init: true` | Runs a tiny init process (PID 1) in the container that forwards stop signals and reaps child processes [[Docker: Define services](https://docs.docker.com/reference/compose-file/services/#init)], so FengSui gets the stop signal and shuts down as described under `stop_grace_period` |
@@ -190,10 +188,10 @@ To upgrade or roll back, change only this line and run `docker compose pull && d
 git clone https://github.com/cky008/cpe-dash.git && cd cpe-dash
 cp .env.example .env && chmod 600 .env    # set DATA_ENCRYPTION_KEY and TZ
 mkdir -p data && chmod 700 data
-docker compose up -d --build
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 ```
 
-`--build` builds the image from the source in the directory instead of pulling it.
+`docker-compose.yml` itself only pulls the published image and has no `build`; `docker-compose.build.yml`, in the source tree, adds `build: .` and names the local build `cpe-dash:local`, so it is never mixed up with the published `ghcr.io/cky008/cpe-dash`. Pass both `-f` files to every later `docker compose` command.
 
 ### Use host networking
 

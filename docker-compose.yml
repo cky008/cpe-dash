@@ -13,7 +13,6 @@ services:
     # FENGSUI_IMAGE_TAG in .env: 1 follows the newest 1.x release; a version such as 1.9.6 stays on it, so an
     # upgrade or a rollback is a change of that one line
     image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}
-    build: .
     container_name: cpe-dash
     restart: unless-stopped
     init: true

@@ -1,0 +1,10 @@
+# Build the image from this source tree instead of pulling the release (developers; users need docker-compose.yml only):
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+#
+# The local build gets a name of its own, so it is never taken for (or pushed as) the published ghcr.io image.
+
+services:
+  cpe-dash:
+    build: .
+    image: cpe-dash:local
