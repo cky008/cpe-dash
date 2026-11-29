@@ -161,6 +161,9 @@ interface UbusRpcCallTarget {
   cmdKey: string;
 }
 
+/** The read-only command that finds the AT service: it changes nothing however often it runs. */
+const PROBE_AT = "ATI";
+
 const MODEM_RPC_CANDIDATES: ReadonlyArray<UbusRpcCallTarget> = [
   { object: "gl-modem", method: "send_at", cmdKey: "cmd" },
   { object: "modem_ctrl", method: "at_cmd", cmdKey: "cmd" },
@@ -201,7 +204,7 @@ export function openwrtStatusError(status: number, object: string, method: strin
  * ("permission denied") answering `session.login` is a refused password; answering any later call it
  * is the session (expired) or the router's access list (the call not granted), never the password.
  */
-class OpenwrtUbusClient extends UbusRpc {
+export class OpenwrtUbusClient extends UbusRpc {
   #resolvedModemRpc: UbusRpcCallTarget | null = null;
   /** QModem's modem section and AT port (`undefined`: not looked for yet; `null`: no QModem here). */
   #qmodem: QmodemTarget | null | undefined = undefined;
@@ -239,21 +242,33 @@ class OpenwrtUbusClient extends UbusRpc {
     return qmodemText(await this.call("qmodem", "send_at", { config_section: target.section, params: { at: cmd, port: target.port } }, timeoutMs));
   }
 
-  /** Run an AT command through the resolved modem RPC target or probe candidates. `timeoutMs`: how long this one request may take (a search for networks takes minutes). */
+  /**
+   * Run an AT command through the modem RPC target, found first with a read-only `ATI` when it is not
+   * known yet. A write is sent to one service only: tried on each candidate in turn, a command that one
+   * of them ran but answered too slowly would run again on the next (a PIN sent twice uses up two of the
+   * SIM card's tries). `timeoutMs`: how long this one request may take (a search for networks takes minutes).
+   */
   async execAt(cmd: string, timeoutMs?: number): Promise<string> {
+    if (!this.#atViaQmodem && !this.#resolvedModemRpc) {
+      const probed = await this.#resolveAtChannel(PROBE_AT, cmd === PROBE_AT ? timeoutMs : undefined);
+      if (cmd === PROBE_AT) return probed;
+    }
     if (this.#atViaQmodem && this.#qmodem) return await this.#qmodemAt(this.#qmodem, cmd, timeoutMs);
     if (this.#resolvedModemRpc) {
       const res = await this.call(this.#resolvedModemRpc.object, this.#resolvedModemRpc.method, { [this.#resolvedModemRpc.cmdKey]: cmd }, timeoutMs);
       return extractAtResponse(res);
     }
+    throw new CpeApiError("no-modem-rpc", "No known modem AT RPC service found on OpenWrt (tried gl-modem, modem_ctrl, QModem, at, modem, qmodem)");
+  }
+
+  /** Find the service that runs AT commands, with the read-only `probe`; its answer is returned. */
+  async #resolveAtChannel(probe: string, timeoutMs?: number): Promise<string> {
     for (const target of MODEM_RPC_CANDIDATES) {
       try {
-        const res = await this.call(target.object, target.method, { [target.cmdKey]: cmd }, timeoutMs);
+        const res = await this.call(target.object, target.method, { [target.cmdKey]: probe }, timeoutMs);
         const text = extractAtResponse(res);
-        if (text !== "" || cmd.startsWith("AT")) {
-          this.#resolvedModemRpc = target;
-          return text;
-        }
+        this.#resolvedModemRpc = target;
+        return text;
       } catch {
         // try next candidate
       }
@@ -261,7 +276,7 @@ class OpenwrtUbusClient extends UbusRpc {
     // QModem's own object, which wants the modem's section and port named
     const qmodem = await this.qmodem();
     if (qmodem) {
-      const text = await this.#qmodemAt(qmodem, cmd, timeoutMs);
+      const text = await this.#qmodemAt(qmodem, probe, timeoutMs);
       this.#atViaQmodem = true;
       return text;
     }

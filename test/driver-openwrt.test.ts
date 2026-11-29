@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CpeApiError } from "../src/session-errors.ts";
 import type { WriteCheck } from "../src/device-access.ts";
-import { OPENWRT_ANONYMOUS_SESSION, forgetOpenwrtSimReads, extractAtResponse, openwrtProtocol, openwrtStatusError, parseSystemInfo } from "../src/drivers/openwrt.ts";
+import { OPENWRT_ANONYMOUS_SESSION, OpenwrtUbusClient, forgetOpenwrtSimReads, extractAtResponse, openwrtProtocol, openwrtStatusError, parseSystemInfo } from "../src/drivers/openwrt.ts";
 import { atValueLine, detectModemBrand, isAtError, modemBrandOf, parseCfun, parseOperatorName, parseSimPin, splitAtCsv } from "../src/protocols/at/common.ts";
 import { parseQuectelCaInfo, parseQuectelCsi, parseQuectelDataCounter, parseQuectelNeighbours, parseQuectelRsrp, parseQuectelServingCell, parseQuectelTemp, parseQuectelTempSensors, quectelLteSinr } from "../src/protocols/at/quectel.ts";
 import { parseFibocomAct, parseFibocomCaInfo, parseFibocomCcInfo } from "../src/protocols/at/fibocom.ts";
@@ -643,3 +643,45 @@ describe("openwrt: the router's and the module's status", () => {
     assert.equal(parseQuectelServingCell('+QENG: "LTE","FDD",272,01,0800001E,211,300,1,3,5,2711,-82,-8,-56,19,14,8,-').lte?.puschTxDbm, 8);
   });
 });
+
+describe("openwrt AT: a write goes to one service only (audit 2.7)", () => {
+  /**
+   * Two services reach the modem: the first runs each command but answers too late (an error here),
+   * the second answers. Found by trying each in turn with the write itself, the PIN would be sent
+   * twice and use up two of the SIM card's tries.
+   */
+  function twoServices() {
+    const ran: Array<[string, string]> = [];
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: [string, string, string, Record<string, unknown>] };
+      const [, object, , args] = body.params;
+      const cmd = String(args["cmd"] ?? "");
+      if (object === "gl-modem" || object === "modem_ctrl") ran.push([object, cmd]);
+      const result = object === "modem_ctrl" ? [0, { result: cmd === "ATI" ? "Quectel\nRM520N-GL\n\nOK\n" : "OK\n" }] : [object === "gl-modem" ? 7 : 4];
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const ubus = new OpenwrtUbusClient(new LanHttp({ baseUrl: "http://192.168.1.1/", fetchImpl, timeoutMs: 1000, signal: new AbortController().signal }));
+    return { ubus, ran };
+  }
+
+  it("finds the service with ATI before the first write, then sends the write once", async () => {
+    const { ubus, ran } = twoServices();
+    await ubus.execAt("AT+CPIN=1234");
+    assert.deepEqual(ran, [["gl-modem", "ATI"], ["modem_ctrl", "ATI"], ["modem_ctrl", "AT+CPIN=1234"]]);
+    await ubus.execAt("AT+CPIN?");
+    assert.equal(ran.filter(([object]) => object === "gl-modem").length, 1, "the service found is kept");
+  });
+
+  it("sends no write when no service answers ATI", async () => {
+    const ran: string[] = [];
+    const fetchImpl = (async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { id: number; params: [string, string, string, Record<string, unknown>] };
+      ran.push(String(body.params[3]["cmd"] ?? ""));
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: [4] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+    const ubus = new OpenwrtUbusClient(new LanHttp({ baseUrl: "http://192.168.1.1/", fetchImpl, timeoutMs: 1000, signal: new AbortController().signal }));
+    await assert.rejects(ubus.execAt("AT+CPIN=1234"), (err: unknown) => err instanceof CpeApiError && err.code === "no-modem-rpc");
+    assert.ok(!ran.includes("AT+CPIN=1234"));
+  });
+});
+
