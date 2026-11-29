@@ -213,3 +213,17 @@ export function smsActionsKey(abilities: SmsAbilities | null | undefined): strin
 export function threadDeleteUids(messages: ReadonlyArray<{ uid: string }>): string[] | null {
   return messages.length > SMS_DELETE_MAX ? null : messages.map((m) => m.uid);
 }
+
+/**
+ * Tells the answer to the latest request from one a later request overtook: `begin()` before asking,
+ * and the check it returns says, once the answer is in, whether it is still the latest one asked.
+ * A thread list asked for one filter or search must not be shown after a later one was asked for.
+ */
+export class LatestRequest {
+  #asked = 0;
+
+  begin(): () => boolean {
+    const mine = ++this.#asked;
+    return () => mine === this.#asked;
+  }
+}

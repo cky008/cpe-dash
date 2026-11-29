@@ -18,6 +18,7 @@ import {
   threadDeleteUids,
   threadGroup,
   trashDaysLeft,
+  LatestRequest,
 } from "../web/src/core/sms.ts";
 
 const NOW = new Date(2026, 9, 31, 12, 0, 0); // local time, Saturday 2026-10-31 12:00
@@ -124,5 +125,24 @@ describe("web core: SMS presentation and send outcomes", () => {
     assert.equal(classifySendError({ kind: "network" }), "unknown");
     assert.equal(classifySendError({ kind: "timeout" }), "unknown");
     assert.equal(classifySendError({ kind: "upstream" }), "unknown");
+  });
+});
+
+describe("web SMS: a list overtaken by a later one", () => {
+  it("shows only the answer to the latest request", async () => {
+    const requests = new LatestRequest();
+    const answers: string[] = [];
+    let release: (() => void) | undefined;
+    const slow = (async () => {
+      const latest = requests.begin();
+      await new Promise<void>((resolve) => (release = resolve));
+      if (latest()) answers.push("unread");
+    })();
+    const latest = requests.begin();
+    if (latest()) answers.push("all");
+    release?.();
+    await slow;
+    assert.deepEqual(answers, ["all"], "the unread list that came back last is not shown over the full one");
+    assert.equal(requests.begin()(), true, "a request nothing overtook is the latest");
   });
 });

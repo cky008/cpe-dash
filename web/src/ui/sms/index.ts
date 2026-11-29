@@ -4,7 +4,7 @@ import { ApiError } from "../../core/api.ts";
 import { canWrite, unavailableSection, writeState } from "../../core/device-access-view.ts";
 import type { ThreadFilter } from "../../core/endpoints.ts";
 import { DASH } from "../../core/format.ts";
-import { SMS_DELETE_MAX, type SmsActions, formatDayLabel, formatShortTime, parseMsgTime, smsActions, smsActionsKey, threadDeleteUids, threadGroup } from "../../core/sms.ts";
+import { LatestRequest, SMS_DELETE_MAX, type SmsActions, formatDayLabel, formatShortTime, parseMsgTime, smsActions, smsActionsKey, threadDeleteUids, threadGroup } from "../../core/sms.ts";
 import type { MessageKey } from "../../i18n/zh-CN.ts";
 import type { AppContext } from "../context.ts";
 import { byId, debounce, h, icon, mount, replay, show } from "../dom.ts";
@@ -127,11 +127,16 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   mountPanes();
 
   // ── Data ───────────────────────────────────────────────────────────────────
+  const threadRequests = new LatestRequest();
   const loadThreads = async (): Promise<void> => {
-    const res = await ctx.api.smsThreads(filter, search);
+    // The filter and search this list is for: they may change while it is on its way
+    const asked = { filter, search };
+    const latest = threadRequests.begin();
+    const res = await ctx.api.smsThreads(asked.filter, asked.search);
+    if (!latest()) return;
     threads = res.threads;
     ctx.store.update({ sms: res.status, smsEnabled: true }, ["sms"]);
-    if (filter === "all" && !search) {
+    if (asked.filter === "all" && !asked.search) {
       navCounts = { all: threads.length, unread: res.status.mirror.unreadTotal, otp: threads.filter((t) => t.hasOtp).length };
     }
     renderThreadList();
