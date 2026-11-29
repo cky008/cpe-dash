@@ -349,13 +349,21 @@ describe("Third-party notices", () => {
   it("runs node alone in the image, with source maps, and no package manager beside it", () => {
     const dockerfile = read("Dockerfile");
     const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
-    assert.match(runtime, /\nRUN rm -rf [^\n]*\/usr\/local\/lib\/node_modules\/npm[\s\S]*?\/usr\/local\/bin\/npm \/usr\/local\/bin\/npx /);
+    assert.match(runtime, /\nRUN apk upgrade --no-cache && rm -rf [^\n]*\/usr\/local\/lib\/node_modules\/npm[\s\S]*?\/usr\/local\/bin\/npm \/usr\/local\/bin\/npx /);
     assert.match(runtime, /^CMD \["node", "--enable-source-maps", "dist\/cli\.js", "serve"\]$/m);
     assert.match(read(".github/workflows/ci-docker.yml"), /! command -v npm && ! command -v npx/);
     // The build stage drops the type declarations before the runtime copies dist/
     assert.match(dockerfile, /^RUN npm run build && find dist -name '\*\.d\.ts' -delete$/m);
     // The maps point at the TypeScript sources, which the compiler writes beside the JavaScript
     assert.match(read("tsconfig.json"), /"sourceMap": true/);
+  });
+
+  it("takes the Alpine security fixes when the image is built, since the base is pinned by digest", () => {
+    const dockerfile = read("Dockerfile");
+    const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
+    assert.match(runtime, /^RUN apk upgrade --no-cache && /m);
+    // Before the scan: a fixable HIGH or CRITICAL CVE in a base package fails the job, and the upgrade is what fixes it
+    assert.match(read(".github/workflows/ci-docker.yml"), /severity-cutoff: high/);
   });
 
   it("ships the notices with the console, the demo and the container image", () => {

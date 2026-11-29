@@ -28,9 +28,10 @@ ENV NODE_ENV=production \
     WEB_PORT=18384 \
     STATE_FILE=/app/data/state.json
 WORKDIR /app
-# The runtime needs node alone: the base image's npm and npx are never used, yet they count in a vulnerability scan
-# and are tools for whoever gets a shell in the container
-RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+# The base image is pinned by digest, so its Alpine packages only get their security fixes here, at build time
+# (CI's CVE scan fails on a fixable HIGH or CRITICAL one). The runtime needs node alone: the base image's npm and npx
+# are never used, yet they count in a vulnerability scan and are tools for whoever gets a shell in the container
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 COPY package.json ./
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
