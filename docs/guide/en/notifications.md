@@ -51,7 +51,7 @@ If you want to receive notifications in a group (for example, a group with only 
 
 | Command / Action | Description |
 | :--- | :--- |
-| Reply to an SMS card | Reply to that number directly: the reply is sent as you write it, with no confirmation |
+| Reply to an SMS card | Write back to that number: the reply is shown on a confirmation card and goes out when you tap Send, as with `/send` |
 | Buttons on the card | Mark as read, view thread, delete (asks for confirmation, and the confirm button works once, for two minutes; the message goes to the console's [Recently deleted](sms.md#trash)) |
 | `/new` | Send a new message step by step (the last step shows it with a Send button, which works once, for two minutes) |
 | `/send <number> <content>` | Send quickly (also requires confirmation, with the same two-minute button) |

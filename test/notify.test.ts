@@ -745,9 +745,13 @@ describe("TelegramBot", () => {
     assert.equal(fx.tg.sends("1002").length, 2);
 
     const personalCard = fx.tg.sends("1001")[1]!;
-    assert.match(String(personalCard.payload["text"]), /Reply to this message to text \+353830000001/);
+    assert.match(String(personalCard.payload["text"]), /Reply to this message to write to \+353830000001; it goes out once you confirm/);
     const cardId = 100 + fx.tg.sends().indexOf(personalCard) + 1;
     await fx.message(1001, "Thanks, see you!", { reply_to_message: { message_id: cardId } });
+    // A reply is shown on the confirmation card first, as /send is, and nothing goes out until Send is tapped
+    assert.match(fx.tg.lastText("1001"), /Thanks, see you!/);
+    assert.deepEqual(fx.mock.sentRequests, []);
+    await fx.callback(1001, fx.sendButton(1001));
     assert.match(fx.mock.sentRequests[0] ?? "", /Thanks, see you!/);
     const edits = fx.tg.of("editMessageText").map((c) => String(c.payload["text"]));
     assert.ok(edits.some((t) => /✅ <b>Sent<\/b> · \+353830000001/.test(t)));
@@ -1305,6 +1309,7 @@ describe("TelegramBot notification outbox", () => {
       // The delayed SMS card still routes a reply to its sender
       const cardId = 100 + 3;
       await fx.message(1001, "Delayed reply", { reply_to_message: { message_id: cardId } });
+      await fx.callback(1001, fx.sendButton(1001));
       assert.match(fx.mock.sentRequests.at(-1) ?? "", /Delayed reply/);
     } finally {
       await fx.cleanup();

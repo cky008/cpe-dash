@@ -174,7 +174,7 @@ const TEXT = {
     new_sms: "📩 <b>新短信</b>",
     firmware_prompt: "🤖 把下面这段提示词原样交给 Claude Code（在 cpe-dash 仓库里运行），让它核对新固件的兼容性：",
     otp: "🔑 验证码 <code>{code}</code>",
-    reply_hint: "<i>直接回复本消息即可回信至 {phone}</i>",
+    reply_hint: "<i>直接回复本消息即可给 {phone} 写回信，确认后发出</i>",
     btn_read: "✅ 已读",
     btn_chat: "💬 对话",
     btn_delete: "🗑 删除",
@@ -332,7 +332,7 @@ const TEXT = {
     new_sms: "📩 <b>New SMS</b>",
     firmware_prompt: "🤖 Hand this prompt to Claude Code (run it in the cpe-dash repository) to check the new firmware:",
     otp: "🔑 Code <code>{code}</code>",
-    reply_hint: "<i>Reply to this message to text {phone}</i>",
+    reply_hint: "<i>Reply to this message to write to {phone}; it goes out once you confirm</i>",
     btn_read: "✅ Read",
     btn_chat: "💬 Thread",
     btn_delete: "🗑 Delete",
@@ -1260,8 +1260,11 @@ export class TelegramBot implements NotificationChannel {
     if (!text.startsWith("/") && msg.reply_to_message?.message_id !== undefined) {
       const target = this.state.replyTarget(chatId, msg.reply_to_message.message_id);
       if (target) {
-        this.#wizards.delete(chatId);
-        await this.#executeSend(to, target, text);
+        // Like /send and the wizard: the reply is shown on a confirmation card and goes out only on its Send button
+        if (await this.#refuseReadOnly(to)) return;
+        const wiz = this.#newWizard(chatId);
+        wiz.phone = target;
+        await this.#showConfirm(to, wiz, text);
         return;
       }
     }
