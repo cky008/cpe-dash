@@ -7,8 +7,7 @@ import { type WriteCheck, settleAccepted, settleCheck } from "../../device-acces
 import { type BatteryStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { bandsToList, checkCellLock, checkLockBands, listToBands } from "../bands.ts";
-import { hexToBands } from "../../band-mask.ts";
+import { bandLockOf, bandsToList, checkCellLock, checkLockBands, maskOrListToBands } from "../bands.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { ZTE_MODE_NAMES, type ZwrtApnProfile, awaitOperatorStep, zteModeOf, zteRegisterDone, zteScanDone, zwrtApnBody, zwrtApnProfiles, zwrtScanRows } from "./cellular.ts";
 import { carriersFromRows, servingModeOf } from "../cells.ts";
@@ -266,9 +265,7 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
 function bandsOf(value: unknown): number[] | "all" | null {
   if (typeof value !== "string") return null;
   const text = value.trim();
-  if (text === "" || text === "0") return "all";
-  const bands = /^0x/i.test(text) ? hexToBands(text) : listToBands(text);
-  return bands === null ? null : bands.length === 0 ? "all" : bands;
+  return text === "0" ? "all" : bandLockOf(maskOrListToBands(text));
 }
 
 /** The device-manager fields the poll asks for: the battery (notes library A, table 3.1) and its temperature. */

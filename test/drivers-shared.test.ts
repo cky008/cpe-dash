@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { CpeAnswerFormatError, CpeApiError, CpeSessionDeadlineError, CpeTransportError, LoginMethodError, ReentrantCpeSessionError } from "../src/session-errors.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
 import type { WriteCheck } from "../src/device-access.ts";
-import { bandsToHex, bandsToList, bandsToMask, checkCellLock, checkLockBands, defaultSpacing, isSubcarrierSpacing, listToBands } from "../src/drivers/bands.ts";
+import { bandLockOf, bandsToHex, bandsToList, bandsToMask, checkCellLock, checkLockBands, defaultSpacing, isSubcarrierSpacing, listToBands, maskOrListToBands } from "../src/drivers/bands.ts";
 import { bandsOfMask, hexToBands } from "../src/band-mask.ts";
 import { bandOfChannel, carrierOf, carriersFromRows, channelInBand, neighbourOf, ratOf, ratOfChannel, servingModeOf } from "../src/drivers/cells.ts";
 import { DriverCpeClient, type DriverProtocol, isInsideDriverSession } from "../src/drivers/client.ts";
@@ -155,6 +155,18 @@ describe("drivers: values", () => {
 });
 
 describe("drivers: bands and cells", () => {
+  it("reads a band lock back by the rule every family shares", () => {
+    assert.deepEqual(maskOrListToBands("0x85"), [1, 3, 8]);
+    assert.deepEqual(maskOrListToBands("85"), [85], "no 0x: a list");
+    assert.equal(maskOrListToBands("0xzz"), null);
+    assert.equal(bandLockOf(null), null);
+    assert.equal(bandLockOf([]), "all", "no band is no lock");
+    assert.deepEqual(bandLockOf([1, 3]), [1, 3]);
+    assert.equal(bandLockOf([1, 3, 7], [1, 3]), "all", "every band of the family's own list is no lock");
+    assert.deepEqual(bandLockOf([1], [1, 3]), [1]);
+    assert.deepEqual(bandLockOf([1], []), [1], "no list: only an empty lock is no lock");
+  });
+
   it("converts band masks and lists both ways", () => {
     assert.equal(bandsToMask([1, 3, 8]), 0x85n);
     assert.deepEqual(bandsOfMask(0x85n), [1, 3, 8]);

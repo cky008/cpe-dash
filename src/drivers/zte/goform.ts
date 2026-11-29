@@ -7,7 +7,7 @@ import { type WriteCheck, settleAccepted, settleCheck } from "../../device-acces
 import { type BatteryStatus, type SimCardStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands } from "../bands.ts";
+import { bandLockOf, bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands, maskOrListToBands } from "../bands.ts";
 import { hexToBands } from "../../band-mask.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { emptyUssd, settleUssd } from "../../protocols/ussd.ts";
@@ -422,6 +422,9 @@ const LOCK_KEYS = [
 /** Every LTE band, as the router's own "all bands" mask (B1–B48 that ZTE modems carry). */
 export const ZTE_LTE_ALL_MASK = "a3e2ab0908df";
 
+/** The bands of `ZTE_LTE_ALL_MASK`: a lock that names them all is no lock. */
+const ZTE_LTE_ALL_BANDS: ReadonlyArray<number> = hexToBands(ZTE_LTE_ALL_MASK) ?? [];
+
 /** Every NR band, as ZTE's own pages unlock them. */
 export const ZTE_NR_ALL_BANDS: ReadonlyArray<number> = [1, 2, 3, 5, 7, 8, 20, 28, 38, 41, 50, 51, 66, 70, 71, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
 
@@ -778,10 +781,7 @@ function lteLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | 
   const text = textOf(raw["lte_band_lock"]);
   if (text === null) return null;
   const bands = branch === 4 ? (hexToBands(text) ?? listToBands(text)) : /^0x/i.test(text) || /[a-f]/i.test(text) ? hexToBands(text) : listToBands(text);
-  if (bands === null) return null;
-  const all = hexToBands(ZTE_LTE_ALL_MASK) ?? [];
-  if (bands.length === 0 || all.every((b) => bands.includes(b))) return "all";
-  return bands;
+  return bandLockOf(bands, ZTE_LTE_ALL_BANDS);
 }
 
 /** The key each branch writes its NR band lock to (`zteNrBandForm`): read back first on that branch. */
@@ -793,10 +793,8 @@ function nrLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | "
   for (const key of [own, ...NR_LOCK_KEYS.filter((other) => other !== own)]) {
     const text = textOf(raw[key]);
     if (text === null) continue;
-    const bands = /^0x/i.test(text) ? hexToBands(text) : listToBands(text);
-    if (bands === null) continue;
-    if (bands.length === 0 || ZTE_NR_ALL_BANDS.every((b) => bands.includes(b))) return "all";
-    return bands;
+    const lock = bandLockOf(maskOrListToBands(text), ZTE_NR_ALL_BANDS);
+    if (lock !== null) return lock;
   }
   return null;
 }

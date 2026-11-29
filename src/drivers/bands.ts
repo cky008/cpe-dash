@@ -2,7 +2,7 @@ import { CpeControlValidationError } from "../control-error.ts";
 import { LTE_BANDS, NR_BANDS, lteBandInfo, nrBandInfo } from "../rf-math.ts";
 import type { DriverCellLockTarget } from "./types.ts";
 import type { DriverRat, SubcarrierSpacingKhz } from "../protocols/readings.ts";
-import { isMaskBand, maskOfBands, maskToHex } from "../band-mask.ts";
+import { hexToBands, isMaskBand, maskOfBands, maskToHex } from "../band-mask.ts";
 
 /**
  * Band lists in the formats the router families use: a 1-indexed bit mask (read with
@@ -35,6 +35,21 @@ export function listToBands(value: string | null): number[] | null {
     out.add(band);
   }
   return [...out].sort((a, b) => a - b);
+}
+
+/** A band setting a router writes either way: `0x…` is a mask, anything else a list. */
+export function maskOrListToBands(text: string): number[] | null {
+  return /^0x/i.test(text) ? hexToBands(text) : listToBands(text);
+}
+
+/**
+ * A band lock as a router reads it back, the rule every family shares: no band, or every band of
+ * `all` (the family's own every-band list), is no lock at all; `null` stays unreadable.
+ */
+export function bandLockOf(bands: number[] | null, all: ReadonlyArray<number> = []): number[] | "all" | null {
+  if (bands === null) return null;
+  if (bands.length === 0 || (all.length > 0 && all.every((band) => bands.includes(band)))) return "all";
+  return bands;
 }
 
 export function bandsToList(bands: ReadonlyArray<number>, separator: string, prefix = ""): string {
