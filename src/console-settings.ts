@@ -137,7 +137,8 @@ interface PersistedConsoleSettings {
 export type OneTimeCodeKind = "setup" | "reset" | "pair" | "pair-group";
 
 /** What `/auth <secret>` does: link the chat, refuse it (a private-chat secret sent to a group), or fail. */
-export type TelegramLinkOutcome = "linked" | "private-only" | "invalid";
+/** `group-only`: a group pairing code sent in a private chat, refused and left for the group it was made for. */
+export type TelegramLinkOutcome = "linked" | "private-only" | "group-only" | "invalid";
 
 /** `/auth`'s outcome and the token that linked the chat (`null` for a pairing code): revoking that token unlinks it. */
 export interface TelegramLinkDecision {
@@ -536,8 +537,9 @@ export class ConsoleSettings {
   }
 
   /**
-   * Decide a Telegram `/auth` secret. A group pairing code links any chat; a private pairing code or a
-   * full-access token links a private chat only. A private code sent to a group is spent there all
+   * Decide a Telegram `/auth` secret. A group pairing code links a group only: in a private chat it is
+   * refused and stays unspent for the group, since every member of that group saw it. A private pairing
+   * code or a full-access token links a private chat only. A private code sent to a group is spent there all
    * the same: the members saw it and could otherwise link their own private chats with it. A full
    * token sent to a group never links a chat again for the same reason (revoking it, which would cut
    * off whatever else uses it, stays the owner's call).
@@ -548,6 +550,7 @@ export class ConsoleSettings {
 
   /** `linkTelegramChat`, naming the token that linked the chat so revoking it can unlink the chat too. */
   decideTelegramLink(secret: string, where: "private" | "group"): TelegramLinkDecision {
+    if (where === "private" && this.#matchCode("pair-group", secret, false)) return { outcome: "group-only", tokenId: null };
     if (this.consumeCode("pair-group", secret)) return { outcome: "linked", tokenId: null };
     if (this.consumeCode("pair", secret)) return { outcome: where === "private" ? "linked" : "private-only", tokenId: null };
     const identity = this.resolveBearer(secret);
@@ -563,13 +566,18 @@ export class ConsoleSettings {
 
   /** Spend a code of `kind`: `true` once, for an unexpired match. */
   consumeCode(kind: OneTimeCodeKind, candidate: string): boolean {
+    return this.#matchCode(kind, candidate, true);
+  }
+
+  /** Whether an unexpired code of `kind` matches, spending it when `spend` is set. */
+  #matchCode(kind: OneTimeCodeKind, candidate: string, spend: boolean): boolean {
     const nowMs = this.#now();
     for (const [code, entry] of this.#codes) if (entry.expiresAtMs <= nowMs) this.#codes.delete(code);
     const wanted = sha256Hex(normalizeCode(candidate));
     for (const [code, entry] of this.#codes) {
       if (entry.kind !== kind) continue;
       if (crypto.timingSafeEqual(Buffer.from(sha256Hex(code), "hex"), Buffer.from(wanted, "hex"))) {
-        this.#codes.delete(code);
+        if (spend) this.#codes.delete(code);
         return true;
       }
     }

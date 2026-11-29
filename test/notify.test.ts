@@ -525,6 +525,23 @@ describe("TelegramBot", () => {
     await fx.cleanup();
   });
 
+  it("refuses a group pairing code in a private chat without counting it as a guess", async () => {
+    const fx = createBotFixture({
+      linkSecret: (secret, where) => (secret === "GRP-CODE" ? (where === "group" ? "linked" : "group-only") : "invalid"),
+    });
+    try {
+      for (let i = 0; i < 6; i++) await fx.message(2002, "/auth GRP-CODE");
+      assert.match(fx.tg.lastText("2002"), /This is a group pairing code[\s\S]*links a group only/);
+      assert.equal(fx.state.isAuthorized("2002", []), false, "the private chat is not linked");
+      await fx.message(2002, "/auth WRONG");
+      assert.match(fx.tg.lastText("2002"), /Wrong code or token/, "not rate-limited by the refused group code");
+      await fx.message(-1003, "/auth GRP-CODE", { from: { id: 7001 } });
+      assert.equal(fx.state.isAuthorized("-1003", []), true, "the code still links its group");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("lets only the members TELEGRAM_CHAT_IDS names act in its groups, and a group it names no one for only receives notifications", async () => {
     const fx = createBotFixture({ allowedChatIds: ["1001", "-1004", "-1005"], envGroupMembers: { "-1005": ["7001"] } });
     try {

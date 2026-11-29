@@ -156,6 +156,8 @@ const TEXT = {
     auth_usage: "用法：<code>/auth 绑定码</code>",
     auth_private_only:
       "<b>这不是群组绑定码</b>\n\n私聊绑定码与访问令牌不能在群组中使用，私聊绑定码发到群里即作废。要在这个群组接收推送，请在控制台「设置 → Telegram」生成群组绑定码。若消息里是访问令牌且仍可见，请立即删除，并在控制台撤销该令牌。",
+    auth_group_only:
+      "<b>这是群组绑定码</b>\n\n群组绑定码只能在群组里使用，不能绑定私聊。请在要绑定的群里发送这条命令；要绑定私聊，请在控制台「设置 → Telegram」生成私聊绑定码。",
     auth_group_ok:
       "<b>群组绑定成功</b>\n\n新短信、验证码与告警会推送到这里，群里所有成员都能看到。只有你本人可以在群里操作（发短信、标记已读、删除、静音等）。",
     auth_group_sender: "<b>无法确认是谁发送的 /auth</b>\n\n请以本人身份（不要匿名）在群组里发送：只有绑定群组的人可以在群里操作。",
@@ -316,6 +318,8 @@ const TEXT = {
     auth_usage: "Usage: <code>/auth PAIRING_CODE</code>",
     auth_private_only:
       "<b>Not a group pairing code</b>\n\nPrivate pairing codes and access tokens do not work in groups; a private code sent to a group is now void. To get notifications in this group, create a group pairing code in the console (Settings → Telegram). If your message held an access token and is still visible, delete it now and revoke that token in the console.",
+    auth_group_only:
+      "<b>This is a group pairing code</b>\n\nA group pairing code links a group only, not a private chat. Send the command in the group you want to link; to link this chat, create a private pairing code in the console (Settings → Telegram).",
     auth_group_ok:
       "<b>Group linked</b>\n\nNew SMS, codes and alerts are posted here, where every member can read them. Only you can act on them in this group (send, mark read, delete, mute and so on).",
     auth_group_sender: "<b>Cannot tell who sent /auth</b>\n\nSend it as yourself, not anonymously: only the person who links a group can act in it.",
@@ -1545,6 +1549,8 @@ export class TelegramBot implements NotificationChannel {
     }
     // A private-chat secret in a group is refused as such (the console spent a private code), not counted as a guess
     if (outcome === "private-only") return await answer("auth_private_only");
+    // A group code sent privately is refused as such (it stays valid for its group), not counted as a guess
+    if (outcome === "group-only") return await answer("auth_group_only");
     const now = this.#now();
     this.#authFailures.set(chatId, [...(this.#authFailures.get(chatId) ?? []), now]);
     this.#globalAuthFailures.push(now);

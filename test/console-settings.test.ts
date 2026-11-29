@@ -207,7 +207,12 @@ describe("console settings store", () => {
       assert.equal(settings.consumeCode("pair", group), false, "a group code is its own kind");
       assert.equal(settings.linkTelegramChat(group, "group"), "linked");
       assert.equal(settings.linkTelegramChat(group, "group"), "invalid", "spent");
-      assert.equal(settings.linkTelegramChat(settings.issueCode("pair-group"), "private"), "linked", "a group code also links a private chat");
+      // A group code is pasted in a group: a member who copied it cannot link a private chat with it, and it stays the group's
+      const posted = settings.issueCode("pair-group");
+      assert.equal(settings.linkTelegramChat(posted, "private"), "group-only", "a group code links no private chat");
+      assert.equal(settings.linkTelegramChat(posted, "private"), "group-only", "nor is it spent there");
+      assert.equal(settings.linkTelegramChat(posted, "group"), "linked", "it still links its group");
+      assert.equal(settings.linkTelegramChat(posted, "private"), "invalid", "and is spent once it has");
 
       // A private code shown to a group is spent there: a member who copied it cannot use it in a private chat
       const shown = settings.issueCode("pair");
