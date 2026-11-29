@@ -1,6 +1,5 @@
 import { TOKEN_PERMISSIONS, type TokenPermission, permissionsForScope } from "./console-policy.ts";
 import type { FengSuiCore } from "./core.ts";
-import { CpeControlValidationError } from "./cpe-domain.ts";
 import { gateRefuses } from "./device-access.ts";
 import { CONTROL_FEATURES, WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { parseJsonSafeNullProto } from "./json-safe.ts";
@@ -10,21 +9,9 @@ import { validateToolArguments } from "./mcp-schema.ts";
 import { McpToolError, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
 import type { OperationRecord } from "./operations/record.ts";
 import { mcpBinding, operationActions, operationRecord, toolOperation } from "./operations/registry.ts";
-import {
-  type AvoidanceBroadcastPayload,
-  BrowserSessionYieldedError,
-  CircuitBreakerOpenError,
-  ConnectionChangedError,
-  ConnectionPausedError,
-  DeviceNotIdentifiedError,
-  DeviceReadOnlyError,
-  type MutexSessionScheduler,
-  PeerDaemonStandbyError,
-  SchedulerQueueFullError,
-  SchedulerStoppedError,
-} from "./scheduler.ts";
+import { type AvoidanceBroadcastPayload, DeviceReadOnlyError, type MutexSessionScheduler } from "./scheduler.ts";
+import { refusalOf } from "./refusal.ts";
 import type { SelfHealStatus } from "./self-heal-status.ts";
-import { TimeSeriesValidationError } from "./timeseries.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
 /**
@@ -547,39 +534,10 @@ export class FengSuiMcpServer {
       if (err instanceof McpProtocolRpcError) {
         throw err;
       }
-      if (err instanceof BrowserSessionYieldedError) {
-        return wrapErr("BROWSER_SESSION_YIELDED", err.messageEn, {
-          messageZh: err.messageZh,
-          avoidance: this.#avoidanceState(),
-        });
-      }
-      if (err instanceof PeerDaemonStandbyError) {
-        return wrapErr("PEER_DAEMON_ACTIVE", err.message, { peerAddress: err.peerAddress });
-      }
-      if (err instanceof ConnectionChangedError) {
-        return wrapErr("CONNECTION_CHANGED", err.messageEn, { messageZh: err.messageZh });
-      }
-      if (err instanceof ConnectionPausedError) {
-        return wrapErr("ROUTER_PAUSED", err.messageEn, { messageZh: err.messageZh, pause: err.pause });
-      }
-      if (err instanceof DeviceReadOnlyError) {
-        return wrapErr(err.errorCode, err.messageEn, { messageZh: err.messageZh, model: err.model, feature: err.feature });
-      }
-      if (err instanceof DeviceNotIdentifiedError) {
-        return wrapErr("DEVICE_NOT_IDENTIFIED", err.messageEn, { messageZh: err.messageZh });
-      }
-      if (err instanceof CircuitBreakerOpenError) {
-        return wrapErr("CIRCUIT_BREAKER_OPEN", err.message, { circuitBreaker: err.circuitBreaker });
-      }
-      // A write the stop cut short in its session may have reached the router: sending it again could repeat it
-      if (err instanceof SchedulerStoppedError && err.interrupted) {
-        return wrapErr("WRITE_OUTCOME_UNKNOWN", err.message, { retrySafe: false });
-      }
-      if (err instanceof SchedulerQueueFullError || err instanceof SchedulerStoppedError) {
-        return wrapErr("QUEUE_FULL", err.message, { retrySafe: true });
-      }
-      if (err instanceof CpeControlValidationError || err instanceof TimeSeriesValidationError) {
-        return wrapErr("VALIDATION_ERROR", err.message);
+      // The refusals every entrance shares (refusal.ts): `message` in English, `messageZh` beside it when there is one
+      const refusal = refusalOf(err, { avoidance: () => this.#avoidanceState() });
+      if (refusal) {
+        return wrapErr(refusal.errorCode, refusal.messageEn, { ...(refusal.messageZh !== null ? { messageZh: refusal.messageZh } : {}), ...refusal.details });
       }
       if (err instanceof McpToolError) {
         return wrapErr(err.code, err.message, { ...err.details });

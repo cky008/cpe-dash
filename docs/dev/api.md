@@ -1068,6 +1068,7 @@ export interface McpToolErrorPayload {
     | "VALIDATION_ERROR"         // 参数非法或违反 inputSchema（在任何写入前返回，不产生 CPE 会话）
     | "CELL_NOT_OBSERVED"        // lock_cell 的目标不是已观测到的小区
     | "PEER_DAEMON_ACTIVE"       // 另一台主机上的「烽燧」守护进程正在管理这台 CPE（附 peerAddress）
+    | "CPE_NOT_CONFIGURED"       // 还没在控制台连上路由器，不会尝试登录（与 REST 同一个错误码；之前误报为 CPE_EXECUTION_ERROR）
     | "DEVICE_UNVERIFIED_READ_ONLY" // 路由器是未验证的型号，烽燧在它上面没有这项写入的实现（或路由器不具备条件）：写路由器的工具被拒，没有发出任何请求（附 model、feature、messageZh）
     | "DEVICE_WRITE_DISABLED"    // 这项写入在这台路由器上被主人关闭了（「设置 → 设备」）：同样没有发出任何请求（附 model、feature、messageZh）
     | "DEVICE_NOT_IDENTIFIED"    // 写工具在自己的会话里没读到路由器型号，没有写入（附 messageZh）
@@ -1083,7 +1084,7 @@ export interface McpToolErrorPayload {
     | "PROBE_TOO_SOON"           // probe_router_endpoints：离上次调用不到 10 s 或上一次还在进行（附 retryAfterSec）
     | "PROBE_SKIPPED"            // probe_router_endpoints：调度器没有开会话（真人在线、熔断等），什么都没读（附 sessionStatus）
     | "CPE_EXECUTION_ERROR";     // CPE 通信失败或返回错误码、会话超过占用上限等
-  message: string;               // 英文
+  message: string;               // 英文（调度器的拒绝与 REST 共用一张映射表 src/refusal.ts，错误码与文字两边一致）
   messageZh?: string;            // 仅 BROWSER_SESSION_YIELDED、DEVICE_UNVERIFIED_READ_ONLY、DEVICE_WRITE_DISABLED、DEVICE_NOT_IDENTIFIED、CONNECTION_CHANGED、ROUTER_PAUSED
   avoidance?: AvoidanceBroadcastPayload; // 仅 BROWSER_SESSION_YIELDED
 }

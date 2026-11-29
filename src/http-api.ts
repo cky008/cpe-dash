@@ -32,7 +32,6 @@ import type {
 import { type AuditActor, type AuditLog, runAsActor } from "./audit-log.ts";
 import type { BehaviourValues } from "./behaviour-settings.ts";
 import type { ConsoleSettings } from "./console-settings.ts";
-import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
 import type { FengSuiCore } from "./core.ts";
 import { deviceReportOf } from "./core.ts";
 import type { AccessControlResult } from "./cpe-controls.ts";
@@ -45,25 +44,14 @@ import { SettingsHttpRoutes } from "./http-settings.ts";
 import type { NotificationHub } from "./notify/hub.ts";
 import { type ApiOperation, type OperationHandlers, apiOperation, runOperation } from "./operations/registry.ts";
 import { maskMacTail } from "./privacy-mask.ts";
+import { refusalOf, restEnvelopeOf } from "./refusal.ts";
 import { accessControlForOutput, auditForOutput, telemetryForOutput, topologyForOutput } from "./redact.ts";
 import { sanitizeDeviceProfile } from "./sanitize.ts";
-import {
-  BrowserSessionYieldedError,
-  CircuitBreakerOpenError,
-  ConnectionChangedError,
-  ConnectionPausedError,
-  CpeNotConfiguredError,
-  DeviceNotIdentifiedError,
-  DeviceReadOnlyError,
-  PeerDaemonStandbyError,
-  SchedulerQueueFullError,
-  SchedulerStoppedError,
-} from "./scheduler.ts";
+import { CpeNotConfiguredError } from "./scheduler.ts";
 import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
 import { SmsHttpRoutes } from "./sms/http-routes.ts";
 import type { SmsService } from "./sms/service.ts";
 import type { SseEventBus } from "./sse-bus.ts";
-import { TimeSeriesValidationError } from "./timeseries.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
 /**
@@ -312,27 +300,10 @@ export class FengSuiApi {
     if (!handled) exchange.sendJson(404, { ok: false, errorCode: "NOT_FOUND", message: `Unknown ${method} endpoint ${pathname}` });
   }
 
-  /** The status and envelope a request that threw answers with. */
+  /** The status and envelope a request that threw answers with: the shared refusal table (refusal.ts), and a router failure otherwise. */
   #refusal(err: unknown): [number, ApiErrorEnvelope] {
-    if (err instanceof HttpPayloadError) return [err.statusCode, { ok: false, errorCode: "BAD_PAYLOAD", message: err.message }];
-    if (err instanceof CpeControlValidationError || err instanceof TimeSeriesValidationError) return [400, { ok: false, errorCode: "VALIDATION_ERROR", message: err.message }];
-    if (err instanceof BrowserSessionYieldedError) {
-      return [409, { ok: false, errorCode: "BROWSER_SESSION_YIELDED", message: err.messageZh, messageEn: err.messageEn, avoidance: this.core.scheduler.getAvoidanceState() }];
-    }
-    if (err instanceof CpeNotConfiguredError) return [409, { ok: false, errorCode: "CPE_NOT_CONFIGURED", message: err.message }];
-    // The write gate: no implementation for this unverified model, or turned off by its owner; and a write never goes to a router whose model is unknown
-    if (err instanceof DeviceReadOnlyError) {
-      return [409, { ok: false, errorCode: err.errorCode, message: err.messageEn, messageZh: err.messageZh, model: err.model, ...(err.feature ? { feature: err.feature } : {}) }];
-    }
-    if (err instanceof DeviceNotIdentifiedError) return [409, { ok: false, errorCode: "DEVICE_NOT_IDENTIFIED", message: err.messageEn, messageZh: err.messageZh }];
-    if (err instanceof PeerDaemonStandbyError) return [409, { ok: false, errorCode: "PEER_DAEMON_ACTIVE", message: err.message, peerAddress: err.peerAddress }];
-    if (err instanceof ConnectionPausedError) return [409, { ok: false, errorCode: "ROUTER_PAUSED", message: err.messageEn, messageZh: err.messageZh, pause: err.pause }];
-    // Another brand's connection took over while the write waited: it went to neither router
-    if (err instanceof ConnectionChangedError) return [409, { ok: false, errorCode: "CONNECTION_CHANGED", message: err.messageEn, messageZh: err.messageZh }];
-    if (err instanceof CircuitBreakerOpenError) return [423, { ok: false, errorCode: "CIRCUIT_BREAKER_OPEN", message: err.message, circuitBreaker: err.circuitBreaker }];
-    // A write the stop cut short in its session may have reached the router: sending it again could repeat it
-    if (err instanceof SchedulerStoppedError && err.interrupted) return [503, { ok: false, errorCode: "WRITE_OUTCOME_UNKNOWN", message: err.message, retrySafe: false }];
-    if (err instanceof SchedulerQueueFullError || err instanceof SchedulerStoppedError) return [503, { ok: false, errorCode: "QUEUE_FULL", message: err.message, retrySafe: true }];
+    const refusal = refusalOf(err, { avoidance: () => this.core.scheduler.getAvoidanceState() });
+    if (refusal) return [refusal.status, restEnvelopeOf(refusal)];
     return [502, { ok: false, errorCode: "CPE_UPSTREAM_ERROR", message: err instanceof Error ? err.message : String(err) }];
   }
 
