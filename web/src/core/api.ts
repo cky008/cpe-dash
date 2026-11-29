@@ -71,8 +71,9 @@ export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly envelope: ApiErrorEnvelope | null;
 
-  constructor(status: number, envelope: ApiErrorEnvelope | null, kind?: ApiErrorKind, message?: string) {
-    super(message ?? envelope?.message ?? `HTTP ${status}`);
+  /** `options.cause`: what failed underneath (the fetch's own error), for the developer tools; the console shows `kind` only. */
+  constructor(status: number, envelope: ApiErrorEnvelope | null, kind?: ApiErrorKind, message?: string, options?: ErrorOptions) {
+    super(message ?? envelope?.message ?? `HTTP ${status}`, options);
     this.name = "ApiError";
     this.status = status;
     this.envelope = envelope;
@@ -133,18 +134,20 @@ export class ApiClient {
     let res: Response;
     try {
       res = await this.#fetch(path, { ...init, signal: controller.signal, ...(options.priority ? { priority: options.priority } : {}) });
-    } catch {
+    } catch (cause) {
       clearTimeout(timer);
       const timedOut = controller.signal.aborted;
-      throw new ApiError(0, null, timedOut ? "timeout" : "network", timedOut ? `Timed out after ${timeoutMs} ms` : "Network error");
+      throw new ApiError(0, null, timedOut ? "timeout" : "network", timedOut ? `Timed out after ${timeoutMs} ms` : "Network error", { cause });
     }
     let payload: unknown = null;
     let parsed = false;
+    let parseError: unknown;
     try {
       payload = await res.json();
       parsed = true;
-    } catch {
+    } catch (err) {
       payload = null;
+      parseError = err;
     } finally {
       clearTimeout(timer);
     }
@@ -153,7 +156,7 @@ export class ApiClient {
       // Every daemon route answers JSON: a 2xx whose body stalled past the timeout or arrived cut off
       // must not resolve as `null` into code that expects the typed response
       const timedOut = controller.signal.aborted;
-      throw new ApiError(res.status, null, timedOut ? "timeout" : "network", timedOut ? `Timed out after ${timeoutMs} ms` : "Incomplete response body");
+      throw new ApiError(res.status, null, timedOut ? "timeout" : "network", timedOut ? `Timed out after ${timeoutMs} ms` : "Incomplete response body", { cause: parseError });
     }
     const envelope = isApiErrorEnvelope(payload) ? payload : null;
     const error = new ApiError(res.status, envelope);
