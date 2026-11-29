@@ -6,12 +6,10 @@ import {
   type McpToolDefinition,
   type McpToolProvider,
 } from "../mcp-tool-provider.ts";
-import { MCP_MAX_DELETE_PER_CALL, MCP_MAX_READ_PER_CALL, SMS_UNTRUSTED_NOTICE } from "../operations/sms.ts";
-import { MCP_TOOLS, type ToolHandlers, operationRecord, providerOperation, runTool, toolDefinition } from "../operations/registry.ts";
+import { SMS_UNTRUSTED_NOTICE } from "../operations/sms.ts";
+import { MCP_TOOLS, type ToolHandlers, type ToolInputOf, operationRecord, providerOperation, runTool, toolDefinition } from "../operations/registry.ts";
 import { CpeApiError } from "../session-errors.ts";
 import { isRefusal } from "../scheduler.ts";
-import { numberLimit, oneOf, optionalString, requiredString, stringArray } from "../input/fields.ts";
-import { SMS_LIMITS } from "./limits.ts";
 import { resolveRecipientPhone } from "./phone.ts";
 import type { SmsService } from "./service.ts";
 import type { SmsMessageRecord, SmsThreadSummary } from "./types.ts";
@@ -20,8 +18,6 @@ export type McpSmsAccess = "none" | "read" | "full";
 export type McpSmsSendPolicy = "known" | "any";
 
 const UNTRUSTED_NOTICE = SMS_UNTRUSTED_NOTICE;
-const MAX_DELETE_PER_CALL = MCP_MAX_DELETE_PER_CALL;
-const MAX_READ_PER_CALL = MCP_MAX_READ_PER_CALL;
 
 const READ_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.filter((op) => operationRecord(op).access === "read").map(toolDefinition);
 const WRITE_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.filter((op) => operationRecord(op).access === "write").map(toolDefinition);
@@ -36,19 +32,6 @@ const WRITE_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.filter((op) 
 function neverSent(err: unknown): boolean {
   // The scheduler's own refusals (the write gate, a missing or changed connection among them) come before any session
   return err instanceof CpeControlValidationError || isRefusal(err) || err instanceof CpeApiError;
-}
-
-// The agents' field checks are the shared ones (src/input/fields.ts), in the same words as REST's
-function str(args: Record<string, unknown>, key: string, required: boolean, maxLength = 2000): string | undefined {
-  return required ? requiredString(args, key, maxLength) : optionalString(args, key, maxLength);
-}
-
-function strArray(args: Record<string, unknown>, key: string, maxItems: number): string[] | undefined {
-  return stringArray(args, key, { maxItems });
-}
-
-function limit(args: Record<string, unknown>, fallback: number, max: number): number {
-  return numberLimit(args, "limit", { fallback, max });
 }
 
 function compactThread(t: SmsThreadSummary) {
@@ -162,13 +145,12 @@ export class SmsMcpTools implements McpToolProvider {
   }
 
   readonly #handlers: ToolHandlers<"sms"> = {
-    smsThreads: (args) => {
-      const filter = oneOf(args, "filter", ["all", "unread", "otp"] as const, "all");
-      const threads = this.sms.listThreads({ filter, search: str(args, "search", false, 100), limit: limit(args, SMS_LIMITS.mcpThreads.fallback, SMS_LIMITS.mcpThreads.max) });
+    smsThreads: ({ filter, search, limit }) => {
+      const threads = this.sms.listThreads({ filter, search, limit });
       return { ok: true, untrustedDataNotice: UNTRUSTED_NOTICE, threads: threads.map(compactThread), status: this.sms.getStatus() };
     },
-    smsThread: (args) => {
-      const thread = this.sms.getThread(str(args, "threadKey", true, 64) ?? "");
+    smsThread: ({ threadKey, limit }) => {
+      const thread = this.sms.getThread(threadKey);
       return {
         ok: true,
         untrustedDataNotice: UNTRUSTED_NOTICE,
@@ -179,53 +161,31 @@ export class SmsMcpTools implements McpToolProvider {
           contact: thread.contact,
           sender: { type: thread.sender.type, e164: thread.sender.e164, countryEn: thread.sender.countryEn, brandHint: thread.sender.brandHint },
           totalCount: thread.messages.length,
-          messages: thread.messages.slice(-limit(args, SMS_LIMITS.mcpThreadMessages.fallback, SMS_LIMITS.mcpThreadMessages.max)).map(compactMessage),
+          messages: thread.messages.slice(-limit).map(compactMessage),
         },
       };
     },
     smsStatus: () => ({ ok: true, status: this.sms.getStatus() }),
-    contacts: (args) => ({ ok: true, contacts: this.sms.listContacts(str(args, "query", false, 100) ?? "", limit(args, SMS_LIMITS.mcpContacts.fallback, SMS_LIMITS.mcpContacts.max)) }),
-    smsPreview: (args) => {
-      const phone = str(args, "phone", true, 64) ?? "";
-      const preview = this.sms.previewSend({
-        phone,
-        content: str(args, "content", true) ?? "",
-        countryCode: str(args, "countryCode", false, 5),
-      });
+    contacts: ({ query, limit }) => ({ ok: true, contacts: this.sms.listContacts(query, limit) }),
+    smsPreview: ({ phone, content, countryCode }) => {
+      const preview = this.sms.previewSend({ phone, content, countryCode });
       const known = preview.recipient?.ok === true && this.sms.knowsRecipient(preview.recipient.phone, { ownerSavedOnly: true });
       return { ok: true, preview, recipientKnown: known, wouldBeAllowed: this.sendPolicy === "any" || known };
     },
-    smsSync: async (args) => {
-      const mode = oneOf(args, "mode", ["full", "incremental"] as const, "full");
-      return { ok: true, summary: await this.sms.sync(mode, { priority: "normal" }) };
-    },
-    smsSend: async (args) => await this.#send(args),
-    smsMarkRead: async (args) => {
-      const uids = strArray(args, "uids", MAX_READ_PER_CALL);
-      const threadKey = str(args, "threadKey", false, 64);
-      return { ok: true, ...(await this.sms.markRead({ uids, threadKey })) };
-    },
-    smsDelete: async (args) => await this.#delete(args),
-    contactUpsert: (args) => {
-      const contact = this.sms.upsertContact(
-        {
-          phone: str(args, "phone", true, 64) ?? "",
-          name: str(args, "name", true, 256) ?? "",
-          note: str(args, "note", false, 1024),
-        },
-        { source: "mcp" }
-      );
-      return { ok: true, contact };
-    },
+    smsSync: async (mode) => ({ ok: true, summary: await this.sms.sync(mode, { priority: "normal" }) }),
+    smsSend: async (input, args) => await this.#send(input, args),
+    smsMarkRead: async ({ uids, threadKey }) => ({ ok: true, ...(await this.sms.markRead({ uids, threadKey })) }),
+    smsDelete: async (input, args) => await this.#delete(input, args),
+    contactUpsert: (contact) => ({ ok: true, contact: this.sms.upsertContact(contact, { source: "mcp" }) }),
   };
 
-  async #send(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async #send(input: ToolInputOf<"smsSend">, args: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (args["confirm"] !== true) {
       throw new McpToolError("CONFIRMATION_REQUIRED", "send_sms requires explicit { confirm: true }");
     }
-    const resolved = resolveRecipientPhone(str(args, "phone", true, 64) ?? "", str(args, "countryCode", false, 5) ?? this.sms.defaultCountryCode);
+    const resolved = resolveRecipientPhone(input.phone, input.countryCode ?? this.sms.defaultCountryCode);
     if (!resolved.ok) throw new CpeControlValidationError(resolved.error);
-    const content = str(args, "content", true) ?? "";
+    const { content } = input;
     const preview = this.sms.previewSend({ content });
     if (!preview.withinLimit) {
       throw new CpeControlValidationError(
@@ -271,12 +231,11 @@ export class SmsMcpTools implements McpToolProvider {
     };
   }
 
-  async #delete(args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async #delete({ uids, includeUnread }: ToolInputOf<"smsDelete">, args: Record<string, unknown>): Promise<Record<string, unknown>> {
     if (args["confirm"] !== true) {
       throw new McpToolError("CONFIRMATION_REQUIRED", "delete_sms requires explicit { confirm: true }");
     }
-    const uids = strArray(args, "uids", MAX_DELETE_PER_CALL) ?? [];
-    if (args["includeUnread"] !== true) {
+    if (!includeUnread) {
       const unread = this.sms.mirror.findByUids(uids).filter((m) => m.isUnread);
       if (unread.length > 0) {
         throw new McpToolError(

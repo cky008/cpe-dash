@@ -1,10 +1,19 @@
-import { readTimeRuleChange, readWifiDeviceAccess, readWifiMacFilterChange } from "../control-input.ts";
-import { type OperationTable, ownArguments } from "./record.ts";
+import {
+  MCP_MAX_MAC_FILTER_ENTRIES,
+  readTimeRuleChange,
+  readTimeRuleTool,
+  readWifiAccessTool,
+  readWifiDeviceAccess,
+  readWifiMacFilterChange,
+  readWifiMacFilterTool,
+} from "../control-input.ts";
+import type { OperationTable } from "./record.ts";
 
 /**
  * Who reaches the internet: one Wi-Fi device blocked or let back on, the Wi-Fi MAC filter, the
  * internet time rules. They take the token's `access` permission. An agent names a device by its MAC
- * or by its LAN IPv4 from the connected devices, so its tools read their own arguments.
+ * or by its LAN IPv4 from the connected devices: its tools have forms of their own (`…Tool` in
+ * control-input.ts), and the tool looks the device up.
  */
 
 const DEVICE_PROPS = {
@@ -34,7 +43,7 @@ export const ACCESS_OPERATIONS = {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: { action: { type: "string", enum: ["block", "unblock"], description: "'block' cuts the device off, 'unblock' lets it back on." }, ...DEVICE_PROPS },
       required: ["action"],
-      input: ownArguments,
+      input: readWifiAccessTool,
     },
   },
   wifiMacFilter: {
@@ -58,11 +67,11 @@ export const ACCESS_OPERATIONS = {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: {
         mode: { type: "string", enum: ["off", "allow", "deny"], description: "'off', 'deny' (blacklist) or 'allow' (whitelist)." },
-        macAddresses: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 64, description: "The complete list of MAC addresses for mode, replacing the one there." },
-        add: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 64, description: "MAC addresses to add to the list in use." },
-        remove: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 64, description: "MAC addresses to take off the list in use." },
+        macAddresses: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MCP_MAX_MAC_FILTER_ENTRIES, description: "The complete list of MAC addresses for mode, replacing the one there." },
+        add: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MCP_MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to add to the list in use." },
+        remove: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MCP_MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to take off the list in use." },
       },
-      input: ownArguments,
+      input: readWifiMacFilterTool,
     },
   },
   timeRule: {
@@ -95,7 +104,7 @@ export const ACCESS_OPERATIONS = {
         enabled: { type: "boolean", description: "false keeps the rule but stops applying it." },
       },
       required: ["action"],
-      input: ownArguments,
+      input: readTimeRuleTool,
     },
   },
 } satisfies OperationTable;

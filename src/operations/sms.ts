@@ -2,25 +2,31 @@ import {
   readContact,
   readContactId,
   readContactsQuery,
+  readContactsTool,
+  readDeleteTool,
   readDeleteUids,
   readMarkRead,
+  readMarkReadTool,
+  readOneRecipientTool,
   readPreview,
   readPurge,
   readSend,
   readSyncMode,
   readThreadKeyQuery,
   readThreadsQuery,
+  readThreadsTool,
+  readThreadTool,
   readUids,
   readVcard,
 } from "../sms/input.ts";
 import { SMS_LIMITS } from "../sms/limits.ts";
-import { type OperationTable, ownArguments } from "./record.ts";
+import type { OperationTable } from "./record.ts";
 
 /**
  * SMS and the contacts: FengSui's encrypted mirror of the router's messages (read without a router
  * session), a sync, and the writes (send, mark read, delete, Recently deleted, the contact book). The
- * agents' SMS tools read their own arguments: they have limits of their own (one recipient, a send
- * budget, unread messages kept) and the recipient policy.
+ * agents' SMS tools have forms of their own (`…Tool` in sms/input.ts): smaller limits and one
+ * recipient; the send budget, unread messages kept and the recipient policy are the tools' own rules.
  */
 
 /** With every SMS tool that returns what a third party wrote. */
@@ -67,7 +73,7 @@ export const SMS_OPERATIONS = {
         search: { type: "string", description: "Match names, numbers, message text or codes." },
         limit: { type: "number", description: "Most conversations to return, 1 to 50 (default 20)." },
       },
-      input: ownArguments,
+      input: readThreadsTool,
     },
   },
   smsThread: {
@@ -87,7 +93,7 @@ export const SMS_OPERATIONS = {
         limit: { type: "number", description: "How many of the most recent messages to return, 1 to 100 (default 30)." },
       },
       required: ["threadKey"],
-      input: ownArguments,
+      input: readThreadTool,
     },
   },
   contacts: {
@@ -103,7 +109,7 @@ export const SMS_OPERATIONS = {
       description: "Search FengSui's encrypted contact book by name, note or number and return the matching contacts with their numbers. Use it to find a number before checking or sending a message. Reads FengSui's own records, not the router.",
       annotations: READ_ONLY,
       properties: { query: { type: "string", description: "Part of a name, note or number to look for; empty lists every contact." }, limit: { type: "number", description: "Most contacts to return, 1 to 50 (default 20)." } },
-      input: ownArguments,
+      input: readContactsTool,
     },
   },
   smsTrash: {
@@ -135,7 +141,7 @@ export const SMS_OPERATIONS = {
         countryCode: { type: "string", description: "Dial code for a national number, e.g. '+353' (default: the one FengSui is set to)." },
       },
       required: ["phone", "content"],
-      input: ownArguments,
+      input: readOneRecipientTool,
     },
   },
   smsSync: {
@@ -151,7 +157,6 @@ export const SMS_OPERATIONS = {
       description: "Read the router's messages into FengSui's encrypted copy now, instead of waiting for the next automatic sync, and return what changed (added, updated, removed). Runs in FengSui's own short session with the router, which steps aside when someone is signed in to the router's own web page. Changes no message on the router.",
       annotations: READ_ONLY,
       properties: { mode: { type: "string", enum: ["full", "incremental"], description: "'full' (default) reads every message; 'incremental' only what is new since the last sync." } },
-      input: ownArguments,
     },
   },
   smsSend: {
@@ -180,7 +185,7 @@ export const SMS_OPERATIONS = {
         countryCode: { type: "string", description: "Dial code for a national number, e.g. '+353' (default: the one FengSui is set to)." },
       },
       required: ["phone", "content", "confirm"],
-      input: ownArguments,
+      input: readOneRecipientTool,
     },
   },
   smsMarkRead: {
@@ -199,7 +204,7 @@ export const SMS_OPERATIONS = {
         uids: { type: "array", items: { type: "string" }, maxItems: MCP_MAX_READ_PER_CALL, description: `The messages to mark, by the uid get_sms_thread gives each; at most ${MCP_MAX_READ_PER_CALL}.` },
         threadKey: { type: "string", description: "Instead of uids: a whole conversation, by the threadKey list_sms_threads gives it." },
       },
-      input: ownArguments,
+      input: readMarkReadTool,
     },
   },
   smsDelete: {
@@ -219,7 +224,7 @@ export const SMS_OPERATIONS = {
         includeUnread: { type: "boolean", description: "Allow deleting unread messages (default false)." },
       },
       required: ["uids", "confirm"],
-      input: ownArguments,
+      input: readDeleteTool,
     },
   },
   smsRestore: {
@@ -255,7 +260,6 @@ export const SMS_OPERATIONS = {
         note: { type: "string", description: "An optional note kept with the contact." },
       },
       required: ["phone", "name", "confirm"],
-      input: ownArguments,
     },
   },
   contactDelete: {

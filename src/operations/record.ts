@@ -65,7 +65,7 @@ export interface McpBinding {
    */
   readonly properties: Readonly<Record<string, JsonSchemaProperty>>;
   readonly required?: ReadonlyArray<string>;
-  /** The agent's form of the input, where it is not the REST one (`ownArguments`: the tool reads its arguments itself). */
+  /** The agent's form of the input, where it is not the REST one (a reader of its own, with the agent's limits; never the raw arguments). */
   readonly input?: InputReader;
   readonly onUnverified?: (definition: McpToolDefinition, context: UnverifiedContext) => McpToolDefinition;
 }
@@ -96,9 +96,6 @@ export interface OperationRecord {
 }
 
 export type OperationTable = Readonly<Record<string, OperationRecord>>;
-
-/** An agent's tool that reads its own arguments, after the schema: it checks them against the router's data (the connected devices) or its own rules (an SMS budget). */
-export const ownArguments: InputReader<Fields> = (fields) => fields;
 
 /** A tool's switch named `key` (a read tool's "read the router now"), `undefined` when left out. */
 export function flag<K extends string>(key: K): InputReader<{ readonly [P in K]: boolean | undefined }> {

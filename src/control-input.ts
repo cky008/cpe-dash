@@ -1,7 +1,7 @@
-import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange } from "./access-plan.ts";
+import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange, WifiFilterMode } from "./access-plan.ts";
 import type { BandInput } from "./rf-bounds.ts";
 import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
-import { type Fields, optionalString, requiredString, stringArray } from "./input/fields.ts";
+import { type Fields, oneOf, optionalString, requiredString, stringArray } from "./input/fields.ts";
 import type { AntennaModeName, CellLockCandidate, CellLockCommand, FirewallSwitchState } from "./cpe-domain.ts";
 import { MAX_LOCK_CELLS, parseBandNumber } from "./rf-bounds.ts";
 import type { DriverCellLockTarget } from "./drivers/types.ts";
@@ -236,6 +236,10 @@ export function readTimeSeriesPreset(value: unknown): TimeSeriesPreset {
 
 /** The longest text an access field takes (a MAC address, a device's name, a rule's id or times). */
 const MAX_ACCESS_FIELD_CHARS = 256;
+/** The most devices one change to the Wi-Fi MAC filter names over REST (the router's own list is smaller: access-plan.ts checks it). */
+const MAX_MAC_FILTER_ENTRIES = 256;
+/** The most devices an agent's change names, as its tool's schema says. */
+export const MCP_MAX_MAC_FILTER_ENTRIES = 64;
 
 function readString(args: Args, key: string, opts: { optional: true }): string | undefined;
 function readString(args: Args, key: string, opts?: { optional?: false }): string;
@@ -256,8 +260,8 @@ function readRecord(value: unknown, key: string): Args {
 export function readMacFilterEntries(args: Args, key: string): MacFilterEntry[] | undefined {
   const value = args[key];
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > 256) {
-    throw new CpeControlValidationError(`Field "${key}" must be an array of { macAddress, name } (at most 256)`);
+  if (!Array.isArray(value) || value.length > MAX_MAC_FILTER_ENTRIES) {
+    throw new CpeControlValidationError(`Field "${key}" must be an array of { macAddress, name } (at most ${MAX_MAC_FILTER_ENTRIES})`);
   }
   return value.map((item, i) => {
     const entry = readRecord(item, `${key}[${i}]`);
@@ -287,7 +291,7 @@ export function readWifiMacFilterChange(args: Args): WifiAccessChange {
     return entries === undefined ? { kind: "mode", mode } : { kind: "mode", mode, entries };
   }
   const add = readMacFilterEntries(args, "add") ?? [];
-  const remove = stringArray(args, "remove", { maxItems: 256 }) ?? [];
+  const remove = stringArray(args, "remove", { maxItems: MAX_MAC_FILTER_ENTRIES }) ?? [];
   if (add.length === 0 && remove.length === 0) {
     throw new CpeControlValidationError('Specify "mode", or "add" / "remove" entries');
   }
@@ -311,6 +315,61 @@ export function readTimeRuleChange(args: Args): TimeRuleChange {
     enabled: readOptionalBoolean(raw, "enabled") ?? true,
   };
   return action === "create" ? { kind: "create", rule } : { kind: "update", id: readString(args, "id"), rule };
+}
+
+/** A device an agent names: by its MAC address, or by its LAN IPv4 address, which the tool looks up in the connected devices. */
+export type DeviceRef = { readonly macAddress: string } | { readonly ipv4Address: string };
+
+/** `macAddress`, else `ipv4Address`. */
+export function readDeviceRef(args: Args): DeviceRef {
+  const mac = optionalString(args, "macAddress", MAX_ACCESS_FIELD_CHARS);
+  if (mac !== undefined && mac.trim()) return { macAddress: mac };
+  const ip = optionalString(args, "ipv4Address", MAX_ACCESS_FIELD_CHARS);
+  if (ip !== undefined && ip.trim()) return { ipv4Address: ip.trim() };
+  throw new CpeControlValidationError('Specify "macAddress" or "ipv4Address"');
+}
+
+/** `set_device_internet_access`: the agent's form of `readWifiDeviceAccess`. */
+export function readWifiAccessTool(args: Args): { action: "block" | "unblock"; device: DeviceRef } {
+  return { action: oneOf(args, "action", ["block", "unblock"] as const), device: readDeviceRef(args) };
+}
+
+/** `set_wifi_mac_filter`: the agent's form of `readWifiMacFilterChange`, MAC addresses without names (the tool takes them from the connected devices). */
+export type WifiMacFilterToolChange =
+  | { readonly kind: "mode"; readonly mode: WifiFilterMode; readonly macAddresses?: ReadonlyArray<string> }
+  | { readonly kind: "entries"; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> };
+
+export function readWifiMacFilterTool(args: Args): WifiMacFilterToolChange {
+  const macs = (key: string) => stringArray(args, key, { maxItems: MCP_MAX_MAC_FILTER_ENTRIES });
+  if (args["mode"] !== undefined) {
+    const mode = oneOf(args, "mode", ["off", "allow", "deny"] as const);
+    const macAddresses = macs("macAddresses");
+    return macAddresses === undefined ? { kind: "mode", mode } : { kind: "mode", mode, macAddresses };
+  }
+  const add = macs("add") ?? [];
+  const remove = macs("remove") ?? [];
+  // As REST: nothing to change is refused here, not written back to the router unchanged
+  if (add.length === 0 && remove.length === 0) throw new CpeControlValidationError('Specify "mode", or "add" / "remove" entries');
+  return { kind: "entries", add, remove };
+}
+
+/** `manage_internet_time_rule`: the agent's form of `readTimeRuleChange`, flat, with the device by MAC or IPv4. */
+export type TimeRuleToolChange =
+  | { readonly kind: "delete"; readonly id: string }
+  | { readonly kind: "create"; readonly device: DeviceRef; readonly rule: Omit<TimeRuleInput, "macAddress" | "name"> }
+  | { readonly kind: "update"; readonly id: string; readonly device: DeviceRef; readonly rule: Omit<TimeRuleInput, "macAddress" | "name"> };
+
+export function readTimeRuleTool(args: Args): TimeRuleToolChange {
+  const action = oneOf(args, "action", ["create", "update", "delete"] as const);
+  if (action === "delete") return { kind: "delete", id: readString(args, "id") };
+  const device = readDeviceRef(args);
+  const rule = {
+    weekMask: readString(args, "weekMask"),
+    startTime: readString(args, "startTime"),
+    endTime: readString(args, "endTime"),
+    enabled: readOptionalBoolean(args, "enabled") ?? true,
+  };
+  return action === "create" ? { kind: "create", device, rule } : { kind: "update", id: readString(args, "id"), device, rule };
 }
 
 export interface SecurityControlInput {

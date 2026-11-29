@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readTimeRuleTool, readWifiAccessTool, readWifiMacFilterTool } from "../src/control-input.ts";
+import { CpeControlValidationError } from "../src/control-error.ts";
 import { numberLimit, oneOf, optionalString, queryLimit, requiredString, stringArray } from "../src/input/fields.ts";
-import { operationInput } from "../src/operations/registry.ts";
+import { MCP_TOOLS, OPERATION_NAMES, type McpOperation, mcpBinding, operationInput, operationRecord, toolInput } from "../src/operations/registry.ts";
 import { SMS_LIMITS } from "../src/sms/limits.ts";
 
 /**
  * One set of field checks for every entrance (src/input/fields.ts): the same words for the same
  * mistake, whether it came over REST, from an agent or in the demo; and one place for the SMS
- * limits (src/sms/limits.ts), so no layer lets through what the next one refuses.
+ * limits (src/sms/limits.ts), so no layer lets through what the next one refuses; and no agent tool
+ * that hands its raw arguments to its handler: an agent's input goes through a reader of its own.
  */
 
 
+const MCP_OPERATIONS = OPERATION_NAMES.filter((op): op is McpOperation => operationRecord(op).mcp !== undefined);
 const uids = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
 
 describe("the shared field checks", () => {
@@ -37,6 +41,46 @@ describe("the shared field checks", () => {
   });
 });
 
+describe("an agent's tool reads its arguments through a reader, never as sent", () => {
+  it("gives no handler the raw arguments", () => {
+    for (const op of MCP_OPERATIONS) {
+      const args = { confirm: true };
+      let input: unknown;
+      try {
+        input = toolInput(op, args);
+      } catch (err) {
+        assert.ok(err instanceof CpeControlValidationError, `${op}: a refusal, not a crash`);
+        continue;
+      }
+      assert.notEqual(input, args, `${op} hands its handler the arguments as sent`);
+    }
+  });
+
+  it("refuses an access tool's list item that is no string, instead of sending it as an empty MAC", () => {
+    assert.throws(() => toolInput("wifiMacFilter", { add: [1] }), /Field "add" must be an array of strings/);
+    assert.throws(() => toolInput("wifiMacFilter", { mode: "allow", macAddresses: ["02:00:5E:10:00:01", null] }), /Field "macAddresses" must be an array of strings/);
+    assert.throws(() => toolInput("wifiMacFilter", { mode: "sometimes" }), /Field "mode" must be one of off, allow, deny/);
+    assert.throws(() => toolInput("wifiMacFilter", {}), /Specify "mode", or "add" \/ "remove" entries/);
+    assert.deepEqual(readWifiMacFilterTool({ remove: ["02:00:5E:10:00:01"] }), { kind: "entries", add: [], remove: ["02:00:5E:10:00:01"] });
+  });
+
+  it("reads a device by its MAC, else its IPv4, for blocking and for a time rule", () => {
+    assert.deepEqual(readWifiAccessTool({ action: "block", macAddress: "02:00:5E:10:00:01", ipv4Address: "192.168.8.20" }), { action: "block", device: { macAddress: "02:00:5E:10:00:01" } });
+    assert.deepEqual(readWifiAccessTool({ action: "unblock", macAddress: " ", ipv4Address: " 192.168.8.20 " }), { action: "unblock", device: { ipv4Address: "192.168.8.20" } });
+    assert.throws(() => readWifiAccessTool({ action: "block" }), /Specify "macAddress" or "ipv4Address"/);
+    assert.throws(() => readWifiAccessTool({ action: "kick", macAddress: "02:00:5E:10:00:01" }), /Field "action" must be one of block, unblock/);
+    assert.deepEqual(readTimeRuleTool({ action: "delete", id: "r1" }), { kind: "delete", id: "r1" });
+    assert.deepEqual(readTimeRuleTool({ action: "update", id: "r1", ipv4Address: "192.168.8.20", weekMask: "1111100", startTime: "08:00", endTime: "18:00" }), {
+      kind: "update",
+      id: "r1",
+      device: { ipv4Address: "192.168.8.20" },
+      rule: { weekMask: "1111100", startTime: "08:00", endTime: "18:00", enabled: true },
+    });
+    assert.throws(() => readTimeRuleTool({ action: "create", macAddress: "02:00:5E:10:00:01", weekMask: "1111100", startTime: "08:00" }), /Field "endTime" is required/);
+    assert.throws(() => readTimeRuleTool({ action: "rename" }), /Field "action" must be one of create, update, delete/);
+  });
+});
+
 describe("one limit for the same list, whichever layer checks it", () => {
   it("refuses a REST delete of more messages than the service deletes, at the first check", () => {
     assert.deepEqual(operationInput("smsDelete", { uids: uids(SMS_LIMITS.deletePerRequest) }), { uids: uids(SMS_LIMITS.deletePerRequest) });
@@ -44,5 +88,19 @@ describe("one limit for the same list, whichever layer checks it", () => {
     // Restoring and deleting for good still take the larger batch
     assert.equal(operationInput("smsRestore", { uids: uids(SMS_LIMITS.uidsPerRequest) }).uids.length, SMS_LIMITS.uidsPerRequest);
     assert.throws(() => operationInput("smsRestore", { uids: uids(SMS_LIMITS.uidsPerRequest + 1) }), /accepts at most 200 items/);
+  });
+
+  it("gives an agent's SMS tools the agents' own limits, from the same table as their schemas", () => {
+    assert.equal(mcpBinding("smsDelete").properties["uids"]?.maxItems, SMS_LIMITS.mcpDeletePerCall);
+    assert.equal(mcpBinding("smsMarkRead").properties["uids"]?.maxItems, SMS_LIMITS.mcpReadPerCall);
+    assert.throws(() => toolInput("smsDelete", { uids: uids(SMS_LIMITS.mcpDeletePerCall + 1) }), /Field "uids" accepts at most 20 items/);
+    assert.throws(() => toolInput("smsDelete", { uids: ["u1"], includeUnread: "yes" }), /Field "includeUnread" must be a boolean/);
+    assert.deepEqual(toolInput("smsDelete", { uids: ["u1"] }), { uids: ["u1"], includeUnread: false });
+    assert.throws(() => toolInput("smsMarkRead", { uids: uids(SMS_LIMITS.mcpReadPerCall + 1) }), /accepts at most 50 items/);
+    assert.deepEqual(toolInput("smsThreads", { limit: 500 }), { filter: "all", search: undefined, limit: SMS_LIMITS.mcpThreads.max });
+    assert.deepEqual(toolInput("smsThread", { threadKey: "t1" }), { threadKey: "t1", limit: SMS_LIMITS.mcpThreadMessages.fallback });
+    assert.throws(() => toolInput("smsSend", { phone: "+353830000001", content: "  " }), /Field "content" is required/);
+    assert.throws(() => toolInput("smsSync", { mode: "half" }), /Field "mode" must be one of full, incremental/);
+    assert.ok(MCP_TOOLS.sms.length > 0);
   });
 });

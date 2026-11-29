@@ -1,5 +1,5 @@
 import { type TimeRuleChange, type TimeRuleInput, normalizeMac } from "./access-plan.ts";
-import { readOptionalBoolean } from "./control-input.ts";
+import type { DeviceRef, TimeRuleToolChange } from "./control-input.ts";
 import type { FengSuiCore } from "./core.ts";
 import type { AccessControlResult } from "./cpe-controls.ts";
 import { CpeControlValidationError } from "./cpe-domain.ts";
@@ -58,29 +58,23 @@ export class AccessControlMcpTools implements McpToolProvider {
         accessControl: accessControlForOutput(snapshot ?? monitor.getCachedAccessControl(), this.#redact()),
       };
     },
-    wifiAccess: async (args) => {
-      const device = this.#device(args);
+    wifiAccess: async ({ action, device }, args) => {
       const ctx = { requesterIp: null, confirm: args["confirm"] === true };
-      const result = args["action"] === "block" ? await this.#core.controls.setWifiAccess({ kind: "block", ...device }, ctx) : await this.#core.controls.setWifiAccess({ kind: "unblock", ...device }, ctx);
-      return this.#result(result);
+      const target = this.#device(device);
+      return this.#result(await this.#core.controls.setWifiAccess(action === "block" ? { kind: "block", ...target } : { kind: "unblock", ...target }, ctx));
     },
-    wifiMacFilter: async (args) => {
-      const { controls } = this.#core;
+    wifiMacFilter: async (change, args) => {
       const ctx = { requesterIp: null, confirm: args["confirm"] === true };
-      const mode = args["mode"];
-      const list = (key: string) => this.#macList(args[key]).map((macAddress) => ({ macAddress, name: this.#nameOf(macAddress) }));
-      if (mode === "off" || mode === "allow" || mode === "deny") {
-        return this.#result(await controls.setWifiAccess(args["macAddresses"] === undefined ? { kind: "mode", mode } : { kind: "mode", mode, entries: list("macAddresses") }, ctx));
+      const named = (macs: ReadonlyArray<string>) => macs.map((macAddress) => ({ macAddress, name: this.#nameOf(macAddress) }));
+      if (change.kind === "mode") {
+        const { mode, macAddresses } = change;
+        return this.#result(await this.#core.controls.setWifiAccess(macAddresses === undefined ? { kind: "mode", mode } : { kind: "mode", mode, entries: named(macAddresses) }, ctx));
       }
-      const add = list("add");
-      const remove = this.#macList(args["remove"]);
-      // As REST: nothing to change is refused here, not written back to the router unchanged
-      if (add.length === 0 && remove.length === 0) throw new CpeControlValidationError('Specify "mode", or "add" / "remove" entries');
-      return this.#result(await controls.setWifiAccess({ kind: "entries", add, remove }, ctx));
+      return this.#result(await this.#core.controls.setWifiAccess({ kind: "entries", add: named(change.add), remove: change.remove }, ctx));
     },
-    timeRule: async (args) => {
+    timeRule: async (change, args) => {
       const ctx = { requesterIp: null, confirm: args["confirm"] === true };
-      return this.#result(await this.#core.controls.manageTimeRule(this.#timeRuleChange(args), ctx));
+      return this.#result(await this.#core.controls.manageTimeRule(this.#timeRuleChange(change), ctx));
     },
   };
 
@@ -95,48 +89,22 @@ export class AccessControlMcpTools implements McpToolProvider {
     };
   }
 
-  #macList(value: unknown): string[] {
-    if (value === undefined) return [];
-    if (!Array.isArray(value)) throw new CpeControlValidationError("Expected an array of MAC addresses");
-    return value.map((m) => (typeof m === "string" ? m : ""));
-  }
-
   #nameOf(mac: string): string {
     const normalized = normalizeMac(mac);
     return this.#core.monitor.getCachedTopology()?.hosts.find((h) => normalizeMac(h.macAddress) === normalized)?.displayName ?? "";
   }
 
-  /** `macAddress`, or `ipv4Address` resolved through the cached topology (MACs may be redacted for agents). */
-  #device(args: Record<string, unknown>): { macAddress: string; name: string } {
-    const mac = args["macAddress"];
-    const ip = args["ipv4Address"];
-    if (typeof mac === "string" && mac.trim()) return { macAddress: mac, name: this.#nameOf(mac) };
-    if (typeof ip === "string" && ip.trim()) {
-      const host = this.#core.monitor.getCachedTopology()?.hosts.find((h) => h.ipv4Address === ip.trim());
-      if (!host) throw new CpeControlValidationError(`No LAN device with IPv4 ${ip.trim()} in the current topology`);
-      return { macAddress: host.macAddress, name: host.displayName };
-    }
-    throw new CpeControlValidationError('Specify "macAddress" or "ipv4Address"');
+  /** The device by its MAC, or by its IPv4 resolved through the cached topology (MACs may be redacted for agents). */
+  #device(ref: DeviceRef): { macAddress: string; name: string } {
+    if ("macAddress" in ref) return { macAddress: ref.macAddress, name: this.#nameOf(ref.macAddress) };
+    const host = this.#core.monitor.getCachedTopology()?.hosts.find((h) => h.ipv4Address === ref.ipv4Address);
+    if (!host) throw new CpeControlValidationError(`No LAN device with IPv4 ${ref.ipv4Address} in the current topology`);
+    return { macAddress: host.macAddress, name: host.displayName };
   }
 
-  /** Checked as REST checks it, before anything is queued: a missing value is refused, never sent as "". */
-  #timeRuleChange(args: Record<string, unknown>): TimeRuleChange {
-    const action = args["action"];
-    const text = (key: string): string => {
-      const value = args[key];
-      if (typeof value !== "string" || !value.trim()) throw new CpeControlValidationError(`"${key}" is required for action "${String(action)}"`);
-      return value;
-    };
-    if (action === "delete") return { kind: "delete", id: text("id") };
-    const id = action === "update" ? text("id") : "";
-    const device = this.#device(args);
-    const rule: TimeRuleInput = {
-      ...device,
-      weekMask: text("weekMask"),
-      startTime: text("startTime"),
-      endTime: text("endTime"),
-      enabled: readOptionalBoolean(args, "enabled") ?? true,
-    };
-    return action === "update" ? { kind: "update", id, rule } : { kind: "create", rule };
+  #timeRuleChange(change: TimeRuleToolChange): TimeRuleChange {
+    if (change.kind === "delete") return change;
+    const rule: TimeRuleInput = { ...this.#device(change.device), ...change.rule };
+    return change.kind === "update" ? { kind: "update", id: change.id, rule } : { kind: "create", rule };
   }
 }

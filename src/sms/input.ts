@@ -1,19 +1,21 @@
 import { CpeControlValidationError } from "../control-error.ts";
-import { type Fields, oneOf, optionalString, queryLimit, queryValue, requiredString, stringArray } from "../input/fields.ts";
+import { type Fields, numberLimit, oneOf, optionalString, queryLimit, queryValue, requiredString, stringArray } from "../input/fields.ts";
 import { SMS_LIMITS } from "./limits.ts";
 import type { SmsSyncMode } from "./service.ts";
 import { MAX_SMS_RECIPIENTS } from "./submission.ts";
 import type { SmsThreadFilter } from "./types.ts";
 
 /**
- * The first layer of the check on the SMS REST routes' fields (`/api/sms/*`): types, lengths and list
- * sizes (`SMS_LIMITS`), before anything is queued. Each reader takes a request's JSON body or its
- * query string and throws `CpeControlValidationError` (`400 VALIDATION_ERROR`). No Node built-ins: the static
+ * The first layer of the check on the SMS fields, before anything is queued: types, lengths and list
+ * sizes. The REST readers take a request's JSON body or its query string (`/api/sms/*`); the `…Tool`
+ * readers are the agents' forms of the same operations, with the agents' own limits (`SMS_LIMITS`).
+ * Each throws `CpeControlValidationError` (`400 VALIDATION_ERROR`). No Node built-ins: the static
  * demo checks its requests with the same readers.
  */
 
 export const MAX_CONTENT_CHARS = 2000;
 
+const THREAD_FILTERS: ReadonlyArray<SmsThreadFilter> = ["all", "unread", "otp"];
 const SYNC_MODES: ReadonlyArray<SmsSyncMode> = ["full", "incremental"];
 
 /** `GET /api/sms/threads?filter=&search=&limit=`. */
@@ -91,4 +93,36 @@ export function readContactId(body: Fields): string {
 /** `POST /api/sms/contacts/import-vcf`: the text of a `.vcf` file. */
 export function readVcard(body: Fields): string {
   return requiredString(body, "vcf", SMS_LIMITS.vcfBytes);
+}
+
+/** `list_sms_threads`: a filter, a search and how many (the agents' list is shorter than REST's). */
+export function readThreadsTool(args: Fields): { filter: SmsThreadFilter; search: string | undefined; limit: number } {
+  return { filter: oneOf(args, "filter", THREAD_FILTERS, "all"), search: optionalString(args, "search", 100), limit: numberLimit(args, "limit", SMS_LIMITS.mcpThreads) };
+}
+
+/** `get_sms_thread`: the thread and how many of its latest messages. */
+export function readThreadTool(args: Fields): { threadKey: string; limit: number } {
+  return { threadKey: requiredString(args, "threadKey", 64), limit: numberLimit(args, "limit", SMS_LIMITS.mcpThreadMessages) };
+}
+
+/** `search_contacts`. */
+export function readContactsTool(args: Fields): { query: string; limit: number } {
+  return { query: optionalString(args, "query", 100) ?? "", limit: numberLimit(args, "limit", SMS_LIMITS.mcpContacts) };
+}
+
+/** `preview_sms` and `send_sms`: one recipient (an agent never sends to several) and the text. */
+export function readOneRecipientTool(args: Fields): { phone: string; content: string; countryCode: string | undefined } {
+  return { phone: requiredString(args, "phone", 64), content: requiredString(args, "content", MAX_CONTENT_CHARS), countryCode: optionalString(args, "countryCode", 5) };
+}
+
+/** `mark_sms_read`: messages by `uids` (as many as an agent may mark at once), or a thread. */
+export function readMarkReadTool(args: Fields): { uids: string[] | undefined; threadKey: string | undefined } {
+  return { uids: stringArray(args, "uids", { maxItems: SMS_LIMITS.mcpReadPerCall }), threadKey: optionalString(args, "threadKey", 64) };
+}
+
+/** `delete_sms`: the messages (as many as an agent may delete at once), and whether unread ones may go. */
+export function readDeleteTool(args: Fields): { uids: string[]; includeUnread: boolean } {
+  const includeUnread = args["includeUnread"];
+  if (includeUnread !== undefined && typeof includeUnread !== "boolean") throw new CpeControlValidationError('Field "includeUnread" must be a boolean');
+  return { uids: stringArray(args, "uids", { maxItems: SMS_LIMITS.mcpDeletePerCall }) ?? [], includeUnread: includeUnread === true };
 }
