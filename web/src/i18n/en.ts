@@ -29,6 +29,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "login.error_short": "Use 10 to 256 characters",
   "login.error_mismatch": "The passwords do not match",
   "login.error_set_up": "The console password is already set; sign in instead",
+  "login.error_empty": "Enter the console password",
+  "login.error_empty_code": "Enter the setup or reset code",
 
   "nav.dashboard": "Dashboard",
   "nav.sms": "Messages",

@@ -27,6 +27,8 @@ export const zhCN = {
   "login.error_short": "密码需要 10 到 256 个字符",
   "login.error_mismatch": "两次输入的密码不一致",
   "login.error_set_up": "控制台密码已经设置过，请直接登录",
+  "login.error_empty": "请输入控制台密码",
+  "login.error_empty_code": "请输入设置码或重置码",
 
   "nav.dashboard": "控制台",
   "nav.sms": "短信中心",

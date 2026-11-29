@@ -356,6 +356,34 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     showLogin(true);
   };
 
+  /** While the daemon refuses sign-ins for a while, the button waits and the message counts down. */
+  let rateLimitedUntil = 0;
+  let rateLimitTimer: ReturnType<typeof setInterval> | null = null;
+  const loginError = (message: string): void => {
+    const error = byId("loginError");
+    error.textContent = message;
+    error.classList.remove("hidden");
+  };
+  const startRateLimit = (seconds: number): void => {
+    rateLimitedUntil = Date.now() + seconds * 1000;
+    const button = byId<HTMLButtonElement>("loginSubmit");
+    if (rateLimitTimer) clearInterval(rateLimitTimer);
+    const tick = (): void => {
+      const left = Math.ceil((rateLimitedUntil - Date.now()) / 1000);
+      if (left <= 0) {
+        if (rateLimitTimer) clearInterval(rateLimitTimer);
+        rateLimitTimer = null;
+        button.disabled = false;
+        byId("loginError").classList.add("hidden");
+        return;
+      }
+      button.disabled = true;
+      loginError(tr.t("login.error_rate_limited", { seconds: left }));
+    };
+    tick();
+    rateLimitTimer = setInterval(tick, 1000);
+  };
+
   byId<HTMLFormElement>("loginForm").addEventListener("submit", (event) => {
     event.preventDefault();
     const input = byId<HTMLInputElement>("loginToken");
@@ -363,14 +391,22 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     const confirmInput = byId<HTMLInputElement>("loginConfirm");
     const button = byId<HTMLButtonElement>("loginSubmit");
     const error = byId("loginError");
-    const showError = (message: string): void => {
-      error.textContent = message;
-      error.classList.remove("hidden");
-    };
+    const showError = loginError;
     const password = input.value;
     const code = codeInput.value.trim();
     const mode = loginMode;
-    if (!password || (mode !== "login" && !code)) return;
+    if (rateLimitedUntil > Date.now()) return;
+    // The form is novalidate: say what is missing instead of doing nothing
+    if (mode !== "login" && !code) {
+      showError(tr.t("login.error_empty_code"));
+      codeInput.focus();
+      return;
+    }
+    if (!password) {
+      showError(tr.t("login.error_empty"));
+      input.focus();
+      return;
+    }
     if (mode !== "login") {
       const problem = passwordProblem(password, confirmInput.value);
       if (problem) {
@@ -381,6 +417,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     button.disabled = true;
     button.textContent = tr.t("login.submitting");
     error.classList.add("hidden");
+    input.removeAttribute("aria-invalid");
     const request = mode === "login" ? api.login(password) : mode === "setup" ? api.setupLogin(code, password) : api.resetLogin(code, password);
     request
       .then(() => {
@@ -393,7 +430,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       .catch((err: unknown) => {
         let message = tr.t(LOGIN_KEYS[mode].error);
         if (err instanceof ApiError && err.kind === "rate_limited") {
-          message = tr.t("login.error_rate_limited", { seconds: err.envelope?.retryAfterSec ?? 60 });
+          startRateLimit(err.envelope?.retryAfterSec ?? 60);
+          return;
         } else if (err instanceof ApiError && (err.kind === "network" || err.kind === "timeout")) {
           message = tr.t("login.error_network");
         } else if (err instanceof ApiError && err.kind === "validation") {
@@ -403,9 +441,14 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
           message = tr.t("login.error_set_up");
         }
         showError(message);
+        // A wrong password is retyped, not added to
+        if (!(err instanceof ApiError) || (err.kind !== "network" && err.kind !== "timeout")) {
+          input.setAttribute("aria-invalid", "true");
+          input.select();
+        }
       })
       .finally(() => {
-        button.disabled = false;
+        button.disabled = rateLimitedUntil > Date.now();
         button.textContent = tr.t(LOGIN_KEYS[loginMode].submit);
       });
   });
@@ -478,5 +521,9 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   api
     .authStatus()
     .then((status) => (status.authenticated ? enterApp() : showLogin(false, status.setupRequired)))
-    .catch(() => showLogin(false));
+    .catch(() => {
+      // Say at once that the daemon cannot be reached, not only after a password was typed
+      showLogin(false);
+      loginError(tr.t("login.error_network"));
+    });
 }
