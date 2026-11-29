@@ -78,7 +78,7 @@ const DEMO_NODE_PLUGIN: Plugin = {
 const ESBUILD_COMMON: BuildOptions = {
   bundle: true,
   platform: "browser",
-  target: ["es2022", "safari16"],
+  target: ["es2022", "safari16.4"],
   minify: true,
   legalComments: "none",
   charset: "utf8",

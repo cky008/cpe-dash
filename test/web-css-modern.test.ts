@@ -107,3 +107,11 @@ describe("console text sizes", () => {
     assert.match(fs.readFileSync("web/src/ui/sms/compose.ts", "utf8"), /text-\[0\.9375rem\]/, "the SMS composer matches the bubbles' 0.9375rem");
   });
 });
+
+describe("console browser floor", () => {
+  it("builds for Safari 16.4, the oldest Safari whose CSS the console's Tailwind output works in, and says so", () => {
+    assert.match(fs.readFileSync("scripts/build-web.ts", "utf8"), /target: \["es2022", "safari16\.4"\]/);
+    assert.match(fs.readFileSync("docs/guide/en/dashboard.md", "utf8"), /Safari 16\.4/);
+    assert.match(fs.readFileSync("docs/guide/zh/dashboard.md", "utf8"), /Safari 16\.4/);
+  });
+});

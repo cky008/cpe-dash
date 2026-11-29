@@ -10,6 +10,8 @@ When you log in, you see the Dashboard. Data refreshes every 5 seconds. When rea
 
 When the readings are not being updated, the cards turn grey, nothing on them stays green (such as Connected), and the top of the page says when the readings were taken. That happens when the page loses its live connection to FengSui, when FengSui is paused or yielding to someone else, when it cannot reach the router, or when no new reading has come for six readings' time. The signal card's "Updated" turns amber after three. After a minute without the live connection, or five attempts, the banner at the top turns from reconnecting to a red "Disconnected from FengSui".
 
+The console works in Chrome and Edge 111, Firefox 128, and Safari 16.4 (iOS and iPadOS 16.4) or later. Older browsers show it with wrong colours.
+
 ![Dashboard (Polar Night theme)](../../screenshots/dashboard-full-jiye.webp)
 
 ## Header
