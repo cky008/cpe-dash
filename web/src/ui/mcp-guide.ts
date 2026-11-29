@@ -1,6 +1,6 @@
 import { AGENT_TOKEN_DAYS, agentTokenName } from "../core/console-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
-import { DESKTOP_EXTENSION_URL, claudeCodeCommand, maskToken, mcpEndpoint, mcpJsonConfig, tokenOrPlaceholder } from "../core/mcp-setup.ts";
+import { DESKTOP_EXTENSION_URL, agentPrompt, claudeCodeCommand, maskToken, mcpEndpoint, mcpJsonConfig, tokenOrPlaceholder } from "../core/mcp-setup.ts";
 import { MCP_GUIDE_TEXT, type McpGuideTextKey } from "../i18n/mcp-guide.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
@@ -9,7 +9,7 @@ import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 interface Snippet {
   title: McpGuideTextKey;
   note?: McpGuideTextKey;
-  /** The text to copy, built from the endpoint and the real token. */
+  /** The text to copy, built from the endpoint and the real token (the prompt takes the placeholder instead). */
   build(url: string, token: string): string;
 }
 
@@ -24,7 +24,7 @@ export function mountMcpGuide(ctx: AppContext): { open(): void } {
   let token = "";
 
   const snippets: Snippet[] = [
-    { title: "prompt_title", note: "prompt_note", build: (url, value) => t("prompt_body", { url, token: value }) },
+    { title: "prompt_title", note: "prompt_note", build: (url) => agentPrompt(t("prompt_body"), url) },
     { title: "claude_title", build: claudeCodeCommand },
     { title: "json_title", build: mcpJsonConfig },
   ];

@@ -5,6 +5,7 @@ import {
   DEMO_ORIGIN,
   DESKTOP_EXTENSION_URL,
   TOKEN_PLACEHOLDER,
+  agentPrompt,
   claudeCodeCommand,
   maskToken,
   mcpEndpoint,
@@ -26,6 +27,15 @@ describe("web core: MCP setup guide", () => {
     assert.equal(maskToken(TOKEN_PLACEHOLDER), TOKEN_PLACEHOLDER);
     assert.equal(maskToken("readonly-token-1234"), "••••••••1234");
     assert.equal(maskToken("short"), "••••••••", "a short token shows nothing of itself");
+  });
+
+  it("puts the placeholder in the prompt for an agent, never a token", () => {
+    for (const text of [MCP_GUIDE_TEXT["zh-CN"], MCP_GUIDE_TEXT.en]) {
+      const prompt = agentPrompt(text.prompt_body, "https://cpe.example.com/mcp");
+      assert.ok(prompt.includes("https://cpe.example.com/mcp"));
+      assert.ok(prompt.includes(`Authorization: Bearer ${TOKEN_PLACEHOLDER}`), prompt);
+      assert.doesNotMatch(prompt, /\{token\}|\{url\}/);
+    }
   });
 
   it("builds a Claude Code command that a token cannot break out of", () => {

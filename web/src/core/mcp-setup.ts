@@ -4,6 +4,8 @@
  * value so a token with `$`, quotes or spaces cannot turn into shell syntax.
  */
 
+import { interpolate } from "./i18n.ts";
+
 /** Shown until a token is pasted or created: a read-only token is the one to give an agent. */
 export const TOKEN_PLACEHOLDER = "<READ_ONLY_TOKEN>";
 /**
@@ -26,6 +28,15 @@ export function tokenOrPlaceholder(raw: string): string {
 export function maskToken(token: string): string {
   if (token === TOKEN_PLACEHOLDER) return token;
   return `${"•".repeat(8)}${token.length > 8 ? token.slice(-4) : ""}`;
+}
+
+/**
+ * The prompt for an agent is pasted into an AI chat, which keeps it with the model's provider: it carries
+ * the placeholder, never the token. The token goes only into the command and the JSON, which stay on the
+ * owner's machine.
+ */
+export function agentPrompt(template: string, url: string): string {
+  return interpolate(template, { url, token: TOKEN_PLACEHOLDER });
 }
 
 /** POSIX single-quoted word: `'` becomes `'\''`. */

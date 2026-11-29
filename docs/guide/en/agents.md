@@ -15,7 +15,7 @@ By default, agents are **read-only**. To let one change anything, turn on the ma
 The bot icon in the console header (or "AI agents" at the bottom of the screen on mobile) opens the connection guide:
 
 1. Go to "Settings → Tokens & AI" and generate a token (you can also generate one directly inside the guide: it can read the router's data and SMS, and change nothing).
-2. Paste the token into the guide. It generates a ready-to-copy Claude Code command, a JSON configuration snippet, and a system prompt.
+2. Paste the token into the guide. It generates a ready-to-copy Claude Code command, a JSON configuration snippet, and a system prompt. The prompt goes into an AI chat, so it holds a placeholder instead of the token; the command and the JSON stay on your machine and carry the real token.
 3. Copy them into your agent.
 
 The token is used only inside this page and is never saved or uploaded. For Claude Desktop, install FengSui's extension; see [Claude Desktop](#claude-desktop) below.
