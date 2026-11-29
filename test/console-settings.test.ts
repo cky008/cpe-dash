@@ -79,8 +79,8 @@ describe("console settings store", () => {
       assert.deepEqual(
         settings.listTokens().map((t) => [t.name, t.scope, t.hint, t.imported]),
         [
-          ["API_TOKEN (.env)", "full", "1234", true],
-          ["API_TOKEN_READONLY (.env)", "read", "5678", true],
+          ["API_TOKEN (.env)", "full", "••••", true],
+          ["API_TOKEN_READONLY (.env)", "read", "••••", true],
         ]
       );
       await settings.flush();
@@ -93,6 +93,29 @@ describe("console settings store", () => {
       assert.equal(reloaded.load(), true);
       assert.equal(await reloaded.verifyLogin("legacy_api_token_1234"), true);
       assert.equal(reloaded.resolveBearer("legacy_read_token_5678")?.name, "API_TOKEN_READONLY (.env)");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("shows an imported token's last characters nowhere, also for one an earlier version saved with them (audit 1.4)", async () => {
+    const fx = fixture();
+    try {
+      const settings = fx.open();
+      settings.importFromEnv({ ...ENV, apiToken: "router_pw" });
+      const minted = settings.createToken({ name: "phone", permissions: ["sms-read"], lifetimeDays: null });
+      await settings.flush();
+      const cipher = new StorageCipher("settings_key");
+      const saved = cipher.readJsonFile<{ tokens: Array<{ hint: string; imported?: true }> }>(settings.filePath);
+      assert.ok(saved);
+      assert.deepEqual(saved.tokens.map((t) => t.hint), ["••••", "••••", minted.token.slice(-4)], "nothing of the router password is saved as a hint");
+      // What an earlier version saved: the imported token's last four characters
+      for (const token of saved.tokens) if (token.imported) token.hint = "r_pw";
+      cipher.writeJsonFile(settings.filePath, saved);
+
+      const reloaded = fx.open();
+      assert.equal(reloaded.load(), true);
+      assert.deepEqual(reloaded.listTokens().map((t) => t.hint), ["••••", "••••", minted.token.slice(-4)], "a token minted in the console keeps its hint");
     } finally {
       await fx.cleanup();
     }

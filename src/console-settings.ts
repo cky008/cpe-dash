@@ -19,6 +19,8 @@ import type { AppConfig } from "./types.ts";
 const FORMAT = 1;
 const TOKEN_PREFIX = "fsk_";
 const SETUP_CODE_TTL_MS = 24 * 60 * 60_000;
+/** The hint a token imported from `.env` shows in place of its last characters. */
+export const IMPORTED_TOKEN_HINT = "••••";
 export const RESET_CODE_TTL_MS = 15 * 60_000;
 export const PAIRING_CODE_TTL_MS = 10 * 60_000;
 /** A token's last use reaches the disk at most this often (it is exact in memory). */
@@ -227,7 +229,9 @@ function withPermissions(token: TokenRecord): TokenRecord {
   const permissions = Array.isArray(token.permissions)
     ? TOKEN_PERMISSIONS.filter((permission) => (token.permissions as unknown[]).includes(permission) && known.includes(permission))
     : permissionsForScope(token.scope === "full" ? "full" : "read");
-  return { ...token, permissions, scope: scopeForPermissions(permissions) };
+  // An imported token may be the router password (API_TOKEN falls back to CPE_PASSWORD): its last
+  // characters are shown nowhere, also for a record an earlier version saved with them
+  return { ...token, permissions, scope: scopeForPermissions(permissions), ...(token.imported ? { hint: IMPORTED_TOKEN_HINT } : {}) };
 }
 
 function defaultState(): PersistedConsoleSettings {
@@ -475,7 +479,7 @@ export class ConsoleSettings {
       scope: scopeForPermissions(permissions),
       permissions: [...permissions],
       hash: sha256Hex(token),
-      hint: token.slice(-4),
+      hint: imported ? IMPORTED_TOKEN_HINT : token.slice(-4),
       createdAtIso: nowIso,
       expiresAtIso,
       lastUsedAtIso: null,
