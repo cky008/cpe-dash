@@ -572,6 +572,18 @@ describe("the console in a browser", () => {
     assert.match(await page.evaluate<string>("getComputedStyle(document.querySelector('.field-soft')).boxShadow"), /inset/);
   });
 
+  it("switches the theme without a transition when the reader asks for reduced motion", async () => {
+    await signIn(page, live());
+    const during = "(() => { const root = document.documentElement; root.classList.add('theme-transition'); const t = getComputedStyle(document.querySelector('.fs-card')).transitionDuration; root.classList.remove('theme-transition'); return t; })()";
+    assert.match(await page.evaluate<string>(during), /0\.32s/, "the theme fades with motion allowed");
+    try {
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+      assert.deepEqual((await page.evaluate<string>(during)).split(", ").filter((d) => d !== "0s"), []);
+    } finally {
+      await page.send("Emulation.setEmulatedMedia", { features: [] });
+    }
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

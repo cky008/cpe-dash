@@ -96,6 +96,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: no text on the dashboard is smaller than 11 px any more; the gauge and data units, the chart axes, the theme family names, the "?" term help and the version line went up from 10 px (B18).
 - Web console: card titles use a Latin serif for their Latin letters and the Song faces only for the Chinese, fall back to a clean sans instead of SimSun where no Song face is installed, and are no longer drawn in a faux bold (B19).
 - Web console: the password and search fields have a visible edge at 3:1 or more against the card on every palette, and the gauge and meter tracks are drawn stronger so the full scale shows (B20).
+- Web console: with "reduce motion" on, switching the theme (or the system switching day and night) no longer fades the whole page, and a new SMS jumps into view instead of gliding (B21).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

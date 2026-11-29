@@ -556,7 +556,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     if (isSwitch || !opts.preserveScroll) {
       messagesList.scrollTop = messagesList.scrollHeight;
     } else if (nearBottom) {
-      messagesList.scrollTo({ top: messagesList.scrollHeight, behavior: "smooth" });
+      // A new message glides into view, unless the reader asked for less motion (B21)
+      messagesList.scrollTo({ top: messagesList.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     } else {
       messagesList.scrollTop = prevScroll;
     }

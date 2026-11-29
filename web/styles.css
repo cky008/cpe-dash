@@ -1893,6 +1893,13 @@ body {
     animation-delay: 0ms !important;
     transition-duration: 0.01ms !important;
   }
+  /* The theme switch's own transition outranks "*" (B21): with reduced motion a theme changes at once */
+  .theme-transition,
+  .theme-transition *,
+  .theme-transition *::before,
+  .theme-transition *::after {
+    transition: none !important;
+  }
 }
 
 /*
