@@ -45,14 +45,30 @@ const TIME_STEPS_MS = [
   6 * 3_600_000, 12 * 3_600_000, 86_400_000, 2 * 86_400_000,
 ];
 
-/** Clock-aligned (local time) ticks inside `[fromMs, toMs]`. */
-export function timeTicks(fromMs: number, toMs: number, maxTicks = 6, tzOffsetMs = new Date(fromMs).getTimezoneOffset() * 60_000): number[] {
+/**
+ * Clock-aligned (local time) ticks inside `[fromMs, toMs]`. `offsetAt` is the zone's offset at an instant, in
+ * `getTimezoneOffset()` terms (UTC minus local, in ms); the browser's own zone by default.
+ */
+export function timeTicks(
+  fromMs: number,
+  toMs: number,
+  maxTicks = 6,
+  offsetAt: (ms: number) => number = (ms) => new Date(ms).getTimezoneOffset() * 60_000
+): number[] {
   if (!(toMs > fromMs)) return [];
   const span = toMs - fromMs;
   const step = TIME_STEPS_MS.find((s) => span / s <= maxTicks) ?? TIME_STEPS_MS[TIME_STEPS_MS.length - 1] ?? 86_400_000;
-  const first = Math.ceil((fromMs - tzOffsetMs) / step) * step + tzOffsetMs;
   const ticks: number[] = [];
-  for (let t = first; t <= toMs; t += step) ticks.push(t);
+  // Walk the wall clock (local time written as if it were UTC) in clock steps and turn each wall time back into
+  // an instant with the offset in force at that instant: a range across a daylight saving change keeps its
+  // ticks on midnight or on the hour, where one offset for the whole range put half of them an hour off.
+  // Start a step early in case the offset changes right after fromMs.
+  for (let wall = Math.ceil((fromMs - offsetAt(fromMs)) / step) * step - step; ; wall += step) {
+    const t = wall + offsetAt(wall + offsetAt(wall));
+    if (t > toMs) break;
+    // In the hour a clock skips or repeats, two wall times can land on the same instant, or out of order
+    if (t >= fromMs && t > (ticks[ticks.length - 1] ?? Number.NEGATIVE_INFINITY)) ticks.push(t);
+  }
   return ticks;
 }
 

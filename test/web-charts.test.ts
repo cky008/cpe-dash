@@ -29,12 +29,52 @@ describe("web core: chart geometry", () => {
 
   it("aligns time ticks to local clock steps", () => {
     const from = Date.UTC(2026, 9, 31, 10, 7);
-    const ticks = timeTicks(from, from + 3_600_000, 6, 0);
+    const ticks = timeTicks(from, from + 3_600_000, 6, () => 0);
     assert.equal(ticks.length, 6);
     assert.equal(ticks[0], Date.UTC(2026, 9, 31, 10, 10));
     assert.equal((ticks[1] ?? 0) - (ticks[0] ?? 0), 10 * 60_000);
     assert.deepEqual(timeTicks(10, 10), []);
-    assert.ok(timeTicks(0, 400 * 86_400_000, 6, 0).length > 6);
+    assert.ok(timeTicks(0, 400 * 86_400_000, 6, () => 0).length > 6);
+    // Without an offset function, the browser's own zone: whatever it is, the ticks fall inside the range in order
+    const local = timeTicks(from, from + 86_400_000, 6);
+    assert.ok(local.length >= 4 && local.every((t, i) => t >= from && t <= from + 86_400_000 && (i === 0 || t > (local[i - 1] ?? 0))));
+  });
+
+  it("keeps day ticks on local midnight across a daylight saving change", () => {
+    // Dublin: GMT until 01:00 UTC on Sunday 29 March 2026, then IST (UTC+1); getTimezoneOffset() goes from 0 to -60
+    const springForward = Date.UTC(2026, 2, 29, 1);
+    const dublin = (ms: number): number => (ms < springForward ? 0 : -3_600_000);
+    const ticks = timeTicks(Date.UTC(2026, 2, 26, 12), Date.UTC(2026, 3, 2, 12), 7, dublin);
+    assert.deepEqual(ticks, [
+      Date.UTC(2026, 2, 27),
+      Date.UTC(2026, 2, 28),
+      Date.UTC(2026, 2, 29),
+      // Local midnight from here on is 23:00 UTC the day before
+      Date.UTC(2026, 2, 29, 23),
+      Date.UTC(2026, 2, 30, 23),
+      Date.UTC(2026, 2, 31, 23),
+      Date.UTC(2026, 3, 1, 23),
+    ]);
+    // And back in October: IST until 01:00 UTC on Sunday 25 October, then GMT
+    const fallBack = Date.UTC(2026, 9, 25, 1);
+    const autumn = (ms: number): number => (ms < fallBack ? -3_600_000 : 0);
+    assert.deepEqual(timeTicks(Date.UTC(2026, 9, 23, 12), Date.UTC(2026, 9, 27, 12), 7, autumn), [
+      Date.UTC(2026, 9, 23, 23),
+      Date.UTC(2026, 9, 24, 23),
+      Date.UTC(2026, 9, 26),
+      Date.UTC(2026, 9, 27),
+    ]);
+  });
+
+  it("never repeats or reorders an hourly tick in the hour a clock skips or repeats", () => {
+    const fallBack = Date.UTC(2026, 9, 25, 1);
+    const autumn = (ms: number): number => (ms < fallBack ? -3_600_000 : 0);
+    const ticks = timeTicks(Date.UTC(2026, 9, 24, 20), Date.UTC(2026, 9, 25, 8), 12, autumn);
+    for (let i = 1; i < ticks.length; i += 1) assert.ok((ticks[i] ?? 0) > (ticks[i - 1] ?? 0), "strictly increasing");
+    const springForward = Date.UTC(2026, 2, 29, 1);
+    const spring = (ms: number): number => (ms < springForward ? 0 : -3_600_000);
+    const springTicks = timeTicks(Date.UTC(2026, 2, 28, 20), Date.UTC(2026, 2, 29, 8), 12, spring);
+    for (let i = 1; i < springTicks.length; i += 1) assert.ok((springTicks[i] ?? 0) > (springTicks[i - 1] ?? 0), "strictly increasing");
   });
 
   it("splits series at gaps and draws monotone curves that never overshoot", () => {
