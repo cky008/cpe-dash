@@ -51,7 +51,15 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
 
   /** The button says how many go: "Delete 12 for good", or this one. */
   const purge = async (title: string, body: { uids: string[] } | { all: true }, confirmLabel: string): Promise<void> => {
-    const ok = await ctx.confirm({ title, body: [ctx.t("trash.purge_body")], confirmLabel, tone: "error" });
+    // Emptying it all is typed for, as nothing brings those messages back
+    const word = "all" in body ? ctx.t("trash.purge_all_word") : null;
+    const ok = await ctx.confirm({
+      title,
+      body: [ctx.t("trash.purge_body"), ...(word ? [ctx.t("common.type_to_confirm", { word })] : [])],
+      confirmLabel,
+      tone: "error",
+      ...(word ? { typeToConfirm: word } : {}),
+    });
     if (!ok) {
       if (!dialog.open) dialog.showModal();
       return;

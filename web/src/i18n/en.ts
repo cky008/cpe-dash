@@ -463,6 +463,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "ctl.mobile_data": "Mobile data",
   "ctl.mobile_off_title": "Turn mobile data off?",
   "ctl.mobile_off_body": "The cellular data connection drops and every LAN device loses internet until you turn it back on.",
+  "ctl.mobile_off_remote": "If you reach FengSui through this mobile connection, you lose it and can only turn mobile data back on from the local network.",
+  "ctl.mobile_off_word": "disconnect",
   "ctl.system": "System",
   "ctl.reconnect": "Redial cellular",
   "ctl.reboot": "Reboot router",
@@ -589,6 +591,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "trash.purge_all_action": "Delete {count} for good",
   "trash.purge_one_action": "Delete this one for good",
   "trash.purge_body": "This cannot be undone.",
+  "trash.purge_all_word": "delete",
   "trash.days_left": "Deleted for good in {days} days",
   "trash.last_day": "Deleted for good today",
 

@@ -266,6 +266,18 @@ export function mountControls(ctx: AppContext): { open(): void } {
   const confirmExperimental = (features: ReadonlyArray<WriteFeature>, options: Parameters<AppContext["confirm"]>[0]): Promise<boolean> =>
     ctx.confirm(unconfirmedWrite(ctx.store.state.scheduler, features) ? { ...options, body: [...options.body, ctx.t("ctl.experimental_note")] } : options);
 
+  /**
+   * Mobile data off cuts the way back for an owner who reaches FengSui over it, so a word is typed
+   * first, as for a reboot (which at least comes back on its own).
+   */
+  const mobileOffConfirm = (): Parameters<AppContext["confirm"]>[0] => ({
+    title: ctx.t("ctl.mobile_off_title"),
+    body: [ctx.t("ctl.mobile_off_body"), ctx.t("ctl.mobile_off_remote"), ctx.t("common.type_to_confirm", { word: ctx.t("ctl.mobile_off_word") })],
+    confirmLabel: ctx.t("ctl.mobile_data_off"),
+    tone: "error",
+    typeToConfirm: ctx.t("ctl.mobile_off_word"),
+  });
+
   /** On a router that does not say whether it is connected: that nothing undoes a lock that cuts the internet. */
   const blindNote = (): string[] => (reportsConnection(ctx.store.state.telemetry) ? [] : [ctx.t("heal.note_blind")]);
 
@@ -437,7 +449,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         });
       });
       off.addEventListener("click", () => {
-        void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_off_title"), body: [ctx.t("ctl.mobile_off_body")], confirmLabel: ctx.t("ctl.mobile_data_off"), tone: "warning" }).then((ok) => {
+        void confirmExperimental(["mobileData"], mobileOffConfirm()).then((ok) => {
           if (ok) runBusy(off, () => ctx.api.mobileData(false).then(() => undefined, fail));
         });
       });
@@ -790,7 +802,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             run();
             return;
           }
-          void ctx.confirm({ title: ctx.t("ctl.mobile_off_title"), body: [ctx.t("ctl.mobile_off_body")], confirmLabel: ctx.t("ctl.mobile_data_off"), tone: "warning" }).then((ok) => {
+          void ctx.confirm(mobileOffConfirm()).then((ok) => {
             if (ok) run();
             else input.checked = true;
           });

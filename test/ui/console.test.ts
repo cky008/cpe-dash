@@ -653,6 +653,14 @@ describe("the console in a browser", () => {
     await page.click("#smsSidebar [data-sms-trash=nav]");
     await page.waitUntil(`${isOpen("smsTrashDialog")} && document.querySelector('#smsTrashDialog [data-trash=restore]') !== null`, "Recently deleted with the message");
     assert.match(await page.evaluate<string>("document.getElementById('smsTrashDialog').textContent"), /Deleted for good in 29 days|Deleted for good in 30 days/);
+    // Emptying the bin loses messages for good, so it asks for a typed word first
+    await page.click("#smsTrashDialog [data-trash=purge-all]");
+    await page.waitUntil(isOpen("confirmDialog"), "the empty-the-bin confirmation");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Delete 1 for good/);
+    assert.equal(await page.evaluate<boolean>("document.getElementById('confirmOk').disabled"), true, "nothing is deleted before the word is typed");
+    await page.click("#confirmCancel");
+    await page.waitUntil(`!(${isOpen("confirmDialog")})`, "the confirmation closed");
+    assert.equal(d.stack.sms?.listTrash().length, 1, "still in the bin");
     await page.click("#smsTrashDialog [data-trash=restore]");
     await page.waitUntil("document.querySelector('#smsTrashDialog')?.textContent.includes('Nothing deleted recently')", "the bin empty again");
     await page.waitUntil(`document.querySelectorAll('#smsChatPane .bubble').length === ${bubbles}`, "the message back in its conversation");
@@ -1386,6 +1394,10 @@ describe("the console on routers of other brands", () => {
       const text = await page.evaluate<string>(confirmText);
       assert.match(text, /disconnects from the mobile network until you come back to FengSui and turn it off/);
       assert.match(text, /only turn airplane mode off from the local network/);
+      // Cutting the way back in asks for a typed word, as a reboot does
+      assert.equal(await page.evaluate<boolean>("document.getElementById('confirmOk').disabled"), true, "nothing goes on before the word is typed");
+      await page.evaluate("(() => { const box = document.getElementById('confirmTypeInput'); box.value = 'airplane'; box.dispatchEvent(new Event('input')); return true; })()");
+      assert.equal(await page.evaluate<boolean>("document.getElementById('confirmOk').disabled"), false);
       await page.click("#confirmOk");
       await until(() => demo.stack.scheduler.genericWrites.some((w) => w.feature === "airplaneSwitch"), "the airplane mode write");
       assert.deepEqual(demo.stack.scheduler.genericWrites.find((w) => w.feature === "airplaneSwitch")?.endpoints, ["openwrt:AT+CFUN"]);

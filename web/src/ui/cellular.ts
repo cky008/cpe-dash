@@ -367,7 +367,8 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
               withHelp(ctx, t("airplane"), "airplane-mode"),
               t("airplane"),
               status?.airplaneMode === true,
-              (next) => (next ? { title: t("airplane_on_title"), body: [t("airplane_on_body"), t("airplane_on_remote")], confirmLabel: t("airplane_on_action"), tone: "error" } : { title: t("airplane_off_title"), body: [t("airplane_off_body")], confirmLabel: t("airplane_off_action") }),
+              // Nothing but the local network turns it off again: a word is typed first
+              (next) => (next ? { title: t("airplane_on_title"), body: [t("airplane_on_body"), t("airplane_on_remote"), ctx.t("common.type_to_confirm", { word: t("airplane_word") })], confirmLabel: t("airplane_on_action"), tone: "error", typeToConfirm: t("airplane_word") } : { title: t("airplane_off_title"), body: [t("airplane_off_body")], confirmLabel: t("airplane_off_action") }),
               (next) => ctx.api.airplaneMode(next)
             )
           : null,

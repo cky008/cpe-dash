@@ -461,6 +461,8 @@ export const zhCN = {
   "ctl.mobile_data": "移动数据",
   "ctl.mobile_off_title": "关闭移动数据？",
   "ctl.mobile_off_body": "蜂窝数据连接将断开，局域网内所有设备都会断网，直到重新开启。",
+  "ctl.mobile_off_remote": "如果你是通过这条移动网络访问烽燧的，关闭后就连不上了，只能在局域网里重新打开。",
+  "ctl.mobile_off_word": "断网",
   "ctl.system": "系统",
   "ctl.reconnect": "重拨蜂窝数据",
   "ctl.reboot": "重启路由器",
@@ -587,6 +589,7 @@ export const zhCN = {
   "trash.purge_all_action": "彻底删除 {count} 条",
   "trash.purge_one_action": "彻底删除这条",
   "trash.purge_body": "彻底删除后无法恢复。",
+  "trash.purge_all_word": "清空",
   "trash.days_left": "{days} 天后彻底删除",
   "trash.last_day": "今天彻底删除",
 
