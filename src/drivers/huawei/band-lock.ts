@@ -7,8 +7,10 @@ import {
   validatePci,
 } from "../../rf-bounds.ts";
 import { buildXmlRequest } from "../../protocols/hilink/xml.ts";
+import { ALL_BANDS_64_HEX } from "../../band-mask.ts";
 
-export const HUAWEI_LTE_ALL_BANDS_MASK = "7fffffffffffffff";
+/** The LTE mask the H168-383 takes as "no band lock" (`src/band-mask.ts`). */
+export const HUAWEI_LTE_ALL_BANDS_MASK = ALL_BANDS_64_HEX;
 export const HUAWEI_NETWORK_ALL_BANDS_MASK = "3fffffff";
 
 export const NETWORK_MODE_AUTO = "00";

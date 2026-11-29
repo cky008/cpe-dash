@@ -435,6 +435,9 @@ describe("nradio: writes", () => {
     mock.handler = ((inner) => (req) => (req.path === "/api/device/information" ? { status: 404, text: "" } : inner(req)))(mock.handler);
     assert.equal((await client.withSession((s) => s.identify()))?.hardwareVersion, null);
     assert.deepEqual(parseNradioLockState("<response><NetworkMode>03</NetworkMode><LTEBand>5</LTEBand></response>").lteBands, [1, 3]);
+    for (const all of ["7FFFFFFFFFFFFFFF", "7fffffffffffffff", "007FFFFFFFFFFFFFFF"]) {
+      assert.equal(parseNradioLockState(`<response><NetworkMode>03</NetworkMode><LTEBand>${all}</LTEBand></response>`).lteBands, "all", all);
+    }
   });
 
   it("reports a write the bridge refuses", async () => {

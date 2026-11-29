@@ -6,7 +6,7 @@ import { type WriteCheck, settleCheck } from "../device-access.ts";
 import { type SystemStatus, percentValue } from "../router-status.ts";
 import { buildXmlRequest, getXmlTag, parseXmlError } from "../protocols/hilink/xml.ts";
 import { bandsToHex, checkCellLock, checkLockBands } from "./bands.ts";
-import { hexToBands } from "../band-mask.ts";
+import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../band-mask.ts";
 import { bandOfChannel, neighbourOf, ratOfChannel, servingModeOf } from "./cells.ts";
 import type { DriverCredentials, DriverProtocol } from "./client.ts";
 import { DriverSessionClosedError, loginUnplaced, wrongPassword } from "./login.ts";
@@ -97,7 +97,7 @@ const REFERER = "/html/content.html";
 const TOKEN = /^[0-9A-Za-z]{8,64}$/;
 
 /** Every band of a RAT, as HiLink-style modules take "no lock". */
-export const NRADIO_ALL_MASK = "7FFFFFFFFFFFFFFF";
+export const NRADIO_ALL_MASK = ALL_BANDS_64_HEX.toUpperCase();
 export const NRADIO_LTE_ALL_MASK = NRADIO_ALL_MASK;
 
 /** `NetworkMode` codes of the module's bridge: automatic, 4G only, 5G standalone only, 5G non-standalone. */
@@ -119,7 +119,7 @@ export function nradioNrMask(netMode: string): { tag: NrBandTag; hex: string } |
 
 function bandsOfMask(hex: string | null): number[] | "all" | null {
   if (hex === null) return null;
-  return hex.toUpperCase() === NRADIO_ALL_MASK ? "all" : hexToBands(hex);
+  return isAllBands64(hex) ? "all" : hexToBands(hex);
 }
 
 function maskOfBands(bands: ReadonlyArray<number> | "all"): string {
