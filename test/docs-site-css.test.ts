@@ -40,15 +40,24 @@ describe("documentation site stylesheet: contrast", () => {
   });
 });
 
-/** The declarations of the rule whose selector list ends with exactly `selector` at the start of a line. */
+/** The declarations of the first top-level rule whose selector list holds exactly `selector`. */
 function rule(selector: string): string {
-  const match = new RegExp(`(?:^|\\n)([^{}]*\\n)?${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`).exec(CSS);
-  assert.ok(match, `docs/site/site.css has no rule for ${selector}`);
-  return `${match[1] ?? ""}${selector} {${match[2] ?? ""}}`;
+  for (const match of CSS.matchAll(/(?:^|\n)([^{}@/]+)\{([^{}]*)\}/g)) {
+    if ((match[1] ?? "").split(",").some((part) => part.trim() === selector)) return match[2] ?? "";
+  }
+  assert.fail(`docs/site/site.css has no rule for ${selector}`);
 }
 
 describe("documentation site stylesheet: heading anchors", () => {
   it("shows a heading's anchor when the keyboard reaches it, not only under the mouse", () => {
     assert.match(rule(".article .anchor:focus-visible"), /opacity: 1;/);
+  });
+});
+
+describe("documentation site stylesheet: links", () => {
+  it("sets the underline off by a share of the text size and strengthens it for the keyboard as for the mouse", () => {
+    assert.match(rule(".article a"), /text-underline-offset: 0\.2em;/);
+    assert.match(rule(".article a:focus-visible"), /text-decoration-color: var\(--link\);/);
+    assert.match(rule(".article a:hover"), /text-decoration-color: var\(--link\);/);
   });
 });

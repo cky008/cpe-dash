@@ -527,9 +527,10 @@ kbd {
   color: var(--link);
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--link) 35%, transparent);
-  text-underline-offset: 3px;
+  text-underline-offset: 0.2em;
 }
-.article a:hover {
+.article a:hover,
+.article a:focus-visible {
   text-decoration-color: var(--link);
 }
 .article strong {
