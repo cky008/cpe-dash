@@ -1,9 +1,45 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { OFFLINE_AFTER_ATTEMPTS, OFFLINE_AFTER_MS, reconnectView } from "../web/src/core/freshness.ts";
+import { DEFAULT_FRAME_MS, OFFLINE_AFTER_ATTEMPTS, OFFLINE_AFTER_MS, frameInterval, freshness, readingRouter, reconnectView } from "../web/src/core/freshness.ts";
 import type { SseStatus } from "../web/src/core/sse.ts";
 
 const NOW = 1_000_000;
+const base = { capturedAtMs: NOW - 1_000, sseLive: true, reading: true, frameMs: DEFAULT_FRAME_MS, now: NOW };
+
+describe("how current the dashboard's readings are", () => {
+  it("is live while readings keep coming over a live connection from a router FengSui reads", () => {
+    assert.equal(freshness(base), "live");
+  });
+
+  it("ages after three missed readings and goes stale after six", () => {
+    assert.equal(freshness({ ...base, capturedAtMs: NOW - DEFAULT_FRAME_MS * 3 - 1 }), "aging");
+    assert.equal(freshness({ ...base, capturedAtMs: NOW - DEFAULT_FRAME_MS * 6 - 1 }), "stale");
+    // A daemon set to read every 30 s is not late after 20 s
+    assert.equal(freshness({ ...base, capturedAtMs: NOW - 20_000, frameMs: 30_000 }), "live");
+  });
+
+  it("is stale at once without a live connection, while the router is not read, or before any reading", () => {
+    assert.equal(freshness({ ...base, sseLive: false }), "stale");
+    assert.equal(freshness({ ...base, reading: false }), "stale");
+    assert.equal(freshness({ ...base, capturedAtMs: null }), "stale");
+  });
+
+  it("measures the reading interval from the last two readings, within bounds", () => {
+    assert.equal(frameInterval(null, NOW), DEFAULT_FRAME_MS);
+    assert.equal(frameInterval(NOW, NOW), DEFAULT_FRAME_MS, "the same reading twice says nothing");
+    assert.equal(frameInterval(NOW - 10_000, NOW), 10_000);
+    assert.equal(frameInterval(NOW - 100, NOW), 1_000, "a burst does not make every gap late");
+    assert.equal(frameInterval(NOW - 600_000, NOW), 60_000, "one long outage does not become the interval");
+  });
+
+  it("counts the router as read only while the session is idle or polling and nobody else is on it", () => {
+    assert.equal(readingRouter({ mode: "idle" }, null), true);
+    assert.equal(readingRouter({ mode: "polling" }, { active: false }), true);
+    assert.equal(readingRouter({ mode: "idle" }, { active: true }), false, "yielding to a human admin");
+    for (const mode of ["yielding_browser", "circuit_tripped", "cpe_unreachable", "standby_peer", "paused"] as const) assert.equal(readingRouter({ mode }, null), false, mode);
+    assert.equal(readingRouter(null, null), false);
+  });
+});
 
 describe("the lost-connection banner", () => {
   const sse = (over: Partial<SseStatus>): SseStatus => ({ state: "reconnecting", attempt: 1, nextRetryAtMs: NOW + 4_200, downSinceMs: NOW - 5_000, ...over });

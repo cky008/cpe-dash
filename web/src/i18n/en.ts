@@ -178,6 +178,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "rf.waiting": "Waiting for the first read…",
   "rf.refresh": "Refresh now",
   "rf.updated": "Updated {ago}",
+  "fresh.stale_hint": "These readings are from {time} and are not being updated",
   "rf.q4": "Excellent",
   "rf.q3": "Good",
   "rf.q2": "Fair",

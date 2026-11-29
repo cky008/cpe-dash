@@ -8,6 +8,8 @@ order: 5
 
 When you log in, you see the Dashboard. Data refreshes every 5 seconds. When reading the router, FengSui stays logged in for only a few dozen to a few hundred milliseconds and logs out immediately, so you can log into the router's own web page at any time.
 
+When the readings are not being updated, the cards turn grey, nothing on them stays green (such as Connected), and the top of the page says when the readings were taken. That happens when the page loses its live connection to FengSui, when FengSui is paused or yielding to someone else, when it cannot reach the router, or when no new reading has come for six readings' time. The signal card's "Updated" turns amber after three. After a minute without the live connection, or five attempts, the banner at the top turns from reconnecting to a red "Disconnected from FengSui".
+
 ![Dashboard (Polar Night theme)](../../screenshots/dashboard-full-jiye.webp)
 
 ## Header

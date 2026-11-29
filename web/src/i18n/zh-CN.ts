@@ -176,6 +176,7 @@ export const zhCN = {
   "rf.waiting": "等待第一次读取…",
   "rf.refresh": "立即刷新",
   "rf.updated": "更新于 {ago}",
+  "fresh.stale_hint": "这些是 {time} 读到的数据，现在没有更新",
   "rf.q4": "极好",
   "rf.q3": "良好",
   "rf.q2": "一般",

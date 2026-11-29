@@ -858,6 +858,33 @@ body {
     animation: breathe 2.8s ease-in-out infinite;
   }
 
+  /* Readings that are not being updated (lost live connection, router not read): the cards fade and
+     nothing on them stays green, so an old "connected" does not read as now */
+  #dashboardView[data-freshness="stale"] .fs-card {
+    filter: saturate(0.3);
+    opacity: 0.85;
+  }
+  #dashboardView[data-freshness="stale"] .fs-card .text-success {
+    color: inherit;
+  }
+  #dashboardView[data-freshness="aging"] [data-ago],
+  #dashboardView[data-freshness="stale"] [data-ago] {
+    color: var(--color-warning);
+  }
+  .fs-stale-note {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.75rem;
+    font-size: 0.8125rem;
+    background: color-mix(in oklab, var(--color-warning) 14%, var(--surface-solid));
+    border: 1px solid color-mix(in oklab, var(--color-warning) 40%, transparent);
+  }
+  .fs-stale-note.hidden {
+    display: none;
+  }
+
   /* Carrier-aggregation capsule */
   .fs-ca {
     display: inline-flex;

@@ -87,7 +87,8 @@ export function mountRfCard(ctx: AppContext): void {
     const telemetry = ctx.store.state.telemetry;
     const refreshBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { focusKey: "rf-refresh" } }, icon("refresh"), ctx.t("rf.refresh"));
     refreshBtn.addEventListener("click", () => refresh(refreshBtn));
-    agoLabel = h("span", { class: "text-[0.6875rem] faint hidden sm:inline" });
+    // On every width: on a phone it is the card's only sign of how old the reading is (it turns amber when stale)
+    agoLabel = h("span", { class: "text-[0.6875rem] faint", data: { ago: "" } });
 
     if (!telemetry) {
       mount(root, cardHead(ctx.t("rf.title"), agoLabel, refreshBtn), emptyState("tower", ctx.t("rf.waiting")));

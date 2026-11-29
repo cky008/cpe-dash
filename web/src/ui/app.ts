@@ -24,6 +24,7 @@ import { applyI18n, confirmDialog, describeError, showToast, watchDialogsForToas
 import type { SettingsTab } from "./settings.ts";
 import { applyTheme, watchSystemTheme } from "./theme.ts";
 import { mountTopology } from "./topology.ts";
+import { mountFreshness } from "./freshness-view.ts";
 import { mountTrafficCard } from "./traffic-card.ts";
 
 /** Scheduler status has no SSE frame of its own; this in-memory read costs the router nothing. */
@@ -337,6 +338,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       mountCharts(ctx);
       mountNeighbors(ctx);
       mountTopology(ctx);
+      mountFreshness(ctx);
       applyI18n(tr);
       // The version with the model the daemon goes by (the router may be another model than the H168-383)
       let version: string | null = null;

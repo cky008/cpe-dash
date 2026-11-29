@@ -307,6 +307,8 @@ describe("the console in a browser", () => {
     const resumeBanner = '#bannerArea [data-action="resume-connection"]';
     await page.waitUntil(`Boolean(document.querySelector(${literal(resumeBanner)}))`, "the pause banner");
     assert.match(await page.evaluate<string>(`document.getElementById(${literal("sessionPill")})?.textContent ?? ""`), /Paused/);
+    // Nothing is read while paused: the dashboard says its readings are old, on a phone too
+    await page.waitUntil(`document.getElementById('dashboardView').dataset.freshness === 'stale' && ${visible("staleNote")}`, "the readings marked as old");
     // The banner's title is announced from a region that was there before it, and the banner itself is no live region
     assert.equal(await page.evaluate<string>("document.getElementById('bannerLive').textContent"), "The connection to the router is paused");
     assert.equal(await page.evaluate<number>("document.querySelectorAll('#bannerArea [role]').length"), 0);
@@ -314,6 +316,7 @@ describe("the console in a browser", () => {
     await page.click(resumeBanner);
     await until(() => !d.stack.scheduler.getStatus().pause.active, "the daemon to resume");
     await page.waitUntil(`!document.querySelector(${literal(resumeBanner)})`, "the pause banner to go");
+    await page.waitUntil(`document.getElementById('dashboardView').dataset.freshness === 'live' && !${visible("staleNote")}`, "the readings live again", 30_000);
     assert.deepEqual(page.exceptions, []);
   });
 
