@@ -82,6 +82,10 @@ describe("the demo's node:crypto", () => {
     assert.equal(demoCrypto.pbkdf2Sync("pw", "salt", 1000, 32, "sha256").toString("hex"), nodeCrypto.pbkdf2Sync("pw", "salt", 1000, 32, "sha256").toString("hex"));
     assert.equal(demoCrypto.pbkdf2Sync("pw", "salt", 3, 70, "sha256").toString("hex"), nodeCrypto.pbkdf2Sync("pw", "salt", 3, 70, "sha256").toString("hex"));
     assert.throws(() => demoCrypto.pbkdf2Sync("pw", "salt", 1, 32, "sha512"), /not available in the demo/);
+    const derived = await new Promise<Buffer>((resolve, reject) => demoCrypto.pbkdf2("pw", "salt", 1000, 32, "sha256", (err, out) => (err ? reject(err) : resolve(Buffer.from(out)))));
+    assert.equal(derived.toString("hex"), nodeCrypto.pbkdf2Sync("pw", "salt", 1000, 32, "sha256").toString("hex"));
+    const unsupported = await new Promise<Error | null>((resolve) => demoCrypto.pbkdf2("pw", "salt", 1, 32, "sha512", (err) => resolve(err)));
+    assert.match(String(unsupported?.message), /not available in the demo/);
     const ikm = nodeCrypto.randomBytes(32);
     const salt = nodeCrypto.randomBytes(16);
     assert.equal(Buffer.from(demoCrypto.hkdfSync("sha256", ikm, salt, "info", 42)).toString("hex"), Buffer.from(nodeCrypto.hkdfSync("sha256", ikm, salt, "info", 42)).toString("hex"));

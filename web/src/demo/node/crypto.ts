@@ -282,6 +282,20 @@ export function pbkdf2Sync(password: Input, salt: Input, iterations: number, key
   return Buffer.from(out);
 }
 
+export function pbkdf2(password: Input, salt: Input, iterations: number, keylen: number, digest: string, callback: (err: Error | null, key: Buffer) => void): void {
+  // Asynchronous as Node's is (the caller awaits a callback), on the page's own thread
+  setTimeout(() => {
+    let key: Buffer;
+    try {
+      key = pbkdf2Sync(password, salt, iterations, keylen, digest);
+    } catch (err) {
+      callback(err instanceof Error ? err : new Error(String(err)), Buffer.alloc(0));
+      return;
+    }
+    callback(null, key);
+  }, 0);
+}
+
 // ── AES-256-GCM ───────────────────────────────────────────────────────────────
 
 const SBOX = ((): Uint8Array => {
@@ -675,6 +689,7 @@ export default {
   createPrivateKey,
   createPublicKey,
   hkdfSync,
+  pbkdf2,
   pbkdf2Sync,
   privateDecrypt,
   publicEncrypt,
