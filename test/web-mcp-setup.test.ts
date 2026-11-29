@@ -68,6 +68,9 @@ describe("web core: MCP setup guide", () => {
       assert.doesNotMatch(zh[key] + en[key], /<\/?[a-z][a-z0-9]*[\s>]/i, key);
     }
     assert.deepEqual(placeholders(zh.prompt_body), ["token", "url"]);
+    // The read-only token the guide creates reads every SMS: the hint says so, codes included
+    assert.match(zh.token_hint, /全部短信.*验证码/);
+    assert.match(en.token_hint, /every SMS, including verification codes/);
     for (const text of [zh.prompt_body, en.prompt_body]) {
       assert.ok(text.includes("get_cpe_session_status") && text.includes("confirm: true"), "the prompt checks the link and keeps writes behind the owner");
     }
