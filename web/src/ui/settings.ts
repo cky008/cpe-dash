@@ -81,7 +81,7 @@ import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
-import { byId, guardedBackdrop, h, icon, mount, show } from "./dom.ts";
+import { byId, fieldError, guardedBackdrop, h, icon, mount, show } from "./dom.ts";
 
 export type SettingsTab = "router" | "device" | "general" | "login" | "tokens" | "telegram" | "security" | "audit";
 
@@ -881,6 +881,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     current.addEventListener("input", () => (loginDraft.current = current.value));
     next.addEventListener("input", () => (loginDraft.next = next.value));
     repeat.addEventListener("input", () => (loginDraft.repeat = repeat.value));
+    const nextError = fieldError(next, "fs-login-next-error");
+    const repeatError = fieldError(repeat, "fs-login-repeat-error");
     const submit = h("button", { class: "btn btn-sm btn-primary rounded-lg", attrs: { type: "submit" } }, t("change_password"));
     const changedAt = summary?.login.changedAtIso;
     const form = h(
@@ -889,7 +891,9 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
       summary?.login.fromEnv ? notice(t("guide_login_env"), "pending") : null,
       field(t("current_password"), current),
       field(t("new_password"), next),
+      nextError.node,
       field(t("repeat_password"), repeat),
+      repeatError.node,
       h(
         "div",
         { class: "flex items-center justify-between gap-2" },
@@ -900,8 +904,10 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const problem = passwordProblem(next.value, repeat.value);
+      nextError.say(problem === "short" ? t("password_short") : null);
+      repeatError.say(problem === "mismatch" ? t("password_mismatch") : null);
       if (problem) {
-        ctx.toast(t(problem === "short" ? "password_short" : "password_mismatch"), "warning");
+        (problem === "short" ? next : repeat).focus();
         return;
       }
       submit.disabled = true;
@@ -1274,22 +1280,25 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     const box = h("input", { class: "input input-sm rounded-lg w-28 num", attrs: { type: "number", step: "1", min: String(off ? 0 : range.min), max: String(range.max), "aria-label": label }, data: { setting: key } });
     box.value = String(entry.value);
     box.disabled = behaviourQueue.busy;
+    // A value out of range is said beside the box and stays there to be corrected
+    const error = fieldError(box, `fs-setting-${key}-error`);
     box.addEventListener("change", () => {
       const value = Number(box.value);
       if (box.value.trim() === "" || value === entry.value) {
         box.value = String(entry.value);
+        error.say(null);
         return;
       }
       if (!Number.isInteger(value) || !((off && value === 0) || (value >= range.min && value <= range.max))) {
-        ctx.toast(t(off ? "number_range_off" : "number_range", { min: range.min, max: range.max }), "warning");
-        box.value = String(entry.value);
+        error.say(t(off ? "number_range_off" : "number_range", { min: range.min, max: range.max }));
         return;
       }
+      error.say(null);
       box.disabled = true;
       saveAsked(key, { [key]: value } as BehaviourOverrides, value);
     });
     const envShown = off && entry.envValue === 0 ? t("off") : `${entry.envValue} ${unit}`;
-    return settingBlock(label, h("div", { class: "flex items-center gap-2" }, box, h("span", { class: "text-xs muted" }, unit)), h("p", { class: "text-xs muted" }, note), sourceLine(key, envShown));
+    return settingBlock(label, h("div", { class: "flex items-center gap-2" }, box, h("span", { class: "text-xs muted" }, unit)), error.node, h("p", { class: "text-xs muted" }, note), sourceLine(key, envShown));
   };
 
   const countryRow = (): HTMLElement | null => {
@@ -1300,18 +1309,19 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     box.setAttribute("aria-label", t("country_code"));
     box.dataset["setting"] = "defaultCountryCode";
     box.disabled = behaviourQueue.busy;
+    const error = fieldError(box, "fs-setting-defaultCountryCode-error");
     box.addEventListener("change", () => {
       const raw = box.value.trim();
-      if (raw === entry.value) return;
+      if (raw === entry.value) return error.say(null);
       if (raw !== "" && !/^\+?\d{1,4}$/.test(raw)) {
-        ctx.toast(t("country_invalid"), "warning");
-        box.value = entry.value;
+        error.say(t("country_invalid"));
         return;
       }
+      error.say(null);
       box.disabled = true;
       saveBehaviour({ defaultCountryCode: raw });
     });
-    return settingBlock(t("country_code"), box, h("p", { class: "text-xs muted" }, t("country_code_note")), sourceLine("defaultCountryCode", entry.envValue || t("country_placeholder")));
+    return settingBlock(t("country_code"), box, error.node, h("p", { class: "text-xs muted" }, t("country_code_note")), sourceLine("defaultCountryCode", entry.envValue || t("country_placeholder")));
   };
 
   const group = (title: string, ...rows: Array<HTMLElement | null>): HTMLElement =>

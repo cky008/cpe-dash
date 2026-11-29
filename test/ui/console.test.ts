@@ -427,6 +427,24 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("says a wrong value beside its field and keeps what was typed there to correct", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "General");
+    const box = `document.querySelector('#settingsDialog input[data-setting="wanReconnectAfterMin"]')`;
+    await page.evaluate(`(() => { const box = ${box}; box.value = '99999'; box.dispatchEvent(new Event('change')); return true; })()`);
+    await page.waitUntil(`${box}.getAttribute('aria-invalid') === 'true'`, "the box marked wrong");
+    assert.equal(await page.evaluate<string>(`${box}.value`), "99999", "what was typed stays");
+    assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).textContent`), /whole number from 1 to 1440, or 0 for off/);
+    assert.notEqual(d.stack.settings.behaviourOverrides.wanReconnectAfterMin, 99999);
+    await openSettings(page, "Password");
+    await page.evaluate(`(() => { for (const [i, v] of [[1, 'short'], [2, 'short']]) { const box = document.querySelectorAll('#settingsDialog input[type="password"]')[i]; box.value = v; box.dispatchEvent(new Event('input')); } document.querySelector('#settingsDialog form').requestSubmit(); return true; })()`);
+    const next = `document.querySelectorAll('#settingsDialog input[type="password"]')[1]`;
+    await page.waitUntil(`${next}.getAttribute('aria-invalid') === 'true'`, "the new password marked too short");
+    assert.match(await page.evaluate<string>(`document.getElementById(${next}.getAttribute('aria-describedby')).textContent`), /at least 10 characters/);
+    await closeDialogs(page);
+  });
+
   it("lists the Telegram chats with how they were linked and unlinks one", async () => {
     const d = live();
     const bot = d.stack.telegramBot;

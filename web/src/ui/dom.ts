@@ -58,6 +58,29 @@ export function modalBackdrop(label: string): HTMLFormElement {
   return h("form", { class: "modal-backdrop", attrs: { method: "dialog" } }, h("button", { attrs: { tabindex: "-1" } }, label));
 }
 
+/**
+ * A field's own error line, tied to the field (`aria-invalid`, `aria-describedby`) so it is read with
+ * it; `say(null)` takes it away. What was typed stays in the field.
+ */
+export function fieldError(control: HTMLElement, id: string): { node: HTMLElement; say(text: string | null): void } {
+  const node = h("p", { class: "text-xs text-error hidden", attrs: { id, "aria-live": "polite" } });
+  return {
+    node,
+    say(text: string | null): void {
+      node.textContent = text ?? "";
+      node.classList.toggle("hidden", text === null);
+      control.classList.toggle("input-error", text !== null);
+      if (text === null) {
+        control.removeAttribute("aria-invalid");
+        control.removeAttribute("aria-describedby");
+      } else {
+        control.setAttribute("aria-invalid", "true");
+        control.setAttribute("aria-describedby", id);
+      }
+    },
+  };
+}
+
 /** A click-outside layer for a dialog that may hold unsaved work: `onClick` decides whether it closes. */
 export function guardedBackdrop(label: string, onClick: () => void): HTMLDivElement {
   return h("div", { class: "modal-backdrop" }, h("button", { attrs: { type: "button", tabindex: "-1" }, on: { click: onClick } }, label));

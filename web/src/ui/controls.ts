@@ -12,7 +12,7 @@ import { bandLabel } from "../core/rf.ts";
 import { lockRollbackNote, reportsConnection, selfHealRows } from "../core/self-heal-view.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
-import { type Child, byId, h, icon, modalBackdrop, mount } from "./dom.ts";
+import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "./health-card.ts";
 import { runBusy } from "./widgets.ts";
 import type { HelpTopicId } from "../core/help.ts";
@@ -545,11 +545,15 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const dmzInput = h("input", { class: "input input-sm rounded-lg num w-36", attrs: { type: "text", inputmode: "decimal", placeholder: "192.168.8.10", "aria-label": ctx.t("ctl.dmz_ip") } });
     dmzInput.value = settings?.dmzIpAddress ?? "";
     dmzInput.disabled = noSettings;
+    // A wrong address is said beside the field, which keeps what was typed
+    const dmzError = fieldError(dmzInput, "fs-dmz-error");
+    dmzInput.addEventListener("input", () => dmzError.say(null));
     const dmzToggle = toggle(settings?.dmzEnabled ?? false, noSettings, (next, input) => {
       const ip = dmzInput.value.trim();
       if (next && (!ip || !IPV4_RE.test(ip))) {
         input.checked = false;
-        ctx.toast(ctx.t("ctl.dmz_invalid"), "warning");
+        dmzError.say(ctx.t("ctl.dmz_invalid"));
+        dmzInput.focus();
         return;
       }
       void ctx
@@ -609,6 +613,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         })
       ),
       h("div", { class: "flex items-center gap-2 py-1.5 border-b border-dashed border-base-content/10" }, h("span", { class: "text-sm flex-1" }, withHelp(ctx, ctx.t("ctl.dmz"), "dmz")), dmzInput, dmzToggle),
+      dmzError.node,
       ...FIREWALL_SWITCHES.map(([key, label, help]) => {
         const conf = FIREWALL_CONFIRM[key];
         return switchRow(
