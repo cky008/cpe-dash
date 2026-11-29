@@ -28,10 +28,11 @@ import {
   verifyLockState,
 } from "./cpe-domain.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
-import { type RouterBackend, type SavedBandSetting, SessionBackend, type WanRepairOutcome } from "./router-backend.ts";
+import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
-import type { ControlSummary, MutexSessionScheduler } from "./scheduler.ts";
+import type { ControlSummary, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
+import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 
 export interface AccessControlResult {
@@ -43,7 +44,7 @@ export interface AccessControlResult {
   alsoBlocked: string[];
 }
 
-export type { SavedBandSetting, WanRepairOutcome } from "./router-backend.ts";
+export type { SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
 
 export interface CpeControlServiceOptions {
   scheduler: MutexSessionScheduler;

@@ -25,17 +25,29 @@ import {
   type RouterSettingsSnapshot,
   type SecurityUpdateCommand,
   type TerminalTopologySnapshot,
-  type WanRepairSkipReason,
 } from "./cpe-domain.ts";
 import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
-import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { RouterDriver, RouterSession, SessionlessRead } from "./router-session.ts";
-import type { ControlSummary, MutexSessionScheduler, SchedulerPriority, WriteContext } from "./scheduler.ts";
+import type {
+  BandLockOutcome,
+  ControlSummary,
+  LinkChangeOutcome,
+  LockContext,
+  LockOutcome,
+  RollbackRequest,
+  SchedulerPriority,
+  SmsListRequest,
+  SmsListing,
+  SmsSendOutcome,
+  SmsUnreadPeek,
+  WanRepairOutcome,
+  WriteContext,
+} from "./router-contract.ts";
+import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "./sms/submission.ts";
-import type { SmsAbilities, SmsFetchResult, SmsSendResult, SmsWireMessage } from "./sms/types.ts";
 
 /**
  * What FengSui asks of a router, whatever its brand: one verb per thing the daemon reads or writes,
@@ -176,109 +188,12 @@ export interface RouterBackend {
   sendUssd(request: UssdRequest, summary: ControlSummary): Promise<UssdAnswer>;
 }
 
-/** A change that may cut the WAN, with the value the setting had right before it. */
-export interface LinkChangeOutcome<T> {
-  /** Read in the write's own session before it wrote (`null`: the router did not say, so nothing can be put back). */
-  previous: T | null;
-}
-
 export interface ReadRequest {
   ignoreCooldown?: boolean | undefined;
 }
 
-export interface SmsListRequest {
-  /** `full`: every stored message; `incremental`: the newest (a family that lists everything at once answers with all of them). */
-  mode: "incremental" | "full";
-  /** How many of the newest inbox messages an incremental listing asks for. */
-  recentCount: number;
-  /** Where the router lists per conversation: whether the conversation of `latest` is fetched as well. */
-  expandThread: (latest: SmsWireMessage) => boolean;
-  priority: SchedulerPriority;
-}
-
-export interface SmsListing extends SmsFetchResult {
-  /** Every message the router stores is in `messages`: what is missing from it is gone from the router. */
-  complete: boolean;
-  /**
-   * Who keeps a message's read state. `router`: the router does, and FengSui follows it. `fengsui`:
-   * the router's interface cannot mark a message read, or marks every one it lists, so the state
-   * FengSui holds is the one that counts.
-   */
-  readState: "router" | "fengsui";
-  /** What this router's interface can do besides reading, learnt in the same session. */
-  abilities: SmsAbilities;
-}
-
-export interface SmsUnreadPeek {
-  unreadMessages: number;
-  storageFull: boolean;
-}
-
-export interface SmsSendOutcome {
-  result: SmsSendResult;
-  /** Per recipient, the router's own copies read back in the session (empty: none read). */
-  readBack: ReadonlyMap<string, SmsWireMessage[]>;
-  /**
-   * The router keeps a copy of what it sends, so the next sync brings it. `false`: it keeps none, and
-   * the copy FengSui holds is the only one.
-   */
-  routerKeepsSent: boolean;
-}
-
-/** What a band lock may need of the daemon's own records (read inside the write's session, never before it queues). */
-export interface LockContext {
-  /** The lock state FengSui last applied. */
-  previousLock(): PersistedLockState;
-  /** The latest poll. */
-  cachedTelemetry(): GlobalTelemetrySnapshot | null;
-}
-
 /** Commits a lock state and words the write for the broadcast and the audit log. */
 export type LockSummary = (state: PersistedLockState) => ControlSummary;
-
-export interface LockOutcome {
-  state: PersistedLockState;
-  /**
-   * The lock went out as an experimental write (a router nobody verified): whoever asked for it, it
-   * is watched, and undone if the WAN stays down.
-   */
-  experimental: boolean;
-}
-
-export interface BandLockOutcome extends LockOutcome {
-  /** The band setting the router had right before the lock (`null`: none to write back), what that undo writes back. */
-  saved: SavedBandSetting | null;
-}
-
-/**
- * A band setting read in a band lock's own session right before the lock: the LTE bands, and the NR
- * bands and the network mode where the lock changes them (a part the lock leaves alone is left out,
- * and stays as it is when the setting is written back).
- */
-export interface SavedBandSetting {
-  /** The LTE bands, as a hexadecimal band mask (`bandsToHex`). */
-  lteMask: string;
-  /** The NR bands: `"all"` or a hexadecimal band mask. */
-  nrMask?: string;
-  networkMode?: DriverNetworkMode;
-}
-
-export interface RollbackRequest {
-  /** `updatedAtIso` of the lock the rollback is for. */
-  lockUpdatedAtIso: string;
-  /** The band setting to write back instead of clearing every lock. */
-  restore?: SavedBandSetting | undefined;
-  /** The lock state FengSui holds now (a lock queued before the rollback may have replaced the one it is for). */
-  currentLock(): PersistedLockState;
-}
-
-/**
- * Result of an automatic WAN repair: written, or skipped for the reason read inside the session
- * (`lock_changed`: the lock to roll back was replaced while the rollback waited in the queue;
- * `airplane_mode`: the radio was switched off on purpose).
- */
-/** `restored`: a lock rollback wrote the saved band setting back (left out: every lock was cleared, or another repair). */
-export type WanRepairOutcome = { applied: true; lockState?: PersistedLockState; restored?: true } | { applied: false; skipped: WanRepairSkipReason | "lock_changed" | "airplane_mode" };
 
 /** The write that puts each kind of link change back, filed under the setting's own feature. */
 const LINK_REVERTS: Readonly<Record<LinkChange["kind"], ControlAction>> = {

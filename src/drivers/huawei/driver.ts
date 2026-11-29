@@ -33,9 +33,21 @@ import {
   readWanRepairBlockerTolerant,
 } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
-import type { BandLockOutcome, LinkChangeOutcome, LockContext, LockOutcome, RollbackRequest, SmsListRequest, SmsListing, SmsSendOutcome, SmsUnreadPeek, WanRepairOutcome } from "../../router-backend.ts";
+import type {
+  BandLockOutcome,
+  LinkChangeOutcome,
+  LockContext,
+  LockOutcome,
+  LoginFreeProbe,
+  RollbackRequest,
+  SmsListRequest,
+  SmsListing,
+  SmsSendOutcome,
+  SmsUnreadPeek,
+  WanRepairOutcome,
+  WriteContext,
+} from "../../router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../../router-session.ts";
-import type { MutexSessionScheduler, WriteContext } from "../../scheduler.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
@@ -386,7 +398,7 @@ export const huaweiDriver: RouterDriver = {
     if (mode === "hybrid") throw new CpeControlValidationError('This router\'s antenna has no "hybrid" mode: choose auto, internal or external');
   },
   /** `GET /api/monitoring/check-notifications`, which the router answers without a login. */
-  peekSmsUnread(scheduler: Pick<MutexSessionScheduler, "probePublic">): Promise<SmsUnreadPeek> {
+  peekSmsUnread(scheduler: LoginFreeProbe): Promise<SmsUnreadPeek> {
     return checkSmsNotifications(scheduler);
   },
 };

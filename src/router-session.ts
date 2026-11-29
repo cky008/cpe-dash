@@ -29,9 +29,21 @@ import type { DeviceAccess } from "./device-access.ts";
 import type { ReadSection, WriteFeature } from "./features.ts";
 import type { DeviceProbeResult, LoginScheme, ProbeOrigin, TokenFlow } from "./device-profile.ts";
 import type { DiscoverySession } from "./endpoint-discovery.ts";
-import type { BandLockOutcome, LinkChangeOutcome, LockContext, LockOutcome, RollbackRequest, SmsListRequest, SmsListing, SmsSendOutcome, SmsUnreadPeek, WanRepairOutcome } from "./router-backend.ts";
+import type {
+  BandLockOutcome,
+  LinkChangeOutcome,
+  LockContext,
+  LockOutcome,
+  LoginFreeProbe,
+  RollbackRequest,
+  SmsListRequest,
+  SmsListing,
+  SmsSendOutcome,
+  SmsUnreadPeek,
+  WanRepairOutcome,
+  WriteContext,
+} from "./router-contract.ts";
 import type { RouterFamily } from "./router-family.ts";
-import type { MutexSessionScheduler, WriteContext } from "./scheduler.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "./sms/submission.ts";
 
 /**
@@ -142,5 +154,5 @@ export interface RouterDriver {
   checkSms?(prepared: PreparedSmsSubmission, device: DeviceAccess): void;
   checkAntennaMode?(mode: AntennaModeName): void;
   /** The unread count the router gives without a login (left out: it gives none). */
-  peekSmsUnread?(scheduler: Pick<MutexSessionScheduler, "probePublic">): Promise<SmsUnreadPeek | null>;
+  peekSmsUnread?(scheduler: LoginFreeProbe): Promise<SmsUnreadPeek | null>;
 }

@@ -1,7 +1,7 @@
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { CpeApiError } from "../../session-errors.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
-import type { MutexSessionScheduler } from "../../scheduler.ts";
+import type { LoginFreeProbe } from "../../router-contract.ts";
 import { PreEscapedXmlText, formatHuaweiDate, getXmlBlocks, getXmlTag } from "../../protocols/hilink/xml.ts";
 import { parseSmsCounters, parseSmsCountersOrNull, parseSmsMessageBlock } from "../../protocols/hilink/sms.ts";
 import { type PreparedSmsSubmission, type SubmitSmsOptions, unconfirmedSendResult } from "../../sms/submission.ts";
@@ -38,7 +38,7 @@ export async function readSmsCounters(session: EphemeralCpeSession): Promise<Sms
  * without occupying the admin session (usable while yielding to a human browser session).
  */
 export async function checkSmsNotifications(
-  scheduler: Pick<MutexSessionScheduler, "probePublic">
+  scheduler: LoginFreeProbe
 ): Promise<{ unreadMessages: number; storageFull: boolean }> {
   const xml = await scheduler.probePublic("/api/monitoring/check-notifications");
   return {

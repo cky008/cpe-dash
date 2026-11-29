@@ -14,6 +14,7 @@ import { normalizeCpeUrl } from "./config.ts";
 import { type ConnectionPauseStatus, PAUSE_MAX_MINUTES, type PauseBlock, checkPauseMinutes, isPauseRecord } from "./connection-pause.ts";
 import { detectRouterFamily } from "./drivers/detect.ts";
 import type { RouterCertificate } from "./router-trust.ts";
+import type { ControlSummary, PublicProbePath, SchedulerPriority, WriteContext } from "./router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext } from "./router-session.ts";
 import type { SessionClient } from "./session-client.ts";
 import { type AlertEventRecord, type EncryptedStateStore, MAX_GENERIC_WRITES } from "./state-store.ts";
@@ -28,8 +29,6 @@ export type SchedulerMode =
   | "standby_peer"
   /** Its owner paused the connection (Settings → Router): no session, no request, until the pause ends. */
   | "paused";
-
-export type SchedulerPriority = "high" | "normal" | "low";
 
 export interface AvoidanceBroadcastPayload {
   active: boolean;
@@ -49,17 +48,6 @@ export interface ControlAppliedEvent {
   lockState?: PersistedLockState;
   /** Only a generic write on a model nobody verified (phase 3): the endpoints it wrote and its read-back. */
   check?: WriteCheck;
-}
-
-/**
- * What a write learns in its own session, once the gate looked at the model right before it: whether
- * the router is a model nobody verified (then only the generic implementation may write, `generic`),
- * the LTE bands such a band lock may use, and the check the generic write fills in as it goes.
- */
-export interface WriteContext {
-  readonly generic: boolean;
-  readonly lteBands: ReadonlyArray<number> | null;
-  readonly check: WriteCheck;
 }
 
 /** A redial or reboot counts as done once a poll shows the connection or uptime started after it (seconds of clock slack). */
@@ -381,16 +369,6 @@ export class SchedulerStoppedError extends Error {
     this.interrupted = interrupted;
   }
 }
-
-export interface ControlSummary {
-  zh: string;
-  en: string;
-  /** Attached to the `control:applied` event (RF lock controls). */
-  lockState?: PersistedLockState;
-}
-
-/** Login-free CPE endpoints that may be probed outside the admin session (no queue, no slot). */
-export type PublicProbePath = "/api/monitoring/check-notifications";
 
 interface QueuedTask<T> {
   priority: SchedulerPriority;

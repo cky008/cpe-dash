@@ -9,7 +9,7 @@ import { DeviceAccess, newWriteCheck } from "../src/device-access.ts";
 import { HilinkRouterSession, huaweiDriver } from "../src/drivers/huawei/driver.ts";
 import type { VerifiedFeature } from "../src/firmware.ts";
 import type { RouterSessionContext } from "../src/router-session.ts";
-import type { WriteContext } from "../src/scheduler.ts";
+import type { WriteContext } from "../src/router-contract.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 
 /**

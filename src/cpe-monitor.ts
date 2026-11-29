@@ -6,8 +6,9 @@ import type { DeviceProbeResult } from "./device-profile.ts";
 import type { ReadSection } from "./features.ts";
 import type { DiscoveredEndpoint } from "./endpoint-discovery.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
+import type { SchedulerPriority } from "./router-contract.ts";
 import type { RouterFamily } from "./router-family.ts";
-import type { MutexSessionScheduler, SchedulerPriority } from "./scheduler.ts";
+import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 import type {
   TimeSeriesQueryParams,

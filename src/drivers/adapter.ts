@@ -34,10 +34,20 @@ import {
 import type { DeviceAccess, WriteCheck } from "../device-access.ts";
 import { CELLULAR_WRITE_FEATURES, type WriteFeature } from "../features.ts";
 import type { DeviceProbeResult, ProbeOrigin } from "../device-profile.ts";
-import type { BandLockOutcome, LinkChangeOutcome, LockContext, LockOutcome, RollbackRequest, SavedBandSetting, SmsListing, SmsSendOutcome, WanRepairOutcome } from "../router-backend.ts";
+import type {
+  BandLockOutcome,
+  LinkChangeOutcome,
+  LockContext,
+  LockOutcome,
+  RollbackRequest,
+  SavedBandSetting,
+  SmsListing,
+  SmsSendOutcome,
+  WanRepairOutcome,
+  WriteContext,
+} from "../router-contract.ts";
 import { type DriverFamily, ROUTER_FAMILY_FACTS, familyWritesAnywhere, unnamedModel } from "../router-family.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../router-session.ts";
-import type { WriteContext } from "../scheduler.ts";
 import type { LanHttp } from "../protocols/transport.ts";
 import { raceSignal } from "../session-client.ts";
 import { CpeApiError } from "../session-errors.ts";
