@@ -106,24 +106,26 @@ describe("docs Markdown renderer (scripts/markdown.ts)", () => {
   it("rewrites links and images through the caller, refuses script URLs and marks external links", () => {
     const { html } = renderMarkdown("See [install](install.md#docker), [GitHub](https://github.com/cky008/cpe-dash), [bad](javascript:alert(1)).\n\n![The dashboard](../../screenshots/dashboard.webp)", {
       link: (href) => (href.endsWith(".md") || href.includes(".md#") ? href.replace(/\.md/, "/") : href),
-      image: (src) => `assets/${src.split("/").pop() ?? ""}`,
+      image: (src) => ({ src: `assets/${src.split("/").pop() ?? ""}`, width: 1440, height: 900 }),
     });
     assert.ok(html.includes('<a href="install/#docker">install</a>'));
     assert.ok(html.includes('<a href="https://github.com/cky008/cpe-dash" rel="noopener" target="_blank">GitHub</a>'));
     assert.ok(html.includes("bad"));
     assert.doesNotMatch(html, /javascript:/);
-    assert.ok(html.includes('<figure><img src="assets/dashboard.webp" alt="The dashboard" loading="lazy"><figcaption>The dashboard</figcaption></figure>'));
+    assert.ok(html.includes('<figure><img src="assets/dashboard.webp" width="1440" height="900" alt="The dashboard" loading="lazy" decoding="async"><figcaption>The dashboard</figcaption></figure>'));
+    // The caller's size reserves the image's space before it loads; without a caller there is none to give
+    assert.ok(renderMarkdown("![A](a.webp)").html.includes('<img src="a.webp" alt="A" loading="lazy" decoding="async">'));
   });
 
   it("shows a standalone image as inline markup where the page gives some (a diagram), with its caption", () => {
     const svg = '<svg role="img"><title>Layers</title></svg>';
     const { html, text } = renderMarkdown("![The layers](../diagrams/zh/layers.svg)\n\n![The console](../screenshots/dashboard.webp)", {
       figure: (src) => (src.endsWith(".svg") ? svg : null),
-      image: (src) => `assets/${src.split("/").pop() ?? ""}`,
+      image: (src) => ({ src: `assets/${src.split("/").pop() ?? ""}`, width: 1440, height: 900 }),
     });
     assert.ok(html.includes(`<figure class="diagram">${svg}<figcaption>The layers</figcaption></figure>`));
     // Not a diagram: the image as before
-    assert.ok(html.includes('<figure><img src="assets/dashboard.webp" alt="The console" loading="lazy"><figcaption>The console</figcaption></figure>'));
+    assert.ok(html.includes('<figure><img src="assets/dashboard.webp" width="1440" height="900" alt="The console" loading="lazy" decoding="async"><figcaption>The console</figcaption></figure>'));
     assert.ok(text.includes("The layers"), "the caption is searchable");
   });
 

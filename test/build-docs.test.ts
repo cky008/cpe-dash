@@ -316,6 +316,15 @@ describe("documentation site (scripts/build-docs.ts)", () => {
     assert.deepEqual(webpSize(fs.readFileSync("docs/screenshots/dashboard-sujian.webp")), { width: 1440, height: 900 });
     const home = fs.readFileSync(path.join(site, "index.html"), "utf8");
     for (const m of home.matchAll(/<img [^>]*>/g)) assert.match(m[0], /width="\d+" height="\d+"/);
+    // The guide's screenshots too, read through the Markdown image hook
+    const guide = fs.readFileSync(path.join(site, "docs", "dashboard", "index.html"), "utf8");
+    const shots = [...guide.matchAll(/<img [^>]*>/g)].map((m) => m[0]);
+    assert.ok(shots.length > 0);
+    for (const tag of shots) {
+      const name = /screenshots\/([\w.-]+\.webp)"/.exec(tag)?.[1] ?? "";
+      const { width, height } = webpSize(fs.readFileSync(path.join("docs", "screenshots", name)));
+      assert.ok(tag.includes(` width="${width}" height="${height}"`), tag);
+    }
     assert.throws(() => webpSize(Buffer.from("RIFF\0\0\0\0WEBPABCD")), /not a WebP/);
   });
 });

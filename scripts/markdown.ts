@@ -29,8 +29,8 @@ export interface RenderOptions {
   locale?: "zh-CN" | "en";
   /** Rewrite a link target (e.g. `install.md#docker` -> `../install/#docker`). */
   link?: (href: string) => string;
-  /** Rewrite an image source to the published asset path. */
-  image?: (src: string) => string;
+  /** The published asset path of an image and its size, which reserves its space before it loads. */
+  image?: (src: string) => { src: string; width: number; height: number };
   /**
    * Markup to show in place of an image that stands alone in its paragraph (an inline diagram, which
    * follows the page's colours); `null`: the image as usual.
@@ -104,7 +104,11 @@ function renderInline(src: string, opts: RenderOptions): InlineResult {
       if (m) {
         const alt = m[1] ?? "";
         const target = safeHref(m[2] ?? "");
-        if (target !== null) html += `<img src="${escapeHtml(opts.image ? opts.image(target) : target)}" alt="${escapeHtml(alt)}" loading="lazy">`;
+        if (target !== null) {
+          const img = opts.image?.(target);
+          const size = img ? ` width="${img.width}" height="${img.height}"` : "";
+          html += `<img src="${escapeHtml(img?.src ?? target)}"${size} alt="${escapeHtml(alt)}" loading="lazy" decoding="async">`;
+        }
         text += alt;
         i += m[0].length;
         continue;

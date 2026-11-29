@@ -341,8 +341,7 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
           const repoPath = path.posix.normalize(path.posix.join(path.posix.dirname(page.file), src));
           const m = /^docs\/screenshots\/([\w.-]+\.webp)$/.exec(repoPath);
           if (!m) throw new Error(`${page.file}: images must come from docs/screenshots (${src})`);
-          useImage(m[1] ?? "");
-          return `${toRoot(pageRel)}assets/screenshots/${m[1]}`;
+          return { src: `${toRoot(pageRel)}assets/screenshots/${m[1]}`, ...useImage(m[1] ?? "") };
         },
       });
       return { ...page, html: r.html, headings: r.headings, text: r.text, sections: r.sections };
