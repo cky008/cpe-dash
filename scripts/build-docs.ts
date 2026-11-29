@@ -72,6 +72,8 @@ const UI = {
     previous: "上一页",
     next: "下一页",
     edit: "在 GitHub 上编辑此页",
+    unreleasedTitle: "尚未发布的改动",
+    unreleased: "本页按 main 分支生成，可能写到了还没有发布的改动。当前发布版本是 {version}，它的改动见",
     skip: "跳到正文",
     footerDocs: "文档",
     footerProject: "项目",
@@ -108,6 +110,8 @@ const UI = {
     previous: "Previous",
     next: "Next",
     edit: "Edit this page on GitHub",
+    unreleasedTitle: "Unreleased changes",
+    unreleased: "This page is built from the main branch and may describe changes not released yet. The current release is {version}; what it holds is in",
     skip: "Skip to content",
     footerDocs: "Docs",
     footerProject: "Project",
@@ -194,6 +198,18 @@ export function webpSize(bytes: Buffer): { width: number; height: number } {
   throw new Error("not a WebP image");
 }
 
+/**
+ * Whether CHANGELOG.md's `## [Unreleased]` section lists a change: the site is built from main, which can be ahead of
+ * the image people run, so its pages then say so.
+ */
+export function hasUnreleasedChanges(changelog: string): boolean {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => line.startsWith("## [Unreleased]"));
+  if (start < 0) return false;
+  const next = lines.findIndex((line, i) => i > start && line.startsWith("## ["));
+  return lines.slice(start + 1, next < 0 ? lines.length : next).some((line) => line.startsWith("- "));
+}
+
 function loadPages(root: string, dir: string): GuidePage[] {
   const folder = path.join(root, "docs", "guide", dir);
   return fs
@@ -271,6 +287,7 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
   const siteUrl = opts.siteUrl ? opts.siteUrl.replace(/\/?$/, "/") : null;
   if (siteUrl !== null && !/^https:\/\/[^/\s]+\/(?:[^\s]*)$/.test(siteUrl)) throw new Error(`DOCS_SITE_URL must be an https URL, got ${siteUrl}`);
   const version = (JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { version: string }).version;
+  const unreleased = hasUnreleasedChanges(fs.readFileSync(path.join(root, "CHANGELOG.md"), "utf8"));
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(out, "assets", "screenshots"), { recursive: true });
 
@@ -546,6 +563,7 @@ ${searchDialog}
     <p class="faint text-sm font-medium">${e(page.section)}</p>
     <h1 class="mt-2">${e(page.title)}</h1>
     <p class="description">${e(page.description)}</p>
+    ${unreleased ? `<div class="callout callout-note" role="note" data-unreleased><p class="callout-title">${ui.unreleasedTitle}</p><p>${e(ui.unreleased.replace("{version}", `v${version}`))} <a href="${REPO_URL}/releases/tag/v${e(version)}" rel="noopener" target="_blank">v${e(version)}</a>.</p></div>` : ""}
     ${page.html}
     ${pager}
     <p class="faint text-sm mt-10"><a class="hover:underline" href="${REPO_URL}/edit/main/${page.file}" rel="noopener" target="_blank">${ui.edit}</a></p>

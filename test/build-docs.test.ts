@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
-import { SPECULATION_RULES, buildDocsSite, inlineDiagram, webpSize } from "../scripts/build-docs.ts";
+import { SPECULATION_RULES, buildDocsSite, hasUnreleasedChanges, inlineDiagram, webpSize } from "../scripts/build-docs.ts";
 import { escapeHtml } from "../scripts/markdown.ts";
 import { SHOWCASE_THEMES, showcaseImage } from "../scripts/site-home.ts";
 import { THEME_META } from "../web/src/core/prefs.ts";
@@ -317,6 +317,27 @@ describe("documentation site (scripts/build-docs.ts)", () => {
       const chips = [...home.matchAll(/<button type="button" class="theme-chip"[^>]*>(.*?)<\/button>/g)].map((m) => m[1]?.replace(/<[^>]+>[^<]*<\/span>/, ""));
       assert.deepEqual(chips, SHOWCASE_THEMES.map((id) => THEME_NAMES[locale][id]), rel);
     }
+  });
+
+  it("tells readers of a guide page built ahead of the release which version they run, in both languages", () => {
+    assert.equal(hasUnreleasedChanges("# Changelog\n\n## [Unreleased]\n\n## [1.2.3] — 2026-01-01\n\n- shipped\n"), false);
+    assert.equal(hasUnreleasedChanges("## [Unreleased]\n\n### Fixed\n- **A fix.** Details.\n\n## [1.2.3]\n"), true);
+    assert.equal(hasUnreleasedChanges("## [1.2.3]\n- shipped\n"), false);
+    const ahead = hasUnreleasedChanges(fs.readFileSync("CHANGELOG.md", "utf8"));
+    const { version } = JSON.parse(fs.readFileSync("package.json", "utf8")) as { version: string };
+    for (const [file, words] of [
+      [path.join(plain, "docs", "install", "index.html"), "当前发布版本是"],
+      [path.join(plain, "en", "docs", "install", "index.html"), "The current release is"],
+    ] as const) {
+      const html = fs.readFileSync(file, "utf8");
+      assert.equal(html.includes("data-unreleased"), ahead, file);
+      if (ahead) {
+        assert.ok(html.includes(words), file);
+        assert.ok(html.includes(`/releases/tag/v${version}"`), file);
+      }
+    }
+    // The home page is not a guide page and stays as it is
+    assert.ok(!fs.readFileSync(path.join(plain, "index.html"), "utf8").includes("data-unreleased"));
   });
 
   it("refuses to empty an output folder that holds the sources", async () => {
