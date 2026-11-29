@@ -1,0 +1,13 @@
+# CI only, laid over docker-compose.yml: the container smoke test runs the compose file users run, with every
+# setting it has (user, read-only root, dropped capabilities, tmpfs, limits, ports, volumes), on the image this run
+# built. It changes nothing but the image and how often the health check looks.
+#
+#   docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d
+services:
+  cpe-dash:
+    image: ${FENGSUI_CI_IMAGE:-cpe-dash:ci}
+    build: !reset null
+    pull_policy: never
+    healthcheck:
+      interval: 5s
+      start_period: 30s

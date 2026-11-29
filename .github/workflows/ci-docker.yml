@@ -63,30 +63,39 @@ jobs:
         run: npm run check
 
   docker:
-    name: Docker image (linux/amd64) + container smoke test
-    runs-on: ubuntu-24.04
+    name: Docker image (linux/${{ matrix.arch }}) + container smoke test
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
     needs: check
+    # A release ships both architectures, so both are started here, each on a runner of its own architecture
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build image for the DS923+ (linux/amd64)
+      - name: Build image for linux/${{ matrix.arch }}
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           push: false
           tags: cpe-dash:ci
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
 
       - name: Inspect image (architecture, unprivileged user, no node_modules)
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          test "$(docker image inspect cpe-dash:ci --format '{{.Architecture}}')" = amd64
+          test "$(docker image inspect cpe-dash:ci --format '{{.Architecture}}')" = "$ARCH"
           test "$(docker image inspect cpe-dash:ci --format '{{.Config.User}}')" = node
           docker run --rm --entrypoint id cpe-dash:ci | grep -q 'uid=1000(node)'
           docker run --rm --entrypoint sh cpe-dash:ci -c 'test ! -e /app/node_modules && test -f /app/dist/web/public/index.html'
@@ -96,28 +105,33 @@ jobs:
           docker run --rm --entrypoint sh cpe-dash:ci -c '! command -v npm && ! command -v npx && ! command -v yarn && test ! -e /usr/local/lib/node_modules/npm'
           docker image ls cpe-dash:ci
 
-      - name: Start the container (no router reachable, CPE_URL points at a dead loopback port)
+      # The settings users get: the compose file as it is, with a .env (no router reachable, CPE_URL points at a dead
+      # loopback port) and data/ owned by the runner's user, as the guide has users set PUID / PGID
+      - name: Prepare the compose project
         run: |
           set -euo pipefail
-          mkdir -p smoke/data
-          cat > smoke/.env <<'EOF'
+          mkdir -p data
+          cat > .env <<EOF
           CPE_URL=http://127.0.0.1:9
           CPE_PASSWORD=ci-smoke-not-a-router
           DATA_ENCRYPTION_KEY=ci-smoke-data-key
           API_TOKEN=ci-smoke-token
           PEER_DISCOVERY_ENABLED=false
           TZ=UTC
+          PUID=$(id -u)
+          PGID=$(id -g)
           EOF
-          docker run -d --name fengsui-smoke \
-            --user "$(id -u):$(id -g)" \
-            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true \
-            --health-interval 5s --health-start-period 30s \
-            -p 18384:18384 \
-            -v "$PWD/smoke/.env:/app/.env:ro" \
-            -v "$PWD/smoke/data:/app/data" \
-            cpe-dash:ci
+          chmod 600 .env && chmod 700 data
+          # The file users download is valid compose on its own, and with the CI override
+          docker compose -f docker-compose.yml config -q
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml config -q
+
+      - name: Start the container with docker-compose.yml
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d
           for i in $(seq 1 30); do
-            status="$(docker inspect -f '{{.State.Health.Status}}' fengsui-smoke)"
+            status="$(docker inspect -f '{{.State.Health.Status}}' cpe-dash)"
             echo "health: $status"
             [ "$status" = healthy ] && exit 0
             sleep 3
@@ -141,20 +155,20 @@ jobs:
             "$base/mcp" | grep -q 'fengsui-cpe-dash'
           test "$(curl -s -o /dev/null -w '%{http_code}' "$base/api/telemetry")" = 401
 
-      - name: Graceful SIGTERM inside docker stop's grace period
+      - name: Graceful SIGTERM inside the compose file's stop grace period
         run: |
           set -euo pipefail
           start=$(date +%s)
-          docker stop -t 15 fengsui-smoke
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml stop
           elapsed=$(( $(date +%s) - start ))
           echo "stopped in ${elapsed}s"
           test "$elapsed" -lt 10
-          test "$(docker inspect -f '{{.State.ExitCode}}' fengsui-smoke)" = 0
-          docker logs fengsui-smoke 2>&1 | grep -q 'Received SIGTERM'
+          test "$(docker inspect -f '{{.State.ExitCode}}' cpe-dash)" = 0
+          docker logs cpe-dash 2>&1 | grep -q 'Received SIGTERM'
           # Runtime state is only ever written encrypted
-          grep -q '"__encrypted"' smoke/data/state.json
-          ! grep -q 'ci-smoke' smoke/data/state.json
+          grep -q '"__encrypted"' data/state.json
+          ! grep -q 'ci-smoke' data/state.json
 
       - name: Container logs
         if: always()
-        run: docker logs fengsui-smoke 2>&1 | tail -n 80 || true
+        run: docker logs cpe-dash 2>&1 | tail -n 80 || true

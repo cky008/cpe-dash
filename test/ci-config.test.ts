@@ -186,6 +186,25 @@ describe("The local gate (npm run check)", () => {
     assert.ok(chrome > 0 && chrome < ci.indexOf("run: npm run check"), "the Chrome version is logged before the gate");
   });
 
+  it("starts the image on both architectures a release ships, from the compose file users run", () => {
+    const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
+    const docker = ci.slice(ci.indexOf("\n  docker:\n"));
+    assert.match(docker, /- \{ arch: amd64, runner: ubuntu-\d\d\.\d\d \}\n\s+- \{ arch: arm64, runner: ubuntu-\d\d\.\d\d-arm \}\n/);
+    assert.match(docker, /\n {4}runs-on: \$\{\{ matrix\.runner \}\}\n/);
+    assert.match(docker, /platforms: linux\/\$\{\{ matrix\.arch \}\}\n/);
+    assert.match(docker, /test "\$\(docker image inspect cpe-dash:ci --format '\{\{\.Architecture\}\}'\)" = "\$ARCH"/);
+    // The release builds the same two
+    assert.match(fs.readFileSync(path.join(ROOT, ".github", "workflows", "release.yml"), "utf8"), /platforms: linux\/amd64,linux\/arm64\n/);
+    // The container runs from docker-compose.yml itself, not from docker run flags that copy it
+    assert.doesNotMatch(docker, /docker run -d/);
+    assert.match(docker, /docker compose -f docker-compose\.yml -f \.github\/ci\/compose\.ci\.yml up -d\n/);
+    assert.match(docker, /docker compose -f docker-compose\.yml config -q\n/);
+    // The override swaps the image and the health check's pace, and weakens nothing the compose file sets
+    const override = fs.readFileSync(path.join(ROOT, ".github", "ci", "compose.ci.yml"), "utf8");
+    const keys = [...override.matchAll(/^ {4}([a-z_]+):/gm)].map((m) => m[1]);
+    assert.deepEqual(keys, ["image", "build", "pull_policy", "healthcheck"]);
+  });
+
   it("runs the gate as a user other than root, where the refused-writes test is not skipped", () => {
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     const notRoot = ci.indexOf('run: test "$(id -u)" != 0');
