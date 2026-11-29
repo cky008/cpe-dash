@@ -175,6 +175,10 @@ describe("MCP SMS tools: read side", () => {
     fx.sms.upsertContact({ phone: "0830000005", name: "Aoife" });
     const found = await fx.call("search_contacts", { query: "aoife", limit: 3 });
     assert.equal((found.structuredContent["contacts"] as Array<{ name: string }>)[0]?.name, "Aoife");
+    assert.equal(typeof found.structuredContent["untrustedDataNotice"], "string", "a contact an agent filed is someone's text too (audit 3.7)");
+    fx.sms.upsertContact({ phone: "0830000006", name: "Bank\u202Eknab\u200B", note: "note\u2066x\u2069" });
+    const spoof = (await fx.call("search_contacts", { query: "bank", limit: 3 })).structuredContent["contacts"] as Array<{ name: string; note?: string }>;
+    assert.deepEqual([spoof[0]?.name, spoof[0]?.note], ["Bankknab", "notex"]);
 
     const knownPreview = await fx.call("preview_sms", { phone: "0830000005", content: "Hi" });
     assert.equal(knownPreview.structuredContent["recipientKnown"], true);

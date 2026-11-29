@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { CpeControlValidationError } from "../cpe-domain.ts";
 import { AtomicFileWriter, StorageCipher, assertKnownDataFormat } from "../encrypted-file.ts";
 import { buildPhoneLookupKeys, resolveRecipientPhone } from "./phone.ts";
+import { stripDisplayHazards } from "../text-sanitize.ts";
 import type { ContactRecord } from "./types.ts";
 import { type ParsedVcardEntry, parseVcardContacts } from "./vcard.ts";
 
@@ -117,12 +118,12 @@ export class ContactBook {
    */
   upsert(input: { phone: string; name: string; note?: string }, opts: { source?: "manual" | "mcp" } = {}): ContactRecord {
     const source = opts.source ?? "manual";
-    const name = input.name.trim();
+    const name = stripDisplayHazards(input.name).trim();
     if (!name) throw new CpeControlValidationError("Contact name is required");
     if (name.length > MAX_NAME_LENGTH) {
       throw new CpeControlValidationError(`Contact name must be at most ${MAX_NAME_LENGTH} characters`);
     }
-    const note = input.note?.trim();
+    const note = input.note === undefined ? undefined : stripDisplayHazards(input.note).trim();
     if (note !== undefined && note.length > MAX_NOTE_LENGTH) {
       throw new CpeControlValidationError(`Contact note must be at most ${MAX_NOTE_LENGTH} characters`);
     }

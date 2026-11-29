@@ -138,6 +138,19 @@ describe("SmsMirrorStore: CPE mirror, notification cursor and thread views", () 
     assert.equal(mirror.size, 2);
   });
 
+  it("keeps a message without the characters that reorder or hide text, and matches its provisional send (audit 3.7)", () => {
+    const { mirror } = makeStores();
+    // An override that would show "evil.example/moc.knab" as a bank's address, a zero-width space and a BOM
+    const listed = wire({ index: 7, phone: "+353830000001", content: "Pay at https://\u202Eevil.example\u202C now\u200B\uFEFF 👨\u200D👩", date: "2026-10-29 09:00:00" });
+    const [record] = mirror.ingest([listed], "full").added;
+    assert.equal(record?.content, "Pay at https://evil.example now 👨\u200D👩", "the emoji's joiner stays");
+    assert.deepEqual(mirror.ingest([listed], "full"), { added: [], updated: [], removed: [] }, "listed again, it is the same message");
+    mirror.addPending("+353830000002", "Hi\u200B there", "2026-10-29 09:02:00");
+    const sent = mirror.ingest([wire({ index: 8, phone: "+353830000002", content: "Hi\u200B there", date: "2026-10-29 09:02:05", smstat: "3", direction: "out" })], "incremental");
+    assert.equal(sent.added.length, 1);
+    assert.equal(mirror.list().filter((m) => m.pending).length, 0, "the provisional copy was replaced");
+  });
+
   it("full syncs drop messages no longer on the CPE (including provisional sends)", () => {
     const { mirror } = makeStores();
     mirror.ingest(

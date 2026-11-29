@@ -175,7 +175,7 @@ export class SmsMcpTools implements McpToolProvider {
       };
     },
     smsStatus: () => ({ ok: true, status: this.sms.getStatus() }),
-    contacts: ({ query, limit }) => ({ ok: true, contacts: this.sms.listContacts(query, limit) }),
+    contacts: ({ query, limit }) => ({ ok: true, untrustedDataNotice: UNTRUSTED_NOTICE, contacts: this.sms.listContacts(query, limit) }),
     smsPreview: ({ phone, content, countryCode }) => {
       const preview = this.sms.previewSend({ phone, content, countryCode });
       const known = preview.recipient?.ok === true && this.sms.knowsRecipient(preview.recipient.phone, { ownerSavedOnly: true });

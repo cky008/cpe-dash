@@ -1114,7 +1114,7 @@ export interface McpToolErrorPayload {
 | `list_sms_threads` | `filter?: "all" \| "unread" \| "otp"`、`search?`、`limit?: 1..50`（默认 20） | 精简会话（最新消息预览 ≤200 字符、`latestOtp`）+ `status`；零会话。验证码只在烽燧收到短信后 10 分钟内可见（见 `codeHidden`），`otp` 过滤和搜索也只按看得到的算 |
 | `get_sms_thread` | `threadKey`（或任意写法号码）、`limit?: 1..100`（默认 30，取最近 N 条） | 发件人信息、联系人、消息（`uid`、方向、未读、正文、验证码，超过 10 分钟的验证码为 `codeHidden: true`）；零会话 |
 | `get_sms_status` | — | `SmsStatusSnapshot` |
-| `search_contacts` | `query?`、`limit?: 1..50` | `ContactRecord[]` |
+| `search_contacts` | `query?`、`limit?: 1..50` | `{ ok, untrustedDataNotice, contacts: ContactRecord[] }`：`source: "mcp"` 的联系人是智能体建的，名字和备注是别人的文字 |
 | `preview_sms` | `phone`、`content`、`countryCode?` | `SmsSendPreview` + `recipientKnown` + `wouldBeAllowed`（按当前发送策略）；不发送 |
 | `sync_sms` | `mode?: "full" \| "incremental"` | 通过共享调度器同步（真人在线时让位） |
 | `send_sms` | `phone`、`content`、`countryCode?`、`confirm: true` | **单收件人**；`known` 策略下仅限主人保存的联系人（Web 控制台、Telegram 或 vCard 导入）或曾发过短信的号码（只给我们发过短信的号码不算；智能体经 `upsert_contact` 新建的联系人也不算，主人保存后才算）；超长（>4 段）或号码非法时不占用每小时额度；未把短信交给 CPE 的尝试都会退还额度（校验失败、真人让位、另一守护进程领先、队列已满或停机、断路器熔断、未验证型号的写闸门、尚未连接路由器、CPE 以错误码拒绝）；只有传输层故障（`send-sms` 可能已到达 CPE）计入额度；CPE 报告失败时返回 `isError: true` 的 `SMS_SEND_FAILED`（附 `result`），该次尝试计入额度；已提交但状态未确认时为成功结果且 `result.timedOutWaitingStatus: true` |

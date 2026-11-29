@@ -3,6 +3,7 @@ import { AtomicFileWriter, StorageCipher, assertKnownDataFormat } from "../encry
 import type { ContactBook } from "./contacts.ts";
 import { extractVerificationCode } from "./otp.ts";
 import { canonicalThreadKey } from "./phone.ts";
+import { stripDisplayHazards } from "../text-sanitize.ts";
 import { type ThreadViewContext, enrichSmsMessage, getSmsThread, listSmsThreads, newestFirst, smsThreadStats } from "./thread-view.ts";
 import type {
   ContactBrief,
@@ -196,7 +197,9 @@ export class SmsMirrorStore {
       // Deleted by the owner: a listing from before the delete (or a router that ignored it) does not bring it back
       if (this.#trash.has(uid)) continue;
       const existing = this.#messages.get(uid);
-      const wire: SmsWireMessage = info.keepReadState && existing && !existing.localOnly ? { ...listed, isUnread: existing.isUnread, smstat: existing.smstat } : listed;
+      // Kept and shown without characters that reorder or hide text (the uid stays the router's own)
+      const shown: SmsWireMessage = { ...listed, phone: stripDisplayHazards(listed.phone), content: stripDisplayHazards(listed.content) };
+      const wire: SmsWireMessage = info.keepReadState && existing && !existing.localOnly ? { ...shown, isUnread: existing.isUnread, smstat: existing.smstat } : shown;
       const record: SmsMessageRecord = {
         ...wire,
         uid,
@@ -422,11 +425,11 @@ export class SmsMirrorStore {
 
   #takeMatchingPending(real: SmsMessageRecord): SmsMessageRecord | null {
     const key = canonicalThreadKey(real.phone, this.defaultCountryCode);
-    const content = real.content.trim();
+    const content = stripDisplayHazards(real.content).trim();
     for (const [uid, record] of this.#messages) {
       if (
         record.pending &&
-        record.content.trim() === content &&
+        stripDisplayHazards(record.content).trim() === content &&
         canonicalThreadKey(record.phone, this.defaultCountryCode) === key
       ) {
         this.#messages.delete(uid);

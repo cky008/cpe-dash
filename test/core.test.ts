@@ -14,7 +14,7 @@ import {
 } from "../src/config.ts";
 import * as lanAddress from "../src/lan-address.ts";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul, generateEccSession, huaweiXssDecode, huaweiXssEncode, verifyPubkeySignature } from "../src/protocols/hilink/crypto.ts";
-import { stripInvalidControlChars } from "../src/text-sanitize.ts";
+import { stripDisplayHazards, stripInvalidControlChars } from "../src/text-sanitize.ts";
 import { timingSafeEqualString } from "../src/constant-time.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import {
@@ -213,6 +213,8 @@ describe("crypto primitives (Curve25519, SCRAM-SHA256, AES-256-GCM, XSS)", () =>
     assert.equal(huaweiXssEncode(42), "42");
     assert.equal(huaweiXssDecode("&#65;&#x42;"), "AB");
     assert.equal(stripInvalidControlChars("ok\x00\x07\nnext"), "ok\nnext");
+    assert.equal(stripDisplayHazards("a\u202Eb\u2066c\u2069\u200Bd\u2060e\uFEFF\u0085f\x7F\x00"), "abcdef", "bidi controls, invisible characters, C1 and DEL go (audit 3.7)");
+    assert.equal(stripDisplayHazards("می\u200Cخواهم 👩\u200D💻 \u200Fשלום\u200E"), "می\u200Cخواهم 👩\u200D💻 \u200Fשלום\u200E", "joiners and plain direction marks stay");
   });
 });
 
