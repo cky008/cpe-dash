@@ -1,10 +1,12 @@
 import { detectLocale } from "./core/i18n.ts";
 import { applyAppearance, loadPreferences, resolveAppearance } from "./core/prefs.ts";
+import { preloadSignedInChunks } from "./core/preload.ts";
 
 /*
  * Pre-paint bootstrap, loaded as a classic blocking script in <head> (CSP forbids inline scripts):
  * applies the saved theme (day / night or fixed), accent, custom colours and language before the
- * first frame so there is no flash.
+ * first frame so there is no flash. When the last visit ended signed in, it also asks for the console's
+ * chunks alongside the entry script (core/preload.ts).
  */
 try {
   const prefs = loadPreferences(window.localStorage);
@@ -13,6 +15,10 @@ try {
   applyAppearance(root, resolveAppearance(prefs, systemDark));
   root.lang = detectLocale(prefs.locale, navigator.languages ?? [navigator.language]);
   root.dataset["help"] = prefs.showHelp ? "on" : "off";
+  preloadSignedInChunks<HTMLLinkElement>(
+    { querySelector: (selector) => document.querySelector<HTMLMetaElement>(selector), createElement: () => document.createElement("link"), head: document.head },
+    window.localStorage,
+  );
 } catch {
   // Storage blocked (private mode): the defaults in index.html apply
 }

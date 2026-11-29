@@ -118,7 +118,7 @@ const SIDE_EFFECT_FREE_PLUGIN: Plugin = {
   },
 };
 
-async function bundleApp(): Promise<{ entryUrl: string; files: Array<{ name: string; text: string; role: ChunkRole }> }> {
+async function bundleApp(): Promise<{ entryUrl: string; preloadUrls: string[]; files: Array<{ name: string; text: string; role: ChunkRole }> }> {
   const result = await build({
     ...ESBUILD_COMMON,
     entryPoints: { app: ENTRY },
@@ -157,7 +157,9 @@ async function bundleApp(): Promise<{ entryUrl: string; files: Array<{ name: str
     files.push({ name, text: file.text, role });
     fs.writeFileSync(path.join(ASSETS, name), file.text);
   }
-  return { entryUrl: `${ASSET_PREFIX}${path.basename(entryKey)}`, files };
+  // The entry's static imports, which the browser would otherwise find only once the entry has been parsed
+  const preloadUrls = [...eager].filter((key) => key !== entryKey).map((key) => `${ASSET_PREFIX}${path.basename(key)}`);
+  return { entryUrl: `${ASSET_PREFIX}${path.basename(entryKey)}`, preloadUrls, files };
 }
 
 function compileCss(): string {
@@ -182,6 +184,8 @@ async function buildOnce(): Promise<void> {
 
   const urls = {
     "{{APP_JS}}": app.entryUrl,
+    // Read by the boot script, which preloads them only for a signed-in visit (web/src/core/preload.ts)
+    "{{MODULE_PRELOADS}}": app.preloadUrls.join(" "),
     "{{BOOT_JS}}": emit("boot", "js", bootJs),
     "{{APP_CSS}}": emit("app", "css", appCss),
   };

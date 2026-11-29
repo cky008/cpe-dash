@@ -5,6 +5,7 @@ import { createEndpoints } from "../core/endpoints.ts";
 import { lazyLoad } from "../core/feedback.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { type KeyValueStorage, loadPreferences, savePreference } from "../core/prefs.ts";
+import { rememberSignedIn } from "../core/preload.ts";
 import { PrivacyState, maskValue } from "../core/privacy.ts";
 import { type EventSourceLike, type SseEvent, SseClient } from "../core/sse.ts";
 import { Store, mergeAlerts, reduceSseEvent } from "../core/store.ts";
@@ -294,6 +295,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const showLogin = (expired: boolean, setupRequired = false): void => {
     for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     sse?.stop();
+    rememberSignedIn(storage, false);
     if (statusTimer) clearInterval(statusTimer);
     statusTimer = null;
     appView.classList.add("hidden");
@@ -315,6 +317,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
 
   const enterApp = (): void => {
+    rememberSignedIn(storage, true);
     loginView.classList.add("hidden");
     appView.classList.remove("hidden");
     if (!appMounted) {
