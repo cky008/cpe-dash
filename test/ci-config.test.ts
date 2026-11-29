@@ -186,6 +186,24 @@ describe("The local gate (npm run check)", () => {
     assert.ok(chrome > 0 && chrome < ci.indexOf("run: npm run check"), "the Chrome version is logged before the gate");
   });
 
+  it("upgrades from the last release on the same data directory before the smoke test", () => {
+    const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
+    const docker = ci.slice(ci.indexOf("\n  docker:\n"));
+    const prev = docker.slice(docker.indexOf("- name: Start the last release on the same data directory first"));
+    assert.ok(prev.length > 0);
+    assert.match(prev, /gh api "repos\/\$REPO\/releases\/latest" --jq \.tag_name/);
+    assert.match(prev, /prev_image="ghcr\.io\/\$REPO:\$\{prev#v\}"/);
+    assert.match(prev, /export FENGSUI_CI_IMAGE="\$prev_image"/);
+    // The last release runs first, then the image built here on what it wrote
+    assert.ok(docker.indexOf("Start the last release") < docker.indexOf("- name: Start the container with docker-compose.yml"));
+    const after = docker.slice(docker.indexOf("- name: Upgraded in place"));
+    assert.match(after, /find data -name '\*\.unreadable-\*'/);
+    assert.match(after, /docker exec cpe-dash node dist\/cli\.js doctor\n/);
+    // The override takes its image from FENGSUI_CI_IMAGE, the image built here by default
+    const override = fs.readFileSync(path.join(ROOT, ".github", "ci", "compose.ci.yml"), "utf8");
+    assert.match(override, /image: \$\{FENGSUI_CI_IMAGE:-cpe-dash:ci\}\n/);
+  });
+
   it("scans the image it builds and fails on a fixable HIGH or CRITICAL CVE", () => {
     const ci = fs.readFileSync(path.join(ROOT, ".github", "workflows", "ci-docker.yml"), "utf8");
     const docker = ci.slice(ci.indexOf("\n  docker:\n"));

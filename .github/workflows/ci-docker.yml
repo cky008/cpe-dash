@@ -137,6 +137,33 @@ jobs:
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml config -q
 
+      # The upgrade path: the last release writes the data directory first, as on an install being upgraded, so the
+      # image built here starts on data it did not write (a file it cannot read would be quarantined, checked below)
+      - name: Start the last release on the same data directory first
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          prev="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+          prev_image="ghcr.io/$REPO:${prev#v}"
+          echo "last release: $prev_image"
+          docker pull --platform "linux/$ARCH" "$prev_image"
+          export FENGSUI_CI_IMAGE="$prev_image"
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml up -d
+          healthy=no
+          for i in $(seq 1 30); do
+            status="$(docker inspect -f '{{.State.Health.Status}}' cpe-dash)"
+            echo "health: $status"
+            if [ "$status" = healthy ]; then healthy=yes; break; fi
+            sleep 3
+          done
+          docker logs cpe-dash 2>&1 | tail -n 40
+          test "$healthy" = yes
+          docker compose -f docker-compose.yml -f .github/ci/compose.ci.yml down
+          grep -q '"__encrypted"' data/state.json
+
       - name: Start the container with docker-compose.yml
         run: |
           set -euo pipefail
@@ -149,6 +176,14 @@ jobs:
           done
           echo "container never became healthy" >&2
           exit 1
+
+      - name: Upgraded in place (nothing quarantined, doctor passes)
+        run: |
+          set -euo pipefail
+          test "$(docker inspect -f '{{.Config.Image}}' cpe-dash)" = cpe-dash:ci
+          unreadable="$(find data -name '*.unreadable-*')"
+          if [ -n "$unreadable" ]; then echo "quarantined after the upgrade: $unreadable" >&2; exit 1; fi
+          docker exec cpe-dash node dist/cli.js doctor
 
       - name: Exercise health, web UI, login, SSE and MCP
         run: |
