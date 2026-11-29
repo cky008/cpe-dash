@@ -1813,6 +1813,12 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
       assert.equal(resTxt.status, 200);
       assert.equal(resTxt.headers.get("content-type"), "text/plain; charset=utf-8");
 
+      // The web app manifest, under the type browsers expect (an octet-stream with nosniff is refused)
+      fs.writeFileSync(path.join(fx.staticDir, "manifest.webmanifest"), "{}", "utf8");
+      const resManifest = await fetch(`${fx.baseUrl}/manifest.webmanifest`);
+      assert.equal(resManifest.status, 200);
+      assert.equal(resManifest.headers.get("content-type"), "application/manifest+json; charset=utf-8");
+
       const resBin = await fetch(`${fx.baseUrl}/blob.bin`);
       assert.equal(resBin.status, 200);
       assert.equal(resBin.headers.get("content-type"), "application/octet-stream");
