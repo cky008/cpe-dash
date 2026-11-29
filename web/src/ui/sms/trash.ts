@@ -86,10 +86,10 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
           h(
             "div",
             { class: "min-w-0 flex-1 space-y-0.5" },
-            h("div", { class: "flex items-center gap-2" }, h("span", { class: "text-sm font-medium truncate" }, title), h("span", { class: "ml-auto shrink-0 text-[11px] faint num" }, formatShortTime(m.date, ctx.tr.locale))),
+            h("div", { class: "flex items-center gap-2" }, h("span", { class: "text-sm font-medium truncate" }, title), h("span", { class: "ml-auto shrink-0 text-[0.6875rem] faint num" }, formatShortTime(m.date, ctx.tr.locale))),
             // As in the conversations: the verification code stays hidden while SMS are masked
             h("p", { class: "text-xs muted line-clamp-2 break-words" }, ...messageBody(ctx, m.content, m.verificationCode)),
-            h("p", { class: `text-[11px] ${left === 0 ? "text-warning" : "faint"}` }, left > 0 ? ctx.t("trash.days_left", { days: left }) : ctx.t("trash.last_day"))
+            h("p", { class: `text-[0.6875rem] ${left === 0 ? "text-warning" : "faint"}` }, left > 0 ? ctx.t("trash.days_left", { days: left }) : ctx.t("trash.last_day"))
           ),
           h("div", { class: "flex items-center gap-0.5 shrink-0" }, back, gone)
         );

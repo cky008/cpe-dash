@@ -21,11 +21,11 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
     country.appendChild(option);
   }
   if (shared.countries.length === 0) country.appendChild(h("option", { attrs: { value: shared.defaultCountryCode } }, shared.defaultCountryCode));
-  const phone = h("input", { class: "flex-1 min-w-0 bg-transparent outline-none text-[15px] py-1.5", attrs: { type: "text", autocomplete: "off", placeholder: ctx.t("new.phone_placeholder") } });
+  const phone = h("input", { class: "flex-1 min-w-0 bg-transparent outline-none text-[0.9375rem] py-1.5", attrs: { type: "text", autocomplete: "off", placeholder: ctx.t("new.phone_placeholder") } });
   phone.value = prefill?.phone ?? "";
   const suggestions = h("div", { class: "hidden mt-2 space-y-0.5" });
   const preview = h("div", { class: "mt-2 min-h-5 text-xs muted flex items-center gap-1.5" });
-  const content = h("textarea", { class: "block w-full resize-none bg-transparent px-5 py-4 text-[15px] leading-relaxed outline-none", attrs: { rows: "5", placeholder: ctx.t("new.content_placeholder") } });
+  const content = h("textarea", { class: "block w-full resize-none bg-transparent px-5 py-4 text-[0.9375rem] leading-relaxed outline-none", attrs: { rows: "5", placeholder: ctx.t("new.content_placeholder") } });
   content.value = prefill?.content ?? "";
   const mode = h("span", { class: "text-xs muted num" });
   const noticeSlot = h("div", { class: "px-5" });
@@ -89,7 +89,7 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
                 attrs: { type: "button" },
                 on: { click: () => pick(number) },
               },
-              avatar(c.name, { brand: false, known: true, size: "size-7 text-[11px]", accent: ci === 0 && pi === 0 }),
+              avatar(c.name, { brand: false, known: true, size: "size-7 text-[0.6875rem]", accent: ci === 0 && pi === 0 }),
               h("span", { class: "text-sm font-medium truncate" }, c.name),
               h("span", { class: "ml-auto text-xs num muted" }, shownNumber(ctx, number))
             )

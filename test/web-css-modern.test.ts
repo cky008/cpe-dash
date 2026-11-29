@@ -89,3 +89,21 @@ describe("console stylesheet: text wrapping", () => {
     assert.doesNotMatch(CSS, /(^|\n)\s*(\*|html|body)\s*\{[^}]*text-wrap: balance/);
   });
 });
+
+describe("console text sizes", () => {
+  it("sizes text in rem, so the browser's font size setting scales it", () => {
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const file = `${dir}/${entry.name}`;
+        if (entry.isDirectory()) walk(file);
+        else if (file.endsWith(".ts")) {
+          for (const match of fs.readFileSync(file, "utf8").matchAll(/text-\[[\d.]+px\]/g)) offenders.push(`${file}: ${match[0]}`);
+        }
+      }
+    };
+    walk("web/src");
+    assert.deepEqual(offenders, []);
+    assert.match(fs.readFileSync("web/src/ui/sms/compose.ts", "utf8"), /text-\[0\.9375rem\]/, "the SMS composer matches the bubbles' 0.9375rem");
+  });
+});

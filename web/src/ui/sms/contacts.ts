@@ -163,7 +163,7 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
       form,
       h("div", { class: "px-5 pb-2" }, h("label", { class: "field-soft" }, icon("search"), searchInput)),
       list,
-      h("p", { class: "px-5 py-3 text-[11px] faint border-t border-base-content/[0.06] flex items-start gap-1.5" }, icon("lock", "mt-px"), ctx.t("contacts.privacy"))
+      h("p", { class: "px-5 py-3 text-[0.6875rem] faint border-t border-base-content/[0.06] flex items-start gap-1.5" }, icon("lock", "mt-px"), ctx.t("contacts.privacy"))
     ),
     modalBackdrop(ctx.t("common.close"))
   );

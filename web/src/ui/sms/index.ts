@@ -75,7 +75,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   const listCount = h("span", { class: "ml-auto text-sm muted num" });
   const privacySlot = h("span");
   // Phones have no sidebar: Recently deleted opens from the list header
-  const trashCount = h("span", { class: "text-[10px] num" });
+  const trashCount = h("span", { class: "text-[0.625rem] num" });
   const trashButton = h(
     "button",
     { class: "btn btn-ghost btn-xs rounded-lg gap-1 md:hidden", title: ctx.t("sms.trash"), attrs: { type: "button", "aria-label": ctx.t("sms.trash") }, data: { smsTrash: "header" } },
@@ -103,8 +103,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   const messagesList = h("div", { class: "flex-1 overflow-y-auto" });
   const noticeSlot = h("div", { class: "px-4 md:px-6" });
   const replyArea = h("textarea", { attrs: { rows: "1" } });
-  const replyHint = h("span", { class: "text-[11px] faint truncate" });
-  const replyMode = h("span", { class: "ml-auto text-[11px] faint num whitespace-nowrap" });
+  const replyHint = h("span", { class: "text-[0.6875rem] faint truncate" });
+  const replyMode = h("span", { class: "ml-auto text-[0.6875rem] faint num whitespace-nowrap" });
   const replySend = h("button", { class: "btn btn-primary btn-circle btn-sm", attrs: { type: "submit" } }, icon("arrow-up", "text-base"));
   const replyForm = h(
     "form",
@@ -317,7 +317,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
             h(
               "div",
               { class: "flex items-center gap-2" },
-              h("span", { class: `truncate text-[15px] ${unread ? "font-bold" : "font-semibold"}` }, title),
+              h("span", { class: `truncate text-[0.9375rem] ${unread ? "font-bold" : "font-semibold"}` }, title),
               h("span", { class: `ml-auto shrink-0 text-xs num ${unread ? "text-primary font-medium" : "faint"}` }, formatShortTime(t.latestMessage.date, ctx.tr.locale))
             ),
             h(
@@ -325,7 +325,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
               { class: "mt-0.5 flex items-start gap-2" },
               h(
                 "p",
-                { class: `flex-1 text-[13px] leading-snug line-clamp-2 ${unread ? "text-base-content/80" : "text-base-content/50"}` },
+                { class: `flex-1 text-[0.8125rem] leading-snug line-clamp-2 ${unread ? "text-base-content/80" : "text-base-content/50"}` },
                 t.latestMessage.direction === "out" ? h("span", { class: "faint" }, ctx.t("chat.me")) : null,
                 ...messageBody(ctx, preview, t.latestMessage.verificationCode)
               ),
@@ -548,7 +548,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
             m.pending ? null : del
           ),
           m.verificationCode ? h("div", { class: "mt-1.5" }, otpChip(ctx, m.verificationCode, true)) : null,
-          showMeta ? h("div", { class: "mt-1 px-1.5 flex items-center gap-1.5 text-[11px] faint" }, ...meta.flatMap((part, i) => (i === 0 ? [part] : [h("span", null, "·"), part]))) : null
+          showMeta ? h("div", { class: "mt-1 px-1.5 flex items-center gap-1.5 text-[0.6875rem] faint" }, ...meta.flatMap((part, i) => (i === 0 ? [part] : [h("span", null, "·"), part]))) : null
         )
       );
     });
