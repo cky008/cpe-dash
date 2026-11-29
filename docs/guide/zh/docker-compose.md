@@ -24,7 +24,9 @@ order: 14
 
 services:
   cpe-dash:
-    image: ghcr.io/cky008/cpe-dash:latest
+    # FENGSUI_IMAGE_TAG in .env: 1 follows the newest 1.x release; a version such as 1.9.6 stays on it, so an
+    # upgrade or a rollback is a change of that one line
+    image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}
     build: .
     container_name: cpe-dash
     restart: unless-stopped
@@ -87,7 +89,7 @@ services:
 
 | 项 | 作用 |
 | :--- | :--- |
-| `image` | 使用的镜像。`ghcr.io/cky008/cpe-dash` 同时提供 amd64 和 arm64 两种架构。`latest` 指向最新发布的版本；想自己决定什么时候升级，可以写成具体版本，如 `ghcr.io/cky008/cpe-dash:1.7.1`（也有 `1.7`、`1` 这样只固定大版本的标签） |
+| `image` | 使用的镜像。`ghcr.io/cky008/cpe-dash` 同时提供 amd64 和 arm64 两种架构。标签取自 `.env` 的 `FENGSUI_IMAGE_TAG`，没写时是 `1`：跟随 1.x 的最新发布版。写成 `1.9.6` 这样的版本号就固定在这个版本，见下文「固定版本」 |
 | `build` | 目录里有源码时，用来在本地构建镜像。只下载了 compose 文件也没关系：Compose 会先拉取 `image`，拉不到才尝试构建 [[Docker：Compose 构建规范](https://docs.docker.com/reference/compose-file/build/)]。从源码构建见下文「常见修改」 |
 | `container_name` | 容器名固定为 `cpe-dash`，日志和命令里都用这个名字。同一台主机上不会再建出第二个同名容器 |
 | `restart: unless-stopped` | 进程退出或 NAS 重启后自动启动；你手动停止以后不再自动启动 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#restart)] |
@@ -174,11 +176,13 @@ docker network inspect cpe-dash_default --format '{{(index .IPAM.Config 0).Gatew
 
 ### 固定版本
 
-```yaml
-    image: ghcr.io/cky008/cpe-dash:1.7.1
+在 `.env` 里写：
+
+```bash
+FENGSUI_IMAGE_TAG=1.9.6
 ```
 
-升级时改成新的版本号，再运行 `docker compose pull && docker compose up -d`。
+升级或回滚时只改这一行，再运行 `docker compose pull && docker compose up -d`（完整步骤见[安装与升级](install.md#升级)）。可用的标签：`1.9.6` 固定这一个版本；`1.9` 固定次版本，会收到 1.9.x 的补丁；`1` 固定大版本，会收到 1.x 的所有更新；`latest` 永远是最新发布版，包括以后的大版本。
 
 ### 从源码构建
 

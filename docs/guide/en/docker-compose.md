@@ -24,7 +24,9 @@ This is the whole file, as it is in the repository:
 
 services:
   cpe-dash:
-    image: ghcr.io/cky008/cpe-dash:latest
+    # FENGSUI_IMAGE_TAG in .env: 1 follows the newest 1.x release; a version such as 1.9.6 stays on it, so an
+    # upgrade or a rollback is a change of that one line
+    image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}
     build: .
     container_name: cpe-dash
     restart: unless-stopped
@@ -87,7 +89,7 @@ The entries under `environment:` reach the container as environment variables. W
 
 | Entry | What it does |
 | :--- | :--- |
-| `image` | The image to run. `ghcr.io/cky008/cpe-dash` is built for amd64 and arm64. `latest` is the newest release; to decide when you upgrade, name a version instead, such as `ghcr.io/cky008/cpe-dash:1.7.1` (tags such as `1.7` and `1` pin only the major version) |
+| `image` | The image to run. `ghcr.io/cky008/cpe-dash` is built for amd64 and arm64. The tag comes from `FENGSUI_IMAGE_TAG` in `.env`, `1` when it is not set: the newest 1.x release. A version such as `1.9.6` stays on that version; see "Pin a version" below |
 | `build` | Builds the image locally when the source code is in the directory. With only the compose file downloaded this does no harm: Compose pulls `image` first and builds only if it cannot [[Docker: Compose Build Specification](https://docs.docker.com/reference/compose-file/build/)]. To build from source, see "Common changes" below |
 | `container_name` | Names the container `cpe-dash`, the name logs and commands use. A second container with the same name cannot be created on the same host |
 | `restart: unless-stopped` | Starts the container again after it exits or the NAS restarts, but not after you stop it yourself [[Docker: Define services](https://docs.docker.com/reference/compose-file/services/#restart)] |
@@ -174,11 +176,13 @@ docker network inspect cpe-dash_default --format '{{(index .IPAM.Config 0).Gatew
 
 ### Pin a version
 
-```yaml
-    image: ghcr.io/cky008/cpe-dash:1.7.1
+In `.env`:
+
+```bash
+FENGSUI_IMAGE_TAG=1.9.6
 ```
 
-To upgrade, change the version and run `docker compose pull && docker compose up -d`.
+To upgrade or roll back, change only this line and run `docker compose pull && docker compose up -d` (the full steps are in [Install and upgrade](install.md#upgrade)). The tags: `1.9.6` stays on that version; `1.9` pins the minor version and gets its 1.9.x patches; `1` pins the major version and gets every 1.x update; `latest` is always the newest release, a later major version included.
 
 ### Build from source
 

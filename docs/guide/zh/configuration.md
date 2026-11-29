@@ -21,6 +21,7 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 | `TZ` | `UTC` | 时区，如 `Asia/Shanghai`。发出的短信按这个时区打时间戳，请和路由器所在地一致 |
 | `DEFAULT_LOCALE` | `zh-CN` | 界面和通知的默认语言（`zh-CN` 或 `en`） |
 | `PUID` / `PGID` | `1000` / `1000` | 只给 Docker Compose 用：容器以哪个用户运行。填 `data/` 和 `.env` 的属主 |
+| `FENGSUI_IMAGE_TAG` | `1` | 只给 Docker Compose 用：运行哪个版本的镜像。`1` 跟随 1.x 的最新发布版，`1.9.6` 这样的版本号固定在这个版本（[升级与回滚](install.md#升级)） |
 
 ## 路由器
 

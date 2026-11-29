@@ -281,6 +281,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A release checks the tag before it pushes anything.** A tag whose version `package.json`, `package-lock.json` or `src/version.ts` does not name, or that has no `CHANGELOG.md` section, used to push the image (with `:latest` and `:1`) and fail only afterwards, in the extension or notes job. The release's first job now checks all of them before the image is built, and the duplicate check in the extension job is gone.
 - **The release workflow runs for final `vX.Y.Z` tags only, and pushes nothing when run by hand.** A pre-release tag such as `v2.0.0-rc.1` matched `v*.*.*`, pushed its image and then failed in the notes job; run by hand on a branch, the image job failed for want of a tag. Pre-release tags no longer start it, and a run by hand runs the gate and builds the extension without pushing an image.
 - **The online demo waits for the release.** It was published by every `v*` tag on its own, so a tag whose gate failed still moved the demo to that version. The release workflow now publishes it itself, from the tag's commit, once the tag has passed its gate and its image is out.
+- **`docker-compose.yml` follows major version 1 instead of `:latest`, set by one line in `.env`.** The image tag is `FENGSUI_IMAGE_TAG` (default `1`); a version such as `1.9.6` stays on that version. The install guide now gives the upgrade as one command that backs up first and runs `doctor` after, and a new section on going back to the previous version.
 
 ### Upgrading
 - **Scripts that send SMS with a token:** under the default policy `known`, the recipient must be a contact you saved in the console or a number you messaged before, and at most `MCP_SMS_SEND_LIMIT_PER_HOUR` (default 10) messages go out per hour across MCP and REST. Save the number in the console, or set the agent send policy to `any` and raise the limit if a script needs more.
@@ -294,6 +295,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A script or agent that sends USSD with a token gets at most 5 codes and answers an hour, and no supplementary-service code.** Raise `MCP_USSD_LIMIT_PER_HOUR`, or list the codes it needs in `MCP_USSD_CODES` (a listed code may also be a supplementary-service one), in `.env`. The console and Telegram are unchanged.
 - **An agent that probes the router's endpoints needs a token with the "Change the router" permission.** A token set up by the console's test prompt has it already.
 - **Running from source needs Node.js 22.12 or later** (was 22.6). The Docker image and the Claude Desktop extension are not affected: they run Node 26 and Claude Desktop's own Node.
+- The compose file now runs `ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}` instead of `:latest`. If you keep your own `docker-compose.yml`, nothing changes; to pin a version from now on, take the new file and set `FENGSUI_IMAGE_TAG=1.9.6` (or the version you want) in `.env`.
 
 ## [1.9.6] — 2026-11-19
 

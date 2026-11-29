@@ -62,16 +62,32 @@ npm start                                  # http://<本机 IP>:18384
 
 ## 升级
 
-升级前先备份（见[备份与恢复](backup.md)），再拉取新镜像重建容器：
+每个版本的变化和需要手动做的事写在 [GitHub Releases](https://github.com/cky008/cpe-dash/releases) 的「Before you upgrade」里，升级前看一眼。
+
+用哪个版本由 `.env` 的 `FENGSUI_IMAGE_TAG` 决定：默认的 `1` 跟随 1.x 的最新发布版；写成 `1.9.6` 这样的版本号就固定在这个版本，什么时候升级由你决定。
+
+先备份，再换版本、拉取、重建容器，最后自检。固定了版本时，把下面的 `1.9.7` 换成要升级到的版本：
 
 ```bash
-docker compose pull
-docker compose up -d
+docker exec cpe-dash node dist/cli.js backup && \
+sed -i.bak 's/^FENGSUI_IMAGE_TAG=.*/FENGSUI_IMAGE_TAG=1.9.7/' .env && rm .env.bak && \
+docker compose pull && docker compose up -d && \
+sleep 20 && docker exec cpe-dash node dist/cli.js doctor
 ```
 
-群晖图形界面里：「项目 → cpe-dash → 操作 → 构建」或先停止再启动项目。
+跟随 `1` 时不用改 `.env`：备份之后 `docker compose pull && docker compose up -d` 即可。备份放在 `data/backups/` 里，见[备份与恢复](backup.md)。
 
-每个版本的变化和需要手动做的事写在 [GitHub Releases](https://github.com/cky008/cpe-dash/releases) 的「Before you upgrade」里，升级前看一眼。
+群晖图形界面里：改好 `.env` 之后，「项目 → cpe-dash → 操作 → 停止」，再「启动」（Container Manager 会拉取 `.env` 里写的版本）。
+
+## 回到上一个版本
+
+新版本有问题时：
+
+1. 停止：`docker compose stop cpe-dash`
+2. 把 `.env` 里的 `FENGSUI_IMAGE_TAG` 改成之前的版本，例如 `1.9.6`，再 `docker compose pull`。
+3. 如果 `docker compose run --rm cpe-dash node dist/cli.js doctor` 报告某个文件「written by a newer FengSui」，说明新版本已经把它写成了新格式，用升级前的备份恢复：
+   `docker compose run --rm cpe-dash node dist/cli.js restore /app/data/backups/fengsui-backup-<时间>`
+4. 启动：`docker compose up -d`，再运行 `docker exec cpe-dash node dist/cli.js doctor`。
 
 ## 卸载
 

@@ -184,6 +184,21 @@ describe("GitHub Actions supply chain", () => {
     assert.doesNotMatch(compose, /^\s+pids_limit:/m);
     assert.match(compose, /^\s+# pids_limit: \d+$/m);
   });
+
+  it("runs the major version users chose in .env, so an upgrade or a rollback is one line", () => {
+    const root = path.resolve(WORKFLOWS, "..", "..");
+    const compose = fs.readFileSync(path.join(root, "docker-compose.yml"), "utf8");
+    assert.match(compose, /^ {4}image: ghcr\.io\/cky008\/cpe-dash:\$\{FENGSUI_IMAGE_TAG:-1\}$/m);
+    assert.doesNotMatch(compose, /:latest/);
+    assert.match(fs.readFileSync(path.join(root, ".env.example"), "utf8"), /^FENGSUI_IMAGE_TAG=1$/m);
+    for (const lang of ["zh", "en"]) {
+      const guide = (page: string): string => fs.readFileSync(path.join(root, "docs", "guide", lang, `${page}.md`), "utf8");
+      assert.ok(guide("configuration").includes("| `FENGSUI_IMAGE_TAG` | `1` |"), lang);
+      // The upgrade backs up first and checks after; the rollback names the restore of that backup
+      assert.match(guide("install"), /node dist\/cli\.js backup && \\\nsed -i\.bak 's\/\^FENGSUI_IMAGE_TAG=/);
+      assert.match(guide("install"), /docker compose run --rm cpe-dash node dist\/cli\.js restore /);
+    }
+  });
 });
 
 

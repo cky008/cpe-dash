@@ -62,16 +62,32 @@ If you do not want to connect to a real router and only want to inspect the inte
 
 ## Upgrade
 
-Back up before upgrading (see [Backup and restore](backup.md)), then pull the new image and recreate the container:
+Changes and manual steps for each release are documented under "Before you upgrade" in [GitHub Releases](https://github.com/cky008/cpe-dash/releases). Review them before upgrading.
+
+`FENGSUI_IMAGE_TAG` in `.env` sets the version you run: the default `1` follows the newest 1.x release; a version such as `1.9.6` stays on that version until you change it.
+
+Back up, change the version, pull, recreate the container, then run the self-check. With a pinned version, replace `1.9.7` with the version you are upgrading to:
 
 ```bash
-docker compose pull
-docker compose up -d
+docker exec cpe-dash node dist/cli.js backup && \
+sed -i.bak 's/^FENGSUI_IMAGE_TAG=.*/FENGSUI_IMAGE_TAG=1.9.7/' .env && rm .env.bak && \
+docker compose pull && docker compose up -d && \
+sleep 20 && docker exec cpe-dash node dist/cli.js doctor
 ```
 
-In the Synology web UI: "Project → cpe-dash → Action → Build", or stop and start the project.
+When you follow `1`, leave `.env` as it is: after the backup, run `docker compose pull && docker compose up -d`. Backups are kept in `data/backups/`; see [Backup and restore](backup.md).
 
-Changes and manual steps for each release are documented under "Before you upgrade" in [GitHub Releases](https://github.com/cky008/cpe-dash/releases). Review them before upgrading.
+In the Synology web UI: after editing `.env`, "Project → cpe-dash → Action → Stop", then "Start" (Container Manager pulls the version `.env` names).
+
+## Go back to the previous version
+
+If the new version gives you trouble:
+
+1. Stop it: `docker compose stop cpe-dash`
+2. Set `FENGSUI_IMAGE_TAG` in `.env` to the version you ran before, such as `1.9.6`, then run `docker compose pull`.
+3. If `docker compose run --rm cpe-dash node dist/cli.js doctor` reports a file "written by a newer FengSui", the new version has already written it in a newer format: restore the backup made before the upgrade:
+   `docker compose run --rm cpe-dash node dist/cli.js restore /app/data/backups/fengsui-backup-<time>`
+4. Start it: `docker compose up -d`, then run `docker exec cpe-dash node dist/cli.js doctor`.
 
 ## Uninstall
 
