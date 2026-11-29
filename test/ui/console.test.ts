@@ -2068,7 +2068,7 @@ describe("the console on routers of other brands", () => {
       const lock = "[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Lock the selected bands')";
       await page.waitUntil(`${lock} !== undefined`, "the band lock");
       // Something that is no band first: the field says so, tied to it, and the mark goes once it is a band
-      await page.evaluate("const input = document.querySelector('#controlsDialog input[data-bands=lte]'); input.value = 'B3x'; input.dispatchEvent(new Event('input')); true");
+      await page.evaluate("(() => { const input = document.querySelector('#controlsDialog input[data-bands=lte]'); input.value = 'B3x'; input.dispatchEvent(new Event('input')); return true; })()");
       const bandsField = "document.querySelector('#controlsDialog input[data-bands=lte]')";
       assert.deepEqual(
         await page.evaluate<[string | null, string]>(`[${bandsField}.getAttribute('aria-invalid'), document.getElementById(${bandsField}.getAttribute('aria-describedby'))?.textContent ?? '']`),
