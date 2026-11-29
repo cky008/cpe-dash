@@ -27,6 +27,21 @@ jobs:
         with:
           node-version: 26.x
           cache: npm
+      # Before anything is built or pushed: a tag releases exactly the version every file names, and CHANGELOG.md has
+      # its notes. Checked here, the image is never pushed (with :latest and :1) for a tag that the extension or the
+      # notes job would refuse afterwards
+      - name: The tag, package.json, package-lock.json, src/version.ts and CHANGELOG.md agree
+        if: github.ref_type == 'tag'
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(node -p 'require("./package.json").version')"
+          lock="$(node -p 'require("./package-lock.json").version')"
+          test "$REF_NAME" = "v$version" || { echo "::error::tag $REF_NAME, but package.json says $version"; exit 1; }
+          test "$lock" = "$version" || { echo "::error::package-lock.json says $lock, package.json $version"; exit 1; }
+          grep -qx "export const FENGSUI_VERSION = \"$version\";" src/version.ts || { echo "::error::src/version.ts does not say $version"; exit 1; }
+          node --experimental-strip-types scripts/release-notes.ts "$REF_NAME" > /dev/null
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run build
       - run: npm run check
@@ -107,19 +122,12 @@ jobs:
           node-version: 26.x
           cache: npm
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      # The check job has made sure a tag names package.json's version: v1.2.3 ships fengsui-1.2.3.mcpb
       - name: Build the extension
         id: mcpb
-        env:
-          REF_TYPE: ${{ github.ref_type }}
-          REF_NAME: ${{ github.ref_name }}
         run: |
           npm run build:mcpb
           version="$(node -p 'require("./package.json").version')"
-          # A tag releases the version package.json names: v1.2.3 ships fengsui-1.2.3.mcpb
-          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
-            echo "tag $REF_NAME does not match package.json's version $version" >&2
-            exit 1
-          fi
           echo "file=dist/fengsui-$version.mcpb" >> "$GITHUB_OUTPUT"
       # A signed attestation anyone can check: gh attestation verify fengsui-<version>.mcpb -R <owner>/cpe-dash
       - if: ${{ !github.event.repository.private && github.ref_type == 'tag' }}

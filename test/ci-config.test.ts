@@ -62,8 +62,8 @@ describe("GitHub Actions supply chain", () => {
     assert.match(extension, /\n {4}needs: check\n/);
     assert.match(extension, /\n {4}permissions:\n {6}contents: read\n {6}id-token: write\n {6}attestations: write\n/);
     assert.match(extension, /\n\s+npm run build:mcpb\n/);
-    // A tag releases the version package.json names, so v1.2.3 ships fengsui-1.2.3.mcpb
-    assert.match(extension, /"\$REF_NAME" != "v\$version"/);
+    // The check job made sure a tag names package.json's version, so v1.2.3 ships fengsui-1.2.3.mcpb
+    assert.match(extension, /echo "file=dist\/fengsui-\$version\.mcpb" >> "\$GITHUB_OUTPUT"/);
     assert.match(extension, /uses: actions\/attest-build-provenance@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+subject-path: \$\{\{ steps\.mcpb\.outputs\.file \}\}/);
     assert.match(extension, /if: \$\{\{ !github\.event\.repository\.private && github\.ref_type == 'tag' \}\}/);
     assert.match(extension, /uses: actions\/upload-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+name: mcpb\n/);
@@ -71,6 +71,24 @@ describe("GitHub Actions supply chain", () => {
     assert.match(notes, /\n {4}needs: \[publish, extension\]\n/);
     assert.match(notes, /uses: actions\/download-artifact@[0-9a-f]{40} # v\d+\.\d+\.\d+\n\s+with:\n\s+name: mcpb\n/);
     assert.match(notes, /gh release upload "\$TAG" "\$RUNNER_TEMP"\/mcpb\/fengsui-\*\.mcpb --clobber/);
+  });
+
+  it("checks a tag against every file that names the version, and its notes, before anything is built or pushed", () => {
+    const release = fs.readFileSync(path.join(WORKFLOWS, "release.yml"), "utf8");
+    const check = release.slice(release.indexOf("\n  check:\n"), release.indexOf("\n  publish:\n"));
+    const preflight = check.slice(check.indexOf("- name: The tag, package.json"));
+    // First, before npm ci and the gate
+    assert.ok(preflight.indexOf("if: github.ref_type == 'tag'") > 0);
+    assert.ok(check.indexOf("- name: The tag, package.json") < check.indexOf("npm ci"));
+    assert.match(preflight, /test "\$REF_NAME" = "v\$version"/);
+    assert.match(preflight, /require\("\.\/package-lock\.json"\)\.version/);
+    assert.match(preflight, /export const FENGSUI_VERSION = \\"\$version\\";" src\/version\.ts/);
+    assert.match(preflight, /scripts\/release-notes\.ts "\$REF_NAME" > \/dev\/null/);
+    // The image waits for it: publish needs check
+    assert.match(release, /\n  publish:\n[\s\S]*?\n {4}needs: check\n/);
+    // src/version.ts is written exactly as the check greps for it
+    const pkg = JSON.parse(fs.readFileSync(path.join(WORKFLOWS, "..", "..", "package.json"), "utf8")) as { version: string };
+    assert.ok(fs.readFileSync(path.join(WORKFLOWS, "..", "..", "src", "version.ts"), "utf8").split("\n").includes(`export const FENGSUI_VERSION = "${pkg.version}";`));
   });
 
   it("lists the extension in the official MCP Registry once the release has the file, with GitHub's OIDC and no stored secret", () => {
