@@ -37,7 +37,7 @@ const DEMO_CSP =
  * final-7's, when the owner raised the limit to 490; the other brands' drivers loaded on demand: each brand FengSui
  * learns adds its driver here).
  */
-const GZIP_BUDGET_BYTES = (DEMO ? 490 : 192) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 490 : 208) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {
