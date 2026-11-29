@@ -232,9 +232,10 @@ function compileCss(root: string, tmpDir: string): string {
   return css;
 }
 
-async function bundleClient(root: string): Promise<string> {
+/** One of the site's two scripts: `boot.ts` (blocking, before the first frame) or `main.ts` (deferred). */
+async function bundleClient(root: string, entry: "boot.ts" | "main.ts"): Promise<string> {
   const result = await build({
-    entryPoints: [path.join(root, "web", "site", "main.ts")],
+    entryPoints: [path.join(root, "web", "site", entry)],
     bundle: true,
     format: "iife",
     platform: "browser",
@@ -245,7 +246,7 @@ async function bundleClient(root: string): Promise<string> {
     logLevel: "warning",
   });
   const js = result.outputFiles?.[0]?.text;
-  if (js === undefined) throw new Error("esbuild produced no output for web/site/main.ts");
+  if (js === undefined) throw new Error(`esbuild produced no output for web/site/${entry}`);
   return js;
 }
 
@@ -276,9 +277,12 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
   const css = compileCss(root, out);
   const cssFile = `assets/site.${hash(css)}.css`;
   fs.writeFileSync(path.join(out, cssFile), css);
-  const js = await bundleClient(root);
+  const js = await bundleClient(root, "main.ts");
   const jsFile = `assets/site.${hash(js)}.js`;
   fs.writeFileSync(path.join(out, jsFile), js);
+  const bootJs = await bundleClient(root, "boot.ts");
+  const bootFile = `assets/site-boot.${hash(bootJs)}.js`;
+  fs.writeFileSync(path.join(out, bootFile), bootJs);
   const logo = fs.readFileSync(path.join(root, "web", "brand", "logo.svg"), "utf8");
   fs.writeFileSync(path.join(out, "favicon.svg"), logo);
   fs.copyFileSync(path.join(root, "THIRD_PARTY_NOTICES.md"), path.join(out, "THIRD_PARTY_NOTICES.txt"));
@@ -399,6 +403,8 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
         ogImage ? `<meta property="og:image" content="${e(ogImage)}"><meta property="og:image:width" content="1440"><meta property="og:image:height" content="900">` : "",
         `<meta name="twitter:card" content="${ogImage ? "summary_large_image" : "summary"}">`,
         `<link rel="icon" href="${r}favicon.svg" type="image/svg+xml">`,
+        // Blocking, after the theme-color metas it sets: the reader's theme before the first frame
+        `<script src="${r}${bootFile}"></script>`,
         `<link rel="stylesheet" href="${r}${cssFile}">`,
         `<script src="${r}${jsFile}" defer></script>`,
         SPECULATION_SCRIPT,
@@ -577,6 +583,7 @@ ${searchDialog}
 <meta http-equiv="Content-Security-Policy" content="${CSP}">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="${siteBase}favicon.svg" type="image/svg+xml">
+<script src="${siteBase}${bootFile}"></script>
 <link rel="stylesheet" href="${siteBase}${cssFile}">
 <script src="${siteBase}${jsFile}" defer></script>
 ${SPECULATION_SCRIPT}

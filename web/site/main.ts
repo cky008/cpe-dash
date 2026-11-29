@@ -1,8 +1,11 @@
 /**
- * The documentation site's only script (built by scripts/build-docs.ts): light / dark theme, copy buttons,
+ * The documentation site's page script (built by scripts/build-docs.ts; web/site/boot.ts applies the theme
+ * before the first frame): the light / dark toggle, copy buttons,
  * ⌘K search over a prebuilt index, the mobile menu, the "on this page" highlight and the not-found page. No
- * imports, no network beyond the site's own search index, no storage beyond the chosen theme.
+ * network beyond the site's own search index, no storage beyond the chosen theme.
  */
+
+import { THEME_KEY, applySiteTheme, resolveSiteTheme, storedSiteTheme } from "./theme.ts";
 
 interface SearchEntry {
   title: string;
@@ -24,30 +27,20 @@ interface SearchHit {
 const root = document.documentElement;
 const base = root.dataset["root"] ?? "./";
 
-function storedTheme(): string | null {
-  try {
-    return localStorage.getItem("fengsui-site-theme");
-  } catch {
-    return null;
-  }
-}
-
-function applyTheme(theme: string | null): void {
-  const dark = theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
-  root.dataset["theme"] = dark ? "dark" : "light";
-}
-
-applyTheme(storedTheme());
-window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(storedTheme()));
+const themeColors = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]');
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+const storedTheme = (): string | null => storedSiteTheme(() => window.localStorage);
+// web/site/boot.ts has applied the theme before the first frame; this follows the system as it changes
+systemDark.addEventListener("change", () => applySiteTheme(root, themeColors, resolveSiteTheme(storedTheme(), systemDark.matches)));
 
 document.querySelector<HTMLButtonElement>("[data-theme-toggle]")?.addEventListener("click", () => {
   const next = root.dataset["theme"] === "dark" ? "light" : "dark";
   try {
-    localStorage.setItem("fengsui-site-theme", next);
+    localStorage.setItem(THEME_KEY, next);
   } catch {
     // Private windows: the choice lasts for this page only
   }
-  applyTheme(next);
+  applySiteTheme(root, themeColors, next);
 });
 
 // ---------- Copy ----------

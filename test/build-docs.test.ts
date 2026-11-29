@@ -137,10 +137,21 @@ describe("documentation site (scripts/build-docs.ts)", () => {
           assert.deepEqual(JSON.parse(m[2] ?? ""), SPECULATION_RULES, file);
           continue;
         }
-        assert.match(attrs, /src="[^"]*assets\/site\.[0-9a-f]{10}\.js"/, `${file}: only the site's own script`);
+        assert.match(attrs, /src="[^"]*assets\/site(?:-boot)?\.[0-9a-f]{10}\.js"/, `${file}: only the site's own scripts`);
         assert.equal(m[2]?.trim(), "", `${file}: inline script`);
       }
       assert.doesNotMatch(html, /<link rel="stylesheet" href="https?:/, file);
+    }
+  });
+
+  it("applies the reader's theme before the first frame: the theme script blocks in <head>, ahead of the stylesheet", () => {
+    for (const file of htmlFiles(site)) {
+      const head = fs.readFileSync(file, "utf8").split("</head>")[0] ?? "";
+      const boot = /<script src="[^"]*assets\/site-boot\.[0-9a-f]{10}\.js"><\/script>/.exec(head);
+      assert.ok(boot, `${file}: the theme script, neither deferred nor async`);
+      assert.ok(boot.index < head.indexOf('<link rel="stylesheet"'), `${file}: before the stylesheet`);
+      const themeColor = head.indexOf('name="theme-color"');
+      assert.ok(themeColor === -1 || themeColor < boot.index, `${file}: after the theme-color metas it sets`);
     }
   });
 
@@ -169,7 +180,7 @@ describe("documentation site (scripts/build-docs.ts)", () => {
     assert.match(notFound, /<meta name="robots" content="noindex">/);
     // Served for any missing path: its stylesheet, script and links are absolute to the site, and both languages are there
     const assets = [...notFound.matchAll(/(?:href|src)="(\/assets\/[^"]+)"/g)].map((m) => m[1] ?? "");
-    assert.deepEqual(assets.map((a) => a.replace(/\.[0-9a-f]+\./, ".#.")).sort(), ["/assets/site.#.css", "/assets/site.#.js"]);
+    assert.deepEqual(assets.map((a) => a.replace(/\.[0-9a-f]+\./, ".#.")).sort(), ["/assets/site-boot.#.js", "/assets/site.#.css", "/assets/site.#.js"]);
     for (const asset of assets) assert.ok(fs.existsSync(path.join(site, asset)), asset);
     for (const href of ['href="/"', 'href="/docs/quick-start/"', 'href="/en/"', 'href="/en/docs/quick-start/"']) assert.ok(notFound.includes(href), href);
     assert.deepEqual([...notFound.matchAll(/data-nf="([^"]+)"/g)].map((m) => m[1]), ["zh-CN", "en"]);
