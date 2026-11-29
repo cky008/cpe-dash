@@ -62,3 +62,6 @@ export function reconnectView(sse: SseStatus, now: number): { tone: "warn" | "da
   const seconds = sse.nextRetryAtMs === null ? null : Math.max(0, Math.ceil((sse.nextRetryAtMs - now) / 1000));
   return { tone: offline ? "danger" : "warn", offline, seconds };
 }
+
+/** After this long hidden, a tab that comes back loads fresh snapshots instead of waiting for events. */
+export const REFRESH_AFTER_HIDDEN_MS = 60_000;

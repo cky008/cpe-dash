@@ -338,7 +338,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       mountCharts(ctx);
       mountNeighbors(ctx);
       mountTopology(ctx);
-      mountFreshness(ctx);
+      mountFreshness(ctx, { reload: loadSnapshots });
       applyI18n(tr);
       // The version with the model the daemon goes by (the router may be another model than the H168-383)
       let version: string | null = null;

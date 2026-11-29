@@ -1,13 +1,14 @@
 import { formatClock } from "../core/format.ts";
-import { DEFAULT_FRAME_MS, type Freshness, frameInterval, freshness, readingRouter } from "../core/freshness.ts";
+import { DEFAULT_FRAME_MS, type Freshness, REFRESH_AFTER_HIDDEN_MS, frameInterval, freshness, readingRouter } from "../core/freshness.ts";
 import type { AppContext } from "./context.ts";
 import { byId, setText, show } from "./dom.ts";
 
 /**
  * Marks the dashboard with how current its readings are (`data-freshness` on #dashboardView, which
  * the stylesheet greys out when stale) and says so in a line at its top, which a phone shows too.
+ * A tab that comes back after a while loads fresh snapshots instead of waiting for the next events.
  */
-export function mountFreshness(ctx: AppContext): () => Freshness {
+export function mountFreshness(ctx: AppContext, opts: { reload(): Promise<void> }): () => Freshness {
   const view = byId("dashboardView");
   const note = byId("staleNote");
   let previousFrame: number | null = null;
@@ -35,6 +36,17 @@ export function mountFreshness(ctx: AppContext): () => Freshness {
   ctx.tr.onChange(apply);
   ctx.onTick(apply);
 
+  let hiddenAt: number | null = null;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      hiddenAt = ctx.now();
+      return;
+    }
+    const away = hiddenAt === null ? 0 : ctx.now() - hiddenAt;
+    hiddenAt = null;
+    if (away >= REFRESH_AFTER_HIDDEN_MS) void opts.reload().catch(() => undefined);
+    apply();
+  });
   apply();
   return () => current;
 }
