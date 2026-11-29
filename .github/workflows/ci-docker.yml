@@ -20,7 +20,8 @@ concurrency:
 jobs:
   check:
     name: Quality gate (Node ${{ matrix.node }})
-    runs-on: ubuntu-latest
+    # A fixed runner image, not ubuntu-latest, so a new image (and its Chrome) arrives as a reviewed edit of this line
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -45,12 +46,16 @@ jobs:
       - name: Build the Claude Desktop extension (.mcpb)
         run: npm run build:mcpb
       # The browser tests run inside the gate: the runner's Chrome against the real daemon and the in-process demo router
+      # The browser tests use the runner's own Chrome, which the image updates weekly: its version in the log tells
+      # a browser change from a code change when they fail
+      - name: Chrome the browser tests use
+        run: google-chrome --version
       - name: Typecheck, coverage gate (>= 90 %), console in a headless browser, secret / pure-TS audit
         run: npm run check
 
   docker:
     name: Docker image (linux/amd64) + container smoke test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     needs: check
     steps:
