@@ -34,13 +34,26 @@ export function isPrivateOrLanIpv6(rawIp: string): boolean {
   const ip = rawIp.replace(/^\[|\]$/g, "").split("%")[0]?.toLowerCase() ?? "";
   if (!ip || net.isIP(ip) !== 6) return false;
   if (ip === "::1") return true;
-  if (ip.startsWith("::ffff:")) {
-    return isPrivateOrLanIpv4(ip.slice(7));
-  }
+  const mapped = mappedIpv4(ip);
+  if (mapped !== null) return isPrivateOrLanIpv4(mapped);
   const firstHextet = Number.parseInt(ip.split(":")[0] || "0", 16);
   if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
   if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10 Link-Local
   return false;
+}
+
+/**
+ * The IPv4 address an IPv4-mapped IPv6 address carries, in either spelling: `::ffff:192.168.8.1`, or
+ * `::ffff:c0a8:801` as the WHATWG URL parser writes it. `null` for any other address.
+ */
+function mappedIpv4(ip: string): string | null {
+  const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
+  if (dotted) return dotted[1] ?? null;
+  const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);
+  if (!hex) return null;
+  const high = Number.parseInt(hex[1] ?? "", 16);
+  const low = Number.parseInt(hex[2] ?? "", 16);
+  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
 }
 
 /**

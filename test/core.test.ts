@@ -120,6 +120,14 @@ describe("config & SSRF / XFF security guards", () => {
     assert.equal(normalizeCpeUrl("http://example.com", { allowPublicHost: true }), "http://example.com");
   });
 
+  it("reads an IPv4-mapped address in the form the URL parser writes it (audit 4.3)", () => {
+    assert.equal(new URL("http://[::ffff:192.168.8.1]/").hostname, "[::ffff:c0a8:801]", "what a URL makes of it");
+    assert.equal(isPrivateOrLanIpv6("::ffff:c0a8:801"), true);
+    assert.equal(isPrivateOrLanIpv6("::ffff:808:808"), false, "8.8.8.8, mapped");
+    assert.equal(normalizeCpeUrl("http://[::ffff:192.168.8.1]"), "http://[::ffff:c0a8:801]");
+    assert.throws(() => normalizeCpeUrl("http://[::ffff:8.8.8.8]"), /SSRF guard blocked/);
+  });
+
   it("prevents X-Forwarded-For spoofing unless peer matches trustedProxies", () => {
     assert.equal(
       resolveClientIp("192.168.8.50", "1.2.3.4", ["127.0.0.1"]),
