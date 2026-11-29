@@ -12,6 +12,7 @@
 | [audits.md](audits.md) | `docs/PHASE2_ARCHITECTURE_REPORT.md`（第 6、11–16 节） | 审计记录：Phase 2.5 两轮与之后每一轮全面审计的范围、发现与修复、结论、已知限制和误报 | 每轮审计 |
 | [api.md](api.md) | `docs/PHASE2_BACKEND_CONTRACT.md` | REST / SSE / MCP 接口契约：路由、请求与返回字段、错误码、SSE 事件、MCP 工具 | 增加或改动路由、事件、工具或错误码时；[`test/contract-manifest.test.ts`](../../test/contract-manifest.test.ts) 检查每一项都写到了。给用户看的简要版是指南的[「API 参考」](../guide/zh/api.md)，它的接口、事件和错误码表由 `npm run docs:sync` 生成（说明写在 [`scripts/api-reference.ts`](../../scripts/api-reference.ts)） |
 | [device-notes.md](device-notes.md) | `SUPPORTED_DEVICES_DOCS.md`（仓库根目录） | 各品牌型号的接口资料汇总（不是实测结果；烽燧实际实现了什么以「支持的设备」页为准） | 资料里出现新型号时；[`test/device-catalog.test.ts`](../../test/device-catalog.test.ts) 检查其中每个型号都在型号清单里 |
+| [releasing.md](releasing.md) | （新写） | 发版的顺序：`scripts/release.ts` 写版本号、改 CHANGELOG、重拍截图、跑门禁、提交并打签名标签，推送由人来做；发布工作流先核对什么，失败了怎么办 | 发版流程或发布工作流有变化时 |
 | [brand.md](brand.md) | `docs/BRAND.md` | 标志：唯一来源、颜色怎样跟随主题、怎么换标志 | 换标志时 |
 | [cla.md](cla.md) | （新） | 贡献者许可协议（[`CLA.md`](../../CLA.md)）在 PR 上用 CLA Assistant 签署的设置，以及改协议时要做的事 | 改 `CLA.md` 或换签署工具时 |
 
