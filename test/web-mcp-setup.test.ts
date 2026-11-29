@@ -31,8 +31,9 @@ describe("web core: MCP setup guide", () => {
 
   it("puts the placeholder in the prompt for an agent, never a token", () => {
     for (const text of [MCP_GUIDE_TEXT["zh-CN"], MCP_GUIDE_TEXT.en]) {
-      const prompt = agentPrompt(text.prompt_body, "https://cpe.example.com/mcp");
-      assert.ok(prompt.includes("https://cpe.example.com/mcp"));
+      const url = "https://cpe.example.com/mcp";
+      const prompt = agentPrompt(text.prompt_body, url);
+      assert.equal(prompt.split(url).length, 2, "the address appears once");
       assert.ok(prompt.includes(`Authorization: Bearer ${TOKEN_PLACEHOLDER}`), prompt);
       assert.doesNotMatch(prompt, /\{token\}|\{url\}/);
     }
