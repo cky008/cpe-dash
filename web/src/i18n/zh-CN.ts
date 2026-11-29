@@ -288,6 +288,7 @@ export const zhCN = {
 
   "nb.title": "附近的基站",
   "nb.scan": "立即扫描",
+  "nb.scanning": "正在扫描…",
   "nb.rat": "网络",
   "nb.band": "频段",
   "nb.arfcn": "频点",

@@ -152,6 +152,21 @@ describe("the console in a browser", () => {
     await page.evaluate(`document.querySelector('#rfCard [data-focus-key="rf-refresh"]').focus(); document.querySelector('#rfCard .fs-card-head').dataset.old = "1"; true`);
     await page.waitUntil("!document.querySelector('#rfCard .fs-card-head[data-old]')", "the signal card redrawn by a new frame", 30_000);
     assert.equal(await page.evaluate<string>("document.activeElement?.dataset?.focusKey ?? ''"), "rf-refresh");
+    // A scan redraws the card with its button busy: the focus stays on it, and it is not disabled (which would drop the focus)
+    const scan = `document.querySelector('#neighborsCard [data-focus-key="nb-scan"]')`;
+    const pressed = await page.evaluate<[string | null, boolean, boolean]>(
+      `(() => { ${scan}.focus(); ${scan}.click(); const now = ${scan}; return [now.getAttribute('aria-busy'), document.activeElement === now, now.disabled]; })()`
+    );
+    assert.deepEqual(pressed, ["true", true, false]);
+    // A second press while it scans starts no second scan
+    await page.evaluate(`${scan}.click(); true`);
+    await page.waitUntil(`${scan}?.getAttribute('aria-busy') !== 'true'`, "the scan to end");
+    assert.equal(await page.evaluate<string>("document.activeElement?.dataset?.focusKey ?? ''"), "nb-scan");
+    // The filter in use is said to be pressed, not only drawn in its colour
+    assert.deepEqual(
+      await page.evaluate<string[]>(`[...document.querySelectorAll('#neighborsCard [aria-pressed="true"]')].map((b) => b.dataset.focusKey)`),
+      ["nb-filter-all"]
+    );
     assert.deepEqual(page.exceptions, []);
   });
 

@@ -290,6 +290,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
 
   "nb.title": "Nearby cells",
   "nb.scan": "Scan now",
+  "nb.scanning": "Scanning…",
   "nb.rat": "Network",
   "nb.band": "Band",
   "nb.arfcn": "ARFCN",

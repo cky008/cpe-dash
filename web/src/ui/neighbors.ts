@@ -4,11 +4,11 @@ import { DASH, formatAgo, formatSigned } from "../core/format.ts";
 import { bandLabel, gaugeFraction, qualityLevel } from "../core/rf.ts";
 import type { CellLockPrefill } from "./cell-lock.ts";
 import type { AppContext } from "./context.ts";
-import { byId, h, icon, mount, perFrame, setText } from "./dom.ts";
+import { byId, h, icon, markBusy, mount, perFrame, setText } from "./dom.ts";
 import { meter, qualityClass } from "./gauge.ts";
 import { isDriverFamily } from "../../../src/router-family.ts";
 import { canWrite, unavailableSection } from "../core/device-access-view.ts";
-import { cardHead, emptyState, runBusy, unavailableState } from "./widgets.ts";
+import { cardHead, emptyState, unavailableState } from "./widgets.ts";
 import { withHelp } from "./help.ts";
 
 type RatFilter = "all" | "LTE" | "NR";
@@ -44,16 +44,26 @@ export function mountNeighbors(ctx: AppContext): void {
   const root = byId("neighborsCard");
   let filter: RatFilter = "all";
   let agoLabel: HTMLElement | null = null;
+  // Kept here, not on the button: a redraw while the router scans keeps the button busy, so a
+  // second press cannot start a second full-band scan
+  let scanning = false;
+  // Serving cells as last drawn: a telemetry frame redraws the table only when they change
+  let servingDrawn = "";
 
-  const scan = (button: HTMLButtonElement): void =>
-    runBusy(button, async () => {
-      try {
-        const res = await ctx.api.scanNeighbors();
-        ctx.store.update({ neighbors: res.neighbors, scheduler: res.schedulerStatus }, ["neighbors", "scheduler"]);
-      } catch (err) {
-        ctx.toast(ctx.describeError(err), "error");
-      }
-    });
+  const scan = async (): Promise<void> => {
+    if (scanning) return;
+    scanning = true;
+    render();
+    try {
+      const res = await ctx.api.scanNeighbors();
+      ctx.store.update({ neighbors: res.neighbors, scheduler: res.schedulerStatus }, ["neighbors", "scheduler"]);
+    } catch (err) {
+      ctx.toast(ctx.describeError(err), "error");
+    } finally {
+      scanning = false;
+      render();
+    }
+  };
 
   const row = (cell: NeighborCellEntry, serving: boolean, locked: boolean, otherBrand: boolean): HTMLElement => {
     const level = qualityLevel("rsrp", cell.rsrpDbm);
@@ -66,6 +76,7 @@ export function mountNeighbors(ctx: AppContext): void {
       {
         class: "btn btn-ghost btn-xs rounded-md gap-1 text-warning",
         attrs: { type: "button" },
+        data: { focusKey: `nb-lock-${cell.rat}-${cell.arfcn ?? "x"}-${cell.pci ?? "x"}` },
         title: lockable ? ctx.t("nb.lock") : ctx.t(otherBrand ? "nb.no_pci" : "nb.unsupported"),
       },
       icon("lock"),
@@ -99,19 +110,25 @@ export function mountNeighbors(ctx: AppContext): void {
   const render = (): void => {
     const snapshot = ctx.store.state.neighbors;
     const serving = servingKeys(ctx.store.state.telemetry);
+    servingDrawn = [...serving].sort().join(",");
     // No cell lock where the daemon would refuse one (not implemented for this model, or turned off by its owner)
     const locked = !canWrite(ctx.store.state.scheduler, "cellLock");
     const otherBrand = isDriverFamily(ctx.store.state.scheduler?.device.family);
     const missing = unavailableSection(ctx.store.state.scheduler, "neighbors");
-    const scanBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("radar"), ctx.t("nb.scan"));
-    scanBtn.addEventListener("click", () => scan(scanBtn));
+    const scanBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { focusKey: "nb-scan" } }, icon("radar"), ctx.t(scanning ? "nb.scanning" : "nb.scan"));
+    if (scanning) markBusy(scanBtn);
+    scanBtn.addEventListener("click", () => void scan());
     const manualBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("lock"), ctx.t("nb.manual"));
     manualBtn.addEventListener("click", () => openCellLock(ctx, null));
     const filters = h(
       "div",
       { class: "join" },
       ...(["all", "LTE", "NR"] as const).map((f) => {
-        const button = h("button", { class: `btn btn-xs join-item ${filter === f ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button" } }, f === "all" ? ctx.t("nb.all") : f === "NR" ? "5G NR" : "4G LTE");
+        const button = h(
+          "button",
+          { class: `btn btn-xs join-item ${filter === f ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(filter === f) }, data: { focusKey: `nb-filter-${f}` } },
+          f === "all" ? ctx.t("nb.all") : f === "NR" ? "5G NR" : "4G LTE"
+        );
         button.addEventListener("click", () => {
           filter = f;
           render();
@@ -132,7 +149,7 @@ export function mountNeighbors(ctx: AppContext): void {
         ? emptyState("radar", ctx.t("nb.empty"))
         : h(
             "div",
-            { class: "overflow-x-auto max-h-[26rem] overflow-y-auto" },
+            { class: "overflow-x-auto max-h-[26rem] overflow-y-auto", data: { keepScroll: "" } },
             h(
               "table",
               { class: "fs-table" },
@@ -166,7 +183,12 @@ export function mountNeighbors(ctx: AppContext): void {
     if (agoLabel && captured) setText(agoLabel, ctx.t("nb.updated", { ago: formatAgo(captured, ctx.now(), ctx.tr.locale) }));
   };
 
-  ctx.store.subscribe(["neighbors", "telemetry", "scheduler"], perFrame(render));
+  const draw = perFrame(render);
+  ctx.store.subscribe(["neighbors", "scheduler"], draw);
+  // Telemetry only moves the "serving" marks: most frames leave them as they were
+  ctx.store.subscribe("telemetry", () => {
+    if ([...servingKeys(ctx.store.state.telemetry)].sort().join(",") !== servingDrawn) draw();
+  });
   ctx.tr.onChange(render);
   ctx.onTick(updateAgo);
   render();
