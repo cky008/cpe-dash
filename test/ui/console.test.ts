@@ -1142,6 +1142,60 @@ describe("the console in a browser", () => {
     assert.match(await page.evaluate<string>("document.querySelector('#smsChatPane [data-sms-arrivals]').textContent"), /^New message from .+: Running ten minutes late$/);
   });
 
+  it("lists each conversation as one button, with its code chip beside it, unread in words and the open one marked", async () => {
+    const d = live();
+    const cpe = d.router.cpe;
+    assert.ok(cpe, "the H168-383 world");
+    await signIn(page, d);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-copy-otp]') !== null", "a thread with a code");
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+    cpe.pushIncoming({ phone: "+353830000001", content: "Tickets at https://example.com/t/42 tonight", date });
+    const row = `document.querySelector('#smsListPane [data-thread-key="+353830000001"] .thread-row')`;
+    await page.waitUntil(`/, \\d+ unread, /.test(${row}?.getAttribute('aria-label') ?? '')`, "the thread unread, in words");
+    const shape = await page.evaluate<{ rows: number; buttons: number; nested: number; items: number; heads: number; chipsInside: number; chipsBeside: number; anchors: number; described: number }>(`(() => {
+      const rows = [...document.querySelectorAll('#smsListPane .thread-row')];
+      return {
+        rows: rows.length,
+        buttons: rows.filter((r) => r.tagName === 'BUTTON' && r.type === 'button').length,
+        nested: rows.filter((r) => r.querySelector('a, button, input, [tabindex], [role=button]')).length,
+        items: [...document.querySelectorAll('#smsListPane [data-thread-key]')].filter((li) => li.tagName === 'LI' && li.parentElement.matches('ul[role=list]')).length,
+        heads: [...document.querySelectorAll('#smsListPane .section-head')].filter((x) => x.tagName === 'H3').length,
+        chipsInside: document.querySelectorAll('#smsListPane .thread-row [data-copy-otp]').length,
+        chipsBeside: document.querySelectorAll('#smsListPane [data-thread-key] > [data-copy-otp]').length,
+        anchors: document.querySelectorAll('#smsListPane .thread-row a').length,
+        described: rows.filter((r) => document.getElementById(r.getAttribute('aria-describedby'))?.closest('.thread-row') === r).length,
+      };
+    })()`);
+    assert.ok(shape.rows > 1, "several conversations");
+    assert.equal(shape.buttons, shape.rows, "every row is a button");
+    assert.equal(shape.nested, 0, "nothing interactive inside a row");
+    assert.equal(shape.items, shape.rows, "every row is an item of a list");
+    assert.ok(shape.heads >= 1, "the day groups are headings");
+    assert.equal(shape.chipsInside, 0);
+    assert.ok(shape.chipsBeside >= 1, "the code chip sits beside its row");
+    assert.equal(shape.anchors, 0, "a link in a preview is plain text");
+    assert.equal(shape.described, shape.rows, "each row is described by its own preview");
+    // The chip is laid over its row's bottom, below the preview, not over it
+    const layout = await page.evaluate<{ inside: boolean; below: boolean }>(`(() => {
+      const chip = document.querySelector('#smsListPane [data-thread-key] > [data-copy-otp]');
+      const r = chip.parentElement.querySelector('.thread-row').getBoundingClientRect();
+      const p = chip.parentElement.querySelector('.thread-row p').getBoundingClientRect();
+      const c = chip.getBoundingClientRect();
+      return { inside: c.left >= r.left && c.right <= r.right && c.top >= r.top && c.bottom <= r.bottom + 0.5, below: c.top >= p.bottom - 0.5 };
+    })()`);
+    assert.deepEqual(layout, { inside: true, below: true });
+    await page.click('#smsListPane [data-thread-key="+353830000001"] .thread-row');
+    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0", "the conversation");
+    const current = await page.evaluate<string[]>("[...document.querySelectorAll('#smsListPane [aria-current=true]')].map((r) => r.closest('[data-thread-key]').dataset.threadKey)");
+    assert.deepEqual(current, ["+353830000001"]);
+    // Opening another moves the mark rather than adding one
+    await page.evaluate("[...document.querySelectorAll('#smsListPane .thread-row')].find((r) => !r.hasAttribute('aria-current')).click(); true");
+    await page.waitUntil("document.querySelectorAll('#smsListPane [aria-current=true]').length === 1 && !document.querySelector('#smsListPane [data-thread-key=\"+353830000001\"] .thread-row').hasAttribute('aria-current')", "the mark moved");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
@@ -1182,7 +1236,7 @@ describe("the console in a browser", () => {
     await page.waitUntil("document.querySelector('#smsListPane [data-copy-otp]') !== null", "a thread with a code");
     await page.click('#smsListPane [data-thread-key^="+"]');
     await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0", "the conversation");
-    const active = "document.querySelector('#smsListPane .thread-row.is-active')?.dataset.threadKey ?? ''";
+    const active = "document.querySelector('#smsListPane .thread-row.is-active')?.closest('[data-thread-key]')?.dataset.threadKey ?? ''";
     const before = await page.evaluate<string>(active);
     const toasts = await page.evaluate<number>("document.getElementById('toasts').childElementCount");
     await page.evaluate("document.querySelector('#smsListPane [data-copy-otp]').focus(); true");

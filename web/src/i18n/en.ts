@@ -541,6 +541,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
 
   "sms.inbox": "Inbox",
   "sms.unread": "Unread",
+  "sms.row_label": "{who}, {time}",
+  "sms.row_label_unread": "{who}, {n} unread, {time}",
   "sms.otp": "Codes",
   "sms.contacts": "Contacts",
   "sms.trash": "Recently deleted",

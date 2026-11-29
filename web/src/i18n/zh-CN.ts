@@ -539,6 +539,8 @@ export const zhCN = {
 
   "sms.inbox": "收件箱",
   "sms.unread": "未读",
+  "sms.row_label": "{who}，{time}",
+  "sms.row_label_unread": "{who}，{n} 条未读，{time}",
   "sms.otp": "验证码",
   "sms.contacts": "通讯录",
   "sms.trash": "最近删除",

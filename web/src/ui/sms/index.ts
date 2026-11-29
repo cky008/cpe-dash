@@ -182,7 +182,13 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
 
   const openThread = async (key: string): Promise<void> => {
     selectedKey = key;
-    for (const row of threadList.querySelectorAll<HTMLElement>("[data-thread-key]")) row.classList.toggle("is-active", row.dataset["threadKey"] === key);
+    for (const item of threadList.querySelectorAll<HTMLElement>("[data-thread-key]")) {
+      const row = item.querySelector<HTMLElement>(".thread-row");
+      const on = item.dataset["threadKey"] === key;
+      row?.classList.toggle("is-active", on);
+      if (on) row?.setAttribute("aria-current", "true");
+      else row?.removeAttribute("aria-current");
+    }
     view.dataset["mobileView"] = "chat";
     try {
       await loadActiveThread(false);
@@ -300,10 +306,17 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     const firstRender = seenLatest.size === 0;
     const nodes: HTMLElement[] = [];
     let lastGroup = "";
+    // Each day group is a heading and a list; a thread is one item: its row is one button, and its code chip
+    // a sibling button beside it, so nothing interactive sits inside another control
+    let groupList: HTMLElement | null = null;
+    const pushThread = (t: SmsThreadSummary, row: HTMLElement): void => {
+      groupList?.append(h("li", { class: "thread-item", data: { threadKey: t.threadKey } }, row, t.latestOtp ? otpChip(ctx, t.latestOtp, false) : null));
+    };
     threads.forEach((t, i) => {
       const group = threadGroup(t.latestMessage.date);
       if (group !== lastGroup) {
-        nodes.push(h("div", { class: "section-head" }, ctx.t(GROUP_KEYS[group])));
+        groupList = h("ul", { class: "thread-group", attrs: { role: "list" } });
+        nodes.push(h("h3", { class: "section-head" }, ctx.t(GROUP_KEYS[group])), groupList);
         lastGroup = group;
       }
       const prev = seenLatest.get(t.threadKey);
@@ -312,13 +325,20 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
       const unread = t.unreadCount > 0;
       const title = senderTitle(ctx, t.sender, t.contact, t.phone);
       const preview = (t.matchedPreview ?? t.latestMessage.content).replace(/\s+/g, " ");
-      nodes.push(
+      const when = formatShortTime(t.latestMessage.date, ctx.tr.locale);
+      pushThread(
+        t,
         h(
-          "div",
+          "button",
           {
-            class: `thread-row ${t.threadKey === selectedKey ? "is-active" : ""} ${fresh ? "anim-flash" : ""}`,
-            attrs: { role: "button", tabindex: "0" },
-            data: { threadKey: t.threadKey },
+            class: `thread-row ${t.threadKey === selectedKey ? "is-active" : ""} ${fresh ? "anim-flash" : ""} ${t.latestOtp ? "has-code" : ""}`,
+            attrs: {
+              type: "button",
+              ...(t.threadKey === selectedKey ? { "aria-current": "true" } : {}),
+              // A short name (who, unread, when); the preview is its description, so the name doesn't read two lines of text
+              "aria-label": unread ? ctx.t("sms.row_label_unread", { who: title, n: t.unreadCount, time: when }) : ctx.t("sms.row_label", { who: title, time: when }),
+              "aria-describedby": `thread-preview-${i}`,
+            },
             style: `--i:${i}`,
           },
           avatar(t.contact?.name ?? t.displayName, { brand: isBrandSender(t.sender), known: Boolean(t.contact), size: "size-10 text-sm" }),
@@ -336,17 +356,17 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
               { class: "mt-0.5 flex items-start gap-2" },
               h(
                 "p",
-                { class: `flex-1 text-[0.8125rem] leading-snug line-clamp-2 ${unread ? "text-base-content/80" : "text-base-content/50"}` },
+                { class: `flex-1 text-[0.8125rem] leading-snug line-clamp-2 ${unread ? "text-base-content/80" : "text-base-content/50"}`, attrs: { id: `thread-preview-${i}` } },
                 t.latestMessage.direction === "out" ? h("span", { class: "faint" }, ctx.t("chat.me")) : null,
-                ...messageBody(ctx, preview, t.latestMessage.verificationCode)
+                // Plain text: a link here would sit inside the row's button
+                ...messageBody(ctx, preview, t.latestMessage.verificationCode).map((n) => (n instanceof HTMLAnchorElement ? document.createTextNode(n.textContent ?? "") : n))
               ),
               unread
                 ? t.unreadCount > 1
                   ? h("span", { class: "badge badge-primary badge-sm rounded-full font-semibold num mt-0.5" }, String(t.unreadCount))
                   : h("span", { class: "unread-dot mt-1.5" })
                 : null
-            ),
-            t.latestOtp ? h("div", { class: "mt-1.5" }, otpChip(ctx, t.latestOtp, false)) : null
+            )
           )
         )
       );
@@ -364,16 +384,6 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     }
     const key = el?.closest<HTMLElement>("[data-thread-key]")?.dataset["threadKey"];
     if (key) void openThread(key);
-  });
-  threadList.addEventListener("keydown", (event) => {
-    if (event.key !== "Enter" && event.key !== " ") return;
-    // The code chip is a button of its own: Enter or Space there copies the code (its click), not open the thread
-    if (event.target instanceof Element && event.target.closest("[data-copy-otp]")) return;
-    const key = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-thread-key]")?.dataset["threadKey"] : undefined;
-    if (key) {
-      event.preventDefault();
-      void openThread(key);
-    }
   });
   searchInput.addEventListener(
     "input",

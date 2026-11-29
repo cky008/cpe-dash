@@ -1385,6 +1385,18 @@ body {
   .thread-row.is-active {
     background: color-mix(in oklab, var(--color-primary) 12%, transparent);
   }
+  /* A thread's code chip is a button of its own beside the row's button, laid over the row's bottom left */
+  .thread-item {
+    position: relative;
+  }
+  .thread-row.has-code {
+    padding-bottom: 2.625rem;
+  }
+  .thread-item > .otp-chip {
+    position: absolute;
+    left: 4rem;
+    bottom: 0.625rem;
+  }
   .avatar-ph {
     display: grid;
     place-items: center;
