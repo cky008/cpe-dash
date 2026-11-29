@@ -7,7 +7,8 @@ import { type WriteCheck, settleAccepted, settleCheck } from "../../device-acces
 import { type BatteryStatus, type SimCardStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { bandsToHex, bandsToList, checkCellLock, checkLockBands, hexToBands, listToBands } from "../bands.ts";
+import { bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands } from "../bands.ts";
+import { hexToBands } from "../../band-mask.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { emptyUssd, settleUssd } from "../../protocols/ussd.ts";
 import {

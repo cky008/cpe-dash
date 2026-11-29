@@ -2,48 +2,25 @@ import { CpeControlValidationError } from "../control-error.ts";
 import { LTE_BANDS, NR_BANDS, lteBandInfo, nrBandInfo } from "../rf-math.ts";
 import type { DriverCellLockTarget } from "./types.ts";
 import type { DriverRat, SubcarrierSpacingKhz } from "../protocols/readings.ts";
+import { isMaskBand, maskOfBands, maskToHex } from "../band-mask.ts";
 
 /**
- * Band lists in the formats the router families use: a 1-indexed bit mask (band `b` is bit `b − 1`,
- * as hexadecimal with or without `0x`, in either case) or a list (`"1,3,8"`, `"B1,B3"`, `"N41:N78"`).
+ * Band lists in the formats the router families use: a 1-indexed bit mask (read with
+ * `band-mask.ts`; written here, refusing what is not a band) or a list (`"1,3,8"`, `"B1,B3"`, `"N41:N78"`).
  * Plus the checks a driver write runs before anything is sent: every band, channel and cell must
  * exist in the 3GPP tables (`src/rf-math.ts`).
  */
 
-/** Highest band any family names (NR FR2 goes up to n262). */
-const MAX_BAND = 262;
-
+/** The mask of `bands`, refusing anything that is not a band (`400 VALIDATION_ERROR`). */
 export function bandsToMask(bands: ReadonlyArray<number>): bigint {
-  let mask = 0n;
-  for (const band of bands) {
-    if (!Number.isInteger(band) || band < 1 || band > MAX_BAND) throw new CpeControlValidationError(`Invalid band ${band}`);
-    mask |= 1n << BigInt(band - 1);
-  }
-  return mask;
-}
-
-export function maskToBands(mask: bigint): number[] {
-  const out: number[] = [];
-  for (let band = 1; band <= MAX_BAND; band++) {
-    if ((mask >> BigInt(band - 1)) & 1n) out.push(band);
-  }
-  return out;
+  const invalid = bands.find((band) => !isMaskBand(band));
+  if (invalid !== undefined) throw new CpeControlValidationError(`Invalid band ${invalid}`);
+  return maskOfBands(bands) ?? 0n;
 }
 
 /** The mask as hexadecimal: no leading zeros, `""` for no band unless `zero` says otherwise. */
 export function bandsToHex(bands: ReadonlyArray<number>, opts: { prefix?: "0x" | ""; upper?: boolean; zero?: string } = {}): string {
-  const mask = bandsToMask(bands);
-  if (mask === 0n) return opts.zero ?? "";
-  const hex = mask.toString(16);
-  return `${opts.prefix ?? ""}${opts.upper ? hex.toUpperCase() : hex}`;
-}
-
-/** A hexadecimal mask (`"85"`, `"0x85"`, `"0XA3E2"`) to sorted bands; `null` when it is not one. */
-export function hexToBands(value: string | null): number[] | null {
-  if (value === null) return null;
-  const clean = value.trim().replace(/^0x/i, "");
-  if (!/^[0-9a-fA-F]{1,72}$/.test(clean)) return null;
-  return maskToBands(BigInt(`0x${clean}`));
+  return maskToHex(bandsToMask(bands), opts);
 }
 
 /** A list of bands with or without `B` / `N` prefixes, split on `,` `:` `;` or spaces; `null` when an item is not a band. */
@@ -54,7 +31,7 @@ export function listToBands(value: string | null): number[] | null {
   for (const item of items) {
     const match = /^[BbNn]?(\d{1,3})$/.exec(item);
     const band = match?.[1] ? Number.parseInt(match[1], 10) : Number.NaN;
-    if (!Number.isInteger(band) || band < 1 || band > MAX_BAND) return null;
+    if (!isMaskBand(band)) return null;
     out.add(band);
   }
   return [...out].sort((a, b) => a - b);

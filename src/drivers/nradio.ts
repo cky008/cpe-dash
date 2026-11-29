@@ -5,7 +5,8 @@ import { type AntennaModeName, SectionUnavailableError } from "../cpe-domain.ts"
 import { type WriteCheck, settleCheck } from "../device-access.ts";
 import { type SystemStatus, percentValue } from "../router-status.ts";
 import { buildXmlRequest, getXmlTag, parseXmlError } from "../protocols/hilink/xml.ts";
-import { bandsToHex, checkCellLock, checkLockBands, hexToBands } from "./bands.ts";
+import { bandsToHex, checkCellLock, checkLockBands } from "./bands.ts";
+import { hexToBands } from "../band-mask.ts";
 import { bandOfChannel, neighbourOf, ratOfChannel, servingModeOf } from "./cells.ts";
 import type { DriverCredentials, DriverProtocol } from "./client.ts";
 import { DriverSessionClosedError, loginUnplaced, wrongPassword } from "./login.ts";

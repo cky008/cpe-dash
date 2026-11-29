@@ -3,7 +3,8 @@ import { describe, it } from "node:test";
 import { CpeAnswerFormatError, CpeApiError, CpeSessionDeadlineError, CpeTransportError, LoginMethodError, ReentrantCpeSessionError } from "../src/session-errors.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
 import type { WriteCheck } from "../src/device-access.ts";
-import { bandsToHex, bandsToList, bandsToMask, checkCellLock, checkLockBands, defaultSpacing, hexToBands, isSubcarrierSpacing, listToBands, maskToBands } from "../src/drivers/bands.ts";
+import { bandsToHex, bandsToList, bandsToMask, checkCellLock, checkLockBands, defaultSpacing, isSubcarrierSpacing, listToBands } from "../src/drivers/bands.ts";
+import { bandsOfMask, hexToBands } from "../src/band-mask.ts";
 import { bandOfChannel, carrierOf, carriersFromRows, channelInBand, neighbourOf, ratOf, ratOfChannel, servingModeOf } from "../src/drivers/cells.ts";
 import { DriverCpeClient, type DriverProtocol, isInsideDriverSession } from "../src/drivers/client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, hmacMd5Hex, loginLocked, loginUnplaced, md5Hex, signedInElsewhere, wrongPassword } from "../src/drivers/login.ts";
@@ -156,7 +157,7 @@ describe("drivers: values", () => {
 describe("drivers: bands and cells", () => {
   it("converts band masks and lists both ways", () => {
     assert.equal(bandsToMask([1, 3, 8]), 0x85n);
-    assert.deepEqual(maskToBands(0x85n), [1, 3, 8]);
+    assert.deepEqual(bandsOfMask(0x85n), [1, 3, 8]);
     assert.throws(() => bandsToMask([0]), CpeControlValidationError);
     assert.equal(bandsToHex([1, 3, 8]), "85");
     assert.equal(bandsToHex([1, 3, 8], { prefix: "0x", upper: true }), "0x85");

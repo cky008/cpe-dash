@@ -7,7 +7,8 @@ import { type WriteCheck, settleAccepted, settleCheck } from "../../device-acces
 import { type BatteryStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { bandsToList, checkCellLock, checkLockBands, hexToBands, listToBands } from "../bands.ts";
+import { bandsToList, checkCellLock, checkLockBands, listToBands } from "../bands.ts";
+import { hexToBands } from "../../band-mask.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { ZTE_MODE_NAMES, type ZwrtApnProfile, awaitOperatorStep, zteModeOf, zteRegisterDone, zteScanDone, zwrtApnBody, zwrtApnProfiles, zwrtScanRows } from "./cellular.ts";
 import { carriersFromRows, servingModeOf } from "../cells.ts";
