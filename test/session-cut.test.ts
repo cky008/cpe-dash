@@ -539,7 +539,8 @@ describe("self-healing's redial cut short before it began", () => {
       // the router takes its time over the second
       const original = router.mock.handler;
       let reads = 0;
-      let stopping: Promise<void> | null = null;
+      // Set inside the handler, so typed by hand: the compiler would otherwise read it as always `null`
+      let stopping = null as Promise<void> | null;
       router.mock.handler = async (req) => {
         if (req.body.includes("get_wwaniface") && ++reads === 2) {
           stopping = stopFengSuiCore(fx.core);
