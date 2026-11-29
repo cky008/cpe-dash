@@ -158,7 +158,7 @@ export const RECOVERY_COMMANDS = {
 } as const;
 
 /** Lifetime of a read-only token minted from the agent guide (one of TOKEN_LIFETIMES_DAYS). */
-export const AGENT_TOKEN_DAYS = 90;
+export const AGENT_TOKEN_DAYS = 30;
 
 /** A default name for a token minted from the agent guide. */
 export function agentTokenName(nowMs: number, prefix: string): string {

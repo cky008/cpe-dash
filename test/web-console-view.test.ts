@@ -109,6 +109,7 @@ describe("web core: console settings view", () => {
     const name = agentTokenName(NOW, "AI agent");
     assert.equal(name, "AI agent 2026-11-02");
     assert.ok((TOKEN_LIFETIMES_DAYS as ReadonlyArray<number>).includes(AGENT_TOKEN_DAYS));
+    assert.equal(AGENT_TOKEN_DAYS, 30, "a token handed to an agent lasts a month, not a quarter");
     assert.deepEqual(readTokenRequest({ name, permissions: ["sms-read"], lifetimeDays: AGENT_TOKEN_DAYS }), { name, permissions: ["sms-read"], lifetimeDays: AGENT_TOKEN_DAYS });
     assert.deepEqual(readTokenRequest({ name: "  Grafana ", permissions: [], lifetimeDays: null }), { name: "Grafana", permissions: [], lifetimeDays: null });
     assert.deepEqual(readTokenRequest({ name: "x", permissions: ["sms-write", "control"], lifetimeDays: 7 }).permissions, ["control", "sms-write"], "in the canonical order");
