@@ -254,6 +254,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **The guide says how to send a HAR file.** Other models and brands now explains how to save one from the router's page with your password left out, and to email it rather than post it.
 - **Stiff parts of the Chinese guide read like speech.** Other models and brands, AI agents and Troubleshooting are reworded; the facts are unchanged. `AGENTS.md` says how text for people is written.
 - **Guide pages say when they run ahead of the release.** The documentation site is built from `main`, which can describe options and features the published image does not have yet. While `CHANGELOG.md` lists unreleased changes, every guide page now opens with a note naming the current release and linking to it, in both languages.
+- **Every version heading in `CHANGELOG.md` links to its changes.** Only 1.0.0 to 1.3.0 had link definitions, so `## [1.9.6]` and `## [Unreleased]` showed as plain bracketed text on GitHub. Each heading now links to the comparison with the release before it, and a test keeps the list complete.
 
 ### Tests
 - **The coverage gate counts branches too.** Statements, lines and functions had to stay at 90 % or more, branches did not, though a parser's or an error path's worth is mostly in its branches (an error code, a missing field). Branches now have the same 90 % floor (92 % today).
@@ -1219,10 +1220,38 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[1.3.0]: https://github.com/cky008/cpe-dash/releases/tag/v1.3.0
-[1.2.0]: https://github.com/cky008/cpe-dash/releases/tag/v1.2.0
-[1.1.2]: https://github.com/cky008/cpe-dash/releases/tag/v1.1.2
-[1.1.1]: https://github.com/cky008/cpe-dash/releases/tag/v1.1.1
-[1.1.0]: https://github.com/cky008/cpe-dash/releases/tag/v1.1.0
-[1.0.1]: https://github.com/cky008/cpe-dash/releases/tag/v1.0.1
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.9.6...HEAD
+[1.9.6]: https://github.com/cky008/cpe-dash/compare/v1.9.5...v1.9.6
+[1.9.5]: https://github.com/cky008/cpe-dash/compare/v1.9.4...v1.9.5
+[1.9.4]: https://github.com/cky008/cpe-dash/compare/v1.9.3...v1.9.4
+[1.9.3]: https://github.com/cky008/cpe-dash/compare/v1.9.2...v1.9.3
+[1.9.2]: https://github.com/cky008/cpe-dash/compare/v1.9.1...v1.9.2
+[1.9.1]: https://github.com/cky008/cpe-dash/compare/v1.9.0...v1.9.1
+[1.9.0]: https://github.com/cky008/cpe-dash/compare/v1.8.3...v1.9.0
+[1.8.3]: https://github.com/cky008/cpe-dash/compare/v1.8.2...v1.8.3
+[1.8.2]: https://github.com/cky008/cpe-dash/compare/v1.8.1...v1.8.2
+[1.8.1]: https://github.com/cky008/cpe-dash/compare/v1.8.0...v1.8.1
+[1.8.0]: https://github.com/cky008/cpe-dash/compare/v1.7.7...v1.8.0
+[1.7.7]: https://github.com/cky008/cpe-dash/compare/v1.7.6...v1.7.7
+[1.7.6]: https://github.com/cky008/cpe-dash/compare/v1.7.5...v1.7.6
+[1.7.5]: https://github.com/cky008/cpe-dash/compare/v1.7.4...v1.7.5
+[1.7.4]: https://github.com/cky008/cpe-dash/compare/v1.7.3...v1.7.4
+[1.7.3]: https://github.com/cky008/cpe-dash/compare/v1.7.2...v1.7.3
+[1.7.2]: https://github.com/cky008/cpe-dash/compare/v1.7.1...v1.7.2
+[1.7.1]: https://github.com/cky008/cpe-dash/compare/v1.7.0...v1.7.1
+[1.7.0]: https://github.com/cky008/cpe-dash/compare/v1.6.3...v1.7.0
+[1.6.3]: https://github.com/cky008/cpe-dash/compare/v1.6.2...v1.6.3
+[1.6.2]: https://github.com/cky008/cpe-dash/compare/v1.6.1...v1.6.2
+[1.6.1]: https://github.com/cky008/cpe-dash/compare/v1.6.0...v1.6.1
+[1.6.0]: https://github.com/cky008/cpe-dash/compare/v1.5.0...v1.6.0
+[1.5.0]: https://github.com/cky008/cpe-dash/compare/v1.4.2...v1.5.0
+[1.4.2]: https://github.com/cky008/cpe-dash/compare/v1.4.1...v1.4.2
+[1.4.1]: https://github.com/cky008/cpe-dash/compare/v1.4.0...v1.4.1
+[1.4.0]: https://github.com/cky008/cpe-dash/compare/v1.3.0...v1.4.0
+[1.3.0]: https://github.com/cky008/cpe-dash/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/cky008/cpe-dash/compare/v1.1.2...v1.2.0
+[1.1.2]: https://github.com/cky008/cpe-dash/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/cky008/cpe-dash/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/cky008/cpe-dash/compare/v1.0.1...v1.1.0
+[1.0.1]: https://github.com/cky008/cpe-dash/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/cky008/cpe-dash/releases/tag/v1.0.0

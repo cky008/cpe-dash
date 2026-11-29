@@ -101,4 +101,18 @@ describe("release notes from CHANGELOG.md", () => {
       assert.doesNotMatch(notes, /^### (?:Added|Fixed|Security|Changed|Documentation|Upgrading)$/m, `${version}: every section is mapped`);
     });
   });
+  it("links every version heading of the real CHANGELOG to its changes on GitHub, newest to oldest", () => {
+    const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+    const versions = [...changelog.matchAll(/^## \[(\d+\.\d+\.\d+)\]/gm)].map((m) => m[1] ?? "");
+    assert.ok(versions.length > 1);
+    const repo = "https://github.com/cky008/cpe-dash";
+    const refs = changelog.trimEnd().split("\n").filter((line) => /^\[[^\]]+\]: https:\/\//.test(line));
+    const expected = [
+      `[Unreleased]: ${repo}/compare/v${versions[0]}...HEAD`,
+      ...versions.map((v, i) => (i + 1 < versions.length ? `[${v}]: ${repo}/compare/v${versions[i + 1]}...v${v}` : `[${v}]: ${repo}/releases/tag/v${v}`)),
+    ];
+    assert.deepEqual(refs, expected);
+    // The definitions close the file, so a new section goes above them
+    assert.ok(changelog.trimEnd().endsWith(expected.at(-1) ?? ""));
+  });
 });
