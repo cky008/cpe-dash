@@ -1,5 +1,5 @@
 import {
-  MCP_MAX_MAC_FILTER_ENTRIES,
+  MAX_MAC_FILTER_ENTRIES,
   readTimeRuleChange,
   readTimeRuleTool,
   readWifiAccessTool,
@@ -67,9 +67,9 @@ export const ACCESS_OPERATIONS = {
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: {
         mode: { type: "string", enum: ["off", "allow", "deny"], description: "'off', 'deny' (blacklist) or 'allow' (whitelist)." },
-        macAddresses: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MCP_MAX_MAC_FILTER_ENTRIES, description: "The complete list of MAC addresses for mode, replacing the one there." },
-        add: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MCP_MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to add to the list in use." },
-        remove: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MCP_MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to take off the list in use." },
+        macAddresses: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MAX_MAC_FILTER_ENTRIES, description: "The complete list of MAC addresses for mode, replacing the one there." },
+        add: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to add to the list in use." },
+        remove: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to take off the list in use." },
       },
       input: readWifiMacFilterTool,
     },

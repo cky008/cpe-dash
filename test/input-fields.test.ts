@@ -1,20 +1,19 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { readTimeRuleTool, readWifiAccessTool, readWifiMacFilterTool } from "../src/control-input.ts";
+import { MAX_MAC_FILTER_ENTRIES, readWifiMacFilterChange, readWifiMacFilterTool, readTimeRuleTool, readWifiAccessTool } from "../src/control-input.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
 import { numberLimit, oneOf, optionalString, queryLimit, requiredString, stringArray } from "../src/input/fields.ts";
 import { MCP_TOOLS, OPERATION_NAMES, type McpOperation, mcpBinding, operationInput, operationRecord, toolInput } from "../src/operations/registry.ts";
 import { SMS_LIMITS } from "../src/sms/limits.ts";
 
 /**
- * One set of field checks for every entrance (src/input/fields.ts): the same words for the same
- * mistake, whether it came over REST, from an agent or in the demo; and one place for the SMS
- * limits (src/sms/limits.ts), so no layer lets through what the next one refuses; and no agent tool
- * that hands its raw arguments to its handler: an agent's input goes through a reader of its own.
+ * One set of field checks for every entrance (src/input/fields.ts), one place for the SMS limits
+ * (src/sms/limits.ts), and no agent tool that hands its raw arguments to its handler: an agent's
+ * input goes through a reader of its own, as REST's does, with the same words for the same mistake.
  */
 
-
 const MCP_OPERATIONS = OPERATION_NAMES.filter((op): op is McpOperation => operationRecord(op).mcp !== undefined);
+const macs = (n: number) => Array.from({ length: n }, (_, i) => `02:00:5E:10:${String(Math.floor(i / 100)).padStart(2, "0")}:${String(i % 100).padStart(2, "0")}`);
 const uids = (n: number) => Array.from({ length: n }, (_, i) => `u${i}`);
 
 describe("the shared field checks", () => {
@@ -81,7 +80,23 @@ describe("an agent's tool reads its arguments through a reader, never as sent", 
   });
 });
 
-describe("one limit for the same list, whichever layer checks it", () => {
+describe("one limit for the same list, whichever way it comes in", () => {
+  it("takes as many devices for the Wi-Fi MAC filter from an agent as from REST", () => {
+    for (const key of ["macAddresses", "add", "remove"]) {
+      assert.equal(mcpBinding("wifiMacFilter").properties[key]?.maxItems, MAX_MAC_FILTER_ENTRIES, key);
+    }
+    const entries = macs(MAX_MAC_FILTER_ENTRIES).map((macAddress) => ({ macAddress, name: "" }));
+    const rest = readWifiMacFilterChange({ mode: "allow", entries });
+    assert.ok(rest.kind === "mode");
+    assert.equal(rest.entries?.length, MAX_MAC_FILTER_ENTRIES);
+    assert.throws(() => readWifiMacFilterChange({ mode: "allow", entries: [...entries, entries[0]] }), new RegExp(`at most ${MAX_MAC_FILTER_ENTRIES}`));
+    const agent = readWifiMacFilterTool({ mode: "allow", macAddresses: macs(MAX_MAC_FILTER_ENTRIES) });
+    assert.ok(agent.kind === "mode");
+    assert.equal(agent.macAddresses?.length, MAX_MAC_FILTER_ENTRIES);
+    assert.throws(() => readWifiMacFilterTool({ mode: "allow", macAddresses: macs(MAX_MAC_FILTER_ENTRIES + 1) }), new RegExp(`accepts at most ${MAX_MAC_FILTER_ENTRIES} items`));
+    assert.throws(() => readWifiMacFilterChange({ remove: macs(MAX_MAC_FILTER_ENTRIES + 1) }), /Field "remove" accepts at most/);
+  });
+
   it("refuses a REST delete of more messages than the service deletes, at the first check", () => {
     assert.deepEqual(operationInput("smsDelete", { uids: uids(SMS_LIMITS.deletePerRequest) }), { uids: uids(SMS_LIMITS.deletePerRequest) });
     assert.throws(() => operationInput("smsDelete", { uids: uids(SMS_LIMITS.deletePerRequest + 1) }), /Field "uids" accepts at most 50 items/);

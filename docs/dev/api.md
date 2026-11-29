@@ -569,7 +569,7 @@ export type AlertCode =
 | `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，3 个 GET）+ `guard` |
 | `POST /api/access-control/refresh` | `{}` | 同上，先做一次读取会话 |
 | `POST /api/control/wifi-access` | `{ action: "block" \| "unblock", macAddress, name?, confirm: true }` | `AccessControlChangeResponse` |
-| `POST /api/control/wifi-mac-filter` | `{ mode: "off" \| "deny" \| "allow", entries?: MacFilterEntry[], confirm: true }`，或 `{ add?: MacFilterEntry[], remove?: string[], confirm: true }` 编辑当前生效名单 | `AccessControlChangeResponse` |
+| `POST /api/control/wifi-mac-filter` | `{ mode: "off" \| "deny" \| "allow", entries?: MacFilterEntry[], confirm: true }`，或 `{ add?: MacFilterEntry[], remove?: string[], confirm: true }` 编辑当前生效名单（每个列表最多 256 项，与 MCP 的 `set_wifi_mac_filter` 相同；路由器名单本身的容量另行检查） | `AccessControlChangeResponse` |
 | `POST /api/control/time-rule` | `{ action: "create" \| "update" \| "delete", id?, rule?: TimeRuleInput, confirm: true }` | `AccessControlChangeResponse` |
 
 类型定义以源码为准：[`WifiMacFilterState`](../../src/access-state.ts) · [`TimeRule`](../../src/access-plan.ts) · [`AccessControlSnapshot`](../../src/access-control.ts) · [`AccessControlEndpointResponse`](../../src/api-contract.ts) · [`AccessControlChangeResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：

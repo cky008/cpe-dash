@@ -236,10 +236,8 @@ export function readTimeSeriesPreset(value: unknown): TimeSeriesPreset {
 
 /** The longest text an access field takes (a MAC address, a device's name, a rule's id or times). */
 const MAX_ACCESS_FIELD_CHARS = 256;
-/** The most devices one change to the Wi-Fi MAC filter names over REST (the router's own list is smaller: access-plan.ts checks it). */
-const MAX_MAC_FILTER_ENTRIES = 256;
-/** The most devices an agent's change names, as its tool's schema says. */
-export const MCP_MAX_MAC_FILTER_ENTRIES = 64;
+/** The most devices one change to the Wi-Fi MAC filter names, by REST or by an agent (the router's own list is smaller: access-plan.ts checks it). */
+export const MAX_MAC_FILTER_ENTRIES = 256;
 
 function readString(args: Args, key: string, opts: { optional: true }): string | undefined;
 function readString(args: Args, key: string, opts?: { optional?: false }): string;
@@ -340,7 +338,7 @@ export type WifiMacFilterToolChange =
   | { readonly kind: "entries"; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> };
 
 export function readWifiMacFilterTool(args: Args): WifiMacFilterToolChange {
-  const macs = (key: string) => stringArray(args, key, { maxItems: MCP_MAX_MAC_FILTER_ENTRIES });
+  const macs = (key: string) => stringArray(args, key, { maxItems: MAX_MAC_FILTER_ENTRIES });
   if (args["mode"] !== undefined) {
     const mode = oneOf(args, "mode", ["off", "allow", "deny"] as const);
     const macAddresses = macs("macAddresses");
