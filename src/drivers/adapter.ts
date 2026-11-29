@@ -56,7 +56,7 @@ import type { SmsCounters, SmsSendResult } from "../sms/types.ts";
 import { bandsToHex, hexToBands } from "./bands.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
-import { genericLockState } from "./huawei/driver.ts";
+import { genericLockState } from "./lock-state.ts";
 import { settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";

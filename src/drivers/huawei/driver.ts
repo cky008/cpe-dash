@@ -51,6 +51,7 @@ import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
+import { genericLockState } from "../lock-state.ts";
 import { applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
 import type { NetModeKeep } from "./band-lock.ts";
 import {
@@ -418,9 +419,4 @@ function genericOnly(write: WriteContext, action: string): void {
 
 function unbuilt(action: string): CpeControlValidationError {
   return new CpeControlValidationError(`${action} has no implementation for this router; nothing was written`);
-}
-
-/** The lock state after a generic band lock, or after every lock was taken off: LTE only (no NR band or cell lock on such a model). */
-export function genericLockState(lteBands: number[] | "all"): PersistedLockState {
-  return { mode: lteBands === "all" ? "unlocked" : "band_lock", updatedAtIso: new Date().toISOString(), lteBands, nrBands: [], cellLock: null };
 }
