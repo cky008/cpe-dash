@@ -60,6 +60,8 @@ const ACTION_WORDS: ReadonlySet<string> = new Set([
   "disconnect",
   "enable",
   "erase",
+  "exec",
+  "execute",
   "factory",
   "format",
   "hangup",
@@ -77,16 +79,27 @@ const ACTION_WORDS: ReadonlySet<string> = new Set([
   "reset",
   "restart",
   "restore",
+  "run",
   "save",
   "scan",
   "send",
   "set",
   "shutdown",
+  "start",
+  "stop",
+  "submit",
   "unlock",
   "upgrade",
   "upload",
   "wps",
+  "write",
 ]);
+
+/**
+ * Words that name an action only as the path's last word: `/api/online-update/status` reads how an
+ * update stands, `/api/system/update` would start one.
+ */
+const LAST_ACTION_WORDS: ReadonlySet<string> = new Set(["update"]);
 
 /**
  * The router endpoints FengSui itself reads or writes (the protocol modules; a test keeps the two
@@ -190,8 +203,10 @@ export interface DiscoverySession {
 export function discoveryRefusal(path: string): DiscoveryRefusal | null {
   const segments = path.split("/").slice(2);
   if (SESSION_FAMILIES.has((segments[0] ?? "").toLowerCase())) return "session";
-  if (ACTING_PATHS.has(path)) return "acts";
+  // Routers take a path's letters in either case, so the list is matched without them
+  if (ACTING_PATHS.has(path.toLowerCase())) return "acts";
   const words = segments.flatMap((segment) => segment.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase().split(/[-_]/));
+  if (LAST_ACTION_WORDS.has(words.at(-1) ?? "")) return "acts";
   return words.some((word) => ACTION_WORDS.has(word)) ? "acts" : null;
 }
 

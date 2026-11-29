@@ -69,6 +69,17 @@ describe("endpoint discovery: what may be read", () => {
       "/api/device/compressed-logs",
       "/api/wlan/wifi-scan",
       "/api/sms/deleteSms",
+      // A listed path in other letters, and the words added after the audit (2.9)
+      "/api/Net/PLMN-List",
+      "/api/ONLINE-UPDATE/check-new-version",
+      "/api/system/update",
+      "/api/device/firmwareUpdate",
+      "/api/diag/exec",
+      "/api/diag/run-command",
+      "/api/process/start",
+      "/api/process/stop",
+      "/api/config/write",
+      "/api/form/submit",
     ];
     for (const path of acting) assert.equal(discoveryRefusal(path), "acts", path);
     for (const path of ["/api/online-update/status", "/api/pin/status", "/api/device/autorun-version", "/api/wlan/basic-settings", "/api/net/register", "/api/dialup/connection", "/api/monitoring/check-notifications", "/api/lan/HostInfo"]) {
