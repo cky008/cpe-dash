@@ -83,13 +83,15 @@ async function closeDialogs(page: Page): Promise<void> {
   await page.evaluate("for (const d of document.querySelectorAll('dialog[open]')) d.close(); true");
 }
 
-/** Contrast ratios of text in `classes` on a card in theme `id` (each colour composited over the card, the card over the page). */
-async function cardContrast(page: Page, id: ThemeId, scheme: "light" | "dark", classes: ReadonlyArray<string>): Promise<Record<string, number>> {
+/** Contrast ratios of text in `classes` on a card in theme `id` (each colour composited over the element's own fill, if any, then the card, then the page). */
+async function cardContrast(page: Page, id: ThemeId, scheme: "light" | "dark", classes: ReadonlyArray<string>, accent?: string): Promise<Record<string, number>> {
   return await page.evaluate<Record<string, number>>(`(() => {
     const root = document.documentElement;
-    const was = { theme: root.dataset.theme, scheme: root.dataset.scheme };
+    const was = { theme: root.dataset.theme, scheme: root.dataset.scheme, accent: root.dataset.accent };
     root.dataset.theme = ${JSON.stringify(id)};
     root.dataset.scheme = ${JSON.stringify(scheme)};
+    const accent = ${JSON.stringify(accent ?? null)};
+    if (accent === null) delete root.dataset.accent; else root.dataset.accent = accent;
     const canvas = document.createElement('canvas');
     canvas.width = canvas.height = 1;
     const g = canvas.getContext('2d', { willReadFrequently: true });
@@ -101,15 +103,16 @@ async function cardContrast(page: Page, id: ThemeId, scheme: "light" | "dark", c
     const lum = ([r, gg, b]) => { const f = (c) => { c /= 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(gg) + 0.0722 * f(b); };
     const page = style.getPropertyValue('--page-bg').trim() || getComputedStyle(document.body).backgroundColor;
     const surface = getComputedStyle(card).backgroundColor;
-    const back = lum(paint(page, surface));
     const out = {};
     for (const cls of ${JSON.stringify(classes)}) {
       const span = document.createElement('span');
       span.className = cls;
       span.textContent = 'x';
       card.append(span);
-      const fore = lum(paint(page, surface, getComputedStyle(span).color));
-      out[cls] = Math.round(((Math.max(fore, back) + 0.05) / (Math.min(fore, back) + 0.05)) * 100) / 100;
+      const fill = getComputedStyle(span).backgroundColor;
+      const under = lum(paint(page, surface, fill));
+      const fore = lum(paint(page, surface, fill, getComputedStyle(span).color));
+      out[cls] = Math.round(((Math.max(fore, under) + 0.05) / (Math.min(fore, under) + 0.05)) * 100) / 100;
     }
     card.remove();
     for (const [k, v] of Object.entries(was)) { if (v === undefined) delete root.dataset[k]; else root.dataset[k] = v; }
@@ -223,6 +226,20 @@ describe("the console in a browser", () => {
       if (meta.scheme === null) continue;
       const ratios = await cardContrast(page, id, meta.scheme, ["muted", "fs-label", "faint"]);
       for (const [cls, ratio] of Object.entries(ratios)) if (ratio < (cls === "faint" ? 3 : 4.5)) low.push(`${id} ${cls} ${ratio}:1`);
+    }
+    assert.deepEqual(low, []);
+  });
+
+  it("keeps danger buttons and accent-coloured text readable: 4.5:1 or more on every palette and on dark ones with the cinnabar accent", async () => {
+    await signIn(page, live());
+    const low: string[] = [];
+    for (const [id, meta] of Object.entries(THEME_META) as Array<[ThemeId, (typeof THEME_META)[ThemeId]]>) {
+      if (meta.scheme === null) continue;
+      const classes = meta.scheme === "dark" ? ["btn btn-error", "text-primary", "text-secondary"] : ["btn btn-error"];
+      for (const [cls, ratio] of Object.entries(await cardContrast(page, id, meta.scheme, classes))) if (ratio < 4.5) low.push(`${id} ${cls} ${ratio}:1`);
+      if (meta.scheme === "dark") {
+        for (const [cls, ratio] of Object.entries(await cardContrast(page, id, "dark", ["text-primary", "btn btn-primary"], "cinnabar"))) if (ratio < 4.5) low.push(`${id} cinnabar ${cls} ${ratio}:1`);
+      }
     }
     assert.deepEqual(low, []);
   });

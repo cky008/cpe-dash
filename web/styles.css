@@ -76,7 +76,7 @@
   --color-warning: oklch(81% 0.14 78);
   --color-warning-content: oklch(21% 0.04 75);
   --color-error: oklch(67% 0.19 24);
-  --color-error-content: oklch(99% 0 0);
+  --color-error-content: oklch(20% 0.04 25);
   --dl: oklch(80% 0.12 205);
   --ul: oklch(76% 0.15 55);
   --q4: oklch(77% 0.15 155);
@@ -107,9 +107,10 @@
   --color-neutral-content: oklch(98% 0.002 265);
   --color-info: oklch(62% 0.17 245);
   --color-success: oklch(64% 0.16 152);
+  --color-success-content: oklch(20% 0.04 152);
   --color-warning: oklch(75% 0.16 72);
   --color-warning-content: oklch(25% 0.05 72);
-  --color-error: oklch(61% 0.21 25);
+  --color-error: oklch(57% 0.21 25);
   --dl: oklch(58% 0.16 252);
   --page-bg: oklch(97.6% 0.003 265);
   --surface: oklch(100% 0 0 / 0.94);
@@ -278,7 +279,7 @@
   --color-warning: oklch(80% 0.15 75);
   --color-warning-content: oklch(22% 0.04 75);
   --color-error: oklch(68% 0.19 25);
-  --color-error-content: oklch(100% 0 0);
+  --color-error-content: oklch(20% 0.04 25);
   --dl: oklch(74% 0.13 240);
   --glow-strength: 0.35;
   --page-glow: 0%;
@@ -295,8 +296,8 @@
   --color-base-200: oklch(15.6% 0.003 70);
   --color-base-300: oklch(27.5% 0.004 70);
   --color-base-content: oklch(93.5% 0.008 85);
-  --color-primary: oklch(56% 0.18 33);
-  --color-primary-content: oklch(99% 0.005 85);
+  --color-primary: oklch(64% 0.17 33);
+  --color-primary-content: oklch(18% 0.04 33);
   --color-secondary: oklch(80% 0.12 82);
   --color-secondary-content: oklch(22% 0.04 80);
   --color-accent: oklch(72% 0.08 230);
@@ -388,8 +389,8 @@
   --color-base-content: oklch(92.5% 0.006 250);
   --color-primary: oklch(76% 0.12 210);
   --color-primary-content: oklch(17% 0.03 215);
-  --color-secondary: oklch(57% 0.18 33);
-  --color-secondary-content: oklch(98% 0 0);
+  --color-secondary: oklch(66% 0.17 33);
+  --color-secondary-content: oklch(18% 0.04 33);
   --color-accent: oklch(81% 0.13 80);
   --color-accent-content: oklch(22% 0.04 75);
   --color-neutral: oklch(28% 0.01 255);
@@ -492,8 +493,8 @@
   --color-primary-content: oklch(99% 0 0);
 }
 :root[data-accent="cinnabar"][data-scheme="dark"] {
-  --color-primary: oklch(57% 0.19 30);
-  --color-primary-content: oklch(99% 0 0);
+  --color-primary: oklch(66% 0.18 30);
+  --color-primary-content: oklch(18% 0.04 30);
 }
 :root[data-accent="sakura"] {
   --color-primary: oklch(56% 0.16 358);
