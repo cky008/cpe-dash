@@ -4,6 +4,7 @@ import { versionLabel } from "../core/device-access-view.ts";
 import { createEndpoints } from "../core/endpoints.ts";
 import { lazyLoad } from "../core/feedback.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
+import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
 import { type KeyValueStorage, loadPreferences, savePreference } from "../core/prefs.ts";
 import { rememberSignedIn } from "../core/preload.ts";
 import { PrivacyState, maskValue } from "../core/privacy.ts";
@@ -519,6 +520,15 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     }
   });
 
+  closeStreamsForBackForwardCache((type, listener) => window.addEventListener(type, listener), {
+    stop: () => {
+      sse?.stop();
+      if (statusTimer) clearInterval(statusTimer);
+      statusTimer = null;
+    },
+    restart: startStreams,
+    running: () => appMounted && !appView.classList.contains("hidden"),
+  });
   window.addEventListener("online", () => sse?.reconnectNow());
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
