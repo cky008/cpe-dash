@@ -419,7 +419,7 @@ describe("the console in a browser", () => {
     await signIn(page, live());
     const legend = "[...document.querySelectorAll('#chartsCard .fs-legend li')].map((li) => li.textContent)";
     await page.waitUntil(`${legend}.length === 4`, "the throughput legend");
-    assert.deepEqual(await page.evaluate<string[]>(legend), ["Download (average)", "Download peak", "Upload (average)", "Upload peak"]);
+    assert.deepEqual(await page.evaluate<string[]>(legend), ["Down (average)", "Down peak", "Up (average)", "Up peak"]);
     const dl = await page.evaluate<string>("getComputedStyle(document.querySelector('#chartsCard .fs-legend .is-dl')).color");
     await page.clickText("#chartsCard button", "Signal");
     await page.waitUntil(`${legend}.join() === 'NR RSRP,LTE RSRP'`, "the signal legend");
