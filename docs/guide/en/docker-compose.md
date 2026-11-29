@@ -43,8 +43,9 @@ services:
     volumes:
       - ./data:/app/data
       - ./.env:/app/.env:ro
+    # BIND_ADDR in .env: the host address the console is opened on (a LAN or Tailscale IP); every interface when unset
     ports:
-      - "${WEB_PORT:-18384}:18384"
+      - "${BIND_ADDR:-0.0.0.0}:${WEB_PORT:-18384}:18384"
     # The cross-host duplicate-daemon guard (PEER_DISCOVERY_ENABLED=true, UDP 18385 broadcast beacons,
     # off by default) needs the host network: Docker's bridge does not forward LAN broadcasts. To use
     # it, uncomment the next line and remove `ports:` above (the console is then served on port 18384
@@ -113,7 +114,7 @@ The entries under `environment:` reach the container as environment variables. W
 
 | Entry | What it does |
 | :--- | :--- |
-| `ports` | `host port:container port`. The host port comes from `WEB_PORT` in `.env`, `18384` by default; change it to move the console, nothing changes inside the container. Without an IP, Docker opens the port on every interface of the host and bypasses the host's firewall rules [[Docker: Define services](https://docs.docker.com/reference/compose-file/services/#ports)], so never forward it to the internet |
+| `ports` | `host address:host port:container port`. The host port comes from `WEB_PORT` in `.env`, `18384` by default; change it to move the console, nothing changes inside the container. The host address comes from `BIND_ADDR` in `.env`; unset, it is `0.0.0.0`, and Docker opens the port on every interface of the host, bypassing the host's firewall rules [[Docker: Define services](https://docs.docker.com/reference/compose-file/services/#ports)], so never forward it to the internet. See [Open the console on one address only](#bind-addr) |
 | `network_mode: host` | Commented out. Needed only for `PEER_DISCOVERY_ENABLED` (FengSui instances on several machines finding each other), because Docker's default network does not forward LAN broadcasts. See "Common changes" below |
 
 ### Security limits
@@ -155,14 +156,15 @@ On Synology, run it the same way over SSH in the project directory.
 
 Set `WEB_PORT` in `.env` to the port you want (for example `8443`) and run `docker compose up -d`. The console is then at `http://<NAS IP>:8443`.
 
+<a id="bind-addr"></a>
+
+### Open the console on one address only
+
+A NAS often has several networks: the LAN, a Tailscale address, Docker's own bridges, a second port for guests. To open the console on one of them only, set `BIND_ADDR` in `.env` to that address of the host, for example its LAN IP `192.168.1.10` or its Tailscale IP `100.64.0.10`, and run `docker compose up -d`. The console is then at that address alone; the other networks of the host do not reach it. The address must belong to the host when the container starts, or Docker cannot start it.
+
 ### Allow access from this machine only
 
-With a reverse proxy providing HTTPS on the same host, you can open the port on the host itself only:
-
-```yaml
-    ports:
-      - "127.0.0.1:${WEB_PORT:-18384}:18384"
-```
+With a reverse proxy providing HTTPS on the same host, you can open the port on the host itself only: set `BIND_ADDR=127.0.0.1` in `.env`.
 
 FengSui then sees requests coming from the Docker network's gateway, not from `127.0.0.1`. Set `ALLOWED_HOSTS` as in [Access behind a reverse proxy](security.md#reverse-proxy) and put the gateway address in `TRUSTED_PROXIES`. To find it (the network is named after the project directory, plus `_default`):
 

@@ -43,8 +43,9 @@ services:
     volumes:
       - ./data:/app/data
       - ./.env:/app/.env:ro
+    # BIND_ADDR in .env: the host address the console is opened on (a LAN or Tailscale IP); every interface when unset
     ports:
-      - "${WEB_PORT:-18384}:18384"
+      - "${BIND_ADDR:-0.0.0.0}:${WEB_PORT:-18384}:18384"
     # The cross-host duplicate-daemon guard (PEER_DISCOVERY_ENABLED=true, UDP 18385 broadcast beacons,
     # off by default) needs the host network: Docker's bridge does not forward LAN broadcasts. To use
     # it, uncomment the next line and remove `ports:` above (the console is then served on port 18384
@@ -113,7 +114,7 @@ services:
 
 | 项 | 作用 |
 | :--- | :--- |
-| `ports` | 「宿主机端口:容器端口」。宿主机端口取自 `.env` 的 `WEB_PORT`，默认 `18384`，改它就能换端口，容器里不用动。没写 IP 时，Docker 在宿主机的所有网络接口上开放这个端口，而且不经过宿主机的防火墙规则 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#ports)]，所以不要把它转发到公网 |
+| `ports` | 「宿主机地址:宿主机端口:容器端口」。宿主机端口取自 `.env` 的 `WEB_PORT`，默认 `18384`，改它就能换端口，容器里不用动。宿主机地址取自 `.env` 的 `BIND_ADDR`；不设时是 `0.0.0.0`，Docker 在宿主机的所有网络接口上开放这个端口，而且不经过宿主机的防火墙规则 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#ports)]，所以不要把它转发到公网。见[只在一个地址上打开控制台](#bind-addr) |
 | `network_mode: host` | 默认注释掉。只有打开 `PEER_DISCOVERY_ENABLED`（多台机器上的烽燧互相发现）时才需要，因为 Docker 的默认网络不转发局域网广播。做法见下文「常见修改」 |
 
 ### 安全限制
@@ -155,14 +156,15 @@ docker compose up -d --force-recreate
 
 把 `.env` 里的 `WEB_PORT` 改成想用的端口（例如 `8443`），再运行 `docker compose up -d`。控制台就在 `http://<NAS 的 IP>:8443`。
 
+<a id="bind-addr"></a>
+
+### 只在一个地址上打开控制台
+
+NAS 往往连着好几个网络：局域网、Tailscale、Docker 自己的网桥、给访客的另一个网口。只想在其中一个上打开控制台，在 `.env` 里把 `BIND_ADDR` 设为宿主机在那个网络里的地址，例如局域网 IP `192.168.1.10` 或 Tailscale IP `100.64.0.10`，再执行 `docker compose up -d`。控制台就只在这个地址上可用，宿主机的其他网络连不到它。容器启动时这个地址必须属于宿主机，否则 Docker 启动不了容器。
+
 ### 只允许本机访问
 
-在同一台主机上用反向代理提供 HTTPS 时，可以让端口只在本机开放：
-
-```yaml
-    ports:
-      - "127.0.0.1:${WEB_PORT:-18384}:18384"
-```
+在同一台主机上用反向代理提供 HTTPS 时，可以让端口只在本机开放：在 `.env` 里设置 `BIND_ADDR=127.0.0.1`。
 
 这时烽燧看到的请求来自 Docker 网络的网关地址，而不是 `127.0.0.1`。按[经反向代理访问](security.md#reverse-proxy)设置 `ALLOWED_HOSTS`，并把这个网关地址写进 `TRUSTED_PROXIES`。网关地址可以这样查（网络名是「项目目录名_default」）：
 

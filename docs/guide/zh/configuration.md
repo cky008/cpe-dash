@@ -44,6 +44,7 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 | :--- | :--- | :--- |
 | `WEB_ENABLED` | `true` | 是否启动网页控制台、API 和 MCP。设为 `false` 时只做采集、短信同步和通知 |
 | `WEB_HOST` / `WEB_PORT` | `0.0.0.0` / `18384` | 监听地址和端口。Docker 下 `WEB_PORT` 决定宿主机端口 |
+| `BIND_ADDR` | 空 | 仅 Docker Compose：在宿主机哪个地址上打开控制台，例如 NAS 的局域网或 Tailscale IP。留空则在宿主机所有网卡上打开（见[只在一个地址上打开控制台](docker-compose.md#bind-addr)） |
 | `TLS_CERT_FILE` / `TLS_KEY_FILE` | 空 | PEM 证书和它的私钥：控制台在 `WEB_PORT` 上用 HTTPS 提供，这个端口上的普通 HTTP 只回应本机。两个一起设或都不设（见[用 HTTPS 提供控制台](security.md#https)） |
 | `ALLOWED_HOSTS` | 空 | 额外允许的访问域名，如 `cpe.example.com`。局域网 IP、`localhost`、`*.local`、`*.lan`、`*.internal`、`*.ts.net` 总是允许 |
 | `TRUSTED_PROXIES` | `127.0.0.1,::1` | 反向代理的 IP 或网段。只有来自这里的请求，烽燧才相信 `X-Forwarded-For` / `X-Forwarded-Proto`（见[安全与隐私](security.md#经反向代理访问)） |
