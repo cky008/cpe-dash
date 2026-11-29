@@ -213,6 +213,18 @@ function createBotFixture(
 }
 
 describe("TelegramApi transport", () => {
+  it("keeps the bot token out of its errors, whatever the network or Telegram says (audit 3.9)", async () => {
+    const failing = new TelegramApi({ token: TOKEN, fetchImpl: async (url) => Promise.reject(new TypeError(`fetch failed for ${String(url)}`)) });
+    await assert.rejects(failing.call("getMe", {}), (err: unknown) => err instanceof TelegramApiError && !err.message.includes(TOKEN) && err.message.includes("/bot<token>/getMe"));
+    const echoing = new TelegramApi({ token: TOKEN, fetchImpl: async () => new Response(JSON.stringify({ ok: false, error_code: 400, description: `bad bot ${TOKEN}` }), { status: 400 }) });
+    await assert.rejects(echoing.call("getMe", {}), (err: unknown) => err instanceof TelegramApiError && !err.message.includes(TOKEN) && !err.description.includes(TOKEN));
+    const download = new TelegramApi({
+      token: TOKEN,
+      fetchImpl: async (url) => (String(url).includes("/file/") ? Promise.reject(new TypeError(`fetch failed for ${String(url)}`)) : new Response(JSON.stringify({ ok: true, result: { file_path: "documents/a.vcf", file_size: 10 } }))),
+    });
+    await assert.rejects(download.downloadFileText("f1", 100), (err: unknown) => err instanceof TelegramApiError && !err.message.includes(TOKEN));
+  });
+
   it("validates the token format and normalizes the Bot API base URL", () => {
     assert.throws(() => new TelegramApi({ token: "not-a-token" }), /invalid format/);
     assert.throws(() => new TelegramApi({ token: "123:short" }), /invalid format/);

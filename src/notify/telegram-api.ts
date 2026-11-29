@@ -79,7 +79,7 @@ export class TelegramApi {
       });
     } catch (err) {
       if (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")) throw err;
-      throw new TelegramApiError(method, null, err instanceof Error ? err.message : "network error");
+      throw new TelegramApiError(method, null, this.#withoutToken(err instanceof Error ? err.message : "network error"));
     }
     let parsed: unknown;
     try {
@@ -94,11 +94,19 @@ export class TelegramApi {
       throw new TelegramApiError(
         method,
         typeof envelope.error_code === "number" ? envelope.error_code : res.status,
-        typeof envelope.description === "string" ? envelope.description : "request rejected",
+        typeof envelope.description === "string" ? this.#withoutToken(envelope.description) : "request rejected",
         typeof retryAfter === "number" && Number.isFinite(retryAfter) && retryAfter > 0 ? Math.min(retryAfter, 3600) : null
       );
     }
     return envelope.result as T;
+  }
+
+  /**
+   * An error's text without the bot token: today no network error names the address, but one that
+   * did (a proxy, a future runtime) would carry the token to the log and the alerts (audit 3.9).
+   */
+  #withoutToken(message: string): string {
+    return this.#token ? message.replaceAll(this.#token, "<token>") : message;
   }
 
   /** Download a small text document (e.g. a `.vcf` export) by `file_id`, bounded to `maxBytes`. */
@@ -123,7 +131,7 @@ export class TelegramApi {
         signal: AbortSignal.timeout(30_000),
       });
     } catch (err) {
-      throw new TelegramApiError("downloadFile", null, err instanceof Error ? err.message : "network error");
+      throw new TelegramApiError("downloadFile", null, this.#withoutToken(err instanceof Error ? err.message : "network error"));
     }
     if (!res.ok) throw new TelegramApiError("downloadFile", res.status, "download failed");
     return await readBoundedResponseText(res, maxBytes);
