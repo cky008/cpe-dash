@@ -56,6 +56,9 @@
   --color-error-content: oklch(99% 0 0);
   --dl: oklch(55% 0.12 220);
   --ul: oklch(64% 0.16 45);
+  /* History chart, signal view: NR and LTE get colours of their own, apart from download blue and upload orange */
+  --nr: oklch(52% 0.18 300);
+  --lte: oklch(52% 0.11 165);
   --q4: oklch(58% 0.14 155);
   --q3: oklch(62% 0.12 185);
   --q2: oklch(70% 0.15 80);
@@ -79,6 +82,8 @@
   --color-error-content: oklch(20% 0.04 25);
   --dl: oklch(80% 0.12 205);
   --ul: oklch(76% 0.15 55);
+  --nr: oklch(76% 0.14 300);
+  --lte: oklch(78% 0.13 165);
   --q4: oklch(77% 0.15 155);
   --q3: oklch(78% 0.12 190);
   --q2: oklch(82% 0.14 85);
@@ -1158,9 +1163,9 @@ body {
     vector-effect: non-scaling-stroke;
   }
   .fs-chart .line.is-peak {
-    stroke-width: 1;
+    stroke-width: 1.25;
     stroke-dasharray: 3 3;
-    opacity: 0.6;
+    opacity: 0.85;
   }
   .fs-chart .is-dl {
     color: var(--dl);
@@ -1169,6 +1174,48 @@ body {
   .fs-chart .is-ul {
     color: var(--ul);
     stroke: var(--ul);
+  }
+  .fs-chart .is-nr,
+  .fs-legend .is-nr,
+  .fs-tooltip .is-nr {
+    color: var(--nr);
+    stroke: var(--nr);
+  }
+  .fs-chart .is-lte,
+  .fs-legend .is-lte,
+  .fs-tooltip .is-lte {
+    color: var(--lte);
+    stroke: var(--lte);
+  }
+  .fs-legend .is-dl {
+    color: var(--dl);
+  }
+  .fs-legend .is-ul {
+    color: var(--ul);
+  }
+  .fs-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    font-size: 0.75rem;
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-muted), transparent);
+  }
+  .fs-legend > li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+  .fs-legend-swatch {
+    width: 0.875rem;
+    height: 0.5rem;
+    border-radius: 2px;
+    background: color-mix(in oklab, currentColor 35%, transparent);
+    border-top: 2px solid currentColor;
+  }
+  .fs-legend-swatch.is-dashed {
+    height: 0;
+    background: none;
+    border-top: 2px dashed currentColor;
   }
   .fs-chart .crosshair {
     stroke: color-mix(in oklab, var(--color-base-content) 35%, transparent);

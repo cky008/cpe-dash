@@ -415,6 +415,19 @@ describe("the console in a browser", () => {
     await page.viewport(DESKTOP);
   });
 
+  it("labels the history chart's lines, and gives the signal view colours of its own instead of download blue and upload orange", async () => {
+    await signIn(page, live());
+    const legend = "[...document.querySelectorAll('#chartsCard .fs-legend li')].map((li) => li.textContent)";
+    await page.waitUntil(`${legend}.length === 4`, "the throughput legend");
+    assert.deepEqual(await page.evaluate<string[]>(legend), ["Download (average)", "Download peak", "Upload (average)", "Upload peak"]);
+    const dl = await page.evaluate<string>("getComputedStyle(document.querySelector('#chartsCard .fs-legend .is-dl')).color");
+    await page.clickText("#chartsCard button", "Signal");
+    await page.waitUntil(`${legend}.join() === 'NR RSRP,LTE RSRP'`, "the signal legend");
+    const colours = await page.evaluate<string[]>("[...document.querySelectorAll('#chartsCard .fs-legend .fs-legend-swatch')].map((el) => getComputedStyle(el).color)");
+    assert.equal(new Set([...colours, dl]).size, 3, `NR, LTE and download colours: ${colours.join(" / ")} / ${dl}`);
+    await page.clickText("#chartsCard button", "Throughput");
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);

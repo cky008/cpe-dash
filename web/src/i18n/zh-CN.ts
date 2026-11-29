@@ -292,6 +292,8 @@ export const zhCN = {
   "chart.nr_rsrp": "NR RSRP",
   "chart.lte_sinr": "LTE SINR",
   "chart.nr_sinr": "NR SINR",
+  "chart.legend": "图例",
+  "chart.average_area": "{series}（平均）",
   "chart.range_invalid": "请选择完整的开始与结束时间",
   "chart.range_order": "结束时间必须晚于开始时间",
   "chart.range_future": "开始时间不能晚于现在",

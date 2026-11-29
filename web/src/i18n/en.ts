@@ -294,6 +294,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "chart.nr_rsrp": "NR RSRP",
   "chart.lte_sinr": "LTE SINR",
   "chart.nr_sinr": "NR SINR",
+  "chart.legend": "Legend",
+  "chart.average_area": "{series} (average)",
   "chart.range_invalid": "Pick both a start and an end",
   "chart.range_order": "The end must be after the start",
   "chart.range_future": "The start cannot be in the future",

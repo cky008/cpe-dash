@@ -65,8 +65,9 @@ export function mountCharts(ctx: AppContext): void {
       : []),
   ];
   const signalSeries = (): ReadonlyArray<Series<TimeSeriesBucketPoint>> => [
-    { key: "nrRsrp", label: ctx.t("chart.nr_rsrp"), cls: "is-dl", value: (p) => p.nrRsrpAvgDbm },
-    { key: "lteRsrp", label: ctx.t("chart.lte_rsrp"), cls: "is-ul", value: (p) => p.lteRsrpAvgDbm },
+    // Their own colours: blue and orange mean download and upload everywhere else on the page
+    { key: "nrRsrp", label: ctx.t("chart.nr_rsrp"), cls: "is-nr", value: (p) => p.nrRsrpAvgDbm },
+    { key: "lteRsrp", label: ctx.t("chart.lte_rsrp"), cls: "is-lte", value: (p) => p.lteRsrpAvgDbm },
   ];
 
   const historyTooltip = (p: TimeSeriesBucketPoint): ReadonlyArray<[string, string, string]> =>
@@ -76,13 +77,32 @@ export function mountCharts(ctx: AppContext): void {
           [ctx.t("chart.upload"), `${joinScaled(formatBitRate(p.ulAvgBps))} · ${ctx.t("chart.peak")} ${joinScaled(formatBitRate(p.ulPeakBps))}`, "is-ul"],
         ]
       : [
-          [ctx.t("chart.nr_rsrp"), formatSigned(p.nrRsrpAvgDbm, "dBm", 1), "is-dl"],
-          [ctx.t("chart.nr_sinr"), formatSigned(p.nrSinrAvgDb, "dB", 1), "is-dl"],
-          [ctx.t("chart.lte_rsrp"), formatSigned(p.lteRsrpAvgDbm, "dBm", 1), "is-ul"],
-          [ctx.t("chart.lte_sinr"), formatSigned(p.lteSinrAvgDb, "dB", 1), "is-ul"],
+          [ctx.t("chart.nr_rsrp"), formatSigned(p.nrRsrpAvgDbm, "dBm", 1), "is-nr"],
+          [ctx.t("chart.nr_sinr"), formatSigned(p.nrSinrAvgDb, "dB", 1), "is-nr"],
+          [ctx.t("chart.lte_rsrp"), formatSigned(p.lteRsrpAvgDbm, "dBm", 1), "is-lte"],
+          [ctx.t("chart.lte_sinr"), formatSigned(p.lteSinrAvgDb, "dB", 1), "is-lte"],
         ];
 
+  // What the history chart's lines are: a filled average and a dashed peak per direction, or one line per network
+  const legend = h("ul", { class: "fs-legend", attrs: { "aria-label": ctx.t("chart.legend") } });
+  const legendItem = (cls: string, label: string, dashed = false): HTMLElement =>
+    h("li", null, h("i", { class: `fs-legend-swatch ${cls}${dashed ? " is-dashed" : ""}`, attrs: { "aria-hidden": "true" } }), label);
+  const renderLegend = (): void => {
+    mount(
+      legend,
+      ...(metric === "throughput"
+        ? [
+            legendItem("is-dl", ctx.t("chart.average_area", { series: ctx.t("chart.download") })),
+            legendItem("is-dl", `${ctx.t("chart.download")} ${ctx.t("chart.peak")}`, true),
+            legendItem("is-ul", ctx.t("chart.average_area", { series: ctx.t("chart.upload") })),
+            legendItem("is-ul", `${ctx.t("chart.upload")} ${ctx.t("chart.peak")}`, true),
+          ]
+        : [legendItem("is-nr", ctx.t("chart.nr_rsrp")), legendItem("is-lte", ctx.t("chart.lte_rsrp"))])
+    );
+  };
+
   const drawHistory = (): void => {
+    renderLegend();
     const shown = zoomed ?? base;
     if (!shown) return;
     historyChart.update({
@@ -257,7 +277,7 @@ export function mountCharts(ctx: AppContext): void {
         h("h2", { class: "fs-card-title" }, ctx.t("chart.history_title")),
         h("div", { class: "ml-auto flex flex-wrap items-center gap-2" }, metricBar, presetBar, resetZoom)
       ),
-      h("div", { class: "px-4 sm:px-5 space-y-2 pb-4" }, customRow, historyChart.el, h("div", { class: "pt-4 rounded-lg" }, h("div", { class: "rounded-lg bg-base-content/[0.03]" }, brush.el)), statusLine)
+      h("div", { class: "px-4 sm:px-5 space-y-2 pb-4" }, customRow, legend, historyChart.el, h("div", { class: "pt-4 rounded-lg" }, h("div", { class: "rounded-lg bg-base-content/[0.03]" }, brush.el)), statusLine)
     );
     drawLive();
     drawHistory();
