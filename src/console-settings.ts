@@ -18,7 +18,8 @@ import type { AppConfig } from "./types.ts";
 
 const FORMAT = 1;
 const TOKEN_PREFIX = "fsk_";
-const SETUP_CODE_TTL_MS = 24 * 60 * 60_000;
+/** The first start's setup code: it is in the container log, which other admins of a NAS can read. */
+export const SETUP_CODE_TTL_MS = 60 * 60_000;
 /** The hint a token imported from `.env` shows in place of its last characters. */
 export const IMPORTED_TOKEN_HINT = "••••";
 export const RESET_CODE_TTL_MS = 15 * 60_000;
@@ -561,7 +562,7 @@ export class ConsoleSettings {
 
   // ------------------------------------------------------------ one-time codes
 
-  /** Issue a one-time code (setup: until used or a day; reset: 15 min; pairing: 10 min). */
+  /** Issue a one-time code (setup: until used or an hour; reset: 15 min; pairing: 10 min). */
   issueCode(kind: OneTimeCodeKind): string {
     // One live setup code at a time; earlier reset / pairing codes stay valid until they expire
     if (kind === "setup") for (const [code, entry] of this.#codes) if (entry.kind === "setup") this.#codes.delete(code);

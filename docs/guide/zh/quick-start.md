@@ -50,7 +50,7 @@ docker compose up -d
 docker compose logs cpe-dash | grep "setup code"
 ```
 
-日志里会有一行一次性**设置码**（24 小时内有效）。
+日志里会有一行一次性**设置码**（1 小时内有效，重启容器会生成新的）。
 
 ## 4. 打开控制台
 

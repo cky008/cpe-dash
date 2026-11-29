@@ -356,7 +356,7 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
       // A stop that arrived meanwhile wins: nothing may start polling or open a CPE session after it
       if (closed) return;
       if (!settings.loginConfigured) {
-        log(`[fengsui] First start: open the web console and enter the setup code ${settings.issueCode("setup")} to choose the console password`);
+        log(`[fengsui] First start: open the web console and enter the setup code ${settings.issueCode("setup")} to choose the console password (valid for an hour; a restart gives a new one)`);
       }
       if (services.awaitingSetup()) {
         log("[fengsui] No router connection yet: the web console's setup asks for it (nothing logs in to the router until then)");

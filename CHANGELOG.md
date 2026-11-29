@@ -173,6 +173,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **A token imported from `.env` shows none of its characters.** Without `API_TOKEN`, the imported token is the router password, and the token list showed its last four characters. Imported tokens now show `••••`, also those an earlier version saved.
 - **A console login left unused for two hours signs out.** A console login lasted 24 hours however long it went unused, so a laptop left open or a browser someone else could reach kept it. It now also ends after two hours without a request (`SESSION_IDLE_MS`); a console that is open and in view checks its login every few seconds and stays signed in, and a background tab's event stream closes once its login has ended.
 - **A `cpe-dash reset-login` proof gets one reset code.** The proof the command sends the daemon stayed good for its minute, so a copy of it could ask for a second code. The daemon now takes each proof once.
+- **The first start's setup code is valid for an hour instead of a day.** The code is in the container log, which other admins of a NAS can read, and it chooses the console password. Restarting the container still gives a new one.
 
 ### Tests
 - **The coverage gate counts branches too.** Statements, lines and functions had to stay at 90 % or more, branches did not, though a parser's or an error path's worth is mostly in its branches (an error code, a missing field). Branches now have the same 90 % floor (92 % today).

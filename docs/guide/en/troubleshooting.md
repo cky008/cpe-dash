@@ -20,7 +20,7 @@ Start by checking two places: the **session state** in the console header, and t
 docker compose logs cpe-dash 2>&1 | grep "setup code"
 ```
 
-Setup codes remain valid for 24 hours. Restarting the container generates a new code.
+Setup codes remain valid for an hour. Restarting the container generates a new code.
 
 ## Cannot connect to the router
 

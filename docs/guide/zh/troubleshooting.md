@@ -20,7 +20,7 @@ order: 21
 docker compose logs cpe-dash 2>&1 | grep "setup code"
 ```
 
-设置码 24 小时内有效，重启容器会生成一个新的。
+设置码 1 小时内有效，重启容器会生成一个新的。
 
 ## 连不上路由器
 

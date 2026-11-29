@@ -50,7 +50,7 @@ docker compose up -d
 docker compose logs cpe-dash | grep "setup code"
 ```
 
-The logs will show a one-time **setup code** (valid for 24 hours).
+The logs will show a one-time **setup code** (valid for an hour; restarting the container gives a new one).
 
 ## 4. Open the console
 

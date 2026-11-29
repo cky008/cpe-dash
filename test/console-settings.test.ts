@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { ConsoleSettings, PAIRING_CODE_TTL_MS, RESET_CODE_TTL_MS, ResetLoginProofs, hashLogin, resetLoginProof, verifyLogin, verifyResetLoginProof } from "../src/console-settings.ts";
+import { ConsoleSettings, PAIRING_CODE_TTL_MS, RESET_CODE_TTL_MS, SETUP_CODE_TTL_MS, ResetLoginProofs, hashLogin, resetLoginProof, verifyLogin, verifyResetLoginProof } from "../src/console-settings.ts";
 import { DataFormatTooNewError, StorageCipher } from "../src/encrypted-file.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
@@ -241,6 +241,14 @@ describe("console settings store", () => {
       const second = settings.issueCode("setup");
       assert.equal(settings.consumeCode("setup", first), false, "a new setup code replaces the old one");
       assert.equal(settings.consumeCode("setup", second), true);
+      // The setup code is in the container log: an hour, not a day (audit 1.6)
+      assert.equal(SETUP_CODE_TTL_MS, 60 * 60_000);
+      const logged = settings.issueCode("setup");
+      fx.advance(SETUP_CODE_TTL_MS + 1);
+      assert.equal(settings.consumeCode("setup", logged), false, "expired after an hour");
+      const fresh = settings.issueCode("setup");
+      fx.advance(SETUP_CODE_TTL_MS - 1);
+      assert.equal(settings.consumeCode("setup", fresh), true);
     } finally {
       await fx.cleanup();
     }
