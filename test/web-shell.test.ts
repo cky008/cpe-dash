@@ -69,6 +69,8 @@ describe("web core: API client", () => {
     assert.equal(classifyApiError(409, "CONNECTION_CHANGED"), "connection_changed");
     assert.equal(classifyApiError(409, "ROUTER_PAUSED"), "router_paused");
     assert.equal(classifyApiError(503, "QUEUE_FULL"), "unavailable");
+    // A write cut short in its session is never "try again shortly"
+    assert.equal(classifyApiError(503, "WRITE_OUTCOME_UNKNOWN"), "outcome_unknown");
     assert.equal(classifyApiError(503, null), "unavailable");
     assert.equal(classifyApiError(502, "SMS_SEND_FAILED"), "sms_send_failed");
     assert.equal(classifyApiError(502, "CPE_UPSTREAM_ERROR"), "upstream");

@@ -183,7 +183,8 @@ export type ApiErrorCode =
   | "VALIDATION_ERROR"
   | "BROWSER_SESSION_YIELDED"
   | "PEER_DAEMON_ACTIVE"
-  | "QUEUE_FULL"
+  | "QUEUE_FULL"                  // 503: the queue is full, or FengSui is stopping and the request never started (`retrySafe: true`)
+  | "WRITE_OUTCOME_UNKNOWN"       // 503: FengSui stopped while this write was in its session: it may or may not have taken effect (`retrySafe: false`)
   | "CIRCUIT_BREAKER_OPEN"
   | "CPE_UPSTREAM_ERROR"
   | "SMS_SEND_FAILED"
@@ -241,6 +242,8 @@ export interface ApiErrorEnvelope {
   result?: SmsSendResult;
   /** Only `502 SMS_SEND_FAILED`. */
   resolvedPhones?: string[];
+  /** Only `503 QUEUE_FULL` (`true`: nothing was sent) and `503 WRITE_OUTCOME_UNKNOWN` (`false`: the write may have reached the router; read its state before sending it again). */
+  retrySafe?: boolean;
   /** Only `400 CPE_TEST_FAILED`: why the router connection did not log in. */
   connectionTest?: ConnectionTestResult;
   /** Only `409 EXPERIMENTAL_UNAVAILABLE`: what the feature is on this router (not implemented, unsupported, unknown; verified on a verified model). */

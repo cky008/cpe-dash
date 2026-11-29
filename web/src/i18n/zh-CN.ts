@@ -495,6 +495,7 @@ export const zhCN = {
   "err.connection_changed": "这项操作等待期间，路由器连接换成了另一台，所以没有执行，什么都没有发送。请确认现在连接的路由器，再试一次",
   "err.breaker": "烽燧因为密码错误停止了登录，这次操作没有尝试登录。请在「设置 → 路由器」改正密码，或等路由器解除锁定后点「重新尝试登录」",
   "err.unavailable": "烽燧正忙或正在停止（503），请稍后再试",
+  "err.outcome_unknown": "这项改动进行到一半时烽燧停止了，可能已经生效，也可能没有。请先看一下路由器现在的状态，再决定要不要重试",
   "err.upstream": "CPE 通信失败：{message}",
   "err.network": "连不上烽燧",
   "err.timeout": "请求超时",

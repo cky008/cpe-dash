@@ -17,6 +17,7 @@ export type ApiErrorKind =
   | "router_paused"
   | "breaker"
   | "unavailable"
+  | "outcome_unknown"
   | "upstream"
   | "sms_send_failed"
   | "sms_disabled"
@@ -37,6 +38,7 @@ const KIND_BY_CODE: Readonly<Partial<Record<ApiErrorCode, ApiErrorKind>>> = {
   ROUTER_PAUSED: "router_paused",
   CIRCUIT_BREAKER_OPEN: "breaker",
   QUEUE_FULL: "unavailable",
+  WRITE_OUTCOME_UNKNOWN: "outcome_unknown",
   CPE_UPSTREAM_ERROR: "upstream",
   SMS_SEND_FAILED: "sms_send_failed",
   SMS_DISABLED: "sms_disabled",

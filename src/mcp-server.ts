@@ -571,8 +571,12 @@ export class FengSuiMcpServer {
       if (err instanceof CircuitBreakerOpenError) {
         return wrapErr("CIRCUIT_BREAKER_OPEN", err.message, { circuitBreaker: err.circuitBreaker });
       }
+      // A write the stop cut short in its session may have reached the router: sending it again could repeat it
+      if (err instanceof SchedulerStoppedError && err.interrupted) {
+        return wrapErr("WRITE_OUTCOME_UNKNOWN", err.message, { retrySafe: false });
+      }
       if (err instanceof SchedulerQueueFullError || err instanceof SchedulerStoppedError) {
-        return wrapErr("QUEUE_FULL", err.message);
+        return wrapErr("QUEUE_FULL", err.message, { retrySafe: true });
       }
       if (err instanceof CpeControlValidationError || err instanceof TimeSeriesValidationError) {
         return wrapErr("VALIDATION_ERROR", err.message);
