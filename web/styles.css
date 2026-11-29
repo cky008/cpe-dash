@@ -643,10 +643,10 @@ body {
     stroke-linejoin: round;
   }
   .muted {
-    color: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-muted), transparent);
   }
   .faint {
-    color: color-mix(in oklab, var(--color-base-content) 40%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-faint), transparent);
   }
   .num {
     font-family: var(--font-mono);
@@ -710,7 +710,7 @@ body {
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: color-mix(in oklab, var(--color-base-content) 48%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-label), transparent);
   }
   .fs-kv {
     display: flex;
@@ -989,7 +989,7 @@ body {
     color: var(--q0);
   }
   .q-none {
-    color: color-mix(in oklab, var(--color-base-content) 30%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-faint), transparent);
   }
 
   /* Horizontal meters (transmit power, usage, neighbor RSRP) */
@@ -1029,7 +1029,7 @@ body {
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: color-mix(in oklab, var(--color-base-content) 50%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-label), transparent);
     background: var(--surface-solid);
     border-bottom: 1px solid var(--hairline);
   }
@@ -1069,7 +1069,7 @@ body {
     font-weight: 700;
     line-height: 1;
     text-decoration: none;
-    color: color-mix(in oklab, var(--color-base-content) 55%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-muted), transparent);
     border: 1px solid color-mix(in oklab, var(--color-base-content) 22%, transparent);
     vertical-align: middle;
     cursor: help;
@@ -1171,7 +1171,7 @@ body {
     position: absolute;
     font-family: var(--font-mono);
     font-size: 0.625rem;
-    color: color-mix(in oklab, var(--color-base-content) 45%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-label), transparent);
     pointer-events: none;
     white-space: nowrap;
   }
@@ -1266,7 +1266,7 @@ body {
     margin-left: auto;
     font-size: 0.75rem;
     font-variant-numeric: tabular-nums;
-    color: color-mix(in oklab, var(--color-base-content) 42%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-label), transparent);
   }
   .section-head {
     margin: 1.125rem 0.75rem 0.375rem;
@@ -1404,7 +1404,7 @@ body {
     font-size: 0.6875rem;
     font-weight: 600;
     letter-spacing: 0.04em;
-    color: color-mix(in oklab, var(--color-base-content) 42%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-label), transparent);
   }
   .composer {
     border-radius: 1.25rem;
@@ -1512,7 +1512,7 @@ body {
     margin-top: -0.25rem;
     font-size: 0.625rem;
     line-height: 1.1;
-    color: color-mix(in oklab, var(--color-base-content) 45%, transparent);
+    color: color-mix(in oklab, var(--color-base-content) var(--ink-label), transparent);
   }
   .theme-card.is-selected .theme-name {
     font-weight: 600;
@@ -1851,6 +1851,22 @@ dialog.modal:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+/*
+ * Quiet text (WCAG 1.4.3): muted, faint and label text are the ink at a share of opacity. Light
+ * palettes need more of it than dark ones to reach 4.5:1 on a card. Faint stays about 3.7:1 on light
+ * palettes, so it is for text of 14px or more, or text nothing depends on.
+ */
+:root {
+  --ink-muted: 66%;
+  --ink-faint: 58%;
+  --ink-label: 66%;
+}
+:root[data-scheme="dark"] {
+  --ink-muted: 62%;
+  --ink-faint: 52%;
+  --ink-label: 55%;
 }
 
 /*

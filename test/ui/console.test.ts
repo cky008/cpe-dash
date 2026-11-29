@@ -216,6 +216,17 @@ describe("the console in a browser", () => {
     assert.deepEqual(low, []);
   });
 
+  it("keeps quiet text readable on every palette: muted and label text at 4.5:1 or more on a card, faint at 3:1 or more", async () => {
+    await signIn(page, live());
+    const low: string[] = [];
+    for (const [id, meta] of Object.entries(THEME_META) as Array<[ThemeId, (typeof THEME_META)[ThemeId]]>) {
+      if (meta.scheme === null) continue;
+      const ratios = await cardContrast(page, id, meta.scheme, ["muted", "fs-label", "faint"]);
+      for (const [cls, ratio] of Object.entries(ratios)) if (ratio < (cls === "faint" ? 3 : 4.5)) low.push(`${id} ${cls} ${ratio}:1`);
+    }
+    assert.deepEqual(low, []);
+  });
+
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
     await signIn(page, d);
