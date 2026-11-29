@@ -327,4 +327,15 @@ describe("documentation site (scripts/build-docs.ts)", () => {
     }
     assert.throws(() => webpSize(Buffer.from("RIFF\0\0\0\0WEBPABCD")), /not a WebP/);
   });
+
+  it("loads the hero's pictures at once: the phone shot over the dashboard is on screen from the start", () => {
+    for (const rel of ["index.html", path.join("en", "index.html")]) {
+      const home = fs.readFileSync(path.join(site, rel), "utf8");
+      const stage = /<div class="stage[^"]*"[^>]*>([\s\S]*?)<\/section>/.exec(home)?.[1] ?? "";
+      const pictures = [...stage.matchAll(/<img [^>]*>/g)].map((m) => m[0]);
+      assert.equal(pictures.length, 2, rel);
+      for (const tag of pictures) assert.doesNotMatch(tag, /loading="lazy"/, `${rel}: ${tag}`);
+      assert.equal(pictures.filter((tag) => tag.includes('fetchpriority="high"')).length, 1, "only the dashboard asks for high priority");
+    }
+  });
 });

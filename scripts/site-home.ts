@@ -170,7 +170,7 @@ export function renderHome(ctx: HomeContext): string {
   <div class="stage hidden md:block" aria-hidden="true">
     <div class="tilt relative">
       <div class="shot">${img(ctx, "dashboard-sujian.webp", "", ' loading="eager" fetchpriority="high"')}</div>
-      <div class="shot shot-phone absolute -bottom-10 -left-10 w-1/4">${img(ctx, "mobile.webp", "", ' loading="lazy"')}</div>
+      <div class="shot shot-phone absolute -bottom-10 -left-10 w-1/4">${img(ctx, "mobile.webp", "")}</div>
     </div>
   </div>
 </section>`;
