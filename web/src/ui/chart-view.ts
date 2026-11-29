@@ -62,6 +62,8 @@ export class TimeChart<T extends { tsMs: number }> {
   readonly #paths = new Map<string, SeriesPaths>();
   #last: ChartUpdate<T> | null = null;
   #xs: number[] = [];
+  /** The point the tooltip shows, -1 when hidden or out of date: the pointer moving within one point redraws nothing. */
+  #hoverIndex = -1;
 
   readonly #axes: boolean;
 
@@ -86,6 +88,7 @@ export class TimeChart<T extends { tsMs: number }> {
 
   update(spec: ChartUpdate<T>): void {
     this.#last = spec;
+    this.#hoverIndex = -1;
     this.#xs = spec.items.map((item) => item.tsMs);
     const values: number[] = [];
     for (const item of spec.items) {
@@ -179,6 +182,8 @@ export class TimeChart<T extends { tsMs: number }> {
     const index = nearestIndex(this.#xs, ts);
     const item = spec.items[index];
     if (!item) return;
+    if (index === this.#hoverIndex) return;
+    this.#hoverIndex = index;
     const vbX = ((item.tsMs - spec.fromMs) / (spec.toMs - spec.fromMs)) * VB_W;
     this.#crosshair.setAttribute("x1", String(vbX));
     this.#crosshair.setAttribute("x2", String(vbX));
@@ -189,13 +194,15 @@ export class TimeChart<T extends { tsMs: number }> {
     this.#tooltip.replaceChildren(h("div", { class: "num opacity-70 mb-1" }, formatClock(item.tsMs, true)), ...rows);
     this.#tooltip.classList.remove("hidden");
     const px = (vbX / VB_W) * rect.width;
-    const tipWidth = this.#tooltip.offsetWidth;
-    const left = px + 12 + tipWidth > rect.width ? px - 12 - tipWidth : px + 12;
-    this.#tooltip.style.left = `${Math.max(0, left)}px`;
+    // Right of the point in the chart's left half, left of it in the right half: decided by position, not by
+    // measuring the tooltip, which would force a layout right after its content changed
+    this.#tooltip.style.left = `${px}px`;
+    this.#tooltip.style.transform = px > rect.width / 2 ? "translateX(calc(-100% - 12px))" : "translateX(12px)";
     this.#tooltip.style.top = "4px";
   }
 
   #hideHover(): void {
+    this.#hoverIndex = -1;
     this.#crosshair.setAttribute("visibility", "hidden");
     this.#tooltip.classList.add("hidden");
   }
