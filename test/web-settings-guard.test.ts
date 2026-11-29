@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { riskyChange, saveQueue } from "../web/src/core/settings-guard.ts";
+import { draftOf, switchBrand } from "../web/src/core/router-brand.ts";
+import { type DialogState, riskyChange, routerEdited, saveQueue, unsaved } from "../web/src/core/settings-guard.ts";
 
 /** A request that ends when the test says so. */
 function deferred(): { promise: Promise<void>; resolve(): void; reject(err: Error): void } {
@@ -86,5 +87,34 @@ describe("the behaviour changes asked about first", () => {
     assert.deepEqual(riskyChange("redactApi", false, true), { kind: "unmask" });
     assert.equal(riskyChange("redactApi", true, false), null);
     assert.equal(riskyChange("alertsEnabled", false, true), null, "other settings are saved as they are");
+  });
+});
+
+describe("what closing the settings would lose", () => {
+  const stored = { url: "http://192.168.8.1", username: "admin", passwordSet: true, family: "huawei" } as NonNullable<DialogState["stored"]>;
+  const clean: DialogState = { minted: false, draft: draftOf(stored), stored, password: false, editing: null };
+
+  it("lets the dialog close when nothing is typed or shown once", () => {
+    assert.equal(unsaved(clean), null);
+    assert.equal(unsaved({ ...clean, editing: { stored: ["control", "sms-read"], ticked: ["sms-read", "control"] } }), null, "the same permissions ticked again");
+  });
+
+  it("names a new token first, then the router form, the password form and a permission edit", () => {
+    assert.equal(unsaved({ ...clean, minted: true, password: true }), "token");
+    assert.equal(unsaved({ ...clean, draft: { ...clean.draft, password: "typed" }, password: true }), "router");
+    assert.equal(unsaved({ ...clean, password: true }), "password");
+    assert.equal(unsaved({ ...clean, editing: { stored: ["sms-read"], ticked: ["sms-read", "control"] } }), "permissions");
+    assert.equal(unsaved({ ...clean, editing: { stored: ["sms-read", "control"], ticked: ["sms-read"] } }), "permissions");
+  });
+
+  it("sees an edited address, user, brand or trusted certificate in the router form", () => {
+    assert.equal(routerEdited({ ...clean.draft, url: "http://192.168.8.1 " }, stored), false, "spaces around it are not an edit");
+    assert.equal(routerEdited({ ...clean.draft, url: "http://192.168.1.1" }, stored), true);
+    assert.equal(routerEdited({ ...clean.draft, username: "root" }, stored), true);
+    assert.equal(routerEdited(switchBrand(clean.draft, "openwrt"), stored), true);
+    assert.equal(routerEdited({ ...clean.draft, certFingerprint: "AB:CD" }, stored), true);
+    // A first run starts from the empty form: only what is typed counts
+    assert.equal(routerEdited(draftOf(null), null), false);
+    assert.equal(routerEdited({ ...draftOf(null), password: "x" }, null), true);
   });
 });

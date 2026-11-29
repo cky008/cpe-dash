@@ -1,6 +1,10 @@
+import type { ConsoleSettingsResponse } from "../../../src/api-contract.ts";
+import { type RouterDraft, draftOf } from "./router-brand.ts";
+
 /**
  * What keeps a change in the settings dialog from being lost or made by accident: saves sent one at a
- * time without dropping what was changed meanwhile, and the changes asked about before they apply.
+ * time without dropping what was changed meanwhile, the changes asked about before they apply, and
+ * what closing the dialog would throw away.
  */
 
 export interface SaveQueue<T extends object> {
@@ -71,4 +75,35 @@ export function riskyChange(key: string, next: unknown, current: unknown): Risky
     default:
       return null;
   }
+}
+
+/** What the settings dialog holds that closing it would lose, the worst first. */
+export type Unsaved = "token" | "router" | "password" | "permissions";
+
+export interface DialogState {
+  /** A new token on screen whose copy was not confirmed (it is never shown again). */
+  minted: boolean;
+  /** The router form as typed, and the connection stored. */
+  draft: RouterDraft;
+  stored: ConsoleSettingsResponse["cpe"];
+  /** Anything typed into the console password form. */
+  password: boolean;
+  /** A token's permissions being edited: as stored and as ticked. */
+  editing: { stored: ReadonlyArray<string>; ticked: ReadonlyArray<string> } | null;
+}
+
+/** Whether the router form differs from what is stored (or, with nothing stored, from an empty form). */
+export function routerEdited(draft: RouterDraft, stored: ConsoleSettingsResponse["cpe"]): boolean {
+  const base = draftOf(stored);
+  return draft.password !== "" || draft.brand !== base.brand || draft.url.trim() !== base.url.trim() || draft.username.trim() !== base.username.trim() || draft.certFingerprint !== null;
+}
+
+/** The first thing closing the dialog would lose, or `null` when it may close as it is. */
+export function unsaved(state: DialogState): Unsaved | null {
+  if (state.minted) return "token";
+  if (routerEdited(state.draft, state.stored)) return "router";
+  if (state.password) return "password";
+  const edit = state.editing;
+  if (edit && (edit.stored.length !== edit.ticked.length || edit.stored.some((p) => !edit.ticked.includes(p)))) return "permissions";
+  return null;
 }

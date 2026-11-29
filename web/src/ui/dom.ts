@@ -58,6 +58,11 @@ export function modalBackdrop(label: string): HTMLFormElement {
   return h("form", { class: "modal-backdrop", attrs: { method: "dialog" } }, h("button", { attrs: { tabindex: "-1" } }, label));
 }
 
+/** A click-outside layer for a dialog that may hold unsaved work: `onClick` decides whether it closes. */
+export function guardedBackdrop(label: string, onClick: () => void): HTMLDivElement {
+  return h("div", { class: "modal-backdrop" }, h("button", { attrs: { type: "button", tabindex: "-1" }, on: { click: onClick } }, label));
+}
+
 /** `<svg class="ico …"><use href="#i-name"/></svg>` from the sprite in index.html. */
 export function icon(name: string, cls = ""): SVGSVGElement {
   const el = svg("svg", { class: `ico ${cls}`.trim(), "aria-hidden": "true" });

@@ -11,7 +11,7 @@ For AI agents, use [MCP](agents.md) instead: it adds switches, confirmations and
 
 ## Get a token
 
-Create a token in the console under Settings → Tokens & AI. It is shown once, so copy it right away. You can give it a lifetime (1 to 365 days, or none) and revoke it at any time (see [Security and privacy](security.md)).
+Create a token in the console under Settings → Tokens & AI. It is shown once, so copy it right away and choose "I have copied it" (closing the settings before that asks first). You can give it a lifetime (1 to 365 days, or none) and revoke it at any time (see [Security and privacy](security.md)).
 
 Every token can read the router's data and have FengSui refresh it now. Anything else needs a permission, ticked when you create the token or later with "Permissions" on an existing one under Settings → Tokens & AI:
 

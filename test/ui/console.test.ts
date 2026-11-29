@@ -333,6 +333,39 @@ describe("the console in a browser", () => {
     await page.waitUntil(`!document.body.textContent.includes(${JSON.stringify(token)})`, "the token gone from the page", 3000);
   });
 
+  it("asks before the settings close on a token shown once or a password being typed, and keeps them on a no", async () => {
+    await signIn(page, live());
+    await openSettings(page, "Tokens & AI");
+    const name = "[...document.querySelectorAll('#settingsDialog input')].find((input) => input.getAttribute('aria-label') === 'Name (who uses it)')";
+    await page.evaluate(`${name}.value = 'UI test, kept'; true`);
+    await page.clickText("#settingsDialog button", "Create token");
+    await page.waitUntil("document.querySelector('#settingsDialog code')?.textContent?.startsWith('fsk_')", "the new token on screen");
+    // The close button asks first: the token is never shown again
+    await page.click('#settingsDialog button[aria-label="Close"]');
+    await page.waitUntil(isOpen("confirmDialog"), "the question before closing");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmBody').textContent"), /never shown again/);
+    await page.click("#confirmCancel");
+    await page.waitUntil(`!${isOpen("confirmDialog")}`, "the question answered");
+    assert.equal(await page.evaluate<boolean>(`${isOpen("settingsDialog")} && document.querySelector('#settingsDialog code')?.textContent?.startsWith('fsk_') === true`), true, "the token is still there");
+    // Once its copy is confirmed the dialog closes without a word, from outside it too
+    await page.clickText("#settingsDialog button", "I have copied it");
+    await page.waitUntil("!document.querySelector('#settingsDialog code')", "the token taken off");
+    await page.click("#settingsDialog .modal-backdrop button");
+    await page.waitUntil(`!${isOpen("settingsDialog")}`, "the settings closed");
+    assert.equal(await page.evaluate<boolean>(isOpen("confirmDialog")), false);
+    // Escape asks about a password being typed; discarding it clears the form
+    await openSettings(page, "Password");
+    await page.evaluate(`(() => { const box = document.querySelector('#settingsDialog input[autocomplete="current-password"]'); box.value = 'typed'; box.dispatchEvent(new Event('input')); box.focus(); return true; })()`);
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await page.waitUntil(isOpen("confirmDialog"), "the question on Escape");
+    assert.equal(await page.evaluate<boolean>(isOpen("settingsDialog")), true, "the settings wait for the answer");
+    await page.click("#confirmOk");
+    await page.waitUntil(`!${isOpen("settingsDialog")}`, "the settings closed on the answer");
+    await openSettings(page, "Password");
+    assert.equal(await page.evaluate<string>(`document.querySelector('#settingsDialog input[autocomplete="current-password"]').value`), "");
+    await closeDialogs(page);
+  });
+
   it("creates a token with its permissions, edits them, and sets the agents' switch and a self-healing window", async () => {
     const d = live();
     await signIn(page, d);

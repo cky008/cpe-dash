@@ -76,12 +76,12 @@ import { type RouterDraft, asksUsername, brandLabel, brandNote, brandOf, brandOp
 import { formatAgo, formatClock } from "../core/format.ts";
 import { pauseView } from "../core/pause-view.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
-import { type RiskyChange, riskyChange, saveQueue } from "../core/settings-guard.ts";
+import { type RiskyChange, type Unsaved, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
-import { byId, h, icon, modalBackdrop, mount, show } from "./dom.ts";
+import { byId, guardedBackdrop, h, icon, mount, show } from "./dom.ts";
 
 export type SettingsTab = "router" | "device" | "general" | "login" | "tokens" | "telegram" | "security" | "audit";
 
@@ -165,6 +165,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   let draftPermissions: TokenPermission[] = [...DEFAULT_PERMISSIONS];
   let editing: { id: string; permissions: TokenPermission[] } | null = null;
   let minted: string | null = null;
+  /** The console password form as typed (kept across redraws, dropped when the dialog closes). */
+  const loginDraft = { current: "", next: "", repeat: "" };
   let pairing: PairingCodeResponse | null = null;
   let tokens: PublicTokenRecord[] | null = null;
   /** The chats the bot reaches (read again each time the Telegram tab opens). */
@@ -873,9 +875,12 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
 
   // ---------------------------------------------------------------- console password
   const loginTab = (): HTMLElement => {
-    const current = input("password", "", "current-password");
-    const next = input("password", "", "new-password");
-    const repeat = input("password", "", "new-password");
+    const current = input("password", loginDraft.current, "current-password");
+    const next = input("password", loginDraft.next, "new-password");
+    const repeat = input("password", loginDraft.repeat, "new-password");
+    current.addEventListener("input", () => (loginDraft.current = current.value));
+    next.addEventListener("input", () => (loginDraft.next = next.value));
+    repeat.addEventListener("input", () => (loginDraft.repeat = repeat.value));
     const submit = h("button", { class: "btn btn-sm btn-primary rounded-lg", attrs: { type: "submit" } }, t("change_password"));
     const changedAt = summary?.login.changedAtIso;
     const form = h(
@@ -904,6 +909,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
         .changePassword(current.value, next.value)
         .then((updated) => {
           summary = updated;
+          Object.assign(loginDraft, { current: "", next: "", repeat: "" });
           ctx.toast(t("password_changed"), "success");
           render();
         })
@@ -1055,7 +1061,17 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
             "div",
             { class: "space-y-2" },
             notice(t("token_once"), "pending"),
-            h("div", { class: "flex items-center gap-2" }, h("code", { class: "font-mono text-xs break-all flex-1 rounded-lg bg-base-200/70 p-2" }, shown), copyButton(shown))
+            h(
+              "div",
+              { class: "flex flex-wrap items-center gap-2" },
+              h("code", { class: "font-mono text-xs break-all flex-1 basis-48 rounded-lg bg-base-200/70 p-2" }, shown),
+              copyButton(shown),
+              // Until then closing the dialog asks first: the token is never shown again
+              button(t("token_copied"), "btn-primary", () => {
+                minted = null;
+                render();
+              }, "check")
+            )
           )
         : null,
       h("div", { class: "grid grid-cols-1 sm:grid-cols-[1fr_auto_auto] gap-2" }, name, lifetime, create),
@@ -1535,7 +1551,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
           { class: "flex items-center gap-2 px-5 pt-5 pb-3" },
           icon("settings", "text-primary text-lg"),
           h("h3", { class: "text-lg font-bold serif" }, t("title")),
-          h("form", { class: "ml-auto", attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": ctx.t("common.close") } }, icon("x", "text-base")))
+          h("button", { class: "ml-auto btn btn-ghost btn-sm btn-circle", attrs: { type: "button", "aria-label": ctx.t("common.close") }, on: { click: () => void guardedClose() } }, icon("x", "text-base"))
         ),
         h(
           "div",
@@ -1546,9 +1562,47 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
           VIEWS[tab]()
         )
       ),
-      modalBackdrop(ctx.t("common.close"))
+      guardedBackdrop(ctx.t("common.close"), () => void guardedClose())
     );
   };
+
+  const UNSAVED_TEXT: Readonly<Record<Unsaved, SettingsTextKey>> = {
+    token: "unsaved_token",
+    router: "unsaved_router",
+    password: "unsaved_password",
+    permissions: "unsaved_permissions",
+  };
+  let asking = false;
+  /** Close, unless that would lose a token shown once or something typed and not saved, and the owner keeps it. */
+  const guardedClose = async (): Promise<void> => {
+    if (asking) return;
+    const token = editing ? tokens?.find((x) => x.id === editing?.id) : undefined;
+    const lost = unsaved({
+      minted: minted !== null,
+      draft,
+      stored: summary?.cpe ?? null,
+      password: loginDraft.current !== "" || loginDraft.next !== "" || loginDraft.repeat !== "",
+      editing: editing && token ? { stored: token.permissions, ticked: editing.permissions } : null,
+    });
+    if (lost) {
+      asking = true;
+      const discard = await ctx.confirm({ title: t("unsaved_title"), body: [t(UNSAVED_TEXT[lost])], confirmLabel: t("discard_close"), tone: lost === "token" ? "error" : "warning" });
+      asking = false;
+      if (!discard) return;
+    }
+    if (dialog.open) dialog.close();
+  };
+  // Escape asks the same way. Taken on the window, after a term's help has had its Escape, and before
+  // the browser's own close: a dialog whose `cancel` was refused may be closed by the next Escape unasked
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !dialog.open || !(event.target instanceof Node) || !dialog.contains(event.target)) return;
+    event.preventDefault();
+    void guardedClose();
+  });
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    void guardedClose();
+  });
 
   dialog.addEventListener("close", () => {
     // A minted token, a pairing code and a typed router password live only while the dialog is open
@@ -1561,6 +1615,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     editing = null;
     draftPermissions = [...DEFAULT_PERMISSIONS];
     draft.password = "";
+    Object.assign(loginDraft, { current: "", next: "", repeat: "" });
     // Off the page too, not only off the screen: the closed dialog keeps its last content otherwise
     render();
     pauseHost = null;
