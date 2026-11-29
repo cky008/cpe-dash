@@ -1319,6 +1319,12 @@ describe("the console on routers of other brands", () => {
       await openCellular("ussd");
       // What ZTE's goform pages have: no airplane switch, no counters to clear
       assert.deepEqual(await page.evaluate<string[]>(cellularRows), ["networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "ussd"]);
+      // The data limit is saved with its button: a tick, not a switch like roaming's, and said so
+      assert.deepEqual(
+        await page.evaluate<boolean[]>(`[document.querySelector('[data-cellular="dataLimit"] input[type="checkbox"]').classList.contains('checkbox'), document.querySelector('[data-cellular="roaming"] input[type="checkbox"]').classList.contains('toggle')]`),
+        [true, true]
+      );
+      assert.match(await page.evaluate<string>(`document.querySelector('[data-cellular="dataLimit"]').parentElement.textContent`), /written to the router only when you choose Save/);
 
       // The network mode: the confirmation says the setting is put back if the internet stays down
       await page.evaluate(`(() => { const select = document.querySelector('[data-cellular="networkMode"] select'); select.value = 'lte'; select.dispatchEvent(new Event('change')); return true; })()`);

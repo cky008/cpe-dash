@@ -290,7 +290,8 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
       const fields = limitFields(current.bytes);
       Object.assign(typed, { limitOn: current.enabled === true, amount: fields.amount, unit: fields.unit, percent: current.alertPercent === null ? "" : String(current.alertPercent) });
     }
-    const on = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", "aria-label": t("limit") } });
+    // A tick, not a switch: unlike airplane mode and roaming beside it, nothing changes until Save
+    const on = h("input", { class: "checkbox checkbox-sm checkbox-primary", attrs: { type: "checkbox", "aria-label": t("limit") } });
     on.checked = typed.limitOn === true;
     on.addEventListener("change", () => (typed.limitOn = on.checked));
     const amount = field({ type: "text", inputmode: "decimal", placeholder: "20", "aria-label": t("limit_size") }, typed.amount);
@@ -315,7 +316,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
       if (share === undefined) return ctx.toast(t("limit_alert_invalid"), "warning");
       write("dataLimit", save, { title: t("limit_title"), body: [t("limit_body_on", { size: `${amount.value.trim()} ${unit.value}` })], confirmLabel: t("limit_apply") }, () => ctx.api.dataLimit({ enabled: true, bytes, alertPercent: share }));
     });
-    return row(withHelp(ctx, t("limit"), "data-limit"), h("div", { class: "flex items-center gap-2", data: { cellular: "dataLimit" } }, on, amount, unit, percent, save));
+    return row(withHelp(ctx, t("limit"), "data-limit"), h("div", { class: "flex items-center gap-2", data: { cellular: "dataLimit" } }, on, amount, unit, percent, save), note(t("limit_on_save")));
   };
 
   const ussdRow = (): HTMLElement => {
