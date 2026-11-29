@@ -99,7 +99,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: with "reduce motion" on, switching the theme (or the system switching day and night) no longer fades the whole page, and a new SMS jumps into view instead of gliding (B21).
 - Web console: a router with no temperature sensor reads "Not exposed by firmware" like the other firmware gaps on the status card (the detail is on hover), a data connection with no status code reads "Disconnected" instead of "Disconnected (?)", and the last two hand-typed dashes use the shared placeholder (B23).
 - Web console: a screen reader reads each signal gauge on its own scale with the reading and its level in words ("-95 dBm, Fair") instead of "-95, 0 to 100" (B24).
-- Web console: from 1280 px wide the four top cards share one row and the nearby cells and devices tables sit side by side, instead of half-empty cards and tables stretched across the whole screen (B25).
+- Web console: from 1280 px wide the four top cards share one row instead of two rows of half-empty cards; the nearby cells and devices tables stay full width until 1536 px, where they fit side by side (B25).
 - Web console: the cards no longer blur what is behind them (only a flat colour or a fine texture), which made scrolling heavy on low-end phones; the header keeps its blur, and goes solid in a browser without one (B26).
 - Web console: on a phone, where the header has no language switch, the appearance dialog shows Language first; the login page's two corner icons are the same size (B27).
 

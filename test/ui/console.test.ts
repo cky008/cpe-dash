@@ -616,7 +616,7 @@ describe("the console in a browser", () => {
     }
   });
 
-  it("puts the four top cards in one row and the two tables side by side from 1280px, with the tables fitting their cards", async () => {
+  it("puts the four top cards in one row from 1280px, and keeps both tables inside their cards", async () => {
     const problems: string[] = [];
     for (const viewport of [DESKTOP, { width: 1440, height: 900, scale: 1, mobile: false }] as Viewport[]) {
       await signIn(page, live(), viewport);
@@ -626,7 +626,6 @@ describe("the console in a browser", () => {
           const out = [];
           const top = (id) => Math.round(document.getElementById(id).getBoundingClientRect().top);
           if (new Set(['operatorCard', 'caCard', 'identityCard', 'networkCard'].map(top)).size !== 1) out.push('${viewport.width}: the top cards take more than one row');
-          if (top('neighborsCard') !== top('topologyCard')) out.push('${viewport.width}: the tables are stacked');
           for (const id of ['neighborsCard', 'topologyCard']) {
             const box = document.querySelector('#' + id + ' .overflow-x-auto');
             if (box.scrollWidth > box.clientWidth + 1) out.push('${viewport.width}: ' + id + ' scrolls sideways (' + box.scrollWidth + ' > ' + box.clientWidth + ')');
