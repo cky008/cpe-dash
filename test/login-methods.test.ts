@@ -243,6 +243,16 @@ describe("login methods and token flows (mock family)", () => {
     }
   });
 
+  it("sends no SCRAM proof for a challenge of too few or too many rounds, (audit 2.3)", async () => {
+    for (const iterations of ["1", "99", "1000001"]) {
+      const cpe = createCpeFamily({ login: "scram", tokenFlow: "token" });
+      const challenge = `<response><salt>${"ab".repeat(32)}</salt><iterations>${iterations}</iterations><servernonce>${"a".repeat(64)}${"b".repeat(32)}</servernonce><modeselected>1</modeselected></response>`;
+      const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: answerWith(cpe, "/api/user/challenge_login", () => challenge), requestTimeoutMs: 2000 });
+      await assert.rejects(client.withSession(async () => "never"), /SCRAM iteration count/, iterations);
+      assert.equal(cpe.stats.passwordSubmissions, 0, `${iterations} rounds: no proof went out`);
+    }
+  });
+
   it("never sends a legacy password to a router that logged in with SCRAM before (the H168-383 stays as it is)", async () => {
     let fault: StrictFault | undefined;
     const cpe = createStrictCpe({ fault: (p) => (p === "/api/user/challenge_login" ? fault : undefined) });

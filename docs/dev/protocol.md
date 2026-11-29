@@ -50,6 +50,7 @@ sequenceDiagram
 #### 核心密码学细节（已封装于 [`src/protocols/hilink/crypto.ts`](../../src/protocols/hilink/crypto.ts)）
 1. **SCRAM-SHA256 派生顺序（注意 HMAC 参数顺序与标准 RFC 相反，系华为私有实现）**：
    - `saltedPwd = PBKDF2-HMAC-SHA256(latin1(password), hex(salt), iterations, 32)`
+   - 烽燧只接受 100 到 1000000 轮的挑战（`SCRAM_MIN_ITERATIONS` / `SCRAM_MAX_ITERATIONS`）：轮数过少的挑战让截获的证明容易被离线破解，此时不发送证明，按登录方式错误结束；H168-383 要 1000 轮。PBKDF2 在事件循环之外计算，登录时不会卡住 HTTP 与 MCP 请求
    - `clientKey = HMAC-SHA256(key = "Client Key", data = saltedPwd)`
    - `storedKey = SHA256(clientKey)`
    - `authMsg = utf8("${firstNonce},${serverNonce},${serverNonce}")`

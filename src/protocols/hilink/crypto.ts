@@ -114,7 +114,38 @@ export function generateEccSession(serverPubHex: string): EccSessionKeys {
 }
 
 /**
- * Compute Huawei's SCRAM-SHA256 client proof and expected server signature.
+ * The fewest PBKDF2 rounds a router may ask for. Someone in the middle could answer the challenge with
+ * a single round, which makes a captured proof cheap to crack offline. The H168-383 asks for 1000 and
+ * the reference project's test vector uses 100 (docs/dev/protocol.md): no router on record asks fewer.
+ */
+export const SCRAM_MIN_ITERATIONS = 100;
+/** The most rounds taken (a challenge asking more is refused): derived off the event loop, it stays under a few seconds. */
+export const SCRAM_MAX_ITERATIONS = 1_000_000;
+
+function checkScramParams(saltHex: string, iterations: number): void {
+  if (!/^[0-9a-fA-F]+$/.test(saltHex) || saltHex.length % 2 !== 0) {
+    throw new Error("Invalid SCRAM salt hex");
+  }
+  if (!Number.isInteger(iterations) || iterations < SCRAM_MIN_ITERATIONS || iterations > SCRAM_MAX_ITERATIONS) {
+    throw new Error(`Invalid SCRAM iteration count (FengSui takes ${SCRAM_MIN_ITERATIONS} to ${SCRAM_MAX_ITERATIONS})`);
+  }
+}
+
+/**
+ * Huawei's SCRAM-SHA256 client proof and expected server signature, with the PBKDF2 rounds run off
+ * the event loop (up to a million of them would otherwise hold every HTTP and MCP request).
+ */
+export async function computeScramAsync(password: string, saltHex: string, iterations: number, firstNonce: string, serverNonce: string): Promise<ScramProof> {
+  checkScramParams(saltHex, iterations);
+  const saltedPwd = await new Promise<Buffer>((resolve, reject) =>
+    crypto.pbkdf2(Buffer.from(password, "latin1"), Buffer.from(saltHex, "hex"), iterations, 32, "sha256", (err, key) => (err ? reject(err) : resolve(key)))
+  );
+  return scramFromSaltedPassword(saltedPwd, firstNonce, serverNonce);
+}
+
+/**
+ * Compute Huawei's SCRAM-SHA256 client proof and expected server signature (synchronously: the test
+ * routers' side; the client uses `computeScramAsync`).
  * Note: Huawei WebUI passes `authMessage` as the HMAC key and `storedKey`/`serverKey` as the message.
  */
 export function computeScram(
@@ -124,16 +155,12 @@ export function computeScram(
   firstNonce: string,
   serverNonce: string
 ): ScramProof {
-  if (!/^[0-9a-fA-F]+$/.test(saltHex) || saltHex.length % 2 !== 0) {
-    throw new Error("Invalid SCRAM salt hex");
-  }
-  if (!Number.isInteger(iterations) || iterations < 1 || iterations > 1_000_000) {
-    throw new Error("Invalid SCRAM iteration count");
-  }
-  const pwdBytes = Buffer.from(password, "latin1");
-  const saltBytes = Buffer.from(saltHex, "hex");
-  const saltedPwd = crypto.pbkdf2Sync(pwdBytes, saltBytes, iterations, 32, "sha256");
+  checkScramParams(saltHex, iterations);
+  const saltedPwd = crypto.pbkdf2Sync(Buffer.from(password, "latin1"), Buffer.from(saltHex, "hex"), iterations, 32, "sha256");
+  return scramFromSaltedPassword(saltedPwd, firstNonce, serverNonce);
+}
 
+function scramFromSaltedPassword(saltedPwd: Buffer, firstNonce: string, serverNonce: string): ScramProof {
   const clientKey = crypto
     .createHmac("sha256", Buffer.from("Client Key", "utf8"))
     .update(saltedPwd)

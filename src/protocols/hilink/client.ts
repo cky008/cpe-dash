@@ -12,7 +12,7 @@ import {
   readScramChallenge,
   readSesTokInfo,
 } from "./auth.ts";
-import { aesGcmDecrypt, aesGcmEncrypt, computeScram, generateEccSession, verifyPubkeySignature } from "./crypto.ts";
+import { aesGcmDecrypt, aesGcmEncrypt, computeScramAsync, generateEccSession, verifyPubkeySignature } from "./crypto.ts";
 import { timingSafeEqualString } from "../../constant-time.ts";
 import { ApiErrorTally, type LoginScheme, type TokenFlow } from "../../device-profile.ts";
 import { readBoundedResponseText } from "../../http-body.ts";
@@ -509,7 +509,7 @@ export class EphemeralCpeSession {
    * the next one may try again.
    */
   async #scramLogin(firstNonce: string, challenge: ScramChallenge, strict: boolean): Promise<void> {
-    const scram = computeScram(this.password, challenge.salt, challenge.iterations, firstNonce, challenge.serverNonce);
+    const scram = await computeScramAsync(this.password, challenge.salt, challenge.iterations, firstNonce, challenge.serverNonce);
     let answered = false;
     let authXml: string;
     try {

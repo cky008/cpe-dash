@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { CpeLoginMethodError, encodeLegacyPassword, planLogin, readScramChallenge, readSesTokInfo } from "../src/protocols/hilink/auth.ts";
-import { computeScram } from "../src/protocols/hilink/crypto.ts";
+import { SCRAM_MAX_ITERATIONS, SCRAM_MIN_ITERATIONS, computeScram, computeScramAsync } from "../src/protocols/hilink/crypto.ts";
 import { isResponseDocument } from "../src/device-profile.ts";
 import type { LoginMethodError } from "../src/session-errors.ts";
 
@@ -46,6 +46,19 @@ describe("password encodings and SCRAM known answers", () => {
     assert.equal(scram.clientProofHex, "ec838a9f3cdf1fe7712471926ee115da4701a9f3f0af64529d77eacc9bf6b08a");
     assert.equal(scram.expectedServerSig, "d667a5114dae06ef567123b1fe2436b95f62fd52b3427635548ad69917cb3537");
     assert.notEqual(scram.clientProofHex, "93553f268fba24d183e007680e604512bc3d987e2e868797eca3e63b57f4a7e4", "the device rejects the RFC order");
+  });
+
+  it("derives the same proof off the event loop, and only for a sane number of rounds (audit 2.3)", async () => {
+    const args = ["s3cret", "6b1e6a6c3b0f4a2e9d8c7b6a5f4e3d2c1b0a99887766554433221100ffeeddcc", 100, "a".repeat(64), `${"a".repeat(64)}bcdef0123456789`] as const;
+    const scram = await computeScramAsync(...args);
+    assert.equal(scram.clientProofHex, "ec838a9f3cdf1fe7712471926ee115da4701a9f3f0af64529d77eacc9bf6b08a");
+    assert.equal(scram.expectedServerSig, "d667a5114dae06ef567123b1fe2436b95f62fd52b3427635548ad69917cb3537");
+    assert.deepEqual([SCRAM_MIN_ITERATIONS, SCRAM_MAX_ITERATIONS], [100, 1_000_000]);
+    for (const rounds of [0, 1, 99, 100.5, 1_000_001]) {
+      await assert.rejects(computeScramAsync(args[0], args[1], rounds, args[3], args[4]), /SCRAM iteration count/, String(rounds));
+      assert.throws(() => computeScram(args[0], args[1], rounds, args[3], args[4]), /SCRAM iteration count/, String(rounds));
+    }
+    await assert.rejects(computeScramAsync(args[0], "xyz", 100, args[3], args[4]), /salt/);
   });
 });
 
