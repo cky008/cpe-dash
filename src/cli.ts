@@ -241,7 +241,7 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
     experimental: {
       allowed: () => services.behaviour().agentExperimental,
       change: (request) => {
-        const result = switchExperimentalWrite(settings, scheduler.device, request);
+        const result = switchExperimentalWrite(settings, scheduler.device, request, "agent");
         if (result.detail !== null) audit.record({ action: "settings.experimental", outcome: result.ok ? "applied" : "refused", detail: result.detail });
         return result;
       },

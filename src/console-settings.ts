@@ -72,7 +72,15 @@ export interface DisabledWrite {
   model: string;
   feature: WriteFeature;
   disabledAtIso: string;
+  /**
+   * Who turned it off: an AI agent may turn back on only a write an agent turned off. Left out (the
+   * owner in the console, and every entry kept before this was recorded): only the owner turns it on.
+   */
+  by?: "agent";
 }
+
+/** Who switches an experimental write: the owner in the console, or an AI agent testing the router. */
+export type WriteSwitcher = "owner" | "agent";
 
 /** How many switched-off writes are kept (the oldest go first): a dozen routers with every write off. */
 export const MAX_DISABLED_WRITES = 120;
@@ -89,7 +97,8 @@ function isDisabledWrite(value: unknown): value is DisabledWrite {
     entry["model"].length <= 256 &&
     WRITES.has(entry["feature"]) &&
     typeof entry["disabledAtIso"] === "string" &&
-    entry["disabledAtIso"].length <= 64
+    entry["disabledAtIso"].length <= 64 &&
+    (entry["by"] === undefined || entry["by"] === "agent")
   );
 }
 
@@ -410,13 +419,30 @@ export class ConsoleSettings {
     return this.#state.disabledWrites.map((d) => ({ ...d }));
   }
 
-  /** Turn a write off on `model`; `false` when it was off there already (its entry keeps its time). */
-  disableWrite(model: string, feature: WriteFeature): boolean {
-    if (this.#state.disabledWrites.some((d) => d.model === model && d.feature === feature)) return false;
-    const entry: DisabledWrite = { model, feature, disabledAtIso: new Date(this.#now()).toISOString() };
+  /**
+   * Turn a write off on `model`; `false` when it was off there already (its entry keeps its time; the
+   * owner turning off a write an agent turned off makes it the owner's).
+   */
+  disableWrite(model: string, feature: WriteFeature, by: WriteSwitcher = "owner"): boolean {
+    const known = this.#state.disabledWrites.find((d) => d.model === model && d.feature === feature);
+    if (known) {
+      if (by === "owner" && known.by === "agent") {
+        this.#state.disabledWrites = this.#state.disabledWrites.map((d) => (d === known ? { model, feature, disabledAtIso: d.disabledAtIso } : d));
+        this.#save();
+      }
+      return false;
+    }
+    const entry: DisabledWrite = { model, feature, disabledAtIso: new Date(this.#now()).toISOString(), ...(by === "agent" ? { by } : {}) };
     this.#state.disabledWrites = [...this.#state.disabledWrites, entry].slice(-MAX_DISABLED_WRITES);
     this.#save();
     return true;
+  }
+
+  /** Whether `by` may turn `feature` back on for `model`: an agent only what an agent turned off. */
+  mayEnableWrite(model: string, feature: string, by: WriteSwitcher): boolean {
+    if (by === "owner") return true;
+    const known = this.#state.disabledWrites.find((d) => d.model === model && d.feature === feature);
+    return known === undefined || known.by === "agent";
   }
 
   /** Turn a write back on for `model` (what it is by default); `false` when it was not off there. */

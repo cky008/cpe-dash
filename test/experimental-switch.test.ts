@@ -108,6 +108,20 @@ describe("experimental switch: the store", () => {
       odd.load();
       assert.deepEqual(odd.disabledWrites.map((d) => `${d.model}:${d.feature}`), ["B535-232:reboot"]);
 
+      // Who turned a write off: an agent turns back on only what an agent turned off (audit 2.9)
+      assert.equal(odd.mayEnableWrite("B535-232", "reboot", "agent"), false, "an entry kept before this was recorded is the owner's");
+      assert.equal(odd.mayEnableWrite("B535-232", "reboot", "owner"), true);
+      odd.disableWrite("B535-232", "bandLock", "agent");
+      assert.equal(odd.mayEnableWrite("B535-232", "bandLock", "agent"), true);
+      assert.equal(odd.mayEnableWrite("B535-232", "cellLock", "agent"), true, "a write that is on needs no turning on");
+      odd.disableWrite("B535-232", "bandLock");
+      assert.equal(odd.mayEnableWrite("B535-232", "bandLock", "agent"), false, "the owner turning it off makes it theirs");
+      odd.disableWrite("B535-232", "reconnect", "agent");
+      await odd.flush();
+      const reread = new ConsoleSettings({ filePath: file, cipher });
+      reread.load();
+      assert.deepEqual(reread.disabledWrites.map((d) => [d.feature, d.by ?? "owner"]), [["reboot", "owner"], ["bandLock", "owner"], ["reconnect", "agent"]]);
+
       // The list is bounded: the oldest entries go first
       const many = new ConsoleSettings({ filePath: path.join(dir, "many.json"), cipher });
       for (let i = 0; i < MAX_DISABLED_WRITES + 5; i += 1) many.disableWrite(`MODEL-${i}`, "reboot");

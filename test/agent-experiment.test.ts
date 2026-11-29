@@ -49,7 +49,7 @@ function fixture(cpe: { fetchImpl: typeof fetch; password: string }) {
     allowMutations: true,
     experimental: {
       allowed: () => allowed,
-      change: (request) => switchExperimentalWrite(settings, core.scheduler.device, request),
+      change: (request) => switchExperimentalWrite(settings, core.scheduler.device, request, "agent"),
       probed: (outcome, detail) => probes.push(`${outcome} ${detail}`),
       now: () => clock,
     },
@@ -131,6 +131,19 @@ describe("AI agents testing a model nobody verified", () => {
       assert.deepEqual([on["ok"], on["change"], (on["features"] as Record<string, string>)["bandLock"]], [true, `bandLock on for ${MODEL}`, "enabled"]);
       assert.equal(fx.core.scheduler.device.writeAccess("bandLock"), "experimental");
       assert.ok((await fx.tools()).includes("lock_band"), "and offered again");
+
+      // A write the owner turned off in the console stays off for an agent (audit 2.9); the owner turns it on
+      fx.settings.disableWrite(MODEL, "reboot");
+      fx.core.scheduler.device.setDisabledWrites(fx.settings.disabledWrites);
+      const ownerOff = await fx.call("set_experimental_write", { feature: "reboot", enabled: true, confirm: true }, ["control"]);
+      assert.equal(ownerOff["errorCode"], "EXPERIMENTAL_OWNER_SWITCH");
+      assert.equal(fx.core.scheduler.device.writeAccess("reboot"), "disabled");
+      assert.equal(switchExperimentalWrite(fx.settings, fx.core.scheduler.device, { feature: "reboot", enabled: true }).ok, true, "the console turns it back on");
+      // The owner turning off what an agent turned off makes it the owner's
+      await fx.call("set_experimental_write", { feature: "reconnect", enabled: false, confirm: true }, ["control"]);
+      fx.settings.disableWrite(MODEL, "reconnect");
+      assert.equal((await fx.call("set_experimental_write", { feature: "reconnect", enabled: true, confirm: true }, ["control"]))["errorCode"], "EXPERIMENTAL_OWNER_SWITCH");
+      switchExperimentalWrite(fx.settings, fx.core.scheduler.device, { feature: "reconnect", enabled: true });
 
       // The safety net hears of an agent's band lock
       const guarded: ExperimentalLockChange[] = [];
