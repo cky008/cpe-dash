@@ -1364,6 +1364,40 @@ describe("the console in a browser", () => {
     );
   });
 
+  it("names each dialog by its title, and keeps the name while live data rebuilds it", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    // The name a dialog gets: the text of the element its aria-labelledby points at, inside it
+    const named = (id: string) =>
+      page.evaluate<string>(`(() => { const d = document.getElementById(${JSON.stringify(id)}); const by = d.getAttribute('aria-labelledby'); const el = by ? d.querySelector('[id="' + by + '"]') : null; return el ? el.textContent.trim() : ''; })()`);
+    const seen: Record<string, string> = {};
+    for (const [action, dialog] of [
+      ["open-controls", "controlsDialog"],
+      ["open-appearance", "appearanceDialog"],
+      ["open-alerts", "alertsDialog"],
+      ["open-settings", "settingsDialog"],
+    ] as const) {
+      await page.click(`[data-action="${action}"]`);
+      await page.waitUntil(isOpen(dialog), dialog);
+      await page.waitUntil(`document.getElementById(${JSON.stringify(dialog)}).hasAttribute('aria-labelledby')`, `${dialog} named`);
+      seen[dialog] = await named(dialog);
+      assert.ok(seen[dialog], `${dialog} has a name`);
+      if (dialog === "controlsDialog") {
+        // The drawer redraws from live data: its name still points at its title afterwards
+        await sleep(6000);
+        assert.equal(await named(dialog), seen[dialog]);
+      }
+      await closeDialogs(page);
+    }
+    assert.equal(seen["appearanceDialog"], "Appearance");
+    assert.equal(seen["settingsDialog"], "Settings");
+    await page.click('[data-view="sms"]');
+    await page.evaluate("[...document.querySelectorAll('#smsView .nav-item')].find((b) => b.textContent.includes('Contacts')).click(); true");
+    await page.waitUntil("document.getElementById('contactsDialog').open", "the contacts");
+    assert.equal(await named("contactsDialog"), "Contacts");
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

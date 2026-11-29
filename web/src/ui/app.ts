@@ -15,6 +15,7 @@ import type { MessageKey } from "../i18n/zh-CN.ts";
 import { mountBanners } from "./banners.ts";
 import { mountCharts } from "./charts.ts";
 import type { AppContext } from "./context.ts";
+import { nameDialogs } from "./dialog-names.ts";
 import { byId, show } from "./dom.ts";
 import { VIEW_EVENT, type ViewName, mountHeader } from "./header.ts";
 import { mountHealthCard } from "./health-card.ts";
@@ -130,6 +131,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   });
   applyTheme(prefs, false);
   watchSystemTheme(prefs);
+  nameDialogs();
 
   // Dialogs and drawers are lazy chunks, loaded on first use. A chunk that fails to load (most often one an
   // upgraded daemon no longer serves to a tab left open) says so, and the next click loads it again
