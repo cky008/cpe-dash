@@ -217,9 +217,18 @@ describe("Third-party notices", () => {
     assert.match(read("web/styles.css"), /@plugin "daisyui"/);
   });
 
-  it("copies into the image's build stage every script the web build imports", () => {
+  it("copies into the image's build stage every script the web build imports, directly or through another script", () => {
     const copied = /^COPY ((?:scripts\/[a-z-]+\.ts )+)\.\/scripts\/$/m.exec(read("Dockerfile"))?.[1]?.trim().split(" ") ?? [];
-    const imported = [...read("scripts/build-web.ts").matchAll(/from "\.\/([a-z-]+\.ts)"/g)].map((m) => `scripts/${m[1] ?? ""}`);
+    const imported: string[] = [];
+    const walk = (file: string): void => {
+      for (const m of read(file).matchAll(/from "\.\/([a-z-]+\.ts)"/g)) {
+        const dep = `scripts/${m[1] ?? ""}`;
+        if (imported.includes(dep)) continue;
+        imported.push(dep);
+        walk(dep);
+      }
+    };
+    walk("scripts/build-web.ts");
     assert.ok(imported.length >= 2, `found ${imported.length}`);
     assert.deepEqual(imported.filter((file) => !copied.includes(file)), [], "COPY these into the build stage");
   });

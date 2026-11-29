@@ -100,3 +100,9 @@ Lists devices connected to the router: device name, connection type (wired or 2.
 ## Appearance
 
 Switch between Chinese and English and choose a theme in the top right corner. FengSui includes 14 themes (7 light and 7 dark). When following the system appearance, you can pick separate themes for day and night, or create a custom theme using three colors. Preferences are saved only in your browser.
+
+## Add to your home screen
+
+On a phone, the console can sit on the home screen like an app. On iPhone and iPad, open it in Safari, tap Share, then **Add to Home Screen**; this works over plain HTTP too. Chrome and Edge offer **Install** only over HTTPS, so open the console through an [HTTPS reverse proxy](security.md#access-behind-a-reverse-proxy) first.
+
+Use an address that stays the same: a reverse proxy's domain name, or a DHCP reservation on the router for the machine FengSui runs on. An installed console and its saved preferences belong to the address it was installed from, and cannot move to a new one.

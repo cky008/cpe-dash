@@ -4,6 +4,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+- **The console can go on a phone's home screen.** It now has a web app manifest and home-screen icons drawn from the logo, so iPhone and iPad add it with Add to Home Screen, and Chrome and Edge offer to install it when it is opened over HTTPS; it then opens in its own window. The daemon serves the manifest as `application/manifest+json`. The Dashboard page of the guide says how, and why the address should stay the same.
+
 ### Changed
 - **The console opens from the browser's cache after the first visit.** The daemon let the browser keep the console's content-hashed scripts and styles for an hour only, with nothing to check them against afterwards. It now keeps content-hashed files for a year as immutable, since a new build gives them new names, and answers a repeat request for any other file with `304 Not Modified` when it has not changed (a weak `ETag`). Each file is read once, until it changes on disk.
 - **The console loads compressed.** The daemon sent the console's files uncompressed (332 KiB for the sign-in page). It now sends text files gzip-compressed, or Brotli where the browser offers it (browsers do over HTTPS), about a third of the size. Each file is compressed once, until it changes on disk. API answers and the event stream are not compressed.

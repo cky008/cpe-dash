@@ -6,6 +6,7 @@ import zlib from "node:zlib";
 import { type BuildOptions, type Plugin, build } from "esbuild";
 import { OPERATION_ROUTES_PLUGIN } from "./operation-routes.ts";
 import { injectBrand, readBrandMark } from "./brand.ts";
+import { appIconFiles, webManifest } from "./web-app.ts";
 
 /**
  * Build the offline web dashboard into `dist/web/public/` (the daemon's default STATIC_DIR):
@@ -202,6 +203,9 @@ async function buildOnce(): Promise<void> {
   // Pages would otherwise run the site through Jekyll
   if (DEMO) fs.writeFileSync(path.join(OUT, ".nojekyll"), "");
   fs.writeFileSync(path.join(OUT, "favicon.svg"), brand.svg);
+  // Installable: the manifest and its icons, drawn from the same logo (scripts/web-app.ts)
+  fs.writeFileSync(path.join(OUT, "manifest.webmanifest"), `${JSON.stringify(webManifest(), null, 2)}\n`);
+  for (const [file, png] of appIconFiles(brand.svg)) fs.writeFileSync(path.join(OUT, file), png);
   // The licenses of Tailwind CSS, daisyUI and Lucide travel with every copy of the console
   fs.copyFileSync(path.join(ROOT, "THIRD_PARTY_NOTICES.md"), path.join(OUT, "THIRD_PARTY_NOTICES.txt"));
 
@@ -232,10 +236,12 @@ async function buildOnce(): Promise<void> {
   }
 }
 
-/** Page tweaks for the static demo: relative favicon, CSP, demo title, footer link to the demo repo. */
+/** Page tweaks for the static demo: relative favicon and install links, CSP, demo title, footer link to the demo repo. */
 function demoHtml(html: string): string {
   const swaps: ReadonlyArray<readonly [string, string]> = [
     ['href="/favicon.svg"', 'href="favicon.svg"'],
+    ['href="/manifest.webmanifest"', 'href="manifest.webmanifest"'],
+    ['href="/apple-touch-icon.png"', 'href="apple-touch-icon.png"'],
     ["<title>烽燧 FengSui</title>", `<title>烽燧 FengSui · Demo</title>\n    <meta http-equiv="Content-Security-Policy" content="${DEMO_CSP}" />`],
     ['href="https://github.com/cky008/cpe-dash"', 'href="https://github.com/cky008/fengsui-demo"'],
   ];

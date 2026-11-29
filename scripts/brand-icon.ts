@@ -214,19 +214,20 @@ export function renderPaths(paths: ReadonlyArray<{ d: string; colour: Rgb }>, vi
   return pixelsOut;
 }
 
-/** The icon for `theme`: every arc of the master in that theme's colour for its role. */
-export function renderIcon(svg: string, theme: IconTheme): Uint8Array {
+/** Every arc of the master with that theme's colour for its role, in the master's 100-unit view box. */
+export function markPaths(svg: string, theme: IconTheme): Array<{ d: string; colour: Rgb }> {
   const mark = readBrandMark(svg);
   const colours = markColours(svg)[theme];
-  return renderPaths(
-    mark.paths.map((p) => {
-      const colour = colours[p.role];
-      if (!colour) throw new Error(`the logo's <style> gives the ${p.role} arc no ${theme} colour`);
-      return { d: p.d, colour };
-    }),
-    VIEW_BOX,
-    ICON_SIZE
-  );
+  return mark.paths.map((p) => {
+    const colour = colours[p.role];
+    if (!colour) throw new Error(`the logo's <style> gives the ${p.role} arc no ${theme} colour`);
+    return { d: p.d, colour };
+  });
+}
+
+/** The icon for `theme`: every arc of the master in that theme's colour for its role. */
+export function renderIcon(svg: string, theme: IconTheme): Uint8Array {
+  return renderPaths(markPaths(svg, theme), VIEW_BOX, ICON_SIZE);
 }
 
 /** A plain 8-bit RGBA PNG: filter 0 on every row, maximum compression, no metadata (the same bytes every time). */
