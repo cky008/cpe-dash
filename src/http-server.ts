@@ -38,6 +38,7 @@ import {
   t,
 } from "./i18n.ts";
 import { parseJsonSafeNullProto } from "./json-safe.ts";
+import { applyBaseSecurityHeaders } from "./http-headers.ts";
 import { type RuntimeSample, renderMetrics } from "./metrics.ts";
 import type { FengSuiMcpServer } from "./mcp-server.ts";
 import type { FengSuiCore } from "./core.ts";
@@ -236,10 +237,6 @@ export class FengSuiHttpServer {
       "Content-Type": "application/json; charset=utf-8",
       "Content-Length": String(Buffer.byteLength(payload, "utf8")),
       "Cache-Control": "no-store",
-      "X-Content-Type-Options": "nosniff",
-      "X-Frame-Options": "DENY",
-      "Cross-Origin-Resource-Policy": "same-origin",
-      "Referrer-Policy": "strict-origin-when-cross-origin",
       ...extraHeaders,
     });
     res.end(payload);
@@ -333,6 +330,7 @@ export class FengSuiHttpServer {
   }
 
   async #handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    applyBaseSecurityHeaders(res);
     const rawHost = req.headers.host;
     if (!isAllowedHttpHostHeader(rawHost, this.#config.allowedHosts) || !rawHost) {
       this.#sendJson(res, 421, {

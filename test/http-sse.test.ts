@@ -1800,6 +1800,34 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
     }
   });
 
+  it("gives every answer the same security headers, and data answers a CSP that loads nothing (audit 4.2)", async () => {
+    const fx = await createTestHttpServer();
+    try {
+      const answers = {
+        json: await fetch(`${fx.baseUrl}/api/health`),
+        refused: await fetch(`${fx.baseUrl}/api/sms/threads`),
+        mcp: await fetch(`${fx.baseUrl}/mcp`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${fx.apiToken}` }, body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) }),
+        page: await fetch(`${fx.baseUrl}/`),
+      };
+      for (const [what, res] of Object.entries(answers)) {
+        await res.arrayBuffer();
+        assert.equal(res.headers.get("x-content-type-options"), "nosniff", what);
+        assert.equal(res.headers.get("x-frame-options"), "DENY", what);
+        assert.equal(res.headers.get("cross-origin-opener-policy"), "same-origin", what);
+        assert.equal(res.headers.get("cross-origin-resource-policy"), "same-origin", what);
+        assert.match(res.headers.get("permissions-policy") ?? "", /camera=\(\), microphone=\(\), geolocation=\(\)/, what);
+      }
+      assert.equal(answers.mcp.status, 202, "a notification: no body, the headers still");
+      for (const res of [answers.json, answers.refused, answers.mcp]) {
+        assert.equal(res.headers.get("content-security-policy"), "default-src 'none'; frame-ancestors 'none'; sandbox");
+        assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+      }
+      assert.match(answers.page.headers.get("content-security-policy") ?? "", /default-src 'self'/, "the console's files keep their own policy");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("serves static assets with strict Content-Security-Policy, handles MIME types and directory index", async () => {
     const fx = await createTestHttpServer();
     try {
