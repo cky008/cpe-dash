@@ -225,6 +225,9 @@ dialog?.addEventListener("click", (event) => {
   if (event.target === dialog) dialog.close();
 });
 dialog?.addEventListener("keydown", (event) => {
+  // Searching in Chinese: the Enter that confirms the pinyin is the input method's, not "open the first result".
+  // Safari reports compositionend first, so only keyCode 229 gives it away (as web/src/core/keys.ts; no imports here)
+  if (event.isComposing || event.keyCode === 229) return;
   const items = [...(results?.querySelectorAll<HTMLAnchorElement>(".search-hit") ?? [])];
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();

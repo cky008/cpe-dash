@@ -1,4 +1,5 @@
 import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "../../../../src/sms/text-mode.ts";
+import { isImeConfirm } from "../../core/keys.ts";
 import { isLikelyContactNameQuery } from "../../core/sms.ts";
 import type { AppContext } from "../context.ts";
 import { byId, debounce, h, icon, modalBackdrop, mount } from "../dom.ts";
@@ -111,6 +112,8 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
   country.addEventListener("change", updatePreview);
   content.addEventListener("input", updateMode);
   phone.addEventListener("keydown", (event) => {
+    // Typing a contact's name in pinyin: that Enter or Tab puts the characters in, it does not pick a suggestion
+    if (isImeConfirm(event)) return;
     if (event.key !== "Enter" && event.key !== "Tab") return;
     const first = suggestions.querySelector<HTMLButtonElement>("button");
     if (first && !suggestions.classList.contains("hidden") && isLikelyContactNameQuery(phone.value)) {
