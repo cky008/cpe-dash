@@ -76,7 +76,7 @@ import { type RouterDraft, asksUsername, brandLabel, brandNote, brandOf, brandOp
 import { formatAgo, formatClock } from "../core/format.ts";
 import { pauseView } from "../core/pause-view.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
-import { type RiskyChange, type Unsaved, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
+import { type RiskyChange, type Unsaved, fewAttemptsLeft, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
 import { copyText } from "./clipboard.ts";
@@ -353,7 +353,9 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     const url = input("text", draft.url, "off", usualAddress(draft.brand));
     const user = input("text", draft.username, "username", draft.brand === FAMILY_AUTO ? t("username_default") : "");
     const pass = input("password", draft.password, "new-password", stored?.passwordSet ? t("password_keep") : "");
-    const test = button(t("test"), "", () => void runTest(false));
+    // Each test logs in once: with few attempts left the button says so in its colour
+    const fewLeft = fewAttemptsLeft(ctx.store.state.scheduler?.circuitBreaker.remainCount, lastResult && !lastResult.ok ? lastResult.remainCount : null);
+    const test = button(t("test"), fewLeft ? "btn-warning" : "", () => void runTest(false));
     const save = button(t("save"), "btn-primary", () => void runTest(true));
     const review = button(t("confirm_review"), "btn-primary", confirmReview, "check");
     test.disabled = testing;
@@ -431,6 +433,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
       field(t("url"), url),
       // A brand whose own page asks for a password only shows no user field
       asksUsername(draft.brand) ? h("div", { class: "grid grid-cols-1 sm:grid-cols-2 gap-3" }, field(t("username"), user), field(t("password"), pass)) : field(t("password"), pass),
+      h("p", { class: "text-xs faint leading-relaxed", data: { role: "attempt-note" } }, t("password_attempt_note")),
       trusted,
       status,
       loginBlock,

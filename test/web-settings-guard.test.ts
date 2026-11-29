@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { draftOf, switchBrand } from "../web/src/core/router-brand.ts";
-import { type DialogState, riskyChange, routerEdited, saveQueue, unsaved } from "../web/src/core/settings-guard.ts";
+import { type DialogState, fewAttemptsLeft, riskyChange, routerEdited, saveQueue, unsaved } from "../web/src/core/settings-guard.ts";
 
 /** A request that ends when the test says so. */
 function deferred(): { promise: Promise<void>; resolve(): void; reject(err: Error): void } {
@@ -116,5 +116,16 @@ describe("what closing the settings would lose", () => {
     // A first run starts from the empty form: only what is typed counts
     assert.equal(routerEdited(draftOf(null), null), false);
     assert.equal(routerEdited({ ...draftOf(null), password: "x" }, null), true);
+  });
+});
+
+describe("the router password's login attempts", () => {
+  it("counts as few at two or fewer from any count it knows, and not when none is known", () => {
+    assert.equal(fewAttemptsLeft(null, undefined), false);
+    assert.equal(fewAttemptsLeft(5, null), false);
+    assert.equal(fewAttemptsLeft(3), false);
+    assert.equal(fewAttemptsLeft(2), true);
+    assert.equal(fewAttemptsLeft(null, 1), true);
+    assert.equal(fewAttemptsLeft(4, 0), true);
   });
 });

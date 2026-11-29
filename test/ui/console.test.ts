@@ -296,6 +296,9 @@ describe("the console in a browser", () => {
       `(() => { const el = document.querySelector(${literal('[data-field="pause-minutes"]')}); return { options: [...el.options].map((o) => o.value), value: el.value }; })()`
     );
     assert.deepEqual(selectState, { options: ["15", "30", "60", "120"], value: "30" });
+    // The password field says that a test and a save each log in once; with attempts to spare the test button is a plain one
+    assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog [data-role=attempt-note]')?.textContent ?? ''"), /Testing and saving each log in to the router once/);
+    assert.equal(await page.evaluate<boolean>("[...document.querySelectorAll('#settingsDialog button')].find((b) => b.textContent.trim() === 'Test connection')?.classList.contains('btn-warning') ?? null"), false);
 
     // The connection form is marked: a status update must switch the pause control in place, not rebuild the form under the owner's hands
     await page.evaluate(`document.querySelector(${literal('#settingsDialog [data-field="brand"]')}).dataset.kept = "yes"; true`);

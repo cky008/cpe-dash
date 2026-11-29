@@ -24,7 +24,7 @@ Setup codes remain valid for 24 hours. Restarting the container generates a new 
 
 ## Cannot connect to the router
 
-Under "Settings → Router", click "Test connection" to see the reason:
+Under "Settings → Router", click "Test connection" to see the reason. Testing and saving each really log in to the router once with the password given, using up an attempt; when the router reports two or fewer left, the "Test connection" button turns to the warning colour.
 
 | Message | What to do |
 | :--- | :--- |

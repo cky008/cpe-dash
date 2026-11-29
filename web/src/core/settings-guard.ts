@@ -107,3 +107,11 @@ export function unsaved(state: DialogState): Unsaved | null {
   if (edit && (edit.stored.length !== edit.ticked.length || edit.stored.some((p) => !edit.ticked.includes(p)))) return "permissions";
   return null;
 }
+
+/**
+ * Whether the router has few login attempts left (two or fewer), from the breaker's last count or the
+ * last test's: a test or a save logs in once, so the console says so on the button that does it.
+ */
+export function fewAttemptsLeft(...counts: ReadonlyArray<number | null | undefined>): boolean {
+  return counts.some((n) => typeof n === "number" && n <= 2);
+}
