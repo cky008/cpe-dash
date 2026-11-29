@@ -1,9 +1,10 @@
 import { MAX_PCI, type RatName } from "../../../src/rf-bounds.ts";
 import { cellLockEffect, cellLockForm, driverFamilyOf } from "../core/lock-form.ts";
 import { bandLabel } from "../core/rf.ts";
+import { unconfirmedWrite } from "../core/device-access-view.ts";
 import { lockRollbackNote } from "../core/self-heal-view.ts";
 import type { AppContext } from "./context.ts";
-import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
+import { byId, guardedBackdrop, h, icon, mount } from "./dom.ts";
 import { helpMark } from "./help.ts";
 
 export interface CellLockPrefill {
@@ -175,6 +176,8 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
         null,
         ctx.t("cl.warning"),
         rollback ? h("span", { class: "block mt-1" }, rollback) : null,
+        // The same note the controls drawer adds to a write nobody checked on this model
+        unconfirmedWrite(ctx.store.state.scheduler, ["cellLock"]) ? h("span", { class: "block mt-1", data: { role: "experimental" } }, ctx.t("ctl.experimental_note")) : null,
         // A router whose cell lock takes effect only once it restarts
         cellLockEffect(driverFamilyOf(ctx.store.state.scheduler)) === "restart" ? h("span", { class: "block mt-1" }, ctx.t("cl.effect_restart")) : null
       )
@@ -195,6 +198,8 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
     const more = moreRows.length > 0 ? readMore(check.value) : null;
     if (more && !more.ok) return;
     submit.disabled = true;
+    // Locking can take the router a few seconds: say so on the button until it answers
+    submit.replaceChildren(h("span", { class: "loading loading-spinner loading-xs", attrs: { "aria-hidden": "true" } }), ctx.t("cl.applying"));
     ctx.api
       .cellLock({ rat: check.value.rat, band: check.value.band, arfcn: check.value.arfcn, pci: check.value.pci, ...(more?.ok && more.cells.length > 0 ? { more: more.cells } : {}) })
       .then((res) => {
@@ -204,6 +209,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
       })
       .catch((err: unknown) => {
         formError.textContent = ctx.describeError(err);
+        submit.replaceChildren(icon("lock"), ctx.t("cl.confirm"));
         submit.disabled = false;
       });
   });
@@ -213,7 +219,8 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
   arfcnInput.value = prefill?.arfcn === null || prefill?.arfcn === undefined ? "" : String(prefill.arfcn);
   pciInput.value = prefill?.pci === null || prefill?.pci === undefined ? "" : String(prefill.pci);
   freqOnly.checked = prefill !== null && prefill.pci === null;
-  mount(dialog, form, modalBackdrop(ctx.t("common.close")));
+  // A click beside the form keeps what was typed: only Cancel or Esc close it
+  mount(dialog, form, guardedBackdrop(ctx.t("common.close"), () => undefined));
   syncMore();
   validate();
   dialog.showModal();

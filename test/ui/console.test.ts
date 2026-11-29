@@ -1422,7 +1422,7 @@ describe("the console on routers of other brands", () => {
     }
   });
 
-  it("locks several candidate cells where the brand can: a row per extra cell, each checked, one write", async () => {
+  it("locks several candidate cells where the brand can: a row per extra cell, each checked, one write, said as unverified and kept on a click beside it", async () => {
     const demo = await brand("openwrt");
     try {
       await signIn(page, demo);
@@ -1442,6 +1442,12 @@ describe("the console on routers of other brands", () => {
       assert.equal(await page.evaluate<boolean>(`document.querySelector('#cellLockDialog button[type="submit"]').disabled`), true);
       await page.evaluate(`(() => { const row = document.querySelector('#cellLockDialog [aria-label="Remove this cell"]').parentElement; const [band, arfcn, pci] = row.querySelectorAll('select, input'); band.value = '1'; arfcn.value = '300'; pci.value = '142'; pci.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
       await page.waitUntil(`document.querySelector('#cellLockDialog button[type="submit"]').disabled === false`, "the lock allowed");
+      // Nobody checked this write on the model, said as the controls drawer says it
+      assert.match(await page.evaluate<string>(`document.querySelector('#cellLockDialog [data-role=experimental]')?.textContent ?? ''`), /never checked on a real router of this model/);
+      // A click beside the form keeps it open with what was typed
+      await page.evaluate(`document.querySelector('#cellLockDialog .modal-backdrop button').click(); true`);
+      assert.equal(await page.evaluate<boolean>(isOpen("cellLockDialog")), true, "still open");
+      assert.equal(await page.evaluate<string>(`document.querySelectorAll('#cellLockDialog form > label input[type=number]')[1].value`), "211");
       await page.click('#cellLockDialog button[type="submit"]');
       await until(() => demo.stack.scheduler.genericWrites.some((w) => w.feature === "cellLock"), "the cell lock write");
       const write = demo.stack.scheduler.genericWrites.find((w) => w.feature === "cellLock");

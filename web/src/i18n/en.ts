@@ -336,6 +336,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "cl.err_arfcn": "ARFCN must be within {min}–{max}",
   "cl.err_pci": "PCI must be within 0–{max}",
   "cl.applied": "Locked",
+  "cl.applying": "Locking…",
 
   "topo.title": "Connected devices",
   "topo.refresh": "Refresh",

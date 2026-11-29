@@ -45,6 +45,7 @@ Cell locking fixes the router to a specific base station sector. A cell is ident
 2. FengSui only allows locking to cells that have **already been observed**: the current serving cell, carrier aggregation cells, or cells seen in the latest scan of "Nearby cells". This prevents connection drops caused by mistyped numbers.
 3. You can also select "Frequency only (no PCI)" to lock only the frequency.
 4. Some routers lock several **candidate cells** at once and pick one of them to connect to: OpenWrt routers with a Quectel module (4G only) and the FiberHome LG6151M (4G or 5G). On those, the cell lock dialog has "Add a candidate cell": same network, a PCI for each, at most 10 with the first. Every other router locks one cell at a time, and the API refuses further cells there too.
+5. On a model nobody checked for real, the dialog says this write was never checked on a real router of this model. A click beside it does not close it, and what you typed stays; use Cancel or Esc to close it.
 
 ![Confirmation dialog for locking a cell](../../screenshots/cell-lock.webp)
 
