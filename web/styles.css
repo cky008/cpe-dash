@@ -621,8 +621,20 @@ body {
   }
 }
 :focus-visible {
-  outline: 2px solid color-mix(in oklab, var(--color-primary) 60%, transparent);
+  /* Opaque: at 60% the ring was about 2.5:1 on a light page, under the 3:1 a focus indicator needs (A14) */
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
+}
+
+/* More contrast asked for in the system settings: the dimmed text goes to full strength (A14) */
+@media (prefers-contrast: more) {
+  :root .muted,
+  :root .faint,
+  :root .fs-label,
+  :root .fs-axis,
+  :root .fs-table th {
+    color: var(--color-base-content);
+  }
 }
 
 /* Windows high contrast (forced colours) drops backgrounds and box shadows, which is all that marked the chosen

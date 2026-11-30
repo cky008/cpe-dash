@@ -1790,6 +1790,26 @@ describe("the console in a browser", () => {
     assert.deepEqual(style, { whiteSpace: "pre-wrap", overflowX: "visible" });
   });
 
+  it("draws an opaque focus ring, and full-strength text when more contrast is asked for", async () => {
+    await signIn(page, live(), DESKTOP);
+    const rules = await page.evaluate<{ ring: string[]; more: string[] }>(`(() => {
+      const ring = [];
+      const more = [];
+      const walk = (list, inMore) => {
+        for (const r of list) {
+          if (r.cssRules && r.media) walk(r.cssRules, inMore || r.media.mediaText.includes('prefers-contrast: more'));
+          else if (r.cssRules) walk(r.cssRules, inMore);
+          else if (r.selectorText === ':focus-visible') ring.push(r.style.outlineColor || r.style.outline);
+          else if (inMore && r.style?.color === 'var(--color-base-content)') more.push(r.selectorText);
+        }
+      };
+      for (const sheet of document.styleSheets) walk(sheet.cssRules, false);
+      return { ring, more };
+    })()`);
+    assert.ok(rules.ring.length > 0 && rules.ring.every((value) => !value.includes("transparent")), `the ring: ${rules.ring.join(" | ")}`);
+    for (const cls of [".muted", ".faint", ".fs-label"]) assert.ok(rules.more.some((sel) => sel.includes(cls)), `${cls} at full strength in ${rules.more.join(" | ")}`);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
