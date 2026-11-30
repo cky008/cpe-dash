@@ -1392,7 +1392,7 @@ describe("the console in a browser", () => {
     await signIn(page, d, DESKTOP);
     // The name a dialog gets: the text of the element its aria-labelledby points at, inside it
     const named = (id: string) =>
-      page.evaluate<string>(`(() => { const d = document.getElementById(${JSON.stringify(id)}); const by = d.getAttribute('aria-labelledby'); const el = by ? d.querySelector('[id="' + by + '"]') : null; return el ? el.textContent.trim() : ''; })()`);
+      page.evaluate<string>(`(() => { const d = document.getElementById(${literal(id)}); const by = d.getAttribute('aria-labelledby'); const el = by ? d.querySelector('[id="' + by + '"]') : null; return el ? el.textContent.trim() : ''; })()`);
     const seen: Record<string, string> = {};
     for (const [action, dialog] of [
       ["open-controls", "controlsDialog"],
