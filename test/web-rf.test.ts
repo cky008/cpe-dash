@@ -4,7 +4,6 @@ import {
   accessMode,
   bandLabel,
   bestModulation,
-  caSummary,
   carrierChips,
   gaugeFraction,
   qualityLevel,
@@ -47,11 +46,10 @@ describe("web core: RF grading and carrier aggregation", () => {
         { bandwidthMhz: 100, arfcn: 650000, band: "N78", rat: "NR" },
       ],
     });
-    assert.equal(caSummary(nsa), "PCC B1(20M) + SCC B3(20M) + 5G N78(100M)");
+    assert.deepEqual(nsa.map((chip) => chip.label), ["PCC B1(20M)", "SCC B3(20M)", "5G N78(100M)"]);
     assert.equal(nsa[2]?.role, "SCC");
     const sa = carrierChips({ caCarriers: [{ bandwidthMhz: 100, arfcn: 650000, band: "78", rat: "NR" }] });
-    assert.equal(caSummary(sa), "PCC 5G N78(100M)");
-    assert.equal(caSummary([]), "");
+    assert.deepEqual(sa.map((chip) => chip.label), ["PCC 5G N78(100M)"]);
   });
 
   it("picks the highest modulation and the router-style signal bars", () => {

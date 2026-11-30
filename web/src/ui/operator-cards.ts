@@ -1,5 +1,5 @@
 import { DASH } from "../core/format.ts";
-import { accessMode, caSummary, carrierChips, signalBars } from "../core/rf.ts";
+import { accessMode, carrierChips, signalBars } from "../core/rf.ts";
 import { airplaneLine, roamingLine, simPinLine, simSlotText, simStateLine } from "../core/status-view.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
@@ -78,8 +78,9 @@ export function mountOperatorCards(ctx: AppContext): void {
         chips.length > 0
           ? h(
               "div",
-              { class: "fs-ca", attrs: { "aria-label": caSummary(chips) } },
-              ...chips.map((chip) => h("span", { class: "fs-ca-chip", data: { rat: chip.rat, role: chip.role }, title: `ARFCN ${chip.arfcn}` }, chip.label))
+              // A list, named: an aria-label on a plain div is not read at all
+              { class: "fs-ca", attrs: { role: "list", "aria-label": ctx.t("ca.title") } },
+              ...chips.map((chip) => h("span", { class: "fs-ca-chip", data: { rat: chip.rat, role: chip.role }, title: `ARFCN ${chip.arfcn}`, attrs: { role: "listitem" } }, chip.label))
             )
           : h("div", { class: "text-sm muted" }, ctx.t("ca.none")),
         h(

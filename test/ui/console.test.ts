@@ -1661,6 +1661,17 @@ describe("the console in a browser", () => {
     );
   });
 
+  it("reads the carrier aggregation chips as a named list", async () => {
+    await signIn(page, live(), DESKTOP);
+    await page.waitUntil("document.querySelector('#caCard .fs-ca') !== null", "the carrier chips");
+    const ca = await page.evaluate<{ role: string | null; name: string | null; chips: number; items: number }>(`(() => {
+      const list = document.querySelector('#caCard .fs-ca');
+      return { role: list.getAttribute('role'), name: list.getAttribute('aria-label'), chips: list.children.length, items: list.querySelectorAll(':scope > [role=listitem]').length };
+    })()`);
+    assert.ok(ca.chips > 0, "the demo router aggregates carriers");
+    assert.deepEqual(ca, { role: "list", name: "Carrier aggregation", chips: ca.chips, items: ca.chips });
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

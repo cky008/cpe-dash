@@ -90,10 +90,6 @@ export function carrierChips(rf: Pick<Rf, "caCarriers">): CarrierChip[] {
   });
 }
 
-export function caSummary(chips: ReadonlyArray<CarrierChip>): string {
-  return chips.map((c) => c.label).join(" + ");
-}
-
 const MODULATION_ORDER = ["BPSK", "QPSK", "16QAM", "64QAM", "256QAM", "1024QAM"];
 
 /** Highest modulation among the codewords (`256QAM`), or `null` when none is reported. */
