@@ -2323,6 +2323,66 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("asks before a new contact takes a number another contact has, and saves once", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    await page.evaluate("[...document.querySelectorAll('#smsSidebar button')].find((b) => b.textContent.trim().startsWith('Contacts')).click(); true");
+    await page.waitUntil(isOpen("contactsDialog"), "the contacts");
+    const number = "+353830000099";
+    const add = async (name: string): Promise<void> => {
+      await page.evaluate(`(() => {
+        const dialog = document.getElementById('contactsDialog');
+        const form = dialog.querySelector('form.space-y-2');
+        if (form.classList.contains('hidden')) dialog.querySelector('button[aria-label="New contact"]').click();
+        const [nameBox, phoneBox] = form.querySelectorAll('input');
+        nameBox.value = ${literal(name)};
+        phoneBox.value = ${literal(number)};
+        form.requestSubmit();
+        return true;
+      })()`);
+    };
+    const named = (name: string): string => `[...document.querySelectorAll('#contactsDialog .font-medium')].some((n) => n.firstChild?.textContent === ${literal(name)})`;
+    await add("Test Owner");
+    await page.waitUntil(named("Test Owner"), "the first contact saved");
+    // The same number as a new contact: asked, and kept as it was on Cancel
+    await add("Someone Else");
+    await page.waitUntil(isOpen("confirmDialog"), "the question before replacing");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /already belongs to “Test Owner”/);
+    await page.click("#confirmCancel");
+    await page.waitUntil(isOpen("contactsDialog"), "the contacts again");
+    await sleep(300);
+    assert.equal(await page.evaluate<boolean>(named("Test Owner")), true, "not replaced");
+    // Replace it, with the save held at the daemon: the button waits, so a second press sends nothing more
+    await page.evaluate(`(() => {
+      const real = window.fetch;
+      window.__saves = 0;
+      window.__release = null;
+      window.fetch = (input, init) => {
+        if (!String(input).includes('/api/sms/contacts/upsert')) return real(input, init);
+        window.__saves += 1;
+        return new Promise((resolve) => { window.__release = () => resolve(real(input, init)); });
+      };
+      return true;
+    })()`);
+    await add("Someone Else");
+    await page.waitUntil(isOpen("confirmDialog"), "the question before replacing");
+    await page.click("#confirmOk");
+    await page.waitUntil("typeof window.__release === 'function'", "the save to start");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#contactsDialog form.space-y-2 button[type=\"submit\"]').disabled"), true, "Save waits for the answer");
+    await page.evaluate("document.querySelector('#contactsDialog form.space-y-2').requestSubmit(); true");
+    await page.evaluate("window.__release(); true");
+    await page.waitUntil(named("Someone Else"), "the contact renamed");
+    assert.equal(await page.evaluate<number>("window.__saves"), 1);
+    // Leave the book as it was for the tests after this one
+    await page.evaluate(`(() => { const row = [...document.querySelectorAll('#contactsDialog .group')].find((r) => r.textContent.includes('Someone Else')); row.querySelector('button[aria-label="Delete contact"]').click(); return true; })()`);
+    await page.waitUntil(isOpen("confirmDialog"), "the delete question");
+    await page.click("#confirmOk");
+    await page.waitUntil(`!(${named("Someone Else")})`, "the test contact deleted");
+    await closeDialogs(page);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

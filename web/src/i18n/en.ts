@@ -686,6 +686,9 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "contacts.edit": "Edit",
   "contacts.confirm_delete": "Delete contact “{name}”?",
   "contacts.saved": "Saved contact {name}",
+  "contacts.overwrite_title": "This number is already saved",
+  "contacts.overwrite_body": "{phone} already belongs to “{name}”. Saving renames that contact “{next}”.",
+  "contacts.overwrite": "Replace",
   "contacts.imported": "Imported: {parsed} parsed, {added} added, {updated} updated ({total} total)",
 
   "toast.new_sms": "New message · {who}",

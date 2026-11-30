@@ -684,6 +684,9 @@ export const zhCN = {
   "contacts.edit": "编辑",
   "contacts.confirm_delete": "删除联系人「{name}」？",
   "contacts.saved": "已保存联系人 {name}",
+  "contacts.overwrite_title": "这个号码已经保存过",
+  "contacts.overwrite_body": "{phone} 已经属于「{name}」。保存会把它改名为「{next}」。",
+  "contacts.overwrite": "覆盖",
   "contacts.imported": "导入完成：解析 {parsed}，新增 {added}，更新 {updated}（共 {total} 位）",
 
   "toast.new_sms": "新短信 · {who}",

@@ -1,4 +1,5 @@
 import type { ContactRecord } from "../../../../src/api-contract.ts";
+import { contactOwning } from "../../core/contacts.ts";
 import { canWrite } from "../../core/device-access-view.ts";
 import type { AppContext } from "../context.ts";
 import { byId, debounce, h, icon, modalBackdrop, mount, replay } from "../dom.ts";
@@ -27,7 +28,11 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
   // A real button opens the file picker: a label around a hidden input can't take focus, so the keyboard couldn't import
   const importBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal", title: ctx.t("contacts.import_hint"), attrs: { type: "button" }, data: { contactsImport: "1" }, on: { click: () => fileInput.click() } }, icon("upload"), ctx.t("contacts.import"));
 
+  /** The number the form was opened on (an edit, or a conversation's contact): saving it again is that edit. */
+  let openedOn: string | null = null;
+  let saving = false;
   const showForm = (values?: { phone: string; name: string; note: string }): void => {
+    openedOn = values?.phone ?? null;
     form.classList.remove("hidden");
     replay(form, "anim-pop-in");
     if (values) {
@@ -98,16 +103,36 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const values = { phone: phone.value.trim(), name: name.value.trim(), note: note.value.trim() };
-    if (!values.phone || !values.name) return;
-    ctx.api
-      .contactUpsert({ phone: values.phone, name: values.name, ...(values.note ? { note: values.note } : {}) })
-      .then(async () => {
+    if (saving || !values.phone || !values.name) return;
+    const save = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+    saving = true;
+    if (save) save.disabled = true;
+    void (async () => {
+      try {
+        // The daemon saves by number: a number someone else has would take their contact's name and note
+        const owner = values.phone === openedOn ? null : contactOwning(shared.contacts, values.phone, shared.defaultCountryCode);
+        if (owner) {
+          const replace = await ctx.confirm({
+            title: ctx.t("contacts.overwrite_title"),
+            body: [ctx.t("contacts.overwrite_body", { phone: shownNumber(ctx, values.phone), name: owner.name, next: values.name })],
+            confirmLabel: ctx.t("contacts.overwrite"),
+            tone: "warning",
+          });
+          if (!dialog.open) dialog.showModal();
+          if (!replace) return;
+        }
+        await ctx.api.contactUpsert({ phone: values.phone, name: values.name, ...(values.note ? { note: values.note } : {}) });
         form.reset();
         form.classList.add("hidden");
         ctx.toast(ctx.t("contacts.saved", { name: values.name }), "success");
         await Promise.all([refresh(), shared.reload()]);
-      })
-      .catch((err: unknown) => ctx.toast(ctx.describeError(err), "error"));
+      } catch (err) {
+        ctx.toast(ctx.describeError(err), "error");
+      } finally {
+        saving = false;
+        if (save) save.disabled = false;
+      }
+    })();
   });
 
   fileInput.addEventListener("change", () => {
