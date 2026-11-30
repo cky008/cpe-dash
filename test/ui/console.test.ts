@@ -1470,6 +1470,24 @@ describe("the console in a browser", () => {
     assert.deepEqual({ inside: shape.inside, beside: shape.beside }, { inside: 0, beside: shape.meters });
   });
 
+  it("moves focus with a view switch, and between the SMS list and chat on a phone", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    // A switch takes focus to the new view's heading, not left on a button in a view that hid
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.activeElement?.tagName === 'H1' && document.getElementById('smsView').contains(document.activeElement)", "focus on the SMS heading");
+    await page.click('[data-view="dashboard"]');
+    await page.waitUntil("document.getElementById('dashboardView').contains(document.activeElement)", "focus in the dashboard");
+    // On a phone: opening a thread focuses the chat's title; Esc goes back and focuses the thread's row
+    await signIn(page, d, PHONE);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane .thread-row') !== null", "the threads");
+    const key = await page.evaluate<string>("(() => { const row = document.querySelector('#smsListPane .thread-row'); row.click(); return row.closest('[data-thread-key]').dataset.threadKey; })()");
+    await page.waitUntil("document.activeElement?.tagName === 'H2' && document.getElementById('smsChatPane').contains(document.activeElement)", "focus on the chat's title");
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    await page.waitUntil(`document.getElementById('smsView').dataset.mobileView === 'list' && document.activeElement?.closest('[data-thread-key]')?.dataset.threadKey === ${literal(key)}`, "focus back on the thread's row");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

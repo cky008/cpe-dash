@@ -180,6 +180,20 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     renderSidebar();
   };
 
+  // On a phone the list and the chat take turns; focus follows the pane that shows, or it is lost with the
+  // one that hid (A16)
+  const narrow = (): boolean => matchMedia("(max-width: 767.98px)").matches;
+  const showList = (): void => {
+    view.dataset["mobileView"] = "list";
+    if (narrow() && selectedKey !== null) threadList.querySelector<HTMLElement>(`[data-thread-key="${CSS.escape(selectedKey)}"] .thread-row`)?.focus();
+  };
+  const focusChat = (): void => {
+    const title = chatHeader.querySelector<HTMLElement>("h2");
+    if (!narrow() || view.dataset["mobileView"] !== "chat" || !title) return;
+    title.tabIndex = -1;
+    title.focus({ preventScroll: true });
+  };
+
   const openThread = async (key: string): Promise<void> => {
     selectedKey = key;
     for (const item of threadList.querySelectorAll<HTMLElement>("[data-thread-key]")) {
@@ -195,6 +209,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     } catch (err) {
       ctx.toast(ctx.describeError(err), "error");
     }
+    focusChat();
   };
 
   // ── Sidebar ────────────────────────────────────────────────────────────────
@@ -498,7 +513,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     const unreadCount = detail.messages.filter((m) => m.isUnread).length;
     const back = h("button", { class: "btn btn-ghost btn-sm btn-square -ml-2 md:hidden", attrs: { type: "button", "aria-label": ctx.t("chat.back") } }, icon("chevron-left", "text-xl"));
     back.addEventListener("click", () => {
-      view.dataset["mobileView"] = "list";
+      showList();
     });
     const markBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5 text-primary", attrs: { type: "button" } }, icon("check-check"), `${ctx.t("chat.mark_read")} · ${unreadCount}`);
     markBtn.addEventListener("click", () => markRead(markBtn, detail.threadKey));
@@ -759,7 +774,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
       view.dataset["mobileView"] = "list";
       searchInput.focus();
     } else if (event.key === "Escape" && view.dataset["mobileView"] === "chat") {
-      view.dataset["mobileView"] = "list";
+      showList();
     }
   });
   renderAll();

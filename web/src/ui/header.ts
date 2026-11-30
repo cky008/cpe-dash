@@ -25,6 +25,13 @@ function setPill(pill: HTMLElement, tone: Tone, text: string, pulsing: boolean, 
   pill.title = detail ? `${text} · ${detail}` : text;
 }
 
+/** Focuses the first shown h1 in `view` (or the view itself), without scrolling and without a ring for a mouse user. */
+function focusHeading(view: HTMLElement): void {
+  const target = [...view.querySelectorAll<HTMLElement>("h1")].find((el) => el.offsetParent !== null) ?? view;
+  if (!target.hasAttribute("tabindex")) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+}
+
 export function mountHeader(ctx: AppContext): void {
   const views: Record<ViewName, HTMLElement> = { dashboard: byId("dashboardView"), sms: byId("smsView") };
   const navButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
@@ -40,6 +47,8 @@ export function mountHeader(ctx: AppContext): void {
     }
     if (pushHistory) history.replaceState(null, "", view === "sms" ? "#sms" : "#");
     document.dispatchEvent(new CustomEvent<ViewName>(VIEW_EVENT, { detail: view }));
+    // A switch the user made takes focus to the new view's heading, so a screen reader hears where they are (A16)
+    if (pushHistory) focusHeading(views[view]);
   };
   for (const button of navButtons) {
     button.addEventListener("click", () => setView(button.dataset["view"] === "sms" ? "sms" : "dashboard", true));
