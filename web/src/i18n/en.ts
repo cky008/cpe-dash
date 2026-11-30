@@ -328,6 +328,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "nb.rsrq": "RSRQ",
   "nb.sinr": "SINR",
   "nb.lock": "Lock to this cell",
+  "nb.action": "Action",
   "nb.serving": "Serving",
   "nb.empty": "No nearby cells found yet",
   "nb.waiting": "The first background scan runs about 60s after start-up; you can scan now",

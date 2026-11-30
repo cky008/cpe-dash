@@ -147,6 +147,7 @@ export function mountTopology(ctx: AppContext): void {
               h(
                 "table",
                 { class: "fs-table" },
+                h("caption", { class: "sr-only" }, ctx.t("topo.title")),
                 h(
                   "thead",
                   null,

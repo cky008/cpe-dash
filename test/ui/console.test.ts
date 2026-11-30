@@ -1736,6 +1736,20 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("names its tables and leaves no header cell empty", async () => {
+    await signIn(page, live(), DESKTOP);
+    await page.waitUntil("document.querySelectorAll('#neighborsCard table, #topologyCard table').length === 2", "both tables");
+    const tables = await page.evaluate<{ card: string; caption: string | null; emptyHeaders: number }[]>(`[...document.querySelectorAll('#dashboardView table')].map((t) => ({
+      card: t.closest('[id$=Card]').id,
+      caption: t.caption?.textContent ?? null,
+      emptyHeaders: [...t.querySelectorAll('th')].filter((th) => !th.textContent.trim()).length,
+    }))`);
+    assert.deepEqual([...tables].sort((a, b) => a.card.localeCompare(b.card)), [
+      { card: "neighborsCard", caption: "Nearby cells", emptyHeaders: 0 },
+      { card: "topologyCard", caption: "Connected devices", emptyHeaders: 0 },
+    ]);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

@@ -326,6 +326,7 @@ export const zhCN = {
   "nb.rsrq": "RSRQ",
   "nb.sinr": "SINR",
   "nb.lock": "锁至此小区",
+  "nb.action": "操作",
   "nb.serving": "服务中",
   "nb.empty": "还没有扫描到附近的基站",
   "nb.waiting": "首次后台扫描约在服务启动 60 秒后完成，也可立即扫描",

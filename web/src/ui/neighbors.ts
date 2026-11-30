@@ -165,6 +165,8 @@ export function mountNeighbors(ctx: AppContext): void {
             h(
               "table",
               { class: "fs-table" },
+              // Named for a screen reader's list of tables; the card's heading is outside the table
+              h("caption", { class: "sr-only" }, ctx.t("nb.title")),
               h(
                 "thead",
                 null,
@@ -174,7 +176,7 @@ export function mountNeighbors(ctx: AppContext): void {
                   ...(["nb.rat", "nb.band", "nb.arfcn", "nb.pci", "nb.rsrp", "nb.rsrq", "nb.sinr"] as const).map((k) =>
                     h("th", { class: k === "nb.rat" || k === "nb.rsrq" || k === "nb.sinr" ? "hidden sm:table-cell" : "" }, ctx.t(k))
                   ),
-                  h("th", { class: "text-right" }, "")
+                  h("th", { class: "text-right" }, h("span", { class: "sr-only" }, ctx.t("nb.action")))
                 )
               ),
               h("tbody", null, ...cells.map((cell) => row(cell, serving.has(`${cell.rat}|${cell.arfcn}|${cell.pci}`), locked, otherBrand)))
