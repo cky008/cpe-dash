@@ -17,11 +17,12 @@ FengSui reads the router's SMS count every 5 seconds, syncs only when there are 
 - **Threads**: The same number is grouped into one conversation thread however it is written (with a UK SIM, `07700900123` and `+447700900123`), sorted chronologically.
 - **Verification codes**: Automatically detected and copied with a single click.
 - **Multipart messages**: Multi-segment messages received in parts are merged into a single display.
+- **Back on a phone**: after you open a conversation on a phone, the system Back gesture or key returns to the list instead of leaving the console.
 - **Privacy toggle**: The eye icon in the header can hide both numbers and message bodies, useful for screenshots or screencasting.
 
 ## Send messages
 
-Click "New message", select a country, enter a phone number or contact name, and compose your message. Before sending, the console shows the encoding (GSM-7 or UCS-2) and the number of segments; each message can have up to 4 segments, and you can send to up to 5 recipients at once.
+Click "New message", select a country, enter a phone number or contact name, and compose your message. Before sending, the console shows how many SMS your carrier bills it as and how many more characters fit before the next one (one SMS holds 160 GSM-7 characters, or 70 once it has a Chinese character or emoji); each message can have up to 4 segments, and you can send to up to 5 recipients at once. A number outside your SIM's own country is marked as an international SMS, which your carrier may charge extra for. Closing the window with a message typed in it asks first.
 
 **Shortcuts**: In the SMS centre, press <kbd>N</kbd> for a new message and <kbd>/</kbd> to search. If voice input or a screen reader sets them off by accident, turn off one-key shortcuts under Settings → Appearance.
 
@@ -50,7 +51,7 @@ Messages deleted from Telegram, with a token or by an AI agent go to Recently de
 
 ## Contacts
 
-Contacts let threads display names instead of phone numbers. You can add them manually or import a `.vcf` file exported from your phone (importing thousands takes only seconds).
+Contacts let threads display names instead of phone numbers. You can add them manually or import a `.vcf` file exported from your phone (importing thousands takes only seconds). Before an import, the console says how many contacts the file adds and how many have a number that is already saved, which add to that contact; names you saved by hand stay. Saving a new contact with a number another contact has asks before it renames that contact.
 
 ## When someone logs in to the router's own web page
 
