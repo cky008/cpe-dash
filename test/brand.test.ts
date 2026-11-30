@@ -98,7 +98,9 @@ describe("brand: the master logo and how the console uses it", () => {
     assert.equal(sprite.split(BRAND_PLACEHOLDER).length, 2, "the placeholder sits once, inside the sprite");
     const page = injectBrand(html, mark);
     assert.ok(page.includes(brandSymbol(mark)));
-    for (const p of mark.paths) assert.ok(page.includes(`fill: var(--mark-${p.role}); stroke: none" d="${p.d}"`));
+    // A class, not a style attribute: the page's Content-Security-Policy allows no inline style
+    for (const p of mark.paths) assert.ok(page.includes(`<path class="fs-mark-${p.role}" d="${p.d}"/>`));
+    assert.doesNotMatch(brandSymbol(mark), /style=/);
     const symbols = new Set([...page.matchAll(/<symbol id="([^"]+)"/g)].map((m) => m[1]));
     for (const [, id] of page.matchAll(/<use href="#([^"]+)"/g)) assert.ok(symbols.has(id), `#${id} has a symbol`);
     assert.equal([...page.matchAll(/<svg class="fs-mark[^"]*" aria-hidden="true"><use href="#i-mark" \/><\/svg>/g)].length, 2, "header and sign-in page");
@@ -111,6 +113,7 @@ describe("brand: the master logo and how the console uses it", () => {
   });
 
   it("colours the arcs from the theme, with shares for light and dark schemes", () => {
+    for (const role of ["main", "echo"]) assert.match(css, new RegExp(`\\.fs-mark-${role} \\{\\s*fill: var\\(--mark-${role}\\);\\s*stroke: none;\\s*\\}`));
     assert.match(css, /--mark-main: color-mix\(in oklab, var\(--color-primary\) var\(--mark-strength\), var\(--color-base-content\)\)/);
     assert.match(css, /--mark-echo: color-mix\(in oklab, var\(--mark-main\) var\(--mark-echo-share\), var\(--color-base-100\)\)/);
     for (const scheme of [':root,\n[data-scheme="light"] {', '[data-scheme="dark"] {']) {

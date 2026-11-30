@@ -30,7 +30,7 @@ const ENTRY = DEMO ? path.join(WEB, "src", "demo", "main.ts") : path.join(WEB, "
 /** The daemon serves the console at `/`; the demo may live under a sub-path (`/fengsui-demo/`). */
 const ASSET_PREFIX = DEMO ? "assets/" : "/assets/";
 const DEMO_CSP =
-  "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 /**
  * Gzipped JS + CSS above this fails the build. The console's is twice its first-paint target (the contract asks for
  * < 80 KB, which the build reports); the demo's also carries FengSui's own services and the demo routers, which load

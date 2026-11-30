@@ -29,7 +29,8 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props?: Props |
   if (props) {
     if (props.class) el.className = props.class;
     if (props.title) el.title = props.title;
-    if (props.style) el.setAttribute("style", props.style);
+    // Through the CSSOM, which the Content-Security-Policy's style-src does not govern (it allows no inline style)
+    if (props.style) el.style.cssText = props.style;
     for (const [k, v] of Object.entries(props.attrs ?? {})) el.setAttribute(k, v);
     for (const [k, v] of Object.entries(props.data ?? {})) el.dataset[k] = v;
     const handlers = props.on ?? {};
@@ -45,7 +46,10 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props?: Props |
 /** An SVG element with attributes (charts, gauges). */
 export function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Readonly<Record<string, string | number>> = {}, ...children: SVGElement[]): SVGElementTagNameMap[K] {
   const el = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "style") el.style.cssText = String(v);
+    else el.setAttribute(k, String(v));
+  }
   for (const child of children) el.appendChild(child);
   return el;
 }

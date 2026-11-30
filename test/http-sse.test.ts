@@ -19,6 +19,7 @@ import {
   runCli,
 } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
+import { STATIC_CSP, SVG_CSP } from "../src/http-static.ts";
 import { computeScram } from "../src/protocols/hilink/crypto.ts";
 import {
   constantTimeSecretMatch,
@@ -1887,6 +1888,20 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
       // 6. Non-existent asset -> 404
       const resMissing = await fetch(`${fx.baseUrl}/nonexistent.js`);
       assert.equal(resMissing.status, 404);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("sends an SVG its own policy, which allows its inline <style> and nothing else, and every other file the console's", async () => {
+    const fx = await createTestHttpServer();
+    try {
+      const svg = await fetch(`${fx.baseUrl}/icon.svg`);
+      assert.equal(svg.headers.get("content-security-policy"), SVG_CSP);
+      const page = await fetch(`${fx.baseUrl}/`);
+      assert.equal(page.headers.get("content-security-policy"), STATIC_CSP);
+      const css = await fetch(`${fx.baseUrl}/style.css`);
+      assert.equal(css.headers.get("content-security-policy"), STATIC_CSP);
     } finally {
       await fx.cleanup();
     }

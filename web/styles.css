@@ -814,6 +814,15 @@ body {
     --mark-echo: color-mix(in oklab, var(--mark-main) var(--mark-echo-share), var(--color-base-100));
     filter: drop-shadow(0 0 calc(var(--glow-strength) * 8px) color-mix(in oklab, var(--mark-main) 40%, transparent));
   }
+  /* The arcs inside #i-mark (scripts/brand.ts): the colours come down from the .fs-mark that uses it */
+  .fs-mark-main {
+    fill: var(--mark-main);
+    stroke: none;
+  }
+  .fs-mark-echo {
+    fill: var(--mark-echo);
+    stroke: none;
+  }
 
   /* Header and segmented navigation */
   .fs-header {

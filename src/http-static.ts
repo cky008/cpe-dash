@@ -21,10 +21,14 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
 
 /**
  * The console builds every element from text (web/src/ui/dom.ts), so Trusted Types is enforced with no policy at all:
- * a string that reaches an HTML or script sink is refused, and no policy may be created to let one through.
+ * a string that reaches an HTML or script sink is refused, and no policy may be created to let one through. It sets
+ * inline styles through the CSSOM, which `style-src` does not govern, so no inline style is allowed.
  */
 export const STATIC_CSP =
-  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
+
+/** An SVG file (the favicon) keeps its own `<style>`, which follows the system's light / dark; opened on its own, it loads and runs nothing. */
+export const SVG_CSP = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'";
 
 /** Build output named by its content hash (scripts/build-web.ts: `emit` and esbuild's `[hash]`): its bytes never change under its URL. */
 const HASHED_ASSET = /^assets\/[a-z]+\.[0-9A-Za-z]{8,10}\.(?:js|css)$/;
@@ -200,7 +204,7 @@ export async function serveStaticAsset(
       "X-Frame-Options": "DENY",
       "Cross-Origin-Resource-Policy": "same-origin",
       "Referrer-Policy": "strict-origin-when-cross-origin",
-      "Content-Security-Policy": STATIC_CSP,
+      "Content-Security-Policy": ext === ".svg" ? SVG_CSP : STATIC_CSP,
     };
     if (ifNoneMatch(req.headers["if-none-match"], file.etag)) {
       res.writeHead(304, headers);

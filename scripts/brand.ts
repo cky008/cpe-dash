@@ -41,9 +41,12 @@ export function readBrandMark(svg: string): BrandMark {
   return { paths, svg: svg.endsWith("\n") ? svg : `${svg}\n` };
 }
 
-/** `<symbol id="i-mark">`: each arc takes the colour the theme computes for its role (web/styles.css `.fs-mark`). */
+/**
+ * `<symbol id="i-mark">`: each arc takes the colour the theme computes for its role (web/styles.css `.fs-mark` and
+ * `.fs-mark-main` / `.fs-mark-echo`). A class, not a style attribute: the page's Content-Security-Policy allows none.
+ */
 export function brandSymbol(mark: BrandMark): string {
-  const paths = mark.paths.map((p) => `<path style="fill: var(--mark-${p.role}); stroke: none" d="${p.d}"/>`).join("");
+  const paths = mark.paths.map((p) => `<path class="fs-mark-${p.role}" d="${p.d}"/>`).join("");
   return `<symbol id="i-mark" viewBox="${VIEW_BOX}">${paths}</symbol>`;
 }
 
