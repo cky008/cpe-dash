@@ -1577,6 +1577,8 @@ describe("the console in a browser", () => {
     await page.evaluate(`(() => { document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); return true; })()`);
     await page.waitUntil(isOpen("newSmsDialog"), "the new message");
     const phone = "document.querySelector('#newSmsDialog [role=combobox]')";
+    // The sheet moves the focus itself a moment after it opens; typing before that would send it to the text
+    await page.waitUntil(`document.activeElement === ${phone}`, "the focus in the number field");
     await page.evaluate(`(() => { const p = ${phone}; p.focus(); p.value = 'Saoirse'; p.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
     await page.waitUntil(`${phone}.getAttribute('aria-expanded') === 'true' && ${phone}.getAttribute('aria-activedescendant') === document.querySelector('#smsSuggest [role=option]').id`, "the suggestions, the first one active");
     const shape = await page.evaluate<{ list: string | null; controls: string | null; options: number; tabbable: number; live: string | null }>(`({
