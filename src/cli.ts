@@ -653,6 +653,9 @@ export async function runCli(argv: ReadonlyArray<string> = process.argv): Promis
 
   const boundAddress = await startServeDaemon(stack);
   if (shuttingDown) return;
+  // Without the web server nothing else holds the process open: every timer of the daemon is unref'd, so Node would
+  // exit (code 0) right after the start. This one keeps it serving until a signal's shutdown exits.
+  if (!boundAddress) holdProcessOpen();
   for (const notice of startupNotices(config, await stack.settings.routerPasswordReuse())) process.stderr.write(`[fengsui] Notice: ${notice}\n`);
   const smsSummary = stack.sms ? `sms=on (mirror ${stack.sms.mirror.size} messages)` : "sms=off (SMS_ENABLED=false)";
 
@@ -671,6 +674,16 @@ export async function runCli(argv: ReadonlyArray<string> = process.argv): Promis
   process.stdout.write(
     `[fengsui] ${smsSummary}, alerts=${stack.alertEngine?.enabled ? "on" : "off"}, telegram=${stack.telegramBot ? "on" : "off"}, webhook=${stack.webhook ? "on" : "off"}, lockRollback=${rollbackMs > 0 ? `${rollbackMs / 60_000}min` : "off"}, wanReconnect=${redialMs > 0 ? `${redialMs / 60_000}min` : "off"}\n`
   );
+}
+
+/**
+ * Keep the process alive with a timer that is not unref'd (the daemon's own timers all are, so that
+ * they never hold up an exit). `serve` needs it when no HTTP server is listening (`WEB_ENABLED=false`);
+ * the shutdown ends the process with `process.exit`. Returns the function that lets it go.
+ */
+export function holdProcessOpen(): () => void {
+  const timer = setInterval(() => undefined, 2 ** 31 - 1);
+  return () => clearInterval(timer);
 }
 
 /**
