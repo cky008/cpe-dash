@@ -179,6 +179,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: a verification code hidden in privacy mode now says on hover that copying it puts the whole code on the clipboard (C23).
 - Web console: saving a new contact with a number another contact already has now asks before renaming that contact, and Save waits while the contact is being saved (C24).
 - Web console: importing a vCard now says first how many contacts it adds and how many already have a saved number, and imports only once confirmed (C24).
+- Web console: the page title, the sign-in note and the messages about someone on the router's admin page or a band it cannot lock no longer name the Huawei H168-383 or 192.168.8.1, which were wrong on every other router (D1).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

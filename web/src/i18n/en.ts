@@ -2,7 +2,7 @@ import type { MessageKey } from "./zh-CN.ts";
 
 /** English UI dictionary: the type forces exactly the keys of `zh-CN.ts`. */
 export const en: Readonly<Record<MessageKey, string>> = {
-  "app.title": "FengSui · H168-383 5G RF & SMS Console",
+  "app.title": "FengSui · 5G RF & SMS Console",
   "app.brand": "烽燧",
 
   "login.subtitle": "5G router · private RF monitoring, control and SMS centre",
@@ -12,7 +12,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "login.error_failed": "Wrong password",
   "login.error_rate_limited": "Too many attempts, retry in {seconds}s",
   "login.error_network": "Can't reach FengSui. Is cpe-dash running?",
-  "login.note": "Your sign-in stays in this browser. FengSui logs in to the router for only about 26–260 ms per read and never holds on to the 192.168.8.1 admin page",
+  "login.note": "Your sign-in stays in this browser. FengSui logs in to the router for only about 26–260 ms per read and never holds on to the router's admin page",
   "login.expired": "Session expired, please log in again",
   "login.setup_note": "First start: run this on the NAS to find the one-time setup code in the log, then choose the console password. The code works for 24 hours; restarting the container issues a new one.",
   "login.reset_note": "Forgot the password: run this on the NAS for a reset code (valid for 15 minutes), or send /reset in a linked private Telegram chat.",
@@ -357,7 +357,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "cl.err_dup": "The same cell is named twice",
   "cl.warning": "Once locked the modem camps only on this cell / frequency. If its signal disappears you lose connectivity until the lock is removed.",
   "cl.confirm": "Lock",
-  "cl.err_band": "Band not supported by the H168-383",
+  "cl.err_band": "This router cannot lock this band",
   "cl.err_arfcn": "ARFCN must be within {min}–{max}",
   "cl.err_pci": "PCI must be within 0–{max}",
   "cl.applied": "Locked",
@@ -539,7 +539,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "err.rate_limited": "Too many requests, try again shortly",
   "err.csrf": "Security check failed — reload the page and retry",
   "err.validation": "Invalid input: {message}",
-  "err.yielded": "A human admin is using 192.168.8.1; the action was politely cancelled (nothing written)",
+  "err.yielded": "Someone is using the router's admin page, so this was cancelled; nothing was written",
   "err.peer_standby": "FengSui on another host manages this router; this one is on standby",
   "err.router_paused": "The connection to the router is paused, so this was not carried out and nothing was sent. Resume it under Settings → Router, or wait for the pause to end",
   "err.connection_changed": "The router connection changed while this was waiting, so it was not carried out and nothing was sent. Check the router that is connected now, then try again",

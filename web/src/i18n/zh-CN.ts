@@ -1,6 +1,6 @@
 /** 简体中文 UI dictionary; `en.ts` must provide exactly the same keys (checked by the compiler). */
 export const zhCN = {
-  "app.title": "烽燧 · H168-383 5G 射频与短信控制台",
+  "app.title": "烽燧 · 5G 射频与短信控制台",
   "app.brand": "烽燧",
 
   "login.subtitle": "5G 路由器 · 私有化射频监控、控制与短信中心",
@@ -10,7 +10,7 @@ export const zhCN = {
   "login.error_failed": "密码不正确",
   "login.error_rate_limited": "尝试过于频繁，请在 {seconds} 秒后重试",
   "login.error_network": "连不上烽燧，请确认 cpe-dash 正在运行",
-  "login.note": "登录状态只保存在这个浏览器里。烽燧每次读取只登录路由器约 26–260 毫秒，不会一直占着 192.168.8.1 的管理页",
+  "login.note": "登录状态只保存在这个浏览器里。烽燧每次读取只登录路由器约 26–260 毫秒，不会一直占着路由器的管理页",
   "login.expired": "登录已过期，请重新登录",
   "login.setup_note": "首次启动：在 NAS 上运行下面的命令，找到日志里的一次性设置码，再设置控制台密码。设置码 24 小时内有效，重启容器会生成新的。",
   "login.reset_note": "忘记密码：在 NAS 上运行下面的命令获取重置码（15 分钟内有效），或在已绑定的 Telegram 私聊中发送 /reset。",
@@ -349,7 +349,7 @@ export const zhCN = {
   "cl.freq_only": "仅锁频点（不指定 PCI）",
   "cl.warning": "锁定后调制解调器只驻留该小区 / 频点。若其信号消失将断网，直到解除锁定。",
   "cl.confirm": "确认锁定",
-  "cl.err_band": "频段不受 H168-383 支持",
+  "cl.err_band": "这台路由器不支持锁定这个频段",
   "cl.err_arfcn": "频点需在 {min}–{max} 之间",
   "cl.err_pci": "PCI 需在 0–{max} 之间",
   "cl.applied": "已锁定",
@@ -537,7 +537,7 @@ export const zhCN = {
   "err.rate_limited": "请求过于频繁，请稍后重试",
   "err.csrf": "安全校验未通过，请刷新页面后重试",
   "err.validation": "参数无效：{message}",
-  "err.yielded": "真人管理员正在使用 192.168.8.1，操作已礼貌取消（未写入路由器）",
+  "err.yielded": "有人正在使用路由器的管理页，这次操作已取消，没有写入路由器",
   "err.peer_standby": "另一台主机上的烽燧正在管理这台路由器，这里的烽燧在待机",
   "err.router_paused": "烽燧已暂停连接路由器，所以这次操作没有执行，什么都没有发送。到「设置 → 路由器」恢复连接，或等暂停结束",
   "err.connection_changed": "这项操作等待期间，路由器连接换成了另一台，所以没有执行，什么都没有发送。请确认现在连接的路由器，再试一次",
