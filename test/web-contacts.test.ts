@@ -18,7 +18,7 @@ describe("web core: whose number a new contact would take", () => {
   it("finds none for a new number, an empty one, or one abroad that only ends the same", () => {
     assert.equal(contactOwning(book, "+353830000002", "+353"), null);
     assert.equal(contactOwning(book, "  ", "+353"), null);
-    assert.equal(contactOwning(book, "+44830000001", "+353"), null, "the same last nine digits in another country");
+    assert.equal(contactOwning(book, "+999830000001", "+353"), null, "the same last nine digits in another country");
   });
 });
 
