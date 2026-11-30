@@ -127,7 +127,8 @@ export function mountTopology(ctx: AppContext): void {
     if (missing) {
       body = unavailableState(ctx.t, "network", missing.code);
     } else if (!topology) {
-      body = emptyState("network", ctx.t("topo.empty"));
+      // Not read yet: waiting, not "no devices online"
+      body = emptyState("network", ctx.t("topo.waiting"));
     } else {
       const hosts = topology.hosts
         // Blocked devices drop offline; keep them listed so they can be restored

@@ -379,6 +379,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "topo.link_unknown": "Link not reported",
   "topo.static": "Static",
   "topo.empty": "No devices online",
+  "topo.waiting": "Waiting for the first device list…",
   "topo.summary": "{active} online · {eth} wired · {wifi} wireless",
   "topo.show_offline": "Show offline",
   "topo.unnamed": "Unnamed device",

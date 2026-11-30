@@ -2028,6 +2028,27 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("says the device list is still to come, not that no device is online, before the first read", async () => {
+    // No device list yet: the first read fails and no live update brings one
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `(() => {
+        const real = window.fetch.bind(window);
+        window.fetch = (input, init) => (/\\/api\\/topology(\\?|$)/.test(String(input)) ? Promise.reject(new TypeError("offline")) : real(input, init));
+        const add = EventSource.prototype.addEventListener;
+        EventSource.prototype.addEventListener = function (type, listener, options) { if (type !== "topology") add.call(this, type, listener, options); };
+      })();`,
+    });
+    try {
+      await signIn(page, live());
+      const text = await page.evaluate<string>("document.getElementById('topologyCard').textContent");
+      assert.match(text, /Waiting for the first device list/);
+      assert.ok(!text.includes("No devices online"), text);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    }
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

@@ -377,6 +377,7 @@ export const zhCN = {
   "topo.link_unknown": "接入方式未知",
   "topo.static": "静态",
   "topo.empty": "暂无在线设备",
+  "topo.waiting": "等待第一次读取设备列表…",
   "topo.summary": "{active} 在线 · 有线 {eth} · 无线 {wifi}",
   "topo.show_offline": "显示离线",
   "topo.unnamed": "未命名设备",
