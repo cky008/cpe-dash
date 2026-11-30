@@ -67,7 +67,8 @@ describe("demo world: an unverified model", () => {
 
       // A person on the router's own page: the daemon steps aside here too
       demo.router.human.loginSameIp();
-      await fetch(`${demo.baseUrl}/api/telemetry/refresh`, { method: "POST", headers, body: "{}" });
+      // (A signal refresh this soon after the last one answers with that snapshot: the device list starts a session)
+      await fetch(`${demo.baseUrl}/api/topology/refresh`, { method: "POST", headers, body: "{}" });
       assert.equal((await get<SessionStatusResponse>("/api/session/status")).status.mode, "yielding_browser");
       demo.router.human.logout();
     } finally {

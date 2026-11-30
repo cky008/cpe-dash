@@ -29,6 +29,7 @@ import { restControlHandlers } from "./control-handlers.ts";
 import type { FengSuiCore } from "./core.ts";
 import { deviceReportOf } from "./core.ts";
 import type { AccessControlResult } from "./cpe-controls.ts";
+import { ON_DEMAND_REFRESH_MIN_GAP_MS } from "./cpe-monitor.ts";
 import { deviceSupportRow } from "./device-catalog.ts";
 import { deviceProfileOf } from "./device-profile.ts";
 import { VERIFIED_FIRMWARE } from "./firmware.ts";
@@ -364,7 +365,7 @@ export class FengSuiApi {
 
       // Read sessions now
       telemetryRefresh: async (_input, call) => {
-        const telemetry = await core.monitor.refreshTelemetry();
+        const telemetry = await core.monitor.refreshTelemetry({ reuseWithinMs: ON_DEMAND_REFRESH_MIN_GAP_MS });
         return { ok: true, schedulerStatus: core.scheduler.getStatus(), telemetry: telemetryForOutput(telemetry ?? core.monitor.getCachedTelemetry(), call.redact) } satisfies TelemetryRefreshResponse;
       },
       neighborsScan: async () => {

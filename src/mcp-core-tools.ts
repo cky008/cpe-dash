@@ -3,6 +3,7 @@ import { type FengSuiCore, deviceReportOf } from "./core.ts";
 import { DISCOVERY_PAUSE_MS, type DiscoveredEndpoint, discoveryRefusal, readDiscoveryPaths } from "./endpoint-discovery.ts";
 import type { ExperimentalSwitchResult } from "./experimental-switch.ts";
 import { type CellLockCommand, isObservedCellTarget } from "./cpe-domain.ts";
+import { ON_DEMAND_REFRESH_MIN_GAP_MS } from "./cpe-monitor.ts";
 import { type McpResourceDescriptor, McpToolError, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
 import { MCP_TOOLS, type ToolHandlers, providerOperation, runTool, toolDefinition } from "./operations/registry.ts";
 import { telemetryForOutput, topologyForOutput } from "./redact.ts";
@@ -111,7 +112,7 @@ export class CoreMcpTools implements McpToolProvider {
   readonly #handlers: ToolHandlers<"core"> = {
     telemetry: async ({ refresh }) => {
       const { monitor } = this.core;
-      const telemetry = await cachedOrFresh(monitor.getCachedTelemetry(), () => monitor.refreshTelemetry(), refresh ? "always" : "ifEmpty");
+      const telemetry = await cachedOrFresh(monitor.getCachedTelemetry(), () => monitor.refreshTelemetry({ reuseWithinMs: ON_DEMAND_REFRESH_MIN_GAP_MS }), refresh ? "always" : "ifEmpty");
       return {
         ok: true,
         ...this.#schedulerStatus(),

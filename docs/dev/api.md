@@ -217,6 +217,8 @@ export interface AuthLoginRequest {
 
 #### `GET /api/telemetry` · `POST /api/telemetry/refresh` · `GET /api/session/status`
 
+`POST /api/telemetry/refresh` 和 MCP 工具 `telemetry` 带 `refresh` 时，距上一次读到信号不到 2 秒（其间没有写入、没有换路由器）就直接返回刚读到的那份，不再开会话（`ON_DEMAND_REFRESH_MIN_GAP_MS`，`src/cpe-monitor.ts`）：智能体循环调用或连点刷新不会每次都登录一遍、发十几个请求。
+
 类型定义以源码为准：[`SchedulerStatusSnapshot`](../../src/scheduler.ts) · [`PersistedLockState`](../../src/cpe-domain.ts) · [`GlobalTelemetrySnapshot`](../../src/cpe-domain.ts) · [`AlertEventRecord`](../../src/state-store.ts) · [`LockVerification`](../../src/cpe-domain.ts) · [`TelemetryEndpointResponse`](../../src/api-contract.ts) · [`TelemetryRefreshResponse`](../../src/api-contract.ts) · [`SessionStatusResponse`](../../src/api-contract.ts) · [`SelfHealStatus`](../../src/self-heal-status.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
 - **`SchedulerStatusSnapshot`**

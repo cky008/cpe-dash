@@ -53,7 +53,16 @@ export const UNREACHABLE_POLL_MAX_GAP_MS = 30_000;
 export interface RefreshOptions {
   /** Skip the Layer-2 quiet window and the single-flight join (explicit read-after-write). */
   ignoreCooldown?: boolean;
+  /** Telemetry only: answer with the last snapshot instead when it was read less than this many ms ago. */
+  reuseWithinMs?: number;
 }
+
+/**
+ * The shortest gap between two telemetry sessions someone asks for (the console's refresh, an agent's
+ * `telemetry` tool with `refresh`): one asked for sooner gets the snapshot just read, as fresh as a new
+ * session would make it, rather than another login and its dozen requests.
+ */
+export const ON_DEMAND_REFRESH_MIN_GAP_MS = 2000;
 
 /** Failed identifications in a row after which catching up waits for the next start or connection test. */
 const MAX_IDENTIFY_FAILURES = 3;
@@ -100,6 +109,8 @@ export class CpeMonitor extends EventEmitter {
   /** Background polls in a row that left the router unreachable, and when the next one may start (monotonic ms). */
   #unreachablePolls = 0;
   #nextPollAtMs = 0;
+  /** When the last telemetry snapshot was read (monotonic ms), for `reuseWithinMs`. */
+  #telemetryReadAtMs: number | null = null;
 
   /** The backend of the router's family: every read goes through it, whatever the brand. */
   readonly #backend: RouterBackend;
@@ -124,6 +135,12 @@ export class CpeMonitor extends EventEmitter {
       this.#identifyPending = true;
       this.#identifyFailures = 0;
     });
+    // A write (applied, refused or failed) or another router can change what is reported: the next refresh asked for reads it
+    for (const event of ["control:audit", "connection:changed"]) {
+      this.scheduler.on(event, () => {
+        this.#telemetryReadAtMs = null;
+      });
+    }
   }
 
   /** Load encrypted state (via the scheduler) and restore the time-series rings (idempotent). */
@@ -318,6 +335,10 @@ export class CpeMonitor extends EventEmitter {
 
   /** Coalesced high-frequency telemetry refresh (`5s` default poll + manual/MCP triggers). */
   refreshTelemetry(opts: RefreshOptions = {}): Promise<GlobalTelemetrySnapshot | null> {
+    if (opts.reuseWithinMs !== undefined && !opts.ignoreCooldown && this.#telemetryReadAtMs !== null && this.#now() - this.#telemetryReadAtMs < opts.reuseWithinMs) {
+      const cached = this.getCachedTelemetry();
+      if (cached) return Promise.resolve(cached);
+    }
     return this.#coalesce(
       opts,
       () => this.#inflightTelemetry,
@@ -329,6 +350,7 @@ export class CpeMonitor extends EventEmitter {
         // Before anyone hears of the snapshot: a write it prompts (self-heal) goes by this model
         this.scheduler.noteRouterModel(snap.device.deviceName, snap.device.softwareVersion);
         this.stateStore.update({ latestTelemetry: snap });
+        this.#telemetryReadAtMs = this.#now();
         // A model without traffic counters has no throughput to chart: no sample rather than a made-up zero
         if (snap.unavailable?.includes("traffic")) {
           this.#safeEmit("telemetry", snap);
