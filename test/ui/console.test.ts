@@ -1937,12 +1937,9 @@ describe("the console in a browser", () => {
     } finally {
       sms.getStatus = original;
     }
-    // A listing asked for before the status was put back can still answer with the faked one: say it again until it holds
-    const restored = "document.querySelector('#smsChatPane [data-sms-delete-thread]') === null && !document.querySelector('.fab-compose').classList.contains('hidden')";
-    for (const deadline = Date.now() + 15_000; !(await page.evaluate<boolean>(restored)); await sleep(300)) {
-      assert.ok(Date.now() < deadline, "the HiLink router's buttons back");
-      sms.emit("sms:status", sms.getStatus());
-    }
+    sms.emit("sms:status", sms.getStatus());
+    // The closed conversation's header stays in its hidden pane: what counts is that no delete of a whole conversation is shown
+    await page.waitUntil("![...document.querySelectorAll('#smsChatPane [data-sms-delete-thread]')].some((b) => b.offsetParent !== null) && !document.querySelector('.fab-compose').classList.contains('hidden')", "the HiLink router's buttons back");
     assert.deepEqual(page.exceptions, []);
     await closeDialogs(page);
   });
