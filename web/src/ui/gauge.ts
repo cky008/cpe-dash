@@ -47,7 +47,7 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
       "data-anim": "stroke-dasharray",
     })
   );
-  return h(
+  const reading = h(
     "div",
     {
       class: "flex flex-col items-center gap-1 min-w-0 w-full",
@@ -71,7 +71,14 @@ export function gauge(ctx: AppContext, metric: SignalMetric, value: number | nul
         h("span", { class: `num font-semibold ${qualityClass(level)}` }, value === null ? DASH : String(Math.round(value * 10) / 10)),
         h("span", { class: "text-[0.6875rem] faint" }, unit)
       )
-    ),
+    )
+  );
+  // The name (with its help link) and the quality word sit beside the meter, not in it:
+  // a meter's contents are presentational, so a link inside it is a control nobody is told about (A13)
+  return h(
+    "div",
+    { class: "flex flex-col items-center gap-1 min-w-0 w-full" },
+    reading,
     h("div", { class: "text-xs font-semibold" }, help ? withHelp(ctx, label, help) : label),
     h("div", { class: `text-[0.6875rem] ${qualityClass(level)}` }, qualityLabel(ctx, level))
   );

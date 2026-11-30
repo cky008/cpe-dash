@@ -1453,6 +1453,23 @@ describe("the console in a browser", () => {
     await page.waitUntil(`${handle("start")}.getAttribute('aria-valuenow') === '0' && ${handle("start")}.parentElement.classList.contains('is-full') && document.activeElement === ${handle("start")}`, "the zoom undone, focus kept");
   });
 
+  it("keeps each signal gauge's help link and quality word beside its meter, not inside it", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    await page.waitUntil("document.querySelectorAll('#rfCard [role=meter]').length >= 3", "the signal gauges");
+    const shape = await page.evaluate<{ inside: number; beside: number; meters: number }>(`(() => {
+      const meters = [...document.querySelectorAll('#rfCard [role=meter]')];
+      return {
+        meters: meters.length,
+        // Nothing focusable, and no text but the reading, inside a meter
+        inside: meters.filter((m) => m.querySelector('a, button, .fs-help') !== null).length,
+        beside: meters.filter((m) => m.parentElement.querySelector(':scope > * .fs-help, :scope > .fs-help') !== null).length,
+      };
+    })()`);
+    assert.ok(shape.meters >= 3, `${shape.meters} meters`);
+    assert.deepEqual({ inside: shape.inside, beside: shape.beside }, { inside: 0, beside: shape.meters });
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

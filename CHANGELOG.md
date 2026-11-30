@@ -118,6 +118,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: every dialog (settings, controls, appearance, alerts, contacts, new message and the rest) is named by its own title, so a screen reader says which dialog opened instead of just "dialog", and keeps that name while live data redraws it (A11).
 - Web console: the live and history charts are named in words for a screen reader (each line's latest and highest value), their tick labels and tooltip are no longer read out as a run of numbers, and the history's status line announces a new range or zoom (A12, first part).
 - Web console: the history's zoom works from the keyboard; the brush's two handles are sliders that say the time they sit at (A12).
+- Web console: a signal gauge's help link and quality word sit beside its meter instead of inside it, where a screen reader dropped them (A13).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.
