@@ -27,4 +27,14 @@ describe("files around the code", () => {
     const field = /\n {4}id: version\n[\s\S]*?\n {6}placeholder: ([^\n]+)\n/.exec(template)?.[1];
     assert.equal(field, "x.y.z");
   });
+
+  it("says the console is not built, in both languages, when the daemon runs from a tree without it", () => {
+    const page = read("public/index.html");
+    assert.match(page, /<h1>The web console is not built yet<\/h1>/);
+    assert.match(page, /<h1 lang="zh-CN">网页控制台还没有构建<\/h1>/);
+    assert.equal(page.match(/<code>npm run build<\/code>/g)?.length, 2);
+    // No model name and no "ready": the page is shown when something is missing
+    assert.doesNotMatch(page, /H168|Backend Ready/);
+  });
 });
+
