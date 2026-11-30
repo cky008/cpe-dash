@@ -32,6 +32,7 @@ import { ApiError } from "../core/api.ts";
 import {
   type NoticeTone,
   type TestedConnection,
+  auditActionKey,
   auditCaller,
   chatIdText,
   connectionNotice,
@@ -1465,6 +1466,11 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   // ---------------------------------------------------------------- audit
   const auditTab = (): HTMLElement => {
     const names = { web: t("ch_web"), token: t("ch_token"), mcp: t("ch_mcp"), telegram: t("ch_telegram"), "self-heal": t("ch_self_heal"), system: t("ch_system") } as const;
+    // What was done in words; the daemon's own name for it stays in the tooltip
+    const auditActionLabel = (action: string): HTMLElement => {
+      const key = auditActionKey(action);
+      return key ? h("span", { class: "text-xs", title: action }, t(key)) : h("span", { class: "font-mono text-xs" }, action);
+    };
     const refresh = button(
       t("audit_refresh"),
       "btn-ghost btn-xs",
@@ -1491,7 +1497,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
               "div",
               { class: "flex flex-wrap items-baseline gap-x-2" },
               h("span", { class: `text-xs font-semibold ${cls}` }, t(key)),
-              h("span", { class: "font-mono text-xs" }, entry.action),
+              auditActionLabel(entry.action),
               h("span", { class: "text-xs muted" }, auditCaller(entry, names)),
               h("span", { class: "ml-auto text-[0.6875rem] faint num", title: new Date(entry.tsIso).toLocaleString(ctx.tr.locale, { hour12: false }) }, formatAgo(Date.parse(entry.tsIso), now, ctx.tr.locale))
             ),

@@ -1,4 +1,5 @@
 import type { ChannelDeliveryStats } from "../../../src/api-contract.ts";
+import { channelLabel } from "../core/console-view.ts";
 import { formatAgo } from "../core/format.ts";
 import { latestAgentTestReminder, mergeAlerts } from "../core/store.ts";
 import type { AppContext } from "./context.ts";
@@ -86,8 +87,9 @@ export function mountAlerts(ctx: AppContext): { open(): void } {
                       h("div", { class: "text-sm" }, ctx.tr.pick(alert.messageZh, alert.messageEn)),
                       h(
                         "div",
-                        { class: "text-[0.6875rem] faint num" },
-                        `${ctx.t(`alerts.${alert.severity}`)} · ${alert.code} · ${formatAgo(Date.parse(alert.tsIso), now, ctx.tr.locale)}`
+                        // The code is for a bug report, not for reading: it stays in the tooltip
+                        { class: "text-[0.6875rem] faint num", title: alert.code },
+                        `${ctx.t(`alerts.${alert.severity}`)} · ${formatAgo(Date.parse(alert.tsIso), now, ctx.tr.locale)}`
                       )
                     )
                   );
@@ -108,9 +110,10 @@ export function mountAlerts(ctx: AppContext): { open(): void } {
                   h(
                     "div",
                     { class: "flex justify-between gap-3" },
-                    h("span", { class: "font-semibold" }, name),
+                    h("span", { class: "font-semibold" }, channelLabel(name)),
                     h("span", { class: "num muted" }, ctx.t("alerts.channel_stats", { ok: stats.delivered, failed: stats.failed })),
-                    stats.lastError ? h("span", { class: "text-error truncate max-w-[12rem]", title: stats.lastError }, stats.lastError) : null
+                    // The daemon's error is as the service wrote it, often in English: named here, quoted in the tooltip
+                    stats.lastError ? h("span", { class: "text-error", title: stats.lastError }, ctx.t("alerts.channel_last_error")) : null
                   )
                 )
               )

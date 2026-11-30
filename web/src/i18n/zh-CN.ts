@@ -529,6 +529,7 @@ export const zhCN = {
   "alerts.channels": "通知通道",
   "alerts.channel_stats": "成功 {ok} · 失败 {failed}",
   "alerts.none_configured": "未配置 Telegram / Webhook 通道",
+  "alerts.channel_last_error": "上次发送失败",
   "alerts.info": "信息",
   "alerts.warning": "警告",
   "alerts.critical": "严重",

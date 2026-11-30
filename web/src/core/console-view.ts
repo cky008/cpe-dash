@@ -5,6 +5,7 @@ import type { PublicTokenRecord } from "../../../src/console-settings.ts";
 import type { ConnectionTestResult } from "../../../src/scheduler.ts";
 import type { LoginScheme, TokenFlow } from "../../../src/device-profile.ts";
 import { type RouterFamily, isDriverFamily } from "../../../src/router-family.ts";
+import { CONTROL_FEATURES, type ControlAction } from "../../../src/features.ts";
 import type { MessageParams } from "./i18n.ts";
 import { usualAddress } from "./router-brand.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
@@ -165,4 +166,41 @@ export const AGENT_TOKEN_DAYS = 30;
 /** A default name for a token minted from the agent guide. */
 export function agentTokenName(nowMs: number, prefix: string): string {
   return `${prefix} ${new Date(nowMs).toISOString().slice(0, 10)}`;
+}
+
+/** The audit log's own actions (the router writes are named by their feature). */
+const AUDIT_ACTION_KEYS: Readonly<Record<string, SettingsTextKey>> = {
+  "agents.test": "audit_action_agents_test",
+  "login.reset": "audit_action_login_reset",
+  "router.probe": "audit_action_router_probe",
+  "settings.behaviour": "audit_action_settings_behaviour",
+  "settings.cpe": "audit_action_settings_cpe",
+  "settings.experimental": "audit_action_settings_experimental",
+  "settings.password": "audit_action_settings_password",
+  "settings.review": "audit_action_settings_review",
+  "settings.switches": "audit_action_settings_switches",
+  setup: "audit_action_setup",
+  "sms.purge": "audit_action_sms_purge",
+  "sms.restore": "audit_action_sms_restore",
+  "telegram.unlink": "audit_action_telegram_unlink",
+  "token.create": "audit_action_token_create",
+  "token.permissions": "audit_action_token_permissions",
+  "token.revoke": "audit_action_token_revoke",
+};
+
+/**
+ * The settings line that names an audit entry's action: a router write by the feature it belongs to
+ * (`lock_band` reads as "Band lock"), the log's own actions by their line. An action the console has
+ * no name for gets null and is shown as the daemon wrote it.
+ */
+export function auditActionKey(action: string): SettingsTextKey | null {
+  if (Object.hasOwn(CONTROL_FEATURES, action)) return `feature_${CONTROL_FEATURES[action as ControlAction]}`;
+  return Object.hasOwn(AUDIT_ACTION_KEYS, action) ? AUDIT_ACTION_KEYS[action]! : null;
+}
+
+const CHANNEL_LABELS: Readonly<Record<string, string>> = { telegram: "Telegram", webhook: "Webhook" };
+
+/** A notification channel as the alerts dialog names it: the product's own name, else as the daemon wrote it. */
+export function channelLabel(name: string): string {
+  return Object.hasOwn(CHANNEL_LABELS, name) ? CHANNEL_LABELS[name]! : name;
 }

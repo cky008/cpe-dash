@@ -531,6 +531,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "alerts.channels": "Notification channels",
   "alerts.channel_stats": "{ok} delivered · {failed} failed",
   "alerts.none_configured": "No Telegram / webhook channel configured",
+  "alerts.channel_last_error": "Last send failed",
   "alerts.info": "Info",
   "alerts.warning": "Warning",
   "alerts.critical": "Critical",
