@@ -1784,6 +1784,12 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("wraps the sign-in page's recovery command rather than scrolling it, which a keyboard cannot", async () => {
+    await signIn(page, live(), PHONE);
+    const style = await page.evaluate<{ whiteSpace: string; overflowX: string }>("(() => { const s = getComputedStyle(document.getElementById('loginModeCommand')); return { whiteSpace: s.whiteSpace, overflowX: s.overflowX }; })()");
+    assert.deepEqual(style, { whiteSpace: "pre-wrap", overflowX: "visible" });
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
