@@ -46,6 +46,7 @@ import { mockConnection } from "./helpers/connection.ts";
 import { testHttpServer } from "./helpers/http-server.ts";
 import { selfSignedCertificate, serialNumber } from "./helpers/self-signed.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
+import { SCHEDULER_STUCK_AFTER_MS } from "../src/http-api.ts";
 
 function rawHttpRequest(opts: {
   host: string;
@@ -853,6 +854,22 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
       assert.equal(dataHealth.ok, true);
       assert.equal(dataHealth.service, "cpe-dash");
       assert.equal(dataHealth.codename, "FengSui");
+      assert.equal((dataHealth as { busySec?: unknown }).busySec, null, "nothing holds the router queue");
+
+      // One task holding the router queue for longer than any session may: stuck, so the health check fails
+      const busyForMs = fx.scheduler.busyForMs;
+      fx.scheduler.busyForMs = () => SCHEDULER_STUCK_AFTER_MS + 5_000;
+      try {
+        const stuck = await fetch(`${fx.baseUrl}/api/health`);
+        assert.equal(stuck.status, 503);
+        const stuckBody = (await stuck.json()) as { ok: boolean; busySec: number; codename: string };
+        assert.deepEqual([stuckBody.ok, stuckBody.busySec, stuckBody.codename], [false, (SCHEDULER_STUCK_AFTER_MS + 5_000) / 1000, "FengSui"]);
+        fx.scheduler.busyForMs = () => 30_000;
+        const busy = await fetch(`${fx.baseUrl}/api/health`);
+        assert.equal(busy.status, 200, "a session under way is not stuck");
+      } finally {
+        fx.scheduler.busyForMs = busyForMs;
+      }
 
       // Valid i18n
       const resZh = await fetch(`${fx.baseUrl}/api/i18n/zh-CN`);

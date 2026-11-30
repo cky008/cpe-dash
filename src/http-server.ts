@@ -424,7 +424,9 @@ export class FengSuiHttpServer {
 
     // 2. Public Liveness & Localization Endpoints
     if (pathname === "/api/health" && method === "GET") {
-      this.#sendJson(res, 200, this.api.health() satisfies HealthResponse);
+      const health: HealthResponse = this.api.health();
+      // 503 when the router queue is stuck, so the container's health check fails (an offline router does not)
+      this.#sendJson(res, health.ok ? 200 : 503, health);
       return;
     }
 

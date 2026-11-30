@@ -91,6 +91,13 @@ describe("cpe-dash doctor", () => {
         })
       );
       assert.match(silent, /! daemon holds the data directory but does not answer on 127\.0\.0\.1:18384/);
+      const stuck = formatDoctorReport(
+        await runDoctor(loadConfig({ envPath: fx.envPath, ignoreProcessEnv: true }), {
+          notices: [],
+          fetchImpl: async () => new Response(JSON.stringify({ ok: false, version: "9.9.9", uptimeSec: 900, busySec: 700 }), { status: 503 }),
+        })
+      );
+      assert.match(stuck, /! daemon answers on port 18384, but one task has held its router queue for 700 s\n {4}→ restart the daemon and send its logs with an issue/);
     } finally {
       fx.cleanup();
     }

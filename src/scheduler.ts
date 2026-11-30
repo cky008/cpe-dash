@@ -473,6 +473,8 @@ export class MutexSessionScheduler extends EventEmitter {
 
   #queue: Array<QueuedTask<unknown>> = [];
   #draining = false;
+  /** When the task running now began, by the monotonic clock (`null`: none is running). */
+  #taskStartedMono: number | null = null;
   #peerStandby: PeerStandbyState = { active: false, peerAddress: null, sinceIso: null };
   /** Generic redials and reboots waiting for the polls to show them (record id → what to look for). */
   #pendingRestarts = new Map<string, { kind: "reboot" | "reconnect"; requestedAtMs: number }>();
@@ -745,6 +747,15 @@ export class MutexSessionScheduler extends EventEmitter {
         ? t("en", "session.mode_yielding")
         : t("en", "session.mode_idle"),
     };
+  }
+
+  /**
+   * How long the task running in the queue now has run, in ms (`null`: none is running). Each task is
+   * one session at most, bounded by the client's hold limit and the router's timeouts, so one that
+   * runs for many minutes means the queue is stuck (`GET /api/health` answers 503 then).
+   */
+  busyForMs(): number | null {
+    return this.#taskStartedMono === null ? null : performance.now() - this.#taskStartedMono;
   }
 
   getStatus(): SchedulerStatusSnapshot {
@@ -1491,11 +1502,14 @@ export class MutexSessionScheduler extends EventEmitter {
     try {
       while (this.#queue.length > 0) {
         const next = this.#queue.shift()!;
+        this.#taskStartedMono = performance.now();
         try {
           const val = await next.execute();
           next.resolve(val);
         } catch (err) {
           next.reject(err);
+        } finally {
+          this.#taskStartedMono = null;
         }
         this.#recordLoginScheme();
       }

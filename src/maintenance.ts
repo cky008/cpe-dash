@@ -216,8 +216,12 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     if (config.webEnabled) {
       try {
         const res = await (opts.fetchImpl ?? fetch)(`http://127.0.0.1:${config.webPort}/api/health`, { redirect: "error", signal: AbortSignal.timeout(3000) });
-        const body = (await res.json()) as { version?: unknown; uptimeSec?: unknown };
-        checks.push({ level: "ok", label: `daemon answers on port ${config.webPort} (version ${String(body.version)}, up ${String(body.uptimeSec)} s)` });
+        const body = (await res.json()) as { version?: unknown; uptimeSec?: unknown; busySec?: unknown };
+        if (res.status === 503) {
+          checks.push({ level: "warn", label: `daemon answers on port ${config.webPort}, but one task has held its router queue for ${String(body.busySec)} s`, hint: "restart the daemon and send its logs with an issue" });
+        } else {
+          checks.push({ level: "ok", label: `daemon answers on port ${config.webPort} (version ${String(body.version)}, up ${String(body.uptimeSec)} s)` });
+        }
       } catch {
         checks.push({ level: "warn", label: `daemon holds the data directory but does not answer on 127.0.0.1:${config.webPort}`, hint: "check its logs" });
       }

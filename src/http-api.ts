@@ -152,6 +152,13 @@ export interface ApiSessions {
   revokeAllSessionsExcept(keepSessionId: string | null): string[];
 }
 
+/**
+ * A task that has held the router queue this long is stuck: each is one session at most, and the
+ * longest a session may be held (a write waiting for an operator scan, 250 s) plus a login and the
+ * router's timeouts stays far below it.
+ */
+export const SCHEDULER_STUCK_AFTER_MS = 10 * 60_000;
+
 export class FengSuiApi {
   readonly core: FengSuiCore;
   readonly sms: SmsService | null;
@@ -207,12 +214,14 @@ export class FengSuiApi {
 
   /** `GET /api/health`: answered before any sign-in. */
   health(): HealthResponse {
+    const busyMs = this.core.scheduler.busyForMs();
     return {
-      ok: true,
+      ok: busyMs === null || busyMs <= SCHEDULER_STUCK_AFTER_MS,
       service: "cpe-dash",
       codename: "FengSui",
       version: FENGSUI_VERSION,
       uptimeSec: Math.floor((Date.now() - this.startedAtMs) / 1000),
+      busySec: busyMs === null ? null : Math.floor(busyMs / 1000),
     };
   }
 

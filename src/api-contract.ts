@@ -255,11 +255,17 @@ export interface ApiErrorEnvelope {
 // ── Public, auth and i18n (§2.1) ─────────────────────────────────────────────
 
 export interface HealthResponse {
-  ok: true;
+  /** `false` (with status 503): one task has held the router queue for longer than any session may, so the daemon is stuck. */
+  ok: boolean;
   service: "cpe-dash";
   codename: "FengSui";
   version: string;
   uptimeSec: number;
+  /**
+   * How long the task holding the router queue now has run, in seconds (`null`: the queue is idle).
+   * A router that is offline, paused or not set up keeps the daemon healthy: only a stuck queue does not.
+   */
+  busySec: number | null;
 }
 
 export interface LocaleCatalogResponse {

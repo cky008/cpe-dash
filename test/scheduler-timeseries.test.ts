@@ -1121,6 +1121,37 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     await stopFengSuiCore(core2);
   });
 
+  it("says how long the task holding the queue has run, and nothing once it is done", async () => {
+    const fx = createSchedulerFixture();
+    const core = createFengSuiCore({ connection: fx.connection, stateStore: fx.stateStore, timeseries: fx.ring });
+    core.monitor.init();
+    try {
+      assert.equal(core.scheduler.busyForMs(), null);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let started!: () => void;
+      const inSession = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      const write = core.scheduler.control("set_security_switches", async () => {
+        started();
+        await held;
+        return null;
+      });
+      await inSession;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const busy = core.scheduler.busyForMs();
+      assert.ok(busy !== null && busy >= 15, `busy for ${String(busy)} ms`);
+      release();
+      await write;
+      assert.equal(core.scheduler.busyForMs(), null);
+    } finally {
+      await stopFengSuiCore(core);
+    }
+  });
+
   it("logs the router going unreachable and coming back once each, not every session", async () => {
     let down = true;
     const fx = createSchedulerFixture({

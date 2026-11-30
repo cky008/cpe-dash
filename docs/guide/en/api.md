@@ -198,7 +198,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 
 | Method | Path | Permission | What it does |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/health` | No token | Liveness check: version and uptime |
+| `GET` | `/api/health` | No token | Liveness check: version, uptime, and 503 when the router queue is stuck |
 | `GET` | `/api/events` | Any token | The live event stream (see [Live events](#events)) |
 | `GET` | `/metrics` | Any token | Prometheus metrics (when turned on, see [Prometheus metrics](#metrics)) |
 <!-- api-routes:end -->
@@ -263,3 +263,5 @@ scrape_configs:
 ## Liveness check
 
 `GET /api/health` needs no token and answers with the version and uptime, for uptime monitors. The Docker image's own health check uses it too.
+
+It answers `503` with `"ok": false` when one task has held the queue of router sessions for more than 10 minutes, which no session may: the daemon is stuck, and a restart frees it. `busySec` says how long the task now in the queue has run (`null` when none is). A router that is offline, paused or not set up yet does not make the check fail, so a restart never comes from an outage. Docker marks a container whose check fails as unhealthy but does not restart it by itself; to have it restarted, run a companion such as autoheal next to it.

@@ -190,7 +190,10 @@ export class DemoTransport {
 
   /** The demo's own routes: the sign-in, liveness, the dictionaries. */
   async #demoRoute(method: string, pathname: string, raw: string): Promise<Response | null> {
-    if (pathname === "/api/health" && method === "GET") return json(200, this.#services.api.health());
+    if (pathname === "/api/health" && method === "GET") {
+      const health = this.#services.api.health();
+      return json(health.ok ? 200 : 503, health);
+    }
     if (pathname === "/api/auth/status" && method === "GET") {
       return json(200, { ok: true, authenticated: this.#authenticated, locale: "zh-CN", setupRequired: false } satisfies AuthStatusResponse);
     }

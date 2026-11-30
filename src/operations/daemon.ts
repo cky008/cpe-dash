@@ -95,7 +95,7 @@ export const DAEMON_OPERATIONS = {
   health: {
     access: "read",
     permission: null,
-    rest: { method: "GET", path: "/api/health", group: "other", served: "open", summary: { "zh-CN": "存活检查：版本和运行时长", en: "Liveness check: version and uptime" } },
+    rest: { method: "GET", path: "/api/health", group: "other", served: "open", summary: { "zh-CN": "存活检查：版本、运行时长，路由器队列卡住时答 503", en: "Liveness check: version, uptime, and 503 when the router queue is stuck" } },
   },
   events: {
     access: "read",
