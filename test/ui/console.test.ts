@@ -2164,14 +2164,14 @@ describe("the console in a browser", () => {
         const content = dialog.querySelector('textarea');
         phone.value = "+447700900123";
         phone.dispatchEvent(new Event('input', { bubbles: true }));
-        content.value = ${JSON.stringify(text)};
+        content.value = ${literal(text)};
         content.dispatchEvent(new Event('input', { bubbles: true }));
         content.focus();
         return true;
       })()`);
     };
     const press = (label: string): Promise<boolean> =>
-      page.evaluate<boolean>(`(() => { const b = [...document.querySelectorAll('#newSmsDialog button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)} || x.getAttribute('aria-label') === ${JSON.stringify(label)}); b?.click(); return Boolean(b); })()`);
+      page.evaluate<boolean>(`(() => { const b = [...document.querySelectorAll('#newSmsDialog button')].find((x) => x.textContent.trim() === ${literal(label)} || x.getAttribute('aria-label') === ${literal(label)}); b?.click(); return Boolean(b); })()`);
     const escape = async (): Promise<void> => {
       for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     };
