@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { en } from "../web/src/i18n/en.ts";
+import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
 
 type Key = keyof typeof zhCN;
@@ -24,5 +25,15 @@ describe("web i18n: one plain voice", () => {
       assert.doesNotMatch(zhCN[key], /^确认/, key);
       assert.doesNotMatch(en[key as keyof typeof en], /remotely\?$|^Apply this /, key);
     }
+  });
+
+  it("signs the user in and out of the console, and has FengSui log in to the router", () => {
+    for (const key of ["login.expired", "err.unauthorized", "login.back", "login.error_set_up"] as const) assert.match(en[key], /\bsign in\b|\bsign-in\b/, key);
+    assert.equal(en["nav.logout"], "Sign out");
+    for (const [key, text] of Object.entries(en)) {
+      assert.doesNotMatch(text, /\blog in again\b|^Log out$/, key);
+      assert.doesNotMatch(text, /FengSui (does not |keeps )?sign(s|ing)? in to the router/, key);
+    }
+    assert.match(SETTINGS_TEXT.en.pause_note, /FengSui does not log in to the router/);
   });
 });

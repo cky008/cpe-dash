@@ -808,7 +808,7 @@ const en: Readonly<Record<SettingsTextKey, string>> = {
   fail_standby: "FengSui on another host manages this router; this one is on standby.",
   fail_paused: "The connection to the router is paused, so nothing was tested and nothing was sent to the router. Choose “Resume now” above, then test again.",
   pause_title: "Pause the connection",
-  pause_note: "Some routers allow one admin session only, so the router's own page shuts you out, or signs you out, while FengSui keeps signing in. While paused, FengSui does not sign in to the router or send it anything: the readings stay as they were and changes to the router are refused. It resumes by itself.",
+  pause_note: "Some routers allow one admin session only, so the router's own page shuts you out, or signs you out, while FengSui keeps logging in. While paused, FengSui does not log in to the router or send it anything: the readings stay as they were and changes to the router are refused. It resumes by itself.",
   pause_for: "Pause for",
   pause_minutes: "{minutes} minutes",
   pause_minutes_one: "{minutes} minute",
