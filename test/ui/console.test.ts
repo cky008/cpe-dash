@@ -2625,7 +2625,7 @@ describe("the console in a browser", () => {
       other.stack.settings.setAgentTest({ ...record, lastActivityAtIso: new Date(Date.now() - 4 * 3_600_000).toISOString() });
       other.stack.agentTest.check();
       await page.waitUntil("window.__notices.length === 1", "the system notification");
-      assert.equal(await page.evaluate<string>("window.__notices[0].title"), "FengSui · What the AI agent test turned on is still on");
+      assert.equal(await page.evaluate<string>("window.__notices[0].title"), "FengSui · Settings from the AI agent test are still on");
       assert.match(await page.evaluate<string>("window.__notices[0].options.body"), /^What the AI agent test turned on is still on \(B535-232\)/);
       assert.equal(other.stack.settings.agentTest?.acknowledgedAtIso, null, "a notification is not a read");
       await page.evaluate("window.__notices[0].listeners.click(); true");
