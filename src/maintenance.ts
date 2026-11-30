@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { StorageCipher, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
+import { StorageCipher, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
 import { TIMESERIES_FORMAT } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
@@ -96,24 +96,6 @@ export function inspectDataFiles(config: DataConfig): DataFileReport[] {
     if (format !== null && format > file.supported) return { ...base, status: "too-new", format };
     return { ...base, status: "ok", format };
   });
-}
-
-/** The live process holding the daemon lock, or `null` (no lock, a stale one, or our own pid). */
-function lockHolder(lockPath: string): number | null {
-  let pid: number;
-  try {
-    pid = Number(fs.readFileSync(lockPath, "utf8").trim());
-  } catch {
-    return null;
-  }
-  if (!Number.isSafeInteger(pid) || pid <= 0 || pid === process.pid) return null;
-  try {
-    process.kill(pid, 0);
-    return pid;
-  } catch (err) {
-    // EPERM: the process exists but belongs to another user
-    return err && typeof err === "object" && "code" in err && err.code === "EPERM" ? pid : null;
-  }
 }
 
 async function portFree(host: string, port: number): Promise<boolean> {
@@ -212,7 +194,7 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     }
   }
 
-  const pid = lockHolder(`${config.stateFile}.lock`);
+  const pid = liveLockHolder(`${config.stateFile}.lock`);
   if (pid !== null) {
     checks.push({ level: "info", label: `daemon running (pid ${pid})` });
     if (config.webEnabled) {

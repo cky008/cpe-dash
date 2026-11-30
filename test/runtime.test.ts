@@ -112,7 +112,7 @@ describe("tryAcquireFileLock", () => {
     try {
       const first = tryAcquireFileLock(lockPath);
       assert.equal(first.ok, true);
-      assert.equal(fs.readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+      assert.equal(fs.readFileSync(lockPath, "utf8").split("\n")[0], `${process.pid}`);
       assert.equal(fs.statSync(lockPath).mode & 0o777, 0o600);
       // Our own PID in the file means a previous incarnation (e.g. a restarted container)
       assert.equal(tryAcquireFileLock(lockPath).ok, true);
@@ -154,7 +154,7 @@ describe("tryAcquireFileLock: two processes starting together", () => {
       fs.utimesSync(lockPath, past, past);
       const taken = tryAcquireFileLock(lockPath);
       assert.equal(taken.ok, true);
-      assert.equal(fs.readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+      assert.equal(fs.readFileSync(lockPath, "utf8").split("\n")[0], `${process.pid}`);
       if (taken.ok) taken.lock.release();
     } finally {
       removeTempDir(dir);
@@ -177,7 +177,7 @@ describe("createFengSuiRuntime", () => {
       assert.equal(sessionHoldBudgetMs({ smsSendStatusTimeoutMs: 120_000 }), 150_000, "and a longer poll the owner set");
       assert.ok(stack.sms && stack.alertEngine && stack.telegramBot && stack.webhook && stack.notificationHub);
       assert.ok((await toolNames(stack)).includes("list_sms_threads"));
-      assert.equal(fs.readFileSync(`${config.stateFile}.lock`, "utf8"), `${process.pid}\n`, "the daemon owns its data dir");
+      assert.equal(fs.readFileSync(`${config.stateFile}.lock`, "utf8").split("\n")[0], `${process.pid}`, "the daemon owns its data dir");
 
       await stack.start();
       await stack.start();
@@ -614,7 +614,7 @@ describe("createFengSuiRuntime", () => {
     const sleeper = await startSleeper();
     try {
       const first = createFengSuiRuntime({ config, fetchImpl: mock.fetchImpl, log: () => undefined });
-      assert.equal(fs.readFileSync(lockPath, "utf8"), `${process.pid}\n`);
+      assert.equal(fs.readFileSync(lockPath, "utf8").split("\n")[0], `${process.pid}`);
       await first.close();
       assert.equal(fs.existsSync(lockPath), false);
 

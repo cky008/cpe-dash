@@ -343,10 +343,34 @@ function errnoCode(err: unknown): string | undefined {
   return err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : undefined;
 }
 
-function readLockPid(lockPath: string): number | null {
+/** A lock's content: the owner's PID on the first line, then (on Linux) what started it. */
+function readLock(lockPath: string): { pid: number | null; identity: string | null } {
+  let text: string;
   try {
-    const pid = Number(fs.readFileSync(lockPath, "utf8").trim());
-    return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
+    text = fs.readFileSync(lockPath, "utf8");
+  } catch {
+    return { pid: null, identity: null };
+  }
+  const [first = "", second = ""] = text.split("\n");
+  const pid = Number(first.trim());
+  return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, identity: second.trim() || null };
+}
+
+function readLockPid(lockPath: string): number | null {
+  return readLock(lockPath).pid;
+}
+
+/**
+ * What tells one run of a process from a later process that got the same PID: this boot's id and the
+ * process's start time in clock ticks (`/proc`, Linux only; `null` elsewhere or when it cannot be read).
+ */
+export function processStartIdentity(pid: number, readFile: (file: string) => string = (file) => fs.readFileSync(file, "utf8")): string | null {
+  try {
+    const bootId = readFile("/proc/sys/kernel/random/boot_id").trim();
+    const stat = readFile(`/proc/${pid}/stat`);
+    // After the command name in parentheses (which may hold spaces): field 3 onwards; the start time is field 22
+    const startTicks = stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? "";
+    return /^[0-9a-f-]{8,64}$/i.test(bootId) && /^\d+$/.test(startTicks) ? `${bootId}/${startTicks}` : null;
   } catch {
     return null;
   }
@@ -375,9 +399,24 @@ function isProcessAlive(pid: number): boolean {
 }
 
 /**
- * Advisory single-owner lock (`<file>.lock` holding the owner PID, mode 0600) so two FengSui
- * processes never write the same encrypted store. A lock whose PID is dead, unreadable or equal
- * to our own (a restarted container reusing its PID) is stale and taken over; an empty one created
+ * The other live process that holds a lock, or `null` (no lock, a dead or unreadable PID, our own PID, or a
+ * PID that now belongs to a process started after the lock was written: after a power cut or `kill -9`
+ * outside Docker, the PID can be reused by an unrelated process, which must not keep the daemon from starting).
+ */
+export function liveLockHolder(lockPath: string): number | null {
+  const { pid, identity } = readLock(lockPath);
+  if (pid === null || pid === process.pid || !isProcessAlive(pid)) return null;
+  if (identity !== null) {
+    const now = processStartIdentity(pid);
+    if (now !== null && now !== identity) return null;
+  }
+  return pid;
+}
+
+/**
+ * Advisory single-owner lock (`<file>.lock` holding the owner PID and, on Linux, its start identity, mode
+ * 0600) so two FengSui processes never write the same encrypted store. A lock whose PID is dead, unreadable,
+ * equal to our own (a restarted container reusing its PID) or now another process's is stale and taken over; an empty one created
  * moments ago is not (another process is still writing its PID into it).
  */
 export function tryAcquireFileLock(lockPath: string): FileLockResult {
@@ -386,7 +425,8 @@ export function tryAcquireFileLock(lockPath: string): FileLockResult {
     try {
       const fd = fs.openSync(lockPath, "wx", 0o600);
       try {
-        fs.writeSync(fd, `${process.pid}\n`);
+        const identity = processStartIdentity(process.pid);
+        fs.writeSync(fd, identity ? `${process.pid}\n${identity}\n` : `${process.pid}\n`);
       } finally {
         fs.closeSync(fd);
       }
@@ -404,8 +444,9 @@ export function tryAcquireFileLock(lockPath: string): FileLockResult {
       };
     } catch (err) {
       if (errnoCode(err) !== "EEXIST") throw err;
+      const holder = liveLockHolder(lockPath);
+      if (holder !== null) return { ok: false, heldByPid: holder };
       const pid = readLockPid(lockPath);
-      if (pid !== null && pid !== process.pid && isProcessAlive(pid)) return { ok: false, heldByPid: pid };
       // Two processes starting together: the other one's lock is not stale just because its PID is not in yet
       if (pid === null && isLockBeingWritten(lockPath)) return { ok: false, heldByPid: null };
       fs.rmSync(lockPath, { force: true });
