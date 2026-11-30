@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { loadConfig } from "../src/config.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { DataFormatTooNewError, StorageCipher } from "../src/encrypted-file.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -146,5 +147,26 @@ describe("the time series' own file", () => {
     });
     await stopFengSuiCore(core);
     assertSameSeries(timeseriesStore.load(), saved);
+  });
+
+  it("writes the state and the series to disk every 10 minutes unless STATE_FLUSH_INTERVAL_MS says otherwise", async () => {
+    const tmpDir = tempDir("fengsui-flush-default-");
+    try {
+      const base = { CPE_PASSWORD: "pw_fixture", STATE_FILE: path.join(tmpDir, "data", "state.json") };
+      const envPath = path.join(tmpDir, "none.env");
+      assert.equal(loadConfig({ overrides: base, ignoreProcessEnv: true, envPath }).stateFlushIntervalMs, 600_000);
+      const set = { ...base, STATE_FLUSH_INTERVAL_MS: "3600000" };
+      assert.equal(loadConfig({ overrides: set, ignoreProcessEnv: true, envPath }).stateFlushIntervalMs, 3_600_000);
+      const core = createFengSuiCore({
+        connection: mockConnection(createMockSmsCpe()),
+        stateStore: new EncryptedStateStore({ filePath: path.join(tmpDir, "state.json"), encryptionKey: "flush_default_key" }),
+        timeseries: new TimeSeriesRingBuffer({ retentionHours: 1 }),
+        pollIntervalMs: 60_000,
+      });
+      assert.equal(core.monitor.stateFlushIntervalMs, 600_000);
+      await stopFengSuiCore(core);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

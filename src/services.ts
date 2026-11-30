@@ -467,7 +467,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     awaitingSetup: () => awaitingSetup,
     async applyConfig(reloaded: AppConfig): Promise<void> {
       stateStore.rotateEncryptionKey(reloaded.dataEncryptionKey);
-      // Re-encrypt now rather than at the next periodic flush (up to 30 min away), so a crash in
+      // Re-encrypt now rather than at the next periodic flush (up to 10 min away), so a crash in
       // between cannot leave state.json under a key the reloaded .env no longer provides.
       await stateStore.flushAsync().catch(() => undefined);
       envBehaviour = behaviourFromConfig(reloaded);

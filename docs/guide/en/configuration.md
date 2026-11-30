@@ -124,7 +124,7 @@ See [Band and cell locking](locking.md#rollback).
 | :--- | :--- | :--- |
 | `STATE_FILE` | `./data/state.json` | Encrypted runtime state (cache, alerts); the history series is kept beside it in `timeseries.json`. Inside the container, this is `/app/data/state.json` |
 | `HISTORY_RETENTION_HOURS` | `168` | How long history series are retained (7 days) |
-| `STATE_FLUSH_INTERVAL_MS` | `1800000` | How often state and the history series are flushed to disk (30 minutes; always flushed on shutdown). If your NAS has disk hibernation enabled and no other writes occur, you can increase this to several hours to avoid waking disks repeatedly |
+| `STATE_FLUSH_INTERVAL_MS` | `600000` | How often state and the history series are flushed to disk (10 minutes; always flushed on shutdown). If your NAS has disk hibernation enabled and no other writes occur, you can increase this to several hours to avoid waking disks repeatedly |
 
 ## Multi-instance and development
 

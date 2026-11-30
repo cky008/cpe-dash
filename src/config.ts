@@ -414,7 +414,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
   const historyRetentionHours = Math.max(1, parseIntSafe(get("HISTORY_RETENTION_HOURS"), 168));
   const stateFlushIntervalMs = Math.max(
     10000,
-    parseIntSafe(get("STATE_FLUSH_INTERVAL_MS"), 30 * 60 * 1000)
+    parseIntSafe(get("STATE_FLUSH_INTERVAL_MS"), 10 * 60 * 1000)
   );
   const rateLimitWindowMs = Math.max(5000, parseIntSafe(get("RATE_LIMIT_WINDOW_MS"), 60000));
   const rateLimitMaxAuthFailures = Math.max(

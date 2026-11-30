@@ -104,7 +104,7 @@ export class CpeMonitor extends EventEmitter {
     this.timeseries = options.timeseries;
     this.pollIntervalMs = options.pollIntervalMs ?? 5000;
     this.neighborScanIntervalMs = options.neighborScanIntervalMs ?? 60000;
-    this.stateFlushIntervalMs = options.stateFlushIntervalMs ?? 30 * 60 * 1000;
+    this.stateFlushIntervalMs = options.stateFlushIntervalMs ?? 10 * 60 * 1000;
     this.smsCountersEnabled = options.smsCountersEnabled === true;
     this.#backend = new SessionBackend(options.scheduler);
     this.#listenerFailures = new ListenerFailureLog("monitor", options.log ?? (() => undefined));
