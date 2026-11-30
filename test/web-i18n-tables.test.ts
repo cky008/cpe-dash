@@ -27,7 +27,7 @@ const placeholders = (text: string): string[] => [...text.matchAll(/\{(\w+)\}/g)
 describe("web i18n: every table of words", () => {
   it("finds the split tables, not only the main dictionary", async () => {
     const names = (await tables()).map(([name]) => name);
-    for (const name of ["settings.ts SETTINGS_TEXT", "cellular.ts CELLULAR_TEXT", "access.ts ACCESS_TEXT", "access.ts ACCESS_ERRORS", "appearance.ts APPEARANCE_TEXT", "appearance.ts THEME_NAMES", "appearance.ts ACCENT_NAMES", "mcp-guide.ts MCP_GUIDE_TEXT"]) {
+    for (const name of ["settings.ts SETTINGS_TEXT", "cellular.ts CELLULAR_TEXT", "access.ts ACCESS_TEXT", "access.ts ACCESS_ERRORS", "appearance.ts APPEARANCE_TEXT", "appearance.ts THEME_NAMES", "appearance.ts ACCENT_NAMES", "mcp-guide.ts MCP_GUIDE_TEXT", "help.ts HELP_TEXT"]) {
       assert.ok(names.includes(name), `${name} in ${names.join(", ")}`);
     }
   });

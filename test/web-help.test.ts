@@ -33,7 +33,9 @@ describe("term help in the console", () => {
     assert.equal(helpUrl("rsrp", "zh-CN"), `${DOCS_SITE}docs/signal/#rsrp`);
     assert.equal(helpUrl("pci", "en"), `${DOCS_SITE}en/docs/bands-and-cells/#pci`);
     assert.equal(helpLabel("upnp", "zh-CN"), "什么是UPnP？");
-    assert.equal(helpLabel("upnp", "en"), "What is UPnP?");
+    assert.equal(helpLabel("upnp", "en"), "About UPnP");
+    assert.equal(helpLabel("apn", "en"), "About APN");
+    assert.equal(helpLabel("data-limit", "en"), "About the router's data limit");
     assert.equal(DOCS_SITE, "https://fengsui.iocky.com/", "the documentation site's own domain (AGENTS.md lists it as the one allowed)");
   });
 
@@ -45,5 +47,12 @@ describe("term help in the console", () => {
     // Applied before the first paint, like the theme
     assert.match(fs.readFileSync("web/src/boot.ts", "utf8"), /root\.dataset\["help"\] = prefs\.showHelp \? "on" : "off"/);
     assert.match(fs.readFileSync("web/styles.css", "utf8"), /:root\[data-help="off"\] \.fs-help \{\s*display: none;/);
+  });
+
+  it("keeps the help's words with the other dictionaries, and names a mark with one sentence per language", () => {
+    // A third language then needs one more table in web/src/i18n, nothing in core
+    assert.doesNotMatch(fs.readFileSync("web/src/core/help.ts", "utf8"), /[\u4e00-\u9fff]/);
+    assert.match(fs.readFileSync("web/src/i18n/help.ts", "utf8"), /help_label: "什么是\{term\}？"/);
+    for (const topic of Object.values(HELP_TOPICS)) assert.doesNotMatch(topic.term.en, /^(an?|the) [A-Z]/);
   });
 });
