@@ -1750,6 +1750,11 @@ describe("the console in a browser", () => {
     ]);
   });
 
+  it("hides every icon from a screen reader, the page's own markup included", async () => {
+    await signIn(page, live(), DESKTOP);
+    assert.deepEqual(await page.evaluate<string[]>("[...document.querySelectorAll('svg.ico:not([aria-hidden=true])')].map((el) => el.parentElement.outerHTML.slice(0, 120))"), []);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

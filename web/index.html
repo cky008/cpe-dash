@@ -95,15 +95,15 @@
             <code id="loginModeCommand" class="block font-mono text-[0.6875rem] leading-relaxed rounded-lg bg-base-200/70 px-2.5 py-1.5 whitespace-nowrap overflow-x-auto select-all"></code>
           </div>
           <label id="loginCodeRow" class="hidden field-soft h-11">
-            <svg class="ico"><use href="#i-shield" /></svg>
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-shield" /></svg>
             <input id="loginCode" type="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="16" data-i18n-placeholder="login.setup_code" data-i18n-aria="login.setup_code" />
           </label>
           <label class="field-soft h-11">
-            <svg class="ico"><use href="#i-key" /></svg>
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-key" /></svg>
             <input id="loginToken" type="password" autocomplete="current-password" required data-i18n-placeholder="login.placeholder" data-i18n-aria="login.placeholder" />
           </label>
           <label id="loginConfirmRow" class="hidden field-soft h-11">
-            <svg class="ico"><use href="#i-key" /></svg>
+            <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-key" /></svg>
             <input id="loginConfirm" type="password" autocomplete="new-password" data-i18n-placeholder="login.confirm_password" data-i18n-aria="login.confirm_password" />
           </label>
           <div id="loginError" class="hidden text-sm text-error" role="alert"></div>
@@ -111,7 +111,7 @@
           <button id="loginModeToggle" type="button" class="btn btn-ghost btn-xs w-full font-normal text-base-content/60" data-i18n="login.forgot">忘记密码？</button>
         </form>
         <p class="mt-5 text-xs text-center faint flex items-start justify-center gap-1.5 px-2">
-          <svg class="ico mt-0.5"><use href="#i-shield" /></svg><span data-i18n="login.note">会话仅保存在此浏览器</span>
+          <svg class="ico mt-0.5" aria-hidden="true" focusable="false"><use href="#i-shield" /></svg><span data-i18n="login.note">会话仅保存在此浏览器</span>
         </p>
       </div>
     </main>
@@ -129,42 +129,42 @@
             </div>
           </div>
           <nav class="fs-seg ml-1 sm:ml-3 shrink-0" data-i18n-aria="nav.views">
-            <button type="button" data-view="dashboard" class="is-active" aria-current="page" data-i18n-aria="nav.dashboard"><svg class="ico"><use href="#i-activity" /></svg><span class="hidden lg:inline" data-i18n="nav.dashboard">控制台</span></button>
-            <button type="button" data-view="sms"><svg class="ico"><use href="#i-message" /></svg><span class="hidden lg:inline" data-i18n="nav.sms">短信中心</span><span id="smsUnreadBadge" class="hidden badge badge-xs badge-secondary num rounded-full"></span></button>
+            <button type="button" data-view="dashboard" class="is-active" aria-current="page" data-i18n-aria="nav.dashboard"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-activity" /></svg><span class="hidden lg:inline" data-i18n="nav.dashboard">控制台</span></button>
+            <button type="button" data-view="sms"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-message" /></svg><span class="hidden lg:inline" data-i18n="nav.sms">短信中心</span><span id="smsUnreadBadge" class="hidden badge badge-xs badge-secondary num rounded-full"></span></button>
           </nav>
           <div class="ml-auto flex min-w-0 items-center gap-0 sm:gap-1.5">
             <button type="button" id="readOnlyBadge" data-action="open-device" class="fs-pill fs-readonly hidden cursor-pointer" data-tone="warn">
-              <svg class="ico"><use href="#i-lock" /></svg><span class="hidden sm:inline" data-role="text"></span>
+              <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-lock" /></svg><span class="hidden sm:inline" data-role="text"></span>
             </button>
             <span id="sessionPill" class="fs-pill hidden md:inline-flex" data-tone="busy"><span class="fs-dot"></span><span data-role="text"></span></span>
             <span id="ssePill" class="fs-pill hidden"><span class="fs-dot"></span><span data-role="text"></span></span>
             <button type="button" id="controlsBtn" data-action="open-controls" class="btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal" data-i18n-title="nav.controls" data-i18n-aria="nav.controls">
-              <svg class="ico text-base"><use href="#i-sliders" /></svg><span class="hidden 2xl:inline" data-i18n="nav.controls">控制</span>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-sliders" /></svg><span class="hidden 2xl:inline" data-i18n="nav.controls">控制</span>
             </button>
             <button type="button" id="alertsBtn" data-action="open-alerts" class="btn btn-ghost btn-sm btn-square rounded-lg relative" data-i18n-title="nav.alerts">
-              <svg class="ico text-base"><use href="#i-bell" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-bell" /></svg>
               <span id="alertsBadge" class="hidden absolute -top-0.5 -right-0.5 badge badge-xs badge-warning num rounded-full px-1"></span>
             </button>
             <button type="button" data-action="open-mcp-guide" class="btn btn-ghost btn-sm btn-square rounded-lg hidden sm:inline-flex" data-i18n-title="nav.mcp" data-i18n-aria="nav.mcp">
-              <svg class="ico text-base"><use href="#i-bot" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-bot" /></svg>
             </button>
             <button type="button" id="privacyBtn" data-action="toggle-privacy" class="btn btn-ghost btn-sm btn-square rounded-lg">
-              <svg class="ico text-base"><use href="#i-eye-off" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-eye-off" /></svg>
             </button>
             <button type="button" data-action="toggle-locale" class="btn btn-ghost btn-sm rounded-lg px-2 font-normal hidden sm:inline-flex" data-i18n-title="nav.language" data-i18n-aria="nav.language_switch">
               <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-languages" /></svg><span class="text-xs" data-locale-label aria-hidden="true">EN</span>
             </button>
             <button type="button" data-action="open-appearance" class="btn btn-ghost btn-sm btn-square rounded-lg" data-i18n-title="nav.appearance" data-i18n-aria="nav.appearance">
-              <svg class="ico text-base"><use href="#i-palette" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-palette" /></svg>
             </button>
             <button type="button" data-action="open-settings" class="btn btn-ghost btn-sm btn-square rounded-lg" data-i18n-title="nav.settings" data-i18n-aria="nav.settings">
-              <svg class="ico text-base"><use href="#i-settings" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-settings" /></svg>
             </button>
             <a href="https://github.com/sponsors/cky008" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-sm btn-square rounded-lg hidden sm:inline-flex text-base-content/50 hover:text-error transition-colors" data-i18n-title="nav.sponsor" data-i18n-aria="nav.sponsor">
-              <svg class="ico text-base"><use href="#i-heart" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-heart" /></svg>
             </a>
             <button type="button" data-action="logout" class="btn btn-ghost btn-sm btn-square rounded-lg" data-i18n-title="nav.logout" data-i18n-aria="nav.logout">
-              <svg class="ico text-base"><use href="#i-logout" /></svg>
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-logout" /></svg>
             </button>
           </div>
         </div>
@@ -210,9 +210,9 @@
       <!-- Outside both mains, so it is the page's footer (contentinfo); shown with the dashboard -->
       <footer id="appFooter" class="py-6 text-center text-xs faint flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
         <span class="serif" data-i18n="app.brand">烽燧</span><span>·</span>
-        <a href="https://github.com/cky008/cpe-dash" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico"><use href="#i-github" /></svg>GitHub</a><span>·</span>
-        <a href="https://github.com/sponsors/cky008" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-error"><svg class="ico"><use href="#i-heart" /></svg><span data-i18n="nav.sponsor_short">赞助</span></a><span>·</span>
-        <button type="button" data-action="open-mcp-guide" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico"><use href="#i-bot" /></svg><span data-i18n="nav.mcp_short">接入 AI</span></button><span>·</span>
+        <a href="https://github.com/cky008/cpe-dash" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-github" /></svg>GitHub</a><span>·</span>
+        <a href="https://github.com/sponsors/cky008" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-error"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-heart" /></svg><span data-i18n="nav.sponsor_short">赞助</span></a><span>·</span>
+        <button type="button" data-action="open-mcp-guide" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-bot" /></svg><span data-i18n="nav.mcp_short">接入 AI</span></button><span>·</span>
         <a href="https://iocky.com/" target="_blank" rel="noopener noreferrer" class="hover:text-base-content">© 2026 iocky</a>
       </footer>
     </div>

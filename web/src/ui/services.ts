@@ -271,6 +271,9 @@ export function applyI18n(tr: Translator<MessageKey>, root: ParentNode = documen
     // Its name ("Switch to English" / "切换到中文") is in the language it switches to, so it is read in that voice
     el.closest("button")?.setAttribute("lang", tr.locale === "zh-CN" ? "en" : "zh-CN");
   }
+  // An icon in the page's own markup is decoration (its button or link has the name); one written
+  // there without aria-hidden is hidden here, so it is never read as an unnamed image
+  for (const el of root.querySelectorAll("svg.ico:not([aria-hidden])")) el.setAttribute("aria-hidden", "true");
   document.documentElement.lang = tr.locale;
   document.title = tr.t("app.title");
 }
