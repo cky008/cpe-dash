@@ -4,6 +4,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Highlights
+- **The console is faster, easier to read and fully usable from a keyboard or a screen reader.** It opens from the browser's cache after the first visit, loads compressed, and can go on a phone's home screen. Dialogs, notices, charts, the gauges and the SMS centre were gone through for contrast, focus, screen readers and small screens.
+- **Tokens and AI agents are held to tighter limits.** A token sends SMS and USSD under the agents' limits, sees verification codes for ten minutes only, and needs the right permission to probe or change the router. Some of this changes what scripts and agents may do: read Upgrading first.
+- **ZTE routers of the G5 series are read better, and the bugs a G5 Pro's device report showed are fixed.** The connection state, the network search, the access point, band locks and the connected devices are read the way that series writes them, and pausing the connection no longer sticks. The G5 parts were not tried on a real router yet.
+- **Logins that send the password almost in the clear need your leave.** A ZTE goform or Huawei router that logs in with Base64 no longer logs in until `CPE_ALLOW_PLAINTEXT_LOGIN=true` is set, and the console can be served over HTTPS.
+- **Upgrading and installing follow the release.** The compose file follows major version 1 and the quick start downloads files that name the release's image; the install guide has an upgrade and a rollback section, and how to run FengSui as a systemd service. `backup --keep` keeps the newest backups only.
+
 ### Added
 - **The console can go on a phone's home screen.** It now has a web app manifest and home-screen icons drawn from the logo, so iPhone and iPad add it with Add to Home Screen, and Chrome and Edge offer to install it when it is opened over HTTPS; it then opens in its own window. The daemon serves the manifest as `application/manifest+json`. The Dashboard page of the guide says how, and why the address should stay the same.
 - **`backup --keep <n>` keeps the newest backups only, and `doctor` says when they pile up.** Backups and copies kept aside only ever grew. With `--keep`, a backup deletes all but the newest `n` in its folder once it is complete; `doctor` lists the backups in `data/backups/` (warning past 30 or 200 MiB) and copies of the data files kept aside for more than 30 days. The backup guide adds a nightly backup from cron or Synology's Task Scheduler that copies the backups to another disk.
