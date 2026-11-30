@@ -772,12 +772,12 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
     try {
       assert.ok(fx.server.config.cpeUrl);
 
-      // Force internal error in Date.now to hit line 173-181
+      // Force an internal error inside the health handler only. A Date.now that throws for every caller also breaks
+      // whatever else runs meanwhile, such as a TLS socket from an earlier test closing on Node 26, and fails that.
       const originalNow = Date.now;
       try {
         Date.now = () => {
-          // The server's own call only: a timer another test left behind would fail that test after it ended
-          if (new Error().stack?.includes("http-server.ts")) throw new Error("Internal timestamp failure");
+          if (/\bFengSuiApi\.health\b/.test(new Error().stack ?? "")) throw new Error("Internal timestamp failure");
           return originalNow();
         };
         const res500 = await fetch(`${fx.baseUrl}/api/health`);
