@@ -356,7 +356,8 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
       setCustomTheme({ ...DEFAULT_CUSTOM_THEMES[ctx.prefs.customTheme.scheme] }, true);
       render();
     } else if (locale === "zh-CN" || locale === "en") {
-      void switchLocale(locale);
+      // The other language's dictionary loads on first use: offline, or after an upgrade took its old chunk away, say so
+      switchLocale(locale).catch(() => ctx.toast(ctx.t("err.network"), "error"));
     }
   });
 

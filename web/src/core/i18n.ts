@@ -52,7 +52,12 @@ export function translate<K extends string>(dict: Readonly<Partial<Record<K, str
   return interpolate(pluralTemplate(dict, locale, key, params) ?? key, params);
 }
 
-/** A saved choice wins; otherwise any Chinese browser language picks zh-CN, everything else English. */
+/**
+ * A saved choice wins; otherwise any Chinese browser language picks zh-CN, everything else English.
+ * zh-TW and zh-HK read the simplified dictionary on purpose: there is no traditional one, and a
+ * Chinese reader gets on with simplified text better than with English. The appearance dialog's
+ * language row names both languages (语言 / Language), so anyone can switch.
+ */
 export function detectLocale(saved: string | null, browserLanguages: ReadonlyArray<string>): Locale {
   if (isLocale(saved)) return saved;
   for (const lang of browserLanguages) {
