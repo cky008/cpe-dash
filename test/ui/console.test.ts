@@ -2107,7 +2107,8 @@ describe("the console in a browser", () => {
       "({ bubbles: [...document.querySelectorAll('#smsChatPane .bubble')].filter((b) => b.offsetParent !== null).length, reply: [...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null), loading: document.querySelector('#smsChatPane [data-loading]')?.offsetParent != null })"
     );
     assert.deepEqual(loading, { bubbles: 0, reply: false, loading: true });
-    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0", "the second conversation");
+    // The first conversation's bubbles stay in the hidden pane until the next one is drawn: count the shown ones
+    await page.waitUntil("[...document.querySelectorAll('#smsChatPane .bubble')].some((b) => b.offsetParent !== null)", "the second conversation");
     assert.equal(await page.evaluate<boolean>("document.querySelector('#smsChatPane [data-loading]') === null"), true, "no loader left behind once it opened");
     await page.click(row(third));
     await page.waitUntil("document.querySelector('#smsChatPane [data-loading]') === null", "the failed open settled");
