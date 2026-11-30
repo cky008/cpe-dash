@@ -207,8 +207,14 @@ export function mountControls(ctx: AppContext): { open(): void } {
     return bands.filter((b) => selected.has(b));
   };
 
-  const maskText = (bands: ReadonlyArray<number>, selected: Set<number>): string =>
-    selected.size === 0 ? ctx.t("ctl.mask_none") : ctx.t("ctl.mask", { mask: bandsToHexMask([...selected]) }) + (selected.size === bands.length ? ctx.t("ctl.all_bands_suffix") : "");
+  // The count is what a person reads; the router's hex mask stays in the tooltip for whoever checks it against the admin page
+  const paintMask = (el: HTMLElement, bands: ReadonlyArray<number>, selected: Set<number>): HTMLElement => {
+    el.textContent = selected.size === 0 ? ctx.t("ctl.mask_none") : ctx.t("ctl.band_count", { count: selected.size }) + (selected.size === bands.length ? ctx.t("ctl.all_bands_suffix") : "");
+    if (selected.size === 0) el.removeAttribute("title");
+    else el.title = ctx.t("ctl.mask", { mask: bandsToHexMask([...selected]) });
+    return el;
+  };
+  const maskSpan = (bands: ReadonlyArray<number>, selected: Set<number>): HTMLElement => paintMask(h("span", { class: "num text-[0.6875rem] faint" }), bands, selected);
 
   const applyBands = (button: HTMLButtonElement): void => {
     const body: BandLockRequest = {};
@@ -314,9 +320,9 @@ export function mountControls(ctx: AppContext): { open(): void } {
 
   /** LTE band lock on a model nobody verified: the bands it advertises, no NR band or cell lock. */
   const experimentalBandSection = (bands: ReadonlyArray<number>): HTMLElement => {
-    const mask = h("span", { class: "num text-[0.6875rem] faint" }, maskText(bands, genericSelected));
+    const mask = maskSpan(bands, genericSelected);
     const refreshMask = (): void => {
-      mask.textContent = maskText(bands, genericSelected);
+      paintMask(mask, bands, genericSelected);
     };
     const applyBtn = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("lock"), ctx.t("ctl.apply_bands"));
     applyBtn.addEventListener("click", () => {
@@ -547,11 +553,11 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const { settings, lockState, lockVerification, avoidance, scheduler } = ctx.store.state;
     const noSettings = settings === null;
 
-    const lteMask = h("span", { class: "num text-[0.6875rem] faint" }, maskText(H168_383_LTE_BANDS, lteSelected));
-    const nrMask = h("span", { class: "num text-[0.6875rem] faint" }, maskText(H168_383_NR_BANDS, nrSelected));
+    const lteMask = maskSpan(H168_383_LTE_BANDS, lteSelected);
+    const nrMask = maskSpan(H168_383_NR_BANDS, nrSelected);
     const refreshMasks = (): void => {
-      lteMask.textContent = maskText(H168_383_LTE_BANDS, lteSelected);
-      nrMask.textContent = maskText(H168_383_NR_BANDS, nrSelected);
+      paintMask(lteMask, H168_383_LTE_BANDS, lteSelected);
+      paintMask(nrMask, H168_383_NR_BANDS, nrSelected);
     };
     const quickSelect = (bands: ReadonlyArray<number>, selected: Set<number>, all: boolean): void => {
       selected.clear();
