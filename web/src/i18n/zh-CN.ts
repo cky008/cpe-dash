@@ -619,6 +619,8 @@ export const zhCN = {
   "trash.note": "删除的短信在这里保留 {days} 天，到期自动彻底删除。恢复的短信回到对话里，只保存在烽燧，路由器上不会再有。",
   "trash.off": "现在删除的短信不保留，会立即彻底删除。可以在「设置 → 常规」里设置保留天数。",
   "trash.empty": "没有最近删除的短信",
+  "trash.loading": "正在读取最近删除的短信…",
+  "trash.load_failed": "最近删除的短信没能读出来",
   "trash.restore": "恢复",
   "trash.purge": "彻底删除",
   "trash.purge_all": "全部彻底删除",

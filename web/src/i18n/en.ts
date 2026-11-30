@@ -621,6 +621,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "trash.note": "Deleted messages stay here for {days} days, then are deleted for good. A restored message goes back to its conversation and is kept only in FengSui; the router does not get it back.",
   "trash.off": "Deleted messages are not kept now: they are deleted for good at once. Set how many days to keep them under Settings → General.",
   "trash.empty": "Nothing deleted recently",
+  "trash.loading": "Loading recently deleted messages…",
+  "trash.load_failed": "Recently deleted messages could not be loaded",
   "trash.restore": "Restore",
   "trash.purge": "Delete for good",
   "trash.purge_all": "Delete all for good",

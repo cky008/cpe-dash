@@ -2,7 +2,7 @@ import type { DeletedSmsMessage } from "../../../../src/api-contract.ts";
 import { formatShortTime, trashDaysLeft } from "../../core/sms.ts";
 import type { AppContext } from "../context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "../dom.ts";
-import { emptyState } from "../widgets.ts";
+import { emptyState, loadingState } from "../widgets.ts";
 import { type SmsShared, avatar, isBrandSender, messageBody, senderTitle } from "./shared.ts";
 
 /**
@@ -13,6 +13,8 @@ import { type SmsShared, avatar, isBrandSender, messageBody, senderTitle } from 
 export function openTrash(ctx: AppContext, shared: SmsShared): void {
   const dialog = byId<HTMLDialogElement>("smsTrashDialog");
   let messages: ReadonlyArray<DeletedSmsMessage> = [];
+  /** False until the daemon answers: the list is loading, not "nothing deleted". */
+  let loaded = false;
   let days = ctx.store.state.sms?.trashDays ?? 30;
 
   const list = h("div", { class: "flex-1 min-h-40 overflow-y-auto px-3 pb-3" });
@@ -24,9 +26,12 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
     try {
       const res = await ctx.api.smsTrash();
       messages = res.messages;
+      loaded = true;
       days = res.trashDays;
       render();
     } catch (err) {
+      // Nothing read yet: say so in the list, which would otherwise keep loading
+      if (!loaded) mount(list, emptyState("alert", ctx.t("trash.load_failed"), ctx.describeError(err)));
       ctx.toast(ctx.describeError(err), "error");
     }
   };
@@ -71,8 +76,14 @@ export function openTrash(ctx: AppContext, shared: SmsShared): void {
   };
 
   const render = (): void => {
-    count.textContent = messages.length > 0 ? String(messages.length) : "";
     note.textContent = days > 0 ? ctx.t("trash.note", { days }) : ctx.t("trash.off");
+    if (!loaded) {
+      count.textContent = "";
+      purgeAll.disabled = true;
+      mount(list, loadingState(ctx.t("trash.loading")));
+      return;
+    }
+    count.textContent = messages.length > 0 ? String(messages.length) : "";
     purgeAll.disabled = messages.length === 0;
     if (messages.length === 0) {
       mount(list, emptyState("trash", ctx.t("trash.empty")));

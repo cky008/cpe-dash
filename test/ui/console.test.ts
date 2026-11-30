@@ -2007,6 +2007,27 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("shows Recently deleted as loading, not empty, until the daemon answers", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    await page.evaluate(`(() => {
+      const real = window.fetch.bind(window);
+      window.fetch = (input, init) => (String(input).includes('/api/sms/trash') ? new Promise((done) => setTimeout(done, 1500)).then(() => real(input, init)) : real(input, init));
+      return true;
+    })()`);
+    await page.click("#smsSidebar [data-sms-trash=nav]");
+    await page.waitUntil(isOpen("smsTrashDialog"), "Recently deleted");
+    const state = await page.evaluate<{ loading: boolean; purgeOff: boolean; text: string }>(
+      "(() => { const d = document.getElementById('smsTrashDialog'); return { loading: d.querySelector('[data-loading][aria-busy=true]') !== null, purgeOff: d.querySelector('[data-trash=purge-all]').disabled, text: d.textContent }; })()"
+    );
+    assert.deepEqual([state.loading, state.purgeOff], [true, true]);
+    assert.ok(!state.text.includes("Nothing deleted recently"), state.text);
+    await page.waitUntil("document.querySelector('#smsTrashDialog [data-loading]') === null", "the list");
+    await closeDialogs(page);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);
