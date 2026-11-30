@@ -50,7 +50,8 @@ const openSms = async (page: Page): Promise<void> => {
 
 const openSettings = async (page: Page, tab: string): Promise<void> => {
   await page.click('[data-action="open-settings"]');
-  await page.waitUntil("document.querySelector('#settingsDialog')?.open === true", "the settings dialog");
+  // It opens at once and loads in place: the tabs come with the settings
+  await page.waitUntil("document.querySelector('#settingsDialog')?.open === true && document.querySelector('#settingsDialog nav') !== null", "the settings dialog");
   await page.clickText("#settingsDialog nav button", tab);
 };
 
