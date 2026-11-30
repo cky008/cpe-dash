@@ -238,7 +238,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
             h("h4", { class: "fs-label" }, t("theme")),
             h(
               "div",
-              { class: "join" },
+              { class: "join", attrs: { role: "group", "aria-label": t("theme") } },
               ...modes.map(([follow, key]) =>
                 h("button", { class: `btn btn-xs join-item ${prefs.followSystem === follow ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(prefs.followSystem === follow) }, data: { followOption: follow ? "1" : "0" } }, t(key))
               )
@@ -247,11 +247,11 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
           prefs.followSystem
             ? h(
                 "div",
-                { class: "grid grid-cols-2 gap-2", attrs: { role: "tablist" } },
+                { class: "grid grid-cols-2 gap-2", attrs: { role: "group", "aria-label": t("slot_group") } },
                 ...slots.map(([id, glyph, key, theme]) =>
                   h(
                     "button",
-                    { class: `slot-tab ${slot === id ? "is-active" : ""}`, attrs: { type: "button", role: "tab", "aria-selected": String(slot === id) }, data: { slotOption: id } },
+                    { class: `slot-tab ${slot === id ? "is-active" : ""}`, attrs: { type: "button", "aria-pressed": String(slot === id) }, data: { slotOption: id } },
                     icon(glyph, "text-base"),
                     h("span", { class: "min-w-0 text-left" }, h("span", { class: "block text-[0.6875rem] faint" }, t(key)), h("span", { class: "block text-sm font-medium truncate" }, themeName(theme)))
                   )
@@ -272,7 +272,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
             h("h4", { class: "fs-label" }, t("accent")),
             h("span", { class: "text-xs font-medium text-primary", data: { accentName: "1" } }, ACCENT_NAMES[ctx.tr.locale][prefs.accent])
           ),
-          h("div", { class: "flex flex-wrap gap-3" }, ...accentSwatches()),
+          h("div", { class: "flex flex-wrap gap-3", attrs: { role: "group", "aria-label": t("accent") } }, ...accentSwatches()),
           h("p", { class: "text-[0.6875rem] faint mt-2.5" }, t("accent_hint"))
         ),
         h(

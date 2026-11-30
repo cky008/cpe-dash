@@ -1266,6 +1266,16 @@ describe("the console in a browser", () => {
     assert.deepEqual(opts, { locale: ["en"], follow: 1, accent: 1 });
     await page.evaluate("document.querySelector('#appearanceDialog button[data-accent-option][aria-pressed=false]').click(); true");
     await page.waitUntil("document.querySelectorAll('#appearanceDialog button[data-accent-option][aria-pressed=true]').length === 1 && document.querySelector('#appearanceDialog button[data-accent-option][aria-pressed=true]').classList.contains('is-selected')", "the swatch moved");
+    // The day/night choice is a pressed-button group like the others, not a tab list without panels
+    const groups = await page.evaluate<{ tabs: number; follows: boolean; slots: string[]; names: string[] }>(`({
+      tabs: document.querySelectorAll('#appearanceDialog [role=tab], #appearanceDialog [role=tablist]').length,
+      follows: document.querySelector('#appearanceDialog [data-follow-option="1"]').getAttribute('aria-pressed') === 'true',
+      slots: [...document.querySelectorAll('#appearanceDialog [data-slot-option]')].map((b) => b.getAttribute('aria-pressed')),
+      names: [...document.querySelectorAll('#appearanceDialog [role=group]')].map((g) => g.getAttribute('aria-label')),
+    })`);
+    assert.equal(groups.tabs, 0);
+    for (const name of ["Theme", "Accent", ...(groups.follows ? ["Theme to set"] : [])]) assert.ok(groups.names.includes(name), `the ${name} group in ${groups.names.join(", ")}`);
+    if (groups.follows) assert.deepEqual([...groups.slots].sort(), ["false", "true"], "one of day and night pressed");
     await closeDialogs(page);
     // The SMS view becomes the current page, and its list filter says which one is on
     await page.click('[data-view="sms"]');
