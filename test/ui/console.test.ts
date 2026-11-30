@@ -1797,10 +1797,11 @@ describe("the console in a browser", () => {
       const more = [];
       const walk = (list, inMore) => {
         for (const r of list) {
-          if (r.cssRules && r.media) walk(r.cssRules, inMore || r.media.mediaText.includes('prefers-contrast: more'));
-          else if (r.cssRules) walk(r.cssRules, inMore);
-          else if (r.selectorText === ':focus-visible') ring.push(r.style.outlineColor || r.style.outline);
-          else if (inMore && r.style?.color === 'var(--color-base-content)') more.push(r.selectorText);
+          // A style rule has cssRules too (nesting), so tell it apart by its selector first
+          if (r.selectorText !== undefined) {
+            if (r.selectorText === ':focus-visible') ring.push(r.style.outlineColor || r.style.outline);
+            else if (inMore && r.style.color === 'var(--color-base-content)') more.push(r.selectorText);
+          } else if (r.cssRules) walk(r.cssRules, inMore || Boolean(r.media && r.media.mediaText.includes('prefers-contrast: more')));
         }
       };
       for (const sheet of document.styleSheets) walk(sheet.cssRules, false);
