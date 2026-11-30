@@ -2,7 +2,7 @@ import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "../../../../src/sms/text-mo
 import { isImeConfirm } from "../../core/keys.ts";
 import { isLikelyContactNameQuery } from "../../core/sms.ts";
 import type { AppContext } from "../context.ts";
-import { byId, debounce, h, icon, mount } from "../dom.ts";
+import { byId, debounce, h, icon, modalBackdrop, mount } from "../dom.ts";
 import { smsRoomLeft } from "../../core/sms.ts";
 import { sendAndReport } from "./send.ts";
 import { type SmsShared, avatar, countryName, shownNumber } from "./shared.ts";
@@ -274,20 +274,11 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
   closeCompose = guardedClose;
   guardDialog(dialog);
 
-  const backdrop = h(
-    "form",
-    {
-      class: "modal-backdrop",
-      attrs: { method: "dialog" },
-      on: {
-        submit: (event) => {
-          event.preventDefault();
-          void guardedClose();
-        },
-      },
-    },
-    h("button", { attrs: { tabindex: "-1" } }, ctx.t("common.close"))
-  );
+  const backdrop = modalBackdrop(ctx.t("common.close"));
+  backdrop.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void guardedClose();
+  });
   mount(dialog, h("div", { class: "modal-box p-0 sm:max-w-lg overflow-hidden" }, form), backdrop);
   updatePreview();
   dialog.showModal();
