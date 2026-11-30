@@ -137,11 +137,14 @@ When an issue's device report shows a feature working on a real router, record i
 - Signed commits are welcome
   ([how to sign commits](https://docs.github.com/en/authentication/managing-commit-signature-verification/signing-commits))
   but not required: pull requests are squash-merged on GitHub.
-- By contributing, you agree that your contribution is licensed under the project's license
-  ([PolyForm Noncommercial 1.0.0](LICENSE)).
+- **Contributor Licence Agreement.** Before your first pull request is merged, you sign the short
+  [Contributor Licence Agreement](CLA.md): a bot comments on the pull request with a link, and you sign once with your
+  GitHub account. You keep the copyright in your contribution; the agreement lets the author license it together with
+  the rest of FengSui, under the project's licence ([PolyForm Noncommercial 1.0.0](LICENSE)) and under separate
+  commercial licences.
 
 - 提交信息遵循 Conventional Commits，例如 `fix(sms): keep the draft when sending fails`。类型：`feat`、`fix`、`refactor`、`security`、`test`、`docs`、`chore`、`ci`。
 - 一个 PR 只做一件事。在 `CHANGELOG.md` 的 `[Unreleased]` 下记录改动；行为有变化时同步更新中英文用户指南（`docs/guide/zh`、`docs/guide/en`）。
 - 指南里有几部分由代码生成：「支持的设备」的表，以及「API 参考」的接口、实时事件和错误码三张表。新的 REST 路由、MCP 工具或 Telegram 指令是操作登记（[`src/operations/`](src/operations/registry.ts)）里的一条记录，中英说明和示例请求体都写在记录里；新的 SSE 事件或错误码在 [`scripts/api-reference.ts`](scripts/api-reference.ts) 里写一句中英说明。然后运行 `npm run docs:sync`（页面和代码不一致时 `test/api-reference.test.ts` 会失败）。这些块以外的内容都是手写的。开发者文档在 [`docs/dev/`](docs/dev/README.md)。
 - 欢迎签名提交（[如何签名提交](https://docs.github.com/zh/authentication/managing-commit-signature-verification/signing-commits)），但不强制：PR 在 GitHub 上压缩合并。
-- 提交贡献即表示你同意以本项目的许可证（[PolyForm Noncommercial 1.0.0](LICENSE)）授权你的贡献。
+- **贡献者许可协议**：第一个 PR 合并之前，需要签一份简短的[贡献者许可协议](CLA.md)：机器人会在 PR 下留言给出链接，用 GitHub 账号签一次即可。贡献的版权仍然归你；协议让作者可以把它和烽燧其余部分一起授权，既按本项目的许可证（[PolyForm Noncommercial 1.0.0](LICENSE)），也可以单独做商业授权。

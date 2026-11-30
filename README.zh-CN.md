@@ -100,7 +100,7 @@ docker compose logs cpe-dash | grep "setup code"
 
 ## 许可与声明
 
-- **许可**：[PolyForm Noncommercial 1.0.0](LICENSE)。个人、学习、研究等非商业用途可以免费使用和修改；商业使用需要另外取得作者授权。构建产物包含的第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- **许可**：[PolyForm Noncommercial 1.0.0](LICENSE)。个人、学习、研究等非商业用途可以免费使用和修改；商业使用需要另外取得作者授权；贡献者签有简短的[贡献者许可协议](CLA.md)，所以这样的授权也能涵盖他们的代码。构建产物包含的第三方组件见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - **非官方项目**：烽燧是独立的开源项目，与华为、群晖及任何运营商均无关联，也未获其认可。所有商标归各自所有者。
 - **按现状提供**：不附带任何担保。锁频、锁小区、重启、断网等操作可能让你暂时无法上网；短信按运营商资费计费，内容由你负责。只在你有权管理的设备和网络上使用，并遵守当地法规和运营商条款。
 
