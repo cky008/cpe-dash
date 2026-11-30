@@ -68,7 +68,13 @@ export interface SseEventBusOptions {
   heartbeatMs?: number;
   maxClients?: number;
   maxClientsPerIp?: number;
+  /** For the reconnect delay's spread (tests set it); `Math.random` by default. */
+  random?: () => number;
 }
+
+/** The reconnect delay a stream asks of its client: 5 s plus a share of 5 s more, picked per client. */
+export const SSE_RETRY_MIN_MS = 5000;
+export const SSE_RETRY_SPREAD_MS = 5000;
 
 const SAFE_EVENT_RE = /^[a-zA-Z0-9:_-]{1,64}$/;
 
@@ -90,11 +96,13 @@ export class SseEventBus {
   #seq = 0;
   #detachScheduler: (() => void) | null = null;
   #detachSms: (() => void) | null = null;
+  readonly #random: () => number;
 
   constructor(options: SseEventBusOptions = {}) {
     this.heartbeatMs = Math.max(2000, options.heartbeatMs ?? 15_000);
     this.maxClients = Math.max(1, options.maxClients ?? 32);
     this.maxClientsPerIp = Math.max(1, options.maxClientsPerIp ?? 6);
+    this.#random = options.random ?? Math.random;
   }
 
   start(): void {
@@ -262,6 +270,10 @@ export class SseEventBus {
     res.on("close", cleanup);
     res.on("error", cleanup);
 
+    // How long a client that follows the stream's own reconnect delay (EventSource) waits after a drop, spread
+    // over 5 to 10 s so the clients of a restarting daemon do not all come back in the same second. The console
+    // closes the stream on an error and reconnects itself, so this is for other clients.
+    this.#writeRaw(entry, `retry: ${SSE_RETRY_MIN_MS + Math.floor(this.#random() * SSE_RETRY_SPREAD_MS)}\n\n`);
     // Push immediate hello + initial cached snapshot so UI renders in < 1ms without waiting 5s
     this.#writeFrameToClient(entry, "hello", {
       clientId,
@@ -328,6 +340,8 @@ export class SseEventBus {
     if (!SAFE_EVENT_RE.test(eventName)) {
       throw new Error(`Unsafe SSE event name "${eventName}"`);
     }
+    // Nobody listening (the console closed, no agent subscribed): no frame to build, no copy to redact
+    if (this.#clients.size === 0) return 0;
     const eventId = ++this.#seq;
     const frameOf = (data: unknown): string => `id: ${eventId}\nevent: ${eventName}\ndata: ${JSON.stringify(data ?? null)}\n\n`;
     const frame = frameOf(payload);

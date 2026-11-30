@@ -215,7 +215,7 @@ The endpoints that change the router follow the console's rules: on a router tha
 curl -N -H "Authorization: Bearer <token>" http://<NAS IP>:18384/api/events
 ```
 
-Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 seconds a heartbeat line starting with `:` keeps the connection open (`SSE_HEARTBEAT_MS`); clients ignore it. After a reconnect you get a new `hello`; FengSui does not replay what was sent while you were away.
+Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 seconds a heartbeat line starting with `:` keeps the connection open (`SSE_HEARTBEAT_MS`); clients ignore it. The stream opens with a `retry:` line asking a client that reconnects by itself (an `EventSource`) to wait 5 to 10 seconds after a drop, so the clients of a restarting FengSui do not all come back at once. After a reconnect you get a new `hello`; FengSui does not replay what was sent while you were away.
 
 <!-- api-events:begin -->
 | Event | When it is sent |

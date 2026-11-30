@@ -215,7 +215,7 @@ curl -X POST \
 curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 ```
 
-每条消息有 `event:`（事件名）和 `data:`（一行 JSON）。另外每 15 秒有一行以 `:` 开头的心跳（`SSE_HEARTBEAT_MS`），客户端忽略它即可。断线重连后会重新收到 `hello`；烽燧不补发断线期间的事件。
+每条消息有 `event:`（事件名）和 `data:`（一行 JSON）。另外每 15 秒有一行以 `:` 开头的心跳（`SSE_HEARTBEAT_MS`），客户端忽略它即可。流的开头有一行 `retry:`，让自己重连的客户端（`EventSource`）断线后等 5 到 10 秒再连，烽燧重启时各个客户端不会同时涌回来。断线重连后会重新收到 `hello`；烽燧不补发断线期间的事件。
 
 <!-- api-events:begin -->
 | 事件 | 什么时候发 |

@@ -940,6 +940,7 @@ export type AlertCode =
 - **连接上限**：全局 `SSE_MAX_CLIENTS`（默认 `32`），单 IP 桶（IPv6 为 `/64`）`6` 条；超限返回 `429 SSE_LIMIT_REACHED`。
 - **首帧推送**：连入瞬间立即依次下发 `hello`（含短信状态快照）、`session:avoidance`（反映当前状态，未避让时 `active: false`），若已有缓存遥测再下发 `telemetry`，无需等待 `5s` 轮询定时器。
 - **按订阅方脱敏**：Cookie 订阅者（Web 控制台）收到原值；`REDACT_SENSITIVE_IN_API=true` 时，Bearer 订阅者收到的 `hello` 内遥测、`telemetry` 与 `topology` 事件均为脱敏副本（规则见 1.2 节第 4 条）。同一事件对两类订阅者使用相同的 `id`。
+- **重连间隔**：连入时先发一行 `retry: <毫秒>`（每个订阅方在 5–10 s 之间随机取一个，`SSE_RETRY_MIN_MS` + `SSE_RETRY_SPREAD_MS`），让自己重连的客户端（`EventSource`）在守护进程重启后错开回来；Web 控制台出错即关流、自己按带抖动的退避重连，不受它影响。没有订阅方时广播直接返回，不序列化、不脱敏。
 - **帧格式**：`id: <自增序号>\nevent: <name>\ndata: <单行 JSON>\n\n`。服务端**不支持** `Last-Event-ID` 断点续传；重连后应以新的 `hello` 快照重建前端状态（`neighbors` / `topology` / `settings` 需另行调用对应 `GET` 接口补齐）。
 - **心跳保活帧**：每隔 `SSE_HEARTBEAT_MS`（默认 `15000ms`，最小 `3000ms`）写入标准 SSE 注释行：
   ```text

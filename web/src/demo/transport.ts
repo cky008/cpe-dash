@@ -89,7 +89,7 @@ export class DemoEventSource implements EventSourceLike {
       for (const line of frame.split("\n")) {
         if (line.startsWith("event:")) type = line.slice(6).trim();
         else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
-        // ": heartbeat …" comments and "id:" lines carry nothing for the console
+        // ": heartbeat …" comments, "id:" and "retry:" lines carry nothing for the console
       }
       if (data.length > 0) this.dispatch(type, data.join("\n"));
       end = this.#buffer.indexOf("\n\n");
