@@ -15,7 +15,7 @@ body:
     attributes:
       label: 烽燧版本 / FengSui version
       description: 控制台左上角，或 `GET /api/health` / Top left of the console, or `GET /api/health`
-      placeholder: 1.6.3
+      placeholder: x.y.z
     validations:
       required: true
   - type: dropdown

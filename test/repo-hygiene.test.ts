@@ -21,4 +21,10 @@ describe("files around the code", () => {
       assert.ok(patterns.includes(needed), `.gitignore keeps ${needed}`);
     }
   });
+
+  it("asks for the version in the bug report without a version of its own, which would go stale", () => {
+    const template = read(".github/ISSUE_TEMPLATE/bug-report.yml");
+    const field = /\n {4}id: version\n[\s\S]*?\n {6}placeholder: ([^\n]+)\n/.exec(template)?.[1];
+    assert.equal(field, "x.y.z");
+  });
 });
