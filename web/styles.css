@@ -635,7 +635,8 @@ body {
   .swatch.is-selected,
   .theme-card.is-selected,
   [aria-pressed="true"],
-  [aria-current="page"] {
+  [aria-current="page"],
+  [aria-current="true"] {
     outline: 2px solid Highlight;
     outline-offset: 1px;
   }

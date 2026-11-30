@@ -72,9 +72,10 @@ async function openSettings(page: Page, tab: (typeof SETTINGS_TABS)[number]): Pr
   await page.click(`#settingsDialog nav button[aria-label=${JSON.stringify(tab)}]`);
   // A tab that loads its data shows a spinner until it is there
   await page.waitUntil("!document.querySelector('#settingsDialog .loading')", `the ${tab} tab`);
-  // The tab on screen is said to be the current one, not only drawn in its colour
+  // The tab on screen is said to be the current one, not only drawn in its colour; "true", not "page":
+  // it is a part of one dialog, not a page of the site
   assert.deepEqual(
-    await page.evaluate<string[]>(`[...document.querySelectorAll('#settingsDialog nav button[aria-current="page"]')].map((b) => b.getAttribute('aria-label'))`),
+    await page.evaluate<string[]>(`[...document.querySelectorAll('#settingsDialog nav button[aria-current="true"]')].map((b) => b.getAttribute('aria-label'))`),
     [tab]
   );
 }
