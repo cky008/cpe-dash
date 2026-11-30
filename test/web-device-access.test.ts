@@ -146,7 +146,7 @@ describe("console: experimental writes on a model nobody verified", () => {
       set_sim_slot: { "zh-CN": /切换 SIM 卡槽/, en: /SIM slot switch/i },
       auto_restore_sim_slot: { "zh-CN": /断网 3 分钟[\s\S]*切回原来的卡槽/, en: /WAN stays down 3 minutes[\s\S]*switch back/i },
       enter_sim_pin: { "zh-CN": /输入 PIN[\s\S]*只发一次/, en: /entering the PIN[\s\S]*sent once/i },
-      set_sim_pin_lock: { "zh-CN": /开关「开机要 PIN」/, en: /ask for the PIN at every start/i },
+      set_sim_pin_lock: { "zh-CN": /开关「开机要 PIN」/, en: /“Ask for the PIN at start”/ },
       set_airplane_mode: { "zh-CN": /飞行模式[\s\S]*不会自己关掉/, en: /airplane mode[\s\S]*never turns it off on its own/i },
       set_roaming: { "zh-CN": /数据漫游/, en: /data roaming/i },
       set_apn: { "zh-CN": /接入点（APN）/, en: /access point \(APN\)/i },

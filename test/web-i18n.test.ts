@@ -6,7 +6,9 @@ import { Translator, detectLocale, interpolate, isLocale, pluralTemplate } from 
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
 import { ACCESS_TEXT } from "../web/src/i18n/access.ts";
+import { ACCENT_NAMES, APPEARANCE_TEXT } from "../web/src/i18n/appearance.ts";
 import { CELLULAR_TEXT } from "../web/src/i18n/cellular.ts";
+import { MCP_GUIDE_TEXT } from "../web/src/i18n/mcp-guide.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 
 describe("web core: i18n", () => {
@@ -132,6 +134,29 @@ describe("web core: dictionaries", () => {
       }
     }
     assert.deepEqual(wrong, []);
+  });
+
+  it("quotes a button or a label in the words it shows, with curly quotes in English", () => {
+    const zh = [zhCN, SETTINGS_TEXT["zh-CN"], CELLULAR_TEXT["zh-CN"], ACCESS_TEXT["zh-CN"], APPEARANCE_TEXT["zh-CN"], ACCENT_NAMES["zh-CN"], MCP_GUIDE_TEXT["zh-CN"]];
+    const english = [en, SETTINGS_TEXT.en, CELLULAR_TEXT.en, ACCESS_TEXT.en, APPEARANCE_TEXT.en, ACCENT_NAMES.en, MCP_GUIDE_TEXT.en];
+    // Quoted on purpose though no label says it: a mode FengSui does not offer, a setting named in a sentence,
+    // and the headings of the report an agent writes or an issue asks for
+    const named = new Set(["仅 5G", "设备上网", "开机要 PIN", "支持的设备", "路由器网页里的选项", "其他发现", "能用的功能", "不能用或有问题的", "Options on the router's page", "Other findings", "What works", "What does not work"]);
+    const misquoted = (dicts: ReadonlyArray<Readonly<Record<string, string>>>, quote: RegExp): string[] => {
+      const shown = new Set(dicts.flatMap((dict) => Object.values(dict)).map((text) => text.trim()));
+      return dicts.flatMap((dict) =>
+        Object.entries(dict).flatMap(([key, text]) =>
+          [...text.matchAll(quote)]
+            .map((m) => m[1] ?? "")
+            // A placeholder fills itself in; a path is right when each of its steps is a label
+            .filter((quoted) => !quoted.includes("{") && !named.has(quoted) && !quoted.split(/\s*→\s*/).every((step) => shown.has(step)))
+            .map((quoted) => `${key}: ${quoted}`)
+        )
+      );
+    };
+    assert.deepEqual(misquoted(zh, /「([^」]+)」/g), []);
+    assert.deepEqual(misquoted(english, /“([^”]+)”/g), []);
+    assert.deepEqual(english.flatMap((dict) => Object.entries(dict).filter(([, text]) => text.includes('"')).map(([key]) => key)), [], "straight quotes");
   });
 
   it("keeps no entry the code never shows, in the console's dictionaries or the daemon's", () => {

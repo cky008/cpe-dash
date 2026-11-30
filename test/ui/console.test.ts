@@ -3020,7 +3020,7 @@ describe("the console on routers of other brands", () => {
       await page.click('[data-cellular="networkMode"] button');
       await page.waitUntil(isOpen("confirmDialog"), "the mode's confirmation");
       const modeText = await page.evaluate<string>(confirmText);
-      assert.match(modeText, /Switch to "4G only"/);
+      assert.match(modeText, /Switch to “4G only”/);
       assert.match(modeText, /more than 3 minutes after the change, FengSui puts this setting back/);
       assert.match(modeText, /never checked on a real router/);
       await page.click("#confirmOk");
