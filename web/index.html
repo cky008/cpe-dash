@@ -76,8 +76,8 @@
     <!-- 1. Login -->
     <main id="loginView" class="hidden relative min-h-dvh flex items-center justify-center p-6">
       <div class="absolute right-4 top-4 flex items-center gap-1">
-        <button type="button" data-action="toggle-locale" class="btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal text-base-content/70">
-          <svg class="ico text-base"><use href="#i-languages" /></svg><span data-locale-label>EN</span>
+        <button type="button" data-action="toggle-locale" class="btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal text-base-content/70" data-i18n-aria="nav.language_switch">
+          <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-languages" /></svg><span data-locale-label aria-hidden="true">EN</span>
         </button>
         <button type="button" data-action="open-appearance" class="btn btn-ghost btn-sm btn-square rounded-lg text-base-content/70" data-i18n-title="nav.appearance" data-i18n-aria="nav.appearance">
           <svg class="ico text-base"><use href="#i-palette" /></svg>
@@ -128,7 +128,7 @@
               <div class="text-[0.6875rem] faint num min-h-[1em]" id="versionLabel"></div>
             </div>
           </div>
-          <nav class="fs-seg ml-1 sm:ml-3 shrink-0" aria-label="views">
+          <nav class="fs-seg ml-1 sm:ml-3 shrink-0" data-i18n-aria="nav.views">
             <button type="button" data-view="dashboard" class="is-active" aria-current="page" data-i18n-aria="nav.dashboard"><svg class="ico"><use href="#i-activity" /></svg><span class="hidden lg:inline" data-i18n="nav.dashboard">控制台</span></button>
             <button type="button" data-view="sms"><svg class="ico"><use href="#i-message" /></svg><span class="hidden lg:inline" data-i18n="nav.sms">短信中心</span><span id="smsUnreadBadge" class="hidden badge badge-xs badge-secondary num rounded-full"></span></button>
           </nav>
@@ -138,7 +138,7 @@
             </button>
             <span id="sessionPill" class="fs-pill hidden md:inline-flex" data-tone="busy"><span class="fs-dot"></span><span data-role="text"></span></span>
             <span id="ssePill" class="fs-pill hidden"><span class="fs-dot"></span><span data-role="text"></span></span>
-            <button type="button" id="controlsBtn" data-action="open-controls" class="btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal" data-i18n-title="nav.controls">
+            <button type="button" id="controlsBtn" data-action="open-controls" class="btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal" data-i18n-title="nav.controls" data-i18n-aria="nav.controls">
               <svg class="ico text-base"><use href="#i-sliders" /></svg><span class="hidden 2xl:inline" data-i18n="nav.controls">控制</span>
             </button>
             <button type="button" id="alertsBtn" data-action="open-alerts" class="btn btn-ghost btn-sm btn-square rounded-lg relative" data-i18n-title="nav.alerts">
@@ -151,8 +151,8 @@
             <button type="button" id="privacyBtn" data-action="toggle-privacy" class="btn btn-ghost btn-sm btn-square rounded-lg">
               <svg class="ico text-base"><use href="#i-eye-off" /></svg>
             </button>
-            <button type="button" data-action="toggle-locale" class="btn btn-ghost btn-sm rounded-lg px-2 font-normal hidden sm:inline-flex" data-i18n-title="nav.language">
-              <svg class="ico text-base"><use href="#i-languages" /></svg><span class="text-xs" data-locale-label>EN</span>
+            <button type="button" data-action="toggle-locale" class="btn btn-ghost btn-sm rounded-lg px-2 font-normal hidden sm:inline-flex" data-i18n-title="nav.language" data-i18n-aria="nav.language_switch">
+              <svg class="ico text-base" aria-hidden="true" focusable="false"><use href="#i-languages" /></svg><span class="text-xs" data-locale-label aria-hidden="true">EN</span>
             </button>
             <button type="button" data-action="open-appearance" class="btn btn-ghost btn-sm btn-square rounded-lg" data-i18n-title="nav.appearance" data-i18n-aria="nav.appearance">
               <svg class="ico text-base"><use href="#i-palette" /></svg>

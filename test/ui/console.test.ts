@@ -1618,6 +1618,39 @@ describe("the console in a browser", () => {
     assert.equal(await page.evaluate<string | null>("document.getElementById('smsSidebar').getAttribute('aria-label')"), "Message filters");
   });
 
+  it("names its icon buttons themselves, not by a tooltip, and says why a lock cannot be done", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    const header = await page.evaluate<Record<string, string | null>>(`(() => {
+      const locale = [...document.querySelectorAll('[data-action="toggle-locale"]')];
+      return {
+        controls: document.getElementById('controlsBtn').getAttribute('aria-label'),
+        views: document.querySelector('#appView header nav').getAttribute('aria-label'),
+        locales: locale.map((b) => b.getAttribute('aria-label') + ' @' + b.getAttribute('lang')).join(' | '),
+      };
+    })()`);
+    // The language button is named in the language it switches to, and spoken in it
+    assert.deepEqual(header, { controls: "Controls", views: "Views", locales: "切换到中文 @zh-CN | 切换到中文 @zh-CN" });
+    await page.waitUntil("document.querySelectorAll('#neighborsCard tbody button').length > 0", "the nearby cells' lock buttons");
+    const locks = await page.evaluate<{ names: string[]; disabled: number; unexplained: number }>(`(() => {
+      const buttons = [...document.querySelectorAll('#neighborsCard tbody button')];
+      return {
+        names: [...new Set(buttons.map((b) => b.getAttribute('aria-label')))],
+        disabled: buttons.filter((b) => b.disabled).length,
+        // One that cannot lock says why, in a description a keyboard user reaches
+        unexplained: buttons.filter((b) => b.getAttribute('aria-disabled') === 'true' && !document.getElementById(b.getAttribute('aria-describedby') ?? '')?.textContent?.trim()).length,
+      };
+    })()`);
+    assert.deepEqual(locks, { names: ["Lock to this cell"], disabled: 0, unexplained: 0 });
+    // The SMS centre's round buttons are named before any conversation has been drawn
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('.fab-compose') !== null", "the SMS centre");
+    assert.deepEqual(
+      await page.evaluate<(string | null)[]>("[document.querySelector('.fab-compose').getAttribute('aria-label'), document.querySelector('#smsChatPane form button[type=submit]').getAttribute('aria-label')]"),
+      ["New message", "Send (⌘/Ctrl + Enter)"]
+    );
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

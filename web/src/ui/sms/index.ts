@@ -90,7 +90,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   // What the router's SMS interface can do: a button for a write it has no way to do is not offered
   const actions = (): SmsActions => smsActions(ctx.store.state.sms?.abilities);
   const canSend = (): boolean => !locked() && actions().send;
-  const fab = h("button", { class: "fab-compose btn btn-primary btn-circle size-13 absolute right-5 bottom-6 z-10", attrs: { type: "button" } }, icon("plus", "text-2xl"));
+  const fab = h("button", { class: "fab-compose btn btn-primary btn-circle size-13 absolute right-5 bottom-6 z-10", attrs: { type: "button", "aria-label": ctx.t("sms.new") } }, icon("plus", "text-2xl"));
   fab.addEventListener("click", () => shared.openCompose());
   const listHeader = h(
     "header",
@@ -115,6 +115,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     { class: "px-4 md:px-6 pb-4 pt-2 shrink-0" },
     h("div", { class: "composer mx-auto max-w-3xl" }, replyArea, h("div", { class: "flex items-center gap-2 pl-4 pr-2 pb-2" }, replyHint, replyMode, replySend))
   );
+  // Named from the start: it is only an arrow, and the first conversation may not have drawn yet
+  replySend.setAttribute("aria-label", ctx.t("chat.send"));
   const nonDialable = h("div", { class: "px-6 py-4 text-xs muted flex items-center justify-center gap-1.5" });
   const chatHeader = h("header", { class: "px-4 md:px-6 pt-4 pb-3 flex items-center gap-3 shrink-0 border-b border-base-content/[0.06]" });
   const chatEmpty = h("div", { class: "flex-1 flex flex-col items-center justify-center gap-5 p-8 text-center anim-fade" });
@@ -623,6 +625,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     // A placeholder goes once typing starts, and some readers and voice control ignore it: a name of its own
     replyArea.setAttribute("aria-label", replyArea.placeholder);
     replySend.title = ctx.t("chat.send");
+    replySend.setAttribute("aria-label", replySend.title);
     syncComposer();
   };
 

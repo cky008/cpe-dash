@@ -12,6 +12,8 @@ import { cardHead, emptyState, unavailableState } from "./widgets.ts";
 import { withHelp } from "./help.ts";
 
 type RatFilter = "all" | "LTE" | "NR";
+// Numbers the hidden reasons under the lock buttons that cannot lock, for their ids
+let lockReasons = 0;
 
 function safeBand(band: string): number | null {
   try {
@@ -82,9 +84,18 @@ export function mountNeighbors(ctx: AppContext): void {
       icon("lock"),
       h("span", { class: "hidden lg:inline" }, ctx.t("nb.lock"))
     );
-    lockBtn.disabled = !lockable;
+    // Below lg the word is hidden, so the name is set here. A lock it cannot do stays focusable
+    // (aria-disabled, not disabled), so the reason in its description reaches the keyboard too
+    lockBtn.setAttribute("aria-label", ctx.t("nb.lock"));
+    if (!lockable) {
+      const why = h("span", { class: "sr-only", attrs: { id: `nb-lock-why-${++lockReasons}` } }, lockBtn.title);
+      lockBtn.append(why);
+      lockBtn.setAttribute("aria-describedby", why.id);
+      lockBtn.setAttribute("aria-disabled", "true");
+      lockBtn.classList.add("opacity-50", "cursor-not-allowed");
+    }
     lockBtn.addEventListener("click", () => {
-      if (band === null) return;
+      if (band === null || !lockable) return;
       openCellLock(ctx, { rat: cell.rat, band, arfcn: cell.arfcn, pci: cell.pci });
     });
     return h(

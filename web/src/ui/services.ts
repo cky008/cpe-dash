@@ -268,6 +268,8 @@ export function applyI18n(tr: Translator<MessageKey>, root: ParentNode = documen
   }
   for (const el of root.querySelectorAll<HTMLElement>("[data-locale-label]")) {
     el.textContent = tr.locale === "zh-CN" ? "EN" : "中";
+    // Its name ("Switch to English" / "切换到中文") is in the language it switches to, so it is read in that voice
+    el.closest("button")?.setAttribute("lang", tr.locale === "zh-CN" ? "en" : "zh-CN");
   }
   document.documentElement.lang = tr.locale;
   document.title = tr.t("app.title");
