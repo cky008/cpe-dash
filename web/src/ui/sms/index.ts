@@ -513,6 +513,14 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     try {
       const res = await ctx.api.smsDelete(uids);
       ctx.toast(ctx.t(res.trashDays > 0 ? "toast.deleted_to_trash" : "toast.deleted"), "success");
+      // The conversation is gone: close it, rather than stay on an empty one whose reply box still works
+      if (selectedKey !== null && shownKey === selectedKey && thread?.threadKey === detail.threadKey) {
+        selectedKey = null;
+        shownKey = null;
+        thread = null;
+        view.dataset["mobileView"] = "list";
+        renderConversation({ preserveScroll: false });
+      }
       await reload();
     } catch (err) {
       ctx.toast(ctx.describeError(err), "error");

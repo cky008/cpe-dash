@@ -1928,6 +1928,10 @@ describe("the console in a browser", () => {
       await page.click("#confirmOk");
       // One request named every message of the conversation
       await until(() => sms.listTrash().length === trashed + bubbles, "the whole conversation in Recently deleted");
+      // The conversation is closed, not left open with no messages and a reply box
+      await page.waitUntil("[...document.querySelectorAll('#smsChatPane .bubble')].every((b) => b.offsetParent === null)", "the conversation closed");
+      assert.match(await page.evaluate<string>("document.getElementById('smsChatPane').textContent"), /No conversation selected/);
+      assert.equal(await page.evaluate<number>("document.querySelectorAll('#smsListPane .is-active').length"), 0);
       // Put the conversation back for the tests after this one (FengSui's own copies)
       await sms.restoreMessages({ uids: sms.listTrash().slice(0, bubbles).map((m) => m.uid) });
     } finally {
