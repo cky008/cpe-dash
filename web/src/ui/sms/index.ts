@@ -780,6 +780,11 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     }
   });
   renderAll();
+  // Loaded by the switch to this view, which could only focus the empty view: hand it to the heading (A16)
+  if (document.activeElement === view) {
+    listTitle.tabIndex = -1;
+    listTitle.focus({ preventScroll: true });
+  }
   if (visible) {
     void loadReference();
     void reload();
