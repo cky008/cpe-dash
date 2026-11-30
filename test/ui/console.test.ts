@@ -414,6 +414,8 @@ describe("the console in a browser", () => {
 
   it("reads the signal bars out and shows how old the nearby cells and devices are on a phone", async () => {
     await signIn(page, live(), PHONE);
+    // The card has its labels before the first reading; the bars come with it
+    await page.waitUntil(`document.querySelector('#operatorCard [role="img"]') !== null`, "the signal bars");
     const bars = await page.evaluate<{ role: string | null; label: string | null }>("(() => { const el = document.querySelector('#operatorCard [role=\"img\"]'); return { role: el?.getAttribute('role') ?? null, label: el?.getAttribute('aria-label') ?? null }; })()");
     assert.match(bars.label ?? "", /^Signal [0-4] of 4 bars$/);
     for (const card of ["neighborsCard", "topologyCard"]) {
