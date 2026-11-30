@@ -39,6 +39,25 @@ docker exec cpe-dash node dist/cli.js backup
 
 Backup files remain encrypted. Copy the backup directory to another drive or machine, and **store the key separately**.
 
+Each run adds a folder. Add `--keep <n>` to delete all but the newest `n` backups in that folder once the new one is complete (other files and folders there are left alone):
+
+```bash
+docker exec cpe-dash node dist/cli.js backup --keep 14
+```
+
+`doctor` says how many backups are in `data/backups/` and how much space they take, and warns once there are more than 30 or more than 200 MiB. It also lists copies of the data files kept aside for more than 30 days (`*.before-restore-*`, `*.replaced-*`, `*.recovered-*`, `*.unreadable-*`): delete them once nothing needs them, but keep an `*.unreadable-*` copy until you have tried `rekey` with the old key.
+
+### Back up every night
+
+A backup in `data/backups/` is on the same disk as the data, so a failed disk or a deleted folder takes both. Run it from the host's scheduler and copy the folder to another disk. Replace both paths with your own:
+
+```bash
+# /etc/cron.d/fengsui-backup: every night at 03:30, keep 14 backups, copy them to another disk
+30 3 * * * root docker exec cpe-dash node dist/cli.js backup --keep 14 >/dev/null && rsync -a --delete /path/to/cpe-dash/data/backups/ /mnt/other-disk/fengsui-backups/
+```
+
+On a Synology NAS, use **Control Panel → Task Scheduler → Create → Scheduled Task → User-defined script**, run as `root`, with the same command (without the `30 3 * * * root` part), and a destination such as a USB disk (`/volumeUSB1/usbshare/fengsui-backups/`). `rsync --delete` makes the destination folder match `data/backups/`, so give it a folder of its own.
+
 ## Restore data
 
 Stop the daemon before restoring data:

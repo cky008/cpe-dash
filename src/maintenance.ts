@@ -126,6 +126,66 @@ export interface DoctorOptions {
   /** Startup notices (secrets that fall back to CPE_PASSWORD), reported as warnings. */
   notices: ReadonlyArray<string>;
   fetchImpl?: typeof fetch;
+  now?: () => number;
+}
+
+/** More backups than this in `data/backups/`, or more bytes, draw a warning to prune them (`backup --keep`). */
+export const MANY_BACKUPS = 30;
+export const MANY_BACKUP_BYTES = 200 * 1024 * 1024;
+/** Copies of the stores kept aside (moved aside, replaced by a restore or a rekey) older than this are listed. */
+export const OLD_COPY_MS = 30 * 24 * 60 * 60 * 1000;
+
+const BACKUP_FOLDER = /^fengsui-backup-\d{8}T\d{6}Z$/;
+const KEPT_ASIDE = /\.(?:unreadable|before-restore|replaced|recovered)-(\d+)$/;
+
+/** The backups `backup` made in `outDir` (folders it named, holding a manifest), newest first. */
+export function listBackups(outDir: string): string[] {
+  try {
+    return fs
+      .readdirSync(outDir)
+      .filter((name) => BACKUP_FOLDER.test(name) && fs.existsSync(path.join(outDir, name, "manifest.json")))
+      .sort()
+      .reverse();
+  } catch {
+    return [];
+  }
+}
+
+/** Delete all but the newest `keep` backups in `outDir`; anything else in the folder is left alone. */
+export function pruneBackups(outDir: string, keep: number): string[] {
+  if (!Number.isSafeInteger(keep) || keep < 1) throw new Error(`Keep at least one backup (got ${keep})`);
+  const removed = listBackups(outDir).slice(keep);
+  for (const name of removed) fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
+  return removed;
+}
+
+function folderBytes(dir: string): number {
+  let total = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isFile()) total += fs.statSync(path.join(dir, entry.name)).size;
+  }
+  return total;
+}
+
+function mib(bytes: number): string {
+  return (bytes / (1024 * 1024)).toFixed(1);
+}
+
+/** Copies of the stores kept beside them (`<store>.<label>-<ms>`) for longer than OLD_COPY_MS, oldest first. */
+function oldCopies(config: DataConfig, now: number): string[] {
+  const names = new Set(dataFiles(config).map((file) => path.basename(file.path)));
+  const dir = path.dirname(config.stateFile);
+  let entries: string[];
+  try {
+    entries = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  return entries
+    .map((name) => ({ name, match: KEPT_ASIDE.exec(name) }))
+    .filter(({ name, match }) => match !== null && names.has(name.slice(0, match.index)) && now - Number(match[1]) > OLD_COPY_MS)
+    .sort((a, b) => Number(a.match?.[1]) - Number(b.match?.[1]))
+    .map(({ name }) => name);
 }
 
 /** Offline health report: configuration, data directory, stores and the running daemon. Never logs in. */
@@ -188,6 +248,27 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     }
   }
 
+  // A backup next to the data it copies goes with it when the disk does: say how many there are and where
+  const backupsDir = path.join(dataDir, "backups");
+  const backups = listBackups(backupsDir);
+  if (backups.length > 0) {
+    const bytes = backups.reduce((sum, name) => sum + folderBytes(path.join(backupsDir, name)), 0);
+    const label = `${backups.length} backup(s) in ${backupsDir} (${mib(bytes)} MiB, newest ${backups[0]})`;
+    checks.push(
+      backups.length > MANY_BACKUPS || bytes > MANY_BACKUP_BYTES
+        ? { level: "warn", label, hint: "keep the newest few: cpe-dash backup --keep 7" }
+        : { level: "info", label, hint: "they are on the same disk as the data: copy them to another one" }
+    );
+  }
+  const old = oldCopies(config, (opts.now ?? Date.now)());
+  if (old.length > 0) {
+    checks.push({
+      level: "info",
+      label: `${old.length} copy(ies) of the stores kept aside for more than ${OLD_COPY_MS / 86_400_000} days (oldest ${old[0]})`,
+      hint: "delete them once nothing needs them (cpe-dash rekey still recovers a copy moved aside after a key change)",
+    });
+  }
+
   if (config.trustedProxies.some((p) => p === "0.0.0.0/0" || p === "::/0")) {
     checks.push({ level: "warn", label: "TRUSTED_PROXIES trusts every address: anyone can forge X-Forwarded-For and dodge the login rate limit" });
   }
@@ -227,9 +308,13 @@ export interface BackupManifest {
 
 /**
  * Copy the encrypted stores (still encrypted) into `<outDir>/fengsui-backup-<time>/` with a manifest
- * of sizes and SHA-256 sums. Safe next to a running daemon: every store is replaced atomically.
+ * of sizes and SHA-256 sums. Safe next to a running daemon: every store is replaced atomically. With
+ * `keep`, only the newest `keep` backups in `outDir` stay afterwards.
  */
-export function backupDataDir(config: DataConfig, opts: { outDir?: string; now?: () => number } = {}): { dir: string; manifest: BackupManifest } {
+export function backupDataDir(
+  config: DataConfig,
+  opts: { outDir?: string; now?: () => number; keep?: number } = {}
+): { dir: string; manifest: BackupManifest; pruned: string[] } {
   const now = (opts.now ?? Date.now)();
   const outDir = opts.outDir ?? path.join(path.dirname(config.stateFile), "backups");
   const dir = path.join(outDir, `fengsui-backup-${stamp(now)}`);
@@ -245,7 +330,9 @@ export function backupDataDir(config: DataConfig, opts: { outDir?: string; now?:
   }
   const manifest: BackupManifest = { format: 1, createdAtIso: new Date(now).toISOString(), fengsuiVersion: FENGSUI_VERSION, files };
   fs.writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
-  return { dir, manifest };
+  // Pruned only once the new backup is complete, so a failed one never costs an old one
+  const pruned = opts.keep === undefined ? [] : pruneBackups(outDir, opts.keep);
+  return { dir, manifest, pruned };
 }
 
 function withDataDirectoryLock<T>(config: DataConfig, work: () => T): T {

@@ -39,6 +39,25 @@ docker exec cpe-dash node dist/cli.js backup
 
 备份文件仍然是加密的。把它复制到另一块硬盘或另一台机器上，**密钥另外单独保存**。
 
+每运行一次多一个文件夹。加上 `--keep <n>`，新备份写完之后只留这个文件夹里最新的 `n` 份，更早的删掉（文件夹里别的文件和文件夹不动）：
+
+```bash
+docker exec cpe-dash node dist/cli.js backup --keep 14
+```
+
+`doctor` 会说 `data/backups/` 里有几份备份、占多少空间，超过 30 份或 200 MiB 时给出警告；还会列出放在一边超过 30 天的数据文件副本（`*.before-restore-*`、`*.replaced-*`、`*.recovered-*`、`*.unreadable-*`）：确认用不着了再删，`*.unreadable-*` 要先用旧密钥试过 `rekey`。
+
+### 每晚自动备份
+
+`data/backups/` 里的备份和数据在同一块硬盘上，硬盘坏了或者文件夹被删，两样一起没了。用宿主机的定时任务来跑，再把备份文件夹复制到另一块硬盘。把两个路径换成你自己的：
+
+```bash
+# /etc/cron.d/fengsui-backup：每晚 03:30 备份，保留 14 份，复制到另一块硬盘
+30 3 * * * root docker exec cpe-dash node dist/cli.js backup --keep 14 >/dev/null && rsync -a --delete /path/to/cpe-dash/data/backups/ /mnt/other-disk/fengsui-backups/
+```
+
+群晖上用 **控制面板 → 任务计划 → 新增 → 计划的任务 → 用户定义的脚本**，用户选 `root`，命令同上（去掉开头的 `30 3 * * * root`），目标可以是 USB 硬盘（`/volumeUSB1/usbshare/fengsui-backups/`）。`rsync --delete` 会让目标文件夹和 `data/backups/` 保持一致，所以给它一个专用的文件夹。
+
 ## 恢复
 
 恢复要先停止守护进程：

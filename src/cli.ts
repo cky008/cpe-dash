@@ -43,6 +43,8 @@ export interface ParsedCliCommand {
   envPath?: string;
   /** `backup --out <dir>` */
   outDir?: string;
+  /** `backup --keep <n>`: afterwards, only the newest n backups stay in the folder. */
+  keep?: number;
   /** `restore <backup dir>` */
   target?: string;
   /** `rekey --old-key-stdin`: read the previous DATA_ENCRYPTION_KEY from stdin instead of FENGSUI_OLD_DATA_KEY. */
@@ -58,6 +60,7 @@ export function parseCliCommand(argv: ReadonlyArray<string>): ParsedCliCommand {
   let mode: CliMode = "serve";
   let envPath: string | undefined;
   let outDir: string | undefined;
+  let keep: number | undefined;
   let target: string | undefined;
   let oldKeyStdin = false;
   let plaintext = false;
@@ -78,6 +81,13 @@ export function parseCliCommand(argv: ReadonlyArray<string>): ParsedCliCommand {
     }
     if (arg === "--out" && mode === "backup" && typeof args[i + 1] === "string") {
       outDir = args[i + 1];
+      i += 1;
+      continue;
+    }
+    if (arg === "--keep" && mode === "backup") {
+      const value = args[i + 1] ?? "";
+      if (!/^[1-9]\d{0,3}$/.test(value)) throw new Error('"--keep" takes how many backups to keep, 1 to 9999: cpe-dash backup --keep 7');
+      keep = Number(value);
       i += 1;
       continue;
     }
@@ -112,7 +122,7 @@ export function parseCliCommand(argv: ReadonlyArray<string>): ParsedCliCommand {
   }
   if (mode === "restore" && target === undefined) throw new Error('"restore" needs the backup directory: cpe-dash restore <dir>');
 
-  return { mode, envPath, warnings, ...(outDir ? { outDir } : {}), ...(target ? { target } : {}), ...(oldKeyStdin ? { oldKeyStdin } : {}), ...(plaintext ? { plaintext } : {}) };
+  return { mode, envPath, warnings, ...(outDir ? { outDir } : {}), ...(keep ? { keep } : {}), ...(target ? { target } : {}), ...(oldKeyStdin ? { oldKeyStdin } : {}), ...(plaintext ? { plaintext } : {}) };
 }
 
 /** A second daemon on the same data directory would run its own CPE scheduler next to ours. */
@@ -475,7 +485,9 @@ export function formatCliHelp(): string {
     "  cpe-dash [serve] [--env <path>]   Start the daemon: Web dashboard, REST API, SSE and HTTP MCP (/mcp)",
     "  cpe-dash mcp [--env <path>]       Stdio MCP bridge for local agents, forwarding to the daemon's /mcp",
     "  cpe-dash doctor [--env <path>]    Offline self-check: config, data directory, stores, running daemon",
-    "  cpe-dash backup [--out <dir>]     Copy the encrypted stores with a checksum manifest (daemon may run)",
+    "  cpe-dash backup [--out <dir>] [--keep <n>]",
+    "                                    Copy the encrypted stores with a checksum manifest (daemon may run);",
+    "                                    --keep: then delete all but the newest n backups in that folder",
     "  cpe-dash restore <dir>            Put a backup back (daemon stopped; replaced files are kept)",
     "  cpe-dash rekey [--old-key-stdin]  Re-encrypt under the current DATA_ENCRYPTION_KEY and recover copies",
     "                                    moved aside after a key change (old key: FENGSUI_OLD_DATA_KEY or stdin)",
@@ -562,8 +574,9 @@ export async function runMaintenance(
       return checks.some((c) => c.level === "error") ? 1 : 0;
     }
     if (cmd.mode === "backup") {
-      const { dir, manifest } = backupDataDir(config, { outDir: cmd.outDir });
+      const { dir, manifest, pruned } = backupDataDir(config, { outDir: cmd.outDir, ...(cmd.keep ? { keep: cmd.keep } : {}) });
       write(`Backed up ${manifest.files.map((f) => f.name).join(", ") || "nothing (no data yet)"} to ${dir}`);
+      if (pruned.length > 0) write(`Deleted ${pruned.length} older backup(s): ${pruned.join(", ")}`);
       return 0;
     }
     if (cmd.mode === "restore") {

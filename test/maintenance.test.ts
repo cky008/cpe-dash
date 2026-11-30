@@ -7,7 +7,7 @@ import { parseCliCommand, runCli, runMaintenance } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { ConsoleSettings } from "../src/console-settings.ts";
 import { PlaintextStoreError, StorageCipher, quarantinedSince } from "../src/encrypted-file.ts";
-import { DataDirectoryBusyError, backupDataDir, formatDoctorReport, inspectDataFiles, rekeyDataDir, replaceFile, restoreDataDir, runDoctor } from "../src/maintenance.ts";
+import { DataDirectoryBusyError, MANY_BACKUPS, OLD_COPY_MS, backupDataDir, formatDoctorReport, inspectDataFiles, listBackups, pruneBackups, rekeyDataDir, replaceFile, restoreDataDir, runDoctor } from "../src/maintenance.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 function setup(extraEnv = "") {
@@ -181,6 +181,90 @@ describe("cpe-dash backup / restore", () => {
       assert.deepEqual([reload().disabledWrites.length, reload().cpe?.username], [0, "admin"], "the old file: every implemented write on");
       assert.deepEqual(restoreDataDir(fx.config, after.dir, { now: () => 2 }).restored, ["settings.json"]);
       assert.deepEqual(reload().disabledWrites.map((d) => [d.model, d.feature]), [["B535-232", "reboot"]], "the new file: what was off stays off");
+    } finally {
+      fx.cleanup();
+    }
+  });
+});
+
+describe("keeping backups in check", () => {
+  it("keeps the newest n backups with --keep, after the new one is complete, and leaves anything else in the folder alone", () => {
+    const fx = setup();
+    try {
+      new StorageCipher("new_key").writeJsonFile(fx.files.contacts, { version: 1, contacts: [] });
+      const out = path.join(fx.dir, "out");
+      const at = (iso: string) => () => Date.parse(iso);
+      backupDataDir(fx.config, { outDir: out, now: at("2026-11-01T03:30:00.000Z") });
+      backupDataDir(fx.config, { outDir: out, now: at("2026-11-02T03:30:00.000Z") });
+      // Not backup's own: a folder of the owner's, one without a manifest, a file
+      fs.mkdirSync(path.join(out, "mine"));
+      fs.mkdirSync(path.join(out, "fengsui-backup-20261031T033000Z"));
+      fs.writeFileSync(path.join(out, "notes.txt"), "x");
+      const third = backupDataDir(fx.config, { outDir: out, now: at("2026-11-03T03:30:00.000Z"), keep: 2 });
+      assert.deepEqual(third.pruned, ["fengsui-backup-20261101T033000Z"]);
+      assert.deepEqual(listBackups(out), ["fengsui-backup-20261103T033000Z", "fengsui-backup-20261102T033000Z"]);
+      assert.deepEqual(fs.readdirSync(out).sort(), ["fengsui-backup-20261031T033000Z", "fengsui-backup-20261102T033000Z", "fengsui-backup-20261103T033000Z", "mine", "notes.txt"]);
+      assert.deepEqual(pruneBackups(out, 5), []);
+      assert.throws(() => pruneBackups(out, 0), /Keep at least one backup/);
+      assert.deepEqual(listBackups(path.join(fx.dir, "none")), []);
+      // Without keep, nothing is deleted
+      assert.deepEqual(backupDataDir(fx.config, { outDir: out, now: at("2026-11-04T03:30:00.000Z") }).pruned, []);
+      assert.equal(listBackups(out).length, 3);
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("says in doctor how many backups share the data's disk, warns when they pile up, and lists old copies kept aside", async () => {
+    const fx = setup();
+    try {
+      new StorageCipher("new_key").writeJsonFile(fx.files.contacts, { version: 1, contacts: [] });
+      const now = Date.parse("2026-12-15T00:00:00.000Z");
+      let report = formatDoctorReport(await runDoctor(fx.config, { notices: [], now: () => now }));
+      assert.doesNotMatch(report, /backup\(s\)|kept aside/, "nothing to say yet");
+
+      const backups = path.join(fx.dataDir, "backups");
+      backupDataDir(fx.config, { now: () => Date.parse("2026-12-14T03:30:00.000Z") });
+      backupDataDir(fx.config, { now: () => Date.parse("2026-12-15T03:30:00.000Z") });
+      const old = now - OLD_COPY_MS - 1000;
+      fs.writeFileSync(`${fx.files.state}.before-restore-${old}`, "{}");
+      fs.writeFileSync(`${fx.files.contacts}.replaced-${now - 1000}`, "{}");
+      fs.writeFileSync(path.join(fx.dataDir, `other.json.replaced-${old}`), "{}");
+      report = formatDoctorReport(await runDoctor(fx.config, { notices: [], now: () => now }));
+      assert.match(report, new RegExp(`· 2 backup\\(s\\) in ${backups.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\([\\d.]+ MiB, newest fengsui-backup-20261215T033000Z\\)\\n    → they are on the same disk as the data: copy them to another one`));
+      assert.match(report, new RegExp(`· 1 copy\\(ies\\) of the stores kept aside for more than 30 days \\(oldest state\\.json\\.before-restore-${old}\\)\\n    → delete them once nothing needs them`));
+
+      for (let day = 0; day < MANY_BACKUPS; day++) {
+        backupDataDir(fx.config, { now: () => Date.parse("2026-10-01T03:30:00.000Z") + day * 86_400_000 });
+      }
+      const checks = await runDoctor(fx.config, { notices: [], now: () => now });
+      const pile = checks.find((c) => c.label.startsWith(`${MANY_BACKUPS + 2} backup(s)`));
+      assert.equal(pile?.level, "warn");
+      assert.equal(pile?.hint, "keep the newest few: cpe-dash backup --keep 7");
+      assert.ok(!checks.some((c) => c.level === "error"), "a warning, not an error");
+    } finally {
+      fx.cleanup();
+    }
+  });
+
+  it("parses --keep and runs it", async () => {
+    assert.deepEqual(parseCliCommand(["node", "cli", "backup", "--keep", "7"]), { mode: "backup", envPath: undefined, warnings: [], keep: 7 });
+    for (const bad of [["--keep"], ["--keep", "0"], ["--keep", "x"], ["--keep", "-1"], ["--keep", "10000"]]) {
+      assert.throws(() => parseCliCommand(["node", "cli", "backup", ...bad]), /"--keep" takes how many backups to keep/, bad.join(" "));
+    }
+    assert.throws(() => parseCliCommand(["node", "cli", "doctor", "--keep", "7"]), /Unknown CLI argument "--keep"/);
+    const fx = setup();
+    const lines: string[] = [];
+    try {
+      new StorageCipher("new_key").writeJsonFile(fx.files.contacts, { version: 1, contacts: [] });
+      const out = path.join(fx.dir, "out");
+      backupDataDir(fx.config, { outDir: out, now: () => Date.parse("2026-01-01T00:00:00.000Z") });
+      const code = await runMaintenance({ mode: "backup", envPath: fx.envPath, warnings: [], outDir: out, keep: 1 }, (line) => {
+        lines.push(line);
+      });
+      assert.equal(code, 0);
+      assert.equal(lines.at(-1), "Deleted 1 older backup(s): fengsui-backup-20260101T000000Z");
+      assert.equal(listBackups(out).length, 1);
     } finally {
       fx.cleanup();
     }

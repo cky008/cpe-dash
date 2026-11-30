@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Added
 - **The console can go on a phone's home screen.** It now has a web app manifest and home-screen icons drawn from the logo, so iPhone and iPad add it with Add to Home Screen, and Chrome and Edge offer to install it when it is opened over HTTPS; it then opens in its own window. The daemon serves the manifest as `application/manifest+json`. The Dashboard page of the guide says how, and why the address should stay the same.
+- **`backup --keep <n>` keeps the newest backups only, and `doctor` says when they pile up.** Backups and copies kept aside only ever grew. With `--keep`, a backup deletes all but the newest `n` in its folder once it is complete; `doctor` lists the backups in `data/backups/` (warning past 30 or 200 MiB) and copies of the data files kept aside for more than 30 days. The backup guide adds a nightly backup from cron or Synology's Task Scheduler that copies the backups to another disk.
 
 ### Changed
 - **The console opens from the browser's cache after the first visit.** The daemon let the browser keep the console's content-hashed scripts and styles for an hour only, with nothing to check them against afterwards. It now keeps content-hashed files for a year as immutable, since a new build gives them new names, and answers a repeat request for any other file with `304 Not Modified` when it has not changed (a weak `ETag`). Each file is read once, until it changes on disk.
