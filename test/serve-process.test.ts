@@ -4,7 +4,7 @@ import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { holdProcessOpen } from "../src/cli.ts";
+import { SHUTDOWN_DEADLINE_MS, holdProcessOpen, serveShutdown } from "../src/cli.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 const cliPath = path.resolve(process.cwd(), "src", "cli.ts");
@@ -62,5 +62,52 @@ describe("serve process", () => {
     release();
     const after = process.getActiveResourcesInfo().filter((r) => r === "Timeout").length;
     assert.equal(after, before - 1);
+  });
+});
+
+describe("serve shutdown", () => {
+  function recorder() {
+    const exits: number[] = [];
+    const lines: string[] = [];
+    return { exits, lines, opts: { exit: (code: number) => exits.push(code), log: (line: string) => lines.push(line) } };
+  }
+
+  it("closes once and exits with code 0", async () => {
+    const r = recorder();
+    let closes = 0;
+    const shutdown = serveShutdown(async () => {
+      closes += 1;
+    }, r.opts);
+    assert.equal(shutdown.started, false);
+    await Promise.all([shutdown.run("Received SIGTERM"), shutdown.run("Received SIGINT")]);
+    assert.equal(shutdown.started, true);
+    assert.equal(closes, 1);
+    assert.deepEqual(r.exits, [0]);
+    assert.match(r.lines[0] ?? "", /Received SIGTERM, flushing encrypted state/);
+  });
+
+  it("still exits when a close step throws, with code 1", async () => {
+    const r = recorder();
+    await serveShutdown(() => Promise.reject(new Error("ENOSPC: no space left on device")), r.opts).run("Received SIGTERM");
+    assert.deepEqual(r.exits, [1]);
+    assert.match(r.lines.join("\n"), /Shutdown error: ENOSPC/);
+  });
+
+  it("exits at the deadline when closing hangs, inside the compose grace", async () => {
+    assert.ok(SHUTDOWN_DEADLINE_MS < 15_000, "before stop_grace_period sends SIGKILL");
+    const r = recorder();
+    let finish: () => void = () => undefined;
+    const run = serveShutdown(() => new Promise<void>((resolve) => (finish = resolve)), { ...r.opts, deadlineMs: 20 }).run("Received SIGTERM");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.deepEqual(r.exits, [1]);
+    assert.match(r.lines.join("\n"), /not done after 0s/);
+    finish();
+    await run;
+  });
+
+  it("keeps a non-zero code it was asked for", async () => {
+    const r = recorder();
+    await serveShutdown(() => Promise.resolve(), r.opts).run("Uncaught exception", 1);
+    assert.deepEqual(r.exits, [1]);
   });
 });

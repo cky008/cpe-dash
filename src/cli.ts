@@ -639,20 +639,16 @@ export async function runCli(argv: ReadonlyArray<string> = process.argv): Promis
   // `exit` listeners run synchronously (also after uncaught errors); graceful paths use close()
   process.once("exit", () => stack.releaseLocks());
 
-  let shuttingDown = false;
-  const shutdown = async (signal: string): Promise<void> => {
-    if (shuttingDown) return;
-    shuttingDown = true;
-    process.stdout.write(`[fengsui] Received ${signal}, flushing encrypted state and closing server...\n`);
-    await stack.close();
-    process.exit(0);
-  };
+  const shutdown = serveShutdown(() => stack.close(), {
+    exit: (code) => process.exit(code),
+    log: (line) => process.stdout.write(`${line}\n`),
+  });
   // Registered before startup: a docker stop during startup must still log out of the CPE and flush
-  process.once("SIGINT", () => void shutdown("SIGINT"));
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  process.once("SIGINT", () => void shutdown.run("Received SIGINT"));
+  process.once("SIGTERM", () => void shutdown.run("Received SIGTERM"));
 
   const boundAddress = await startServeDaemon(stack);
-  if (shuttingDown) return;
+  if (shutdown.started) return;
   // Without the web server nothing else holds the process open: every timer of the daemon is unref'd, so Node would
   // exit (code 0) right after the start. This one keeps it serving until a signal's shutdown exits.
   if (!boundAddress) holdProcessOpen();
@@ -674,6 +670,58 @@ export async function runCli(argv: ReadonlyArray<string> = process.argv): Promis
   process.stdout.write(
     `[fengsui] ${smsSummary}, alerts=${stack.alertEngine?.enabled ? "on" : "off"}, telegram=${stack.telegramBot ? "on" : "off"}, webhook=${stack.webhook ? "on" : "off"}, lockRollback=${rollbackMs > 0 ? `${rollbackMs / 60_000}min` : "off"}, wanReconnect=${redialMs > 0 ? `${redialMs / 60_000}min` : "off"}\n`
   );
+}
+
+/**
+ * How long `serve`'s shutdown may take before the process exits anyway: inside Docker Compose's
+ * `stop_grace_period: 15s` (and `docker run --stop-timeout 15`), so the exit is the daemon's own and
+ * never a SIGKILL halfway through writing a file.
+ */
+export const SHUTDOWN_DEADLINE_MS = 12_000;
+
+export interface ServeShutdown {
+  /** Close everything once (later calls do nothing), then exit with `code`, or 1 if closing failed. */
+  run(reason: string, code?: number): Promise<void>;
+  /** Whether a shutdown has begun. */
+  readonly started: boolean;
+}
+
+/**
+ * `serve`'s shutdown: close the services, then exit. A step that throws (a disk that is full or
+ * read-only, say) is logged and the exit still comes, with code 1; a close that takes longer than
+ * `deadlineMs` exits anyway, also with code 1, rather than wait for the container's SIGKILL.
+ */
+export function serveShutdown(
+  close: () => Promise<void>,
+  opts: { exit: (code: number) => void; log: (line: string) => void; deadlineMs?: number }
+): ServeShutdown {
+  const deadlineMs = opts.deadlineMs ?? SHUTDOWN_DEADLINE_MS;
+  let started = false;
+  return {
+    get started() {
+      return started;
+    },
+    async run(reason: string, code = 0): Promise<void> {
+      if (started) return;
+      started = true;
+      opts.log(`[fengsui] ${reason}, flushing encrypted state and closing server...`);
+      // Not unref'd: it must still fire when the close waits on something that does not hold the process open
+      const deadline = setTimeout(() => {
+        opts.log(`[fengsui] Shutdown still not done after ${Math.round(deadlineMs / 1000)}s, exiting without waiting for the rest`);
+        opts.exit(code === 0 ? 1 : code);
+      }, deadlineMs);
+      let exitCode = code;
+      try {
+        await close();
+      } catch (err) {
+        opts.log(`[fengsui] Shutdown error: ${err instanceof Error ? err.message : String(err)}`);
+        if (exitCode === 0) exitCode = 1;
+      } finally {
+        clearTimeout(deadline);
+      }
+      opts.exit(exitCode);
+    },
+  };
 }
 
 /**
