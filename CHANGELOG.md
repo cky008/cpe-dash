@@ -243,6 +243,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 ### Documentation
 - **The English README says when a lock is undone.** It said FengSui "can undo" a lock that cuts the internet; it now says that this takes self-healing (Settings → General, or `LOCK_ROLLBACK_AFTER_MIN`), and that on a model nobody has verified yet a lock is undone after 3 minutes even with it off. The Chinese README says the same.
 - **Contributors sign a short Contributor Licence Agreement ([CLA.md](CLA.md)).** CONTRIBUTING used to license contributions under PolyForm Noncommercial only, which left the author no right to include them in the commercial licences the README offers. Contributors now keep their copyright and grant the author the right to sublicense their contributions, commercially too; CONTRIBUTING and both READMEs say so.
+- **How the Contributor Licence Agreement is signed.** [docs/dev/cla.md](docs/dev/cla.md) sets out the one-time setup of CLA Assistant, which asks contributors to sign on their first pull request, and what to do when the agreement changes.
 
 ### Tests
 - **The coverage gate counts branches too.** Statements, lines and functions had to stay at 90 % or more, branches did not, though a parser's or an error path's worth is mostly in its branches (an error code, a missing field). Branches now have the same 90 % floor (92 % today).

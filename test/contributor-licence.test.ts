@@ -33,4 +33,16 @@ describe("Contributor licence agreement", () => {
       assert.match(licence, /\]\(CLA\.md\)/, readme);
     }
   });
+
+  it("says in the developer notes how the agreement is signed on pull requests and kept the same as the copy signed", () => {
+    const setup = read("docs/dev/cla.md");
+    assert.match(setup, /\]\(\.\.\/\.\.\/CLA\.md\)/);
+    // CLA Assistant reads the agreement from a Gist, so the copy in the repository and the one signed must not drift
+    assert.match(setup, /Gist/);
+    assert.match(setup, /仓库里的 `CLA\.md` 和 Gist 必须一致/);
+    // Neither the author nor a bot can sign
+    assert.match(setup, /`cky008` 和 `\*\[bot\]`/);
+    assert.match(read("docs/dev/README.md"), /\| \[cla\.md\]\(cla\.md\) \|/);
+  });
 });
+

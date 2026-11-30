@@ -13,6 +13,7 @@
 | [api.md](api.md) | `docs/PHASE2_BACKEND_CONTRACT.md` | REST / SSE / MCP 接口契约：路由、请求与返回字段、错误码、SSE 事件、MCP 工具 | 增加或改动路由、事件、工具或错误码时；[`test/contract-manifest.test.ts`](../../test/contract-manifest.test.ts) 检查每一项都写到了。给用户看的简要版是指南的[「API 参考」](../guide/zh/api.md)，它的接口、事件和错误码表由 `npm run docs:sync` 生成（说明写在 [`scripts/api-reference.ts`](../../scripts/api-reference.ts)） |
 | [device-notes.md](device-notes.md) | `SUPPORTED_DEVICES_DOCS.md`（仓库根目录） | 各品牌型号的接口资料汇总（不是实测结果；烽燧实际实现了什么以「支持的设备」页为准） | 资料里出现新型号时；[`test/device-catalog.test.ts`](../../test/device-catalog.test.ts) 检查其中每个型号都在型号清单里 |
 | [brand.md](brand.md) | `docs/BRAND.md` | 标志：唯一来源、颜色怎样跟随主题、怎么换标志 | 换标志时 |
+| [cla.md](cla.md) | （新） | 贡献者许可协议（[`CLA.md`](../../CLA.md)）在 PR 上用 CLA Assistant 签署的设置，以及改协议时要做的事 | 改 `CLA.md` 或换签署工具时 |
 
 `architecture.md`、`sources.md`、`audits.md` 原是同一份文件，2026-11-11 拆开，三份共用一套节号（沿用拆分前的编号），所以别处引用的「§12」「§18.4」仍然有效。
 
