@@ -767,7 +767,9 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
       const originalNow = Date.now;
       try {
         Date.now = () => {
-          throw new Error("Internal timestamp failure");
+          // The server's own call only: a timer another test left behind would fail that test after it ended
+          if (new Error().stack?.includes("http-server.ts")) throw new Error("Internal timestamp failure");
+          return originalNow();
         };
         const res500 = await fetch(`${fx.baseUrl}/api/health`);
         assert.equal(res500.status, 500);
