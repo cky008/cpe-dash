@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { BearerIdentity } from "./console-settings.ts";
+import type { SignInVia } from "./sign-in.ts";
 import type { AppConfig } from "./types.ts";
 
 export const SESSION_COOKIE_NAME = "fengsui_sid";
@@ -21,6 +22,10 @@ export interface WebSessionRecord {
   /** The last request the session signed in (a session unused for `sessionIdleMs` ends). */
   lastSeenMs: number;
   clientBucket: string;
+  /** What signed the session in. */
+  via: SignInVia;
+  /** The linked identity that signed it in (unlinking the identity ends the session). */
+  identityId: string | null;
 }
 
 /** Outcome of a credential check: `401` for a bad credential, `429` while the bucket is locked out. */
@@ -230,7 +235,7 @@ export class HttpAuthGuard {
   }
 
   /** Start a fresh session (rotating any previous one presented by the request: no fixation). */
-  createSession(req: IncomingMessage, clientBucket: string): WebSessionRecord {
+  createSession(req: IncomingMessage, clientBucket: string, origin: { via: SignInVia; identityId?: string | null } = { via: "password" }): WebSessionRecord {
     const cookies = parseCookiesNullProto(req.headers.cookie);
     for (const name of [SESSION_COOKIE_NAME, SECURE_SESSION_COOKIE_NAME]) {
       const previous = cookies[name];
@@ -251,6 +256,8 @@ export class HttpAuthGuard {
       expiresAtMs: nowMs + this.#getConfig().sessionTtlMs,
       lastSeenMs: nowMs,
       clientBucket,
+      via: origin.via,
+      identityId: origin.identityId ?? null,
     };
     this.#sessions.set(session.id, session);
     return session;
@@ -287,6 +294,13 @@ export class HttpAuthGuard {
   /** End every session except `keepSessionId` (a password change keeps the caller signed in); returns the ended IDs. */
   revokeAllSessionsExcept(keepSessionId: string | null): string[] {
     const ended = [...this.#sessions.keys()].filter((id) => id !== keepSessionId);
+    for (const id of ended) this.#sessions.delete(id);
+    return ended;
+  }
+
+  /** End the sessions a test picks (those of an unlinked identity, of open access turned off); returns the ended IDs. */
+  revokeSessionsWhere(test: (session: WebSessionRecord) => boolean): string[] {
+    const ended = [...this.#sessions.values()].filter(test).map((session) => session.id);
     for (const id of ended) this.#sessions.delete(id);
     return ended;
   }

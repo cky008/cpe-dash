@@ -8,6 +8,7 @@ import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
 import { prefetchOnIntent } from "../core/prefetch.ts";
 import { type KeyValueStorage, loadPreferences, savePreference } from "../core/prefs.ts";
 import { rememberSignedIn } from "../core/preload.ts";
+import { PASSWORD_ONLY, autoEntry, loginLayout, signInResultKey, takeSignInResult } from "../core/sign-in-view.ts";
 import { PrivacyState, maskValue } from "../core/privacy.ts";
 import { type EventSourceLike, type SseEvent, SseClient } from "../core/sse.ts";
 import { Store, mergeAlerts, reduceSseEvent } from "../core/store.ts";
@@ -286,6 +287,25 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
 
   let loginMode: LoginMode = "login";
+  /** The ways the daemon offers this client to sign in (the password alone until it has said). */
+  let methods = PASSWORD_ONLY;
+  /** Signing out in this tab holds the page back from entering by itself (open access, Cloudflare Access). */
+  const SIGNED_OUT_KEY = "fengsui.signedOutHere";
+  const signedOutHere = (): boolean => {
+    try {
+      return window.sessionStorage.getItem(SIGNED_OUT_KEY) === "1";
+    } catch {
+      return false;
+    }
+  };
+  const holdAutoEntry = (hold: boolean): void => {
+    try {
+      if (hold) window.sessionStorage.setItem(SIGNED_OUT_KEY, "1");
+      else window.sessionStorage.removeItem(SIGNED_OUT_KEY);
+    } catch {
+      // no session storage: the page enters by itself again, which only costs a click on "sign out" twice
+    }
+  };
   /** The keys go into data-i18n attributes, so a language switch relabels the current mode. */
   const setLoginMode = (mode: LoginMode): void => {
     loginMode = mode;
@@ -302,11 +322,20 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     show(byId("loginConfirmRow"), mode !== "login");
     relabel(byId("loginCode"), keys.code, "i18nPlaceholder");
     const password = byId<HTMLInputElement>("loginToken");
-    relabel(password, keys.password, "i18nPlaceholder");
+    // What this client may sign in with (the daemon says): the password row, the linked accounts, open access
+    const layout = loginLayout(mode, methods);
+    relabel(password, layout.codeOnly ? "login.new_password_optional" : keys.password, "i18nPlaceholder");
     password.autocomplete = mode === "login" ? "current-password" : "new-password";
-    relabel(byId("loginSubmit"), keys.submit, "i18n");
+    relabel(byId("loginSubmit"), layout.codeOnly ? "login.reset_submit_code_only" : keys.submit, "i18n");
+    show(password.closest("label") ?? password, layout.password);
+    show(byId("loginSubmit"), layout.submit);
+    show(byId("loginGithub"), layout.github);
+    byId("loginOidc").textContent = tr.t("login.oidc", { name: layout.oidc ?? "" });
+    show(byId("loginOidc"), layout.oidc !== null);
+    show(byId("loginAccess"), layout.access);
+    show(byId("loginOpen"), layout.open);
     const toggle = byId("loginModeToggle");
-    relabel(toggle, mode === "reset" ? "login.back" : "login.forgot", "i18n");
+    relabel(toggle, mode === "reset" ? "login.back" : methods.password ? "login.forgot" : "login.cant_sign_in", "i18n");
     show(toggle, mode !== "setup");
     byId("loginError").classList.add("hidden");
     (mode === "login" ? password : byId<HTMLInputElement>("loginCode")).focus();
@@ -325,6 +354,18 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     const error = byId("loginError");
     error.textContent = expired ? tr.t("login.expired") : "";
     error.classList.toggle("hidden", !expired);
+    // The ways to sign in may have changed since this page loaded (password turned off, an account linked)
+    if (expired) {
+      void api.authStatus().then(
+        (status) => {
+          methods = status.methods;
+          if (loginMode !== "login" || loginView.classList.contains("hidden")) return;
+          setLoginMode("login");
+          error.classList.remove("hidden");
+        },
+        () => undefined
+      );
+    }
   };
 
   /** First run or an upgrade from .env: lead into the router settings until they are confirmed. */
@@ -431,12 +472,14 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       codeInput.focus();
       return;
     }
-    if (!password) {
+    // Password sign-in is off: a reset code alone gets the owner in; a new password is optional
+    const codeOnly = loginLayout(mode, methods).codeOnly && !password && !confirmInput.value;
+    if (!password && !codeOnly) {
       showError(tr.t("login.error_empty"));
       input.focus();
       return;
     }
-    if (mode !== "login") {
+    if (mode !== "login" && !codeOnly) {
       const problem = passwordProblem(password, confirmInput.value);
       if (problem) {
         showError(tr.t(problem === "short" ? "login.error_short" : "login.error_mismatch"));
@@ -447,9 +490,10 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     button.textContent = tr.t("login.submitting");
     error.classList.add("hidden");
     input.removeAttribute("aria-invalid");
-    const request = mode === "login" ? api.login(password) : mode === "setup" ? api.setupLogin(code, password) : api.resetLogin(code, password);
+    const request = mode === "login" ? api.login(password) : mode === "setup" ? api.setupLogin(code, password) : api.resetLogin(code, codeOnly ? undefined : password);
     request
       .then(() => {
+        holdAutoEntry(false);
         input.value = "";
         codeInput.value = "";
         confirmInput.value = "";
@@ -496,7 +540,10 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       button.disabled = true;
       api
         .logout()
-        .then(() => window.location.reload())
+        .then(() => {
+          holdAutoEntry(true);
+          window.location.reload();
+        })
         .catch((err: unknown) => {
           button.disabled = false;
           ctx.toast(tr.t("logout.failed", { message: describeError(tr, err) }), "error");
@@ -556,8 +603,50 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     }
   });
 
+  /** Enter through Cloudflare Access or open access. `quiet`: the page tried by itself, so only a real answer is shown. */
+  const enterWith = (kind: "access" | "open", quiet: boolean): void => {
+    const button = byId<HTMLButtonElement>(kind === "access" ? "loginAccess" : "loginOpen");
+    button.disabled = true;
+    (kind === "access" ? api.accessSignIn() : api.openSignIn())
+      .then(() => {
+        holdAutoEntry(false);
+        enterApp();
+      })
+      .catch((err: unknown) => {
+        if (err instanceof ApiError && err.kind === "rate_limited") {
+          startRateLimit(err.envelope?.retryAfterSec ?? 60);
+          return;
+        }
+        const notLinked = err instanceof ApiError && err.envelope?.errorCode === "IDENTITY_NOT_LINKED";
+        if (notLinked) loginError(tr.t("login.signin_unknown"));
+        else if (!quiet) loginError(tr.t(kind === "access" ? "login.access_failed" : "login.error_network"));
+      })
+      .finally(() => (button.disabled = false));
+  };
+  byId("loginAccess").addEventListener("click", () => enterWith("access", false));
+  byId("loginOpen").addEventListener("click", () => enterWith("open", false));
+
   authStatus
-    .then((status) => (status.authenticated ? enterApp() : showLogin(false, status.setupRequired)))
+    .then((status) => {
+      // GitHub sent the browser back with `?signin=<result>`: read it once and take it out of the address
+      const outcome = takeSignInResult(window.location.search);
+      if (outcome.result !== null) window.history.replaceState(null, "", `${window.location.pathname}${outcome.rest}${window.location.hash}`);
+      const words = signInResultKey(outcome.result);
+      methods = status.methods;
+      if (status.authenticated) {
+        enterApp();
+        if (outcome.result === "linked") openSettings("login");
+        if (words) ctx.toast(tr.t(words), outcome.result === "linked" ? "success" : "warning");
+        return;
+      }
+      showLogin(false, status.setupRequired);
+      if (words) {
+        loginError(tr.t(words));
+        return;
+      }
+      const auto = status.setupRequired ? null : autoEntry(methods, signedOutHere());
+      if (auto) enterWith(auto, true);
+    })
     .catch(() => {
       // Say at once that the daemon cannot be reached, not only after a password was typed
       showLogin(false);

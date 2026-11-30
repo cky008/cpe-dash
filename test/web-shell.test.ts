@@ -193,6 +193,13 @@ describe("web core: endpoint table", () => {
       logout: ["POST", "/api/auth/logout", {}],
       setupLogin: ["POST", "/api/setup/login", { code: "ABCD-2345", password: "a long passphrase" }],
       resetLogin: ["POST", "/api/auth/reset", { code: "ABCD-2345", password: "a long passphrase" }],
+      accessSignIn: ["POST", "/api/auth/access", {}],
+      openSignIn: ["POST", "/api/auth/open", {}],
+      signInSettings: ["GET", "/api/console/sign-in"],
+      signInChange: ["POST", "/api/console/sign-in/identities/remove", { id: "idn_1" }],
+      signInLinkGithub: ["POST", "/api/console/sign-in/github/link", {}],
+      signInLinkOidc: ["POST", "/api/console/sign-in/oidc/link", {}],
+      signInCreateGithub: ["POST", "/api/console/sign-in/github/create", {}],
       consoleSettings: ["GET", "/api/console"],
       testConnection: ["POST", "/api/console/cpe/test", { url: "http://192.168.8.1" }],
       saveConnection: ["POST", "/api/console/cpe", { url: "http://192.168.8.1", username: "admin", password: "pw", lastAttempt: true }],
@@ -278,6 +285,17 @@ describe("web core: endpoint table", () => {
     await ep.logout();
     await ep.setupLogin("ABCD-2345", "a long passphrase");
     await ep.resetLogin("ABCD-2345", "a long passphrase");
+    // Without a password the reset code only signs in
+    await ep.resetLogin("ABCD-2345");
+    assert.equal(calls.at(-1)?.init?.body, '{"code":"ABCD-2345"}');
+    calls.pop();
+    await ep.accessSignIn();
+    await ep.openSignIn();
+    await ep.signInSettings();
+    await ep.signInChange("identities/remove", { id: "idn_1" });
+    await ep.signInLinkGithub();
+    await ep.signInLinkOidc();
+    await ep.signInCreateGithub();
     await ep.consoleSettings();
     await ep.testConnection({ url: "http://192.168.8.1" });
     await ep.saveConnection({ url: "http://192.168.8.1", username: "admin", password: "pw", lastAttempt: true });

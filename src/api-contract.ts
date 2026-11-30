@@ -204,6 +204,11 @@ export type ApiErrorCode =
   | "AGENT_TEST_UNAVAILABLE"      // 409: the router has no experimental write for an AI agent's test (a verified model, or none identified)
   | "ALREADY_SET_UP"              // 409: /api/setup/login after the console password was set
   | "WRONG_PASSWORD"              // 403: the current console password did not match
+  | "PASSWORD_SIGN_IN_OFF"        // 403: /api/auth/login while password sign-in is turned off (use a linked account, or a reset code)
+  | "SIGN_IN_METHOD_OFF"          // 404: a sign-in route of a provider that is not set up, or open access from a client it does not cover
+  | "IDENTITY_NOT_LINKED"         // 403: the provider proved an identity that is not linked to this console
+  | "SIGN_IN_PROVIDER_FAILED"     // 502: the provider could not be reached, or refused (nothing was saved)
+  | "WOULD_LOCK_OUT"              // 409: the change would leave no sign-in of the owner's own (nothing was changed)
   | "CPE_TEST_FAILED"             // 400: the new router connection did not log in; nothing was saved
   | "TELEGRAM_DISABLED"           // 409: a pairing code without TELEGRAM_BOT_TOKEN
   | "MCP_DISABLED"
@@ -280,6 +285,70 @@ export interface AuthStatusResponse {
   locale: SupportedLocale;
   /** No console password yet (a fresh install): the login page shows the first-time setup. */
   setupRequired: boolean;
+  /** What the sign-in page offers this client. */
+  methods: SignInMethods;
+}
+
+/** The ways this client may sign in right now. */
+export interface SignInMethods {
+  password: boolean;
+  /** GitHub is set up and at least one GitHub account is linked. */
+  github: boolean;
+  /** Cloudflare Access is set up and this request came through it. */
+  access: boolean;
+  /** Open access is on and covers this client's address: no sign-in needed. */
+  open: boolean;
+  /** The owner's name for the OpenID Connect service, when it is set up and an account of it is linked; else `null`. */
+  oidc: string | null;
+}
+
+export type SignInProviderName = "github" | "cloudflare-access" | "oidc";
+
+export interface LinkedIdentitySummary {
+  id: string;
+  provider: SignInProviderName;
+  /** `@login` or an email address. */
+  label: string;
+  addedAtIso: string;
+  lastUsedAtIso: string | null;
+  /** Its provider is set up, so it can sign in. */
+  usable: boolean;
+  /** The identity this console session signed in with. */
+  current: boolean;
+}
+
+/** `GET /api/console/sign-in` and every change under it (console session only). */
+export interface SignInSettingsResponse {
+  ok: true;
+  password: { set: boolean; enabled: boolean };
+  github: {
+    /** `null`: not set up. The client secret is never sent back. */
+    clientId: string | null;
+    /** The "Authorization callback URL" to give the OAuth app, for the address the console is open at. */
+    callbackUrl: string;
+    /** GitHub's page for registering the OAuth app, with name, address and callback filled in. */
+    registerUrl: string;
+  };
+  access: {
+    teamDomain: string | null;
+    audience: string | null;
+    /** What this request's own Access assertion says (unverified until saved): `null` when the console is not opened through Access. */
+    detected: { teamDomain: string; audience: string; email: string | null } | null;
+  };
+  /** Another sign-in service that speaks OpenID Connect (`null` fields: not set up). The client secret is never sent back. */
+  oidc: { name: string | null; issuer: string | null; clientId: string | null; /** The redirect URI to give the service. */ callbackUrl: string };
+  identities: LinkedIdentitySummary[];
+  open: { enabled: boolean; networks: string[]; /** This client's address, and whether the networks cover it. */ clientAddress: string; clientCovered: boolean };
+  /** What this session signed in with. */
+  sessionVia: "password" | "code" | "open" | SignInProviderName;
+  /** The ways back in that need no sign-in: `cpe-dash reset-login` always works; Telegram /reset when it is on. */
+  recovery: { command: true; telegram: boolean };
+}
+
+/** `POST /api/console/sign-in/github/link`: where to send the browser to link a GitHub account. */
+export interface SignInLinkStartResponse {
+  ok: true;
+  url: string;
 }
 
 /** `GET /api/console` (console session only): what the console manages instead of `.env`. */

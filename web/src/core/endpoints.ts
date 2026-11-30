@@ -32,6 +32,8 @@ import type {
   AuthLogoutResponse,
   AuditResponse,
   AuthStatusResponse,
+  SignInLinkStartResponse,
+  SignInSettingsResponse,
   ConnectionTestResponse,
   ConsoleSettingsResponse,
   CreateTokenResponse,
@@ -143,7 +145,17 @@ export function createEndpoints(api: ApiClient) {
     authStatus: () => api.get<AuthStatusResponse>("/api/auth/status"),
     login: (password: string) => api.post<AuthLoginResponse>("/api/auth/login", { password }),
     setupLogin: (code: string, password: string) => api.post<AuthLoginResponse>("/api/setup/login", { code, password }),
-    resetLogin: (code: string, password: string) => api.post<AuthLoginResponse>("/api/auth/reset", { code, password }),
+    /** Without a password the reset code only signs in (for an owner who uses linked accounts only). */
+    resetLogin: (code: string, password?: string) => api.post<AuthLoginResponse>("/api/auth/reset", password ? { code, password } : { code }),
+    accessSignIn: () => api.post<AuthLoginResponse>("/api/auth/access"),
+    openSignIn: () => api.post<AuthLoginResponse>("/api/auth/open"),
+    signInSettings: () => api.get<SignInSettingsResponse>("/api/console/sign-in"),
+    signInChange: (what: "github" | "oidc" | "access" | "access/link" | "identities/remove" | "password" | "open", body: object = {}) =>
+      api.post<SignInSettingsResponse>(`/api/console/sign-in/${what}`, body),
+    signInLinkGithub: (body: object = {}) => api.post<SignInLinkStartResponse>("/api/console/sign-in/github/link", body),
+    signInLinkOidc: (body: object = {}) => api.post<SignInLinkStartResponse>("/api/console/sign-in/oidc/link", body),
+    /** One click: GitHub registers a sign-in app for this console and hands its client ID and secret back. */
+    signInCreateGithub: (body: object = {}) => api.post<SignInLinkStartResponse>("/api/console/sign-in/github/create", body),
     consoleSettings: () => api.get<ConsoleSettingsResponse>("/api/console"),
     testConnection: (body: ConnectionInput) => api.post<ConnectionTestResponse>("/api/console/cpe/test", body, control),
     saveConnection: (body: ConnectionInput) => api.post<SaveConnectionResponse>("/api/console/cpe", body, control),

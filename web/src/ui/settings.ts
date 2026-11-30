@@ -84,6 +84,7 @@ import { emptyState, loadingState } from "./widgets.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
 import { byId, fieldError, guardedBackdrop, h, icon, modalBackdrop, mount, show } from "./dom.ts";
+import { signInPanel } from "./sign-in-settings.ts";
 
 export type SettingsTab = "router" | "device" | "general" | "login" | "tokens" | "telegram" | "security" | "audit";
 
@@ -938,7 +939,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
         .catch(fail)
         .finally(() => (submit.disabled = false));
     });
-    return form;
+    // Below the password: linked accounts, password sign-in on or off, open access
+    return h("div", { class: "space-y-5" }, form, signInPanel(ctx, { t, notice, input, field, button, copyButton, spinner }));
   };
 
   // ---------------------------------------------------------------- tokens

@@ -61,6 +61,9 @@ cpe-dash/
 │   ├── endpoint-discovery.ts   # 零依赖：智能体的只读接口探查（probe_router_endpoints）：路径校验、会话接口与会改动路由器的路径直接拒绝、烽燧已用的接口清单（测试与协议模块对齐）、只留结构的结果
 │   ├── console-settings.ts # 控制台管理的加密设置：路由器连接（含用户信任的路由器证书指纹）、登录密码（scrypt）、令牌（SHA-256，可过期 / 撤销）、一次性设置 / 重置 / 绑定码、被关闭的实验性写入（按型号 + 功能）；首次启动从 .env 导入一次
 │   ├── http-settings.ts    # /api/console/*：先测后存的路由器连接（HTTPS 路由器先看证书：没人担保又没被信任的、或和已信任的不是同一张，就带着证书摘要失败，不发任何请求）、改密码、令牌、Telegram 绑定码、开关（只接受控制台 Cookie 会话）
+│   ├── sign-in.ts          # 密码之外的登录方式的规则与存储形状（没有 I/O）：GitHub / Cloudflare Access 的设置怎样才算合法、绑定的身份（一个主人，不分来源、不限个数）、免登录的网段（默认只有 Tailscale）、哪项修改会让主人没有任何自己的登录方式（lockoutReason）
+│   ├── sign-in-providers.ts # 外部登录来源各回答一个问题「这是谁」：GitHub（授权码 + PKCE，不要 scope，访问令牌读一次账号 ID 就丢；GitHub App manifest 一键创建应用）、Cloudflare Access 断言（RS256，按设置的团队取公钥，核对 iss / aud / exp / sub）、通用 OpenID Connect（端点来自 issuer 自己的发现文档，核对 ID token 的签名 / iss / aud / exp / nonce）；只走 HTTPS，不跟随重定向
+│   ├── http-sign-in.ts     # 不用密码登录的路由（/api/auth/oauth/github/*、/api/auth/access、/api/auth/open）与 /api/console/sign-in*（设置、绑定 / 移除身份、开关密码登录与免登录）；都落到和密码一样的 Cookie 会话；任何修改都不能把主人锁在外面，重置码（reset-login、Telegram /reset）永远能进
 │   ├── audit-log.ts        # 加密审计日志与 AsyncLocalStorage 调用方上下文（网页 / 令牌 / MCP / Telegram / 自愈）
 │   ├── metrics.ts          # GET /metrics：Prometheus 文本格式，只读缓存快照（含电量、充电、SIM 卡锁住、飞行模式、漫游、路由器的负载与运行时间、各类温度传感器）与守护进程自身的内存 / CPU / 事件循环延迟（RuntimeSampler），不含任何设备标识
 │   ├── sms/                # 短信：编解码（text-mode.ts 是 GSM 7-bit 字母表与分段计数，pdu.ts 是 3GPP TS 23.040 的 PDU：7-bit 打包、UCS-2、长短信的 UDH、SMS-DELIVER / SMS-SUBMIT）、号码解析、发送前的检查（submission.ts：收件人、正文、分段上限，各品牌共用）、加密镜像（含「最近删除」：删除后保留、恢复为只存于烽燧的副本、到期清理）、通讯录、应用服务、REST 路由与 MCP 工具的处理函数（input.ts 是 REST 入参的检查，登记引用）；华为的短信报文与请求在 protocols/hilink/sms.ts 与 drivers/huawei/sms.ts

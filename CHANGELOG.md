@@ -4,6 +4,11 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+- **Sign in to the console with a GitHub account, through Cloudflare Access, or with any OpenID Connect service.** Google, Microsoft, Authentik, Keycloak, GitLab and the like are set up with their issuer URL, a Client ID and a secret. Under Settings → Sign-in you can link accounts to the console besides its password: as many as you like, from either source, each signing in as you (the console has one owner and no user accounts). GitHub is set up at one click (FengSui has GitHub create a sign-in app with no permissions and takes its client ID and secret back by itself), or by hand with an OAuth app of your own; Cloudflare Access is recognized by itself when the console is opened through it, and one click turns it on. A linked account you don't recognize or no longer need is removed there, which signs out whoever came in with it.
+- **Password sign-in can be turned off, and nothing you set can lock you out.** With an account linked you can keep the password as well, or use linked accounts only. The console refuses a change that would leave you no sign-in of your own, and lets you turn the password off only from a session a linked account signed in. A reset code from `cpe-dash reset-login` or Telegram `/reset` still gets you in whatever is set: alone it signs you in, and with a new password it turns password sign-in back on.
+- **Open access for a private network (off by default).** For a console reached only over Tailscale or another private network, chosen networks can enter without signing in: Tailscale's ranges by default, private LAN ranges or your own CIDR blocks if you add them. A session that came in this way still needs the console password to change how the console is signed in to. Tokens and MCP are not affected by any of this: they need their token as before.
+
 ## [1.10.1] — 2026-11-30
 
 ### Highlights

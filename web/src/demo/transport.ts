@@ -6,6 +6,7 @@ import { parseJsonSafeNullProto } from "../../../src/json-safe.ts";
 import type { FengSuiServices } from "../../../src/services.ts";
 import type { SseResponse } from "../../../src/sse-bus.ts";
 import type { EventSourceLike } from "../core/sse.ts";
+import { DemoSignIn } from "./sign-in.ts";
 import { DEMO_CPE_PASSWORD } from "./worlds.ts";
 
 /**
@@ -105,6 +106,7 @@ export class DemoTransport {
   readonly #services: FengSuiServices;
   readonly #sources = new Set<DemoEventSource>();
   #authenticated = false;
+  readonly #signIn = new DemoSignIn((globalThis as { location?: { origin: string } }).location?.origin ?? "https://cpe.example.com");
 
   constructor(opts: DemoTransportOptions) {
     this.#services = opts.services;
@@ -195,7 +197,7 @@ export class DemoTransport {
       return json(health.ok ? 200 : 503, health);
     }
     if (pathname === "/api/auth/status" && method === "GET") {
-      return json(200, { ok: true, authenticated: this.#authenticated, locale: "zh-CN", setupRequired: false } satisfies AuthStatusResponse);
+      return json(200, { ok: true, authenticated: this.#authenticated, locale: "zh-CN", setupRequired: false, methods: { password: true, github: false, access: false, open: false, oidc: null } } satisfies AuthStatusResponse);
     }
     if (pathname === "/api/auth/login" && method === "POST") {
       const body = readBody(raw, MAX_JSON_BODY_BYTES);
@@ -210,6 +212,9 @@ export class DemoTransport {
       this.close();
       return json(200, { ok: true, authenticated: false } satisfies AuthLogoutResponse);
     }
+    // Settings → Sign-in: the daemon answers it in its HTTP server, the demo with sample accounts
+    const signIn = this.#authenticated ? this.#signIn.handle(method, pathname, method === "POST" ? readBody(raw, MAX_JSON_BODY_BYTES) : {}) : null;
+    if (signIn) return json(signIn.status, signIn.body);
     if (pathname.startsWith("/api/i18n/") && method === "GET") {
       const tag = pathname.slice("/api/i18n/".length);
       if (tag !== "zh-CN" && tag !== "en") return json(404, { ok: false, errorCode: "LOCALE_NOT_FOUND", message: "Supported locales: zh-CN, en" });

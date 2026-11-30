@@ -51,10 +51,25 @@ HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine 
 
 ## Console password and tokens
 
-- **Console password**: Created during initial setup and updated under "Settings → Password". Only its scrypt hash is stored.
+- **Console password**: Created during initial setup and updated under "Settings → Sign-in". Only its scrypt hash is stored.
 - **Tokens**: Generated under "Settings → Tokens & AI". Every token can read the router's data; what else it may do is up to you: read SMS and codes, change the router, manage devices' internet access, send SMS and edit contacts, changeable at any time. You can set an expiration (1 to 365 days or never expire). Tokens are displayed only once and can be revoked at any time. No token can modify console settings.
 - **Agents, dashboards, or scripts**: Tick only the permissions they really need; for one that only reads data, tick none.
 - **Forgot password?**: Run `docker exec cpe-dash node dist/cli.js reset-login` on your NAS to obtain a reset code valid for 15 minutes, or, if you turned it on under "Settings → Security" (it is off by default), send `/reset` in a direct message with your paired Telegram bot. Then click "Forgot password?" on the login page.
+
+## Signing in without the password
+
+The console has one owner, you, and no user accounts. Besides the password you can link outside accounts to the console under "Settings → Sign-in": as many as you like, from either source, each signing in as you. Remove any you don't recognize or no longer need in the same place; whoever is signed in with it is signed out at once.
+
+- **GitHub account**: Press "Create and link at one click". FengSui creates a sign-in app for you at GitHub: press Create GitHub App there, then authorize, and your account is linked, with no Client ID or secret to copy. Or do it by hand: register an OAuth app yourself (the page gives the callback URL and a registration link with everything filled in), enter its Client ID and client secret, then press "Link a GitHub account". FengSui asks GitHub for no permissions: it reads the account's ID and username and drops the access token. The callback URL follows the address you open the console at; change it at GitHub if that address changes.
+- **Cloudflare Access**: Create an Access application for the console's hostname in Cloudflare Zero Trust, then open the console through that hostname. "Settings → Sign-in" recognizes the team domain and AUD tag by itself: one click turns it on and links the identity you are signed in with, nothing to type. From then on, opening the console through Access signs you in. FengSui verifies Cloudflare's signature every time and never reads unsigned request headers.
+- **Another sign-in service (OpenID Connect)**: Any service that speaks OpenID Connect works, such as Google, Microsoft, Authentik, Keycloak or GitLab. Register an application there with the callback URL the page gives, enter its issuer URL, Client ID and secret, give it a name (shown on the sign-in button), then press "Link an account". The issuer must be an HTTPS address.
+- **Linked accounts only, no password**: Sign out, sign in with a linked account, then turn "Allow signing in with the password" off. It has to be done this way round, which shows the account really gets you in.
+- **Open access (no sign-in)**: Off by default. When on, devices in the chosen networks open the console without signing in: Tailscale's ranges by default, and private LAN ranges or your own networks if you add them. For private networks only. A session that came in this way still needs the console password to change how the console is signed in to.
+
+> [!WARNING]
+> Open access goes by the client address FengSui sees. Behind a reverse proxy or a Docker bridge network, that is the proxy's address: the page shows the address FengSui sees, so check it before turning this on.
+
+Whatever you set, FengSui does not let you lock yourself out: a change that would leave you no sign-in is refused, and when nothing gets you in, a reset code from `reset-login` or Telegram `/reset` still does. Tokens and MCP are not affected by these settings: they need their token as before.
 
 ## What FengSui stores
 

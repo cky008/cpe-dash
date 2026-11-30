@@ -20,7 +20,7 @@ const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const TOKEN = "fengsui-ui-test";
 const DESKTOP: Viewport = { width: 1280, height: 900, scale: 1, mobile: false };
 const PHONE: Viewport = { width: 390, height: 844, scale: 2, mobile: true };
-const SETTINGS_TABS = ["Router", "Device", "General", "Password", "Tokens & AI", "Telegram", "Security", "Audit"] as const;
+const SETTINGS_TABS = ["Router", "Device", "General", "Sign-in", "Tokens & AI", "Telegram", "Security", "Audit"] as const;
 /** Roles a person operates, which a screen reader must be able to name. */
 const CONTROL_ROLES: ReadonlySet<string> = new Set(["button", "checkbox", "switch", "textbox", "searchbox", "combobox", "listbox", "slider", "spinbutton", "radio", "link", "menuitem", "tab"]);
 
@@ -879,7 +879,7 @@ describe("the console in a browser", () => {
 
   it("does not draw the closed settings over the ones opened again before the close was handled", async () => {
     await signIn(page, live());
-    await openSettings(page, "Password");
+    await openSettings(page, "Sign-in");
     // The close event comes up to a frame after close(). The settings are held until it has, so what is on
     // screen then is the loading box; this listener runs right after the console's own
     const onScreen = await page.evaluate<string>(`new Promise((resolve) => {
@@ -920,14 +920,14 @@ describe("the console in a browser", () => {
     await page.waitUntil(`!${isOpen("settingsDialog")}`, "the settings closed");
     assert.equal(await page.evaluate<boolean>(isOpen("confirmDialog")), false);
     // Escape asks about a password being typed; discarding it clears the form
-    await openSettings(page, "Password");
+    await openSettings(page, "Sign-in");
     await page.evaluate(`(() => { const box = document.querySelector('#settingsDialog input[autocomplete="current-password"]'); box.value = 'typed'; box.dispatchEvent(new Event('input')); box.focus(); return true; })()`);
     for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await page.waitUntil(isOpen("confirmDialog"), "the question on Escape");
     assert.equal(await page.evaluate<boolean>(isOpen("settingsDialog")), true, "the settings wait for the answer");
     await page.click("#confirmOk");
     await page.waitUntil(`!${isOpen("settingsDialog")}`, "the settings closed on the answer");
-    await openSettings(page, "Password");
+    await openSettings(page, "Sign-in");
     assert.equal(await page.evaluate<string>(`document.querySelector('#settingsDialog input[autocomplete="current-password"]').value`), "");
     await closeDialogs(page);
   });
@@ -1003,7 +1003,7 @@ describe("the console in a browser", () => {
     assert.equal(await page.evaluate<string>(`${box}.value`), "99999", "what was typed stays");
     assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).textContent`), /whole number from 1 to 1440, or 0 for off/);
     assert.notEqual(d.stack.settings.behaviourOverrides.wanReconnectAfterMin, 99999);
-    await openSettings(page, "Password");
+    await openSettings(page, "Sign-in");
     await page.evaluate(`(() => { for (const [i, v] of [[1, 'short'], [2, 'short']]) { const box = document.querySelectorAll('#settingsDialog input[type="password"]')[i]; box.value = v; box.dispatchEvent(new Event('input')); } document.querySelector('#settingsDialog form').requestSubmit(); return true; })()`);
     const next = `document.querySelectorAll('#settingsDialog input[type="password"]')[1]`;
     await page.waitUntil(`${next}.getAttribute('aria-invalid') === 'true'`, "the new password marked too short");

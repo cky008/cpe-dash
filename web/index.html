@@ -108,6 +108,10 @@
           </label>
           <div id="loginError" class="hidden text-sm text-error" role="alert"></div>
           <button id="loginSubmit" type="submit" class="btn btn-primary w-full rounded-xl" data-i18n="login.submit">进入控制台</button>
+          <a id="loginGithub" class="hidden btn btn-outline w-full rounded-xl" href="/api/auth/oauth/github/start" data-i18n="login.github"></a>
+          <a id="loginOidc" class="hidden btn btn-outline w-full rounded-xl" href="/api/auth/oauth/oidc/start"></a>
+          <button id="loginAccess" type="button" class="hidden btn btn-outline w-full rounded-xl" data-i18n="login.access"></button>
+          <button id="loginOpen" type="button" class="hidden btn btn-outline w-full rounded-xl" data-i18n="login.open"></button>
           <button id="loginModeToggle" type="button" class="btn btn-ghost btn-xs w-full font-normal text-base-content/60" data-i18n="login.forgot">忘记密码？</button>
         </form>
         <p class="mt-5 text-xs text-center faint flex items-start justify-center gap-1.5 px-2">

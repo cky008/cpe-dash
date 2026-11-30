@@ -22,6 +22,8 @@ export function testHttpServer(opts: {
   notificationHub?: NotificationHub | null;
   settings?: ConsoleSettings;
   log?: (line: string) => void;
+  /** Stands in for GitHub and Cloudflare Access. */
+  signInFetch?: typeof fetch;
 }): FengSuiHttpServer {
   const settings = opts.settings ?? consoleSettingsFor(opts.config);
   const api = new FengSuiApi({
@@ -32,5 +34,5 @@ export function testHttpServer(opts: {
     notificationHub: opts.notificationHub ?? null,
     metricsFromEnv: opts.config.metricsEnabled,
   });
-  return new FengSuiHttpServer({ config: opts.config, api, sseBus: opts.sseBus, mcpServer: opts.mcpServer, settings, ...(opts.log ? { log: opts.log } : {}) });
+  return new FengSuiHttpServer({ config: opts.config, api, sseBus: opts.sseBus, mcpServer: opts.mcpServer, settings, ...(opts.log ? { log: opts.log } : {}), ...(opts.signInFetch ? { signInFetch: opts.signInFetch } : {}) });
 }

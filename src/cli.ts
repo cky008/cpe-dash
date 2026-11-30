@@ -542,7 +542,7 @@ export async function runResetLogin(
       write(`✗ the daemon refused (HTTP ${res.status}); run this on the daemon's host with its .env`);
       return 1;
     }
-    write(`Reset code: ${body.code} (valid 15 minutes, once). On the console's sign-in page choose "Forgot password", enter it and set a new password.`);
+    write(`Reset code: ${body.code} (valid 15 minutes, once). On the console's sign-in page choose "Forgot password" ("Can't sign in?" when password sign-in is off), enter it and set a new password; where password sign-in is off, the code alone signs you in.`);
     return 0;
   } catch (err) {
     write(`✗ no daemon answered on 127.0.0.1:${config.webPort}: ${err instanceof Error ? err.message : String(err)}`);

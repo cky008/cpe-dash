@@ -32,6 +32,7 @@ import type {
 import type { FengSuiApi } from "./http-api.ts";
 import { CONSOLE_ONLY_PATHS, permissionForRoute } from "./operations/registry.ts";
 import { serveStaticAsset } from "./http-static.ts";
+import { type SignInRequest, SignInRoutes } from "./http-sign-in.ts";
 import {
   getLocaleCatalog,
   normalizeLocale,
@@ -65,6 +66,8 @@ export interface FengSuiHttpServerOptions {
   runtimeSample?: (() => RuntimeSample) | null;
   /** The AI agent test at one click: it learns which token calls MCP (the agent's). */
   agentTest?: AgentTestService | null;
+  /** How the sign-in providers are reached (GitHub, Cloudflare Access): the network in the daemon, a stand-in in tests. */
+  signInFetch?: typeof fetch;
 }
 
 /**
@@ -85,6 +88,7 @@ export class FengSuiHttpServer {
   #apps: Array<http.Server | https.Server> = [];
   readonly #auth: HttpAuthGuard;
   readonly #resetProofs = new ResetLoginProofs();
+  readonly #signIn: SignInRoutes;
   readonly settings: ConsoleSettings;
   readonly #audit: AuditLog | null;
   readonly #log: (line: string) => void;
@@ -104,6 +108,17 @@ export class FengSuiHttpServer {
     // A password change in the console ends the other console sessions this server keeps
     options.api.attachSessions({ revokeAllSessionsExcept: (keep) => [...this.#auth.revokeAllSessionsExcept(keep)] });
     this.#agentTest = options.agentTest ?? null;
+    this.#signIn = new SignInRoutes({
+      settings: options.settings,
+      auth: this.#auth,
+      audit: this.#audit,
+      sessionTtlSec: () => Math.floor(this.#config.sessionTtlMs / 1000),
+      readJsonBody: (req) => this.#readBoundedJsonBody(req),
+      sendJson: (res, statusCode, body, headers) => this.#sendJson(res, statusCode, body, headers),
+      disconnectSession: (sessionId) => this.sseBus.disconnectBySessionId(sessionId),
+      log: this.#log,
+      ...(options.signInFetch ? { fetchImpl: options.signInFetch } : {}),
+    });
   }
 
   get core(): FengSuiCore {
@@ -450,14 +465,16 @@ export class FengSuiHttpServer {
 
     // 3. Authentication Routes
     const authMessages = this.#apiAuthMessages(locale);
+    const signInRequest: SignInRequest = { req, res, method, pathname, searchParams: parsedUrl.searchParams, rawHost, isHttps, clientIp, bucketKey };
     if (pathname === "/api/auth/status" && method === "GET") {
+      const methods = this.#signIn.methods(signInRequest);
       if (req.headers.authorization !== undefined) {
         const verdict = this.#auth.guardBearer(bucketKey, req.headers.authorization);
         if (!verdict.ok && verdict.statusCode === 429) {
           this.#sendAuthRejection(res, verdict, authMessages);
           return;
         }
-        this.#sendJson(res, 200, { ok: true, authenticated: verdict.ok, locale, setupRequired: !this.settings.loginConfigured } satisfies AuthStatusResponse);
+        this.#sendJson(res, 200, { ok: true, authenticated: verdict.ok, locale, setupRequired: !this.settings.loginConfigured, methods } satisfies AuthStatusResponse);
         return;
       }
       this.#sendJson(res, 200, {
@@ -465,9 +482,13 @@ export class FengSuiHttpServer {
         authenticated: this.#auth.authenticateCookie(req, bucketKey, isHttps) !== null,
         locale,
         setupRequired: !this.settings.loginConfigured,
+        methods,
       } satisfies AuthStatusResponse);
       return;
     }
+
+    // Signing in without the password: GitHub's round trip, a Cloudflare Access assertion, open access
+    if (await this.#signIn.handlePublic(signInRequest)) return;
 
     // `cpe-dash reset-login` on the daemon's own host: proof of the data key, from loopback only. The
     // client address after TRUSTED_PROXIES: a reverse proxy on this host forwards every client from loopback
@@ -493,6 +514,15 @@ export class FengSuiHttpServer {
     if (pathname === "/api/auth/login" && method === "POST") {
       if (!this.#auth.validateCsrf(req, rawHost, isHttps)) {
         this.#sendJson(res, 403, { ok: false, errorCode: "CSRF_REJECTED", message: t(locale, "auth.csrf_rejected") });
+        return;
+      }
+      // Turned off by the owner: no password is checked at all (a reset code turns it back on)
+      if (!this.settings.signIn.passwordEnabled) {
+        this.#sendJson(res, 403, {
+          ok: false,
+          errorCode: "PASSWORD_SIGN_IN_OFF",
+          message: "Password sign-in is turned off: use a linked account, or a reset code (cpe-dash reset-login, or /reset in Telegram)",
+        } satisfies ApiErrorEnvelope);
         return;
       }
 
@@ -522,7 +552,7 @@ export class FengSuiHttpServer {
       this.#audit?.record({ action: "login", outcome: "applied", detail: `from ${clientIp}`, actor: { channel: "web" } });
 
       // createSession rotates any presented session ID (session fixation defense)
-      const newSession = this.#auth.createSession(req, bucketKey);
+      const newSession = this.#auth.createSession(req, bucketKey, { via: "password" });
       const ttlSec = Math.floor(this.#config.sessionTtlMs / 1000);
       this.#sendJson(
         res,
@@ -628,6 +658,9 @@ export class FengSuiHttpServer {
       return;
     }
 
+    // How the console is signed in to (linked accounts, password sign-in, open access): this server's own routes
+    if (session && (await this.#signIn.handleConsole(signInRequest, session))) return;
+
     // A cookie session is the web console, which masks identifiers on screen until revealed; Bearer
     // clients (scripts, agents, integrations) get the REDACT_SENSITIVE_IN_API copies instead
     const redact = session === null && this.redactApi;
@@ -697,10 +730,11 @@ export class FengSuiHttpServer {
       return;
     }
     let body: Record<string, unknown>;
-    let password: string;
+    // A reset code may also just sign in (no "password"): the way back in for an owner who uses linked accounts only
+    let password: string | null;
     try {
       body = await this.#readBoundedJsonBody(req);
-      password = validateNewPassword(body["password"]);
+      password = kind === "reset" && (body["password"] === undefined || body["password"] === null) ? null : validateNewPassword(body["password"]);
     } catch (err) {
       if (err instanceof HttpPayloadError) {
         this.#sendJson(res, err.statusCode, { ok: false, errorCode: "BAD_PAYLOAD", message: err.message });
@@ -719,10 +753,19 @@ export class FengSuiHttpServer {
       this.#sendAuthRejection(res, verdict, this.#apiAuthMessages(locale));
       return;
     }
-    await this.settings.setLogin(password);
+    if (password !== null) {
+      await this.settings.setLogin(password);
+      // The new password works at once, also where password sign-in had been turned off
+      if (!this.settings.signIn.passwordEnabled) this.settings.setPasswordSignIn(true);
+    }
     for (const id of this.#auth.revokeAllSessionsExcept(null)) this.sseBus.disconnectBySessionId(id);
-    this.#audit?.record({ action: kind === "setup" ? "setup" : "login.reset", outcome: "applied", detail: "console password set", actor: { channel: "web" } });
-    const newSession = this.#auth.createSession(req, bucketKey);
+    this.#audit?.record({
+      action: kind === "setup" ? "setup" : "login.reset",
+      outcome: "applied",
+      detail: password !== null ? "console password set" : "signed in with a reset code (password unchanged)",
+      actor: { channel: "web" },
+    });
+    const newSession = this.#auth.createSession(req, bucketKey, { via: "code" });
     this.#sendJson(
       res,
       200,

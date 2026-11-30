@@ -118,7 +118,12 @@ export interface ApiErrorEnvelope {
     | "EXPERIMENTAL_UNAVAILABLE" // 409: 这项写入在这台路由器上没有开关可关可开（已验证型号、烽燧没有实现、路由器不具备条件、还没识别型号；附 state，见 2.11）
     | "AGENT_TEST_UNAVAILABLE"   // 409: 这台路由器没有可供 AI 智能体测试的实验性写入（已验证型号、还没识别型号，或测试覆盖的写入它都没有、都被关闭了），一键测试不能开始（见 2.12）
     | "ALREADY_SET_UP"           // 409: 控制台密码已设定后再调用 /api/setup/login
-    | "WRONG_PASSWORD"           // 403: 修改密码时当前密码不正确
+    | "WRONG_PASSWORD"           // 403: 修改密码时当前密码不正确；免登录进来的会话修改登录方式时没给对控制台密码
+    | "PASSWORD_SIGN_IN_OFF"     // 403: 密码登录已在控制台关闭时调用 /api/auth/login（不检查密码；用绑定的账号登录，或用重置码）
+    | "SIGN_IN_METHOD_OFF"       // 404: 这种登录方式没有设置（GitHub、Cloudflare Access），请求不是经 Access 来的，或免登录没开、不覆盖这个地址；绑定时为 409
+    | "IDENTITY_NOT_LINKED"      // 403: Cloudflare Access 证明了一个身份，但它没有绑定到这个控制台
+    | "SIGN_IN_PROVIDER_FAILED"  // 502: 取不到 Cloudflare Access 的公钥（团队域名不对或网络不通），什么都没保存
+    | "WOULD_LOCK_OUT"           // 409: 这项修改会让主人没有任何自己的登录方式（关密码、移除最后一个能用的账号或它的登录设置），没有修改
     | "CPE_TEST_FAILED"          // 400: 新的路由器连接测试失败（附 connectionTest），未保存任何内容
     | "TELEGRAM_DISABLED"        // 409: 未配置 TELEGRAM_BOT_TOKEN 时申请绑定码
     // ── /mcp 端点（HTTP 层） ──
@@ -178,6 +183,43 @@ export interface ApiErrorEnvelope {
 // 成功：设定控制台密码，吊销所有既有会话，并签发新会话 Cookie（响应同 AuthLoginResponse）
 // 失败：错误或过期的 code → 401（计入鉴权失败限流）；密码不合规 → 400；setup 已完成 → 409 ALREADY_SET_UP
 ```
+
+`POST /api/auth/reset` 的 `password` 可以不给：只用重置码登录一次，密码和登录方式都不变（会话的 `sessionVia` 为 `code`），给只用绑定账号登录的主人留的后路。给了 `password` 就设定新密码，并且把关掉的密码登录重新打开。
+
+#### 不用密码登录：绑定的账号与免登录（`src/http-sign-in.ts`）
+
+控制台只有一个主人，没有账号体系：绑定到控制台的每个外部身份都是主人本人，不分来源，也不限数量（上限 32 个）。规则在 [`src/sign-in.ts`](../../src/sign-in.ts)，类型以源码为准：[`SignInMethods`、`SignInSettingsResponse`、`SignInLinkStartResponse`](../../src/api-contract.ts)。令牌和 MCP 不受这里任何设置影响：它们照旧只认 `Authorization: Bearer`，免登录也不放行不带令牌的请求。
+
+登录之前（免鉴权）：
+
+- `GET /api/auth/status` 多一个 `methods`：这个客户端现在能用哪几种方式（`password`、`github`、`access`、`open`）。
+- `GET /api/auth/oauth/github/start` → `302` 到 GitHub（授权码 + PKCE，不要任何 scope），同时种一个 10 分钟的 `fengsui_oauth` Cookie（HTTPS 下是 `__Host-fengsui_oauth`；`SameSite=Lax`，因为 GitHub 跳回来时浏览器要带上它）。
+- `GET /api/auth/oauth/github/callback?code&state` → 用授权码换出账号的数字 ID（访问令牌用一次就丢，不保存），`302` 回 `/?signin=<结果>`：`ok`（已登录，带会话 Cookie）、`linked`（已绑定，不登录）、`unknown`（这个账号没绑定）、`failed`（GitHub 拒绝，计入限流）、`unreachable`、`expired`（state 不对、用过了、不是这个浏览器发起的、超过 10 分钟）、`cancelled`、`limited`、`off`、`full`。每个 state 只回答一次。
+- `GET /api/auth/oauth/oidc/start` 与 `GET /api/auth/oauth/oidc/callback?code&state`：通用的 OpenID Connect（Google、Microsoft、Authentik、Keycloak、GitLab 等任何一家），流程、Cookie 和 `?signin=` 的结果与 GitHub 相同。端点来自 issuer 自己的 `/.well-known/openid-configuration`（文档里的 `issuer` 必须与设置的完全一致，每个端点都必须是 HTTPS，缓存一小时）；授权码 + PKCE + nonce，只要 `openid email profile`；身份从 ID token 读：签名（RS256 或 ES256）对得上 issuer 公布的公钥、`iss` 是设置的 issuer、`aud` 含 Client ID、没过期、`nonce` 是这一次的、有 `sub`。身份记作 `<issuer> <sub>`，换了 issuer 不继承。client secret 默认放 `Authorization: Basic`，对方只声明 `client_secret_post` 时放请求体。
+- `POST /api/auth/access`（要过 CSRF 检查）：验证请求里的 `Cf-Access-Jwt-Assertion`（没有就看 `CF_Authorization` Cookie）：RS256 签名对得上团队公布的公钥（`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`，缓存一小时）、`iss` 是设置的团队、`aud` 含设置的 AUD、没过期、有 `sub`（服务令牌没有，不接受）。身份已绑定 → 会话；没绑定 → `403 IDENTITY_NOT_LINKED`（不计入限流：伪造不出来的东西不算猜密码）；签名不对 → `401`（计入限流）。绝不看 `Cf-Access-Authenticated-User-Email` 这类没签名的头。
+- `POST /api/auth/open`（要过 CSRF 检查）：免登录开着、客户端地址（按 `TRUSTED_PROXIES` 解析后）在设定的网段里 → 会话（`sessionVia: "open"`）；否则 `404 SIGN_IN_METHOD_OFF`。
+
+控制台会话里（`/api/console/sign-in*`，和别的控制台设置一样不接受令牌）：
+
+| 路由 | 请求体 | 作用 |
+| --- | --- | --- |
+| `GET /api/console/sign-in` | | 现在的设置、绑定的账号、这次会话是怎么登录的；`github.callbackUrl` / `registerUrl` 给引导用，`access.detected` 是这次请求自己带的 Access 断言里写的团队域名和 AUD（没验证，只用来预填） |
+| `POST /api/console/sign-in/github` | `{ clientId, clientSecret }` 或 `{ remove: true }` | 保存 / 移除 GitHub OAuth 应用（secret 加密保存，不回传；同一个 clientId 不给 secret 就沿用已存的） |
+| `POST /api/console/sign-in/github/create` | | 一键设置（还没设置 GitHub 时）：返回 `{ url }`，指向烽燧自己的中转页 `GET /api/auth/oauth/github/manifest?state`，它把一份 GitHub App manifest（不要任何权限、不订阅事件、Webhook 关闭；设为公开，否则只有建应用的那个 GitHub 账号能授权，绑不了第二个账号，谁能登录由烽燧这边绑定的账号决定）用表单 POST 给 GitHub；主人点 Create GitHub App 后 GitHub 跳回 `GET /api/auth/oauth/github/created?code&state`，烽燧用 `POST https://api.github.com/app-manifests/{code}/conversions` 换回 client ID 和 secret 存好（私钥和 Webhook secret 不保存），紧接着进入下面的绑定流程。中转页有自己的 CSP：只允许向 `https://github.com` 提交表单，只允许那一段带 nonce 的提交脚本 |
+| `POST /api/console/sign-in/github/link` | | 返回 `{ url }`：浏览器跳过去授权，回来就把那个 GitHub 账号绑定上（绑定算在发起的这个会话头上，会话没了就作废） |
+| `POST /api/console/sign-in/oidc` | `{ name, issuer, clientId, clientSecret }` 或 `{ remove: true }` | 保存 / 移除通用的 OpenID Connect 登录服务（一个槽位）。保存前先读 issuer 的发现文档，读不到或不是它自己的就 `502 SIGN_IN_PROVIDER_FAILED`、什么都不存；`name` 是登录页按钮上的名字 |
+| `POST /api/console/sign-in/oidc/link` | | 返回 `{ url }`：浏览器跳到那家服务授权，回来就把那个账号绑定上 |
+| `POST /api/console/sign-in/access` | `{ teamDomain, audience, link? }` 或 `{ remove: true }` | 只有这次请求自己的 Access 断言在这组设置下验证通过才保存（证明填对了）；`link: true` 顺手把当前身份绑定上 |
+| `POST /api/console/sign-in/access/link` | | 把这次请求的 Access 身份绑定上 |
+| `POST /api/console/sign-in/identities/remove` | `{ id }` | 移除一个绑定的账号，用它登录的会话立刻结束 |
+| `POST /api/console/sign-in/password` | `{ enabled }` | 开关密码登录。关：必须是用绑定账号登录的会话来关（证明这个账号真的登得进来） |
+| `POST /api/console/sign-in/open` | `{ enabled, networks? }` | 免登录（默认关）。`networks` 是 `"tailscale"`、`"lan"` 或 CIDR（最宽 IPv4 /8、IPv6 /16）；默认只有 Tailscale 的两个网段 |
+
+三条保底规则：
+
+1. 任何修改都不能让主人没有自己的登录方式（密码开着且已设，或至少一个登录设置还在的绑定账号），否则 `409 WOULD_LOCK_OUT`。免登录不算：它只管一部分网段。
+2. 免登录进来的会话能看这些设置，改它们要在请求体里带控制台密码（`password`），否则 `403 WRONG_PASSWORD`。不然同一个网段里的任何设备都能给自己绑一个账号。
+3. 不管这里设成什么，`cpe-dash reset-login`（守护进程所在主机）和 Telegram `/reset`（控制台里开着时）给出的重置码都能登录。
 
 #### `POST /api/setup/reset-code`（`cpe-dash reset-login` 专用）
 只接受来自本机回环地址（`127.0.0.1` / `::1`；按 `TRUSTED_PROXIES` 解析后的客户端地址判断，同机反代转发的局域网请求不算回环）、且带 `X-FengSui-Proof: <unix ms>.<HMAC-SHA256(DATA_ENCRYPTION_KEY, "fengsui-reset-login|<unix ms>")>` 的请求（60 秒内有效，每个证明只收一次）：证明调用方能读取守护进程的 `.env`。成功返回 `{ ok: true, code, expiresInSec: 900 }`，否则 `401`（计入限流）。

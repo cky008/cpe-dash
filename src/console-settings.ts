@@ -6,6 +6,20 @@ import { WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
 import type { RouterFamily } from "./router-family.ts";
 import { normalizeFingerprint } from "./router-trust.ts";
+import {
+  type AccessProviderConfig,
+  type GithubProviderConfig,
+  MAX_IDENTITIES,
+  type OidcProviderConfig,
+  type SignInIdentity,
+  type SignInProvider,
+  type SignInState,
+  cleanIdentityLabel,
+  copySignInState,
+  defaultSignInState,
+  newIdentityId,
+  sanitizeSignInState,
+} from "./sign-in.ts";
 import type { AppConfig } from "./types.ts";
 
 /**
@@ -145,6 +159,8 @@ interface PersistedConsoleSettings {
   disabledWrites: DisabledWrite[];
   /** The AI agent test the owner started at one click, while it is on (what it turned on and the reminders). */
   agentTest: AgentTestRecord | null;
+  /** Sign-in besides the password: linked identities of outside providers, and open access (src/sign-in.ts). */
+  signIn: SignInState;
 }
 
 /** `pair` links a private Telegram chat; `pair-group` also links a group (the owner chose so in the console). */
@@ -249,6 +265,7 @@ function defaultState(): PersistedConsoleSettings {
     reviewPending: false,
     disabledWrites: [],
     agentTest: null,
+    signIn: defaultSignInState(),
   };
 }
 
@@ -292,7 +309,7 @@ export class ConsoleSettings {
     const { experimental: _consents, ...known } = parsed as Partial<PersistedConsoleSettings> & { experimental?: unknown };
     // /reset was on by default before; only a choice the owner made in the console turns it on now
     const telegramReset = known.telegramResetChosen === true && known.telegramReset === true;
-    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour) };
+    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour), signIn: sanitizeSignInState(parsed.signIn) };
     this.#reindex();
     return true;
   }
@@ -378,6 +395,72 @@ export class ConsoleSettings {
     this.#state.loginChangedAtIso = new Date(this.#now()).toISOString();
     this.#state.loginFromEnv = false;
     this.#save();
+  }
+
+  // ------------------------------------------------------------ sign-in besides the password
+
+  /** A copy: changes go through the setters, which save. */
+  get signIn(): SignInState {
+    return copySignInState(this.#state.signIn);
+  }
+
+  /** `false`: the password signs nobody in. A reset code turns it back on (`cpe-dash reset-login`, Telegram /reset). */
+  setPasswordSignIn(enabled: boolean): void {
+    this.#state.signIn.passwordEnabled = enabled;
+    this.#save();
+  }
+
+  setGithubProvider(config: GithubProviderConfig | null): void {
+    this.#state.signIn.github = config ? { ...config } : null;
+    this.#save();
+  }
+
+  setAccessProvider(config: AccessProviderConfig | null): void {
+    this.#state.signIn.access = config ? { ...config } : null;
+    this.#save();
+  }
+
+  setOidcProvider(config: OidcProviderConfig | null): void {
+    this.#state.signIn.oidc = config ? { ...config } : null;
+    this.#save();
+  }
+
+  setOpenAccess(enabled: boolean, networks: ReadonlyArray<string>): void {
+    this.#state.signIn.open = { enabled, networks: [...networks] };
+    this.#save();
+  }
+
+  /** Link an identity to the console (the same one again only refreshes its label); `null` when the list is full. */
+  linkIdentity(provider: SignInProvider, subject: string, label: string): SignInIdentity | null {
+    const known = this.#state.signIn.identities.find((identity) => identity.provider === provider && identity.subject === subject);
+    if (known) {
+      known.label = cleanIdentityLabel(label);
+      this.#save();
+      return { ...known };
+    }
+    if (this.#state.signIn.identities.length >= MAX_IDENTITIES) return null;
+    const identity: SignInIdentity = { id: newIdentityId(), provider, subject, label: cleanIdentityLabel(label), addedAtIso: new Date(this.#now()).toISOString(), lastUsedAtIso: null };
+    this.#state.signIn.identities.push(identity);
+    this.#save();
+    return { ...identity };
+  }
+
+  /** The linked identity a provider just proved, marked as used now; `null` when it is not linked. */
+  useIdentity(provider: SignInProvider, subject: string, label: string): SignInIdentity | null {
+    const known = this.#state.signIn.identities.find((identity) => identity.provider === provider && identity.subject === subject);
+    if (!known) return null;
+    known.lastUsedAtIso = new Date(this.#now()).toISOString();
+    known.label = cleanIdentityLabel(label);
+    this.#save();
+    return { ...known };
+  }
+
+  unlinkIdentity(id: string): SignInIdentity | null {
+    const index = this.#state.signIn.identities.findIndex((identity) => identity.id === id);
+    const [removed] = index >= 0 ? this.#state.signIn.identities.splice(index, 1) : [];
+    if (!removed) return null;
+    this.#save();
+    return removed;
   }
 
   // ------------------------------------------------------------ switches
