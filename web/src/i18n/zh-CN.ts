@@ -661,6 +661,9 @@ export const zhCN = {
   "new.mode": "{encoding} · {units} 单位 · {segments} 段",
   "new.mode_empty": "{encoding} · 0 字",
   "new.too_long": "超过 {max} 段上限",
+  "new.discard_title": "不发送这条短信？",
+  "new.discard_body": "关掉后，已输入的内容不会保留。",
+  "new.discard": "不发了",
 
   "contacts.title": "通讯录",
   "contacts.import": "导入 vCard",

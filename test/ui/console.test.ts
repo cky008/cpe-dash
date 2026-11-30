@@ -2147,6 +2147,84 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("asks before a new message loses what was typed, and keeps it open while it sends", async () => {
+    const d = live();
+    await signIn(page, d);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    const compose = async (text: string): Promise<void> => {
+      await page.evaluate(`(() => { document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); return true; })()`);
+      await page.waitUntil(isOpen("newSmsDialog"), "the new message");
+      await page.evaluate(`(() => {
+        const dialog = document.getElementById('newSmsDialog');
+        const phone = dialog.querySelector('input[type="text"]');
+        const content = dialog.querySelector('textarea');
+        phone.value = "+447700900123";
+        phone.dispatchEvent(new Event('input', { bubbles: true }));
+        content.value = ${JSON.stringify(text)};
+        content.dispatchEvent(new Event('input', { bubbles: true }));
+        content.focus();
+        return true;
+      })()`);
+    };
+    const press = (label: string): Promise<boolean> =>
+      page.evaluate<boolean>(`(() => { const b = [...document.querySelectorAll('#newSmsDialog button')].find((x) => x.textContent.trim() === ${JSON.stringify(label)} || x.getAttribute('aria-label') === ${JSON.stringify(label)}); b?.click(); return Boolean(b); })()`);
+    const escape = async (): Promise<void> => {
+      for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    };
+    const keep = async (what: string): Promise<void> => {
+      await page.waitUntil(isOpen("confirmDialog"), `the question before ${what}`);
+      await page.click("#confirmCancel");
+      await page.waitUntil(`!${isOpen("confirmDialog")}`, "the question to close");
+      assert.equal(await page.evaluate<boolean>(isOpen("newSmsDialog")), true, `${what} keeps the message`);
+      assert.equal(await page.evaluate<string>("document.querySelector('#newSmsDialog textarea').value"), "Half a thought");
+    };
+
+    await compose("Half a thought");
+    assert.equal(await press("Cancel"), true);
+    await keep("Cancel");
+    assert.equal(await press("Close"), true);
+    await keep("the close button");
+    await page.evaluate("document.querySelector('#newSmsDialog .modal-backdrop button').click(); true");
+    await keep("a click beside the sheet");
+    // Escape twice: the browser may close a dialog on the second Escape after a refused one
+    await page.evaluate("document.querySelector('#newSmsDialog textarea').focus(); true");
+    await escape();
+    await keep("Escape");
+    await page.evaluate("document.querySelector('#newSmsDialog textarea').focus(); true");
+    await escape();
+    await keep("a second Escape");
+    await press("Cancel");
+    await page.waitUntil(isOpen("confirmDialog"), "the question");
+    await page.click("#confirmOk");
+    await page.waitUntil(`!${isOpen("newSmsDialog")}`, "the message to be dropped");
+
+    // Nothing typed: it closes at once
+    await compose("");
+    await press("Cancel");
+    await page.waitUntil(`!${isOpen("newSmsDialog")}`, "the empty message to close");
+    assert.equal(await page.evaluate<boolean>(isOpen("confirmDialog")), false);
+
+    // On its way: closing waits, so the outcome is not lost
+    await page.evaluate(`(() => {
+      const real = window.fetch;
+      window.__release = null;
+      window.fetch = (input, init) => String(input).includes('/api/sms/send') ? new Promise((resolve) => { window.__release = () => resolve(real(input, init)); }) : real(input, init);
+      return true;
+    })()`);
+    await compose("Held at the router");
+    await page.evaluate("document.querySelector('#newSmsDialog form').requestSubmit(); true");
+    await page.waitUntil("typeof window.__release === 'function'", "the send to start");
+    await press("Cancel");
+    await escape();
+    await sleep(300);
+    assert.equal(await page.evaluate<boolean>(isOpen("newSmsDialog")), true, "the message stays open while it sends");
+    assert.equal(await page.evaluate<boolean>(isOpen("confirmDialog")), false);
+    await page.evaluate("window.__release(); true");
+    await page.waitUntil(`!${isOpen("newSmsDialog")}`, "the sent message to close");
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

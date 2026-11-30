@@ -2,7 +2,7 @@ import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "../../../../src/sms/text-mo
 import { isImeConfirm } from "../../core/keys.ts";
 import { isLikelyContactNameQuery } from "../../core/sms.ts";
 import type { AppContext } from "../context.ts";
-import { byId, debounce, h, icon, modalBackdrop, mount } from "../dom.ts";
+import { byId, debounce, h, icon, mount } from "../dom.ts";
 import { sendAndReport } from "./send.ts";
 import { type SmsShared, avatar, countryName, shownNumber } from "./shared.ts";
 
@@ -191,7 +191,7 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
       "div",
       { class: "flex items-center justify-between px-5 pt-5 pb-3" },
       h("h3", { class: "text-lg font-bold serif" }, ctx.t("new.title")),
-      h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { type: "button", "aria-label": ctx.t("common.close") }, on: { click: () => dialog.close() } }, icon("x", "text-base"))
+      h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { type: "button", "aria-label": ctx.t("common.close") }, on: { click: () => void guardedClose() } }, icon("x", "text-base"))
     ),
     h(
       "div",
@@ -206,7 +206,7 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
       "div",
       { class: "flex items-center justify-between gap-2 px-5 py-3 bg-base-200/50 border-t border-base-content/[0.06]" },
       mode,
-      h("div", { class: "flex gap-2" }, h("button", { class: "btn btn-ghost btn-sm rounded-lg", attrs: { type: "button" }, on: { click: () => dialog.close() } }, ctx.t("common.cancel")), send)
+      h("div", { class: "flex gap-2" }, h("button", { class: "btn btn-ghost btn-sm rounded-lg", attrs: { type: "button" }, on: { click: () => void guardedClose() } }, ctx.t("common.cancel")), send)
     )
   );
 
@@ -252,8 +252,62 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
       });
   });
 
-  mount(dialog, h("div", { class: "modal-box p-0 sm:max-w-lg overflow-hidden" }, form), modalBackdrop(ctx.t("common.close")));
+  /** Closing loses what was typed, so it asks first, and it waits while the message is on its way. */
+  let asking = false;
+  const guardedClose = async (): Promise<void> => {
+    if (sending || asking) return;
+    if (content.value.trim() && content.value !== (prefill?.content ?? "")) {
+      asking = true;
+      try {
+        if (!(await ctx.confirm({ title: ctx.t("new.discard_title"), body: [ctx.t("new.discard_body")], confirmLabel: ctx.t("new.discard"), tone: "warning" }))) return;
+      } finally {
+        asking = false;
+      }
+    }
+    if (dialog.open) dialog.close();
+  };
+  closeCompose = guardedClose;
+  guardDialog(dialog);
+
+  const backdrop = h(
+    "form",
+    {
+      class: "modal-backdrop",
+      attrs: { method: "dialog" },
+      on: {
+        submit: (event) => {
+          event.preventDefault();
+          void guardedClose();
+        },
+      },
+    },
+    h("button", { attrs: { tabindex: "-1" } }, ctx.t("common.close"))
+  );
+  mount(dialog, h("div", { class: "modal-box p-0 sm:max-w-lg overflow-hidden" }, form), backdrop);
   updatePreview();
   dialog.showModal();
   setTimeout(() => (phone.value ? content : phone).focus(), 50);
+}
+
+/** The open sheet's close, which asks before it loses a typed message. */
+let closeCompose: (() => Promise<void>) | null = null;
+const guarded = new WeakSet<HTMLDialogElement>();
+
+/**
+ * Escape asks the same way as the close buttons. The sheet is reused for every new message, so this is
+ * wired once. Escape is taken on the window as well as `cancel`: a dialog whose `cancel` was refused may
+ * be closed by the next Escape without one.
+ */
+function guardDialog(dialog: HTMLDialogElement): void {
+  if (guarded.has(dialog)) return;
+  guarded.add(dialog);
+  window.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || event.defaultPrevented || !dialog.open || !(event.target instanceof Node) || !dialog.contains(event.target)) return;
+    event.preventDefault();
+    void closeCompose?.();
+  });
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    void closeCompose?.();
+  });
 }

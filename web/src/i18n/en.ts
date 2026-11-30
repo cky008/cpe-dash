@@ -663,6 +663,9 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "new.mode": "{encoding} · {units} units · {segments} segments",
   "new.mode_empty": "{encoding} · 0 chars",
   "new.too_long": "Over the {max}-segment limit",
+  "new.discard_title": "Discard this message?",
+  "new.discard_body": "What you typed is not kept once this closes.",
+  "new.discard": "Discard",
 
   "contacts.title": "Contacts",
   "contacts.import": "Import vCard",
