@@ -252,6 +252,22 @@ describe("TimeSeriesRingBuffer multi-scale circular buffer & tier seam joining",
 });
 
 describe("EncryptedStateStore crash-safe persistence & key rotation recovery", () => {
+  it("writes the state as it is when the write starts, so saves in a row become one write of the newest", async () => {
+    const tmpDir = tempDir("fengsui-state-coalesce-");
+    const stateFile = path.join(tmpDir, "state.json");
+    const store = new EncryptedStateStore({ filePath: stateFile, encryptionKey: "coalesce_key" });
+    const saves: Array<Promise<void>> = [];
+    for (let i = 1; i <= 5; i++) {
+      store.appendAlert({ severity: "info", code: `ALERT_${i}`, messageZh: "测试", messageEn: "test" });
+      saves.push(store.flushAsync());
+    }
+    // A change made right after the last save asked for it is in the file too
+    store.appendAlert({ severity: "info", code: "ALERT_6", messageZh: "测试", messageEn: "test" });
+    await Promise.all(saves);
+    const loaded = new EncryptedStateStore({ filePath: stateFile, encryptionKey: "coalesce_key" }).load();
+    assert.deepEqual(loaded.recentAlerts.map((a) => a.code), ["ALERT_1", "ALERT_2", "ALERT_3", "ALERT_4", "ALERT_5", "ALERT_6"]);
+  });
+
   it("persists encrypted state asynchronously and archives unreadable files on password rotation", async () => {
     const tmpDir = tempDir("fengsui-state-");
     const stateFile = path.join(tmpDir, "state.json");

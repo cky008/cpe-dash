@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
-import { AtomicFileWriter, StorageCipher } from "../src/encrypted-file.ts";
+import { AtomicFileWriter, StorageCipher, onStorageWriteFailure } from "../src/encrypted-file.ts";
 import { ContactBook, parseVcardContacts } from "../src/sms/contacts.ts";
 import { SmsMirrorStore, computeSmsUid } from "../src/sms/mirror.ts";
 import type { SmsWireMessage } from "../src/sms/types.ts";
@@ -28,13 +28,53 @@ function makeStores(secret = "store_test_secret") {
 }
 
 describe("AtomicFileWriter", () => {
-  it("writes 0600 files atomically and applies concurrent writes in call order", async () => {
+  it("writes 0600 files atomically and leaves the newest of concurrent writes", async () => {
     const file = tmpFile("atomic.json");
     const writer = new AtomicFileWriter(file);
     await Promise.all([writer.write(() => "first"), writer.write(() => "second"), writer.write(() => "third")]);
     assert.equal(fs.readFileSync(file, "utf8"), "third");
     assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.endsWith(".tmp")), []);
+  });
+
+  it("coalesces the writes asked for while one runs into one write of the newest content", async () => {
+    const file = tmpFile("atomic-coalesce.json");
+    const writer = new AtomicFileWriter(file);
+    const serialized: string[] = [];
+    const save = (content: string) => writer.write(() => (serialized.push(content), content));
+    const first = save("v1");
+    // The first write has started (its content is read); five more saves come while it runs
+    await new Promise((resolve) => setImmediate(resolve));
+    const later = ["v2", "v3", "v4", "v5", "v6"].map(save);
+    await Promise.all([first, ...later]);
+    assert.deepEqual(serialized, ["v1", "v6"], "two writes, the second with the newest content");
+    assert.equal(fs.readFileSync(file, "utf8"), "v6");
+  });
+
+  it("fails every save its write carried, once for the listeners, and writes again afterwards", async () => {
+    const file = tmpFile("atomic-coalesce-fail.json");
+    const writer = new AtomicFileWriter(file);
+    let fail = true;
+    const save = (content: string) =>
+      writer.write(() => {
+        if (fail) throw new Error(`cannot serialize ${content}`);
+        return content;
+      });
+    const reported: string[] = [];
+    const stop = onStorageWriteFailure((filePath) => {
+      if (filePath === file) reported.push(filePath);
+    });
+    const results = await Promise.allSettled([save("a"), save("b"), save("c")]);
+    stop();
+    assert.equal(reported.length, 1, "one failed write, reported once");
+    assert.deepEqual(
+      results.map((r) => (r.status === "rejected" ? (r.reason as Error).message : "ok")),
+      ["cannot serialize c", "cannot serialize c", "cannot serialize c"],
+      "one write, with the newest content, for the three saves"
+    );
+    fail = false;
+    await save("d");
+    assert.equal(fs.readFileSync(file, "utf8"), "d");
   });
 
   it("surfaces serializer failures without leaving temp files and keeps the chain usable", async () => {

@@ -285,13 +285,10 @@ export class EncryptedStateStore {
   }
 
   /**
-   * Enqueue an asynchronous crash-safe atomic write (`0600` + `fsync` + `rename`).
+   * Enqueue an asynchronous crash-safe atomic write (`0600` + `fsync` + `rename`). The state is read
+   * when the write starts, so saves asked for while one runs become one write of the newest state.
    */
   async flushAsync(): Promise<void> {
-    const snapshot = {
-      ...this.#state,
-      savedAtIso: new Date().toISOString(),
-    };
-    await this.#writer.write(() => this.#cipher.serializeJson(snapshot));
+    await this.#writer.write(() => this.#cipher.serializeJson({ ...this.#state, savedAtIso: new Date().toISOString() }));
   }
 }

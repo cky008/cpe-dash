@@ -261,38 +261,55 @@ export function onStorageWriteFailure(listener: (filePath: string, err: unknown)
 
 /**
  * Crash-safe async writer for one file (`0600` temp file + `fsync` + atomic `rename`).
- * Writes are chained so concurrent calls land in call order; `serialize` runs when the write
- * actually starts, so a queued write always uses the cipher that is current at that moment.
+ * One write runs at a time, and the calls made while it runs are coalesced into one write after it,
+ * with the newest call's `serialize` (each serializes the whole store as it is then, so it holds
+ * everything the earlier ones did): five saves in a row cost two writes, not five. Each call settles
+ * once a write that started after it ends. `serialize` runs when the write actually starts, so it
+ * uses the store and the cipher as they are at that moment.
  */
 export class AtomicFileWriter {
   readonly filePath: string;
-  #chain: Promise<void> = Promise.resolve();
+  #inflight = false;
+  #pending: { serialize: () => string; waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }> } | null = null;
 
   constructor(filePath: string) {
     this.filePath = filePath;
   }
 
   write(serialize: () => string): Promise<void> {
-    const doWrite = async (): Promise<void> => {
-      try {
-        await this.#writeOnce(serialize);
-      } catch (err) {
-        for (const listener of writeFailureListeners) {
-          try {
-            listener(this.filePath, err);
-          } catch {
-            // A listener never changes the outcome of the save
-          }
-        }
-        throw err;
+    return new Promise<void>((resolve, reject) => {
+      if (this.#pending) {
+        this.#pending.serialize = serialize;
+        this.#pending.waiters.push({ resolve, reject });
+      } else {
+        this.#pending = { serialize, waiters: [{ resolve, reject }] };
       }
-    };
-    const next = this.#chain.then(doWrite, doWrite);
-    this.#chain = next.then(
-      () => undefined,
-      () => undefined
-    );
-    return next;
+      // On a later tick, as before: the calls of this one coalesce, and the caller's next statements run first
+      queueMicrotask(() => void this.#pump());
+    });
+  }
+
+  async #pump(): Promise<void> {
+    if (this.#inflight || !this.#pending) return;
+    const job = this.#pending;
+    this.#pending = null;
+    this.#inflight = true;
+    try {
+      await this.#writeOnce(job.serialize);
+      for (const waiter of job.waiters) waiter.resolve();
+    } catch (err) {
+      for (const listener of writeFailureListeners) {
+        try {
+          listener(this.filePath, err);
+        } catch {
+          // A listener never changes the outcome of the save
+        }
+      }
+      for (const waiter of job.waiters) waiter.reject(err);
+    } finally {
+      this.#inflight = false;
+      void this.#pump();
+    }
   }
 
   async #writeOnce(serialize: () => string): Promise<void> {
