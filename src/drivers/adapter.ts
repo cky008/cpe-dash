@@ -31,7 +31,7 @@ import {
   SectionUnavailableError,
   type TerminalTopologySnapshot,
 } from "../cpe-domain.ts";
-import type { DeviceAccess, WriteCheck } from "../device-access.ts";
+import { type DeviceAccess, type WriteCheck, settleSearch } from "../device-access.ts";
 import { CELLULAR_WRITE_FEATURES, type WriteFeature } from "../features.ts";
 import type { DeviceProbeResult, ProbeOrigin } from "../device-profile.ts";
 import type {
@@ -281,7 +281,9 @@ export class DriverRouterSession implements RouterSession {
   async scanOperators(write: WriteContext): Promise<OperatorChoice[]> {
     const cellular = this.#cellular("search for networks");
     if (!cellular.scanOperators) throw noWrite("search for networks");
-    return await cellular.scanOperators(write.check, this.#wait);
+    const found = await cellular.scanOperators(write.check, this.#wait);
+    settleSearch(write.check, found.length);
+    return found;
   }
 
   async selectOperator(selection: OperatorSelection, write: WriteContext): Promise<LinkChangeOutcome<OperatorSelection>> {

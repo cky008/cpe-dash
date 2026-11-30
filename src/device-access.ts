@@ -70,6 +70,16 @@ export function settleAccepted(check: WriteCheck): void {
   check.reason = null;
 }
 
+/**
+ * A search for networks: the list it brought is what shows it works. With no network in it the router
+ * may have found none, or FengSui may not read its answer, so nothing is told either way.
+ */
+export function settleSearch(check: WriteCheck, found: number): void {
+  if (found > 0) return settleAccepted(check);
+  check.readback = "unknown";
+  check.reason = "no_evidence";
+}
+
 /** Record a read-back: `true` a match, `false` a mismatch (`reason`), `null` unknown (`unreadable`). */
 export function settleCheck(check: WriteCheck, verdict: boolean | null, reason: ReadbackReason = "differs", unknownReason: ReadbackReason = "unreadable"): void {
   check.readback = verdict === null ? "unknown" : verdict ? "match" : "mismatch";

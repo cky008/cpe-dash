@@ -862,7 +862,7 @@ export type AlertCode =
 
 - **`WriteCheck`**
   - `endpoints`：写过的端点，如 "/api/net/net-mode"
-  - `readback`：pending：重拨 / 重启，等之后的轮询；accepted：路由器收下了、没有可回读内容的写入（搜网、得到应答的 USSD、结束的 USSD 会话），设备报告的 `checks` 里和 match 一样算能用；none：没有写成或没有核对（比如 SIM 卡拒绝了的 PIN），不算
+  - `readback`：pending：重拨 / 重启，等之后的轮询；accepted：路由器收下了、没有可回读内容的写入（搜到了网络的搜网、得到应答的 USSD、结束的 USSD 会话；搜网一个网络都没列出来时是 unknown / no_evidence），设备报告的 `checks` 里和 match 一样算能用；none：没有写成或没有核对（比如 SIM 卡拒绝了的 PIN），不算
 
 ### 2.12 一键开始 AI 智能体测试与提醒（v1.8.1）
 

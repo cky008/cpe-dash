@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { agentTestPassed } from "../src/agent-test.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
+import { deviceReportChecks } from "../src/device-profile.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { FENGSUI_APN_PROFILE } from "../src/drivers/cellular.ts";
 import { OPERATOR_POLLS, zwrtApnProfiles, zwrtScanRows } from "../src/drivers/zte/cellular.ts";
@@ -203,6 +205,22 @@ describe("zte-zwrt: the access point", () => {
 });
 
 describe("zte-zwrt: the operator and the access point through the daemon", () => {
+  it("does not take a search that listed no network as one that works", async () => {
+    const { mock } = zwrtRouter({ operators: { rows: [] } });
+    const fx = daemonOn("zte-zwrt", mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
+    try {
+      assert.deepEqual(await fx.core.controls.scanOperators({ confirm: true }), []);
+      const record = fx.core.scheduler.genericWrites.at(-1);
+      assert.deepEqual([record?.feature, record?.outcome, record?.readback, record?.reason], ["operatorSelect", "applied", "unknown", "no_evidence"]);
+      const check = deviceReportChecks(null, fx.core.scheduler.genericWrites).find((entry) => entry.feature === "operatorSelect");
+      assert.deepEqual([check?.result, check?.evidence], ["untested", "unknown"]);
+      assert.equal(agentTestPassed({ startedAtIso: "2026-01-01T00:00:00.000Z" }, ["operatorSelect"], fx.core.scheduler.genericWrites), false);
+      assert.match(fx.applied.at(-1)?.summaryEn ?? "", /\(0 found\)/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("watches a hand-picked operator and a changed access point, and puts each back", async () => {
     const { mock, state, netinfo } = zwrtRouter({ operators: { rows: ROWS, register: "success" }, apn: { mode: 0, profiles: [{ profileId: 1, profilename: "Default", wanapn: "internet", pdpType: 3, pppAuthMode: 0, isEnable: 1 }] } });
     const fx = daemonOn("zte-zwrt", mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
