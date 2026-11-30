@@ -171,14 +171,14 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: opening another SMS conversation clears the one on screen at once and shows it loading, so its reply box can no longer send to the previous contact; a conversation that cannot be read goes back to the list (C18).
 - Web console: deleting a whole SMS conversation closes it, instead of leaving an empty conversation open with its reply box (C19).
 - Web console: an SMS the router refuses, or whose outcome is unknown, is also said in a toast, so it is seen after the new-message dialog or the conversation has been left (C20).
-- - Web console: closing a new SMS with text typed in it now asks first, from the close button, Cancel, a click beside the sheet or Escape, and the sheet stays open while the message is on its way.
-- - Web console: the line under a message being written now says how many SMS it is billed as and how many more characters fit before the next one, in place of raw encoding units.
-- - Web console: a new SMS to a number outside the SIM's own country now says that the carrier may bill it as an international SMS.
-- - Web console: the reply box is held while a reply sends, so text typed meanwhile is no longer cleared along with the sent reply.
-- - Web console: on a phone, an open SMS conversation is now a step in the browser history, so the system Back (the Android key or the iOS edge swipe) returns to the list instead of leaving the console.
-- - Web console: a verification code hidden in privacy mode now says on hover that copying it puts the whole code on the clipboard.
-- - Web console: saving a new contact with a number another contact already has now asks before renaming that contact, and Save waits while the contact is being saved.
-- - Web console: importing a vCard now says first how many contacts it adds and how many already have a saved number, and imports only once confirmed.
+- Web console: closing a new SMS with text typed in it now asks first, from the close button, Cancel, a click beside the sheet or Escape, and the sheet stays open while the message is on its way (C20).
+- Web console: the line under a message being written now says how many SMS it is billed as and how many more characters fit before the next one, in place of raw encoding units (C20).
+- Web console: a new SMS to a number outside the SIM's own country now says that the carrier may bill it as an international SMS (C20).
+- Web console: the reply box is held while a reply sends, so text typed meanwhile is no longer cleared along with the sent reply (C21).
+- Web console: on a phone, an open SMS conversation is now a step in the browser history, so the system Back (the Android key or the iOS edge swipe) returns to the list instead of leaving the console (C22).
+- Web console: a verification code hidden in privacy mode now says on hover that copying it puts the whole code on the clipboard (C23).
+- Web console: saving a new contact with a number another contact already has now asks before renaming that contact, and Save waits while the contact is being saved (C24).
+- Web console: importing a vCard now says first how many contacts it adds and how many already have a saved number, and imports only once confirmed (C24).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.
