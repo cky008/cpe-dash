@@ -2249,6 +2249,33 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("holds the reply box while a reply sends, so nothing typed meanwhile is cleared with it", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil(`document.querySelector('#smsListPane [data-thread-key^="+"]') !== null`, "the conversations");
+    await page.click('#smsListPane [data-thread-key^="+"]');
+    await page.waitUntil("[...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null)", "the reply box");
+    await page.evaluate(`(() => {
+      const real = window.fetch;
+      window.__release = null;
+      window.fetch = (input, init) => String(input).includes('/api/sms/send') ? new Promise((resolve) => { window.__release = () => resolve(real(input, init)); }) : real(input, init);
+      const area = document.querySelector('#smsChatPane form textarea');
+      area.value = "On my way";
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+      area.focus();
+      area.form.requestSubmit();
+      return true;
+    })()`);
+    await page.waitUntil("typeof window.__release === 'function'", "the reply to start");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#smsChatPane form textarea').readOnly"), true, "the box waits while it sends");
+    await page.send("Input.insertText", { text: " and late" });
+    assert.equal(await page.evaluate<string>("document.querySelector('#smsChatPane form textarea').value"), "On my way", "nothing is typed into a reply on its way");
+    await page.evaluate("window.__release(); true");
+    await page.waitUntil("!document.querySelector('#smsChatPane form textarea').readOnly", "the reply to settle");
+    assert.equal(await page.evaluate<string>("document.querySelector('#smsChatPane form textarea').value"), "", "the sent reply is cleared");
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

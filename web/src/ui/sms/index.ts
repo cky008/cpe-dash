@@ -725,19 +725,23 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     if (replying || !detail || !phone || !content) return;
     replying = true;
     replySend.disabled = true;
+    // Typing on while it sends would be cleared with the sent text, so the box waits for the outcome
+    replyArea.readOnly = true;
+    const sent = replyArea.value;
     const spinner = h("span", { class: "loading loading-spinner loading-xs" });
     replySend.replaceChildren(spinner);
     notice = null;
     renderNotice();
     void sendAndReport(ctx, { phone, content, countryCode: shared.defaultCountryCode })
       .then((report) => {
-        if (report.submitted) replyArea.value = "";
+        if (report.submitted && replyArea.value === sent) replyArea.value = "";
         notice = report.notice ? { ...report.notice, threadKey: detail.threadKey } : null;
         renderNotice();
         return reload();
       })
       .finally(() => {
         replying = false;
+        replyArea.readOnly = false;
         replySend.replaceChildren(icon("arrow-up", "text-base"));
         syncComposer();
       });
