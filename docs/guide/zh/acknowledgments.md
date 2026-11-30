@@ -27,7 +27,7 @@ order: 23
 
 感谢 [Damecek/zte-mce888-ultra-daemon](https://github.com/Damecek/zte-mce888-ultra-daemon)：烽燧为中兴 goform 接口的已连接设备做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-感谢 [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs)：烽燧为中兴 zWRT 接口的短信与手动选网做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs)：烽燧为中兴 zWRT 接口的短信、手动选网、锁频段、载波、联网状态与接入点做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [Stantastic/ZTE-SMS-Gateway](https://github.com/Stantastic/ZTE-SMS-Gateway)：烽燧为中兴 zWRT 接口的短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 

@@ -256,7 +256,7 @@ v1.9.0 分成几个里程碑，一个里程碑一节。每个里程碑推送之�
 
 - **品速、通则康威、烽火的重拨与移动数据**：两份资料库都没有；GitHub / Gitee 代码搜索与这几家的公开项目里也没有。烽火资料里有飞行模式（`app_get_airplane` / `app_set_airplane`），那是新的功能种类，归第 5、6 步。
 - **没有 QModem 的 OpenWrt 路由器的重拨与移动数据**：netifd 有公开的 `network.interface.<名字>` `up` / `down`，但哪一个接口是蜂窝接口没有记录，而且拨号程序（如 QModem）自己拥有数据连接时停掉接口并不断开它，所以不做。装有 QModem 的路由器用 QModem 自己的拨号接口（主人同意了这一条建议后补上，见上表）。
-- **中兴 zWRT、品速、通则康威、烽火的已连接设备**：zWRT 只查到设备数量（`zwrt_router.api` `router_get_user_list_num`，open-u60-pro 与 MU5250-OpenUI 的 rpcd 权限表），没有设备列表；品速的公版写法（`http.cgi` 的 `cmd: 10` `dhcp_client_list`）只有字段名、且是烽燧没有实现的那种写法；通则康威、烽火查不到。
+- **中兴 zWRT、品速、通则康威、烽火的已连接设备**：zWRT 只查到设备数量（`zwrt_router.api` `router_get_user_list_num`，open-u60-pro 与 MU5250-OpenUI 的 rpcd 权限表），没有设备列表（2026-11-30 更正：zte-cpe-rs 记有 G5 TS 的已连接设备接口，见第 26 节）；品速的公版写法（`http.cgi` 的 `cmd: 10` `dhcp_client_list`）只有字段名、且是烽燧没有实现的那种写法；通则康威、烽火查不到。
 - **路由器开关（UPnP、DMZ、防火墙）、Wi-Fi 设置、访问控制**：其他品牌的资料里都没有（中兴 goform 只有 `wifi_onoff_state` 等读取键名，没有写入）。有线设备拦截按主人的决定不做。
 - **品速的 `lua.cgi` 写法**：资料 B 只有识别请求（`{"cmd":"get_device_info"}`）和一套登录摘要与 AES 加密，没有登录请求本身和任何读取指令；公开项目里查到的 `/cgi-bin/lua.cgi` 是 ZLT 路由器上同一套 `cmd` 编号接口（`cmd 100` 登录、`cmd 165` / `166` 读写 4G 频段），没有信号读取的记录。烽燧的驱动以信号读取为基础，所以这一步不做，列为第 7 步的建议（作为通则康威接口的另一种写法）。
 - **OpenWrt 在没有 QModem 的路由器上发短信（第 3 步的尾巴）**：再查了一次，发送仍然只有 QModem 的 `send_raw_pdu` 有记录；其他 AT 通道一次只发一条指令，做不到 `AT+CMGS` 的两步交互。
@@ -1030,3 +1030,26 @@ Claude Desktop 的 `claude_desktop_config.json` 只能启动本机程序（stdio
 
 结论：按记录，`loginfo` 答的是发请求的这一方有没有登录，烽燧登录之前问它总是「没有」，看不出别人在不在线；相反的说法只有一句不肯定的注释。读错的后果是烽燧一直让位、读不到路由器，所以不用它，中兴 goform 的登录前检查不变。等真机报告。
 
+## 26. 中兴 G5 系列的 zWRT 写法（issue #45，2026-11-30）
+
+issue #45 的设备报告（G5 Pro MC8512）里有几项对不上。回头重读参考过的项目，zte-cpe-rs 的 `data/gt5s/` 是 **G5 TS（MC8520）** 网页的接口表，当初（第 2 步）只拿它查了短信，其余没有读；open-u60-pro 的 `ubus_probe_report.json` 是 U60 Pro 的完整方法清单，只用到一部分。U60 Pro 的写法在 G5 系列上不全对。
+
+| 项目 | 烽燧的做法 | 出处 |
+| :--- | :--- | :--- |
+| 联网状态 | `get_wwandst` 没有 `ppp_status` 时，用 `get_wwaniface` 的 `connect_status` | zte-cpe-rs `data.rs`（`ipv4_ipv6_connected` 等取值）；第 2 步已记下 `get_wwaniface`，当时只用了漫游开关 |
+| 开机时间 | ubus `system.info` 的 `uptime`，网页账号不许调用时不读 | OpenWrt procd；U60 Pro 的方法清单里有 `system.info` |
+| 载波列表 | `lteca` / `nrca` 每行 `pci,band,序号,频点,带宽`；原来只按「频点在第 3 列」读，读出来的频段和频点对不上，整行丢掉 | zte-cpe-rs `network.rs` 的样例、open-u60-pro `SignalModels.swift`（两处一致） |
+| 搜网结果 | `m_netselect_contents` 也可能是一个字符串，`状态,"名字",代码,制式` 用 `;` 隔开，和 goform 一样；原来只认数组 | zte-cpe-rs `network.rs`、G5 TS 网页 |
+| 5G 锁频段 | MC8512、MC8520 用 `nwinfo_set_sa_bandlock {nr5g_sa_band_lock}`；其他型号仍是 `nwinfo_set_nrbandlock {nr5g_band, nr5g_type: "0"}` | zte-cpe-rs `commands/network.rs`（网页只发 SA 或 NSA 一种）。MC8520 是资料里的；**MC8512 是推断**：它的网页也把 SA、NSA 分成两组（#45），没有真机验证 |
+| 解锁核对 | 解锁后路由器列出它支持的全部频段，也是没锁。判断方法：解锁后比之前多、原来的都在，就算解锁成功；一样多说明不了什么（记 `unknown`）；少了就是没解锁 | zte-cpe-rs 的样例 `lte_band_lock` 是整张掩码、`lte_band` 是整张列表；#45 的解锁现象 |
+| 自动 APN | `getAutoApnList` 里 `isEnable` 的那一项；手动列表有的固件叫 `getManuApnList`（没有下划线），先试老名字 | zte-cpe-rs `apn.rs`、G5 TS 网页 |
+
+**查到了、这次没做的**：
+
+- **写 APN 的驼峰命名**（`addManuApn`、`modifyManuApn`）：只有 G5 TS 一处记录，先不换写法，读取能用就够了。
+- **附近的小区**：`nwinfo_scan_nbr`、`nwinfo_get_lte_nbr_contents`、`nwinfo_get_nr5g_nbr_contents`（U60 Pro 清单）和 `lte_neighbor_cell`（`pci,频点`）、`nr_neighbor_cell`。前三个只有方法名，没有应答格式；后一个只有 LTE 的格式，#45 那台是纯 5G SA。等格式或真机数据。
+- **已连接设备**：`router_lan_access_list`、`router_wireless_access_list`（zte-cpe-rs），应答格式没有细读，留到下一步。
+- **锁 5G 频段的 NSA 一组**：`nr5g_band` 加 `nr5g_type: "1"`。烽燧的 5G 频段锁是一组，没有 SA / NSA 之分。
+- `nwinfo_scan_nbr`、`nwinfo_set_sa_celllock` 等方法只在 U60 Pro 的方法清单里，没有参数。
+
+许可：zte-cpe-rs 为 GPL-3.0，open-u60-pro 为 MIT。只取接口事实，没有复制代码和测试数据。
