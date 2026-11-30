@@ -44,5 +44,12 @@ describe("Contributor licence agreement", () => {
     assert.match(setup, /`cky008` 和 `\*\[bot\]`/);
     assert.match(read("docs/dev/README.md"), /\| \[cla\.md\]\(cla\.md\) \|/);
   });
+
+  it("is on the pull request checklist, in both languages", () => {
+    const template = read(".github/pull_request_template.md");
+    const line = template.split("\n").find((l) => l.startsWith("- [ ] ") && l.includes("CLA.md")) ?? "";
+    assert.match(line, /\[Contributor Licence Agreement\]\(https:\/\/github\.com\/cky008\/cpe-dash\/blob\/main\/CLA\.md\)/);
+    assert.match(line, /\[贡献者许可协议\]\(https:\/\/github\.com\/cky008\/cpe-dash\/blob\/main\/CLA\.md\)/);
+  });
 });
 
