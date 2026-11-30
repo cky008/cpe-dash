@@ -21,7 +21,13 @@ const STORES = ["state.json", "sms.json", "contacts.json", "telegram.json", "set
 async function main(outDir: string): Promise<void> {
   if (!outDir) throw new Error("Give the folder to write, such as test/fixtures/data/1.9.7");
   const token = "fixture-token-0123456789abcdef0123";
-  const daemon = await startDemoDaemon({ port: 0, token, telegram: true, env: { DATA_ENCRYPTION_KEY: FIXTURE_DATA_KEY } });
+  const daemon = await startDemoDaemon({
+    port: 0,
+    token,
+    telegram: true,
+    // A token may text only numbers it knows by default; the fixture texts a made-up one
+    env: { DATA_ENCRYPTION_KEY: FIXTURE_DATA_KEY, MCP_SMS_SEND_POLICY: "any" },
+  });
   const call = async (method: "GET" | "POST", route: string, body?: unknown): Promise<void> => {
     const res = await fetch(`${daemon.baseUrl}${route}`, {
       method,
