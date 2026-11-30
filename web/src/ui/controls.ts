@@ -255,7 +255,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
   const switchRow = (label: Child, control: HTMLElement, hint?: string): HTMLElement => {
     // Named by its words alone: the label also holds the "?" link and the hint, which would
     // otherwise be read into the switch's name ("UPnP Help: UPnP …"). The hint is its description
-    const words = h("span", null, label);
+    // (read from a copy: the label itself still goes in the row)
+    const words = h("span", null, label instanceof Node ? label.cloneNode(true) : label);
     for (const mark of words.querySelectorAll(".fs-help")) mark.remove();
     control.setAttribute("aria-label", words.textContent?.trim() ?? "");
     const hintEl = hint ? h("span", { class: "block text-[0.6875rem] faint", attrs: { id: `ctl-hint-${++hints}` } }, hint) : null;
