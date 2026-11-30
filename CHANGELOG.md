@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.10.0] — 2026-11-30
+
 ### Highlights
 - **The console is faster, easier to read and fully usable from a keyboard or a screen reader.** It opens from the browser's cache after the first visit, loads compressed, and can go on a phone's home screen. Dialogs, notices, charts, the gauges and the SMS centre were gone through for contrast, focus, screen readers and small screens.
 - **Tokens and AI agents are held to tighter limits.** A token sends SMS and USSD under the agents' limits, sees verification codes for ten minutes only, and needs the right permission to probe or change the router. Some of this changes what scripts and agents may do: read Upgrading first.
@@ -1234,7 +1236,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.9.6...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.10.0...HEAD
+[1.10.0]: https://github.com/cky008/cpe-dash/compare/v1.9.6...v1.10.0
 [1.9.6]: https://github.com/cky008/cpe-dash/compare/v1.9.5...v1.9.6
 [1.9.5]: https://github.com/cky008/cpe-dash/compare/v1.9.4...v1.9.5
 [1.9.4]: https://github.com/cky008/cpe-dash/compare/v1.9.3...v1.9.4
