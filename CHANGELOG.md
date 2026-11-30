@@ -167,6 +167,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: the SMS list says it is loading until the first listing arrives, instead of "No conversations yet", and says so in its place when that listing fails (C16).
 - Web console: Recently deleted says it is loading until the daemon answers, instead of "Nothing deleted recently", and says so in the list when that read fails (C16).
 - Web console: the Connected devices card says it is waiting for the first device list until one has been read, instead of "No devices online" (C16).
+- Web console: the settings dialog opens as soon as it is clicked, with a loading state, and a failure to read the settings is said in the dialog with a Try again button instead of a toast alone (C17).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

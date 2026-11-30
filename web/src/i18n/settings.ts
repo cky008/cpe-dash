@@ -524,6 +524,8 @@ const zh = {
   report_download: "下载 JSON",
   report_created: "设备报告已生成",
   loading: "加载中…",
+  open_failed: "设置没能读出来",
+  open_retry: "重试",
 };
 
 export type SettingsTextKey = keyof typeof zh;
@@ -1048,6 +1050,8 @@ const en: Readonly<Record<SettingsTextKey, string>> = {
   report_download: "Download JSON",
   report_created: "Device report created",
   loading: "Loading…",
+  open_failed: "The settings could not be loaded",
+  open_retry: "Try again",
 };
 
 export const SETTINGS_TEXT: Readonly<Record<Locale, Readonly<Record<SettingsTextKey, string>>>> = { "zh-CN": zh, en };

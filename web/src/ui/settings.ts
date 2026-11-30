@@ -79,9 +79,10 @@ import { reportsConnection } from "../core/self-heal-view.ts";
 import { type RiskyChange, type Unsaved, fewAttemptsLeft, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
+import { emptyState, loadingState } from "./widgets.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
-import { byId, fieldError, guardedBackdrop, h, icon, mount, show } from "./dom.ts";
+import { byId, fieldError, guardedBackdrop, h, icon, modalBackdrop, mount, show } from "./dom.ts";
 
 export type SettingsTab = "router" | "device" | "general" | "login" | "tokens" | "telegram" | "security" | "audit";
 
@@ -1651,28 +1652,68 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     if (dialog.open) render();
   });
 
-  return {
-    open: (nextTab = "router", isGuided = false) => {
-      void ctx.api
-        .consoleSettings()
-        .then((s) => {
-          summary = s;
-          guided = isGuided;
-          draft = draftOf(s.cpe);
-          lastResult = null;
-          lastTested = null;
-          tokens = null;
-          chats = null;
-          audit = null;
-          device = null;
-          report = null;
-          experimental = null;
-          select(nextTab);
-          if (!dialog.open) dialog.showModal();
-          // An imported connection is tested at once; the user only has to confirm it
-          if (isGuided && s.cpe) void runTest(false);
-        })
-        .catch(fail);
-    },
+  /** The dialog before the settings arrive: open at once, so a slow daemon still answers the click. */
+  let opening = 0;
+  const openingBox = (body: HTMLElement): void => {
+    mount(
+      dialog,
+      h(
+        "div",
+        { class: "modal-box sm:max-w-3xl p-0 flex flex-col" },
+        h(
+          "div",
+          { class: "flex items-center gap-2 px-5 pt-5 pb-3" },
+          icon("settings", "text-primary text-lg"),
+          h("h3", { class: "text-lg font-bold serif" }, t("title")),
+          h("form", { class: "ml-auto", attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": ctx.t("common.close") } }, icon("x", "text-base")))
+        ),
+        h("div", { class: "px-5 pb-5" }, body)
+      ),
+      modalBackdrop(ctx.t("common.close"))
+    );
   };
+  const loadSettings = (nextTab: SettingsTab, isGuided: boolean, fresh: boolean): void => {
+    const run = ++opening;
+    void ctx.api
+      .consoleSettings()
+      .then((s) => {
+        if (run !== opening || !dialog.open) return;
+        summary = s;
+        guided = isGuided;
+        draft = draftOf(s.cpe);
+        lastResult = null;
+        lastTested = null;
+        tokens = null;
+        chats = null;
+        audit = null;
+        device = null;
+        report = null;
+        experimental = null;
+        select(nextTab);
+        // An imported connection is tested at once; the user only has to confirm it
+        if (isGuided && s.cpe) void runTest(false);
+      })
+      .catch((err: unknown) => {
+        if (run !== opening || !dialog.open) return;
+        if (!fresh) return fail(err);
+        // Nothing to show yet: say so in the dialog, with a way to try again
+        const retry = h("button", { class: "btn btn-primary btn-sm rounded-lg", attrs: { type: "button" }, data: { settingsRetry: "1" } }, t("open_retry"));
+        retry.addEventListener("click", () => {
+          openingBox(loadingState(t("loading")));
+          loadSettings(nextTab, isGuided, true);
+        });
+        openingBox(h("div", { class: "space-y-3", attrs: { role: "alert" } }, emptyState("alert", t("open_failed"), ctx.describeError(err)), h("div", { class: "flex justify-center" }, retry)));
+        retry.focus();
+      });
+  };
+  const open = (nextTab: SettingsTab = "router", isGuided = false): void => {
+    // Open at once with a loading state; a failure is then said in the dialog, not only in a toast
+    const fresh = !dialog.open;
+    if (fresh) {
+      openingBox(loadingState(t("loading")));
+      dialog.showModal();
+    }
+    loadSettings(nextTab, isGuided, fresh);
+  };
+  return { open };
 }

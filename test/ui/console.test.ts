@@ -67,7 +67,8 @@ async function signIn(page: Page, demo: DemoDaemon, viewport: Viewport = DESKTOP
 async function openSettings(page: Page, tab: (typeof SETTINGS_TABS)[number]): Promise<void> {
   if (!(await page.evaluate<boolean>(isOpen("settingsDialog")))) {
     await page.click('[data-action="open-settings"]');
-    await page.waitUntil(isOpen("settingsDialog"), "the settings dialog");
+    // It opens at once and loads in place: the tabs come with the settings
+    await page.waitUntil(`${isOpen("settingsDialog")} && document.querySelector('#settingsDialog nav') !== null`, "the settings dialog");
   }
   await page.click(`#settingsDialog nav button[aria-label=${JSON.stringify(tab)}]`);
   // A tab that loads its data shows a spinner until it is there
@@ -1765,13 +1766,14 @@ describe("the console in a browser", () => {
 
   it("shows the settings' loading dots without a live region that would say so on every render", async () => {
     await signIn(page, live(), DESKTOP);
-    // Every spinner the dialog draws, caught as it is added (they go as soon as the data is there)
+    // Every spinner the dialog draws, caught as it is added (they go as soon as the data is there); the dots beside
+    // the words that say the settings are loading are hidden from a screen reader
     await page.evaluate(`(() => {
       window.__spinners = [];
       new MutationObserver((records) => {
         for (const record of records) for (const node of record.addedNodes) {
           if (!(node instanceof Element)) continue;
-          for (const el of [node, ...node.querySelectorAll('.loading')]) if (el.classList.contains('loading')) window.__spinners.push(el.getAttribute('role') + ':' + el.getAttribute('aria-label'));
+          for (const el of [node, ...node.querySelectorAll('.loading')]) if (el.classList.contains('loading') && el.getAttribute('aria-hidden') !== 'true') window.__spinners.push(el.getAttribute('role') + ':' + el.getAttribute('aria-label'));
         }
       }).observe(document.getElementById('settingsDialog'), { childList: true, subtree: true });
       return true;
@@ -2046,6 +2048,31 @@ describe("the console in a browser", () => {
     } finally {
       await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
     }
+    assert.deepEqual(page.exceptions, []);
+  });
+
+  it("opens the settings at once, loading, and says in the dialog when they cannot be read", async () => {
+    await signIn(page, live());
+    // The first read fails after a pause, the second gets through
+    await page.evaluate(`(() => {
+      const real = window.fetch.bind(window);
+      let calls = 0;
+      window.fetch = (input, init) => {
+        if (!/\\/api\\/console(\\?|$)/.test(String(input))) return real(input, init);
+        calls += 1;
+        return new Promise((done) => setTimeout(done, 800)).then(() => (calls === 1 ? Promise.reject(new TypeError("offline")) : real(input, init)));
+      };
+      return true;
+    })()`);
+    await page.click('[data-action="open-settings"]');
+    const early = await page.evaluate<{ open: boolean; loading: boolean }>("({ open: document.getElementById('settingsDialog').open, loading: document.querySelector('#settingsDialog [data-loading][role=status]') !== null })");
+    assert.deepEqual(early, { open: true, loading: true });
+    await page.waitUntil("document.querySelector('#settingsDialog [data-settings-retry]') !== null", "the failure in the dialog");
+    assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog [role=alert]').textContent"), /The settings could not be loaded/);
+    assert.equal(await page.evaluate<boolean>("document.activeElement === document.querySelector('#settingsDialog [data-settings-retry]')"), true, "the retry has the focus");
+    await page.click("#settingsDialog [data-settings-retry]");
+    await page.waitUntil("document.querySelector('#settingsDialog nav') !== null", "the settings");
+    await closeDialogs(page);
     assert.deepEqual(page.exceptions, []);
   });
 
