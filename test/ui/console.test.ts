@@ -283,8 +283,15 @@ describe("the console in a browser", () => {
   it("makes every field at least 16px on a touch screen, so iOS does not zoom in on focus, and keeps the small fields with a mouse", async () => {
     await signIn(page, live(), PHONE);
     const sizes = `(() => {
+      // Built element by element: the console's CSP (Trusted Types) refuses a string put into innerHTML
       const probe = document.createElement('div');
-      probe.innerHTML = '<input class="input input-sm"><input class="input input-xs"><select class="select select-sm"><option>x</option></select><textarea class="textarea textarea-sm"></textarea><label class="field-soft"><input></label><div class="composer"><textarea></textarea></div>';
+      const add = (parent, tag, cls) => { const el = document.createElement(tag); if (cls) el.className = cls; parent.append(el); return el; };
+      add(probe, 'input', 'input input-sm');
+      add(probe, 'input', 'input input-xs');
+      add(add(probe, 'select', 'select select-sm'), 'option').textContent = 'x';
+      add(probe, 'textarea', 'textarea textarea-sm');
+      add(add(probe, 'label', 'field-soft'), 'input');
+      add(add(probe, 'div', 'composer'), 'textarea');
       document.body.append(probe);
       const out = [...probe.querySelectorAll('input, select, textarea')].map((el) => parseFloat(getComputedStyle(el).fontSize));
       probe.remove();
