@@ -597,7 +597,7 @@ export const zhCN = {
   "chat.back": "返回",
   "chat.non_dialable": "该发送方为运营商或品牌服务号，无法直接回复",
   "chat.reply_placeholder": "短信",
-  "chat.send": "发送 (⌘/Ctrl + Enter)",
+  "chat.send": "发送（⌘/Ctrl + Enter）",
   "chat.records": "共 {count} 条",
   "chat.records_one": "共 1 条",
   "chat.reply_to": "发送至 {phone}",

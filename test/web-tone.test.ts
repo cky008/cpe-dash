@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { en } from "../web/src/i18n/en.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
+import { HELP_TOPICS } from "../web/src/core/help.ts";
 
 type Key = keyof typeof zhCN;
 const keys = Object.keys(zhCN) as Key[];
@@ -51,5 +52,13 @@ describe("web i18n: one plain voice", () => {
     const pills = Object.entries(en).filter(([key]) => key.startsWith("session.") || /^dev\.\w+_badge$/.test(key));
     assert.ok(pills.length >= 9);
     for (const [key, text] of pills) assert.ok(text.length <= 32, `${key}: ${text} (${text.length})`);
+  });
+
+  it("uses full-width brackets next to Chinese, and a true minus sign in a reading", () => {
+    for (const [key, text] of Object.entries(zhCN)) assert.doesNotMatch(text, /[\u4e00-\u9fff] ?\(|\)[\u4e00-\u9fff]/, key);
+    assert.equal(zhCN["chat.send"], "发送（⌘/Ctrl + Enter）");
+    for (const [id, topic] of Object.entries(HELP_TOPICS)) {
+      for (const tip of Object.values(topic.tip)) assert.doesNotMatch(tip, /(^|[\s：:，,（(])-\d/, `${id}: ${tip}`);
+    }
   });
 });

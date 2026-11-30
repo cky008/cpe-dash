@@ -20,8 +20,8 @@ export interface HelpTopic {
 }
 
 export const HELP_TOPICS = {
-  rsrp: { page: "signal", anchor: "rsrp", term: { "zh-CN": "RSRP", en: "RSRP" }, tip: { "zh-CN": "信号强度，越接近 0 越强：-80 很好，-110 以下就弱了", en: "Signal strength. Closer to 0 is stronger: −80 is good, below −110 is weak" } },
-  rsrq: { page: "signal", anchor: "rsrq", term: { "zh-CN": "RSRQ", en: "RSRQ" }, tip: { "zh-CN": "信号质量，越接近 0 越好：-10 良好，-15 以下差", en: "Signal quality. Closer to 0 is better: −10 is good, below −15 is poor" } },
+  rsrp: { page: "signal", anchor: "rsrp", term: { "zh-CN": "RSRP", en: "RSRP" }, tip: { "zh-CN": "信号强度，越接近 0 越强：−80 很好，−110 以下就弱了", en: "Signal strength. Closer to 0 is stronger: −80 is good, below −110 is weak" } },
+  rsrq: { page: "signal", anchor: "rsrq", term: { "zh-CN": "RSRQ", en: "RSRQ" }, tip: { "zh-CN": "信号质量，越接近 0 越好：−10 良好，−15 以下差", en: "Signal quality. Closer to 0 is better: −10 is good, below −15 is poor" } },
   sinr: { page: "signal", anchor: "sinr", term: { "zh-CN": "SINR", en: "SINR" }, tip: { "zh-CN": "信号有多干净，越大越好，和速度关系最大：20 以上很好", en: "How clean the signal is. Higher is better and matters most for speed: 20 or more is great" } },
   rssi: { page: "signal", anchor: "rssi", term: { "zh-CN": "RSSI", en: "RSSI" }, tip: { "zh-CN": "频道里收到的总功率，含干扰和噪声，单独看意义不大", en: "Total power received on the channel, interference and noise included" } },
   cqi: { page: "signal", anchor: "cqi", term: { "zh-CN": "CQI", en: "CQI" }, tip: { "zh-CN": "路由器给信道打的分（0 到 15），越高基站给的速度越快", en: "The router's score for the channel (0 to 15). Higher means faster" } },
