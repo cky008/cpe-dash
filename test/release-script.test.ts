@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { isNewer, prepareRelease, type ReleaseFiles } from "../scripts/release.ts";
-import { pinCompose, pinEnv } from "../scripts/release-assets.ts";
+import { checkReleaseFiles } from "../scripts/release-assets.ts";
 import { releaseNotes } from "../scripts/release-notes.ts";
 
 const REPO = "https://github.com/cky008/cpe-dash";
@@ -79,20 +79,15 @@ describe("release preparation (scripts/release.ts)", () => {
 });
 
 describe("release assets (scripts/release-assets.ts)", () => {
-  it("attaches docker-compose.yml and env.example naming the release's own image", () => {
+  it("attaches docker-compose.yml and env.example that follow the newest release", () => {
     const compose = fs.readFileSync("docker-compose.yml", "utf8");
     const env = fs.readFileSync(".env.example", "utf8");
-    const pinnedCompose = pinCompose(compose, "v1.9.7");
-    assert.match(pinnedCompose, /^ {4}image: ghcr\.io\/cky008\/cpe-dash:\$\{FENGSUI_IMAGE_TAG:-1\.9\.7\}$/m);
-    // Only that line changes
-    assert.equal(pinnedCompose.split("\n").filter((line, i) => line !== compose.split("\n")[i]).length, 1);
-    const pinnedEnv = pinEnv(env, "v1.9.7");
-    assert.match(pinnedEnv, /^FENGSUI_IMAGE_TAG=1\.9\.7$/m);
-    assert.equal(pinnedEnv.split("\n").filter((line, i) => line !== env.split("\n")[i]).length, 1);
-    assert.throws(() => pinCompose(compose, "1.9.7"), /Not a release tag/);
-    assert.throws(() => pinEnv(env, "v2.0.0-rc.1"), /Not a release tag/);
-    assert.throws(() => pinCompose(compose.replace("FENGSUI_IMAGE_TAG:-1}", "FENGSUI_IMAGE_TAG:-2}"), "v1.9.7"), /no image line/);
-    assert.throws(() => pinEnv("TZ=UTC\n", "v1.9.7"), /no FENGSUI_IMAGE_TAG=1 line/);
+    // Nobody has to edit a version to upgrade: the attached files follow the newest release
+    assert.doesNotThrow(() => checkReleaseFiles(compose, env, "v1.9.7"));
+    assert.throws(() => checkReleaseFiles(compose, env, "1.9.7"), /Not a release tag/);
+    assert.throws(() => checkReleaseFiles(compose, env, "v2.0.0-rc.1"), /Not a release tag/);
+    assert.throws(() => checkReleaseFiles(compose.replace("FENGSUI_IMAGE_TAG:-latest}", "FENGSUI_IMAGE_TAG:-1.9.7}"), env, "v1.9.7"), /no image line/);
+    assert.throws(() => checkReleaseFiles(compose, "FENGSUI_IMAGE_TAG=1.9.7\n", "v1.9.7"), /no FENGSUI_IMAGE_TAG=latest line/);
 
     const release = fs.readFileSync(".github/workflows/release.yml", "utf8");
     const notes = release.slice(release.indexOf("\n  notes:\n"), release.indexOf("\n  registry:\n"));

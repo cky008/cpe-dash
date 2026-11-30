@@ -24,9 +24,9 @@ order: 14
 
 services:
   cpe-dash:
-    # FENGSUI_IMAGE_TAG in .env: 1 follows the newest 1.x release; a version such as 1.9.6 stays on it, so an
-    # upgrade or a rollback is a change of that one line
-    image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}
+    # The newest release: `docker compose pull` upgrades. A version such as 1.9.6 in FENGSUI_IMAGE_TAG (.env) stays
+    # on it, and 1 stays below the next major version
+    image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-latest}
     container_name: cpe-dash
     restart: unless-stopped
     init: true
@@ -88,7 +88,7 @@ services:
 
 | 项 | 作用 |
 | :--- | :--- |
-| `image` | 使用的镜像。`ghcr.io/cky008/cpe-dash` 同时提供 amd64 和 arm64 两种架构。标签取自 `.env` 的 `FENGSUI_IMAGE_TAG`，没写时是 `1`：跟随 1.x 的最新发布版。写成 `1.9.6` 这样的版本号就固定在这个版本，见下文「固定版本」 |
+| `image` | 使用的镜像。`ghcr.io/cky008/cpe-dash` 同时提供 amd64 和 arm64 两种架构。标签取自 `.env` 的 `FENGSUI_IMAGE_TAG`，没写时是 `latest`：最新发布版。写成 `1.9.6` 这样的版本号就固定在这个版本，见下文「固定版本」 |
 | `container_name` | 容器名固定为 `cpe-dash`，日志和命令里都用这个名字。同一台主机上不会再建出第二个同名容器 |
 | `restart: unless-stopped` | 进程退出或 NAS 重启后自动启动；你手动停止以后不再自动启动 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#restart)] |
 | `init: true` | 在容器里运行一个很小的初始化进程（PID 1），负责转发停止信号、回收子进程 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#init)]，让烽燧收到停止信号后能按下文 `stop_grace_period` 说的步骤退出 |

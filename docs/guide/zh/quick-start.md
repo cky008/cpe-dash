@@ -19,7 +19,7 @@ order: 3
 
 ## 1. 下载配置文件
 
-新建一个目录，从最新的发布版下载 `docker-compose.yml` 和 `.env.example`（发布页上的附件名是 `env.example`）。两份文件都写着这个发布版的镜像版本，配置项和你运行的版本一致：
+新建一个目录，从最新的发布版下载 `docker-compose.yml` 和 `.env.example`（发布页上的附件名是 `env.example`）。两份文件跟着最新发布版，以后升级只要重新拉取镜像，不用改文件：
 
 ```bash
 mkdir -p ~/cpe-dash/data && cd ~/cpe-dash

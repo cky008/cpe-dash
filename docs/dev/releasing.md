@@ -30,7 +30,7 @@ node --experimental-strip-types scripts/release.ts 1.9.7
 git push origin main v1.9.7
 ```
 
-推送标签之后，[`release.yml`](../../.github/workflows/release.yml) 先在第一个任务里核对：标签与 `package.json`、`package-lock.json`、`src/version.ts` 的版本一致，`CHANGELOG.md` 有这一版的段落；不一致就在推任何镜像之前失败。随后跑门禁，推多架构镜像（`:1.9.7`、`:1.9`、`:1`、`:latest`），打 Claude Desktop 扩展，写 Release 说明并附上扩展和快速开始用的 `docker-compose.yml`、`env.example`（由 [`scripts/release-assets.ts`](../../scripts/release-assets.ts) 把镜像版本写成这一版），再登记到 MCP Registry。发布成功之后，[`demo-pages.yml`](../../.github/workflows/demo-pages.yml) 用这次发布构建的提交更新在线演示。
+推送标签之后，[`release.yml`](../../.github/workflows/release.yml) 先在第一个任务里核对：标签与 `package.json`、`package-lock.json`、`src/version.ts` 的版本一致，`CHANGELOG.md` 有这一版的段落；不一致就在推任何镜像之前失败。随后跑门禁，推多架构镜像（`:1.9.7`、`:1.9`、`:1`、`:latest`），打 Claude Desktop 扩展，写 Release 说明并附上扩展和快速开始用的 `docker-compose.yml`、`env.example`（由 [`scripts/release-assets.ts`](../../scripts/release-assets.ts) 核对它们跟的是最新发布版，原样附上），再登记到 MCP Registry。发布成功之后，[`demo-pages.yml`](../../.github/workflows/demo-pages.yml) 用这次发布构建的提交更新在线演示。
 
 只发正式版：触发条件是 `v<数字>.<数字>.<数字>`，`v2.0.0-rc.1` 这样的预发布标签不会启动发布。手动运行发布工作流只跑门禁、打扩展，不推镜像。
 

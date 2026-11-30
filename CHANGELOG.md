@@ -4,6 +4,18 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Highlights
+- **The router no longer flickers between reachable and unreachable.** Versions up to 1.10.0 lost a poll now and then when the router closed one of the 13 requests sent at once; 1.10.0 then waited 10 seconds and greyed the whole dashboard. Requests are now sent six at a time and retried after a short wait, and the dashboard turns grey only if you ask for it.
+- **Upgrading is a pull again.** Docker Compose follows the newest release unless you pin a version.
+
+### Changed
+- **Docker Compose follows the newest release again.** The image tag is `latest` unless `.env` names another (`FENGSUI_IMAGE_TAG`), and the files a release attaches no longer name its version, so upgrading is `docker compose pull && docker compose up -d` and nothing in `.env` has to be edited. 1.10.0 made the default `1` and wrote its own version into the attached files. A version number, or `1` to stay below the next major version, still pins it; the rollback section of the install guide says how.
+
+### Fixed
+- **The router no longer reads as unreachable for ten seconds at a time.** One poll of an H168-383 sends 13 requests at once; the router now and then closes the last of them, and asking again at once found it still short of connections, so the poll failed. Versions before 1.10.0 failed the same way (3 of 30 polls on the owner's NAS, against 0 of 30 now) but asked again after 5 seconds without a sign of it. At most six requests of a session are now in flight, a closed connection is tried again after a short wait (up to three times), and the poll backs off only from the second failure on (1.10.0 waited 10 seconds after the first).
+- **The cards are greyed out only if you ask for it.** Since 1.10.0 they turned grey while the readings were not updated. It is now a switch under Appearance, off by default, and one lost poll no longer counts as old readings. The header and the time on the card still say when readings are old.
+- **A banner that is over leaves no text behind** in the hidden part of the page a screen reader reads.
+
 ## [1.10.0] — 2026-11-30
 
 ### Highlights

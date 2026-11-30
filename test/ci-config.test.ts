@@ -185,22 +185,21 @@ describe("GitHub Actions supply chain", () => {
     assert.match(compose, /^\s+# pids_limit: \d+$/m);
   });
 
-  it("runs the major version users chose in .env, so an upgrade or a rollback is one line", () => {
+  it("runs the newest release unless .env names another, so an upgrade is a pull and a rollback one line", () => {
     const root = path.resolve(WORKFLOWS, "..", "..");
     const compose = fs.readFileSync(path.join(root, "docker-compose.yml"), "utf8");
-    assert.match(compose, /^ {4}image: ghcr\.io\/cky008\/cpe-dash:\$\{FENGSUI_IMAGE_TAG:-1\}$/m);
-    assert.doesNotMatch(compose, /:latest/);
+    assert.match(compose, /^ {4}image: ghcr\.io\/cky008\/cpe-dash:\$\{FENGSUI_IMAGE_TAG:-latest\}$/m);
     // Users have the compose file and .env only: nothing to build, and a local build never wears the release's name
     assert.doesNotMatch(compose, /^\s+build:/m);
     const build = fs.readFileSync(path.join(root, "docker-compose.build.yml"), "utf8");
     assert.match(build, /\n {4}build: \.\n {4}image: cpe-dash:local\n/);
-    assert.match(fs.readFileSync(path.join(root, ".env.example"), "utf8"), /^FENGSUI_IMAGE_TAG=1$/m);
+    assert.match(fs.readFileSync(path.join(root, ".env.example"), "utf8"), /^FENGSUI_IMAGE_TAG=latest$/m);
     for (const lang of ["zh", "en"]) {
       const guide = (page: string): string => fs.readFileSync(path.join(root, "docs", "guide", lang, `${page}.md`), "utf8");
-      assert.ok(guide("configuration").includes("| `FENGSUI_IMAGE_TAG` | `1` |"), lang);
+      assert.ok(guide("configuration").includes("| `FENGSUI_IMAGE_TAG` | `latest` |"), lang);
       assert.ok(guide("docker-compose").includes("docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build"), lang);
       // The upgrade backs up first and checks after; the rollback names the restore of that backup
-      assert.match(guide("install"), /node dist\/cli\.js backup && \\\nsed -i\.bak 's\/\^FENGSUI_IMAGE_TAG=/);
+      assert.match(guide("install"), /node dist\/cli\.js backup && \\\ndocker compose pull && docker compose up -d/);
       assert.match(guide("install"), /docker compose run --rm cpe-dash node dist\/cli\.js restore /);
     }
   });

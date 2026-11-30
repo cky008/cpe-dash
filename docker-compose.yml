@@ -10,9 +10,9 @@
 
 services:
   cpe-dash:
-    # FENGSUI_IMAGE_TAG in .env: 1 follows the newest 1.x release; a version such as 1.9.6 stays on it, so an
-    # upgrade or a rollback is a change of that one line
-    image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-1}
+    # The newest release: `docker compose pull` upgrades. A version such as 1.9.6 in FENGSUI_IMAGE_TAG (.env) stays
+    # on it, and 1 stays below the next major version
+    image: ghcr.io/cky008/cpe-dash:${FENGSUI_IMAGE_TAG:-latest}
     container_name: cpe-dash
     restart: unless-stopped
     init: true

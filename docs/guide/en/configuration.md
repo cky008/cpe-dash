@@ -21,7 +21,7 @@ After editing `.env`, apply it with `docker compose up -d --force-recreate` (why
 | `TZ` | `UTC` | Time zone, such as `Asia/Shanghai`. Sent SMS messages are timestamped using this time zone, so match the router's physical location |
 | `DEFAULT_LOCALE` | `zh-CN` | Default language for the interface and notifications (`zh-CN` or `en`) |
 | `PUID` / `PGID` | `1000` / `1000` | For Docker Compose only: user under which the container runs. Set to the owner of `data/` and `.env` |
-| `FENGSUI_IMAGE_TAG` | `1` | For Docker Compose only: the image version to run. `1` follows the newest 1.x release; a version such as `1.9.6` stays on that version ([upgrade and roll back](install.md#upgrade)) |
+| `FENGSUI_IMAGE_TAG` | `latest` | For Docker Compose only: the image version to run. `latest` is the newest release; a version such as `1.9.6` stays on that version; `1` stays on 1.x ([upgrade and roll back](install.md#upgrade)) |
 
 ## Router
 

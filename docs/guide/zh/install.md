@@ -118,20 +118,17 @@ until journalctl -u fengsui | grep "setup code"; do sleep 2; done
 
 每个版本的变化和需要手动做的事写在 [GitHub Releases](https://github.com/cky008/cpe-dash/releases) 的「Before you upgrade」里，升级前看一眼。
 
-用哪个版本由 `.env` 的 `FENGSUI_IMAGE_TAG` 决定：默认的 `1` 跟随 1.x 的最新发布版；写成 `1.9.6` 这样的版本号就固定在这个版本，什么时候升级由你决定。
-
-先备份，再换版本、拉取、重建容器，最后自检。固定了版本时，把下面的 `1.9.7` 换成要升级到的版本：
+默认跟着最新发布版（`.env` 的 `FENGSUI_IMAGE_TAG=latest`），升级不用改任何东西。先备份，再拉取、重建容器，最后自检：
 
 ```bash
 docker exec cpe-dash node dist/cli.js backup && \
-sed -i.bak 's/^FENGSUI_IMAGE_TAG=.*/FENGSUI_IMAGE_TAG=1.9.7/' .env && rm .env.bak && \
 docker compose pull && docker compose up -d && \
 sleep 20 && docker exec cpe-dash node dist/cli.js doctor
 ```
 
-跟随 `1` 时不用改 `.env`：备份之后 `docker compose pull && docker compose up -d` 即可。备份放在 `data/backups/` 里，见[备份与恢复](backup.md)。
+想固定在某个版本，把 `FENGSUI_IMAGE_TAG` 写成 `1.9.6` 这样的版本号，升级前改这一行再跑上面的命令；写成 `1` 则一直停在 1.x，不会升到 2.0。备份放在 `data/backups/` 里，见[备份与恢复](backup.md)。
 
-群晖图形界面里：改好 `.env` 之后，「项目 → cpe-dash → 操作 → 停止」，再「启动」（Container Manager 会拉取 `.env` 里写的版本）。
+群晖图形界面里：（固定了版本的，先改好 `.env`）「项目 → cpe-dash → 操作 → 停止」，再「启动」（Container Manager 会拉取 `.env` 里写的版本）。
 
 ## 回到上一个版本
 

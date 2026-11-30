@@ -118,20 +118,17 @@ until journalctl -u fengsui | grep "setup code"; do sleep 2; done
 
 Changes and manual steps for each release are documented under "Before you upgrade" in [GitHub Releases](https://github.com/cky008/cpe-dash/releases). Review them before upgrading.
 
-`FENGSUI_IMAGE_TAG` in `.env` sets the version you run: the default `1` follows the newest 1.x release; a version such as `1.9.6` stays on that version until you change it.
-
-Back up, change the version, pull, recreate the container, then run the self-check. With a pinned version, replace `1.9.7` with the version you are upgrading to:
+You follow the newest release by default (`FENGSUI_IMAGE_TAG=latest` in `.env`), so an upgrade changes nothing there. Back up, pull, recreate the container, then run the self-check:
 
 ```bash
 docker exec cpe-dash node dist/cli.js backup && \
-sed -i.bak 's/^FENGSUI_IMAGE_TAG=.*/FENGSUI_IMAGE_TAG=1.9.7/' .env && rm .env.bak && \
 docker compose pull && docker compose up -d && \
 sleep 20 && docker exec cpe-dash node dist/cli.js doctor
 ```
 
-When you follow `1`, leave `.env` as it is: after the backup, run `docker compose pull && docker compose up -d`. Backups are kept in `data/backups/`; see [Backup and restore](backup.md).
+To stay on one version, set `FENGSUI_IMAGE_TAG` to it, such as `1.9.6`, and change that line before the command above; set to `1` it stays on 1.x and never moves to 2.0. Backups are kept in `data/backups/`; see [Backup and restore](backup.md).
 
-In the Synology web UI: after editing `.env`, "Project → cpe-dash → Action → Stop", then "Start" (Container Manager pulls the version `.env` names).
+In the Synology web UI (edit `.env` first if you pinned a version): "Project → cpe-dash → Action → Stop", then "Start" (Container Manager pulls the version `.env` names).
 
 ## Go back to the previous version
 

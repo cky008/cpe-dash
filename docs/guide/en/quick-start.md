@@ -19,7 +19,7 @@ This is the shortest path: a machine that runs Docker, on the same local network
 
 ## 1. Download configuration files
 
-Create a directory and download `docker-compose.yml` and `.env.example` (attached to each release as `env.example`) from the latest release. Both name that release's image, so the settings match the version you run:
+Create a directory and download `docker-compose.yml` and `.env.example` (attached to each release as `env.example`) from the latest release. They follow the newest release, so upgrading later is a pull and nothing here has to be edited:
 
 ```bash
 mkdir -p ~/cpe-dash/data && cd ~/cpe-dash
