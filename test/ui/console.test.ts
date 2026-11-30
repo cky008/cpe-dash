@@ -2076,6 +2076,43 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("clears the open conversation while another loads, and goes back to the list when it cannot open", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelectorAll('#smsListPane [data-thread-key]').length >= 3", "three conversations");
+    const keys = await page.evaluate<string[]>("[...document.querySelectorAll('#smsListPane [data-thread-key]')].map((row) => row.dataset.threadKey)");
+    const row = (key: string): string => `#smsListPane [data-thread-key=${literal(key)}]`;
+    const [first, second, third] = keys;
+    assert.ok(first && second && third);
+    await page.click(row(first));
+    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0", "the first conversation");
+    // The next one takes a moment, and the one after that cannot be read at all
+    await page.evaluate(`(() => {
+      const real = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const url = String(input);
+        if (!url.includes('/api/sms/thread?')) return real(input, init);
+        const key = new URLSearchParams(url.split('?')[1]).get('key');
+        if (key === ${literal(third)}) return Promise.reject(new TypeError("offline"));
+        return new Promise((done) => setTimeout(done, 1500)).then(() => real(input, init));
+      };
+      return true;
+    })()`);
+    await page.click(row(second));
+    const loading = await page.evaluate<{ bubbles: number; reply: boolean; loading: boolean }>(
+      "({ bubbles: [...document.querySelectorAll('#smsChatPane .bubble')].filter((b) => b.offsetParent !== null).length, reply: [...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null), loading: document.querySelector('#smsChatPane [data-loading]')?.offsetParent != null })"
+    );
+    assert.deepEqual(loading, { bubbles: 0, reply: false, loading: true });
+    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0 && !document.querySelector('#smsChatPane [data-loading]')", "the second conversation");
+    await page.click(row(third));
+    await page.waitUntil("document.querySelector('#smsChatPane [data-loading]') === null", "the failed open settled");
+    const after = await page.evaluate<{ active: number; reply: boolean; view: string | undefined }>(
+      "({ active: document.querySelectorAll('#smsListPane .is-active').length, reply: [...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null), view: document.getElementById('smsView').dataset.mobileView })"
+    );
+    assert.deepEqual(after, { active: 0, reply: false, view: "list" });
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

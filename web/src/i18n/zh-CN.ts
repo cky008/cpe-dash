@@ -585,6 +585,7 @@ export const zhCN = {
 
   "chat.empty_title": "未选择对话",
   "chat.empty_desc": "从左侧选择一个对话。新短信与验证码会实时出现在这里。",
+  "chat.loading": "正在打开对话…",
   "chat.mark_read": "标为已读",
   "chat.edit_contact": "编辑联系人",
   "chat.back": "返回",

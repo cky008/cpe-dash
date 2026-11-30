@@ -148,12 +148,33 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     renderSidebar();
   };
 
+  /** The key the conversation on screen was opened with (the daemon may answer with another spelling of it). */
+  let shownKey: string | null = null;
   const loadActiveThread = async (preserveScroll: boolean): Promise<void> => {
     const key = selectedKey;
     if (!key) return;
-    const res = await ctx.api.smsThread(key);
+    // Another conversation: the one on screen goes at once, so nothing is read, or answered, in the wrong one
+    if (shownKey !== key) {
+      thread = null;
+      shownKey = null;
+      renderConversation({ preserveScroll: false });
+    }
+    let res: Awaited<ReturnType<typeof ctx.api.smsThread>>;
+    try {
+      res = await ctx.api.smsThread(key);
+    } catch (err) {
+      // It never opened: back to the list rather than an empty pane (or, on a phone, a blank screen)
+      if (selectedKey === key && thread === null) {
+        selectedKey = null;
+        view.dataset["mobileView"] = "list";
+        renderThreadList();
+        renderConversation({ preserveScroll: false });
+      }
+      throw err;
+    }
     if (selectedKey !== key) return;
     thread = res.thread;
+    shownKey = key;
     renderConversation({ preserveScroll });
   };
 
@@ -502,7 +523,9 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     if (!thread) {
       show(chatEmpty, true);
       show(chatActive, false);
-      renderEmptyChat();
+      // One on its way: say so, rather than "pick a conversation"
+      if (selectedKey !== null) mount(chatEmpty, loadingState(ctx.t("chat.loading")));
+      else renderEmptyChat();
       return;
     }
     const detail = thread;

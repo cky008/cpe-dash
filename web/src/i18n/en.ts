@@ -587,6 +587,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
 
   "chat.empty_title": "No conversation selected",
   "chat.empty_desc": "Pick a thread on the left. New messages and verification codes appear here in real time.",
+  "chat.loading": "Opening the conversation…",
   "chat.mark_read": "Mark read",
   "chat.edit_contact": "Edit contact",
   "chat.back": "Back",
