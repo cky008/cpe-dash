@@ -2301,6 +2301,28 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("says, on a verification code hidden in privacy mode, that copying it copies the whole code", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-copy-otp]') !== null", "a thread with a code");
+    const chip = (): Promise<{ shown: string; title: string }> =>
+      page.evaluate<{ shown: string; title: string }>("(() => { const c = document.querySelector('#smsListPane [data-copy-otp]'); return { shown: c.querySelector('.code').textContent, title: c.title }; })()");
+    const toggle = async (): Promise<void> => {
+      const before = (await chip()).shown;
+      await page.evaluate("document.querySelector('#smsListPane button[aria-pressed]').click(); true");
+      await page.waitUntil(`document.querySelector('#smsListPane [data-copy-otp] .code')?.textContent !== ${literal(before)}`, "the codes shown the other way");
+    };
+    if (!(await chip()).shown.includes("•")) await toggle();
+    const hidden = await chip();
+    assert.match(hidden.shown, /•/);
+    assert.equal(hidden.title, "Click to copy: the clipboard gets the full code");
+    await toggle();
+    const plain = await chip();
+    assert.doesNotMatch(plain.shown, /•/);
+    assert.equal(plain.title, "Click to copy the code");
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

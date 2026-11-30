@@ -80,7 +80,8 @@ export function otpChip(ctx: AppContext, code: string, withHint: boolean): HTMLB
   const hint = withHint ? h("span", { class: "faint", data: { copyHint: "1" } }, ctx.t("chat.copy_code")) : null;
   const chip = h(
     "button",
-    { class: "otp-chip", title: ctx.t("chat.copy_otp"), attrs: { type: "button" }, data: { copyOtp: code } },
+    // Hidden on screen, the code still goes to the clipboard whole: the title says so before the click
+    { class: "otp-chip", title: ctx.t(masked ? "chat.copy_otp_masked" : "chat.copy_otp"), attrs: { type: "button" }, data: { copyOtp: code } },
     icon("key", "text-[0.95em]"),
     h("span", { class: "code" }, masked ? maskValue("otp", code) : code),
     hint

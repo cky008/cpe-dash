@@ -600,6 +600,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "chat.copy_code": "Copy",
   "chat.copied": "Copied",
   "chat.copy_otp": "Click to copy the code",
+  "chat.copy_otp_masked": "Click to copy: the clipboard gets the full code",
   "chat.delete": "Delete",
   "chat.me": "Me: ",
   "chat.me_name": "Me",

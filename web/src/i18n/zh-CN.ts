@@ -598,6 +598,7 @@ export const zhCN = {
   "chat.copy_code": "复制",
   "chat.copied": "已复制",
   "chat.copy_otp": "点击复制验证码",
+  "chat.copy_otp_masked": "点击复制：剪贴板里是完整的验证码",
   "chat.delete": "删除",
   "chat.me": "我：",
   "chat.me_name": "我",
