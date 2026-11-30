@@ -1420,7 +1420,8 @@ describe("the console in a browser", () => {
     const shape = await page.evaluate<{ labelsHidden: boolean; tipsHidden: boolean; overview: string | null; status: string | null }>(`({
       labelsHidden: ${charts}.every((c) => c.querySelector('.fs-axis')?.parentElement.getAttribute('aria-hidden') === 'true'),
       tipsHidden: ${charts}.every((c) => c.querySelector('.fs-tooltip').getAttribute('aria-hidden') === 'true'),
-      overview: document.querySelector('#chartsCard .fs-chart:not([role])')?.getAttribute('aria-hidden') ?? null,
+      // The overview is the chart beside the brush (the live figures above also carry .fs-chart, for their colours)
+      overview: document.querySelector('#chartsCard .fs-brush')?.parentElement.querySelector('.fs-chart')?.getAttribute('aria-hidden') ?? null,
       status: [...document.querySelectorAll('#chartsCard [aria-live]')].some((el) => el.textContent.includes('buckets')) ? 'polite' : null,
     })`);
     assert.deepEqual(shape, { labelsHidden: true, tipsHidden: true, overview: "true", status: "polite" });
