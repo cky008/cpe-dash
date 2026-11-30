@@ -1763,6 +1763,27 @@ describe("the console in a browser", () => {
     assert.equal(await page.evaluate<number>("document.querySelectorAll('.avatar-ph:not([aria-hidden=true])').length"), 0);
   });
 
+  it("shows the settings' loading dots without a live region that would say so on every render", async () => {
+    await signIn(page, live(), DESKTOP);
+    // Every spinner the dialog draws, caught as it is added (they go as soon as the data is there)
+    await page.evaluate(`(() => {
+      window.__spinners = [];
+      new MutationObserver((records) => {
+        for (const record of records) for (const node of record.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          for (const el of [node, ...node.querySelectorAll('.loading')]) if (el.classList.contains('loading')) window.__spinners.push(el.getAttribute('role') + ':' + el.getAttribute('aria-label'));
+        }
+      }).observe(document.getElementById('settingsDialog'), { childList: true, subtree: true });
+      return true;
+    })()`);
+    await openSettings(page, "Tokens & AI");
+    await openSettings(page, "Audit");
+    const seen = await page.evaluate<string[]>("window.__spinners");
+    assert.ok(seen.length > 0, "the tabs drew their loading dots");
+    assert.deepEqual([...new Set(seen)], ["img:Loading…"]);
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

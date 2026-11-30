@@ -134,6 +134,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: the icons in the page's own markup are hidden from screen readers, like the ones the scripts draw (A30).
 - Web console: the SMS avatars' initials are no longer read out next to the name they abbreviate (A32).
 - Web console: the settings dialog's tabs mark the shown one with aria-current="true" rather than "page", since they are parts of one dialog (A32).
+- Web console: the settings dialog's loading dots are a named image rather than a status region that said "Loading" again on every render (A32).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

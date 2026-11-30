@@ -211,7 +211,9 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     h("button", { class: `btn btn-sm rounded-lg ${cls}`.trim(), attrs: { type: "button" }, on: { click: onClick } }, iconName ? icon(iconName) : null, label);
   const copyButton = (text: string): HTMLButtonElement =>
     button(t("copy"), "btn-ghost", () => void copyText(dialog, text).then((ok) => ctx.toast(ctx.t(ok ? "toast.copied" : "toast.copy_failed"), ok ? "success" : "warning")), "copy");
-  const spinner = (): HTMLElement => h("span", { class: "loading loading-dots loading-sm text-base-content/50", attrs: { role: "status", "aria-label": t("loading") } });
+  // Named, not a live region: each render makes a new one, and a status region would say
+  // "loading" again every time
+  const spinner = (): HTMLElement => h("span", { class: "loading loading-dots loading-sm text-base-content/50", attrs: { role: "img", "aria-label": t("loading") } });
 
   // ---------------------------------------------------------------- router
   const togglePause = async (pausing: boolean): Promise<void> => {
