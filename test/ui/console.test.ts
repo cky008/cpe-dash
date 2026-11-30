@@ -440,7 +440,7 @@ describe("the console in a browser", () => {
     const chart = "document.querySelector('#chartsCard .fs-chart.h-56')"; // the history chart
     await page.waitUntil(`${chart}?.querySelector('path.line')?.getAttribute('d')?.length > 0`, "a drawn chart");
     const tap = (type: string, where: string): string =>
-      `(() => { const el = ${where}; const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent(${JSON.stringify(type)}, { bubbles: true, pointerType: 'touch', pointerId: 7, clientX: r.left + r.width * 0.6, clientY: r.top + r.height / 2 })); return true; })()`;
+      `(() => { const el = ${where}; const r = el.getBoundingClientRect(); el.dispatchEvent(new PointerEvent(${literal(type)}, { bubbles: true, pointerType: 'touch', pointerId: 7, clientX: r.left + r.width * 0.6, clientY: r.top + r.height / 2 })); return true; })()`;
     const tooltipShown = `!${chart}.querySelector('.fs-tooltip').classList.contains('hidden')`;
     await page.evaluate(tap("pointerdown", chart));
     await page.evaluate(tap("pointerup", chart));
