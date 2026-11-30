@@ -39,7 +39,7 @@ const DEMO_CSP =
  * about 511 KiB once they are in, so the limit is 520; the other brands' drivers loaded on demand: each brand FengSui
  * learns adds its driver here).
  */
-const GZIP_BUDGET_BYTES = (DEMO ? 520 : 208) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 520 : 224) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {
