@@ -90,6 +90,7 @@ cpe-dash/
 │   ├── build-web.ts        # esbuild 代码分割 + Tailwind CLI，内容哈希资源与 gzip 体积预算（--demo 构建 GitHub Pages 在线演示：node:* 换成 web/src/demo/node/ 的替身，演示的代码只进演示包）
 │   ├── demo-router.ts      # 演示路由器上的真实守护进程（demo-server、截图与浏览器测试共用；四个世界在 web/src/demo/worlds.ts）；另有只给测试用的世界：每个品牌和接口写法各一台（test/helpers/ 里驱动测试的模拟路由器，`BRAND_SCENARIOS` 列出全部），可以按测试覆盖配置（`env`）
 │   ├── demo-server.ts      # npm run demo：真实守护进程栈 + 进程内严格 Mock 路由器（不读 .env、不联网）；DEMO_MCP_WRITES=true 时智能体会改动路由器的工具也列出来、可以调用（仍只写到模拟路由器，Glama 的检查就这样跑）
+│   ├── data-fixture.ts     # 发版时生成这个版本写出的数据目录（test/fixtures/data/<版本>/，真实守护进程对着演示路由器，公开的测试密钥），data-upgrade 测试要求以后每个版本都能读
 │   ├── screenshots.ts      # npm run screenshots：本机无头 Chrome（DevTools 协议，零依赖）从演示环境重拍 docs/screenshots/，发版前运行
 │   ├── cdp.ts              # 零依赖 DevTools 驱动（Node 自带 WebSocket）：启动无头 Chrome、打开页面、求值、等待、点击、截图，连接与每次调用各有期限、超时报出卡在哪一步；screenshots 与浏览器测试共用
 │   ├── brand.ts · trace-logo.ts · brand-icon.ts  # 标志：检查 web/brand/logo.svg 并生成页面 <symbol>（构建时）；npm run brand:trace 把 PNG 概念图描成源文件；npm run brand:icon 零依赖地把源文件画成 Claude Desktop 扩展的 512×512 PNG 图标（浅色、深色各一张，透明底，写进 mcpb/；测试逐像素核对它们和源文件一致）（见 docs/dev/brand.md）
@@ -98,7 +99,7 @@ cpe-dash/
 │   ├── test-count-reporter.ts # node --test 报告器（门禁里的 test:coverage 与 test:browser 使用）：拿每条测试自己发的 test:complete 核对报告，失败被运行器漏报即失败，通过被漏报只列出；各目录跑过的测试数不得低于下限（TEST_FLOORS，加了测试就调高）
 │   ├── release-notes.ts    # 从 CHANGELOG.md 对应版本段落生成 GitHub Release 说明：欢迎语、升级须知、`### Highlights` 亮点、按类分组只列每项首句（release.yml 的 notes 任务调用，标题只用版本号）
 │   └── probe-*.ts          # 只读真机探针集（统一读取 .env 并默认脱敏；probe-sms 只输出聚合计数）
-├── test/                   # 基于 node:test + node:assert/strict 的高覆盖率仿真测试集（helpers/ 内含加密 Mock 路由器，每个品牌一份；brand-walk 在每个品牌和接口写法的模拟路由器上把全部 REST 路由与 MCP 工具走一遍：没有的能力回错误码和一句话，从不 500，写入没有 confirm 在任何会话之前被拒，被关掉的写入与没实现的分得开；ci-config 守护 Action 的 SHA 固定，audit-gate 覆盖 audit:secrets 规则；desktop-extension 打出 .mcpb、核对 manifest 与包里的文件，再以 Desktop 的方式（只给环境变量）在演示守护进程前经 stdio 跑一遍；ui/ 为浏览器测试：无头 Chrome 对着真实守护进程与演示路由器（含其他品牌的模拟路由器：每个品牌走一遍首页、短信、控制抽屉与「设置 → 设备」，浅色深色轮换，再看手机宽度），以及构建好的在线演示（Node 内置模块的替身只在浏览器里用得上），在 npm run check 里由 test:browser 运行，单独跑用 npm run test:ui；它的 before / after 钩子一律经 test/ui/hooks.ts，带超时，卡住的 Chrome 让门禁失败而不是挂住）
+├── test/                   # 基于 node:test + node:assert/strict 的高覆盖率仿真测试集（helpers/ 内含加密 Mock 路由器，每个品牌一份；brand-walk 在每个品牌和接口写法的模拟路由器上把全部 REST 路由与 MCP 工具走一遍：没有的能力回错误码和一句话，从不 500，写入没有 confirm 在任何会话之前被拒，被关掉的写入与没实现的分得开；ci-config 守护 Action 的 SHA 固定，data-upgrade 打开 fixtures/data/ 里每个已发布版本写出的数据目录，audit-gate 覆盖 audit:secrets 规则；desktop-extension 打出 .mcpb、核对 manifest 与包里的文件，再以 Desktop 的方式（只给环境变量）在演示守护进程前经 stdio 跑一遍；ui/ 为浏览器测试：无头 Chrome 对着真实守护进程与演示路由器（含其他品牌的模拟路由器：每个品牌走一遍首页、短信、控制抽屉与「设置 → 设备」，浅色深色轮换，再看手机宽度），以及构建好的在线演示（Node 内置模块的替身只在浏览器里用得上），在 npm run check 里由 test:browser 运行，单独跑用 npm run test:ui；它的 before / after 钩子一律经 test/ui/hooks.ts，带超时，卡住的 Chrome 让门禁失败而不是挂住）
 ├── mcpb/                   # Claude Desktop 扩展的固定文件：icon.png / icon-dark.png（npm run brand:icon 生成后提交）、官方 manifest schema（mcpb-manifest-v0.3.schema.json，原样取自 modelcontextprotocol/mcpb，它的许可证随附为 LICENSE-mcpb-schema）、官方 MCP Registry 的 server.json schema（server-2025-12-11.schema.json，原样取自 modelcontextprotocol/registry，它的许可证随附为 LICENSE-registry-schema）；出处见 docs/dev/sources.md 第 24 节；manifest 与 server.json 由 scripts/build-mcpb.ts 生成，不入库
 ├── Dockerfile · docker-compose.yml · .dockerignore   # 非 root、只读根文件系统、HEALTHCHECK 的生产镜像与群晖编排
 ├── LICENSE · THIRD_PARTY_NOTICES.md                # PolyForm Noncommercial 1.0.0；构建产物所含 Tailwind CSS / daisyUI / Lucide 的许可声明（构建放到控制台旁，镜像放在 /app）
@@ -180,6 +181,7 @@ cpe-dash/
    - `npm run test:browser`：浏览器测试（`test/ui/`，无头 Chrome，对着刚构建的控制台、真实守护进程与模拟路由器，以及先构建出来的在线演示；演示包超过它的体积上限即失败），同样核对测试数下限；本机没有 Chrome 时设 `CHROME_PATH`，不得跳过；
    - `npm run audit:secrets`：工作区与全量 Git 历史零密钥、零敏感指纹、零 `.js` 混入。
 4. **CI 在三个 Node 版本上各跑一遍门禁**：`22.12.0`（正好是 `engines` 的下限，不是最新的 22）、`24.x`（Claude Desktop 自带的 Node，扩展在它上面运行）、`26.x`（镜像用的 LTS）；同一个任务里还打一次 Claude Desktop 扩展（`npm run build:mcpb`）。
+5. **数据格式号与旧数据样本**：`data/` 里每个加密文件带一个格式号（`state.json` 的 `schemaVersion`，`settings.json` 与 `audit.json` 的 `format`，其余的 `version`），各自的当前值写在 store 里（`assertKnownDataFormat`）和 `src/maintenance.ts` 的 `dataFiles()` 里。只加字段、旧版本读到也不会误解的改动，格式号不变；改了一个字段的含义、删了字段或换了结构时，把这个文件的格式号加 1，在它的 `load()` 里写从旧格式到新格式的迁移，两处的当前值一起改：旧版本看到更新的格式号会拒绝读取，而不是带着误解覆盖它。每次发版用 `node --experimental-strip-types scripts/data-fixture.ts test/fixtures/data/<版本>` 在发版提交上生成这个版本写出的数据（真实守护进程对着演示路由器，公开的测试密钥 `FIXTURE_DATA_KEY`，只有占位数据）并提交；`test/data-upgrade.test.ts` 要求以后每个版本都能原样读出全部样本，什么都不隔离。
 
 ---
 

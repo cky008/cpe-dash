@@ -181,6 +181,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Tests
 - **The coverage gate counts branches too.** Statements, lines and functions had to stay at 90 % or more, branches did not, though a parser's or an error path's worth is mostly in its branches (an error code, a missing field). Branches now have the same 90 % floor (92 % today).
+- **Every release's data is opened by every later one.** `test/fixtures/data/1.9.6/` holds the data directory that v1.9.6's own daemon wrote (against the demo router, with a published test key and placeholder data only), and a test opens every such folder with the current stores: nothing may be moved aside, and the band lock, messages, contact, token and audit entries must read back. `scripts/data-fixture.ts` writes the folder of each new release, and AGENTS.md and CONTRIBUTING.md now say when a data file's format number goes up: when a field changes meaning or goes, with a migration, so an older version refuses the file instead of misreading it.
 
 ### Container and CI
 - **CI runs the gate on the Node floor itself.** The first entry of the matrix was `22.x`, which installs the newest Node 22, so the floor in `engines` was never what got tested; it is now exactly `22.12.0`. The floor rises from 22.6 to 22.12, because the dev toolchain (c8, yargs) needs 22.12 on Node 22 and nothing tested anything older.

@@ -62,6 +62,7 @@ npm run brand:icon  # redraw the extension's icons (mcpb/) after changing web/br
    from your own router (that includes PCI and frequency numbers: they can locate a cell site).
 6. **`npm run check` must pass** before you open a pull request; it also runs the browser tests and the secret scan over the full history.
 7. **A new feature is registered once.** Add its record to the capability registry, [`src/features.ts`](src/features.ts) (read or write, its column in Supported devices and its name there, where it is read or which writes are filed under it); then name it in the facts of the brand that implements it (`src/router-family.ts`) and give it its two console labels (`feature_<name>` in `web/src/i18n/settings.ts`, Chinese and English; a missing one fails the typecheck). The write gate, the table, the device report, Settings → Device and the agent test take it from there.
+8. **A data file's format number changes with its meaning.** Each encrypted file in `data/` carries a format number (`schemaVersion`, `format` or `version`). Adding a field that an older version reads harmlessly keeps it; changing what a field means, removing one or restructuring the file raises it by one, with a migration in the store's `load()` and the new number in `dataFiles()` of `src/maintenance.ts`, so an older version refuses the file instead of misreading and overwriting it. `test/data-upgrade.test.ts` opens the data every release wrote (`test/fixtures/data/`, made by `scripts/data-fixture.ts` at each release).
 
 1. **先写测试**：先写一个失败的测试，再写让它通过的改动。测试使用 `node:test` 和 `test/helpers/` 里的 Mock 路由器，绝不连接真实路由器。覆盖率保持 90% 以上。
 2. **只用严格 TypeScript**：不要 `.js` 文件，不要 `any`，不要 `@ts-ignore`。
@@ -70,6 +71,7 @@ npm run brand:icon  # redraw the extension's icons (mcpb/) after changing web/br
 5. **只用占位值**：使用 [`AGENTS.md`](AGENTS.md) 列出的 RFC 文档地址、占位 IMEI / IMSI / 手机号和合成小区。绝不提交 `.env`、`data/`、HAR 或 pcap 文件，也不要提交从自己路由器复制的数值（包括 PCI 和频点：它们能定位到具体基站）。
 6. **提 PR 之前 `npm run check` 必须通过**，它也会跑浏览器测试、扫描完整的 Git 历史。
 7. **新功能只登记一次**：在能力登记表 [`src/features.ts`](src/features.ts) 里加它的一条记录（读或写、在「支持的设备」表的哪一列和列里的叫法、在哪里读或哪些写操作归到它名下），再在实现它的品牌的事实里（`src/router-family.ts`）列上它的名字，给控制台加它的中英文名字。写闸门、表、设备报告、「设置 → 设备」和智能体测试都从登记表取。
+8. **数据文件的含义变了，格式号就跟着变**：`data/` 里每个加密文件带一个格式号（`schemaVersion`、`format` 或 `version`）。只加旧版本读到也无害的字段，格式号不变；改了字段的含义、删了字段或换了结构，就把它加 1，在 store 的 `load()` 里写迁移，并改 `src/maintenance.ts` 的 `dataFiles()` 里的当前值，这样旧版本会拒绝读取，而不是读错再覆盖。`test/data-upgrade.test.ts` 打开每个已发布版本写出的数据（`test/fixtures/data/`，每次发版由 `scripts/data-fixture.ts` 生成）。
 
 ## Registering a device report / 登记设备报告
 

@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { FIXTURE_DATA_KEY } from "../scripts/data-fixture.ts";
+import { AuditLog } from "../src/audit-log.ts";
+import { ConsoleSettings } from "../src/console-settings.ts";
+import { StorageCipher } from "../src/encrypted-file.ts";
+import { inspectDataFiles } from "../src/maintenance.ts";
+import { TelegramStateStore } from "../src/notify/telegram-bot.ts";
+import { ContactBook } from "../src/sms/contacts.ts";
+import { SmsMirrorStore } from "../src/sms/mirror.ts";
+import { EncryptedStateStore } from "../src/state-store.ts";
+import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
+
+/** One folder per release, each the data directory that release's own daemon wrote (scripts/data-fixture.ts). */
+const FIXTURES = path.join(import.meta.dirname, "fixtures", "data");
+const releases = fs.readdirSync(FIXTURES).filter((name) => /^\d+\.\d+\.\d+$/.test(name));
+
+describe("data written by every earlier release", () => {
+  it("has the data of at least one release to open", () => {
+    assert.ok(releases.includes("1.9.6"), `found ${releases.join(", ")}`);
+  });
+
+  for (const release of releases) {
+    it(`opens what ${release} wrote as it is, with nothing quarantined`, () => {
+      const dir = tempDir("fengsui-upgrade-");
+      try {
+        fs.cpSync(path.join(FIXTURES, release), dir, { recursive: true });
+        const file = (name: string): string => path.join(dir, name);
+        const config = {
+          dataEncryptionKey: FIXTURE_DATA_KEY,
+          stateFile: file("state.json"),
+          smsFile: file("sms.json"),
+          contactsFile: file("contacts.json"),
+          telegramStateFile: file("telegram.json"),
+          settingsFile: file("settings.json"),
+          auditFile: file("audit.json"),
+        };
+        for (const report of inspectDataFiles(config)) {
+          assert.equal(report.status, "ok", `${release}/${report.name}`);
+          assert.deepEqual(report.quarantined, [], `${release}/${report.name}`);
+        }
+
+        // The stores themselves load what the release wrote
+        const cipher = new StorageCipher(FIXTURE_DATA_KEY);
+        const state = new EncryptedStateStore({ filePath: config.stateFile, encryptionKey: FIXTURE_DATA_KEY }).load();
+        assert.equal(state.lockState.mode, "band_lock");
+        assert.deepEqual(state.lockState.lteBands, [3]);
+        assert.ok(state.latestTelemetry, "the last telemetry is kept");
+        const contacts = new ContactBook({ filePath: config.contactsFile, cipher, defaultCountryCode: "+353" });
+        contacts.load();
+        assert.deepEqual(
+          contacts.search("Fixture").map((c) => c.phones),
+          [["+353830000001"]]
+        );
+        const sms = new SmsMirrorStore({ filePath: config.smsFile, cipher, defaultCountryCode: "+353", contacts });
+        sms.load();
+        assert.ok(
+          sms.list().some((m) => m.direction === "out" && m.content === "Fixture message"),
+          "the sent message"
+        );
+        assert.ok(sms.list().some((m) => m.direction === "in"), "the synced inbox");
+        new TelegramStateStore({ filePath: config.telegramStateFile, cipher }).load();
+        const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher });
+        assert.equal(settings.load(), true);
+        assert.equal(settings.listTokens().length, 1);
+        const audit = new AuditLog({ filePath: config.auditFile, cipher });
+        audit.load();
+        assert.deepEqual(
+          audit.list().map((e) => e.action).sort(),
+          ["lock_band", "sms_send"]
+        );
+        assert.deepEqual(
+          fs.readdirSync(dir).filter((name) => name.includes(".unreadable-")),
+          [],
+          "nothing moved aside"
+        );
+      } finally {
+        removeTempDir(dir);
+      }
+    });
+  }
+});
