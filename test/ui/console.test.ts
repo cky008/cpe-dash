@@ -1517,6 +1517,59 @@ describe("the console in a browser", () => {
     await page.evaluate("localStorage.removeItem('fengsui.singleKeyShortcuts'); true");
   });
 
+  it("offers a new message's contact suggestions as a combobox: arrows move, Enter picks, Tab leaves", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("[...document.querySelectorAll('#smsView .nav-item')].some((b) => b.textContent.includes('Contacts'))", "the contacts button");
+    await page.evaluate("[...document.querySelectorAll('#smsView .nav-item')].find((b) => b.textContent.includes('Contacts')).click(); true");
+    await page.waitUntil("document.getElementById('contactsDialog').open", "the contacts");
+    const rows = "document.querySelectorAll('#contactsDialog .reveal-on-hover').length";
+    await sleep(300);
+    const base = await page.evaluate<number>(rows);
+    for (const [i, [name, number]] of ([["Aoife Test", "+353830000077"], ["Aoife Other", "+353830000078"]] as const).entries()) {
+      await page.evaluate(`(() => {
+        const dialog = document.getElementById('contactsDialog');
+        dialog.querySelector('[aria-label="New contact"]').click();
+        const form = dialog.querySelector('form:not([method=dialog])');
+        const [name, phone] = form.querySelectorAll('input');
+        name.value = ${literal(name)}; phone.value = ${literal(number)};
+        form.requestSubmit();
+        return true;
+      })()`);
+      await page.waitUntil(`${rows} === ${base + i + 1}`, `the contact ${name}`);
+    }
+    await closeDialogs(page);
+    await page.evaluate(`(() => { document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); return true; })()`);
+    await page.waitUntil(isOpen("newSmsDialog"), "the new message");
+    const phone = "document.querySelector('#newSmsDialog [role=combobox]')";
+    await page.evaluate(`(() => { const p = ${phone}; p.focus(); p.value = 'Aoife'; p.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await page.waitUntil(`${phone}.getAttribute('aria-expanded') === 'true' && ${phone}.getAttribute('aria-activedescendant') === document.querySelector('#smsSuggest [role=option]').id`, "the suggestions, the first one active");
+    const shape = await page.evaluate<{ list: string | null; controls: string | null; options: number; tabbable: number; live: string | null }>(`({
+      list: document.getElementById('smsSuggest').getAttribute('role'),
+      controls: ${phone}.getAttribute('aria-controls'),
+      options: document.querySelectorAll('#smsSuggest [role=option]').length,
+      tabbable: [...document.querySelectorAll('#smsSuggest [role=option]')].filter((o) => o.tabIndex >= 0).length,
+      live: ${phone}.closest('div.px-5').querySelector('[aria-live]')?.getAttribute('aria-live') ?? null,
+    })`);
+    assert.deepEqual(shape, { list: "listbox", controls: "smsSuggest", options: 2, tabbable: 0, live: "polite" });
+    const key = async (name: string, code: number): Promise<void> => {
+      for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
+    };
+    // Tab leaves the field with what was typed, instead of swapping in the first suggestion
+    await key("Tab", 9);
+    assert.deepEqual(await page.evaluate<[string, boolean]>(`[${phone}.value, document.activeElement === ${phone}]`), ["Aoife", false]);
+    // The arrows move the active suggestion; Enter picks it
+    await page.evaluate(`${phone}.focus(); true`);
+    await key("ArrowDown", 40);
+    const [second, secondName] = await page.evaluate<[string, string]>("(() => { const o = document.querySelectorAll('#smsSuggest [role=option]')[1]; return [o.id, o.querySelector('.font-medium').textContent]; })()");
+    await page.waitUntil(`${phone}.getAttribute('aria-activedescendant') === ${literal(second)} && document.getElementById(${literal(second)}).getAttribute('aria-selected') === 'true'`, "the second suggestion active");
+    await key("Enter", 13);
+    const expected = secondName === "Aoife Test" ? "+353830000077" : "+353830000078";
+    await page.waitUntil(`${phone}.getAttribute('aria-expanded') === 'false' && ${phone}.value === ${literal(expected)}`, "the second suggestion picked");
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

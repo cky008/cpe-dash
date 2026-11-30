@@ -31,6 +31,17 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
   // A name of its own: the placeholder goes once typing starts, and the "To" text beside it isn't tied to it
   phone.setAttribute("aria-label", ctx.t("new.recipient"));
   content.setAttribute("aria-label", ctx.t("new.content_placeholder"));
+  // The number field is a combobox over the contact suggestions; the recipient check is read out as it changes (A18)
+  phone.setAttribute("role", "combobox");
+  phone.setAttribute("aria-autocomplete", "list");
+  phone.setAttribute("aria-expanded", "false");
+  phone.setAttribute("aria-controls", "smsSuggest");
+  suggestions.id = "smsSuggest";
+  suggestions.setAttribute("role", "listbox");
+  suggestions.setAttribute("aria-label", ctx.t("new.suggestions"));
+  preview.setAttribute("aria-live", "polite");
+  /** Says once, politely, that the text went over the segment limit; the counter itself changes on every key. */
+  const tooLongNote = h("span", { class: "sr-only", attrs: { "aria-live": "polite" } });
   const noticeSlot = h("div", { class: "px-5" });
   const send = h("button", { class: "btn btn-primary btn-sm rounded-lg gap-1.5", attrs: { type: "submit" } }, icon("send"), ctx.t("new.send"));
 
@@ -44,6 +55,8 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
       ? `${ctx.t("new.mode", { encoding: enc, units: info.charUnits, segments: info.segments })}${tooLong ? ` · ${ctx.t("new.too_long", { max: MAX_SMS_SEGMENTS })}` : ""}`
       : ctx.t("new.mode_empty", { encoding: enc });
     mode.classList.toggle("text-error", tooLong);
+    const note = tooLong ? ctx.t("new.too_long", { max: MAX_SMS_SEGMENTS }) : "";
+    if (tooLongNote.textContent !== note) tooLongNote.textContent = note;
     send.disabled = sending || !content.value.trim() || !phone.value.trim() || tooLong;
   };
 
@@ -88,8 +101,8 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
             h(
               "button",
               {
-                class: `w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left ${ci === 0 && pi === 0 ? "bg-primary/10 hover:bg-primary/15" : "hover:bg-base-200"}`,
-                attrs: { type: "button" },
+                class: "w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-left hover:bg-base-200 aria-selected:bg-primary/10 aria-selected:hover:bg-primary/15",
+                attrs: { type: "button", role: "option", id: `smsSuggest-${ci}-${pi}`, tabindex: "-1" },
                 on: { click: () => pick(number) },
               },
               avatar(c.name, { brand: false, known: true, size: "size-7 text-[0.6875rem]", accent: ci === 0 && pi === 0 }),
@@ -114,6 +127,46 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
   phone.addEventListener("input", updatePreview);
   country.addEventListener("change", updatePreview);
   content.addEventListener("input", updateMode);
+  // The active suggestion (the first, until the arrows move it) is what Enter picks; the field says which it is
+  const options = (): HTMLElement[] => [...suggestions.querySelectorAll<HTMLElement>("[role=option]")];
+  const setActive = (index: number): void => {
+    const all = options();
+    all.forEach((option, i) => option.setAttribute("aria-selected", String(i === index)));
+    const active = all[index];
+    if (active) phone.setAttribute("aria-activedescendant", active.id);
+    else phone.removeAttribute("aria-activedescendant");
+    active?.scrollIntoView({ block: "nearest" });
+  };
+  const suggesting = (): boolean => !suggestions.classList.contains("hidden") && options().length > 0;
+  new MutationObserver(() => {
+    phone.setAttribute("aria-expanded", String(suggesting()));
+    if (!suggesting()) phone.removeAttribute("aria-activedescendant");
+    else if (!options().some((o) => o.getAttribute("aria-selected") === "true")) setActive(0);
+  }).observe(suggestions, { attributes: true, attributeFilter: ["class"], childList: true });
+  phone.addEventListener("keydown", (event) => {
+    // Typing a name with an input method: that key belongs to the input method
+    if (event.isComposing || event.keyCode === 229) return;
+    // Tab leaves the field as it does anywhere else; it no longer swaps the number for a suggestion
+    if (event.key === "Tab") {
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (!suggesting()) return;
+    const all = options();
+    const at = all.findIndex((o) => o.getAttribute("aria-selected") === "true");
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setActive(event.key === "ArrowDown" ? (at + 1) % all.length : (at <= 0 ? all.length : at) - 1);
+    } else if (event.key === "Enter" && all[at]) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      all[at]?.click();
+    } else if (event.key === "Escape") {
+      // Closes the list first; a second Esc closes the dialog
+      event.preventDefault();
+      suggestions.classList.add("hidden");
+    }
+  });
   phone.addEventListener("keydown", (event) => {
     // Typing a contact's name in pinyin: that Enter or Tab puts the characters in, it does not pick a suggestion
     if (isImeConfirm(event)) return;
@@ -156,6 +209,8 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
       h("div", { class: "flex gap-2" }, h("button", { class: "btn btn-ghost btn-sm rounded-lg", attrs: { type: "button" }, on: { click: () => dialog.close() } }, ctx.t("common.cancel")), send)
     )
   );
+
+  mode.after(tooLongNote);
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
