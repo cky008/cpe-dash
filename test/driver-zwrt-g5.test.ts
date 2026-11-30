@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseZwrtTelemetry } from "../src/drivers/zte/zwrt.ts";
 import { zwrtScanRows } from "../src/drivers/zte/cellular.ts";
-import { cellularOf, newCheck, noWait } from "./helpers/driver-daemon.ts";
+import { SectionUnavailableError } from "../src/cpe-domain.ts";
+import { cellularOf, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
 import { zwrtRouter } from "./helpers/zte-zwrt-router.ts";
 
 /**
@@ -100,5 +101,23 @@ describe("zte-zwrt on the G5 series", () => {
     }
     const silent = await zwrtRouter({ apn: { mode: 0, profiles: [] } }).client.withSession((s) => cellularOf(s).read());
     assert.deepEqual(silent?.apn, { mode: "auto", apn: null, ipType: null, auth: null, hasUsername: null });
+  });
+
+  it("lists the connected devices, wired and Wi-Fi, as many pages as there are", async () => {
+    const device = (n: number, extra: Record<string, unknown> = {}) => ({ mac_address: `02:00:5E:10:00:${n.toString(16).padStart(2, "0")}`, hostname: `device-${n}`, ip_address: `192.168.8.${n + 10}`, ipv6_address: "", ...extra });
+    const wifi = Array.from({ length: 130 }, (_, i) => device(i, { interface_type: i % 2 === 0 ? "5G" : "2.4G", duration_time: 60 }));
+    const { client, calls } = zwrtRouter({ hosts: { lan: [device(200, { interface_type: "Ethernet", duration_time: 13745, ipv6_address: "2001:db8::42" })], wifi } });
+    const hosts = await client.withSession((s) => fullSession(s).hosts());
+    assert.equal(hosts?.length, 131);
+    assert.deepEqual(hosts?.[0], { mac: "02:00:5E:10:00:c8", name: "device-200", ipv4: "192.168.8.210", ipv6: ["2001:db8::42"], link: "lan", connectedSec: 13745, leaseSec: null, rssiDbm: null });
+    assert.deepEqual([hosts?.[1]?.link, hosts?.[2]?.link, hosts?.[1]?.ipv6], ["wifi_5", "wifi_2_4", []]);
+    assert.deepEqual(calls.filter((call) => call.method === "router_wireless_access_list").map((call) => call.args), [
+      { start_id: 1, end_id: 64 },
+      { start_id: 65, end_id: 128 },
+      { start_id: 129, end_id: 192 },
+    ]);
+    const empty = zwrtRouter({ hosts: { lan: [], wifi: [] } });
+    assert.deepEqual(await empty.client.withSession((s) => fullSession(s).hosts()), []);
+    await assert.rejects(zwrtRouter().client.withSession((s) => fullSession(s).hosts()), SectionUnavailableError);
   });
 });

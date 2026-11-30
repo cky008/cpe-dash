@@ -67,7 +67,7 @@ order: 19
 - 蜂窝设置：网络制式（中兴、品速、通则康威、烽火、鲲鹏无限、D-Link、TP-Link、OpenWrt），手动选网（中兴、TP-Link、OpenWrt），接入点（中兴、D-Link、TP-Link、OpenWrt），SIM 卡槽（中兴），数据漫游、流量上限和清零流量统计（中兴、TP-Link），SIM PIN（中兴、TP-Link、OpenWrt 的移远模组），飞行模式（烽火、OpenWrt），USSD（中兴 goform、通则康威、D-Link、TP-Link）。TP-Link 的这几项在 Deco 上都没有。每一项做什么、有什么要注意，见[蜂窝设置](router-switches.md#蜂窝设置)
 - 短信：中兴、OpenWrt、通则康威、烽火、D-Link 和 TP-Link。每个品牌能做的不一样（有的不能删除，有的发送有条件），见[短信](sms.md#other-brands)
 
-已连接设备在中兴 goform、鲲鹏无限、D-Link、TP-Link 和 OpenWrt 上可以看到。OpenWrt 列出的是 DHCP 租约，路由器不说设备是有线还是 Wi-Fi，控制台显示「接入方式未知」。
+已连接设备在中兴（goform 与 zWRT）、鲲鹏无限、D-Link、TP-Link 和 OpenWrt 上可以看到。OpenWrt 列出的是 DHCP 租约，路由器不说设备是有线还是 Wi-Fi，控制台显示「接入方式未知」。
 
 路由器开关（UPnP、DMZ、防火墙）和访问控制在其他品牌的接口资料里没有，烽燧在这些品牌上不做；品速和鲲鹏无限没有短信，D-Link 和 TP-Link 的接口资料里没有附近的小区、锁频段和锁小区，控制台里对应的部分是空的。每个品牌的细节见[支持的设备](supported-devices.md#brands)。
 

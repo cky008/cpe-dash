@@ -198,7 +198,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
   "zte-zwrt": {
     defaultUsername: "",
     defaultAddress: "192.168.0.1",
-    reads: ["telemetry", "smsRead", "battery", "simCard"],
+    reads: ["telemetry", "topology", "smsRead", "battery", "simCard"],
     writes: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit"],
     networkModes: ["auto", "lte", "nr_sa", "nr_nsa"],
     nrBandLock: true,

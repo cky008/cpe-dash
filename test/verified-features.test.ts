@@ -106,11 +106,12 @@ describe("verified features of other models", () => {
 
   it("counts a model as verified once reports settle every feature FengSui does on it, with nothing more to check", () => {
     const base = { family: "zte-zwrt", model: "MU5250", softwareVersion: "BD_ZTE_MU5250V1.0.0B05", issue: 41 } as const;
-    // What FengSui implements on zWRT today, in the registry's order: the signal, SMS, band and cell locks, reboot,
+    // What FengSui implements on zWRT today, in the registry's order: the signal, connected devices, SMS, band and cell locks, reboot,
     // redial, mobile data, battery, SIM card, and of the cellular settings the SIM slot, the PIN, the network mode, the
     // operator, data roaming, the access point and the data limit
     assert.deepEqual(familyFeatures("zte-zwrt"), [
       { feature: "telemetry", access: "read" },
+      { feature: "topology", access: "read" },
       { feature: "smsRead", access: "read" },
       { feature: "smsWrite", access: "write" },
       { feature: "bandLock", access: "write" },

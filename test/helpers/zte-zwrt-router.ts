@@ -56,6 +56,8 @@ export interface ZwrtRouterOptions {
   uptimeSec?: number;
   /** What the router's unlock leaves in the band lists (default: empty, as if every band). */
   everyBand?: { lte: string; nr: string };
+  /** The connected devices (left out: a firmware without the lists). */
+  hosts?: { lan: unknown[]; wifi: unknown[] };
   /** The model `uci` names. */
   model?: string;
 }
@@ -207,6 +209,11 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     }
     if (method === "nwinfo_get_netinfo") return reply(netinfo);
     if (object === "system" && method === "info") return opts.uptimeSec === undefined ? reply(null, 6) : reply({ uptime: opts.uptimeSec, memory: { total: 1000, free: 250 } });
+    if (object === "zwrt_router.api" && opts.hosts) {
+      if (method === "router_get_user_list_num") return reply({ access_total_num: opts.hosts.lan.length + opts.hosts.wifi.length });
+      if (method === "router_lan_access_list") return reply({ lan_access_list_info: opts.hosts.lan.length > 0 ? opts.hosts.lan : "" });
+      if (method === "router_wireless_access_list") return reply({ wireless_access_list_info: opts.hosts.wifi.slice(Number(args["start_id"]) - 1, Number(args["end_id"])) });
+    }
     if (method === "get_wwandst") return reply(opts.traffic ?? { real_time: 3600, real_rx_bytes: 10485760, real_tx_bytes: 2048000, real_rx_speed: 1250000, real_tx_speed: 150000, month_rx_bytes: 53687091200, month_tx_bytes: 4294967296, month_time: 86400, ppp_status: state.wwan["connect_status"] });
     if (method === "get_wwaniface") return opts.fail === "get_wwaniface" ? reply(null, 3) : reply({ ...state.wwan });
     if (method === "set_wwaniface") {

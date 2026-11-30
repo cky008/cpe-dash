@@ -1042,13 +1042,13 @@ issue #45 的设备报告（G5 Pro MC8512）里有几项对不上。回头重读
 | 搜网结果 | `m_netselect_contents` 也可能是一个字符串，`状态,"名字",代码,制式` 用 `;` 隔开，和 goform 一样；原来只认数组 | zte-cpe-rs `network.rs`、G5 TS 网页 |
 | 5G 锁频段 | MC8512、MC8520 用 `nwinfo_set_sa_bandlock {nr5g_sa_band_lock}`；其他型号仍是 `nwinfo_set_nrbandlock {nr5g_band, nr5g_type: "0"}` | zte-cpe-rs `commands/network.rs`（网页只发 SA 或 NSA 一种）。MC8520 是资料里的；**MC8512 是推断**：它的网页也把 SA、NSA 分成两组（#45），没有真机验证 |
 | 解锁核对 | 解锁后路由器列出它支持的全部频段，也是没锁。判断方法：解锁后比之前多、原来的都在，就算解锁成功；一样多说明不了什么（记 `unknown`）；少了就是没解锁 | zte-cpe-rs 的样例 `lte_band_lock` 是整张掩码、`lte_band` 是整张列表；#45 的解锁现象 |
+| 已连接设备 | 有线 `router_lan_access_list`，Wi-Fi `router_wireless_access_list {start_id, end_id}` 每页 64 台，数量看 `router_get_user_list_num` 的 `access_total_num`；`interface_type` 是 `Ethernet`、`5G`、`2.4G` 之类 | zte-cpe-rs `lan.rs` 的样例、G5 TS 网页；空列表可能是 `""` |
 | 自动 APN | `getAutoApnList` 里 `isEnable` 的那一项；手动列表有的固件叫 `getManuApnList`（没有下划线），先试老名字 | zte-cpe-rs `apn.rs`、G5 TS 网页 |
 
 **查到了、这次没做的**：
 
 - **写 APN 的驼峰命名**（`addManuApn`、`modifyManuApn`）：只有 G5 TS 一处记录，先不换写法，读取能用就够了。
 - **附近的小区**：`nwinfo_scan_nbr`、`nwinfo_get_lte_nbr_contents`、`nwinfo_get_nr5g_nbr_contents`（U60 Pro 清单）和 `lte_neighbor_cell`（`pci,频点`）、`nr_neighbor_cell`。前三个只有方法名，没有应答格式；后一个只有 LTE 的格式，#45 那台是纯 5G SA。等格式或真机数据。
-- **已连接设备**：`router_lan_access_list`、`router_wireless_access_list`（zte-cpe-rs），应答格式没有细读，留到下一步。
 - **锁 5G 频段的 NSA 一组**：`nr5g_band` 加 `nr5g_type: "1"`。烽燧的 5G 频段锁是一组，没有 SA / NSA 之分。
 - `nwinfo_scan_nbr`、`nwinfo_set_sa_celllock` 等方法只在 U60 Pro 的方法清单里，没有参数。
 

@@ -27,6 +27,7 @@ import type {
   DriverCellular,
   DriverCellularState,
   DriverDataLink,
+  DriverHost,
   DriverIdentity,
   DriverLockState,
   DriverSessionHandle,
@@ -402,6 +403,22 @@ function releasedBands(before: number[] | "all" | null, after: number[] | "all" 
   return after.length > before.length ? "all" : null;
 }
 
+/** The page asks for 64 devices at a time; no router keeps more pages than this. */
+const HOST_PAGE = 64;
+const MAX_HOST_PAGES = 8;
+
+/** A list of connected devices (`mac_address`, `hostname`, `ip_address`, `ipv6_address`, `interface_type`, `duration_time` in seconds); `null`: not a list. An empty list may come as `""`. */
+function zwrtHosts(value: unknown): DriverHost[] | null {
+  if (value === "") return [];
+  if (!Array.isArray(value)) return null;
+  return value.filter(isPlainObject).map((row) => {
+    const type = textOf(row["interface_type"])?.toLowerCase() ?? "";
+    const link: DriverHost["link"] = /^(?:ethernet|eth|lan)/.test(type) ? "lan" : /5g/.test(type) ? "wifi_5" : /2\.?4g/.test(type) ? "wifi_2_4" : type === "" ? null : "wifi";
+    const ipv6 = textOf(row["ipv6_address"]);
+    return { mac: textOf(row["mac_address"]) ?? "", name: labelOf(row["hostname"]), ipv4: textOf(row["ip_address"]), ipv6: ipv6 === null ? [] : [ipv6], link, connectedSec: nonNegativeOf(row["duration_time"]), leaseSec: null, rssiDbm: null };
+  });
+}
+
 /** The G5 series whose page locks 5G SA bands with `nwinfo_set_sa_bandlock` (recorded on the G5 TS; the MC8512's page has the same two groups). */
 const SA_BAND_LOCK_MODELS = /^MC85(?:12|20)\b/i;
 
@@ -458,6 +475,33 @@ class ZwrtSession implements DriverSessionHandle {
   async neighbours(): Promise<DriverNeighbour[]> {
     this.#guard();
     throw new SectionUnavailableError("The nearby-cell list", null);
+  }
+
+  /**
+   * Connected devices, as the G5 TS's page asks for them: the wired ones in one call, the Wi-Fi ones
+   * in pages of 64 up to the number of devices in all (`access_total_num`). An answer that names
+   * neither list is one the firmware does not give.
+   */
+  async hosts(): Promise<DriverHost[]> {
+    this.#guard();
+    const ask = async (method: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown> | null> =>
+      await this.#rpc.call("zwrt_router.api", method, args).catch((err: unknown) => {
+        if (notThere(err)) return null;
+        throw err;
+      });
+    const total = intOf((await ask("router_get_user_list_num"))?.["access_total_num"]);
+    const lan = zwrtHosts((await ask("router_lan_access_list"))?.["lan_access_list_info"]);
+    let wifi: DriverHost[] | null = null;
+    // Without a count, one page is asked; the list is bounded either way
+    const pages = Math.min(Math.max(1, Math.ceil((total ?? 1) / HOST_PAGE)), MAX_HOST_PAGES);
+    for (let page = 0; page < pages; page += 1) {
+      const rows = zwrtHosts((await ask("router_wireless_access_list", { start_id: page * HOST_PAGE + 1, end_id: (page + 1) * HOST_PAGE }))?.["wireless_access_list_info"]);
+      if (rows === null) break;
+      wifi = [...(wifi ?? []), ...rows];
+      if (rows.length < HOST_PAGE) break;
+    }
+    if (lan === null && wifi === null) throw new SectionUnavailableError("The device list", null);
+    return [...(lan ?? []), ...(wifi ?? [])];
   }
 
   async lockState(): Promise<DriverLockState> {

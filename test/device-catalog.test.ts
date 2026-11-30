@@ -403,7 +403,7 @@ describe("the row of the router the console shows", () => {
     assert.deepEqual([row.model, row.section, row.family], ["U60 Pro (MU5250)", "zte", "zte-zwrt"]);
     assert.deepEqual(
       row.modules.map((m) => m.mark).slice(0, LEGACY),
-      ["?", "", "", "?", "?", "?", "?", "?", "", "", "?"]
+      ["?", "", "?", "?", "?", "?", "?", "?", "", "", "?"]
     );
     assert.deepEqual(row.modules[5], { zh: "锁小区", en: "Cell lock", mark: "?" });
     assert.deepEqual(
