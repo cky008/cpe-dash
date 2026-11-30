@@ -130,6 +130,8 @@ const ZWRT_SCAN_STATES: Readonly<Record<string, OperatorChoice["state"]>> = { cu
  * `operator_name`), `mcc_mnc` (or `plmn`), `rat` and `status`. One row per operator and technology.
  */
 export function zwrtScanRows(value: unknown): ZwrtScanRow[] {
+  // The G5 TS writes the list the way the goform pages do, as one string
+  if (typeof value === "string") return zteScanRows(value).map(({ choice, act }) => ({ choice, rat: act }));
   const out: ZwrtScanRow[] = [];
   const seen = new Set<string>();
   for (const item of Array.isArray(value) ? value.slice(0, MAX_SCAN_ROWS) : []) {

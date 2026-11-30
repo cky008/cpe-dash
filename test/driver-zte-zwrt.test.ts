@@ -129,7 +129,7 @@ describe("zte-zwrt: readings", () => {
 
 describe("zte-zwrt: writes", () => {
   it("locks LTE and NR bands as decimal lists and reads them back", async () => {
-    const { calls, client } = zwrtRouter();
+    const { calls, client } = zwrtRouter({ model: "MU5250" });
     const check = newCheck();
     await client.withSession((s) => s.setBandLock({ lte: [3, 1], nr: [78], networkMode: "nr_sa" }, check));
     const set = calls.filter((c) => c.method.startsWith("nwinfo_set"));

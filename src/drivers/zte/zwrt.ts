@@ -4,7 +4,7 @@ import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
-import { type BatteryStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
+import { type BatteryStatus, type SimState, type SystemStatus, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
 import { bandLockOf, bandsToList, checkCellLock, checkLockBands, maskOrListToBands } from "../bands.ts";
@@ -20,6 +20,7 @@ import { cellHasData } from "../snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../../protocols/readings.ts";
 import type { LanHttp } from "../../protocols/transport.ts";
 import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../../protocols/ubus.ts";
+import { parseSystemInfo } from "../../protocols/ubus-system.ts";
 import type {
   DriverBandLockTarget,
   DriverCellLockTarget,
@@ -206,8 +207,11 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
     rsrqDb: rsrqOf(n("nr5g_rsrq")),
     sinrDb: sinrOf(n("nr5g_snr")),
   };
-  // pci,band,earfcn,dl_bw,rsrp,rsrq,sinr per carrier
-  const layout = [{ pci: 0, band: 1, arfcn: 2, bandwidth: 3, rsrp: 4, rsrq: 5, sinr: 6 }];
+  // pci,band,earfcn,dl_bw,rsrp,rsrq,sinr per carrier; the G5 TS and the U60 Pro put an index before the channel
+  const layout = [
+    { pci: 0, band: 1, arfcn: 2, bandwidth: 3, rsrp: 4, rsrq: 5, sinr: 6 },
+    { pci: 0, band: 1, arfcn: 3, bandwidth: 4 },
+  ];
   const lteRows = carriersFromRows("LTE", n("lteca"), layout);
   const nrRows = carriersFromRows("NR", n("nrca"), layout);
   // A list that starts with the serving cell itself: its bandwidth is the cell's, the rest are secondary carriers
@@ -315,7 +319,7 @@ function minutesOf(value: unknown): number | null {
  */
 export function withZwrtStatus(
   t: DriverTelemetry,
-  parts: { device: Record<string, unknown> | null; sim: Record<string, unknown> | null; wwan: Record<string, unknown> | null }
+  parts: { device: Record<string, unknown> | null; sim: Record<string, unknown> | null; wwan: Record<string, unknown> | null; system?: SystemStatus | null }
 ): DriverTelemetry {
   const d = parts.device ?? {};
   const percent = intOf(d["bat_online"]) === 0 ? null : percentValue(d["bat_percent"]);
@@ -338,9 +342,12 @@ export function withZwrtStatus(
   return {
     ...t,
     ...(temperatures.length > 0 ? { temperatures } : {}),
+    // A firmware whose traffic counters name no state has it on the data call (`connect_status`, G5 TS page)
+    wan: { ...t.wan, connected: t.wan.connected ?? (parts.wwan ? connectedOf(parts.wwan["connect_status"]) : null) },
     ids: sim ? { imsi: imsiOf(sim["sim_imsi"]), msisdn: msisdnOf(sim["msisdn"]), iccid: iccidOf(sim["sim_iccid"]) } : {},
     status: {
       battery,
+      ...(parts.system ? { system: parts.system } : {}),
       sim: sim
         ? {
             state: zwrtSimState(sim),
@@ -382,6 +389,21 @@ export function parseZwrtLockState(netinfo: Record<string, unknown>): DriverLock
     supportedNr: null,
   };
 }
+
+/**
+ * The bands after an unlock. Some firmware (the G5 TS) lists every band it has instead of none, which
+ * is no lock: more bands than before, all of them still there. The same list as before says nothing
+ * either way (it may have been open already); fewer is what an unlock does not leave.
+ */
+function releasedBands(before: number[] | "all" | null, after: number[] | "all" | null): number[] | "all" | null {
+  if (after === null || after === "all") return after;
+  if (before === null || before === "all") return null;
+  if (!before.every((band) => after.includes(band))) return after;
+  return after.length > before.length ? "all" : null;
+}
+
+/** The G5 series whose page locks 5G SA bands with `nwinfo_set_sa_bandlock` (recorded on the G5 TS; the MC8512's page has the same two groups). */
+const SA_BAND_LOCK_MODELS = /^MC85(?:12|20)\b/i;
 
 class ZwrtSession implements DriverSessionHandle {
   readonly family = FAMILY;
@@ -428,7 +450,9 @@ class ZwrtSession implements DriverSessionHandle {
     const sim =
       (await this.#rpc.call("zwrt_zte_mdm.api", "get_sim_info").catch(() => null)) ?? (await this.#rpc.call("zwrt_zte_mdm.api", "get_sim_info_before").catch(() => null));
     const wwan = await this.#rpc.call("zwrt_data", "get_wwaniface", { source_module: "web", cid: 1 }).catch(() => null);
-    return withZwrtStatus(t, { device, sim, wwan });
+    // How long the router itself is up, where its web role may ask OpenWrt: a reboot shows in it
+    const system = parseSystemInfo(await this.#rpc.call("system", "info").catch(() => null));
+    return withZwrtStatus(t, { device, sim, wwan, system });
   }
 
   async neighbours(): Promise<DriverNeighbour[]> {
@@ -472,7 +496,12 @@ class ZwrtSession implements DriverSessionHandle {
       await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     } else {
       if (lte !== "all") await this.#write(check, "nwinfo_set_lte_ext_band", { lte_band: bandsToList(lte, ",") });
-      if (nr !== null && nr !== "all") await this.#write(check, "nwinfo_set_nrbandlock", { nr5g_band: bandsToList(nr, ","), nr5g_type: "0" });
+      if (nr !== null && nr !== "all") {
+        const bands = bandsToList(nr, ",");
+        const model = textOf((await this.#commonInfo())["model_name"]) ?? "";
+        if (SA_BAND_LOCK_MODELS.test(model)) await this.#write(check, "nwinfo_set_sa_bandlock", { nr5g_sa_band_lock: bands });
+        else await this.#write(check, "nwinfo_set_nrbandlock", { nr5g_band: bands, nr5g_type: "0" });
+      }
     }
     if (target.networkMode !== null) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT[target.networkMode] });
     settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
@@ -496,7 +525,8 @@ class ZwrtSession implements DriverSessionHandle {
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
+    const after = await this.lockState().catch(() => null);
+    settleUnlock(check, after === null ? null : { ...after, lteBands: releasedBands(before.lteBands, after.lteBands), nrBands: releasedBands(before.nrBands, after.nrBands) }, { nr: true, mode: resetMode });
   }
 
   /** `undefined`: not asked yet; `null`: this firmware has no field encryption. */
@@ -696,6 +726,8 @@ class ZwrtSession implements DriverSessionHandle {
     const selection = textOf(netinfo["net_select_mode"]);
     const apn = await this.#apnState().catch(() => null);
     const inUse = apn?.profiles.find((profile) => profile.enabled) ?? null;
+    // Chosen by the router: the automatic profile it marks as in use
+    const automatic = apn && !apn.manual ? (zwrtApnProfiles((await this.#rpc.call(APN, "getAutoApnList").catch(() => ({}) as Record<string, unknown>))["apnListArray"]).find((profile) => profile.enabled) ?? null) : null;
     return {
       networkMode: zteModeOf(netinfo["net_select"]),
       // The router says how it chooses, not which operator it was told to stay on
@@ -703,8 +735,9 @@ class ZwrtSession implements DriverSessionHandle {
       ...(apn === null
         ? {}
         : {
-            // Chosen by the router: which access point that is, it does not say here
-            apn: apn.manual && inUse ? { mode: "manual" as const, apn: inUse.apn, ipType: inUse.ipType, auth: inUse.auth, hasUsername: inUse.hasUsername } : { mode: apn.manual ? ("manual" as const) : ("auto" as const), apn: null, ipType: null, auth: null, hasUsername: null },
+            apn: apn.manual && inUse
+              ? { mode: "manual" as const, apn: inUse.apn, ipType: inUse.ipType, auth: inUse.auth, hasUsername: inUse.hasUsername }
+              : { mode: apn.manual ? ("manual" as const) : ("auto" as const), apn: automatic?.apn ?? null, ipType: automatic?.ipType ?? null, auth: automatic?.auth ?? null, hasUsername: automatic?.hasUsername ?? null },
             // FengSui's own profile is overwritten by the next change, so it is nothing to go back to
             apnRestore: !apn.manual ? { mode: "auto" as const } : inUse && inUse.name !== FENGSUI_APN_PROFILE ? { mode: "profile" as const, id: String(inUse.id) } : null,
           }),
@@ -776,7 +809,12 @@ class ZwrtSession implements DriverSessionHandle {
     this.#guard();
     const mode = intOf((await this.#rpc.call(APN, "get_apn_mode"))["apn_mode"]);
     if (mode !== 0 && mode !== 1) throw new CpeAnswerFormatError("zwrt_apn_object.get_apn_mode");
-    return { manual: mode === 1, profiles: zwrtApnProfiles((await this.#rpc.call(APN, "get_manu_apn_list"))["apnListArray"]) };
+    const own = await this.#rpc.call(APN, "get_manu_apn_list").catch((err: unknown) => {
+      // The G5 TS spells its list calls without the underscores
+      if (notThere(err)) return this.#rpc.call(APN, "getManuApnList");
+      throw err;
+    });
+    return { manual: mode === 1, profiles: zwrtApnProfiles(own["apnListArray"]) };
   }
 
   /**

@@ -47,9 +47,17 @@ export interface ZwrtRouterOptions {
    * status says it is still searching (default 1), `status` what it says at the end (default `done`),
    * `register` what `nwinfo_m_netselect_result` says after a registration (left out: nothing).
    */
-  operators?: { rows: unknown[]; busy?: number; status?: string; register?: string };
+  operators?: { rows: unknown[] | string; busy?: number; status?: string; register?: string };
   /** A router with access point profiles (`zwrt_apn_object`): `mode` 0 automatic, 1 manual. */
-  apn?: { mode: 0 | 1; profiles: Array<Record<string, unknown>> };
+  apn?: { mode: 0 | 1; profiles: Array<Record<string, unknown>>; auto?: Array<Record<string, unknown>>; camel?: boolean };
+  /** What `get_wwandst` answers (default: with the connection's state as `ppp_status`). */
+  traffic?: Record<string, unknown>;
+  /** The seconds `system.info` says the router has been up (left out: the web role may not call it). */
+  uptimeSec?: number;
+  /** What the router's unlock leaves in the band lists (default: empty, as if every band). */
+  everyBand?: { lte: string; nr: string };
+  /** The model `uci` names. */
+  model?: string;
 }
 
 // One key pair for every mock router of a test run: generating one takes a while
@@ -98,7 +106,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     sim: { ...(opts.sim === false || opts.sim === undefined ? { current_sim_slot: "1", sim_states: "sim ready" } : opts.sim) } as Record<string, unknown>,
     monthLimit: opts.monthLimit ? { ...opts.monthLimit } : null,
     /** The access point mode and the manual profiles (`null`: a firmware without `zwrt_apn_object`). */
-    apn: opts.apn ? { mode: opts.apn.mode as number, profiles: opts.apn.profiles.map((profile) => ({ ...profile })) } : null,
+    apn: opts.apn ? { mode: opts.apn.mode as number, profiles: opts.apn.profiles.map((profile) => ({ ...profile })), auto: opts.apn.auto, camel: opts.apn.camel === true } : null,
   };
   if (opts.operators) netinfo["net_select_mode"] = "auto_select";
   let scanBusy = 0;
@@ -154,7 +162,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     }
     if (object === "uci") {
       if (args["config"] === "zwrt_wms") return reply({ values: { zte_wms_number_encode: opts.hexNumbers ? "1" : "0" } });
-      return reply({ values: { model_name: "MC8512", wa_inner_version: "BD_ZTEMC8512V1.0.0B05", hardware_version: "MC8512_HW1.0" } });
+      return reply({ values: { model_name: opts.model ?? "MC8512", wa_inner_version: "BD_ZTEMC8512V1.0.0B05", hardware_version: "MC8512_HW1.0" } });
     }
     if (object === "zwrt_wms") {
       if (opts.sms === false) return { json: { jsonrpc: "2.0", id: body.id, error: { code: -32000, message: "Object not found" } } };
@@ -198,7 +206,8 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       return reply(null, 3);
     }
     if (method === "nwinfo_get_netinfo") return reply(netinfo);
-    if (method === "get_wwandst") return reply({ real_time: 3600, real_rx_bytes: 10485760, real_tx_bytes: 2048000, real_rx_speed: 1250000, real_tx_speed: 150000, month_rx_bytes: 53687091200, month_tx_bytes: 4294967296, month_time: 86400, ppp_status: state.wwan["connect_status"] });
+    if (object === "system" && method === "info") return opts.uptimeSec === undefined ? reply(null, 6) : reply({ uptime: opts.uptimeSec, memory: { total: 1000, free: 250 } });
+    if (method === "get_wwandst") return reply(opts.traffic ?? { real_time: 3600, real_rx_bytes: 10485760, real_tx_bytes: 2048000, real_rx_speed: 1250000, real_tx_speed: 150000, month_rx_bytes: 53687091200, month_tx_bytes: 4294967296, month_time: 86400, ppp_status: state.wwan["connect_status"] });
     if (method === "get_wwaniface") return opts.fail === "get_wwaniface" ? reply(null, 3) : reply({ ...state.wwan });
     if (method === "set_wwaniface") {
       const on = String(args["enable"]) === "1";
@@ -222,6 +231,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     }
     if (method === "nwinfo_set_lte_ext_band") netinfo["lte_band_lock"] = String(args["lte_band"]);
     if (method === "nwinfo_set_nrbandlock") netinfo["nr5g_sa_band_lock"] = String(args["nr5g_band"]);
+    if (method === "nwinfo_set_sa_bandlock") netinfo["nr5g_sa_band_lock"] = String(args["nr5g_sa_band_lock"]);
     if (method === "nwinfo_set_netselect") {
       if (args["net_select"] !== undefined) netinfo["net_select"] = String(args["net_select"]);
       if (args["net_select_mode"] !== undefined && opts.operators) netinfo["net_select_mode"] = String(args["net_select_mode"]);
@@ -245,7 +255,10 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       const apn = state.apn;
       if (!apn) return reply(null, 3);
       if (method === "get_apn_mode") return reply({ apn_mode: apn.mode });
-      if (method === "get_manu_apn_list") return reply({ apnListArray: apn.profiles.map((profile) => ({ ...profile })) });
+      const list = apn.camel ? "getManuApnList" : "get_manu_apn_list";
+      if (method === "get_manu_apn_list" && apn.camel) return reply(null, 3);
+      if (method === list) return reply({ apnListArray: apn.profiles.map((profile) => ({ ...profile })) });
+      if (method === "getAutoApnList") return apn.auto ? reply({ apnListArray: apn.auto.map((profile) => ({ ...profile })) }) : reply(null, 3);
       if (method === "set_apn_mode") apn.mode = Number(args["apn_mode"]);
       if (method === "add_manu_apn") apn.profiles.push({ ...args, profileId: apn.profiles.length + 1, isEnable: 0 });
       if (method === "modify_manu_apn") apn.profiles = apn.profiles.map((profile) => (profile["profileId"] === args["profileId"] ? { ...profile, ...args } : profile));
@@ -259,8 +272,8 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     // The reset is not on record as clearing it: the page's own unlock is zeros
     if (method === "nwinfo_lock_lte_cell") netinfo["lock_lte_cell"] = `${String(args["lock_lte_pci"])},${String(args["lock_lte_earfcn"])}`;
     if (method === "nwinfo_reset_band_cell_setting") {
-      netinfo["lte_band_lock"] = "";
-      netinfo["nr5g_sa_band_lock"] = "";
+      netinfo["lte_band_lock"] = opts.everyBand?.lte ?? "";
+      netinfo["nr5g_sa_band_lock"] = opts.everyBand?.nr ?? "";
       netinfo["lock_nr_cell"] = "0,0,0";
     }
     return reply({ result: 0 });
