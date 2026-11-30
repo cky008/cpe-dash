@@ -132,6 +132,25 @@ describe("AlertEngine telemetry rules", () => {
     await fx.cleanup();
   });
 
+  it("times a poll's hold window by its own clock, so a wall clock stepped by NTP fires nothing early", async () => {
+    const fx = createEngineFixture();
+    fx.engine.start();
+    try {
+      // The NAS boots with its clock behind: NTP steps it ten minutes ahead between two polls 5 s apart
+      fx.setClock(1_000_000);
+      fx.core.monitor.emit("telemetry", sample({ t: 0, connectionStatus: "902" }));
+      fx.setClock(1_005_000);
+      fx.core.monitor.emit("telemetry", sample({ t: 600_000, connectionStatus: "902" }));
+      assert.deepEqual(fx.codes(), [], "down for 5 s, not ten minutes");
+      fx.setClock(1_061_000);
+      fx.core.monitor.emit("telemetry", sample({ t: 656_000, connectionStatus: "902" }));
+      assert.deepEqual(fx.codes(), ["WAN_DOWN"]);
+      assert.match(fx.alerts[0]?.messageEn ?? "", /over 61s/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("tracks sustained signal degradation on the primary RAT with recovery hysteresis", async () => {
     const fx = createEngineFixture();
     fx.engine.ingestTelemetry(sample({ t: 0, nrRsrp: -115, nrSinr: 5 }));

@@ -37,6 +37,11 @@ export interface AlertEngineOptions {
   /** A low battery, or a SIM card waiting for a code, must persist this long (default 60 s). */
   statusAfterMs?: number;
   evalIntervalMs?: number;
+  /**
+   * The clock the hold windows are timed by: monotonic by default (`performance.now()`), so a wall
+   * clock that NTP steps after the NAS boots can neither fire an alert early nor hold one back. The
+   * alerts' own times stay on the wall clock.
+   */
   now?: () => number;
 }
 
@@ -131,7 +136,8 @@ export class AlertEngine {
   #timer: ReturnType<typeof setInterval> | null = null;
 
   readonly #onTelemetry = (snap: GlobalTelemetrySnapshot): void => {
-    this.ingestTelemetry(snap);
+    // A poll that just ended: its hold windows run on the engine's clock, not the router's wall time
+    this.ingestTelemetry(snap, this.#now());
     this.evaluateSchedulerHealth();
   };
 
@@ -154,7 +160,7 @@ export class AlertEngine {
     this.batteryLowPercent = Math.min(100, Math.max(0, opts.batteryLowPercent ?? DEFAULT_BATTERY_LOW_PERCENT));
     this.statusAfterMs = opts.statusAfterMs ?? 60_000;
     this.evalIntervalMs = Math.max(1000, opts.evalIntervalMs ?? 5000);
-    this.#now = opts.now ?? Date.now;
+    this.#now = opts.now ?? (() => performance.now());
   }
 
   get rsrpThresholdDbm(): number {
@@ -214,10 +220,12 @@ export class AlertEngine {
     }
   }
 
-  /** Evaluate every telemetry-driven rule against one snapshot (time = `capturedAtMs`). */
-  ingestTelemetry(snap: GlobalTelemetrySnapshot): void {
+  /**
+   * Evaluate every telemetry-driven rule against one snapshot, timed by `nowMs`: the engine's clock
+   * for a poll that just ended, else the snapshot's `capturedAtMs` (a snapshot replayed on its own).
+   */
+  ingestTelemetry(snap: GlobalTelemetrySnapshot, nowMs: number = snap.capturedAtMs): void {
     if (!this.#enabled()) return;
-    const nowMs = snap.capturedAtMs;
     this.#evaluateWan(snap, nowMs);
     this.#evaluateSignal(snap, nowMs);
     this.#evaluateCarrierAggregation(snap, nowMs);
