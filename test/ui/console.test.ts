@@ -2070,8 +2070,9 @@ describe("the console in a browser", () => {
       return true;
     })()`);
     await page.click('[data-action="open-settings"]');
-    const early = await page.evaluate<{ open: boolean; loading: boolean }>("({ open: document.getElementById('settingsDialog').open, loading: document.querySelector('#settingsDialog [data-loading][role=status]') !== null })");
-    assert.deepEqual(early, { open: true, loading: true });
+    // Open well before the 800 ms read answers, and loading in the meantime
+    await page.waitUntil("document.getElementById('settingsDialog').open", "the settings dialog", 600);
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#settingsDialog [data-loading][role=status]') !== null"), true, "loading while the read is out");
     await page.waitUntil("document.querySelector('#settingsDialog [data-settings-retry]') !== null", "the failure in the dialog");
     assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog [role=alert]').textContent"), /The settings could not be loaded/);
     assert.equal(await page.evaluate<boolean>("document.activeElement === document.querySelector('#settingsDialog [data-settings-retry]')"), true, "the retry has the focus");
