@@ -1635,8 +1635,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     void guardedClose();
   });
 
-  dialog.addEventListener("close", () => {
-    // A minted token, a pairing code and a typed router password live only while the dialog is open
+  /** A minted token, a pairing code and a typed router password live only while the dialog is open. */
+  const forget = (): void => {
     minted = null;
     pairing = null;
     pairingInFlight = false;
@@ -1647,6 +1647,13 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     draftPermissions = [...DEFAULT_PERMISSIONS];
     draft.password = "";
     Object.assign(loginDraft, { current: "", next: "", repeat: "" });
+    pauseHost = null;
+  };
+  dialog.addEventListener("close", () => {
+    // The event comes up to a frame after the close; opened again by then, open() has forgotten it all
+    // already, and drawing here would put the closed settings over the new ones
+    if (dialog.open) return;
+    forget();
     // Off the page too, not only off the screen: the closed dialog keeps its last content otherwise
     render();
     pauseHost = null;
@@ -1716,6 +1723,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     // Open at once with a loading state; a failure is then said in the dialog, not only in a toast
     const fresh = !dialog.open;
     if (fresh) {
+      forget();
       openingBox(loadingState(t("loading")));
       dialog.showModal();
     }

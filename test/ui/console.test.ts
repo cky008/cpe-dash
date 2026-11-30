@@ -877,6 +877,28 @@ describe("the console in a browser", () => {
     await page.waitUntil(`!document.body.textContent.includes(${JSON.stringify(token)})`, "the token gone from the page", 3000);
   });
 
+  it("does not draw the closed settings over the ones opened again before the close was handled", async () => {
+    await signIn(page, live());
+    await openSettings(page, "Password");
+    // The close event comes up to a frame after close(). The settings are held until it has, so what is on
+    // screen then is the loading box; this listener runs right after the console's own
+    const onScreen = await page.evaluate<string>(`new Promise((resolve) => {
+      const dialog = document.getElementById('settingsDialog');
+      const send = window.fetch;
+      const closed = new Promise((done) => dialog.addEventListener('close', () => {
+        resolve(dialog.open + ' ' + (dialog.querySelector('nav') ? 'tabs' : dialog.querySelector('[data-loading]') ? 'loading' : 'empty'));
+        window.fetch = send;
+        done();
+      }, { once: true }));
+      window.fetch = (...request) => closed.then(() => send(...request));
+      dialog.close();
+      document.querySelector('[data-action="open-settings"]').click();
+    })`);
+    assert.equal(onScreen, "true loading");
+    await page.waitUntil("document.querySelector('#settingsDialog nav button[aria-current=\"true\"]')?.getAttribute('aria-label') === 'Router'", "the settings loaded");
+    await closeDialogs(page);
+  });
+
   it("asks before the settings close on a token shown once or a password being typed, and keeps them on a no", async () => {
     await signIn(page, live());
     await openSettings(page, "Tokens & AI");
