@@ -1,5 +1,5 @@
 import type { ContactRecord } from "../../../../src/api-contract.ts";
-import { contactOwning } from "../../core/contacts.ts";
+import { contactOwning, previewVcfImport } from "../../core/contacts.ts";
 import { canWrite } from "../../core/device-access-view.ts";
 import type { AppContext } from "../context.ts";
 import { byId, debounce, h, icon, modalBackdrop, mount, replay } from "../dom.ts";
@@ -138,17 +138,32 @@ export function openContacts(ctx: AppContext, shared: SmsShared, prefill?: { pho
   fileInput.addEventListener("change", () => {
     const file = fileInput.files?.[0];
     if (!file) return;
-    void file
-      .text()
-      .then((vcf) => ctx.api.importVcf(vcf))
-      .then(async (res) => {
+    void (async () => {
+      try {
+        const vcf = await file.text();
+        // Say what the file would do before it changes the book, since an import cannot be undone
+        const preview = previewVcfImport(vcf, shared.contacts, shared.defaultCountryCode);
+        if (preview.cards === 0) {
+          ctx.toast(ctx.t("contacts.import_empty", { file: file.name }), "warning");
+          return;
+        }
+        const go = await ctx.confirm({
+          title: ctx.t("contacts.import_title"),
+          body: [ctx.t("contacts.import_body", { file: file.name, added: preview.added, updated: preview.updated })],
+          confirmLabel: ctx.t("contacts.import_confirm"),
+          tone: "primary",
+        });
+        if (!dialog.open) dialog.showModal();
+        if (!go) return;
+        const res = await ctx.api.importVcf(vcf);
         ctx.toast(ctx.t("contacts.imported", { ...res.summary }), "success");
         await Promise.all([refresh(), shared.reload()]);
-      })
-      .catch((err: unknown) => ctx.toast(ctx.describeError(err), "error"))
-      .finally(() => {
+      } catch (err) {
+        ctx.toast(ctx.describeError(err), "error");
+      } finally {
         fileInput.value = "";
-      });
+      }
+    })();
   });
 
   searchInput.addEventListener(

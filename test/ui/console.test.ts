@@ -2383,6 +2383,42 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("says what a vCard import would add before it changes the contacts", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    await page.evaluate("[...document.querySelectorAll('#smsSidebar button')].find((b) => b.textContent.trim().startsWith('Contacts')).click(); true");
+    await page.waitUntil(isOpen("contactsDialog"), "the contacts");
+    const vcf = ["BEGIN:VCARD", "VERSION:3.0", "FN:Imported Test", "TEL:+353830000098", "END:VCARD"].join("\r\n");
+    const choose = (): Promise<boolean> =>
+      page.evaluate<boolean>(`(() => {
+        const input = document.querySelector('#contactsDialog input[type="file"]');
+        const files = new DataTransfer();
+        files.items.add(new File([${literal(vcf)}], "phone.vcf", { type: "text/vcard" }));
+        input.files = files.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      })()`);
+    const listed = "[...document.querySelectorAll('#contactsDialog .font-medium')].some((n) => n.firstChild?.textContent === 'Imported Test')";
+    await choose();
+    await page.waitUntil(isOpen("confirmDialog"), "the question before the import");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /phone\.vcf: 1 new, and 0 with a number already saved/);
+    await page.click("#confirmCancel");
+    await page.waitUntil(isOpen("contactsDialog"), "the contacts again");
+    await sleep(300);
+    assert.equal(await page.evaluate<boolean>(listed), false, "nothing imported on Cancel");
+    await choose();
+    await page.waitUntil(isOpen("confirmDialog"), "the question before the import");
+    await page.click("#confirmOk");
+    await page.waitUntil(listed, "the imported contact");
+    await page.evaluate(`(() => { const row = [...document.querySelectorAll('#contactsDialog .group')].find((r) => r.textContent.includes('Imported Test')); row.querySelector('button[aria-label="Delete contact"]').click(); return true; })()`);
+    await page.waitUntil(isOpen("confirmDialog"), "the delete question");
+    await page.click("#confirmOk");
+    await page.waitUntil(`!(${listed})`, "the test contact deleted");
+    await closeDialogs(page);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

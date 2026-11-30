@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ContactRecord } from "../src/api-contract.ts";
-import { contactOwning } from "../web/src/core/contacts.ts";
+import { contactOwning, previewVcfImport } from "../web/src/core/contacts.ts";
 
 const book: ContactRecord[] = [
   { id: "a", name: "Aoife", phones: ["+353830000001"], source: "manual", updatedAt: "2026-11-01T00:00:00.000Z" },
@@ -19,5 +19,20 @@ describe("web core: whose number a new contact would take", () => {
     assert.equal(contactOwning(book, "+353830000002", "+353"), null);
     assert.equal(contactOwning(book, "  ", "+353"), null);
     assert.equal(contactOwning(book, "+44830000001", "+353"), null, "the same last nine digits in another country");
+  });
+});
+
+describe("web core: what a vCard import would do", () => {
+  it("counts new cards and cards whose number is already saved, before anything is sent", () => {
+    const vcf = [
+      "BEGIN:VCARD", "VERSION:3.0", "FN:Aoife Work", "TEL;TYPE=CELL:083 000 0001", "END:VCARD",
+      "BEGIN:VCARD", "VERSION:3.0", "FN:Cara", "TEL:+353830000002", "END:VCARD",
+      "BEGIN:VCARD", "VERSION:3.0", "FN:Cara again", "TEL:+353 83 000 0002", "END:VCARD",
+    ].join("\r\n");
+    assert.deepEqual(previewVcfImport(vcf, book, "+353"), { cards: 3, added: 1, updated: 2 }, "Aoife's number is saved; the second Cara card matches the first");
+  });
+
+  it("finds nothing to import in a file with no cards", () => {
+    assert.deepEqual(previewVcfImport("not a vcard", book, "+353"), { cards: 0, added: 0, updated: 0 });
   });
 });

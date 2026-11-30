@@ -690,6 +690,10 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "contacts.overwrite_body": "{phone} already belongs to “{name}”. Saving renames that contact “{next}”.",
   "contacts.overwrite": "Replace",
   "contacts.imported": "Imported: {parsed} parsed, {added} added, {updated} updated ({total} total)",
+  "contacts.import_title": "Import these contacts?",
+  "contacts.import_body": "{file}: {added} new, and {updated} with a number already saved, which add to that contact. Contacts you saved by hand keep their names.",
+  "contacts.import_confirm": "Import",
+  "contacts.import_empty": "No contacts found in {file}",
 
   "toast.new_sms": "New message · {who}",
   "toast.new_sms_otp": "{who} · code {code}",

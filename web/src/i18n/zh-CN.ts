@@ -688,6 +688,10 @@ export const zhCN = {
   "contacts.overwrite_body": "{phone} 已经属于「{name}」。保存会把它改名为「{next}」。",
   "contacts.overwrite": "覆盖",
   "contacts.imported": "导入完成：解析 {parsed}，新增 {added}，更新 {updated}（共 {total} 位）",
+  "contacts.import_title": "导入这些联系人？",
+  "contacts.import_body": "{file}：新增 {added} 位；另有 {updated} 位的号码已经保存过，会并进原来的联系人。你手动保存的联系人姓名不变。",
+  "contacts.import_confirm": "导入",
+  "contacts.import_empty": "{file} 里没有找到联系人",
 
   "toast.new_sms": "新短信 · {who}",
   "toast.new_sms_otp": "{who} · 验证码 {code}",
