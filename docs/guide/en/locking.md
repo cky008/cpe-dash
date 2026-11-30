@@ -65,6 +65,8 @@ You have three recovery options, from fastest to slowest:
 
 For disconnections unrelated to locking (such as operator network issues), FengSui can reconnect automatically. Enter the minutes down under Settings → General → Self-healing (or set `WAN_AUTO_RECONNECT_AFTER_MIN` in `.env`), such as `3`. FengSui reconnects once after the WAN has been disconnected for 3 minutes, then retries at intervals of 10, 30, and 60 minutes, up to 4 times within 24 hours. FengSui **never** restarts the router automatically.
 
+A router can report itself connected while nothing gets through (a stuck mobile connection at the cell, an operator outage). To have self-healing treat that as down too, set `WAN_PROBE_URL` in `.env` to an address that answers, such as `https://connectivitycheck.gstatic.com/generate_204`. FengSui then sends it one `HEAD` request a minute, and after 3 failed checks in a row counts the WAN as down. This only helps when the machine running FengSui reaches the internet through this router. It is off unless set, and sends nothing then.
+
 Both options are disabled by default because they modify router settings without direct user interaction. When enabled, the "WAN self-healing" section in the Controls drawer shows:
 
 - Whether each option is enabled.

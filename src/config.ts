@@ -113,6 +113,21 @@ export function parseDotEnv(content: string): Record<string, string> {
   return result;
 }
 
+/** `WAN_PROBE_URL`: empty (off), or a plain http(s) address with no credentials in it. */
+export function parseWanProbeUrl(raw: string): string {
+  const value = raw.trim();
+  if (!value) return "";
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error("WAN_PROBE_URL is not an address (for example https://connectivitycheck.gstatic.com/generate_204)");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error(`WAN_PROBE_URL must be http:// or https://, not "${parsed.protocol}"`);
+  if (parsed.username || parsed.password) throw new Error("WAN_PROBE_URL must not hold a user name or password");
+  return parsed.toString();
+}
+
 /**
  * Normalize and SSRF-validate CPE base URL:
  * - Restricts protocol to `http:` or `https:`.
@@ -534,6 +549,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     alertBatteryLowPercent: Math.min(100, Math.max(0, parseIntSafe(get("ALERT_BATTERY_LOW_PERCENT"), DEFAULT_BATTERY_LOW_PERCENT))),
     // A lock needs a few minutes to re-attach and prove itself; anything shorter would undo good locks
     lockRollbackAfterMs: parseMinutesOrOff(get("LOCK_ROLLBACK_AFTER_MIN"), 3, 1440),
+    wanProbeUrl: parseWanProbeUrl(get("WAN_PROBE_URL") ?? ""),
     wanReconnectAfterMs: parseMinutesOrOff(get("WAN_AUTO_RECONNECT_AFTER_MIN"), 1, 1440),
     metricsEnabled: parseBool(get("METRICS_ENABLED"), false),
     settingsFile: path.join(path.dirname(stateFile), "settings.json"),

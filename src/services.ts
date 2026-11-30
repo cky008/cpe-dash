@@ -28,6 +28,7 @@ import { EncryptedStateStore } from "./state-store.ts";
 import { TimeSeriesRingBuffer } from "./timeseries.ts";
 import { EncryptedTimeSeriesStore, type TimeSeriesCompression } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
+import { WanProbe } from "./wan-probe.ts";
 
 /**
  * FengSui's services and how they are wired to each other, apart from the process that runs them:
@@ -288,6 +289,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     batteryLowPercent: config.alertBatteryLowPercent,
   });
 
+  // Opt-in check that the internet answers through the router (WAN_PROBE_URL); nothing is sent unless it is set
+  const wanProbe = config.wanProbeUrl ? new WanProbe({ url: config.wanProbeUrl, fetchImpl: options.notifyFetchImpl, log }) : null;
   // Opt-in automatic router writes (lock rollback, WAN redial); off unless turned on
   const selfHeal = new WanSelfHeal({
     scheduler,
@@ -296,6 +299,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     lockRollbackAfterMs: () => behaviour.lockRollbackAfterMin * 60_000,
     reconnectAfterMs: () => behaviour.wanReconnectAfterMin * 60_000,
     log,
+    internetDown: () => wanProbe?.down ?? false,
   });
   const selfHealStatus = (): SelfHealStatus => (selfHeal.enabled ? selfHeal.status() : SELF_HEAL_OFF);
 
@@ -501,6 +505,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       notificationHub?.start();
       alertEngine.start();
       selfHeal.start();
+      wanProbe?.start();
       agentTest.start();
       if (quarantined.length > 0) {
         const files = quarantined.join(", ");
@@ -535,6 +540,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       await step(() => alertEngine.stop());
       await step(() => agentTest.stop());
       // No new automatic write starts; one in flight ends with the scheduler below
+      wanProbe?.stop();
       const selfHealStopped = selfHeal.stop();
       // Queued requests answer 503 now; the in-flight session gets its grace, is cancelled and logs out
       await step(() => stopFengSuiCore(core));

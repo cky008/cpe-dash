@@ -32,6 +32,8 @@ export interface WanSelfHealOptions {
   reconnectAfterMs: number | (() => number);
   now?: () => number;
   log?: (line: string) => void;
+  /** The optional internet check (`WAN_PROBE_URL`) has failed: a router reporting itself connected counts as down. */
+  internetDown?: () => boolean;
 }
 
 /** After the deadline a rollback that keeps being refused (human on the WebUI, router errors) gives up. */
@@ -118,6 +120,7 @@ export class WanSelfHeal {
   readonly #reconnectAfterMs: () => number;
   readonly #now: () => number;
   readonly #log: (line: string) => void;
+  readonly #internetDown: () => boolean;
 
   #started = false;
   #busy: Promise<void> | null = null;
@@ -153,6 +156,7 @@ export class WanSelfHeal {
     this.#reconnectAfterMs = typeof redial === "function" ? redial : () => redial;
     this.#now = opts.now ?? Date.now;
     this.#log = opts.log ?? (() => undefined);
+    this.#internetDown = opts.internetDown ?? (() => false);
   }
 
   get lockRollbackAfterMs(): number {
@@ -429,7 +433,7 @@ export class WanSelfHeal {
   async ingestTelemetry(snap: GlobalTelemetrySnapshot): Promise<void> {
     const status = snap.device.connectionStatus;
     if (!status || this.#now() - snap.capturedAtMs > STALE_SNAPSHOT_MS) return;
-    const up = status === "901";
+    const up = status === "901" && !this.#internetDown();
     const at = snap.capturedAtMs;
     if (up) {
       this.#downSinceMs = null;

@@ -109,6 +109,11 @@ export interface AppConfig {
    */
   lockRollbackAfterMs: number;
   /**
+   * `WAN_PROBE_URL` (empty = off, the default): an http(s) address checked once a minute; three failed checks in
+   * a row make self-healing treat the WAN as down even while the router reports itself connected.
+   */
+  wanProbeUrl: string;
+  /**
    * `WAN_AUTO_RECONNECT_AFTER_MIN` in ms (`0` = off, the default): redial a WAN down this long, then
    * after 10 / 30 / 60 min, at most 4 times in 24 h; never a reboot.
    */

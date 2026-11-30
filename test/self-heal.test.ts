@@ -55,7 +55,7 @@ function createCore(fault?: (p: string, method: string, headers: Headers) => Str
 
 type Plan = Array<() => Promise<WanRepairOutcome>>;
 
-function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: PersistedLockState; stateFile?: string }) {
+function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: PersistedLockState; stateFile?: string; internetDown?: () => boolean }) {
   const base = createCore(undefined, opts.stateFile);
   let clock = T0;
   let lockState = opts.lock ?? unlocked(T0 - 60 * MIN);
@@ -93,6 +93,7 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
     reconnectAfterMs: (opts.reconnectMin ?? 0) * MIN,
     now: () => clock,
     log: (line) => logs.push(line),
+    ...(opts.internetDown ? { internetDown: opts.internetDown } : {}),
   });
   const alerts: AlertEventRecord[] = [];
   base.core.scheduler.on("alert", (a: AlertEventRecord) => alerts.push(a));
@@ -533,6 +534,34 @@ describe("WanSelfHeal lock rollback (LOCK_ROLLBACK_AFTER_MIN)", () => {
 });
 
 describe("WanSelfHeal reconnect (WAN_AUTO_RECONNECT_AFTER_MIN)", () => {
+  it("counts a router that says it is connected as down while the internet check fails (WAN_PROBE_URL)", async () => {
+    let internetDown = true;
+    const fx = fixture({ reconnectMin: 3, internetDown: () => internetDown });
+    const without = fixture({ reconnectMin: 3 });
+    try {
+      for (const minute of [0, 1, 2]) await fx.at(minute, "901");
+      assert.equal(fx.calls.reconnect, 0);
+      await fx.at(3, "901");
+      assert.equal(fx.calls.reconnect, 1, "redialled although the router reports itself connected");
+      assert.deepEqual(fx.codes(), ["WAN_AUTO_RECONNECT"]);
+      // The internet answers again: the outage is over, and the next one starts with the short wait
+      internetDown = false;
+      await fx.at(4, "901");
+      internetDown = true;
+      for (const minute of [5, 6, 7]) await fx.at(minute, "901");
+      assert.equal(fx.calls.reconnect, 1);
+      await fx.at(8, "901");
+      assert.equal(fx.calls.reconnect, 2);
+
+      // Without the check, a connected router is never redialled
+      for (const minute of [0, 3, 10, 60]) await without.at(minute, "901");
+      assert.equal(without.calls.reconnect, 0);
+    } finally {
+      await fx.cleanup();
+      await without.cleanup();
+    }
+  });
+
   it("redials after the threshold, backs off 10 / 30 / 60 min and stops at 4 in 24 h", async () => {
     const fx = fixture({ reconnectMin: 3 });
     try {
