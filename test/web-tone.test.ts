@@ -45,4 +45,11 @@ describe("web i18n: one plain voice", () => {
     for (const text of Object.values(zhCN)) assert.doesNotMatch(text, /\bWiFi\b|\d(GHz|MHz)\b/);
     assert.equal(en["topo.wifi_5"], "5 GHz Wi-Fi");
   });
+
+  it("keeps the header's English pills short enough to read whole", () => {
+    // The pill gives way with an ellipsis when the header runs out of room; its banner tells the rest
+    const pills = Object.entries(en).filter(([key]) => key.startsWith("session.") || /^dev\.\w+_badge$/.test(key));
+    assert.ok(pills.length >= 9);
+    for (const [key, text] of pills) assert.ok(text.length <= 32, `${key}: ${text} (${text.length})`);
+  });
 });

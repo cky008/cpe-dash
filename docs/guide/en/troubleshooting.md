@@ -41,13 +41,13 @@ Under "Settings → Router", click "Test connection" to see the reason. Testing 
 
 <a id="breaker"></a>
 
-## Header shows "Router rejected the password · logins stopped"
+## Header shows "Wrong router password · stopped"
 
 The router rejected the password, and FengSui stopped at once so the router does not lock its admin account (several wrong passwords in a row lock it; three on Huawei). Go to Settings → Router, enter the correct password and save: FengSui tests it first and carries on once the test succeeds.
 
 <a id="yielding"></a>
 
-## Header shows "Someone is using the router's admin page · paused"
+## Header shows "Admin page in use · paused"
 
 Someone logged in to the router's own web page (this could be you on another device, or a family member). FengSui checks periodically and resumes automatically once they log out. In the meantime, metrics stay at their last polled values, and actions that modify the router return "Someone is using the router".
 

@@ -19,7 +19,7 @@ The console works in Chrome and Edge 111, Firefox 128, and Safari 16.4 (iOS and 
 - **Operator & SIM**: operator name, SIM status, and access mode (4G, 5G NSA, 5G SA), and, where the router reports them, the SIM slot, the PIN, roaming and airplane mode; see [Operator and SIM card](#sim) below.
 - **Device**: model, firmware, and masked IMEI, IMSI, phone number and the SIM card's ICCID. Click the eye icon to reveal the values when needed; they stay masked by default for safe screenshots.
 - **Network addresses**: IPv4, IPv6, and DNS addresses assigned by the operator network, also masked by default.
-- **Router admin page status**: "free" means everything is normal; "Someone is using the router's admin page · paused" means someone signed in to the router's own web page and FengSui waits for them to sign out; "Router rejected the password · logins stopped" means you need to correct the password under Settings → Router.
+- **Router admin page status**: "free" means everything is normal; "Admin page in use · paused" means someone signed in to the router's own web page and FengSui waits for them to sign out; "Wrong router password · stopped" means you need to correct the password under Settings → Router.
 - **Alert bell**: recent alerts.
 
 Hover over any term with a <kbd>?</kbd> to see a short explanation, or click it for detailed notes. If you do not need them, turn them off under Settings → Appearance.
