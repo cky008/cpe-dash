@@ -28,11 +28,12 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
 
   const ratSelect = h("select", { class: "select select-sm rounded-lg w-full" }, h("option", { attrs: { value: "LTE" } }, "LTE"), h("option", { attrs: { value: "NR" } }, "NR (5G)"));
   const bandSelect = h("select", { class: "select select-sm rounded-lg w-full num" });
-  const arfcnInput = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "number", inputmode: "numeric", min: "0", step: "1" } });
-  const pciInput = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "number", inputmode: "numeric", min: "0", step: "1" } });
+  // Named outright: the hint under each field sits in its label and would be read into the name
+  const arfcnInput = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "number", inputmode: "numeric", min: "0", step: "1", "aria-label": ctx.t("cl.arfcn") } });
+  const pciInput = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "number", inputmode: "numeric", min: "0", step: "1", "aria-label": ctx.t("cl.pci") } });
   const freqOnly = h("input", { class: "checkbox checkbox-sm", attrs: { type: "checkbox" } });
-  const arfcnHint = h("p", { class: "text-[0.6875rem] faint mt-1" });
-  const pciHint = h("p", { class: "text-[0.6875rem] faint mt-1" });
+  const arfcnHint = h("p", { class: "text-[0.6875rem] faint mt-1", attrs: { id: "clArfcnHint" } });
+  const pciHint = h("p", { class: "text-[0.6875rem] faint mt-1", attrs: { id: "clPciHint" } });
   const bandHint = h("p", { class: "text-[0.6875rem] faint mt-1" });
   // Polite, not an alert: it changes as each key is typed, and an alert would cut in every time
   const formError = h("div", { class: "text-sm text-error min-h-5", attrs: { id: "clFormError", "aria-live": "polite" } });
@@ -119,19 +120,20 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
       arfcn: arfcnInput.value.trim() === "" ? Number.NaN : Number(arfcnInput.value),
       pci: freqOnly.checked ? null : pciInput.value.trim() === "" ? Number.NaN : Number(pciInput.value),
     });
-    for (const [el, field] of [
-      [arfcnInput, "arfcn"],
-      [pciInput, "pci"],
+    for (const [el, field, hint] of [
+      [arfcnInput, "arfcn", arfcnHint],
+      [pciInput, "pci", pciHint],
     ] as const) {
       const bad = !check.ok && check.field === field && el.value.trim() !== "";
       el.classList.toggle("input-error", bad);
       // Tied to the field, so the error is read when it has focus, not only shown in red
+      // The allowed range is its description, kept apart from its name
       if (bad) {
         el.setAttribute("aria-invalid", "true");
-        el.setAttribute("aria-describedby", "clFormError");
+        el.setAttribute("aria-describedby", `clFormError ${hint.id}`);
       } else {
         el.removeAttribute("aria-invalid");
-        el.removeAttribute("aria-describedby");
+        el.setAttribute("aria-describedby", hint.id);
       }
     }
     const more = check.ok && moreRows.length > 0 ? readMore(check.value) : null;
@@ -234,4 +236,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
   syncMore();
   validate();
   dialog.showModal();
+  // The first field, not the "?" in the title, which showModal would pick; with a cell filled in, its channel
+  const first = prefill ? arfcnInput : ratSelect;
+  first.focus();
 }

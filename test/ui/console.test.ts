@@ -1708,6 +1708,34 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("opens the cell lock on its first field, with each field's range as its description", async () => {
+    await signIn(page, live(), DESKTOP);
+    const field = (i: number): string => `document.querySelectorAll('#cellLockDialog form > label input[type=number]')[${i}]`;
+    const shape = (): Promise<{ focus: string; names: (string | null)[]; descriptions: (string | null)[] }> =>
+      page.evaluate(`(() => {
+        const el = document.activeElement;
+        return {
+          focus: el.tagName + (el.type === 'number' ? ':' + el.getAttribute('aria-label') : ''),
+          names: [${field(0)}.getAttribute('aria-label'), ${field(1)}.getAttribute('aria-label')],
+          descriptions: [${field(0)}.getAttribute('aria-describedby'), ${field(1)}.getAttribute('aria-describedby')],
+        };
+      })()`);
+    await page.waitUntil(`[...document.querySelectorAll('#neighborsCard button')].some((b) => b.textContent.includes('Manual lock'))`, "the manual lock button");
+    await page.evaluate(`[...document.querySelectorAll('#neighborsCard button')].find((b) => b.textContent.includes('Manual lock')).click(); true`);
+    await page.waitUntil(isOpen("cellLockDialog"), "the cell lock dialog");
+    // Named by the label's words, not with the range hint under them, which is the description
+    assert.deepEqual(await shape(), { focus: "SELECT", names: ["Downlink ARFCN", "Physical cell ID (PCI)"], descriptions: ["clArfcnHint", "clPciHint"] });
+    await closeDialogs(page);
+    // From a nearby cell's row the cell is filled in, so the focus goes to its channel
+    const lockable = "document.querySelector('#neighborsCard tbody button:not([aria-disabled=true])')";
+    if (await page.evaluate<boolean>(`${lockable} !== null`)) {
+      await page.evaluate(`${lockable}.click(); true`);
+      await page.waitUntil(isOpen("cellLockDialog"), "the cell lock dialog for a nearby cell");
+      assert.equal((await shape()).focus, "INPUT:Downlink ARFCN");
+      await closeDialogs(page);
+    }
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
@@ -2592,7 +2620,7 @@ describe("the console on routers of other brands", () => {
       // A PCI out of range is marked on the field itself and read with it; the error line is polite, not an alert
       await page.evaluate(`(() => { const inputs = document.querySelectorAll('#cellLockDialog form > label input[type=number]'); inputs[0].value = '1850'; inputs[1].value = '99999'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
       const pciField = "document.querySelectorAll('#cellLockDialog form > label input[type=number]')[1]";
-      assert.deepEqual(await page.evaluate<[string | null, string | null, string | null, string | null]>(`[${pciField}.getAttribute('aria-invalid'), ${pciField}.getAttribute('aria-describedby'), document.getElementById('clFormError').getAttribute('aria-live'), document.getElementById('clFormError').getAttribute('role')]`), ["true", "clFormError", "polite", null]);
+      assert.deepEqual(await page.evaluate<[string | null, string | null, string | null, string | null]>(`[${pciField}.getAttribute('aria-invalid'), ${pciField}.getAttribute('aria-describedby'), document.getElementById('clFormError').getAttribute('aria-live'), document.getElementById('clFormError').getAttribute('role')]`), ["true", "clFormError clPciHint", "polite", null]);
       await page.evaluate(`(() => { const inputs = document.querySelectorAll('#cellLockDialog form > label input[type=number]'); inputs[0].value = '1850'; inputs[1].value = '211'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
       assert.equal(await page.evaluate<boolean>(`${pciField}.hasAttribute('aria-invalid')`), false);
       await page.evaluate(`[...document.querySelectorAll('#cellLockDialog button')].find((b) => b.textContent.includes('Add a candidate cell')).click(); true`);
