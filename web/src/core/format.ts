@@ -50,31 +50,32 @@ export function formatSigned(value: number | null | undefined, unit: string, dig
   return `${value.toFixed(digits)} ${unit}`;
 }
 
-/** Whole duration as the two largest units (`3d 4h`, `5h 12m`, `42s`; `3天 4小时` in Chinese). */
+/** Whole duration as the two largest units (`3d 4h`, `5h 12m`, `42s`; `3 天 4 小时` in Chinese, as `formatAgo` writes them). */
 export function formatDuration(totalSec: number, locale: Locale): string {
   const sec = Math.max(0, Math.floor(Number.isFinite(totalSec) ? totalSec : 0));
   const parts: Array<[number, string, string]> = [
     [Math.floor(sec / 86_400), "天", "d"],
     [Math.floor((sec % 86_400) / 3600), "小时", "h"],
-    [Math.floor((sec % 3600) / 60), "分", "m"],
+    [Math.floor((sec % 3600) / 60), "分钟", "m"],
     [sec % 60, "秒", "s"],
   ];
   const first = parts.findIndex(([n]) => n > 0);
-  if (first < 0) return locale === "zh-CN" ? "0秒" : "0s";
+  if (first < 0) return locale === "zh-CN" ? "0 秒" : "0s";
   return parts
     .slice(first, first + 2)
     .filter(([n]) => n > 0)
-    .map(([n, zh, en]) => (locale === "zh-CN" ? `${n}${zh}` : `${n}${en}`))
+    .map(([n, zh, en]) => (locale === "zh-CN" ? `${n} ${zh}` : `${n}${en}`))
     .join(" ");
 }
 
-/** `HH:MM:SS` countdown, with a day prefix past 24 h (`2d 03:14:07`). */
-export function formatCountdown(totalSec: number): string {
+/** `HH:MM:SS` countdown, with a day prefix past 24 h (`2d 03:14:07`, `2 天 03:14:07`). */
+export function formatCountdown(totalSec: number, locale: Locale): string {
   const sec = Math.max(0, Math.floor(Number.isFinite(totalSec) ? totalSec : 0));
   const days = Math.floor(sec / 86_400);
   const pad = (n: number): string => String(n).padStart(2, "0");
   const clock = `${pad(Math.floor((sec % 86_400) / 3600))}:${pad(Math.floor((sec % 3600) / 60))}:${pad(sec % 60)}`;
-  return days > 0 ? `${days}d ${clock}` : clock;
+  if (days === 0) return clock;
+  return locale === "zh-CN" ? `${days} 天 ${clock}` : `${days}d ${clock}`;
 }
 
 /** Coarse "x ago" for freshness labels. */

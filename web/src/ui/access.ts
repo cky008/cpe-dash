@@ -514,7 +514,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         h(
           "div",
           { class: "flex-1 overflow-y-auto px-5 py-4 space-y-6" },
-          captured ? h("div", { class: "text-[0.6875rem] faint" }, t("updated", { time: new Date(captured).toLocaleTimeString(ctx.tr.locale) })) : null,
+          captured ? h("div", { class: "text-[0.6875rem] faint" }, t("updated", { time: new Date(captured).toLocaleTimeString(ctx.tr.locale, { hour12: false }) })) : null,
           wifiSection(),
           rulesSection()
         )

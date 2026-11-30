@@ -1,5 +1,5 @@
 import type { TimeSeriesBucketPoint, TimeSeriesPreset } from "../../../src/api-contract.ts";
-import { DASH, formatBitRate, formatClock, formatSigned, joinScaled, parseDateTimeLocalValue, toDateTimeLocalValue, toMbps } from "../core/format.ts";
+import { DASH, formatBitRate, formatClock, formatDuration, formatSigned, joinScaled, parseDateTimeLocalValue, toDateTimeLocalValue, toMbps } from "../core/format.ts";
 import { type LiveSample, seedLive } from "../core/store.ts";
 import { tickNumber } from "../core/chart.ts";
 import { type BrushWindow, FIXED_PRESETS, brushToRange, checkCustomRange, timeseriesQuery } from "../core/time-range.ts";
@@ -27,8 +27,9 @@ function mbpsTick(v: number, top: boolean): string {
   return top && v !== 0 ? `${tickNumber(v)} Mbps` : tickNumber(v);
 }
 
-function bucketLabel(ms: number): string {
-  return ms >= 3_600_000 ? `${ms / 3_600_000}h` : ms >= 60_000 ? `${ms / 60_000}m` : `${ms / 1000}s`;
+/** A bucket's length in the console's language (`5m`, `5 分钟`). */
+function bucketLabel(ms: number, locale: AppContext["tr"]["locale"]): string {
+  return formatDuration(ms / 1000, locale);
 }
 
 /** Live 15-minute throughput from SSE `speed` frames plus the multi-scale history with zoom. */
@@ -139,7 +140,7 @@ export function mountCharts(ctx: AppContext): void {
       });
     }
     const zoomText = zoomed ? ctx.t("chart.zoomed", { from: formatClock(zoomed.fromMs, true), to: formatClock(zoomed.toMs, true) }) : ctx.t("chart.brush_hint");
-    setText(statusLine, `${ctx.t("chart.bucket", { bucket: bucketLabel(shown.bucketMs) })} · ${zoomText}`);
+    setText(statusLine, `${ctx.t("chart.bucket", { bucket: bucketLabel(shown.bucketMs, ctx.tr.locale) })} · ${zoomText}`);
     resetZoom.classList.toggle("hidden", zoomed === null);
   };
 

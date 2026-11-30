@@ -65,7 +65,7 @@ export function mountProgress(ctx: AppContext, opts: { refreshStatus(): Promise<
     }
     if (lock) {
       watching.title.textContent = ctx.t("banner.lock_watch_title");
-      watching.body.textContent = ctx.t(lock.state === "confirming" ? "banner.lock_confirm_body" : "banner.lock_watch_body", { time: formatClock(lock.atMs, false), left: formatCountdown(lock.secondsLeft) });
+      watching.body.textContent = ctx.t(lock.state === "confirming" ? "banner.lock_confirm_body" : "banner.lock_watch_body", { time: formatClock(lock.atMs, false), left: formatCountdown(lock.secondsLeft, ctx.tr.locale) });
       undoLabel.textContent = ctx.t("banner.lock_undo");
       shown.push(watching.node);
     }

@@ -1493,7 +1493,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
               h("span", { class: `text-xs font-semibold ${cls}` }, t(key)),
               h("span", { class: "font-mono text-xs" }, entry.action),
               h("span", { class: "text-xs muted" }, auditCaller(entry, names)),
-              h("span", { class: "ml-auto text-[0.6875rem] faint num", title: entry.tsIso }, formatAgo(Date.parse(entry.tsIso), now, ctx.tr.locale))
+              h("span", { class: "ml-auto text-[0.6875rem] faint num", title: new Date(entry.tsIso).toLocaleString(ctx.tr.locale, { hour12: false }) }, formatAgo(Date.parse(entry.tsIso), now, ctx.tr.locale))
             ),
             entry.detail ? h("div", { class: "text-[0.6875rem] faint break-words" }, entry.detail) : null
           );

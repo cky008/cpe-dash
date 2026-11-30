@@ -563,13 +563,16 @@ describe("web core: formatting", () => {
     assert.equal(formatSigned(-87, "dBm"), "-87 dBm");
     assert.equal(formatSigned(13.5, "dB", 1), "13.5 dB");
     assert.equal(formatSigned(null, "dB"), DASH);
-    assert.equal(formatDuration(3 * 86_400 + 4 * 3600 + 5, "zh-CN"), "3天 4小时");
+    // Chinese writes a number and its unit apart, as the "x ago" labels do
+    assert.equal(formatDuration(3 * 86_400 + 4 * 3600 + 5, "zh-CN"), "3 天 4 小时");
+    assert.equal(formatDuration(3600 + 120, "zh-CN"), "1 小时 2 分钟");
     assert.equal(formatDuration(3600 + 120, "en"), "1h 2m");
     assert.equal(formatDuration(3600, "en"), "1h");
-    assert.equal(formatDuration(0, "zh-CN"), "0秒");
+    assert.equal(formatDuration(0, "zh-CN"), "0 秒");
     assert.equal(formatDuration(42, "en"), "42s");
-    assert.equal(formatCountdown(72302), "20:05:02");
-    assert.equal(formatCountdown(2 * 86_400 + 61), "2d 00:01:01");
+    assert.equal(formatCountdown(72302, "en"), "20:05:02");
+    assert.equal(formatCountdown(2 * 86_400 + 61, "en"), "2d 00:01:01");
+    assert.equal(formatCountdown(2 * 86_400 + 61, "zh-CN"), "2 天 00:01:01", "no English unit in Chinese");
     assert.equal(formatAgo(0, 2_000, "en"), "just now");
     assert.equal(formatAgo(0, 30_000, "zh-CN"), "30 秒前");
     assert.equal(formatAgo(0, 5 * 60_000, "en"), "5m ago");

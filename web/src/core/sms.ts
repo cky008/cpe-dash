@@ -61,7 +61,7 @@ export function formatShortTime(dateStr: string, locale: Locale, now: Date = new
   }
   const sameYear = y === now.getFullYear();
   if (en) return sameYear ? `${MONTHS_EN[m - 1]} ${day}` : `${MONTHS_EN[m - 1]} ${day}, ${y}`;
-  return sameYear ? `${m}月${day}日` : `${y}/${m}/${day}`;
+  return sameYear ? `${m}月${day}日` : `${y}年${m}月${day}日`;
 }
 
 /** Day separator inside a conversation. */
@@ -75,7 +75,7 @@ export function formatDayLabel(datePart: string, locale: Locale, now: Date = new
   const [y, m, d] = ymd;
   const idx = new Date(y, m - 1, d).getDay();
   const sameYear = y === now.getFullYear();
-  if (en) return sameYear ? `${MONTHS_EN[m - 1]} ${d}, ${WEEKDAYS_EN[idx]}` : `${MONTHS_EN[m - 1]} ${d}, ${y}`;
+  if (en) return sameYear ? `${WEEKDAYS_EN[idx]}, ${MONTHS_EN[m - 1]} ${d}` : `${MONTHS_EN[m - 1]} ${d}, ${y}`;
   return sameYear ? `${m}月${d}日 ${WEEKDAYS_ZH[idx]}` : `${y}年${m}月${d}日`;
 }
 

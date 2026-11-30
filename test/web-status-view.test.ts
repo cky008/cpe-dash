@@ -48,7 +48,7 @@ describe("console: the router's status in words (web/src/core/status-view.ts)", 
 
   it("puts the battery in one line: charge, charging, the router's estimate and its temperature", () => {
     assert.deepEqual(batteryLine(battery({ charging: true, minutesToFull: 92, temperatureC: 36.4 }), t, "en"), { text: "64% · charging · full in about 1h 32m · 36 °C", tone: "ok" });
-    assert.deepEqual(batteryLine(battery({ percent: 18, charging: false, minutesToEmpty: 50 }), zh, "zh-CN"), { text: "18% · 用电池 · 约还能用 50分", tone: "warn" });
+    assert.deepEqual(batteryLine(battery({ percent: 18, charging: false, minutesToEmpty: 50 }), zh, "zh-CN"), { text: "18% · 用电池 · 约还能用 50 分钟", tone: "warn" });
     assert.equal(batteryLine(battery({ percent: 8, charging: false }), t, "en")?.tone, "bad");
     assert.equal(batteryLine(battery({ percent: 8, charging: true }), t, "en")?.tone, "ok", "low but charging");
     assert.equal(batteryLine(battery({ percent: 15 }), t, "en")?.text, "15%");

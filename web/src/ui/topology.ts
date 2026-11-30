@@ -52,7 +52,7 @@ export function mountTopology(ctx: AppContext): void {
     if (host.leaseTimeRemainingSec === null || host.leaseTimeRemainingSec <= 0) {
       lease = h("span", { class: "text-xs faint" }, host.addressSource.toUpperCase() === "STATIC" ? ctx.t("topo.static") : DASH);
     } else {
-      lease = h("span", { class: "num text-xs" }, formatCountdown(host.leaseTimeRemainingSec));
+      lease = h("span", { class: "num text-xs" }, formatCountdown(host.leaseTimeRemainingSec, ctx.tr.locale));
       leaseCells.push({ el: lease, expiresAtMs: capturedAtMs + host.leaseTimeRemainingSec * 1000 });
     }
     return h(
@@ -176,7 +176,7 @@ export function mountTopology(ctx: AppContext): void {
 
   const tick = (): void => {
     const now = ctx.now();
-    for (const cell of leaseCells) setText(cell.el, formatCountdown((cell.expiresAtMs - now) / 1000));
+    for (const cell of leaseCells) setText(cell.el, formatCountdown((cell.expiresAtMs - now) / 1000, ctx.tr.locale));
     const captured = ctx.store.state.topology?.capturedAtMs;
     if (agoLabel && captured) setText(agoLabel, ctx.t("topo.updated", { ago: formatAgo(captured, now, ctx.tr.locale) }));
   };

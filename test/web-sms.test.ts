@@ -85,13 +85,14 @@ describe("web core: SMS presentation and send outcomes", () => {
     assert.equal(formatShortTime("2026-10-30 09:05:00", "en", NOW), "Yesterday");
     assert.equal(formatShortTime("2026-10-27 09:05:00", "zh-CN", NOW), "周二");
     assert.equal(formatShortTime("2026-10-01 09:05:00", "en", NOW), "Oct 1");
-    assert.equal(formatShortTime("2025-01-02 09:05:00", "zh-CN", NOW), "2025/1/2");
+    // Another year reads as the conversation's day separator writes it
+    assert.equal(formatShortTime("2025-01-02 09:05:00", "zh-CN", NOW), "2025年1月2日");
     assert.equal(formatShortTime("2025-01-02 09:05:00", "en", NOW), "Jan 2, 2025");
     assert.equal(formatShortTime("weird", "en", NOW), "weird");
     assert.equal(formatDayLabel("2026-10-31", "en", NOW), "Today");
     assert.equal(formatDayLabel("2026-10-30", "zh-CN", NOW), "昨天");
     assert.equal(formatDayLabel("2026-10-27", "zh-CN", NOW), "10月27日 周二");
-    assert.equal(formatDayLabel("2026-10-27", "en", NOW), "Oct 27, Tue");
+    assert.equal(formatDayLabel("2026-10-27", "en", NOW), "Tue, Oct 27", "the weekday first, as English writes it");
     assert.equal(formatDayLabel("2024-02-03", "zh-CN", NOW), "2024年2月3日");
     assert.equal(formatDayLabel("x", "en", NOW), "x");
     assert.deepEqual(
