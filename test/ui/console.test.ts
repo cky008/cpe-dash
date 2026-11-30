@@ -2226,6 +2226,29 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("warns that a new message to another country is billed as an international SMS", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    const home = await page.evaluate<string>("fetch('/api/sms/countries').then((r) => r.json()).then((b) => b.defaultCountryCode)");
+    const numbers: Record<string, string> = { "+353": "+353830000001", "+44": "+447700900123", "+86": "+8613000000000" };
+    const local = numbers[home];
+    const abroad = Object.entries(numbers).find(([code]) => code !== home)?.[1];
+    assert.ok(local && abroad, `a reserved test number for the SIM's country ${home} and one abroad`);
+    await page.evaluate(`(() => { document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); return true; })()`);
+    await page.waitUntil(isOpen("newSmsDialog"), "the new message");
+    const type = (number: string): Promise<boolean> =>
+      page.evaluate<boolean>(`(() => { const phone = document.querySelector('#newSmsDialog input[type="text"]'); phone.value = ${literal(number)}; phone.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await type(abroad);
+    await page.waitUntil("document.querySelector('#newSmsDialog [data-sms-abroad]') !== null", "the international note");
+    assert.match(await page.evaluate<string>("document.querySelector('#newSmsDialog [data-sms-abroad]').textContent"), /International SMS/);
+    await type(local);
+    await page.waitUntil(`document.querySelector('#newSmsDialog .ico.text-success') !== null`, "the home number's preview");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#newSmsDialog [data-sms-abroad]') === null"), true, "no note for a number at home");
+    await closeDialogs(page);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

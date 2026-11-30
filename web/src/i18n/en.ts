@@ -659,6 +659,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "new.hit_hint": "Press Enter for “{name}” or click a contact above",
   "new.no_contact": "No matching contact — type the full number",
   "new.preview_target": "To {country} · {phone}",
+  "new.international_cost": "· International SMS: your carrier may charge extra",
   "new.invalid_phone": "Enter a valid number or pick a contact",
   "new.mode": "Billed as {segments} SMS · {left} more characters fit ({encoding})",
   "new.mode_empty": "{encoding} · 0 chars",

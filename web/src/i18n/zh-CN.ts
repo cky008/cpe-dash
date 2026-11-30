@@ -657,6 +657,7 @@ export const zhCN = {
   "new.hit_hint": "按回车选择「{name}」，或点击上方联系人",
   "new.no_contact": "未找到匹配的联系人，请输入完整号码",
   "new.preview_target": "发送至 {country} · {phone}",
+  "new.international_cost": "· 国际短信，运营商可能另外收费",
   "new.invalid_phone": "请输入有效号码或选择联系人",
   "new.mode": "按 {segments} 条计费 · 本条还可输入 {left} 字（{encoding}）",
   "new.mode_empty": "{encoding} · 0 字",

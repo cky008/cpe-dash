@@ -75,7 +75,11 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
         if (phone.value.trim() !== raw) return;
         const r = res.preview.recipient;
         if (r?.ok) {
-          mount(preview, icon("check", "text-success"), h("span", null, ctx.t("new.preview_target", { country: `${r.flag} ${countryName(ctx, r)}`, phone: shownNumber(ctx, r.phone) })));
+          const target = h("span", null, ctx.t("new.preview_target", { country: `${r.flag} ${countryName(ctx, r)}`, phone: shownNumber(ctx, r.phone) }));
+          // Abroad from the SIM's own country: the carrier bills it as an international SMS
+          const abroad = r.countryCode !== null && Boolean(shared.defaultCountryCode) && r.countryCode !== shared.defaultCountryCode;
+          if (abroad) mount(preview, icon("alert", "text-warning"), target, h("span", { class: "text-warning", data: { smsAbroad: "1" } }, ctx.t("new.international_cost")));
+          else mount(preview, icon("check", "text-success"), target);
         } else {
           mount(preview, icon("alert", "text-warning"), h("span", { class: "text-warning" }, r?.error ?? ctx.t("new.invalid_phone")));
         }
