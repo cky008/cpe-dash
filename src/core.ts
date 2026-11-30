@@ -53,6 +53,7 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
     smsCountersEnabled: options.smsCountersEnabled,
     log: options.log,
     timeseriesStore: options.timeseriesStore,
+    monotonicNow: options.monotonicNow,
   });
   const controls = new CpeControlService({ scheduler, monitor, stateStore });
   // A generic redial or reboot on a model nobody verified is checked by the polls that follow it

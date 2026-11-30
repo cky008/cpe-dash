@@ -43,7 +43,12 @@ export interface CpeMonitorOptions {
    * was before it had a file of its own.
    */
   timeseriesStore?: TimeSeriesStore | null;
+  /** The monotonic clock the poll's backoff goes by, in ms (tests set it); `performance.now()` by default. */
+  monotonicNow?: () => number;
 }
+
+/** The longest gap between background polls while the router is unreachable (it backs off to this from the poll interval). */
+export const UNREACHABLE_POLL_MAX_GAP_MS = 30_000;
 
 export interface RefreshOptions {
   /** Skip the Layer-2 quiet window and the single-flight join (explicit read-after-write). */
@@ -91,6 +96,10 @@ export class CpeMonitor extends EventEmitter {
   #pollTimer: ReturnType<typeof setInterval> | null = null;
   #slowScanTimer: ReturnType<typeof setInterval> | null = null;
   #flushTimer: ReturnType<typeof setInterval> | null = null;
+  readonly #now: () => number;
+  /** Background polls in a row that left the router unreachable, and when the next one may start (monotonic ms). */
+  #unreachablePolls = 0;
+  #nextPollAtMs = 0;
 
   /** The backend of the router's family: every read goes through it, whatever the brand. */
   readonly #backend: RouterBackend;
@@ -106,6 +115,7 @@ export class CpeMonitor extends EventEmitter {
     this.neighborScanIntervalMs = options.neighborScanIntervalMs ?? 60000;
     this.stateFlushIntervalMs = options.stateFlushIntervalMs ?? 10 * 60 * 1000;
     this.smsCountersEnabled = options.smsCountersEnabled === true;
+    this.#now = options.monotonicNow ?? (() => performance.now());
     this.#backend = new SessionBackend(options.scheduler);
     this.#listenerFailures = new ListenerFailureLog("monitor", options.log ?? (() => undefined));
     this.#timeseriesStore = options.timeseriesStore ?? null;
@@ -143,9 +153,7 @@ export class CpeMonitor extends EventEmitter {
     this.#sweep("topology", () => this.refreshTopology());
     this.#sweep("accessControl", () => this.refreshAccessControl());
 
-    this.#pollTimer = setInterval(() => {
-      void this.refreshTelemetry().catch(() => undefined);
-    }, this.pollIntervalMs);
+    this.#pollTimer = setInterval(() => this.#backgroundPoll(), this.pollIntervalMs);
     this.#pollTimer.unref?.();
 
     this.#slowScanTimer = setInterval(() => {
@@ -160,6 +168,31 @@ export class CpeMonitor extends EventEmitter {
       void this.stateStore.flushAsync().catch(() => undefined);
     }, this.stateFlushIntervalMs);
     this.#flushTimer.unref?.();
+  }
+
+  /**
+   * One tick of the background poll. While the router is unreachable (rebooting, unplugged) the polls back off,
+   * doubling the gap up to 30 s, so a router that is starting up is not asked every few seconds; the first poll
+   * that reaches it, or any read someone asks for, brings the normal interval back. The offline alert goes by the
+   * connection's state, which stays unreachable meanwhile, so it fires as before.
+   */
+  #backgroundPoll(): void {
+    if (this.scheduler.getStatus().mode !== "cpe_unreachable") {
+      this.#unreachablePolls = 0;
+    } else if (this.#unreachablePolls > 0 && this.#now() < this.#nextPollAtMs - this.pollIntervalMs / 2) {
+      return;
+    }
+    void this.refreshTelemetry()
+      .catch(() => undefined)
+      .then(() => {
+        if (this.scheduler.getStatus().mode !== "cpe_unreachable") {
+          this.#unreachablePolls = 0;
+          return;
+        }
+        this.#unreachablePolls++;
+        const gapMs = Math.max(this.pollIntervalMs, Math.min(this.pollIntervalMs * 2 ** Math.min(this.#unreachablePolls, 3), UNREACHABLE_POLL_MAX_GAP_MS));
+        this.#nextPollAtMs = this.#now() + gapMs;
+      });
   }
 
   /** A background read, left out for a section this model does not provide (a refresh someone asks for still tries). */

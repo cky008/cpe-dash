@@ -36,7 +36,7 @@ These settings are imported only on the **first startup**. After that, values in
 | `CPE_ALLOW_PLAINTEXT_LOGIN` | `false` | Some login pages ask for the password Base64-encoded (older ZTE pages, Huawei routers with `password_type` 0 or 3), which hands over the password itself to anyone on the network in between. FengSui refuses such a login by default and says why; set to `true` only for such a router, on a network you trust. Independently of this, FengSui remembers the strongest way each router has logged in and sends no password when it later asks for a weaker one |
 | `RESPECT_BROWSER_SESSION` | `true` | Automatically step aside when someone logs in to the router's own web page. Strongly recommended to keep enabled |
 | `REQUEST_TIMEOUT_MS` | `15000` | Timeout for a single request to the router (in milliseconds) |
-| `POLL_INTERVAL_MS` | `5000` | Interval for reading signal and data rate metrics |
+| `POLL_INTERVAL_MS` | `5000` | Interval for reading signal and data rate metrics. While the router cannot be reached (rebooting, unplugged), the reads back off to one every 30 seconds and return to this interval as soon as it answers |
 | `NEIGHBOR_SCAN_INTERVAL_MS` | `60000` | Interval for scanning nearby cells |
 
 ## Web, login, and tokens
