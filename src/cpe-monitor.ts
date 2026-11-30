@@ -5,6 +5,7 @@ import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, RouterSettingsSnaps
 import type { DeviceProbeResult } from "./device-profile.ts";
 import type { ReadSection } from "./features.ts";
 import type { DiscoveredEndpoint } from "./endpoint-discovery.ts";
+import { ListenerFailureLog } from "./listener-failures.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import type { SchedulerPriority } from "./router-contract.ts";
 import type { RouterFamily } from "./router-family.ts";
@@ -34,6 +35,8 @@ export interface CpeMonitorOptions {
   stateFlushIntervalMs?: number;
   /** Piggyback `GET /api/sms/sms-count` on every telemetry session (SMS change detection). */
   smsCountersEnabled?: boolean;
+  /** Where a listener that throws is reported (the daemon's log; absent: nowhere). */
+  log?: (line: string) => void;
 }
 
 export interface RefreshOptions {
@@ -85,6 +88,7 @@ export class CpeMonitor extends EventEmitter {
 
   /** The backend of the router's family: every read goes through it, whatever the brand. */
   readonly #backend: RouterBackend;
+  readonly #listenerFailures: ListenerFailureLog;
 
   constructor(options: CpeMonitorOptions) {
     super();
@@ -96,6 +100,7 @@ export class CpeMonitor extends EventEmitter {
     this.stateFlushIntervalMs = options.stateFlushIntervalMs ?? 30 * 60 * 1000;
     this.smsCountersEnabled = options.smsCountersEnabled === true;
     this.#backend = new SessionBackend(options.scheduler);
+    this.#listenerFailures = new ListenerFailureLog("monitor", options.log ?? (() => undefined));
     // A poll or a write saw another model than the stored identification: the router was replaced
     this.scheduler.on("device:changed", () => {
       this.#identifyPending = true;
@@ -455,8 +460,9 @@ export class CpeMonitor extends EventEmitter {
     for (const listener of this.rawListeners(event)) {
       try {
         Reflect.apply(listener, this, [payload]);
-      } catch {
-        // Already isolated: the other listeners still get the snapshot
+      } catch (listenerErr) {
+        // Isolated: the other listeners still get the snapshot, and the log says which one failed
+        this.#listenerFailures.report(event, listenerErr);
       }
     }
   }

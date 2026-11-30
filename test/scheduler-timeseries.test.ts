@@ -1303,6 +1303,37 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     }
   });
 
+  it("says in the log which listener failed, once a minute at most for each event", async () => {
+    const fx = createSchedulerFixture();
+    const lines: string[] = [];
+    const core = createFengSuiCore({
+      connection: fx.connection,
+      stateStore: fx.stateStore,
+      timeseries: fx.ring,
+      log: (line) => lines.push(line),
+    });
+    core.monitor.init();
+    try {
+      core.scheduler.on("alert", () => {
+        throw new Error("the alert engine has a bug");
+      });
+      core.monitor.on("telemetry", () => {
+        throw new Error("the event stream has a bug");
+      });
+      for (let i = 0; i < 3; i++) {
+        core.scheduler.raiseAlert({ severity: "warning", code: "LOCK_ROLLED_BACK", messageZh: "测试", messageEn: "test" });
+      }
+      await core.monitor.refreshTelemetry({ ignoreCooldown: true });
+      await core.monitor.refreshTelemetry({ ignoreCooldown: true });
+      assert.deepEqual(lines, [
+        '[fengsui] A listener of the scheduler\'s "alert" event failed: the alert engine has a bug',
+        '[fengsui] A listener of the monitor\'s "telemetry" event failed: the event stream has a bug',
+      ]);
+    } finally {
+      await stopFengSuiCore(core);
+    }
+  });
+
   it("hardens concurrency & clock edge cases (Opus audit #1-#12): stop() drains queue safely, deduplicates control:applied & breaker alerts, isolates listener throws, blocks scheduler reentrancy, and rebases NTP clock steps", async () => {
     const fx = createSchedulerFixture();
     const core = createFengSuiCore({

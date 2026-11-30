@@ -8,6 +8,7 @@ import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type T
 import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
+import { ListenerFailureLog } from "./listener-failures.ts";
 import { ROUTER_FAMILY_LABELS, routerFamilyOf, type RouterFamily } from "./router-family.ts";
 import { type ConnectionOptions, type ConnectionSettings, type KnownLogin, type RouterConnection, connectionSettings, presentedCertificate, routerConnection } from "./drivers/connection.ts";
 import { normalizeCpeUrl } from "./config.ts";
@@ -406,6 +407,8 @@ export interface MutexSessionSchedulerOptions {
   allowLegacyLoginAfterScram?: boolean;
   /** The wall clock a pause of the connection is timed by (tests set it). */
   now?: () => number;
+  /** Where a listener that throws is reported (the daemon's log; absent: nowhere). */
+  log?: (line: string) => void;
 }
 
 /**
@@ -472,6 +475,8 @@ export class MutexSessionScheduler extends EventEmitter {
   /** Generic redials and reboots waiting for the polls to show them (record id → what to look for). */
   #pendingRestarts = new Map<string, { kind: "reboot" | "reconnect"; requestedAtMs: number }>();
   readonly #now: () => number;
+  readonly #log: (line: string) => void;
+  readonly #listenerFailures: ListenerFailureLog;
   /**
    * The pause its owner asked for: its end by the wall clock (kept in state.json) and, within this
    * run, by the monotonic clock, so a clock set back cannot stretch it.
@@ -492,6 +497,8 @@ export class MutexSessionScheduler extends EventEmitter {
     this.stopGraceMs = Math.max(0, options.stopGraceMs ?? 2000);
     this.#allowLegacyLoginAfterScram = options.allowLegacyLoginAfterScram === true;
     this.#now = options.now ?? Date.now;
+    this.#log = options.log ?? (() => undefined);
+    this.#listenerFailures = new ListenerFailureLog("scheduler", this.#log);
     this.#family = routerFamilyOf(options.family);
     this.device.setFamily(this.#family);
     this.#settings = connectionSettings(options.connection);
@@ -1431,6 +1438,7 @@ export class MutexSessionScheduler extends EventEmitter {
         this.#lastError = `"${event}" listener failed: ${
           listenerErr instanceof Error ? listenerErr.message : String(listenerErr)
         }`;
+        this.#listenerFailures.report(event, listenerErr);
       }
     }
   }

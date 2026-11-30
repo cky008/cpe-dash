@@ -41,6 +41,7 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
     stopGraceMs: options.stopGraceMs,
     allowLegacyLoginAfterScram: options.allowLegacyLoginAfterScram,
     now: options.now,
+    log: options.log,
   });
   const monitor = new CpeMonitor({
     scheduler,
@@ -50,6 +51,7 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
     neighborScanIntervalMs: options.neighborScanIntervalMs,
     stateFlushIntervalMs: options.stateFlushIntervalMs,
     smsCountersEnabled: options.smsCountersEnabled,
+    log: options.log,
   });
   const controls = new CpeControlService({ scheduler, monitor, stateStore });
   // A generic redial or reboot on a model nobody verified is checked by the polls that follow it

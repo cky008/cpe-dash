@@ -188,6 +188,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     stateFlushIntervalMs: config.stateFlushIntervalMs,
     smsCountersEnabled: config.smsEnabled,
     allowLegacyLoginAfterScram: config.cpeAllowLegacyLoginAfterScram,
+    log,
   });
   const { scheduler, monitor, controls } = core;
   // Restore the persisted breaker latch (and the time series) now: from here on any adapter can
