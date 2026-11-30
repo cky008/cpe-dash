@@ -25,7 +25,7 @@ export const API_EVENTS: ReadonlyArray<{ readonly name: SseEventName; readonly s
   { name: "hello", summary: { "zh-CN": "连上时先发一次：当前的状态、信号、锁定和短信计数", en: "First, on connecting: the current state, signal, locks and SMS counts" } },
   { name: "speed", summary: { "zh-CN": "每次读到信号（默认每 5 秒）：上下行速率", en: "Each signal read (every 5 seconds by default): download and upload rates" } },
   { name: "telemetry", summary: { "zh-CN": "紧跟 `speed`：完整的信号和状态，与 `GET /api/telemetry` 的 `telemetry` 相同", en: "Right after `speed`: the full signal and state, as `telemetry` in `GET /api/telemetry`" } },
-  { name: "neighbors", summary: { "zh-CN": "附近的基站扫描完成（默认每 60 秒）", en: "A scan for nearby cells finished (every 60 seconds by default)" } },
+  { name: "neighbors", summary: { "zh-CN": "附近的小区扫描完成（默认每 60 秒）", en: "A scan for nearby cells finished (every 60 seconds by default)" } },
   { name: "topology", summary: { "zh-CN": "已连接设备读完（默认每 60 秒）", en: "The connected devices were read (every 60 seconds by default)" } },
   { name: "settings", summary: { "zh-CN": "路由器设置读完或改动之后（没有定时推送）", en: "The router settings were read or changed (never on a timer)" } },
   { name: "access-control", summary: { "zh-CN": "黑白名单和上网时段读完或改动之后", en: "The MAC filter and schedules were read or changed" } },

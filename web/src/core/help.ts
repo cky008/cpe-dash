@@ -40,7 +40,7 @@ export const HELP_TOPICS = {
   arfcn: { page: "bands-and-cells", anchor: "arfcn", term: { "zh-CN": "频点", en: "frequency (ARFCN)" }, tip: { "zh-CN": "载波所在频率的编号，锁小区时会用到", en: "The number of the carrier's exact frequency, used for cell locks" } },
   pci: { page: "bands-and-cells", anchor: "pci", term: { "zh-CN": "PCI", en: "PCI" }, tip: { "zh-CN": "附近小区的编号，和频点一起确定一个小区", en: "A nearby cell's number. With the frequency it identifies one cell" } },
   "cell-id": { page: "bands-and-cells", anchor: "cell-id", term: { "zh-CN": "TAC / Cell ID / eNodeB", en: "TAC / Cell ID / eNodeB" }, tip: { "zh-CN": "基站和小区在运营商网络里的编号，能查到位置，所以默认打码", en: "Network IDs of the cell and its base station. They reveal a location, so they are masked" } },
-  neighbors: { page: "bands-and-cells", anchor: "neighbors", term: { "zh-CN": "附近的基站", en: "nearby cells" }, tip: { "zh-CN": "路由器能听到的周围小区，可以锁到其中一个", en: "Cells the router can hear nearby. You can lock to one of them" } },
+  neighbors: { page: "bands-and-cells", anchor: "neighbors", term: { "zh-CN": "附近的小区", en: "nearby cells" }, tip: { "zh-CN": "路由器能听到的周围小区，可以锁到其中一个", en: "Cells the router can hear nearby. You can lock to one of them" } },
   "lock-band": { page: "locking", anchor: "lock-band", term: { "zh-CN": "锁频段", en: "band lock" }, tip: { "zh-CN": "只让路由器使用你勾选的频段", en: "Let the router use only the bands you choose" } },
   "lock-cell": { page: "locking", anchor: "lock-cell", term: { "zh-CN": "锁小区", en: "cell lock" }, tip: { "zh-CN": "把路由器固定在一个小区上", en: "Keep the router on one cell" } },
   "self-heal": { page: "locking", anchor: "self-heal", term: { "zh-CN": "WAN 自愈", en: "WAN self-healing" }, tip: { "zh-CN": "锁定导致断网时自动解锁，断网时自动重拨；默认关闭", en: "Undoes a lock that cut the internet and redials when it drops. Off by default" } },

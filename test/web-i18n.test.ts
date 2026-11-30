@@ -112,6 +112,28 @@ describe("web core: dictionaries", () => {
     assert.deepEqual(missing, []);
   });
 
+  it("calls each thing by one Chinese name", () => {
+    const dicts: Record<string, Readonly<Record<string, string>>> = { main: zhCN, settings: SETTINGS_TEXT["zh-CN"], cellular: CELLULAR_TEXT["zh-CN"], access: ACCESS_TEXT["zh-CN"] };
+    // An SMS is 短信 (信息 stays the alert level and plain "information"), a cell is 小区, the device is the
+    // router, the first page is 总览 (控制台 is the whole console), and a lock is 锁频段 / 锁小区
+    const sms = (entry: string): boolean => /^main: (sms|chat|new|contacts|trash)\./.test(entry);
+    const rules: ReadonlyArray<[RegExp, (entry: string) => boolean]> = [
+      [/信息/, sms],
+      [/基站/, () => true],
+      // err.upstream: the daemon's other work changes the line next to it, so it follows with that
+      [/CPE(?!_)/, (entry) => entry !== "main: err.upstream"],
+      [/^控制台$/, () => true],
+      [/频段锁定|锁定频段|小区锁定|锁定小区|频点锁定/, () => true],
+    ];
+    const wrong: string[] = [];
+    for (const [name, dict] of Object.entries(dicts)) {
+      for (const [key, text] of Object.entries(dict)) {
+        for (const [pattern, applies] of rules) if (pattern.test(text) && applies(`${name}: ${key}`)) wrong.push(`${name}: ${key}: ${text.slice(0, 40)}`);
+      }
+    }
+    assert.deepEqual(wrong, []);
+  });
+
   it("keeps no entry the code never shows, in the console's dictionaries or the daemon's", () => {
     const sources = (dir: string): string[] =>
       fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => path.join(dir, f));
