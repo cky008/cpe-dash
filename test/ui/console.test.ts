@@ -2276,6 +2276,31 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("on a phone, the system Back goes from a conversation to the list, not out of the console", async () => {
+    await signIn(page, live(), PHONE);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil(`document.querySelector('#smsListPane [data-thread-key^="+"]') !== null`, "the conversations");
+    const mobileView = (): Promise<string | undefined> => page.evaluate<string | undefined>("document.getElementById('smsView').dataset.mobileView");
+    const open = async (): Promise<void> => {
+      await page.click('#smsListPane [data-thread-key^="+"]');
+      await page.waitUntil("document.getElementById('smsView').dataset.mobileView === 'chat' && history.state?.smsChat === true", "the conversation as a step in the history");
+    };
+    await open();
+    // The browser's Back, as the Android key or the iOS edge swipe sends it
+    await page.evaluate("history.back(); true");
+    await page.waitUntil("document.getElementById('smsView').dataset.mobileView === 'list'", "the list after Back");
+    assert.equal(await page.evaluate<string>("location.hash"), "#sms", "still in the console's SMS view");
+    assert.equal(await page.evaluate<boolean>(visible("appView")), true);
+    // The in-app back button takes the history step off too, so the next Back does not reopen the conversation
+    await open();
+    const depth = await page.evaluate<number>("history.length");
+    await page.click('#smsChatPane button[aria-label="Back"]');
+    await page.waitUntil("history.state?.smsChat !== true", "the step taken off");
+    assert.equal(await mobileView(), "list");
+    assert.equal(await page.evaluate<number>("history.length"), depth, "no step added by going back");
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

@@ -747,6 +747,20 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
       });
   });
 
+  // On a phone an open conversation is a step of its own in the browser history, so the system Back (the
+  // Android key, the iOS edge swipe) returns to the list instead of leaving the console. Whatever opens or
+  // closes the conversation sets data-mobile-view; this follows it.
+  const phone = window.matchMedia("(max-width: 767.98px)");
+  const inHistory = (): boolean => (history.state as { smsChat?: unknown } | null)?.smsChat === true;
+  new MutationObserver(() => {
+    const chat = view.dataset["mobileView"] === "chat";
+    if (chat && !inHistory() && phone.matches) history.pushState({ smsChat: true }, "", location.href);
+    else if (!chat && inHistory()) history.back();
+  }).observe(view, { attributes: true, attributeFilter: ["data-mobile-view"] });
+  window.addEventListener("popstate", () => {
+    if (view.dataset["mobileView"] === "chat" && !inHistory()) view.dataset["mobileView"] = "list";
+  });
+
   const renderDisabled = (): void => {
     mount(listPane, emptyState("message", ctx.t("sms.disabled_title"), ctx.t("sms.disabled_body")));
     mount(chatPane);
