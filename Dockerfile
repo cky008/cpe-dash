@@ -46,7 +46,8 @@ VOLUME ["/app/data"]
 HEALTHCHECK --interval=30s --timeout=5s --start-period=40s --retries=3 \
   CMD wget -q -O /dev/null "http://127.0.0.1:${WEB_PORT}/api/health" || exit 1
 # The daemon handles SIGTERM itself: queued CPE work answers 503, the in-flight session logs out,
-# encrypted stores flush — all inside docker stop's 10 s grace.
+# encrypted stores flush, and it exits within 12 s whatever happens. docker-compose.yml gives it 15 s
+# (stop_grace_period); with plain `docker run`, pass `--stop-timeout 15` (Docker's default is 10 s).
 STOPSIGNAL SIGTERM
 # Source maps on: a stack trace in the log names the TypeScript file and line, not the compiled JavaScript's
 CMD ["node", "--enable-source-maps", "dist/cli.js", "serve"]

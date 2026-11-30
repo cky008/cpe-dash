@@ -134,7 +134,7 @@ services:
 | :--- | :--- |
 | `mem_limit: 1g` | 内存上限 1 GB，远高于正常用量（长期运行约 55 MB，见[常见问题](faq.md)），只为防止异常时拖垮 NAS |
 | `pids_limit` | 进程数上限，默认注释掉：群晖 DSM 的内核不支持这项限制，Docker 每次启动都会警告并忽略它。在其他 Linux 主机上可以取消注释 |
-| `stop_grace_period: 15s` | 停止时 Docker 先发停止信号，最多等 15 秒再强制结束 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)]。烽燧在 10 秒内退出：新请求一律回绝，正在进行的路由器会话先退出登录，加密数据写回磁盘 |
+| `stop_grace_period: 15s` | 停止时 Docker 先发停止信号，最多等 15 秒再强制结束 [[Docker：定义服务](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)]。烽燧通常几秒内退出，最迟 12 秒：新请求一律回绝，正在进行的路由器会话先退出登录，加密数据写回磁盘。直接用 `docker run` 时，加上 `--stop-timeout 15` 给它同样的时间（Docker 默认只等 10 秒） |
 | `logging` | 日志用 `json-file` 驱动，单个文件到 10 MB 就轮换，最多保留 3 个 [[Docker：JSON File 日志驱动](https://docs.docker.com/engine/logging/drivers/json-file/)]，加起来不超过约 30 MB |
 
 <a id="apply"></a>
