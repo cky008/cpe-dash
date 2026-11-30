@@ -4,7 +4,7 @@ import { sessionView } from "../core/freshness.ts";
 import { liveStreamPill } from "../core/sse.ts";
 import { unreadBadgeCount, unseenAlertCount } from "../core/store.ts";
 import type { AppContext } from "./context.ts";
-import { byId, icon } from "./dom.ts";
+import { byId, h, icon } from "./dom.ts";
 
 export type ViewName = "dashboard" | "sms";
 
@@ -35,9 +35,20 @@ function focusHeading(view: HTMLElement): void {
 export function mountHeader(ctx: AppContext): void {
   const views: Record<ViewName, HTMLElement> = { dashboard: byId("dashboardView"), sms: byId("smsView") };
   const navButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
+  const footer = document.getElementById("appFooter");
+  // The dashboard's own heading, for the outline and a screen reader's heading list (the SMS centre has one)
+  views.dashboard.prepend(h("h1", { class: "sr-only", data: { i18n: "nav.dashboard" } }, ctx.t("nav.dashboard")));
+  // The skip link goes past the header's buttons to the shown view's heading
+  document.querySelector("[data-skip-link]")?.addEventListener("click", (event) => {
+    event.preventDefault();
+    focusHeading(views.sms.hidden ? views.dashboard : views.sms);
+  });
 
   const setView = (view: ViewName, pushHistory: boolean): void => {
     for (const [name, el] of Object.entries(views)) el.classList.toggle("hidden", name !== view);
+    // Two <main>s are allowed while the one not shown has the hidden attribute, not only a class (A20)
+    for (const [name, el] of Object.entries(views)) el.hidden = name !== view;
+    footer?.classList.toggle("hidden", view !== "dashboard");
     for (const button of navButtons) {
       const on = button.dataset["view"] === view;
       button.classList.toggle("is-active", on);

@@ -1593,6 +1593,31 @@ describe("the console in a browser", () => {
     assert.ok(rules.some((r) => r.selector.includes(".unread-dot") && r.adjust === "none"), "the unread dot keeps its colour");
   });
 
+  it("has one shown main with a heading, a page footer, a skip link first and a filter nav", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    const shape = (): Promise<{ shownMains: number; h1: string | null; footerTop: boolean; firstTab: string | null }> =>
+      page.evaluate(`(() => {
+        const mains = [...document.querySelectorAll('#appView main')];
+        const shown = mains.filter((m) => !m.hidden);
+        return {
+          shownMains: shown.length,
+          h1: shown[0]?.querySelector('h1')?.textContent ?? null,
+          footerTop: document.querySelector('#appView > footer') !== null && document.querySelector('main footer') === null,
+          firstTab: document.querySelector('#appView a[href], #appView button')?.textContent?.trim() ?? null,
+        };
+      })()`);
+    assert.deepEqual(await shape(), { shownMains: 1, h1: "Dashboard", footerTop: true, firstTab: "Skip to main content" });
+    // The skip link takes focus past the header to the shown view's heading
+    await page.click("[data-skip-link]");
+    await page.waitUntil("document.activeElement?.tagName === 'H1' && document.getElementById('dashboardView').contains(document.activeElement)", "the dashboard heading focused");
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.getElementById('smsSidebar').getAttribute('role') === 'navigation'", "the SMS filters");
+    const sms = await shape();
+    assert.deepEqual({ shownMains: sms.shownMains, footerShown: await page.evaluate<boolean>("!document.getElementById('appFooter').classList.contains('hidden')") }, { shownMains: 1, footerShown: false });
+    assert.equal(await page.evaluate<string | null>("document.getElementById('smsSidebar').getAttribute('aria-label')"), "Message filters");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

@@ -118,6 +118,7 @@
 
     <!-- 2. Application -->
     <div id="appView" class="hidden min-h-dvh flex flex-col">
+      <a href="#dashboardView" class="skip-link" data-skip-link data-i18n="nav.skip">跳到主要内容</a>
       <header class="fs-header sticky top-0 z-30">
         <div class="mx-auto max-w-[1600px] px-3 sm:px-5 h-14 flex items-center gap-2 sm:gap-3">
           <div class="flex items-center gap-2.5 min-w-0 shrink-0">
@@ -196,13 +197,6 @@
           <article id="neighborsCard" class="fs-card 2xl:col-span-7"></article>
           <article id="topologyCard" class="fs-card 2xl:col-span-5"></article>
         </section>
-        <footer class="py-6 text-center text-xs faint flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
-          <span class="serif" data-i18n="app.brand">烽燧</span><span>·</span>
-          <a href="https://github.com/cky008/cpe-dash" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico"><use href="#i-github" /></svg>GitHub</a><span>·</span>
-          <a href="https://github.com/sponsors/cky008" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-error"><svg class="ico"><use href="#i-heart" /></svg><span data-i18n="nav.sponsor_short">赞助</span></a><span>·</span>
-          <button type="button" data-action="open-mcp-guide" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico"><use href="#i-bot" /></svg><span data-i18n="nav.mcp_short">接入 AI</span></button><span>·</span>
-          <a href="https://iocky.com/" target="_blank" rel="noopener noreferrer" class="hover:text-base-content">© 2026 iocky</a>
-        </footer>
       </main>
 
       <!-- 2b. SMS centre -->
@@ -213,6 +207,14 @@
           <section id="smsChatPane" class="flex flex-1 min-w-0 flex-col"></section>
         </div>
       </main>
+      <!-- Outside both mains, so it is the page's footer (contentinfo); shown with the dashboard -->
+      <footer id="appFooter" class="py-6 text-center text-xs faint flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+        <span class="serif" data-i18n="app.brand">烽燧</span><span>·</span>
+        <a href="https://github.com/cky008/cpe-dash" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico"><use href="#i-github" /></svg>GitHub</a><span>·</span>
+        <a href="https://github.com/sponsors/cky008" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-error"><svg class="ico"><use href="#i-heart" /></svg><span data-i18n="nav.sponsor_short">赞助</span></a><span>·</span>
+        <button type="button" data-action="open-mcp-guide" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico"><use href="#i-bot" /></svg><span data-i18n="nav.mcp_short">接入 AI</span></button><span>·</span>
+        <a href="https://iocky.com/" target="_blank" rel="noopener noreferrer" class="hover:text-base-content">© 2026 iocky</a>
+      </footer>
     </div>
 
     <!-- Dialogs -->

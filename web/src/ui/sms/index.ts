@@ -219,6 +219,9 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     trashCount.textContent = trashTotal > 0 ? String(trashTotal) : "";
     trashButton.title = ctx.t("sms.trash");
     trashButton.setAttribute("aria-label", ctx.t("sms.trash"));
+    // The sidebar is the filters' navigation, not an aside to the content (A20)
+    sidebar.setAttribute("role", "navigation");
+    sidebar.setAttribute("aria-label", ctx.t("sms.filters_nav"));
     const counters = status?.counters;
     const used = counters ? counters.localInbox + counters.localOutbox + counters.localDraft : 0;
     const pct = counters && counters.localMax > 0 ? Math.min(100, (used / counters.localMax) * 100) : 0;

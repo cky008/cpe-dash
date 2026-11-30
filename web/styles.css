@@ -652,6 +652,24 @@ body {
   }
 }
 
+/* The first stop for a keyboard: out of sight until it has focus (A20) */
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -4rem;
+  z-index: 60;
+  padding: 0.5rem 0.875rem;
+  border-radius: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  background: var(--color-base-100);
+  color: var(--color-base-content);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.18);
+}
+.skip-link:focus {
+  top: 0.5rem;
+}
+
 /* With one-key shortcuts off, the search field doesn't offer "/" (A17) */
 :root[data-shortcuts="off"] #smsListPane .field-soft > kbd {
   display: none;
