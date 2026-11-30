@@ -375,6 +375,27 @@ describe("createFengSuiRuntime", () => {
     }
   });
 
+  it("starts watching the router without waiting for Telegram when the internet is down", async () => {
+    const cpe = createStrictCpe();
+    const dir = tempDir("fengsui-offline-start-");
+    const envPath = writeEnv(dir, baseEnv(dir, cpe.password));
+    // api.telegram.org cannot be reached: every call waits for its time-out
+    const offline: typeof fetch = (_input, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new DOMException("aborted", "AbortError")));
+      });
+    const stack = createFengSuiRuntime({ config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: cpe.fetchImpl, notifyFetchImpl: offline, log: () => undefined });
+    try {
+      const startedAt = performance.now();
+      await stack.start();
+      assert.ok(performance.now() - startedAt < 2000, "the start does not wait for Telegram's time-outs");
+      await waitFor(() => cpe.stats.logins >= 1, "the first telemetry session", 5000);
+    } finally {
+      await stack.close();
+      removeTempDir(dir);
+    }
+  });
+
   it("closes in order when startup fails (port taken), so no CPE session or poller outlives the process", async () => {
     const cpe = createStrictCpe({ latencyMs: 25 });
     const dir = tempDir("fengsui-startfail-");

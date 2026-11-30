@@ -389,11 +389,14 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
    * when the start cannot); the setup's save already did, in its test.
    */
   const startBackground = async (identify: boolean): Promise<void> => {
-    await telegramBot?.start();
     if (closed) return;
+    // The router first, and nothing waits for Telegram: the router is on the LAN, Telegram is on the internet, which
+    // is down exactly when the daemon starts after the router restarted (its two first calls could hold the start,
+    // the polls and the web server, for their time-outs). The bot answers once Telegram can be reached.
     sms?.start();
     monitor.start();
     if (identify) void monitor.identifyDevice().catch(() => undefined);
+    void telegramBot?.start().catch((err: unknown) => log(`[fengsui] Telegram bot did not start: ${err instanceof Error ? err.message : String(err)}`));
   };
 
   // The REST API behind the sign-in; the daemon's HTTP server (or the demo's page) hands it each request
