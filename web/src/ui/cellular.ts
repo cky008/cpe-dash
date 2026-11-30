@@ -35,7 +35,7 @@ const choice = <V extends string>(options: ReadonlyArray<readonly [V, string]>, 
 };
 
 export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confirm): { render(open: ReadonlyArray<CellularWriteFeature>): void } {
-  const t = (key: CellularTextKey, params?: MessageParams): string => interpolate(CELLULAR_TEXT[ctx.tr.locale][key], params);
+  const t = (key: CellularTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(CELLULAR_TEXT[ctx.tr.locale], key, params), params);
   // What happens if a change cuts the internet: put back after 3 minutes, unless the router does not say whether it is connected
   const rollback = (): string => t(reportsConnection(ctx.store.state.telemetry) ? "rollback" : "rollback_blind");
   let cellular: CellularSettingsSnapshot | null = null;

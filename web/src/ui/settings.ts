@@ -149,7 +149,7 @@ function refusedTest(err: unknown): ConnectionTestResult | null {
  */
 export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided?: boolean): void } {
   const dialog = byId<HTMLDialogElement>("settingsDialog");
-  const t = (key: SettingsTextKey, params?: MessageParams): string => interpolate(SETTINGS_TEXT[ctx.tr.locale][key], params);
+  const t = (key: SettingsTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(SETTINGS_TEXT[ctx.tr.locale], key, params), params);
   let tab: SettingsTab = "router";
   let guided = false;
   let summary: ConsoleSettingsResponse | null = null;

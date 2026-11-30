@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { Translator, detectLocale, interpolate, isLocale } from "../web/src/core/i18n.ts";
+import { Translator, detectLocale, interpolate, isLocale, pluralTemplate } from "../web/src/core/i18n.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
+import { ACCESS_TEXT } from "../web/src/i18n/access.ts";
+import { CELLULAR_TEXT } from "../web/src/i18n/cellular.ts";
+import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 
 describe("web core: i18n", () => {
   it("interpolates linearly and leaves unknown placeholders visible", () => {
@@ -43,6 +46,21 @@ describe("web core: i18n", () => {
     assert.deepEqual(seen, ["en"]);
     assert.equal(tr.locale, "zh-CN");
   });
+
+  it("says one in the singular where the language has one", () => {
+    const tr = new Translator<"cells" | "cells_one" | "plain" | "two">("en", { cells: "{count} cells", cells_one: "{count} cell", plain: "{count} rows", two: "{a} of {b}" });
+    assert.equal(tr.t("cells", { count: 1 }), "1 cell");
+    assert.deepEqual([0, 2, 1.5].map((count) => tr.t("cells", { count })), ["0 cells", "2 cells", "1.5 cells"]);
+    assert.equal(tr.t("cells", { count: "1" }), "1 cells", "a number already written out is no count");
+    assert.equal(tr.t("plain", { count: 1 }), "1 rows", "no singular entry: the plain one");
+    assert.equal(pluralTemplate<"two" | "two_one">({ two: "{a} of {b}", two_one: "x" }, "en", "two", { a: 1, b: 1 }), "{a} of {b}", "two numbers: no one count to go by");
+    tr.add("zh-CN", { cells: "{count} 个小区", cells_one: "单数", plain: "{count} 行", two: "{a}/{b}" });
+    tr.setLocale("zh-CN");
+    assert.equal(tr.t("cells", { count: 1 }), "1 个小区", "Chinese has no singular");
+    assert.equal(pluralTemplate<"x">(undefined, "en", "x", { n: 1 }), undefined);
+    tr.setLocale("en");
+    assert.equal(tr.template<"rows" | "rows_one">({ rows: "{n} rows", rows_one: "{n} row" }, "rows", { n: 1 }), "{n} row", "a panel's own dictionary too");
+  });
 });
 
 describe("web core: dictionaries", () => {
@@ -75,6 +93,25 @@ describe("web core: dictionaries", () => {
     }
   });
 
+  it("has a singular for every English sentence that counts something", () => {
+    const dicts: Record<string, Readonly<Record<string, string>>> = { main: en, settings: SETTINGS_TEXT.en, cellular: CELLULAR_TEXT.en, access: ACCESS_TEXT.en };
+    // A count that is never 1 (lock rollback takes 3 minutes or more, the delete limit is fixed), one with its own wording for 1, a unit written short
+    const exempt = new Set(["main: heal.note_on", "main: chat.delete_thread_too_long", "settings: lifetime_days", "settings: pause_active"]);
+    const missing: string[] = [];
+    for (const [name, dict] of Object.entries(dicts)) {
+      for (const [key, text] of Object.entries(dict)) {
+        // `unlink_one` unlinks one chat: it is no singular
+        if (key.endsWith("_one") && key !== "unlink_one") {
+          const base = dict[key.slice(0, -"_one".length)];
+          assert.ok(base !== undefined, `${name}: ${key} has no plain form`);
+          continue;
+        }
+        if (/\{\w+\} (?:more )?(?:attempts|cells|layers|messages|devices|minutes|days)\b/.test(text) && !(`${key}_one` in dict) && !exempt.has(`${name}: ${key}`)) missing.push(`${name}: ${key}`);
+      }
+    }
+    assert.deepEqual(missing, []);
+  });
+
   it("keeps no entry the code never shows, in the console's dictionaries or the daemon's", () => {
     const sources = (dir: string): string[] =>
       fs.readdirSync(dir, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".ts")).map((f) => path.join(dir, f));
@@ -85,7 +122,9 @@ describe("web core: dictionaries", () => {
       .join("\n");
     // A key built at run time (`fail_${reason}`, `alerts.${severity}`) counts by the prefix it is built from
     const built = [...code.matchAll(/[`"']([A-Za-z0-9_.]{2,}[._])\$\{/g)].map((m) => m[1] ?? "");
-    const named = (key: string): boolean => code.includes(`"${key}"`) || code.includes(`'${key}'`) || code.includes(`\`${key}\``) || built.some((prefix) => key.startsWith(prefix));
+    const quoted = (key: string): boolean => code.includes(`"${key}"`) || code.includes(`'${key}'`) || code.includes(`\`${key}\``) || built.some((prefix) => key.startsWith(prefix));
+    // The singular of a sentence about a count is found through its plain key (`tn`)
+    const named = (key: string): boolean => quoted(key) || (key.endsWith("_one") && quoted(key.slice(0, -"_one".length)));
     const consoleKeys = fs
       .readdirSync("web/src/i18n")
       .flatMap((file) => [...fs.readFileSync(path.join("web/src/i18n", file), "utf8").matchAll(/^ {2}"?([A-Za-z0-9_.]+)"?: [`"']/gm)].map((m) => `${file}: ${m[1] ?? ""}`));

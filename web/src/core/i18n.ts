@@ -35,6 +35,23 @@ export function interpolate(template: string, params?: MessageParams): string {
   return out + template.slice(cursor);
 }
 
+/**
+ * The template of a sentence: one that says a single number (`{count} cells`) takes its `<key>_one`
+ * entry, where the dictionary has one, when the locale's rules read that number as singular
+ * ("1 cell", not "1 cells"). Chinese has no singular, so it never does.
+ */
+export function pluralTemplate<K extends string>(dict: Readonly<Partial<Record<K, string>>> | undefined, locale: Locale, key: K, params?: MessageParams): string | undefined {
+  const numbers = params ? Object.values(params).filter((value): value is number => typeof value === "number") : [];
+  const [count] = numbers;
+  const one = numbers.length === 1 && count !== undefined && new Intl.PluralRules(locale).select(count) === "one" ? dict?.[`${key}_one` as K] : undefined;
+  return one ?? dict?.[key];
+}
+
+/** An entry of a dictionary, in the singular where it says one (see `pluralTemplate`); an unknown key shows as itself. */
+export function translate<K extends string>(dict: Readonly<Partial<Record<K, string>>> | undefined, locale: Locale, key: K, params?: MessageParams): string {
+  return interpolate(pluralTemplate(dict, locale, key, params) ?? key, params);
+}
+
 /** A saved choice wins; otherwise any Chinese browser language picks zh-CN, everything else English. */
 export function detectLocale(saved: string | null, browserLanguages: ReadonlyArray<string>): Locale {
   if (isLocale(saved)) return saved;
@@ -74,8 +91,12 @@ export class Translator<K extends string> {
 
   t(key: K, params?: MessageParams): string {
     // A key read from markup (`data-i18n`) may be unknown at runtime: show it rather than throw
-    const template: string | undefined = this.#dicts.get(this.#locale)?.[key];
-    return interpolate(template ?? key, params);
+    return translate(this.#dicts.get(this.#locale), this.#locale, key, params);
+  }
+
+  /** The template of an entry of a panel's own dictionary in this locale, in the singular where it says one. */
+  template<D extends string>(dict: Readonly<Record<D, string>>, key: D, params?: MessageParams): string {
+    return pluralTemplate(dict, this.#locale, key, params) ?? key;
   }
 
   /** Pick the payload field for the current locale (the daemon sends `messageZh` / `messageEn` pairs). */

@@ -138,7 +138,7 @@ export function mountBanners(ctx: AppContext, opts: { reconnectNow(): void; refr
       if (code === "108007") {
         lines.push(ctx.t("banner.breaker_locked", { wait: breaker.waitTime ?? "?" }), ctx.t("banner.breaker_fix_lock"));
       } else if (WRONG_PASSWORD_CODES.has(code)) {
-        lines.push(ctx.t("banner.breaker_wrong_password", { remain: breaker.remainCount ?? "?" }), ctx.t("banner.breaker_fix_password"));
+        lines.push(typeof breaker.remainCount === "number" ? ctx.t("banner.breaker_wrong_password", { remain: breaker.remainCount }) : ctx.t("banner.breaker_wrong_password_unknown"), ctx.t("banner.breaker_fix_password"));
       } else if (code === "115002") {
         lines.push(ctx.t("banner.breaker_password_change"), ctx.t("banner.breaker_fix_password_change"));
       } else {

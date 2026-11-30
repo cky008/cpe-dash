@@ -111,6 +111,7 @@ describe("web core: the router's brand in Settings", () => {
     // Attempts left are named only when the router named them
     assert.equal(connectionNotice(failure("wrong_password"), tZh, tested).key, "fail_wrong_password_nocount");
     assert.equal(connectionNotice(failure("wrong_password", { remainCount: 2 }), tZh, tested).key, "fail_wrong_password");
+    assert.equal(connectionNotice(failure("wrong_password", { remainCount: 1 }), tZh, tested).key, "fail_wrong_password_one", "one attempt left reads in the singular");
     const unknown = connectionNotice(failure("unknown_brand"), tZh, { family: "huawei", address: "http://192.168.0.1" });
     assert.deepEqual([unknown.key, unknown.tone], ["fail_unknown_brand", "danger"]);
 

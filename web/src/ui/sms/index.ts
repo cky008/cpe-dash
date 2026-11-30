@@ -505,7 +505,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     const days = ctx.store.state.sms?.trashDays ?? 30;
     const ok = await ctx.confirm({
       title: ctx.t("chat.delete_thread_title"),
-      body: [days > 0 ? ctx.t("chat.delete_thread_body", { count: uids.length, days }) : ctx.t("chat.delete_thread_body_final", { count: uids.length })],
+      body: days > 0 ? [ctx.t("chat.delete_thread_body", { count: uids.length }), ctx.t("chat.delete_thread_kept", { days })] : [ctx.t("chat.delete_thread_body_final", { count: uids.length })],
       confirmLabel: ctx.t("chat.delete_thread"),
       tone: "error",
     });

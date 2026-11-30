@@ -34,7 +34,7 @@ import { helpMark } from "./help.ts";
 type T = (key: AccessTextKey, params?: MessageParams) => string;
 
 function texts(ctx: AppContext): T {
-  return (key, params) => interpolate(ACCESS_TEXT[ctx.tr.locale][key], params);
+  return (key, params) => interpolate(ctx.tr.template(ACCESS_TEXT[ctx.tr.locale], key, params), params);
 }
 
 function hosts(ctx: AppContext): ReadonlyArray<TerminalHostEntry> {
