@@ -63,7 +63,8 @@ HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器�
 | 文件 | 内容 |
 | :--- | :--- |
 | `settings.json` | 路由器连接（含路由器密码，以及你信任的路由器证书的指纹）、控制台密码哈希、令牌哈希、你关闭的实验性写入 |
-| `state.json` | 最新数据缓存、7 天历史曲线、告警、锁定状态、自愈记录 |
+| `state.json` | 最新数据缓存、告警、锁定状态、自愈记录 |
+| `timeseries.json` | 7 天历史曲线（压缩保存） |
 | `sms.json` / `contacts.json` | 短信和通讯录 |
 | `telegram.json` | 绑定的 Telegram 聊天 |
 | `audit.json` | 最近 500 条审计记录 |

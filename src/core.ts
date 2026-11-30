@@ -52,6 +52,7 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
     stateFlushIntervalMs: options.stateFlushIntervalMs,
     smsCountersEnabled: options.smsCountersEnabled,
     log: options.log,
+    timeseriesStore: options.timeseriesStore,
   });
   const controls = new CpeControlService({ scheduler, monitor, stateStore });
   // A generic redial or reboot on a model nobody verified is checked by the polls that follow it
@@ -59,9 +60,12 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
   return { stateStore, scheduler, monitor, controls };
 }
 
-/** Stop polling, drain the in-flight session (`finally` logout) and flush encrypted state. */
+/** Stop polling, save the time series, drain the in-flight session (`finally` logout) and flush encrypted state. */
 export async function stopFengSuiCore(core: FengSuiCore): Promise<void> {
   core.monitor.stop();
+  // Its own file, if it has one (a failure is reported by the write-failure listeners): before the
+  // state's last save, so that save no longer carries an earlier version's copy of it
+  await core.monitor.flushTimeseries().catch(() => undefined);
   await core.scheduler.stop();
 }
 

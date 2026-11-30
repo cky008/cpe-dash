@@ -26,6 +26,7 @@ import { SmsService, type SmsUpdatedEvent } from "./sms/service.ts";
 import { SseEventBus } from "./sse-bus.ts";
 import { EncryptedStateStore } from "./state-store.ts";
 import { TimeSeriesRingBuffer } from "./timeseries.ts";
+import { EncryptedTimeSeriesStore, type TimeSeriesCompression } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 
 /**
@@ -45,7 +46,7 @@ export function sessionHoldBudgetMs(config: Pick<AppConfig, "smsSendStatusTimeou
 
 /** Every store of the data directory (encrypted under DATA_ENCRYPTION_KEY). */
 export function storeFiles(config: AppConfig): string[] {
-  return [config.stateFile, config.smsFile, config.contactsFile, config.telegramStateFile, config.settingsFile, config.auditFile];
+  return [config.stateFile, config.smsFile, config.contactsFile, config.telegramStateFile, config.settingsFile, config.auditFile, config.timeseriesFile];
 }
 
 export interface ServicesOptions {
@@ -70,6 +71,8 @@ export interface ServicesOptions {
   reloadConfig?: (() => Promise<void>) | null;
   /** The console password's scrypt cost (the console store's default when absent). */
   scryptCost?: ScryptCost;
+  /** How `timeseries.json` is compressed (the daemon: gzip); absent, it is stored uncompressed (the live demo). */
+  timeseriesCompression?: TimeSeriesCompression | null;
 }
 
 export interface FengSuiServices {
@@ -132,6 +135,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   });
 
   const cipher = new StorageCipher(config.dataEncryptionKey);
+  const timeseriesStore = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, compression: options.timeseriesCompression ?? null });
   // First start with this store: carry the .env setup over once; the console is authoritative after
   const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher, ...(options.scryptCost ? { scryptCost: options.scryptCost } : {}) });
   if (!settings.load()) {
@@ -189,6 +193,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     smsCountersEnabled: config.smsEnabled,
     allowLegacyLoginAfterScram: config.cpeAllowLegacyLoginAfterScram,
     log,
+    timeseriesStore,
   });
   const { scheduler, monitor, controls } = core;
   // Restore the persisted breaker latch (and the time series) now: from here on any adapter can
@@ -481,7 +486,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       const nextCipher = new StorageCipher(reloaded.dataEncryptionKey);
       settings.rotateEncryptionKey(nextCipher);
       audit.rotateEncryptionKey(nextCipher);
-      rekeyed.push(settings.flush(), audit.flush());
+      timeseriesStore.rotateEncryptionKey(nextCipher);
+      rekeyed.push(settings.flush(), audit.flush(), monitor.flushTimeseries());
       await Promise.allSettled(rekeyed);
     },
     start(): void {

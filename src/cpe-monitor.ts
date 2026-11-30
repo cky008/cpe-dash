@@ -8,6 +8,7 @@ import type { DiscoveredEndpoint } from "./endpoint-discovery.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import type { SchedulerPriority } from "./router-contract.ts";
+import type { TimeSeriesStore } from "./timeseries-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
@@ -37,6 +38,11 @@ export interface CpeMonitorOptions {
   smsCountersEnabled?: boolean;
   /** Where a listener that throws is reported (the daemon's log; absent: nowhere). */
   log?: (line: string) => void;
+  /**
+   * The time series' own file (`timeseries.json`). Absent, the series is kept in `state.json` as it
+   * was before it had a file of its own.
+   */
+  timeseriesStore?: TimeSeriesStore | null;
 }
 
 export interface RefreshOptions {
@@ -89,6 +95,7 @@ export class CpeMonitor extends EventEmitter {
   /** The backend of the router's family: every read goes through it, whatever the brand. */
   readonly #backend: RouterBackend;
   readonly #listenerFailures: ListenerFailureLog;
+  readonly #timeseriesStore: TimeSeriesStore | null;
 
   constructor(options: CpeMonitorOptions) {
     super();
@@ -101,6 +108,7 @@ export class CpeMonitor extends EventEmitter {
     this.smsCountersEnabled = options.smsCountersEnabled === true;
     this.#backend = new SessionBackend(options.scheduler);
     this.#listenerFailures = new ListenerFailureLog("monitor", options.log ?? (() => undefined));
+    this.#timeseriesStore = options.timeseriesStore ?? null;
     // A poll or a write saw another model than the stored identification: the router was replaced
     this.scheduler.on("device:changed", () => {
       this.#identifyPending = true;
@@ -113,7 +121,8 @@ export class CpeMonitor extends EventEmitter {
     if (this.#initialized) return;
     this.scheduler.init();
     const state = this.stateStore.getState();
-    this.timeseries.restoreSnapshot(state.timeseries);
+    // Its own file first; an earlier version kept the series in state.json, read once from there
+    this.timeseries.restoreSnapshot(this.#timeseriesStore?.load() ?? state.timeseries);
     // Before v1.0.1, REDACT_SENSITIVE_IN_API masked snapshots at capture time, topology included
     // (with look-alike names and MACs). Serve nothing until the next sweep rather than serve those.
     if (state.latestTelemetry?.device.sensitiveRedacted) {
@@ -147,7 +156,7 @@ export class CpeMonitor extends EventEmitter {
     this.#slowScanTimer.unref?.();
 
     this.#flushTimer = setInterval(() => {
-      this.stateStore.update({ timeseries: this.timeseries.toSnapshot() });
+      void this.flushTimeseries().catch(() => undefined);
       void this.stateStore.flushAsync().catch(() => undefined);
     }, this.stateFlushIntervalMs);
     this.#flushTimer.unref?.();
@@ -169,9 +178,27 @@ export class CpeMonitor extends EventEmitter {
     this.#pollTimer = null;
     this.#slowScanTimer = null;
     this.#flushTimer = null;
-    if (this.#initialized) {
+    // Without a file of its own the series goes with state.json, which the scheduler's stop() flushes
+    if (this.#initialized && !this.#timeseriesStore) {
       this.stateStore.update({ timeseries: this.timeseries.toSnapshot() });
     }
+  }
+
+  /**
+   * Save the time series: to its own file (`timeseries.json`), compressed and off the main thread
+   * where it can be, else into `state.json` for its next save. Nothing before `init()`, so an empty
+   * series never replaces a saved one.
+   */
+  async flushTimeseries(): Promise<void> {
+    if (!this.#initialized) return;
+    const store = this.#timeseriesStore;
+    if (!store) {
+      this.stateStore.update({ timeseries: this.timeseries.toSnapshot() });
+      return;
+    }
+    await store.save(() => this.timeseries.toSnapshot());
+    // Saved in its own file: the copy an earlier version kept in state.json goes at its next save
+    if (this.stateStore.getState().timeseries !== null) this.stateStore.update({ timeseries: null });
   }
 
   getCachedTelemetry(): GlobalTelemetrySnapshot | null {

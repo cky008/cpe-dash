@@ -36,9 +36,12 @@ describe("data written by every earlier release", () => {
           telegramStateFile: file("telegram.json"),
           settingsFile: file("settings.json"),
           auditFile: file("audit.json"),
+          timeseriesFile: file("timeseries.json"),
         };
+        // A file added after the release (timeseries.json came after 1.9.6) is simply not there yet
+        const written = new Set(fs.readdirSync(dir));
         for (const report of inspectDataFiles(config)) {
-          assert.equal(report.status, "ok", `${release}/${report.name}`);
+          assert.equal(report.status, written.has(path.basename(report.path)) ? "ok" : "missing", `${release}/${report.name}`);
           assert.deepEqual(report.quarantined, [], `${release}/${report.name}`);
         }
 

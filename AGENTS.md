@@ -25,7 +25,7 @@ cpe-dash/
 │   ├── sanitize.ts         # 敏感标识符（IMEI/IMSI/MAC/IP/TAC/CellID/口令/手机号）自动化脱敏引擎（探针输出与抓包审计）
 │   ├── redact.ts           # REDACT_SENSITIVE_IN_API 输出边界：Bearer API / SSE / MCP 拿脱敏副本，Web 控制台拿原值
 │   ├── encrypted-file.ts   # StorageCipher: scrypt + HKDF-SHA256 + AES-256-GCM (0600) 落盘加密、原子写入与单进程文件锁
-│   ├── state-store.ts · timeseries.ts  # 加密运行时状态（熔断锁存、锁定状态、缓存快照、告警）与双层环形时序（5s / 60s）
+│   ├── state-store.ts · timeseries.ts  # 加密运行时状态（熔断锁存、锁定状态、缓存快照、告警）与双层环形时序（5s / 60s）；时序单独存在 timeseries.json（timeseries-store.ts，守护进程用 timeseries-gzip.ts 压缩），只由定期落盘与停止时写
 │   ├── session-client.ts   # 所有品牌共用的会话客户端：互斥、限时、免登录检查后让位（第 1 层）与登录应答让位（第 2 层）、只交一次密码、108006 / 108007 熔断（重启后接着锁）、finally 注销（会话被截断时先限时等它的工作收尾，注销的请求发出时这次会话的工作已经停下）；各品牌只提供自己的检查、登录与注销（SessionProtocol）
 │   ├── router-trust.ts · pinned-fetch.ts  # 管理页只能用 HTTPS、证书由路由器自己签发时的信任：router-trust.ts 零依赖，是证书指纹（SHA-256，64 位十六进制）的规整与显示、证书摘要的形状，以及守护进程按来源记下「信任哪一张」的 CertificateTrust（正在用的路由器一张，测试连接期间另有候选的一张）；pinned-fetch.ts 只在守护进程里（node:tls）：对有信任指纹的来源先完成握手、核对证书指纹，一致才发请求（createRouterFetch），以及只握手不发请求地读出路由器出示的证书（peekCertificate）；其余请求照旧走全局 fetch。由 cli.ts 放进连接设置，在线演示没有
 │   ├── session-errors.ts   # 所有品牌的会话都可能遇到的错误：路由器错误码（CpeApiError，用 HiLink 的编号）、登录应答无法判断时记的代码（LOGIN_UNCONFIRMED_CODE）、请求没有应答、应答读不懂、会话没有加密通道、会话超时与重入、登录方式定不下来（LoginMethodError：密码没有发出；各品牌的登录都抛它，调度器只认这一个）

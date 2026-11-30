@@ -36,6 +36,7 @@ import type { EncryptedStateStore } from "./state-store.ts";
 import type { TimeSeriesRingBuffer } from "./timeseries.ts";
 import type { AppConfig } from "./types.ts";
 import { timestampStream } from "./log-stamp.ts";
+import { gzipTimeSeries } from "./timeseries-gzip.ts";
 
 export type CliMode = "serve" | "mcp" | "doctor" | "backup" | "restore" | "rekey" | "reset-login" | "help";
 
@@ -233,6 +234,7 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
       : { fetchImpl: createRouterFetch(trust), certificateTrust: trust, peekCertificate }),
     ...(options.notifyFetchImpl !== undefined ? { notifyFetchImpl: options.notifyFetchImpl } : {}),
     reloadConfig: () => reloadConfig(),
+    timeseriesCompression: gzipTimeSeries,
   });
   const { core, scheduler, sseBus, sms, settings, audit, agentTest, telegramBot } = services;
 

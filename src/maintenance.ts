@@ -3,6 +3,7 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { StorageCipher, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
+import { TIMESERIES_FORMAT } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
@@ -12,7 +13,7 @@ import { FENGSUI_VERSION } from "./version.ts";
  * they refuse to run next to a live daemon; `doctor` and `backup` only read.
  */
 
-type DataConfig = Pick<AppConfig, "stateFile" | "smsFile" | "contactsFile" | "telegramStateFile" | "settingsFile" | "auditFile" | "dataEncryptionKey">;
+type DataConfig = Pick<AppConfig, "stateFile" | "smsFile" | "contactsFile" | "telegramStateFile" | "settingsFile" | "auditFile" | "timeseriesFile" | "dataEncryptionKey">;
 
 export interface DataFileReport {
   name: string;
@@ -48,6 +49,7 @@ function dataFiles(config: DataConfig): Array<{ path: string; formatKey: "schema
     { path: config.telegramStateFile, formatKey: "version", supported: 1 },
     { path: config.settingsFile, formatKey: "format", supported: 1 },
     { path: config.auditFile, formatKey: "format", supported: 1 },
+    { path: config.timeseriesFile, formatKey: "format", supported: TIMESERIES_FORMAT },
   ];
 }
 
