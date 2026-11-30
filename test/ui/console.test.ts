@@ -1527,7 +1527,7 @@ describe("the console in a browser", () => {
     const rows = "document.querySelectorAll('#contactsDialog .reveal-on-hover').length";
     await sleep(300);
     const base = await page.evaluate<number>(rows);
-    for (const [i, [name, number]] of ([["Aoife Test", "+353830000077"], ["Aoife Other", "+353830000078"]] as const).entries()) {
+    for (const [i, [name, number]] of ([["Saoirse One", "+353830000077"], ["Saoirse Two", "+353830000078"]] as const).entries()) {
       await page.evaluate(`(() => {
         const dialog = document.getElementById('contactsDialog');
         dialog.querySelector('[aria-label="New contact"]').click();
@@ -1543,7 +1543,7 @@ describe("the console in a browser", () => {
     await page.evaluate(`(() => { document.activeElement?.blur?.(); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })); return true; })()`);
     await page.waitUntil(isOpen("newSmsDialog"), "the new message");
     const phone = "document.querySelector('#newSmsDialog [role=combobox]')";
-    await page.evaluate(`(() => { const p = ${phone}; p.focus(); p.value = 'Aoife'; p.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await page.evaluate(`(() => { const p = ${phone}; p.focus(); p.value = 'Saoirse'; p.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
     await page.waitUntil(`${phone}.getAttribute('aria-expanded') === 'true' && ${phone}.getAttribute('aria-activedescendant') === document.querySelector('#smsSuggest [role=option]').id`, "the suggestions, the first one active");
     const shape = await page.evaluate<{ list: string | null; controls: string | null; options: number; tabbable: number; live: string | null }>(`({
       list: document.getElementById('smsSuggest').getAttribute('role'),
@@ -1552,20 +1552,20 @@ describe("the console in a browser", () => {
       tabbable: [...document.querySelectorAll('#smsSuggest [role=option]')].filter((o) => o.tabIndex >= 0).length,
       live: ${phone}.closest('div.px-5').querySelector('[aria-live]')?.getAttribute('aria-live') ?? null,
     })`);
-    assert.deepEqual(shape, { list: "listbox", controls: "smsSuggest", options: 2, tabbable: 0, live: "polite" });
+    assert.deepEqual(shape, { list: "listbox", controls: "smsSuggest", options: 2, tabbable: 0, live: "polite" }, "the two Saoirses, each one option");
     const key = async (name: string, code: number): Promise<void> => {
       for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
     };
     // Tab leaves the field with what was typed, instead of swapping in the first suggestion
     await key("Tab", 9);
-    assert.deepEqual(await page.evaluate<[string, boolean]>(`[${phone}.value, document.activeElement === ${phone}]`), ["Aoife", false]);
+    assert.deepEqual(await page.evaluate<[string, boolean]>(`[${phone}.value, document.activeElement === ${phone}]`), ["Saoirse", false]);
     // The arrows move the active suggestion; Enter picks it
     await page.evaluate(`${phone}.focus(); true`);
     await key("ArrowDown", 40);
     const [second, secondName] = await page.evaluate<[string, string]>("(() => { const o = document.querySelectorAll('#smsSuggest [role=option]')[1]; return [o.id, o.querySelector('.font-medium').textContent]; })()");
     await page.waitUntil(`${phone}.getAttribute('aria-activedescendant') === ${literal(second)} && document.getElementById(${literal(second)}).getAttribute('aria-selected') === 'true'`, "the second suggestion active");
     await key("Enter", 13);
-    const expected = secondName === "Aoife Test" ? "+353830000077" : "+353830000078";
+    const expected = secondName === "Saoirse One" ? "+353830000077" : "+353830000078";
     await page.waitUntil(`${phone}.getAttribute('aria-expanded') === 'false' && ${phone}.value === ${literal(expected)}`, "the second suggestion picked");
     await closeDialogs(page);
   });
