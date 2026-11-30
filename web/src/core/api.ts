@@ -114,6 +114,11 @@ export class ApiClient {
     return this.#request<T>(path, { method: "GET", credentials: "same-origin" }, options);
   }
 
+  /**
+   * The page's referrer policy is no-referrer. A POST in fetch's default mode ("cors") still sends its Origin, which
+   * the daemon's CSRF check requires; in mode "same-origin", or from a plain <form>, it would send `Origin: null` and
+   * be refused.
+   */
   post<T>(path: string, body: object = {}, options: RequestOptions = {}): Promise<T> {
     return this.#request<T>(
       path,

@@ -1907,6 +1907,18 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
     }
   });
 
+  it("sends the console's files with the same referrer policy as the page's own meta tag: no referrer", async () => {
+    assert.match(fs.readFileSync("web/index.html", "utf8"), /<meta name="referrer" content="no-referrer" \/>/);
+    const fx = await createTestHttpServer();
+    try {
+      for (const file of ["/", "/style.css", "/icon.svg"]) {
+        assert.equal((await fetch(`${fx.baseUrl}${file}`)).headers.get("referrer-policy"), "no-referrer", file);
+      }
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("blocks symlink escape from static directory with 403 SYMLINK_ESCAPE_BLOCKED", async () => {
     const fx = await createTestHttpServer();
     try {

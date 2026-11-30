@@ -203,7 +203,8 @@ export async function serveStaticAsset(
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Cross-Origin-Resource-Policy": "same-origin",
-      "Referrer-Policy": "strict-origin-when-cross-origin",
+      // As web/index.html's <meta name="referrer">, which the page follows either way
+      "Referrer-Policy": "no-referrer",
       "Content-Security-Policy": ext === ".svg" ? SVG_CSP : STATIC_CSP,
     };
     if (ifNoneMatch(req.headers["if-none-match"], file.etag)) {
