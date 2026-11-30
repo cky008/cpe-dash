@@ -671,7 +671,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
       let control: HTMLElement | null = null;
       let scope: string | null = null;
       if (hasSwitch(scheduler, feature)) {
-        const input = h("input", { class: "toggle toggle-sm toggle-warning", attrs: { type: "checkbox", "aria-label": t("exp_switch", { feature: label }) } });
+        const input = h("input", { class: "toggle toggle-sm toggle-warning", attrs: { type: "checkbox", role: "switch", "aria-label": t("exp_switch", { feature: label }) } });
         input.checked = state !== "disabled";
         input.disabled = switching.has(feature);
         input.addEventListener("change", () => void switchExperimental(feature, input));
@@ -1414,7 +1414,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
     let reset: HTMLElement | null = null;
     let toggle: HTMLInputElement | null = null;
     if (s.telegram.configured) {
-      toggle = h("input", { class: "toggle toggle-sm toggle-primary mt-0.5", attrs: { type: "checkbox" } });
+      toggle = h("input", { class: "toggle toggle-sm toggle-primary mt-0.5", attrs: { type: "checkbox", role: "switch" } });
       toggle.checked = s.telegram.resetEnabled;
       toggle.disabled = switchQueue.busy;
       reset = h(

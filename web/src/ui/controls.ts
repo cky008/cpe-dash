@@ -241,21 +241,32 @@ export function mountControls(ctx: AppContext): { open(): void } {
       });
   };
 
+  // Numbers the switches' hints, for their ids
+  let hints = 0;
   const toggle = (checked: boolean, disabled: boolean, onChange: (next: boolean, input: HTMLInputElement) => void): HTMLInputElement => {
-    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox" } });
+    // A switch that takes effect at once, not a box ticked for later
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch" } });
     input.checked = checked;
     input.disabled = disabled;
     input.addEventListener("change", () => onChange(input.checked, input));
     return input;
   };
 
-  const switchRow = (label: Child, control: HTMLElement, hint?: string): HTMLElement =>
-    h(
+  const switchRow = (label: Child, control: HTMLElement, hint?: string): HTMLElement => {
+    // Named by its words alone: the label also holds the "?" link and the hint, which would
+    // otherwise be read into the switch's name ("UPnP Help: UPnP …"). The hint is its description
+    const words = h("span", null, label);
+    for (const mark of words.querySelectorAll(".fs-help")) mark.remove();
+    control.setAttribute("aria-label", words.textContent?.trim() ?? "");
+    const hintEl = hint ? h("span", { class: "block text-[0.6875rem] faint", attrs: { id: `ctl-hint-${++hints}` } }, hint) : null;
+    if (hintEl) control.setAttribute("aria-describedby", hintEl.id);
+    return h(
       "label",
       { class: "flex items-center justify-between gap-3 py-1.5 border-b border-dashed border-base-content/10 cursor-pointer" },
-      h("span", { class: "text-sm" }, label, hint ? h("span", { class: "block text-[0.6875rem] faint" }, hint) : null),
+      h("span", { class: "text-sm" }, label, hintEl),
       control
     );
+  };
 
   /** Optimistic toggle: revert the switch when the router refuses. */
   const write = (input: HTMLInputElement, task: () => Promise<void>, mayHaveApplied = false): void => {

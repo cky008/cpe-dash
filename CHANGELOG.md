@@ -128,6 +128,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: in the appearance dialog the day/night choice is a group of pressed buttons rather than a tab list without panels, and the mode and accent buttons are named groups (A22).
 - Web console: the carrier aggregation chips are read as a list named "Carrier aggregation"; their aria-label sat on a plain div and was not read (A23).
 - Web console: each card's eye button keeps one name, saying what it reveals ("Show device details in full" and so on), with aria-pressed for its state, instead of a name that flipped between Reveal and Mask (A24).
+- Web console: the on/off toggles are switches (role="switch"), and a switch beside a "?" link or a hint is named by its words alone, with the hint as its description (A26).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

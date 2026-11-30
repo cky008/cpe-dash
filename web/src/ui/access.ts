@@ -446,7 +446,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
           "ul",
           { class: "mt-1 space-y-1" },
           ...rules.map((rule) => {
-            const toggle = h("input", { class: "toggle toggle-xs toggle-primary", attrs: { type: "checkbox", "aria-label": t("enabled") } });
+            const toggle = h("input", { class: "toggle toggle-xs toggle-primary", attrs: { type: "checkbox", role: "switch", "aria-label": t("enabled") } });
             toggle.checked = rule.enabled;
             toggle.addEventListener("change", () => {
               const enabled = toggle.checked;

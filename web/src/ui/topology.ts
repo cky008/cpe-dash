@@ -114,7 +114,7 @@ export function mountTopology(ctx: AppContext): void {
         (await accessPanel).open();
       })
     );
-    const offlineToggle = h("input", { class: "toggle toggle-xs", attrs: { type: "checkbox" } });
+    const offlineToggle = h("input", { class: "toggle toggle-xs", attrs: { type: "checkbox", role: "switch" } });
     offlineToggle.checked = showOffline;
     offlineToggle.addEventListener("change", () => {
       showOffline = offlineToggle.checked;

@@ -90,7 +90,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   const modeName = (mode: NetworkMode): string => t(MODE_KEYS[mode]);
   const slotName = (slot: SimSlotRef): string => t(slot.kind === "physical" ? "slot_physical" : "slot_embedded", { index: slot.index });
   const toggle = (checked: boolean, label: string, onChange: (next: boolean, input: HTMLInputElement) => void): HTMLElement => {
-    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", "aria-label": label } });
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch", "aria-label": label } });
     input.checked = checked;
     input.addEventListener("change", () => onChange(input.checked, input));
     return input;
@@ -295,6 +295,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     const on = h("input", { class: "checkbox checkbox-sm checkbox-primary", attrs: { type: "checkbox", "aria-label": t("limit") } });
     on.checked = typed.limitOn === true;
     on.addEventListener("change", () => (typed.limitOn = on.checked));
+    on.setAttribute("role", "switch");
     const amount = field({ type: "text", inputmode: "decimal", placeholder: "20", "aria-label": t("limit_size") }, typed.amount);
     amount.addEventListener("input", () => (typed.amount = amount.value));
     const unit = choice(

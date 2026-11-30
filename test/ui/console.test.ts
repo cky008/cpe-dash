@@ -1688,6 +1688,26 @@ describe("the console in a browser", () => {
     await page.waitUntil(`${eyes}.some((b) => b.getAttribute('aria-label') === ${literal(first)} && b.getAttribute('aria-pressed') === ${literal(String(pressed))})`, "back as it was");
   });
 
+  it("makes its on/off toggles switches named by their words alone", async () => {
+    await signIn(page, live(), DESKTOP);
+    await page.click('[data-action="open-controls"]');
+    const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
+    await page.waitUntil(`${upnp} && !${upnp}.disabled`, "the UPnP switch");
+    const shape = await page.evaluate<{ notSwitch: string[]; upnp: string | null; helpInLabel: boolean; hintless: number }>(`(() => {
+      const toggles = [...document.querySelectorAll('input.toggle')];
+      return {
+        notSwitch: toggles.filter((t) => t.getAttribute('role') !== 'switch').map((t) => t.outerHTML.slice(0, 120)),
+        upnp: ${upnp}.getAttribute('aria-label'),
+        // The "?" link stays beside the words, out of the name
+        helpInLabel: ${upnp}.closest('label').querySelector('.fs-help') !== null,
+        // A switch's hint is its description, and the id it points at is there
+        hintless: [...document.querySelectorAll('#controlsDialog input.toggle[aria-describedby]')].filter((t) => !document.getElementById(t.getAttribute('aria-describedby'))?.textContent.trim()).length,
+      };
+    })()`);
+    assert.deepEqual(shape, { notSwitch: [], upnp: "UPnP", helpInLabel: true, hintless: 0 });
+    await closeDialogs(page);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

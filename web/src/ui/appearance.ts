@@ -52,7 +52,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
   const choice = (): ThemeChoice => ctx.prefs;
   /** Term help: every "?" mark follows `<html data-help>` at once, no re-render. */
   const helpToggle = (): HTMLInputElement => {
-    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", "data-help-toggle": "" } });
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch", "data-help-toggle": "" } });
     input.checked = ctx.prefs.showHelp;
     input.addEventListener("change", () => {
       save({ showHelp: input.checked });
@@ -62,7 +62,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
   };
   /** The one-key shortcuts: voice input, or a screen reader passing keys through, can set them off by accident. */
   const shortcutsToggle = (): HTMLInputElement => {
-    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", "data-shortcuts-toggle": "" } });
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch", "data-shortcuts-toggle": "" } });
     input.checked = ctx.prefs.singleKeyShortcuts;
     input.addEventListener("change", () => {
       save({ singleKeyShortcuts: input.checked });
