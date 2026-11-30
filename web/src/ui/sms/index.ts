@@ -537,6 +537,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
       return;
     }
     const detail = thread;
+    // The loader it showed while opening goes too, so nothing still says it is loading
+    if (chatEmpty.querySelector("[data-loading]")) mount(chatEmpty);
     const isSwitch = renderedThreadKey !== detail.threadKey;
     if (isSwitch) {
       renderedThreadKey = detail.threadKey;

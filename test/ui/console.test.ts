@@ -2107,11 +2107,12 @@ describe("the console in a browser", () => {
       "({ bubbles: [...document.querySelectorAll('#smsChatPane .bubble')].filter((b) => b.offsetParent !== null).length, reply: [...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null), loading: document.querySelector('#smsChatPane [data-loading]')?.offsetParent != null })"
     );
     assert.deepEqual(loading, { bubbles: 0, reply: false, loading: true });
-    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0 && !document.querySelector('#smsChatPane [data-loading]')", "the second conversation");
+    await page.waitUntil("document.querySelectorAll('#smsChatPane .bubble').length > 0", "the second conversation");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#smsChatPane [data-loading]') === null"), true, "no loader left behind once it opened");
     await page.click(row(third));
     await page.waitUntil("document.querySelector('#smsChatPane [data-loading]') === null", "the failed open settled");
     const after = await page.evaluate<{ active: number; reply: boolean; view: string | undefined }>(
-      "({ active: document.querySelectorAll('#smsListPane .is-active').length, reply: [...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null), view: document.getElementById('smsView').dataset.mobileView })"
+      "({ active: document.querySelectorAll('#smsListPane .thread-row.is-active').length, reply: [...document.querySelectorAll('#smsChatPane form')].some((f) => f.offsetParent !== null), view: document.getElementById('smsView').dataset.mobileView })"
     );
     assert.deepEqual(after, { active: 0, reply: false, view: "list" });
     assert.deepEqual(page.exceptions, []);
