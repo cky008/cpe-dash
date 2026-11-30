@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.10.1] — 2026-11-30
+
 ### Highlights
 - **The router no longer flickers between reachable and unreachable.** Versions up to 1.10.0 lost a poll now and then when the router closed one of the 13 requests sent at once; 1.10.0 then waited 10 seconds and greyed the whole dashboard. Requests are now sent six at a time and retried after a short wait, and the dashboard turns grey only if you ask for it.
 - **Upgrading is a pull again.** Docker Compose follows the newest release unless you pin a version.
@@ -1248,7 +1250,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.10.0...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.10.1...HEAD
+[1.10.1]: https://github.com/cky008/cpe-dash/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/cky008/cpe-dash/compare/v1.9.6...v1.10.0
 [1.9.6]: https://github.com/cky008/cpe-dash/compare/v1.9.5...v1.9.6
 [1.9.5]: https://github.com/cky008/cpe-dash/compare/v1.9.4...v1.9.5
