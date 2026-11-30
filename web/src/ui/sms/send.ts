@@ -24,19 +24,26 @@ export async function sendAndReport(ctx: AppContext, body: { phone: string; cont
       case "unconfirmed":
         ctx.toast(ctx.t("send.unconfirmed_title"), "warning");
         return { submitted: true, threadKey, notice: pending(threadKey, ctx.t("send.unconfirmed_title"), ctx.t("send.unconfirmed_body")) };
-      case "failed":
-        return { submitted: false, threadKey, notice: { threadKey: threadKey ?? "", tone: "danger", title: ctx.t("send.failed", { code: res.result.failCode ?? "?" }), body: "" } };
+      case "failed": {
+        // A toast too: the notice sits in a pane or dialog the user may have left
+        const title = ctx.t("send.failed", { code: res.result.failCode ?? "?" });
+        ctx.toast(title, "error");
+        return { submitted: false, threadKey, notice: { threadKey: threadKey ?? "", tone: "danger", title, body: "" } };
+      }
     }
   } catch (err) {
     const kind = err instanceof ApiError ? classifySendError(err) : "unknown";
     if (kind === "failed" && err instanceof ApiError) {
       const key = err.envelope?.resolvedPhones?.[0] ?? null;
-      return { submitted: false, threadKey: key, notice: { threadKey: key ?? "", tone: "danger", title: ctx.t("send.failed", { code: err.envelope?.result?.failCode ?? "?" }), body: "" } };
+      const title = ctx.t("send.failed", { code: err.envelope?.result?.failCode ?? "?" });
+      ctx.toast(title, "error");
+      return { submitted: false, threadKey: key, notice: { threadKey: key ?? "", tone: "danger", title, body: "" } };
     }
     if (kind === "not_sent") {
       ctx.toast(ctx.t("send.not_sent", { reason: ctx.describeError(err) }), "error");
       return { submitted: false, threadKey: null, notice: null };
     }
+    ctx.toast(ctx.t("send.unknown_title"), "warning");
     return { submitted: false, threadKey: null, notice: pending(null, ctx.t("send.unknown_title"), ctx.t("send.unknown_body", { message: ctx.describeError(err) })) };
   }
 }

@@ -2117,6 +2117,36 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("says in a toast when the router refuses a new message, not only in the dialog", async () => {
+    await signIn(page, live());
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    // The router turns the message down
+    await page.evaluate(`(() => {
+      const real = window.fetch.bind(window);
+      const refused = { ok: false, errorCode: "SMS_SEND_FAILED", message: "send failed", resolvedPhones: ["+447700900123"], result: { ok: false, submitted: false, timedOutWaitingStatus: false, sentPhones: [], failedPhones: ["+447700900123"], failCode: "113018", encoding: "7BIT", segments: 1 } };
+      window.fetch = (input, init) => (String(input).includes('/api/sms/send') ? Promise.resolve(new Response(JSON.stringify(refused), { status: 502, headers: { "Content-Type": "application/json" } })) : real(input, init));
+      return true;
+    })()`);
+    await page.click(".fab-compose");
+    await page.waitUntil(isOpen("newSmsDialog"), "the new message");
+    await page.evaluate(`(() => {
+      const dialog = document.getElementById('newSmsDialog');
+      const phone = dialog.querySelector('input[type="text"]');
+      const content = dialog.querySelector('textarea');
+      phone.value = "+447700900123";
+      phone.dispatchEvent(new Event('input', { bubbles: true }));
+      content.value = "Refused by the router";
+      content.dispatchEvent(new Event('input', { bubbles: true }));
+      dialog.querySelector('form').requestSubmit();
+      return true;
+    })()`);
+    await page.waitUntil("document.querySelector('#newSmsDialog > .fs-toasts')?.textContent.includes('send failure (code 113018)') === true", "the failure's toast, in the dialog on top");
+    assert.equal(await page.evaluate<boolean>(isOpen("newSmsDialog")), true, "the message is kept to send again");
+    await closeDialogs(page);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);
