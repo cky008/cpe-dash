@@ -51,3 +51,13 @@ export function emptyState(iconName: string, title: string, hint?: string): HTML
     hint ? h("div", { class: "text-xs faint max-w-sm" }, hint) : null
   );
 }
+
+/** A list whose data has not arrived yet: it says it is loading, never that there is nothing. */
+export function loadingState(label: string): HTMLElement {
+  return h(
+    "div",
+    { class: "flex flex-col items-center justify-center text-center gap-2 py-10 px-6 anim-fade", attrs: { role: "status", "aria-busy": "true" }, data: { loading: "1" } },
+    h("span", { class: "loading loading-dots loading-md text-base-content/40", attrs: { "aria-hidden": "true" } }),
+    h("div", { class: "text-sm muted" }, label)
+  );
+}

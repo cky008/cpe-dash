@@ -10,7 +10,7 @@ import type { AppContext } from "../context.ts";
 import { byId, debounce, h, icon, mount, replay, show } from "../dom.ts";
 import { VIEW_EVENT, type ViewName } from "../header.ts";
 import { revealButton } from "../sensitive.ts";
-import { emptyState, unavailableState } from "../widgets.ts";
+import { emptyState, loadingState, unavailableState } from "../widgets.ts";
 import { openCompose } from "./compose.ts";
 import { openContacts } from "./contacts.ts";
 import { sendAndReport } from "./send.ts";
@@ -42,7 +42,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
 
   let filter: ThreadFilter = "all";
   let search = "";
-  let threads: SmsThreadSummary[] = [];
+  /** `null` until the first listing arrives: loading, not "no conversations". */
+  let threads: SmsThreadSummary[] | null = null;
   let navCounts = { all: 0, unread: 0, otp: 0 };
   let selectedKey: string | null = null;
   let thread: SmsThreadDetail | null = null;
@@ -168,6 +169,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
         renderDisabled();
         return;
       }
+      // The first listing failed: say so where the list goes, rather than loading for ever
+      if (threads === null) mount(threadList, emptyState("alert", ctx.t("sms.load_failed"), ctx.describeError(err)));
       ctx.toast(ctx.describeError(err), "error");
     }
   };
@@ -317,6 +320,11 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   };
 
   const renderThreadList = (): void => {
+    if (threads === null) {
+      listCount.textContent = "";
+      mount(threadList, loadingState(ctx.t("sms.loading")));
+      return;
+    }
     listCount.textContent = threads.length > 0 ? String(threads.length) : "";
     const meta = FILTERS.find((f) => f.id === filter) ?? FILTERS[0];
     if (threads.length === 0 || !meta) {

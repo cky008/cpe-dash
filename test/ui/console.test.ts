@@ -1988,6 +1988,25 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("shows the SMS list as loading, not empty, until the first listing arrives", async () => {
+    await signIn(page, live());
+    // A slow daemon: the first listing takes a moment
+    await page.evaluate(`(() => {
+      const real = window.fetch.bind(window);
+      window.fetch = (input, init) => (String(input).includes('/api/sms/threads') ? new Promise((done) => setTimeout(done, 1500)).then(() => real(input, init)) : real(input, init));
+      return true;
+    })()`);
+    await page.click('[data-view="sms"]');
+    const state = await page.evaluate<{ loading: boolean; busy: string | null; text: string }>(
+      "(() => { const box = document.querySelector('#smsListPane [data-loading]'); return { loading: box !== null, busy: box ? box.getAttribute('aria-busy') : null, text: document.getElementById('smsListPane').textContent }; })()"
+    );
+    assert.deepEqual([state.loading, state.busy], [true, "true"]);
+    assert.ok(!state.text.includes("No conversations yet"), state.text);
+    await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#smsListPane [data-loading]') === null"), true);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
     await signIn(page, d);

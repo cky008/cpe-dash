@@ -564,6 +564,8 @@ export const zhCN = {
   "sms.search": "搜索姓名、号码、内容或验证码",
   "sms.no_match": "没有匹配的结果",
   "sms.all_empty": "还没有任何对话",
+  "sms.loading": "正在读取对话…",
+  "sms.load_failed": "对话没能读出来",
   "sms.all_empty_hint": "烽燧每 5 秒读一次短信数量，有新短信会自动同步，平时不用手动同步",
   "sms.unread_empty": "全部已读，干得漂亮",
   "sms.otp_empty": "没有包含验证码的短信",

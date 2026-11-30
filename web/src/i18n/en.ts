@@ -566,6 +566,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "sms.search": "Search names, numbers, text or codes",
   "sms.no_match": "No matching results",
   "sms.all_empty": "No conversations yet",
+  "sms.loading": "Loading conversations…",
+  "sms.load_failed": "The conversations could not be loaded",
   "sms.all_empty_hint": "FengSui reads the SMS counts every 5 seconds and syncs new messages on its own, so you rarely need to sync by hand",
   "sms.unread_empty": "All caught up, nicely done",
   "sms.otp_empty": "No messages with verification codes",
