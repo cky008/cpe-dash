@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { SHUTDOWN_DEADLINE_MS, holdProcessOpen, serveShutdown } from "../src/cli.ts";
+import { SHUTDOWN_DEADLINE_MS, holdProcessOpen, installCrashHandlers, serveShutdown } from "../src/cli.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 const cliPath = path.resolve(process.cwd(), "src", "cli.ts");
@@ -109,5 +109,22 @@ describe("serve shutdown", () => {
     const r = recorder();
     await serveShutdown(() => Promise.resolve(), r.opts).run("Uncaught exception", 1);
     assert.deepEqual(r.exits, [1]);
+  });
+});
+
+describe("serve crash handlers", () => {
+  it("logs a rejection nobody handled and keeps running, and shuts down with code 1 on an uncaught exception", () => {
+    const proc = new EventEmitter();
+    const lines: string[] = [];
+    const runs: Array<[string, number | undefined]> = [];
+    installCrashHandlers(proc, { run: async (reason, code) => void runs.push([reason, code]) }, (line) => lines.push(line));
+    proc.emit("unhandledRejection", new Error("a background task's edge case"));
+    proc.emit("unhandledRejection", "not an error");
+    assert.deepEqual(runs, [], "a stray rejection does not stop the daemon");
+    assert.match(lines[0] ?? "", /Unhandled promise rejection \(the daemon keeps running\): Error: a background task's edge case/);
+    assert.match(lines[1] ?? "", /: not an error$/);
+    proc.emit("uncaughtException", new TypeError("boom"));
+    assert.deepEqual(runs, [["Uncaught exception", 1]]);
+    assert.match(lines[2] ?? "", /Uncaught exception, shutting down: TypeError: boom/);
   });
 });

@@ -646,6 +646,7 @@ export async function runCli(argv: ReadonlyArray<string> = process.argv): Promis
   // Registered before startup: a docker stop during startup must still log out of the CPE and flush
   process.once("SIGINT", () => void shutdown.run("Received SIGINT"));
   process.once("SIGTERM", () => void shutdown.run("Received SIGTERM"));
+  installCrashHandlers(process, shutdown, (line) => process.stderr.write(`${line}\n`));
 
   const boundAddress = await startServeDaemon(stack);
   if (shutdown.started) return;
@@ -722,6 +723,24 @@ export function serveShutdown(
       opts.exit(exitCode);
     },
   };
+}
+
+/**
+ * The last line of defence for `serve`. A promise rejection nobody handled (a background task's
+ * edge case, say) is logged and the daemon keeps running: Node's default would end the process on
+ * the spot, without writing its state or logging out of the router. An exception nobody caught leaves
+ * the process in a state nothing vouches for, so it is logged and the daemon shuts down as on a
+ * signal (logout, every store written), exiting with code 1 for its supervisor to restart it.
+ */
+export function installCrashHandlers(proc: Pick<NodeJS.EventEmitter, "on">, shutdown: Pick<ServeShutdown, "run">, log: (line: string) => void): void {
+  const describe = (err: unknown): string => (err instanceof Error ? (err.stack ?? err.message) : String(err));
+  proc.on("unhandledRejection", (reason: unknown) => {
+    log(`[fengsui] Unhandled promise rejection (the daemon keeps running): ${describe(reason)}`);
+  });
+  proc.on("uncaughtException", (err: unknown) => {
+    log(`[fengsui] Uncaught exception, shutting down: ${describe(err)}`);
+    void shutdown.run("Uncaught exception", 1);
+  });
 }
 
 /**
