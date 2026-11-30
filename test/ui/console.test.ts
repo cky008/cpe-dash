@@ -1209,7 +1209,7 @@ describe("the console in a browser", () => {
       dialog.querySelector('[aria-label="New contact"]').click();
       const form = dialog.querySelector('form:not([method=dialog])');
       const [name, phone] = form.querySelectorAll('input');
-      name.value = 'Aoife Test'; phone.value = '+353830000777';
+      name.value = 'Aoife Test'; phone.value = '+353830000079';
       form.requestSubmit();
       return true;
     })()`);
