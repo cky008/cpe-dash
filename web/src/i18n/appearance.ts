@@ -44,6 +44,9 @@ const zh = {
   shortcuts: "键盘快捷键",
   shortcuts_toggle: "单键快捷键：N 新短信，/ 搜索",
   shortcuts_hint: "用语音输入或读屏时容易误触，可以关掉。",
+  stale: "数据过旧",
+  stale_toggle: "读数没有更新时，卡片变灰",
+  stale_hint: "默认不变灰。读数旧了，页头和卡片上的时间照样会说明。",
   close: "关闭",
 };
 
@@ -88,6 +91,9 @@ const en: Readonly<Record<AppearanceTextKey, string>> = {
   shortcuts: "Keyboard shortcuts",
   shortcuts_toggle: "One-key shortcuts: N new message, / search",
   shortcuts_hint: "Turn them off if voice input or a screen reader sets them off by accident.",
+  stale: "Old readings",
+  stale_toggle: "Grey the cards while readings are not updated",
+  stale_hint: "Off by default. The header and the time on the card still say when readings are old.",
   close: "Close",
 };
 

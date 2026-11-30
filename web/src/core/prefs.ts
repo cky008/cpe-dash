@@ -95,6 +95,8 @@ export interface Preferences {
   showHelp: boolean;
   /** The SMS centre's one-key shortcuts, N and / (Settings → Appearance); off for voice input (WCAG 2.1.4). */
   singleKeyShortcuts: boolean;
+  /** Grey the cards out while their readings are not being updated (Settings → Appearance); off unless turned on. */
+  dimStale: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Readonly<Preferences> = {
@@ -110,6 +112,7 @@ export const DEFAULT_PREFERENCES: Readonly<Preferences> = {
   monthlyCapBytes: null,
   showHelp: true,
   singleKeyShortcuts: true,
+  dimStale: false,
 };
 
 /** Storage keys; shared with the pre-paint boot script so the first frame already has the theme. */
@@ -126,6 +129,7 @@ export const PREF_KEYS = {
   monthlyCapBytes: "fengsui.monthlyCapBytes",
   showHelp: "fengsui.showHelp",
   singleKeyShortcuts: "fengsui.singleKeyShortcuts",
+  dimStale: "fengsui.dimStale",
 } as const satisfies Record<keyof Preferences, string>;
 
 export interface KeyValueStorage {
@@ -189,6 +193,7 @@ export function loadPreferences(storage: KeyValueStorage): Preferences {
     monthlyCapBytes: parseCap(safeGet(storage, PREF_KEYS.monthlyCapBytes)),
     showHelp: safeGet(storage, PREF_KEYS.showHelp) !== "0",
     singleKeyShortcuts: safeGet(storage, PREF_KEYS.singleKeyShortcuts) !== "0",
+    dimStale: safeGet(storage, PREF_KEYS.dimStale) === "1",
   };
 }
 

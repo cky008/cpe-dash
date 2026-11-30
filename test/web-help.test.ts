@@ -41,6 +41,9 @@ describe("term help in the console", () => {
 
   it("shows the marks unless the browser turned them off in Settings → Appearance", () => {
     assert.equal(DEFAULT_PREFERENCES.showHelp, true);
+    assert.equal(DEFAULT_PREFERENCES.dimStale, false);
+    assert.equal(loadPreferences(memoryStorage()).dimStale, false, "the cards stay as they are unless the owner asks for grey ones");
+    assert.equal(loadPreferences(memoryStorage({ [PREF_KEYS.dimStale]: "1" })).dimStale, true);
     assert.equal(loadPreferences(memoryStorage()).showHelp, true);
     assert.equal(loadPreferences(memoryStorage({ [PREF_KEYS.showHelp]: "0" })).showHelp, false);
     assert.equal(loadPreferences(memoryStorage({ [PREF_KEYS.showHelp]: "1" })).showHelp, true);

@@ -28,11 +28,12 @@ export function frameInterval(previousMs: number | null, latestMs: number | null
 
 /**
  * Whether FengSui is reading the router now. Yielding to a human admin, a tripped breaker, a pause,
- * standby and an unreachable router all leave the page with the last reading only.
+ * and standby all leave the page with the last reading only. One lost poll does not: a router that could
+ * not be reached for a moment is a question of how old the reading gets (`freshness`).
  */
 export function readingRouter(scheduler: Pick<SchedulerStatusSnapshot, "mode"> | null, avoidance: Pick<AvoidanceBroadcastPayload, "active"> | null): boolean {
   if (!scheduler || avoidance?.active) return false;
-  return scheduler.mode === "idle" || scheduler.mode === "polling";
+  return scheduler.mode === "idle" || scheduler.mode === "polling" || scheduler.mode === "cpe_unreachable";
 }
 
 /**

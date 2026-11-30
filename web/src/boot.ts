@@ -14,6 +14,7 @@ const root = document.documentElement;
 applyAppearance(root, resolveAppearance(prefs, systemDark));
 root.lang = detectLocale(prefs.locale, navigator.languages ?? [navigator.language]);
 root.dataset["help"] = prefs.showHelp ? "on" : "off";
+root.dataset["dimStale"] = prefs.dimStale ? "on" : "off";
 try {
   preloadSignedInChunks<HTMLLinkElement>(
     { querySelector: (selector) => document.querySelector<HTMLMetaElement>(selector), createElement: () => document.createElement("link"), head: document.head },

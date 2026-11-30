@@ -973,11 +973,11 @@ body {
 
   /* Readings that are not being updated (lost live connection, router not read): the cards fade and
      nothing on them stays green, so an old "connected" does not read as now */
-  #dashboardView[data-freshness="stale"] .fs-card {
+  html[data-dim-stale="on"] #dashboardView[data-freshness="stale"] .fs-card {
     filter: saturate(0.3);
     opacity: 0.85;
   }
-  #dashboardView[data-freshness="stale"] .fs-card .text-success {
+  html[data-dim-stale="on"] #dashboardView[data-freshness="stale"] .fs-card .text-success {
     color: inherit;
   }
   #dashboardView[data-freshness="aging"] [data-ago],

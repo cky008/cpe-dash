@@ -36,11 +36,14 @@ function readCpeResponseText(res: Response): Promise<string> {
  * Such a request never reached the router's handler, so an idempotent GET is safe to resend.
  */
 const STALE_SOCKET_CODES = new Set(["UND_ERR_SOCKET", "UND_ERR_CLOSED", "ECONNRESET", "EPIPE"]);
-const MAX_GET_RETRIES_ON_STALE_SOCKET = 2;
+/** The waits before a GET is resent: the router is short of connections for a moment, and asking again at once finds it still so. */
+const STALE_SOCKET_RETRY_DELAYS_MS: ReadonlyArray<number> = [150, 450, 1000];
+/** GETs of a session that are in flight at a time: the last of thirteen at once are closed by the H168-383. */
+const MAX_PARALLEL_GETS = 6;
 
 /**
  * `fetch` with transport failures mapped to `CpeTransportError`; aborts and deadlines pass through.
- * GETs are resent (at most twice) when the failure was a stale keep-alive socket; POSTs never are.
+ * GETs are resent (at most three times, after a short wait) when the failure was a stale keep-alive socket; POSTs never are.
  */
 async function cpeFetch(fetchImpl: typeof fetch, url: string, apiPath: string, init: RequestInit): Promise<Response> {
   const method = init.method ?? "GET";
@@ -51,9 +54,27 @@ async function cpeFetch(fetchImpl: typeof fetch, url: string, apiPath: string, i
       if (init.signal?.aborted) throw err;
       const failure = new CpeTransportError(method, apiPath, err);
       const retryable = method === "GET" && failure.causeCode !== null && STALE_SOCKET_CODES.has(failure.causeCode);
-      if (!retryable || attempt >= MAX_GET_RETRIES_ON_STALE_SOCKET) throw failure;
+      const delayMs = STALE_SOCKET_RETRY_DELAYS_MS[attempt];
+      if (!retryable || delayMs === undefined) throw failure;
+      await waitForRetry(delayMs, init.signal ?? null);
     }
   }
+}
+
+/** Wait, or give up at once when the request's own signal does. */
+async function waitForRetry(ms: number, signal: AbortSignal | null): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const done = setTimeout(() => {
+      signal?.removeEventListener("abort", cut);
+      resolve();
+    }, ms);
+    const cut = (): void => {
+      clearTimeout(done);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", cut, { once: true });
+  });
 }
 
 /**
@@ -112,6 +133,9 @@ export class EphemeralCpeSession {
   /** Session-wide deadline; `logout()` uses fresh signals so the slot can always be released. */
   readonly #deadline: AbortSignal | null;
   #releasing = false;
+  /** GETs in flight, and the ones waiting for a slot (`MAX_PARALLEL_GETS`). */
+  #getsInFlight = 0;
+  readonly #getQueue: Array<() => void> = [];
   /** This router is known to sign its encryption key: an unsigned one ends the session (CPE_REQUIRE_ECC_SIGNATURE). */
   #eccSignatureRequired = false;
   /** Aborted when logout begins: a request still in flight then (work that did not wait for it) never goes out again. */
@@ -263,7 +287,22 @@ export class EphemeralCpeSession {
     return await this.#get(apiPath, {}, timeoutMs, false, true);
   }
 
+  /** A slot for a GET, in the order the session asked for them; logout's own requests need none. */
   async #get(apiPath: string, extraHeaders: Record<string, string>, timeoutMs: number, releasing: boolean, foreign = false): Promise<string> {
+    if (releasing) return await this.#sendGet(apiPath, extraHeaders, timeoutMs, releasing, foreign);
+    if (this.#getsInFlight >= MAX_PARALLEL_GETS) await new Promise<void>((resolve) => this.#getQueue.push(resolve));
+    else this.#getsInFlight += 1;
+    try {
+      return await this.#sendGet(apiPath, extraHeaders, timeoutMs, releasing, foreign);
+    } finally {
+      // The slot goes to the next in line, else it is free
+      const next = this.#getQueue.shift();
+      if (next) next();
+      else this.#getsInFlight -= 1;
+    }
+  }
+
+  async #sendGet(apiPath: string, extraHeaders: Record<string, string>, timeoutMs: number, releasing: boolean, foreign: boolean): Promise<string> {
     const signal = this.#requestSignal(timeoutMs, releasing);
     const headers: Record<string, string> = {
       "X-Requested-With": "XMLHttpRequest",

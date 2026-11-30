@@ -230,6 +230,8 @@ export function mountBanners(ctx: AppContext, opts: { reconnectNow(): void; refr
     // Announce a banner once, when it appears; the countdown and other changes are not read out
     const fresh = list.find((spec) => !shown.includes(spec.kind));
     shown = kinds;
+    // What was announced is over: nothing for a reader to find in its hidden text later
+    if (kinds.length === 0) politeLive.textContent = alertLive.textContent = "";
     if (fresh) {
       const target = fresh.tone === "danger" ? alertLive : politeLive;
       target.textContent = "";

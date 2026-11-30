@@ -24,6 +24,13 @@ describe("how current the dashboard's readings are", () => {
     assert.equal(freshness({ ...base, capturedAtMs: null }), "stale");
   });
 
+  it("does not turn stale over a poll or two that did not reach the router, and does once six are missing", () => {
+    const unreachable = { ...base, reading: readingRouter({ mode: "cpe_unreachable" }, null) };
+    assert.equal(freshness({ ...unreachable, capturedAtMs: NOW - DEFAULT_FRAME_MS * 2 }), "live");
+    assert.equal(freshness({ ...unreachable, capturedAtMs: NOW - DEFAULT_FRAME_MS * 4 }), "aging");
+    assert.equal(freshness({ ...unreachable, capturedAtMs: NOW - DEFAULT_FRAME_MS * 7 }), "stale");
+  });
+
   it("measures the reading interval from the last two readings, within bounds", () => {
     assert.equal(frameInterval(null, NOW), DEFAULT_FRAME_MS);
     assert.equal(frameInterval(NOW, NOW), DEFAULT_FRAME_MS, "the same reading twice says nothing");
@@ -36,7 +43,8 @@ describe("how current the dashboard's readings are", () => {
     assert.equal(readingRouter({ mode: "idle" }, null), true);
     assert.equal(readingRouter({ mode: "polling" }, { active: false }), true);
     assert.equal(readingRouter({ mode: "idle" }, { active: true }), false, "yielding to a human admin");
-    for (const mode of ["yielding_browser", "circuit_tripped", "cpe_unreachable", "standby_peer", "paused"] as const) assert.equal(readingRouter({ mode }, null), false, mode);
+    for (const mode of ["yielding_browser", "circuit_tripped", "standby_peer", "paused"] as const) assert.equal(readingRouter({ mode }, null), false, mode);
+    assert.equal(readingRouter({ mode: "cpe_unreachable" }, null), true, "one lost poll: how old the reading is says the rest");
     assert.equal(readingRouter(null, null), false);
   });
 });

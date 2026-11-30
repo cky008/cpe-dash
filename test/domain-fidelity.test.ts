@@ -133,6 +133,47 @@ describe("stale keep-alive sockets (UND_ERR_SOCKET) on the real router", () => {
     }
   });
 
+  it("keeps at most six GETs of a session in flight, in the order they were asked for", async () => {
+    const cpe = createStrictCpe();
+    let inFlight = 0;
+    let most = 0;
+    const started: string[] = [];
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const p = new URL(String(input)).pathname;
+      if ((init?.method ?? "GET") !== "GET" || !p.startsWith("/api/burst/")) return cpe.fetchImpl(input, init);
+      started.push(p);
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return new Response("<response><n>1</n></response>", { status: 200 });
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl });
+    const paths = Array.from({ length: 13 }, (_, i) => `/api/burst/${i}`);
+    const outcome = await client.withSessionDetailed((session) => Promise.all(paths.map((p) => session.get(p))));
+    assert.equal(outcome.status, "ok");
+    assert.ok(most <= 6, `${most} at once`);
+    assert.deepEqual(started, paths);
+  });
+
+  it("waits before it resends a GET on a closed socket, so a router short of connections gets a moment", async () => {
+    const times: number[] = [];
+    const fx = setup((p, method) => {
+      if (method !== "GET" || p !== "/api/monitoring/start_date") return undefined;
+      times.push(performance.now());
+      return times.length <= 3 ? "stale-socket" : undefined;
+    });
+    try {
+      assert.ok(await fx.core.monitor.refreshTelemetry(), "three closed sockets in a row are absorbed");
+      assert.equal(times.length, 4);
+      const gaps = times.slice(1).map((at, i) => at - (times[i] ?? 0));
+      assert.ok((gaps[0] ?? 0) >= 140 && (gaps[1] ?? 0) >= 440 && (gaps[2] ?? 0) >= 990, gaps.join());
+      assert.equal(fx.core.scheduler.getStatus().mode, "idle");
+    } finally {
+      await fx.close();
+    }
+  });
+
   it("gives up after the retry budget with a CpeTransportError naming the endpoint and cause", async () => {
     const fx = setup((p, method) => (method === "GET" && p === "/api/device/signal" ? "stale-socket" : undefined));
     try {
@@ -143,7 +184,7 @@ describe("stale keep-alive sockets (UND_ERR_SOCKET) on the real router", () => {
           err.name === "CpeTransportError" &&
           /^GET \/api\/device\/signal: fetch failed \(UND_ERR_SOCKET: other side closed\)$/.test(err.message)
       );
-      assert.equal(fx.cpe.count("/api/device/signal"), 3, "one request plus two retries");
+      assert.equal(fx.cpe.count("/api/device/signal"), 4, "one request plus three retries");
       assert.equal(fx.cpe.isSlotTaken(), false);
     } finally {
       await fx.close();

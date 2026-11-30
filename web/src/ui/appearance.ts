@@ -71,6 +71,16 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
     return input;
   };
   document.documentElement.dataset["shortcuts"] = ctx.prefs.singleKeyShortcuts ? "on" : "off";
+  /** The cards greyed out while their readings are not being updated: `<html data-dim-stale>`, off unless turned on. */
+  const dimToggle = (): HTMLInputElement => {
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch", "data-dim-toggle": "" } });
+    input.checked = ctx.prefs.dimStale;
+    input.addEventListener("change", () => {
+      save({ dimStale: input.checked });
+      document.documentElement.dataset["dimStale"] = input.checked ? "on" : "off";
+    });
+    return input;
+  };
   const themeName = (id: ThemeId): string => THEME_NAMES[ctx.tr.locale][id];
 
   const themeCard = (id: ThemeId): HTMLElement => {
@@ -300,6 +310,13 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
           h("h4", { class: "fs-label mb-3" }, t("shortcuts")),
           h("label", { class: "flex items-center justify-between gap-3 cursor-pointer" }, h("span", { class: "text-sm" }, t("shortcuts_toggle")), shortcutsToggle()),
           h("p", { class: "text-xs muted mt-2" }, t("shortcuts_hint"))
+        ),
+        h(
+          "section",
+          null,
+          h("h4", { class: "fs-label mb-3" }, t("stale")),
+          h("label", { class: "flex items-center justify-between gap-3 cursor-pointer" }, h("span", { class: "text-sm" }, t("stale_toggle")), dimToggle()),
+          h("p", { class: "text-xs muted mt-2" }, t("stale_hint"))
         )
       ),
       modalBackdrop(ctx.t("common.close"))

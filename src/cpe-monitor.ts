@@ -188,8 +188,8 @@ export class CpeMonitor extends EventEmitter {
   }
 
   /**
-   * One tick of the background poll. While the router is unreachable (rebooting, unplugged) the polls back off,
-   * doubling the gap up to 30 s, so a router that is starting up is not asked every few seconds; the first poll
+   * One tick of the background poll. While the router is unreachable (rebooting, unplugged) the polls back off
+   * from the second failure on (one lost poll is followed by the next at the normal interval), doubling the gap up to 30 s, so a router that is starting up is not asked every few seconds; the first poll
    * that reaches it, or any read someone asks for, brings the normal interval back. The offline alert goes by the
    * connection's state, which stays unreachable meanwhile, so it fires as before.
    */
@@ -207,7 +207,7 @@ export class CpeMonitor extends EventEmitter {
           return;
         }
         this.#unreachablePolls++;
-        const gapMs = Math.max(this.pollIntervalMs, Math.min(this.pollIntervalMs * 2 ** Math.min(this.#unreachablePolls, 3), UNREACHABLE_POLL_MAX_GAP_MS));
+        const gapMs = Math.max(this.pollIntervalMs, Math.min(this.pollIntervalMs * 2 ** Math.min(this.#unreachablePolls - 1, 3), UNREACHABLE_POLL_MAX_GAP_MS));
         this.#nextPollAtMs = this.#now() + gapMs;
       });
   }

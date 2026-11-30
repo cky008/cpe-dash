@@ -44,7 +44,8 @@ describe("the background poll while the router is unreachable", () => {
       await settle();
       assert.equal(core.scheduler.getStatus().mode, "cpe_unreachable");
 
-      // A minute and five seconds of 5 s ticks: tries at 5 s, 15 s, 35 s and 65 s (gaps of 10, 20, then 30 s), not 13
+      // A minute and five seconds of 5 s ticks: the first lost poll is followed by the next at the normal interval, then the
+      // gaps grow (5, 10, 20, then 30 s): tries at 5 s, 10 s, 20 s and 40 s, not 13
       logins = 0;
       const triedAt: number[] = [];
       for (let i = 0; i < 13; i++) {
@@ -53,7 +54,7 @@ describe("the background poll while the router is unreachable", () => {
         if (logins > before) triedAt.push(mono / 1000);
         assert.equal(core.scheduler.getStatus().mode, "cpe_unreachable", "the offline alert still sees the router unreachable");
       }
-      assert.deepEqual(triedAt, [5, 15, 35, 65]);
+      assert.deepEqual(triedAt, [5, 10, 20, 40]);
 
       // The router is back: a read someone asks for reaches it, and the next tick polls again
       failing = false;
