@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { AlertEngine } from "../src/alert-engine.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { type GlobalTelemetrySnapshot, type PersistedLockState, verifyLockState } from "../src/cpe-domain.ts";
+import { type GlobalTelemetrySnapshot, type PersistedLockState, isObservedCellTarget, verifyLockState } from "../src/cpe-domain.ts";
+import { driverRfSnapshot } from "../src/drivers/snapshot.ts";
 import { mergeBandLockState } from "../src/drivers/huawei/requests.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -97,6 +98,27 @@ describe("lockState reconciliation against what the router reports", () => {
     const idleNr = await snapshot({ noNr: true });
     assert.equal(verifyLockState(nrCell, idleNr).status, "unknown", "no NR carrier observed: nothing decides it");
     assert.equal(verifyLockState(lock({ mode: "band_lock", nrBands: [78] }), idleNr).status, "unknown");
+  });
+
+  it("takes the serving cell of a 5G SA connection as the NR cell it is, with no carrier list and no neighbour scan", async () => {
+    const full = await snapshot();
+    const nr = { band: 41, arfcn: 504990, pci: 211, cellId: null, tac: null, bandwidthMhz: null, rsrpDbm: -82, rsrqDb: -11, sinrDb: 20 };
+    // What a router that reports only the serving cell gives: no bandwidth, so no carrier banner either
+    const rf = driverRfSnapshot({ mode: "SA", lte: null, nr, carriers: [] } as unknown as Parameters<typeof driverRfSnapshot>[0]);
+    assert.deepEqual([rf.pccBand, rf.nrArfcnRaw, rf.caCarriers], ["N41", "504990", []]);
+    const sa: GlobalTelemetrySnapshot = { ...full, rf };
+    const target = { rat: "NR", band: "N41", arfcn: 504990 } as const;
+    assert.equal(isObservedCellTarget({ ...target, pci: 211 }, sa, null), true, "the serving cell");
+    assert.equal(isObservedCellTarget(target, sa, null), true, "its frequency");
+    for (const invented of [{ ...target, pci: 499 }, { ...target, arfcn: 504991, pci: 211 }, { ...target, band: "N78", pci: 211 }, { ...target, rat: "LTE", pci: 211 }] as const) {
+      assert.equal(isObservedCellTarget(invented, sa, null), false, JSON.stringify(invented));
+    }
+    const onCell = lock({ mode: "cell_lock", nrBands: [41], cellLock: { rat: "NR", band: 41, arfcn: 504990, pci: 211 } });
+    assert.equal(verifyLockState(onCell, sa).status, "consistent");
+    assert.equal(verifyLockState({ ...onCell, cellLock: { rat: "NR", band: 41, arfcn: 504990, pci: 1 } }, sa).status, "drift");
+    assert.equal(verifyLockState(lock({ mode: "band_lock", nrBands: [78] }), sa).status, "drift");
+    // N41 is not LTE band 41: an LTE band lock says nothing about a 5G SA connection
+    assert.doesNotMatch(verifyLockState(lock({ mode: "band_lock", lteBands: [1, 3] }), sa).issues.join(" "), /serving LTE carrier/);
   });
 
   it("reports settling right after a lock and unknown without telemetry", async () => {

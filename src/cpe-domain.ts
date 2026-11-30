@@ -452,6 +452,17 @@ function bandOrNull(label: string): number | null {
 }
 
 /**
+ * The cell the router is registered on. `pccBand` names its technology: `N41` on a 5G SA connection,
+ * where the frequency is in `nrArfcnRaw`; `B3` on LTE, an EN-DC connection included. The carrier
+ * banner, which lists it first, covers firmware that leaves the frequency out.
+ */
+function servingCell(rf: RfSignalSnapshot): ObservedCell {
+  const rat = /^\s*N/i.test(rf.pccBand) ? "NR" : "LTE";
+  const arfcn = (rat === "NR" ? /(\d+)/.exec(rf.nrArfcnRaw) : /DL:(\d+)/.exec(rf.earfcnRaw))?.[1];
+  return { rat, band: bandOrNull(rf.pccBand), arfcn: arfcn ? Number(arfcn) : (rf.caCarriers.find((carrier) => carrier.rat === rat)?.arfcn ?? null), pci: rf.pci };
+}
+
+/**
  * Whether a cell (PCI given) or frequency (no PCI) lock targets something the modem has actually
  * reported: the serving cell, an aggregated carrier, a secondary cell or an entry of the latest
  * neighbour scan. Lets agent-facing adapters refuse locks onto invented PCI/ARFCN combinations.
@@ -465,15 +476,7 @@ export function isObservedCellTarget(
   const observed: ObservedCell[] = [];
   if (telemetry) {
     const rf = telemetry.rf;
-    // The CA banner lists the primary cell first, which covers firmware that omits <earfcn>
-    const dlEarfcn = /DL:(\d+)/.exec(rf.earfcnRaw)?.[1];
-    const pccCarrier = rf.caCarriers.find((carrier) => carrier.rat === "LTE");
-    observed.push({
-      rat: "LTE",
-      band: bandOrNull(rf.pccBand),
-      arfcn: dlEarfcn ? Number(dlEarfcn) : (pccCarrier?.arfcn ?? null),
-      pci: rf.pci,
-    });
+    observed.push(servingCell(rf));
     for (const carrier of rf.caCarriers) {
       observed.push({ rat: carrier.rat, band: bandOrNull(carrier.band), arfcn: carrier.arfcn, pci: null });
     }
@@ -538,12 +541,9 @@ export function verifyLockState(
   const issues: string[] = [];
   let undecided = false;
 
-  const dlEarfcn = /DL:(\d+)/.exec(rf.earfcnRaw)?.[1];
-  const pcc = {
-    band: bandOrNull(rf.pccBand),
-    arfcn: dlEarfcn ? Number(dlEarfcn) : (rf.caCarriers.find((c) => c.rat === "LTE")?.arfcn ?? null),
-    pci: rf.pci,
-  };
+  const serving = servingCell(rf);
+  // On a 5G SA connection no LTE cell serves, and N41 is not LTE band 41
+  const pcc: Omit<ObservedCell, "rat"> = serving.rat === "LTE" ? serving : { band: null, arfcn: null, pci: null };
   const lteCarrierBands = [
     ...new Set(
       [pcc.band, ...rf.caCarriers.filter((c) => c.rat === "LTE").map((c) => bandOrNull(c.band)), ...rf.lteScc.map((c) => bandOrNull(c.band))].filter(
@@ -552,6 +552,7 @@ export function verifyLockState(
     ),
   ].sort((a, b) => a - b);
   const nrCarriers = [
+    ...(serving.rat === "NR" ? [{ band: serving.band, arfcn: serving.arfcn, pci: serving.pci }] : []),
     ...rf.caCarriers.filter((c) => c.rat === "NR").map((c) => ({ band: bandOrNull(c.band), arfcn: c.arfcn, pci: null as number | null })),
     ...rf.nrScc.map((c) => ({ band: bandOrNull(c.band), arfcn: c.arfcn, pci: c.pci })),
   ];
