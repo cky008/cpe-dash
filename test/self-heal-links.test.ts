@@ -132,6 +132,45 @@ describe("self-heal: a changed setting that cut the WAN", () => {
     }
   });
 
+  it("ends the watch at its deadline, writing nothing, on a router that never says whether the WAN is up", async () => {
+    const fx = fixture();
+    try {
+      fx.change(0, SLOT);
+      for (const minute of [0.1, 1, 2, 2.9]) await fx.at(minute, "");
+      assert.notEqual(fx.heal.pauseBlock(), null, "watched until the deadline");
+      await fx.at(3, "");
+      assert.deepEqual([fx.heal.linkWatches, fx.stored(), fx.heal.pauseBlock()], [[], [], null]);
+      assert.deepEqual([fx.reverted, fx.codes()], [[], []], "nothing says the WAN is down, so nothing is written or alerted");
+      assert.ok(fx.logs.some((line) => /does not say whether the WAN is up/.test(line)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("waits out a status that is missing for a while on a router that does report it, and right after a start", async () => {
+    const fx = fixture();
+    try {
+      await fx.at(-1, "901");
+      fx.change(0, SLOT);
+      for (const minute of [1, 3, 5, 8]) await fx.at(minute, "");
+      assert.equal(fx.heal.linkWatches.length, 1, "this router says it when it can: still watched");
+      await fx.at(9, "902");
+      assert.deepEqual(fx.reverted, [SLOT]);
+    } finally {
+      await fx.cleanup();
+    }
+    const late = fixture();
+    try {
+      late.change(0, SLOT);
+      await late.at(10, "");
+      assert.equal(late.heal.linkWatches.length, 1, "past the deadline, but one poll without a status is not a router that never reports it");
+      await late.at(12, "");
+      assert.deepEqual([late.heal.linkWatches, late.reverted], [[], []]);
+    } finally {
+      await late.cleanup();
+    }
+  });
+
   it("says so, and writes nothing, when no value was read before the change", async () => {
     const fx = fixture();
     try {

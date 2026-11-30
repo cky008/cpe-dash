@@ -206,6 +206,19 @@ describe("WanSelfHeal lock rollback (LOCK_ROLLBACK_AFTER_MIN)", () => {
     }
   });
 
+  it("ends a lock's watch at its deadline on a router that never says whether the WAN is up, and leaves the lock", async () => {
+    const fx = fixture({ lockMin: 10 });
+    try {
+      fx.lockAt(0);
+      for (const minute of [1, 5, 9.9]) await fx.at(minute, "");
+      assert.notEqual(fx.heal.lockDeadlineMs, null);
+      await fx.at(10, "");
+      assert.deepEqual([fx.heal.lockDeadlineMs, fx.heal.pauseBlock(), fx.calls.rollback, fx.codes()], [null, null, 0, []]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("waits for a human on the WebUI, then gives up after repeated failures with a critical alert", async () => {
     const fx = fixture({ lockMin: 10 });
     try {

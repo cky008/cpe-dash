@@ -128,6 +128,9 @@ export class WanSelfHeal {
   /** The settings watched after a change that can cut the WAN, one per kind. */
   readonly #linkWatches = new Map<LinkChangeKind, LinkWatch>();
   #downSinceMs: number | null = null;
+  /** Whether this router has ever said if the WAN is up, and since when its polls have not (`null`: the last one did). */
+  #statusSeen = false;
+  #statuslessSinceMs: number | null = null;
   #reconnects: number[] = [];
   #backoffIndex = 0;
   #nextReconnectAtMs = 0;
@@ -429,12 +432,36 @@ export class WanSelfHeal {
     }
   }
 
+  /**
+   * A router that does not say whether the WAN is up (some models report no connection state at all): a
+   * watch could never be settled, and would keep the connection from being paused for good. At its
+   * deadline it ends without a write, since nothing shows the change cut the WAN. One that has ever said
+   * it is waited for, however long its polls go without.
+   */
+  #watchWithoutStatus(at: number): void {
+    this.#statuslessSinceMs ??= at;
+    if (this.#statusSeen || this.#busy || at - this.#statuslessSinceMs < LOCK_CONFIRM_MS) return;
+    const lock = this.#lockWatch;
+    if (lock && at >= lock.deadlineMs) {
+      this.#endWatch(lock);
+      this.#log("[self-heal] this router does not say whether the WAN is up; keeping the lock");
+    }
+    for (const watch of [...this.#linkWatches.values()]) {
+      if (at < watch.deadlineMs) continue;
+      this.#endLinkWatch(watch);
+      this.#log(`[self-heal] this router does not say whether the WAN is up; keeping the ${watch.kind} change`);
+    }
+  }
+
   /** Evaluate one telemetry snapshot; resolves once any write it started has finished. */
   async ingestTelemetry(snap: GlobalTelemetrySnapshot): Promise<void> {
     const status = snap.device.connectionStatus;
-    if (!status || this.#now() - snap.capturedAtMs > STALE_SNAPSHOT_MS) return;
-    const up = status === "901" && !this.#internetDown();
+    if (this.#now() - snap.capturedAtMs > STALE_SNAPSHOT_MS) return;
     const at = snap.capturedAtMs;
+    if (!status) return this.#watchWithoutStatus(at);
+    this.#statusSeen = true;
+    this.#statuslessSinceMs = null;
+    const up = status === "901" && !this.#internetDown();
     if (up) {
       this.#downSinceMs = null;
       this.#backoffIndex = 0;
@@ -477,6 +504,8 @@ export class WanSelfHeal {
    * put back was read on the earlier router, and is not this one's to be given.
    */
   readonly #onAnotherRouter = (): void => {
+    this.#statusSeen = false;
+    this.#statuslessSinceMs = null;
     const lock = this.#lockWatch;
     const links = [...this.#linkWatches.values()];
     if (lock === null && links.length === 0) return;
