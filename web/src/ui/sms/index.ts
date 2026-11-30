@@ -11,7 +11,7 @@ import { byId, debounce, h, icon, mount, replay, show } from "../dom.ts";
 import { VIEW_EVENT, type ViewName } from "../header.ts";
 import { revealButton } from "../sensitive.ts";
 import { emptyState, loadingState, unavailableState } from "../widgets.ts";
-import { openCompose } from "./compose.ts";
+import { billingLine, openCompose } from "./compose.ts";
 import { openContacts } from "./contacts.ts";
 import { sendAndReport } from "./send.ts";
 import { openTrash } from "./trash.ts";
@@ -702,8 +702,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     replyArea.style.height = `${Math.min(replyArea.scrollHeight, 160)}px`;
     const text = replyArea.value;
     const mode = detectSmsTextMode(text);
-    const enc = mode.encoding === "7BIT" ? "GSM-7" : "UCS-2";
-    replyMode.textContent = text ? ctx.t("new.mode", { encoding: enc, units: mode.charUnits, segments: mode.segments }) : "";
+    replyMode.textContent = text ? billingLine(ctx, mode) : "";
     replyMode.classList.toggle("text-error", mode.segments > MAX_SMS_SEGMENTS);
     replySend.disabled = replying || !text.trim() || mode.segments > MAX_SMS_SEGMENTS;
   };

@@ -658,7 +658,7 @@ export const zhCN = {
   "new.no_contact": "未找到匹配的联系人，请输入完整号码",
   "new.preview_target": "发送至 {country} · {phone}",
   "new.invalid_phone": "请输入有效号码或选择联系人",
-  "new.mode": "{encoding} · {units} 单位 · {segments} 段",
+  "new.mode": "按 {segments} 条计费 · 本条还可输入 {left} 字（{encoding}）",
   "new.mode_empty": "{encoding} · 0 字",
   "new.too_long": "超过 {max} 段上限",
   "new.discard_title": "不发送这条短信？",

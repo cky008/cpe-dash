@@ -3,6 +3,7 @@ import { isImeConfirm } from "../../core/keys.ts";
 import { isLikelyContactNameQuery } from "../../core/sms.ts";
 import type { AppContext } from "../context.ts";
 import { byId, debounce, h, icon, mount } from "../dom.ts";
+import { smsRoomLeft } from "../../core/sms.ts";
 import { sendAndReport } from "./send.ts";
 import { type SmsShared, avatar, countryName, shownNumber } from "./shared.ts";
 
@@ -52,7 +53,7 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
     const enc = info.encoding === "7BIT" ? "GSM-7" : "UCS-2";
     const tooLong = info.segments > MAX_SMS_SEGMENTS;
     mode.textContent = content.value
-      ? `${ctx.t("new.mode", { encoding: enc, units: info.charUnits, segments: info.segments })}${tooLong ? ` · ${ctx.t("new.too_long", { max: MAX_SMS_SEGMENTS })}` : ""}`
+      ? `${billingLine(ctx, info)}${tooLong ? ` · ${ctx.t("new.too_long", { max: MAX_SMS_SEGMENTS })}` : ""}`
       : ctx.t("new.mode_empty", { encoding: enc });
     mode.classList.toggle("text-error", tooLong);
     const note = tooLong ? ctx.t("new.too_long", { max: MAX_SMS_SEGMENTS }) : "";
@@ -287,6 +288,11 @@ export function openCompose(ctx: AppContext, shared: SmsShared, prefill?: { phon
   updatePreview();
   dialog.showModal();
   setTimeout(() => (phone.value ? content : phone).focus(), 50);
+}
+
+/** What a message being written is billed as, and how much more fits before it costs one more SMS. */
+export function billingLine(ctx: AppContext, info: ReturnType<typeof detectSmsTextMode>): string {
+  return ctx.t("new.mode", { encoding: info.encoding === "7BIT" ? "GSM-7" : "UCS-2", segments: info.segments, left: smsRoomLeft(info) });
 }
 
 /** The open sheet's close, which asks before it loses a typed message. */

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SmsSendResult } from "../src/api-contract.ts";
 import { MAX_DELETE_BATCH } from "../src/sms/service.ts";
+import { detectSmsTextMode } from "../src/sms/text-mode.ts";
 import {
   SMS_DELETE_MAX,
   classifySendError,
@@ -15,6 +16,7 @@ import {
   parseMsgTime,
   smsActions,
   smsActionsKey,
+  smsRoomLeft,
   threadDeleteUids,
   threadGroup,
   trashDaysLeft,
@@ -55,6 +57,20 @@ describe("web core: what the SMS page offers on this router", () => {
     const many = Array.from({ length: SMS_DELETE_MAX }, (_, i) => ({ uid: `u${i}` }));
     assert.equal(threadDeleteUids(many)?.length, SMS_DELETE_MAX);
     assert.equal(threadDeleteUids([...many, { uid: "one more" }]), null);
+  });
+});
+
+describe("web core: what a new SMS is billed as", () => {
+  it("counts the room left before one more SMS, in GSM-7 and in UCS-2", () => {
+    const gsm = (text: string) => smsRoomLeft(detectSmsTextMode(text));
+    assert.equal(gsm(""), 160);
+    assert.equal(gsm("a".repeat(160)), 0, "160 septets fill one SMS");
+    assert.equal(gsm("a".repeat(161)), 306 - 161, "past 160 the message is two parts of 153");
+    assert.equal(gsm("€"), 158, "an extension character takes two septets");
+    const ucs = (text: string) => smsRoomLeft(detectSmsTextMode(text));
+    assert.equal(ucs("你好"), 68);
+    assert.equal(ucs("你".repeat(70)), 0);
+    assert.equal(ucs("你".repeat(71)), 134 - 71, "past 70 the message is two parts of 67");
   });
 });
 

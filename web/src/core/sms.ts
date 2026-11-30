@@ -136,6 +136,15 @@ export function isLikelyContactNameQuery(raw: string): boolean {
 }
 
 /**
+ * How many more characters fit before the message is billed as one more SMS. One SMS holds 160 GSM-7
+ * septets or 70 UCS-2 units; once split, each part holds 153 or 67 (the rest carries the join header).
+ */
+export function smsRoomLeft(info: { encoding: "7BIT" | "UCS2"; segments: number; charUnits: number }): number {
+  const [single, part] = info.encoding === "7BIT" ? [160, 153] : [70, 67];
+  return Math.max(0, (info.segments <= 1 ? single : info.segments * part) - info.charUnits);
+}
+
+/**
  * - `sent`: the router confirmed delivery to every recipient.
  * - `partial`: some recipients failed.
  * - `unconfirmed`: the router accepted the message but its status never came back; it is very likely

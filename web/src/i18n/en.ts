@@ -660,7 +660,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "new.no_contact": "No matching contact — type the full number",
   "new.preview_target": "To {country} · {phone}",
   "new.invalid_phone": "Enter a valid number or pick a contact",
-  "new.mode": "{encoding} · {units} units · {segments} segments",
+  "new.mode": "Billed as {segments} SMS · {left} more characters fit ({encoding})",
   "new.mode_empty": "{encoding} · 0 chars",
   "new.too_long": "Over the {max}-segment limit",
   "new.discard_title": "Discard this message?",
