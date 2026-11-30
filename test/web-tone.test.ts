@@ -1,0 +1,21 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { en } from "../web/src/i18n/en.ts";
+import { zhCN } from "../web/src/i18n/zh-CN.ts";
+
+type Key = keyof typeof zhCN;
+const keys = Object.keys(zhCN) as Key[];
+
+/** Kept for now: these lines sit next to lines that open pull requests change, and follow once those land. */
+const LATER: ReadonlySet<Key> = new Set(["ctl.reconnect_title", "ctl.reconnect_body", "banner.yield_l1"]);
+
+describe("web i18n: one plain voice", () => {
+  it("says what a router switch does in everyday words, with the router or FengSui as the subject", () => {
+    const stiff = /驻留|附着|PDN|未被规则命中|将完全暴露|强制使用|终端|数据包|将不再生效|将根据|调制解调器/;
+    const jargon = /\bcamps?\b|re-attach|\bPDN\b|unsolicited|baseline|\bclients?\b|no longer be enforced|\bForces\b|\bICMP\b|aggregat/i;
+    for (const key of keys.filter((key) => !LATER.has(key))) {
+      assert.doesNotMatch(zhCN[key], stiff, `${key}: ${zhCN[key]}`);
+      if (key.startsWith("ctl.") || key.startsWith("cl.") || key.startsWith("health.")) assert.doesNotMatch(en[key as keyof typeof en], jargon, `${key}: ${en[key as keyof typeof en]}`);
+    }
+  });
+});
