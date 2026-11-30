@@ -18,4 +18,11 @@ describe("web i18n: one plain voice", () => {
       if (key.startsWith("ctl.") || key.startsWith("cl.") || key.startsWith("health.")) assert.doesNotMatch(en[key as keyof typeof en], jargon, `${key}: ${en[key as keyof typeof en]}`);
     }
   });
+
+  it("asks a confirmation as the act and its object, without a leading 确认", () => {
+    for (const key of keys.filter((key) => key.endsWith("_title") && zhCN[key].endsWith("？") && !LATER.has(key))) {
+      assert.doesNotMatch(zhCN[key], /^确认/, key);
+      assert.doesNotMatch(en[key as keyof typeof en], /remotely\?$|^Apply this /, key);
+    }
+  });
 });
