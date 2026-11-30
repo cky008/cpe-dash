@@ -35,6 +35,7 @@ import type { SseEventBus } from "./sse-bus.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 import type { TimeSeriesRingBuffer } from "./timeseries.ts";
 import type { AppConfig } from "./types.ts";
+import { timestampStream } from "./log-stamp.ts";
 
 export type CliMode = "serve" | "mcp" | "doctor" | "backup" | "restore" | "rekey" | "reset-login" | "help";
 
@@ -628,6 +629,9 @@ export async function runCli(argv: ReadonlyArray<string> = process.argv): Promis
     return;
   }
 
+  // The daemon's log lines say when they were written (docker logs without -t, Synology's log view)
+  timestampStream(process.stdout);
+  timestampStream(process.stderr);
   const config = loadConfig({ envPath: cmd.envPath });
   applyProcessTimeZone(config);
   const stack = createFengSuiRuntime({
