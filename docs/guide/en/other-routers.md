@@ -119,6 +119,21 @@ The report contains only API structures and safe metadata (model, firmware, web 
 
 The report ends with `checks`, one line per feature with its result on your router: `works`, `failed`, or `untested`. A read that had data, or a write that read back as written in the write record, is `works`. Maintainers record that line in `VERIFIED_FEATURES` in the codebase, and its mark under [Supported devices](supported-devices.md) turns into ✓: the table on the documentation site follows once the record is pushed, and the console shows it as verified from the next release. Once every feature FengSui implements on your model is confirmed, the model counts as verified.
 
+<a id="har"></a>
+
+### Send a HAR file (optional)
+
+Sometimes a device report is not enough: something shows on the router's own page, but FengSui cannot read it. If you are willing, you can then save a HAR file and send it to us. It records every request between your browser and the router, so it shows which field to read. If that is a hassle, leave it: the device report already helps a lot.
+
+A HAR file carries things like your IMEI, your IMSI and your login session, so please email it to fengsui@iocky.com and do not post it in an issue. It is used only to support your model, is never published or added to the repository, and is deleted afterwards.
+
+1. Pause the connection for 15 minutes under "Settings → Router" first ([how to pause](troubleshooting.md#pause)), so FengSui does not sign you out of the router's page. If it cannot be paused, stopping FengSui works too.
+2. Open the router's page in Chrome or Edge and sign in. Then press F12 (⌥⌘I on a Mac) to open the developer tools, switch to Network and tick "Preserve log". Start recording only after you have signed in, so your password is not recorded.
+3. Open the pages that have to do with the problem one by one and let each load: the band lock page for a band lock problem, the APN page for an APN one. Leave out the SMS, Wi-Fi, connected devices and password pages. If it only shows after locking a band or searching for networks, do that once; the connection drops for a moment, and put it back afterwards.
+4. Export the HAR with the download icon in the developer tools. If there is a "sanitized" option, choose it.
+5. Sign out on the router's page, which ends the recorded session. Then choose "Resume now" in FengSui.
+6. Compress the file with a password and send it to fengsui@iocky.com, with the password in a separate email. Say the router's model and the issue's number.
+
 <a id="ai"></a>
 
 ## Test with an AI agent

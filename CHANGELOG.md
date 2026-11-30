@@ -249,6 +249,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **Contributors sign a short Contributor Licence Agreement ([CLA.md](CLA.md)).** CONTRIBUTING used to license contributions under PolyForm Noncommercial only, which left the author no right to include them in the commercial licences the README offers. Contributors now keep their copyright and grant the author the right to sublicense their contributions, commercially too; CONTRIBUTING and both READMEs say so.
 - **How the Contributor Licence Agreement is signed.** [docs/dev/cla.md](docs/dev/cla.md) sets out the one-time setup of CLA Assistant, which asks contributors to sign on their first pull request, and what to do when the agreement changes.
 - **The pull request checklist asks for the Contributor Licence Agreement**, with a link to it, in both languages.
+- **The guide says how to send a HAR file.** Other models and brands now explains how to save one from the router's page with your password left out, and to email it rather than post it.
 
 ### Tests
 - **The coverage gate counts branches too.** Statements, lines and functions had to stay at 90 % or more, branches did not, though a parser's or an error path's worth is mostly in its branches (an error code, a missing field). Branches now have the same 90 % floor (92 % today).
