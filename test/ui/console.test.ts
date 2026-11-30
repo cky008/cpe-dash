@@ -1570,6 +1570,29 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("outlines the chosen item and the focused field in Windows high contrast", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    // Read from the style sheets: a headless browser can't be put in forced-colours mode reliably
+    const rules = await page.evaluate<Array<{ selector: string; outline: string; adjust: string }>>(`(() => {
+      const found = [];
+      const walk = (list, inForced) => {
+        for (const r of list) {
+          const forced = inForced || (r.media && r.media.mediaText.includes('forced-colors: active'));
+          if (forced && r.selectorText) found.push({ selector: r.selectorText, outline: r.style.outline, adjust: r.style.forcedColorAdjust });
+          if (r.cssRules?.length) walk(r.cssRules, forced);
+        }
+      };
+      for (const sheet of document.styleSheets) { try { walk(sheet.cssRules, false); } catch {} }
+      return found;
+    })()`);
+    const outlined = (selector: string): boolean => rules.some((r) => r.selector.split(/,\s*/).includes(selector) && /Highlight/i.test(r.outline));
+    for (const selector of [".fs-seg button.is-active", ".nav-item.is-active", ".thread-row.is-active", ".swatch.is-selected", '[aria-pressed="true"]', ".field-soft:focus-within", ".composer:focus-within"]) {
+      assert.ok(outlined(selector), `${selector} is outlined in forced colours`);
+    }
+    assert.ok(rules.some((r) => r.selector.includes(".unread-dot") && r.adjust === "none"), "the unread dot keeps its colour");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

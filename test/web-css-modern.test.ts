@@ -51,10 +51,12 @@ describe("console dialogs: viewport units", () => {
 describe("console stylesheet: individual transforms", () => {
   /** The declarations of the first rule whose selector is exactly `selector`. */
   const rule = (selector: string): string => {
-    const start = CSS.indexOf(`  ${selector} {`);
+    const start = NORMAL.indexOf(`  ${selector} {`);
     assert.ok(start >= 0, `web/styles.css has no rule for ${selector}`);
-    return CSS.slice(start, CSS.indexOf("}", start));
+    return NORMAL.slice(start, NORMAL.indexOf("}", start));
   };
+  // The high-contrast overrides repeat selectors whose own rules are the ones checked here
+  const NORMAL = CSS.replace(block(/@media \(forced-colors: active\)/), "");
 
   it("lifts and presses with translate and scale, so pressing a hovered button keeps its lift", () => {
     assert.match(rule(".fab-compose"), /translate: 0;\s*scale: 1;/, "an identity transform on the base: no new stacking context on hover");

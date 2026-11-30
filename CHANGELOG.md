@@ -122,6 +122,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: switching views moves focus to the new view's heading, and on a phone focus follows the SMS list and chat as they take turns (A16).
 - Web console: the SMS centre's one-key shortcuts (N and /) can be turned off under Settings → Appearance (A17).
 - Web console: a new message's contact suggestions are a combobox: the arrows move through them, Enter picks one, Tab leaves the field as typed, and the recipient check and the segment limit are read out (A18).
+- Web console: in Windows high contrast the chosen tab, filter, thread, colour and the focused field are outlined in the system's highlight colour, and status dots keep their colour (A19).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.
