@@ -2004,11 +2004,10 @@ describe("the console in a browser", () => {
       return true;
     })()`);
     await page.click('[data-view="sms"]');
-    const state = await page.evaluate<{ loading: boolean; busy: string | null; text: string }>(
-      "(() => { const box = document.querySelector('#smsListPane [data-loading]'); return { loading: box !== null, busy: box ? box.getAttribute('aria-busy') : null, text: document.getElementById('smsListPane').textContent }; })()"
-    );
-    assert.deepEqual([state.loading, state.busy], [true, "true"]);
-    assert.ok(!state.text.includes("No conversations yet"), state.text);
+    // The view draws on the next frame, well inside the 1.5 s the listing takes
+    await page.waitUntil("document.querySelector('#smsListPane [data-loading][aria-busy=true]') !== null", "the SMS list loading", 1000);
+    const text = await page.evaluate<string>("document.getElementById('smsListPane').textContent");
+    assert.ok(!text.includes("No conversations yet"), text);
     await page.waitUntil("document.querySelector('#smsListPane [data-thread-key]') !== null", "the SMS threads");
     assert.equal(await page.evaluate<boolean>("document.querySelector('#smsListPane [data-loading]') === null"), true);
     assert.deepEqual(page.exceptions, []);
