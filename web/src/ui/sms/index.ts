@@ -310,6 +310,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     // a sibling button beside it, so nothing interactive sits inside another control
     let groupList: HTMLElement | null = null;
     const pushThread = (t: SmsThreadSummary, row: HTMLElement): void => {
+      // The preview line is what the row's aria-describedby points at
+      row.querySelector("p")?.setAttribute("id", row.getAttribute("aria-describedby") ?? "");
       groupList?.append(h("li", { class: "thread-item", data: { threadKey: t.threadKey } }, row, t.latestOtp ? otpChip(ctx, t.latestOtp, false) : null));
     };
     threads.forEach((t, i) => {
@@ -356,7 +358,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
               { class: "mt-0.5 flex items-start gap-2" },
               h(
                 "p",
-                { class: `flex-1 text-[0.8125rem] leading-snug line-clamp-2 ${unread ? "text-base-content/80" : "text-base-content/50"}`, attrs: { id: `thread-preview-${i}` } },
+                { class: `flex-1 text-[0.8125rem] leading-snug line-clamp-2 ${unread ? "text-base-content/80" : "text-base-content/50"}` },
                 t.latestMessage.direction === "out" ? h("span", { class: "faint" }, ctx.t("chat.me")) : null,
                 // Plain text: a link here would sit inside the row's button
                 ...messageBody(ctx, preview, t.latestMessage.verificationCode).map((n) => (n instanceof HTMLAnchorElement ? document.createTextNode(n.textContent ?? "") : n))
