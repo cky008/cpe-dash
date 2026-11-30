@@ -1936,9 +1936,13 @@ describe("the console in a browser", () => {
       await sms.restoreMessages({ uids: sms.listTrash().slice(0, bubbles).map((m) => m.uid) });
     } finally {
       sms.getStatus = original;
+    }
+    // A listing asked for before the status was put back can still answer with the faked one: say it again until it holds
+    const restored = "document.querySelector('#smsChatPane [data-sms-delete-thread]') === null && !document.querySelector('.fab-compose').classList.contains('hidden')";
+    for (const deadline = Date.now() + 15_000; !(await page.evaluate<boolean>(restored)); await sleep(300)) {
+      assert.ok(Date.now() < deadline, "the HiLink router's buttons back");
       sms.emit("sms:status", sms.getStatus());
     }
-    await page.waitUntil("document.querySelector('#smsChatPane [data-sms-delete-thread]') === null && !document.querySelector('.fab-compose').classList.contains('hidden')", "the HiLink router's buttons back");
     assert.deepEqual(page.exceptions, []);
     await closeDialogs(page);
   });
