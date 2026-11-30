@@ -1429,6 +1429,30 @@ describe("the console in a browser", () => {
     await page.waitUntil(`/RSRP: now .+ dBm/.test(${charts}[1].getAttribute('aria-label') ?? '')`, "the signal chart in words");
   });
 
+  it("zooms the history from the keyboard with the brush's two slider handles", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    const handle = (edge: string): string => `document.querySelector('#chartsCard .fs-brush .handle[data-edge=${edge}]')`;
+    await page.waitUntil(`${handle("start")} !== null && /\\d/.test(${handle("start")}.getAttribute('aria-valuetext') ?? '')`, "the brush handles");
+    // With no zoom the handles still take focus: sliders named and placed at the two ends
+    const before = await page.evaluate<{ role: string | null; tab: number; label: string | null; now: string | null; endNow: string | null; full: boolean }>(`(() => {
+      const start = ${handle("start")};
+      start.focus();
+      return { role: start.getAttribute('role'), tab: start.tabIndex, label: start.getAttribute('aria-label'), now: start.getAttribute('aria-valuenow'), endNow: ${handle("end")}.getAttribute('aria-valuenow'), full: start.parentElement.classList.contains('is-full') };
+    })()`);
+    assert.deepEqual(before, { role: "slider", tab: 0, label: "Zoom start", now: "0", endNow: "100", full: true });
+    const key = async (name: string, code: number): Promise<void> => {
+      for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: name, code: name, windowsVirtualKeyCode: code });
+    };
+    // Page Up moves the start a tenth along; the window shows and the history zooms to it
+    await key("PageUp", 33);
+    await page.waitUntil(`${handle("start")}.getAttribute('aria-valuenow') === '10' && !${handle("start")}.parentElement.classList.contains('is-full')`, "the start moved");
+    await page.waitUntil("/Zoomed /.test(document.getElementById('chartsCard').textContent)", "the zoomed history");
+    // Home puts it back at the start, which is no zoom at all
+    await key("Home", 36);
+    await page.waitUntil(`${handle("start")}.getAttribute('aria-valuenow') === '0' && ${handle("start")}.parentElement.classList.contains('is-full') && document.activeElement === ${handle("start")}`, "the zoom undone, focus kept");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

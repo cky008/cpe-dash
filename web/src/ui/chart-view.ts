@@ -235,12 +235,35 @@ export class Brush {
   readonly #window: HTMLElement;
   readonly #onChange: (win: BrushWindow | null) => void;
   #win: BrushWindow | null = null;
+  #labels: () => { start: string; end: string } = () => ({ start: "Zoom start", end: "Zoom end" });
+  #valueText: (at: number) => string = (at) => `${Math.round(at * 100)}%`;
 
   constructor(overview: HTMLElement, onChange: (win: BrushWindow | null) => void) {
     this.#onChange = onChange;
     this.#window = h("div", { class: "fs-brush hidden" }, h("span", { class: "handle is-left", data: { edge: "start" } }), h("span", { class: "handle is-right", data: { edge: "end" } }));
     this.el = h("div", { class: "fs-brush-track relative" }, overview, this.#window);
     this.el.addEventListener("pointerdown", (event) => this.#start(event));
+    // The handles are sliders, so the zoom also works from the keyboard (WCAG 2.1.1, A12)
+    for (const handle of this.#handles()) {
+      handle.setAttribute("role", "slider");
+      handle.tabIndex = 0;
+      handle.setAttribute("aria-valuemin", "0");
+      handle.setAttribute("aria-valuemax", "100");
+      handle.addEventListener("keydown", (event) => this.#key(event, handle.dataset["edge"] === "start" ? "start" : "end"));
+    }
+    this.#render();
+  }
+
+  /** Names the two handles and says what a position means (a time), for screen readers. */
+  describe(labels: () => { start: string; end: string }, valueText: (at: number) => string): void {
+    this.#labels = labels;
+    this.#valueText = valueText;
+    this.#render();
+  }
+
+  /** Re-reads the names and value texts, after the language or the range changed. */
+  refresh(): void {
+    this.#render();
   }
 
   get window(): BrushWindow | null {
@@ -252,11 +275,42 @@ export class Brush {
     this.#render();
   }
 
+  #handles(): HTMLElement[] {
+    return [...this.#window.querySelectorAll<HTMLElement>(".handle")];
+  }
+
   #render(): void {
-    this.#window.classList.toggle("hidden", this.#win === null);
-    if (!this.#win) return;
-    this.#window.style.left = `${this.#win.start * 100}%`;
-    this.#window.style.width = `${(this.#win.end - this.#win.start) * 100}%`;
+    // With no zoom the window spans the whole track, unseen until a handle has focus, so a keyboard can still reach it
+    const win = this.#win ?? { start: 0, end: 1 };
+    this.#window.classList.remove("hidden");
+    this.#window.classList.toggle("is-full", this.#win === null);
+    this.#window.style.left = `${win.start * 100}%`;
+    this.#window.style.width = `${(win.end - win.start) * 100}%`;
+    const labels = this.#labels();
+    for (const handle of this.#handles()) {
+      const start = handle.dataset["edge"] === "start";
+      const at = start ? win.start : win.end;
+      handle.setAttribute("aria-label", start ? labels.start : labels.end);
+      handle.setAttribute("aria-valuenow", String(Math.round(at * 100)));
+      handle.setAttribute("aria-valuetext", this.#valueText(at));
+    }
+  }
+
+  #key(event: KeyboardEvent, edge: "start" | "end"): void {
+    const step = { ArrowLeft: -0.02, ArrowDown: -0.02, ArrowRight: 0.02, ArrowUp: 0.02, PageDown: -0.1, PageUp: 0.1 }[event.key];
+    if (step === undefined && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    const win = this.#win ?? { start: 0, end: 1 };
+    const gap = 0.02;
+    if (edge === "start") {
+      const next = event.key === "Home" ? 0 : event.key === "End" ? win.end - gap : win.start + (step ?? 0);
+      this.#win = { start: Math.min(Math.max(0, next), win.end - gap), end: win.end };
+    } else {
+      const next = event.key === "Home" ? win.start + gap : event.key === "End" ? 1 : win.end + (step ?? 0);
+      this.#win = { start: win.start, end: Math.max(Math.min(1, next), win.start + gap) };
+    }
+    this.#render();
+    this.#onChange(this.#win);
   }
 
   #start(event: PointerEvent): void {

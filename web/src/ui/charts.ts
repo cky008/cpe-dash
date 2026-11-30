@@ -58,6 +58,9 @@ export function mountCharts(ctx: AppContext): void {
   const metricBar = h("div", { class: "join" });
   const resetZoom = h("button", { class: "btn btn-ghost btn-xs rounded-md hidden", attrs: { type: "button" } });
   const brush = new Brush(overview.el, (win) => onBrush(win));
+  // The handles say which time they sit at, in the range the overview shows
+  brush.describe(() => ({ start: ctx.t("chart.brush_start"), end: ctx.t("chart.brush_end") }), (at) => (base ? formatClock(base.fromMs + at * (base.toMs - base.fromMs), true) : `${Math.round(at * 100)}%`));
+  ctx.tr.onChange(() => brush.refresh());
 
   const throughputSeries = (peaks: boolean): ReadonlyArray<Series<TimeSeriesBucketPoint>> => [
     { key: "dl", label: ctx.t("chart.download"), cls: "is-dl", value: (p) => toMbps(p.dlAvgBps), area: true },
@@ -149,6 +152,7 @@ export function mountCharts(ctx: AppContext): void {
       const res = await ctx.api.timeseries(timeseriesQuery(preset, custom, maxPoints()), background ? { priority: "low" } : undefined);
       if (seq !== requestSeq) return;
       base = { fromMs: res.fromMs, toMs: res.toMs, points: res.points, bucketMs: res.bucketMs };
+      brush.refresh();
       if (brush.window) await loadZoom(brush.window);
       else zoomed = null;
       drawHistory();

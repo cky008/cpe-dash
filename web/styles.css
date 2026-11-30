@@ -1266,6 +1266,20 @@ body {
     cursor: grab;
     touch-action: none;
   }
+  /* No zoom yet: the window spans the track and stays out of sight and out of the pointer's way,
+     but a focused handle shows it, so the zoom can start from the keyboard (A12) */
+  .fs-brush.is-full {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .fs-brush.is-full:focus-within {
+    opacity: 1;
+  }
+  .fs-brush .handle:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
   .fs-brush .handle {
     position: absolute;
     top: 15%;
