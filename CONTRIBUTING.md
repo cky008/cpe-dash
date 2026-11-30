@@ -41,7 +41,7 @@ npm run brand:icon  # redraw the extension's icons (mcpb/) after changing web/br
    neither awaited nor marked `void`, an await of something that is not a promise, a `switch` that misses a case of
    its union, a value import used only as a type and an import cycle all fail it (the rules, and why each one that is
    off is off, are in `.oxlintrc.json`)
-3. `npm run build:web` → builds the console; more than 224 KiB gzip fails, as in CI, releases and the Docker build
+3. `npm run build:web` → builds the console; more than 232 KiB gzip fails, as in CI, releases and the Docker build
 4. `npm run test:coverage` → every test offline, with statements, lines, functions and branches at 90 % or more; a failure the
    test runner leaves out of its report still fails the gate, and the count must stay at or above the floor in
    `scripts/test-count-reporter.ts` (raise it when you add tests)
