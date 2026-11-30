@@ -625,6 +625,11 @@ body {
   outline-offset: 2px;
 }
 
+/* With one-key shortcuts off, the search field doesn't offer "/" (A17) */
+:root[data-shortcuts="off"] #smsListPane .field-soft > kbd {
+  display: none;
+}
+
 @media (max-width: 767.98px) {
   [data-mobile-view="chat"] #smsListPane,
   [data-mobile-view="chat"] #smsSidebar {

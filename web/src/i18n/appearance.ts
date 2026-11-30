@@ -40,6 +40,9 @@ const zh = {
   help: "术语说明",
   help_toggle: "在专业名词旁显示 ?",
   help_hint: "鼠标移到 ? 上看一句话解释，点开看文档里的详细说明。熟悉之后可以关掉。",
+  shortcuts: "键盘快捷键",
+  shortcuts_toggle: "单键快捷键：N 新短信，/ 搜索",
+  shortcuts_hint: "用语音输入或读屏时容易误触，可以关掉。",
   close: "关闭",
 };
 
@@ -80,6 +83,9 @@ const en: Readonly<Record<AppearanceTextKey, string>> = {
   help: "Term help",
   help_toggle: "Show ? next to technical terms",
   help_hint: "Hover over a ? for a one-line explanation; click it for the full guide. Turn it off once you know the terms.",
+  shortcuts: "Keyboard shortcuts",
+  shortcuts_toggle: "One-key shortcuts: N new message, / search",
+  shortcuts_hint: "Turn them off if voice input or a screen reader sets them off by accident.",
   close: "Close",
 };
 

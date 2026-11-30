@@ -1488,6 +1488,34 @@ describe("the console in a browser", () => {
     await page.waitUntil(`document.getElementById('smsView').dataset.mobileView === 'list' && document.activeElement?.closest('[data-thread-key]')?.dataset.threadKey === ${literal(key)}`, "focus back on the thread's row");
   });
 
+  it("lets the one-key SMS shortcuts be turned off in Appearance", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('#smsListPane .thread-row') !== null", "the threads");
+    const slash = async (): Promise<void> => {
+      await page.evaluate("document.activeElement?.blur(); true");
+      for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "/", code: "Slash", windowsVirtualKeyCode: 191, ...(type === "keyDown" ? { text: "/" } : {}) });
+    };
+    const searchFocused = "document.activeElement?.type === 'search' || document.activeElement?.closest('#smsListPane .field-soft') !== null";
+    await slash();
+    await page.waitUntil(searchFocused, "/ focuses the search");
+    await page.click('[data-action="open-appearance"]');
+    await page.waitUntil(isOpen("appearanceDialog"), "appearance");
+    await page.evaluate("(() => { const t = document.querySelector('#appearanceDialog [data-shortcuts-toggle]'); t.click(); return t.checked; })()");
+    await closeDialogs(page);
+    assert.deepEqual(await page.evaluate<[string | undefined, string | null]>("[document.documentElement.dataset.shortcuts, localStorage.getItem('fengsui.singleKeyShortcuts')]"), ["off", "0"]);
+    // Off: / and N do nothing, and the search field no longer offers "/"
+    await slash();
+    await sleep(300);
+    assert.equal(await page.evaluate<boolean>(searchFocused), false, "/ left the focus where it was");
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "n", code: "KeyN", windowsVirtualKeyCode: 78, ...(type === "keyDown" ? { text: "n" } : {}) });
+    await sleep(300);
+    assert.equal(await page.evaluate<boolean>("document.querySelector('dialog[open]') !== null"), false, "N opened nothing");
+    assert.equal(await page.evaluate<string>("getComputedStyle(document.querySelector('#smsListPane .field-soft > kbd')).display"), "none");
+    await page.evaluate("localStorage.removeItem('fengsui.singleKeyShortcuts'); true");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

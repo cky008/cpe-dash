@@ -60,6 +60,17 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
     });
     return input;
   };
+  /** The one-key shortcuts: voice input, or a screen reader passing keys through, can set them off by accident. */
+  const shortcutsToggle = (): HTMLInputElement => {
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", "data-shortcuts-toggle": "" } });
+    input.checked = ctx.prefs.singleKeyShortcuts;
+    input.addEventListener("change", () => {
+      save({ singleKeyShortcuts: input.checked });
+      document.documentElement.dataset["shortcuts"] = input.checked ? "on" : "off";
+    });
+    return input;
+  };
+  document.documentElement.dataset["shortcuts"] = ctx.prefs.singleKeyShortcuts ? "on" : "off";
   const themeName = (id: ThemeId): string => THEME_NAMES[ctx.tr.locale][id];
 
   const themeCard = (id: ThemeId): HTMLElement => {
@@ -282,6 +293,13 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
           h("h4", { class: "fs-label mb-3" }, t("help")),
           h("label", { class: "flex items-center justify-between gap-3 cursor-pointer" }, h("span", { class: "text-sm" }, t("help_toggle")), helpToggle()),
           h("p", { class: "text-xs muted mt-2" }, t("help_hint"))
+        ),
+        h(
+          "section",
+          null,
+          h("h4", { class: "fs-label mb-3" }, t("shortcuts")),
+          h("label", { class: "flex items-center justify-between gap-3 cursor-pointer" }, h("span", { class: "text-sm" }, t("shortcuts_toggle")), shortcutsToggle()),
+          h("p", { class: "text-xs muted mt-2" }, t("shortcuts_hint"))
         )
       ),
       modalBackdrop(ctx.t("common.close"))

@@ -23,6 +23,8 @@ FengSui reads the router's SMS count every 5 seconds, syncs only when there are 
 
 Click "New message", select a country, enter a phone number or contact name, and compose your message. Before sending, the console shows the encoding (GSM-7 or UCS-2) and the number of segments; each message can have up to 4 segments, and you can send to up to 5 recipients at once.
 
+**Shortcuts**: In the SMS centre, press <kbd>N</kbd> for a new message and <kbd>/</kbd> to search. If voice input or a screen reader sets them off by accident, turn off one-key shortcuts under Settings → Appearance.
+
 **Country code**: Local numbers without a leading `+` are completed using the default country. The default country is derived from the country of the router's SIM card (for example, an Irish SIM card maps to `+353`), or can be fixed under Settings → General → SMS (`DEFAULT_COUNTRY_CODE` in `.env`). If FengSui does not yet know the country, it requires you to enter a full international number or select a country manually; it never guesses.
 
 **"Submitted to the router, status unconfirmed"**: When the router accepts the message but does not report the delivery status within the expected window, this amber status is displayed. The message was likely sent already; **do not resend**.

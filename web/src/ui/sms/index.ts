@@ -423,7 +423,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
         : actions().send
           ? newBtn
           : h("p", { class: "text-xs muted max-w-xs flex items-center gap-1.5", data: { smsNoSend: "empty" } }, icon("info"), ctx.t("chat.no_send")),
-      canSend() ? h("p", { class: "text-xs faint hidden md:block" }, h("kbd", { class: "kbd kbd-xs" }, "N"), ` ${ctx.t("sms.new")} · `, h("kbd", { class: "kbd kbd-xs" }, "/"), ` ${ctx.t("sms.search")}`) : null,
+      canSend() && ctx.prefs.singleKeyShortcuts ? h("p", { class: "text-xs faint hidden md:block" }, h("kbd", { class: "kbd kbd-xs" }, "N"), ` ${ctx.t("sms.new")} · `, h("kbd", { class: "kbd kbd-xs" }, "/"), ` ${ctx.t("sms.search")}`) : null,
       // An experimental write on a model nobody verified: say how it differs
       writeState(ctx.store.state.scheduler, "smsWrite") === "enabled"
         ? h("p", { class: "text-xs text-warning max-w-xs flex items-start gap-1.5" }, icon("alert", "mt-0.5 shrink-0"), ctx.t("dev.sms_experimental"))
@@ -766,10 +766,12 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     if (!visible || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("input, textarea, select, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
-    if ((event.key === "n" || event.key === "N") && canSend()) {
+    // N and / only while one-key shortcuts are on (Settings → Appearance; WCAG 2.1.4)
+    const shortcuts = ctx.prefs.singleKeyShortcuts;
+    if ((event.key === "n" || event.key === "N") && shortcuts && canSend()) {
       event.preventDefault();
       shared.openCompose();
-    } else if (event.key === "/") {
+    } else if (event.key === "/" && shortcuts) {
       event.preventDefault();
       view.dataset["mobileView"] = "list";
       searchInput.focus();
