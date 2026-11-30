@@ -45,7 +45,8 @@ export function isBrandSender(sender: Pick<SenderInfo, "type">): boolean {
 export function avatar(name: string, opts: { brand: boolean; known: boolean; size: string; accent?: boolean }): HTMLElement {
   return h(
     "div",
-    { class: `avatar-ph ${opts.brand ? "is-brand" : ""} ${opts.accent ? "is-accent" : ""} ${opts.size}` },
+    // Decoration: the name it abbreviates is always beside it, so the initials ("ZS") are not read too
+    { class: `avatar-ph ${opts.brand ? "is-brand" : ""} ${opts.accent ? "is-accent" : ""} ${opts.size}`, attrs: { "aria-hidden": "true" } },
     opts.known || opts.brand ? initialsOf(name) : icon("user", "text-[1.1em]")
   );
 }

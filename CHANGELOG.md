@@ -132,6 +132,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Web console: the cell lock dialog opens on its first field (the channel when a cell is filled in) rather than the "?" in its title, and the ARFCN and PCI ranges are the fields' descriptions instead of part of their names (A27).
 - Web console: the nearby cells and connected devices tables have (visually hidden) captions, and the lock column's header is no longer empty (A29).
 - Web console: the icons in the page's own markup are hidden from screen readers, like the ones the scripts draw (A30).
+- Web console: the SMS avatars' initials are no longer read out next to the name they abbreviate (A32).
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

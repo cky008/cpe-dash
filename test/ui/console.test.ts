@@ -1755,6 +1755,13 @@ describe("the console in a browser", () => {
     assert.deepEqual(await page.evaluate<string[]>("[...document.querySelectorAll('svg.ico:not([aria-hidden=true])')].map((el) => el.parentElement.outerHTML.slice(0, 120))"), []);
   });
 
+  it("keeps the SMS avatars' initials out of what a screen reader reads", async () => {
+    await signIn(page, live(), DESKTOP);
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelectorAll('#smsListPane .avatar-ph').length > 0", "the conversations' avatars");
+    assert.equal(await page.evaluate<number>("document.querySelectorAll('.avatar-ph:not([aria-hidden=true])').length"), 0);
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;
