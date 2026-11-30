@@ -548,15 +548,17 @@ describe("web core: the live-updates pill in the header", () => {
 });
 
 describe("web core: formatting", () => {
-  it("scales rates and sizes in binary steps like the daemon", () => {
+  it("scales rates in decimal steps and sizes in binary ones, each named for its steps", () => {
     assert.deepEqual(formatBitRate(512), { value: "512", unit: "bps" });
-    assert.deepEqual(formatBitRate(100 * 1024 * 1024), { value: "100", unit: "Mbps" });
-    assert.deepEqual(formatBitRate(12.34 * 1024 * 1024), { value: "12.3", unit: "Mbps" });
-    assert.deepEqual(formatBitRate(1.5 * 1024 ** 3), { value: "1.50", unit: "Gbps" });
+    // Mbps as a speed test counts it: 10^6 bits, not 2^20
+    assert.deepEqual(formatBitRate(100_000_000), { value: "100", unit: "Mbps" });
+    assert.deepEqual(formatBitRate(12_340_000), { value: "12.3", unit: "Mbps" });
+    assert.deepEqual(formatBitRate(1_500_000_000), { value: "1.50", unit: "Gbps" });
+    assert.deepEqual(formatBitRate(1000), { value: "1.00", unit: "Kbps" });
     assert.deepEqual(formatBitRate(Number.NaN), { value: "0", unit: "bps" });
     assert.equal(joinScaled(formatBytes(3221225472)), "3.00 GiB");
     assert.equal(joinScaled(formatBytes(1024 ** 5 * 3)), "3072.0 TiB");
-    assert.equal(toMbps(1024 * 1024), 1);
+    assert.equal(toMbps(1_000_000), 1);
   });
 
   it("formats signed readings, durations, countdowns and relative times", () => {

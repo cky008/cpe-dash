@@ -285,7 +285,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "traffic.caps_monthly": "Monthly cap",
   "traffic.caps_hint": "Stored in this browser. An empty monthly cap falls back to the router's plan limit ({router}). Rings turn amber at 80% and red past 100%.",
   "traffic.caps_router_none": "not set on the router",
-  "traffic.caps_placeholder": "e.g. 100GB, 1.5TB, 500MB",
+  "traffic.caps_placeholder": "e.g. 100 GiB, 1.5 TiB, 500 MiB",
   "traffic.caps_invalid": "Not a size: {value}",
 
   "chart.live_title": "Live throughput",

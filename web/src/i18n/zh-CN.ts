@@ -283,7 +283,7 @@ export const zhCN = {
   "traffic.caps_monthly": "当月上限",
   "traffic.caps_hint": "保存在本浏览器。当月留空时沿用路由器的套餐上限（{router}）。达到 80% 变琥珀色，超过 100% 变红。",
   "traffic.caps_router_none": "路由器未设置",
-  "traffic.caps_placeholder": "如 100GB、1.5TB、500MB",
+  "traffic.caps_placeholder": "如 100 GiB、1.5 TiB、500 MiB",
   "traffic.caps_invalid": "无法识别：{value}",
 
   "chart.live_title": "实时速率",

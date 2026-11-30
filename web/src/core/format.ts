@@ -1,8 +1,8 @@
 import type { Locale } from "./i18n.ts";
 
 /**
- * Number, unit and time formatting. Rates and sizes use the same binary (1024) steps as the
- * daemon's `downloadRateFormatted` / `todayUsedFormatted`, so chart axes agree with the cards.
+ * Number, unit and time formatting. Rates step by 1000, as Mbps means everywhere else (a speed
+ * test, the carrier's plan); sizes step by 1024 and say so (`GiB`), like the router's own counters.
  */
 
 export const DASH = "—";
@@ -15,11 +15,11 @@ export interface ScaledValue {
 const RATE_UNITS = ["bps", "Kbps", "Mbps", "Gbps"] as const;
 const BYTE_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"] as const;
 
-function scaleBinary(amount: number, units: ReadonlyArray<string>, fractionDigits: (scaled: number) => number): ScaledValue {
+function scale(amount: number, step: 1000 | 1024, units: ReadonlyArray<string>, fractionDigits: (scaled: number) => number): ScaledValue {
   let scaled = Number.isFinite(amount) ? Math.max(0, amount) : 0;
   let index = 0;
-  while (scaled >= 1024 && index < units.length - 1) {
-    scaled /= 1024;
+  while (scaled >= step && index < units.length - 1) {
+    scaled /= step;
     index += 1;
   }
   const digits = index === 0 ? 0 : fractionDigits(scaled);
@@ -28,20 +28,20 @@ function scaleBinary(amount: number, units: ReadonlyArray<string>, fractionDigit
 
 /** Throughput in bits per second (`12.4 Mbps`), three significant digits. */
 export function formatBitRate(bps: number): ScaledValue {
-  return scaleBinary(bps, RATE_UNITS, (v) => (v >= 100 ? 0 : v >= 10 ? 1 : 2));
+  return scale(bps, 1000, RATE_UNITS, (v) => (v >= 100 ? 0 : v >= 10 ? 1 : 2));
 }
 
 export function formatBytes(bytes: number): ScaledValue {
-  return scaleBinary(bytes, BYTE_UNITS, (v) => (v >= 100 ? 1 : 2));
+  return scale(bytes, 1024, BYTE_UNITS, (v) => (v >= 100 ? 1 : 2));
 }
 
 export function joinScaled(value: ScaledValue): string {
   return `${value.value} ${value.unit}`;
 }
 
-/** Megabits per second (binary, like the daemon) for chart axes. */
+/** Megabits per second (10^6 bits, as the cards write them) for chart axes. */
 export function toMbps(bps: number): number {
-  return bps / (1024 * 1024);
+  return bps / 1_000_000;
 }
 
 /** `-87 dBm`, `13.5 dB`; `—` for null. */

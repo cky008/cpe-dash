@@ -71,6 +71,8 @@ describe("web core: RF grading and carrier aggregation", () => {
 describe("web core: usage caps", () => {
   it("parses byte sizes and grades usage against a cap", () => {
     assert.equal(parseByteSize("100GB"), 100 * 1024 ** 3);
+    // What the field's placeholder suggests
+    assert.equal(parseByteSize("100 GiB"), 100 * 1024 ** 3);
     assert.equal(parseByteSize("1.5 tb"), 1.5 * 1024 ** 4);
     assert.equal(parseByteSize("500"), 500 * 1024 ** 3);
     assert.equal(parseByteSize("0MB"), null);
