@@ -36,4 +36,13 @@ describe("web i18n: one plain voice", () => {
     }
     assert.match(SETTINGS_TEXT.en.pause_note, /FengSui does not log in to the router/);
   });
+
+  it("writes units, Wi-Fi and pauses one way in English", () => {
+    // The support table's legend shows "—" as the mark it explains
+    for (const [key, text] of Object.entries({ ...en, ...SETTINGS_TEXT.en }).filter(([key]) => key !== "support_legend")) {
+      assert.doesNotMatch(text, /\{\w+\}s\b|\d(GHz|MHz)\b|\bWiFi\b| — /, key);
+    }
+    for (const text of Object.values(zhCN)) assert.doesNotMatch(text, /\bWiFi\b|\d(GHz|MHz)\b/);
+    assert.equal(en["topo.wifi_5"], "5 GHz Wi-Fi");
+  });
 });

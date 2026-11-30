@@ -191,6 +191,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - The router switches, the cell lock and the redial say what they do in everyday words in both languages (no "modem camps", "PDN", "unsolicited inbound traffic" or "re-attaching").
 - Confirmation titles name the act and its object ("Reboot the router?", "重启路由器？") instead of opening with 确认.
 - In English you sign in to and sign out of the console, while FengSui logs in to the router ("Sign out", "Session expired. Please sign in again").
+- English writes "{n} s", "5 GHz" and "Wi-Fi" everywhere, and the connected-devices list names a Wi-Fi band as "5 GHz" or "2.4 GHz" rather than "5G", which read like the cellular network.
 
 ### Security
 - **A token sends SMS under the same rules as an agent, whichever way it calls.** `POST /api/sms/send` with a Bearer token now passes the agents' recipient policy and hourly budget (`MCP_SMS_SEND_POLICY`, `MCP_SMS_SEND_LIMIT_PER_HOUR`, or the console's choice), as MCP `send_sms` does: a token that could not send to a number over MCP could before send to up to five over REST. MCP and REST share one budget, each recipient takes one slot, and a refusal (`403 RECIPIENT_NOT_ALLOWED`, `429 SMS_RATE_LIMITED`) comes before any session. The console's own sends, and Telegram's, are unchanged.

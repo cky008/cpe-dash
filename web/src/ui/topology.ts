@@ -12,9 +12,9 @@ const MEDIUM: Readonly<Record<TerminalAccessMedium, { key: MessageKey; short: st
   LAN_1000M: { key: "topo.lan_1000m", short: "1000M", kind: "lan", icon: "ethernet", wired: true },
   LAN_100M: { key: "topo.lan_100m", short: "100M", kind: "lan", icon: "ethernet", wired: true },
   LAN_OTHER: { key: "topo.lan_other", short: "LAN", kind: "lan", icon: "ethernet", wired: true },
-  WIFI_5G: { key: "topo.wifi_5", short: "5G", kind: "wifi5", icon: "wifi", wired: false },
-  WIFI_2_4G: { key: "topo.wifi_24", short: "2.4G", kind: "wifi24", icon: "wifi", wired: false },
-  WIFI_OTHER: { key: "topo.wifi_other", short: "WiFi", kind: "wifi5", icon: "wifi", wired: false },
+  WIFI_5G: { key: "topo.wifi_5", short: "5 GHz", kind: "wifi5", icon: "wifi", wired: false },
+  WIFI_2_4G: { key: "topo.wifi_24", short: "2.4 GHz", kind: "wifi24", icon: "wifi", wired: false },
+  WIFI_OTHER: { key: "topo.wifi_other", short: "Wi-Fi", kind: "wifi5", icon: "wifi", wired: false },
   // A DHCP lease: the router does not say how the device is connected
   UNKNOWN: { key: "topo.link_unknown", short: DASH, kind: "lan", icon: "network", wired: true },
 };
