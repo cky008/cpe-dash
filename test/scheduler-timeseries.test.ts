@@ -1121,6 +1121,35 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     await stopFengSuiCore(core2);
   });
 
+  it("logs the router going unreachable and coming back once each, not every session", async () => {
+    let down = true;
+    const fx = createSchedulerFixture({
+      customRoutes: {
+        "/api/custom-err": () => {
+          if (down) throw new Error("Socket hang up / network disconnected");
+          return "<response>OK</response>";
+        },
+      },
+    });
+    const lines: string[] = [];
+    const core = createFengSuiCore({ connection: fx.connection, stateStore: fx.stateStore, timeseries: fx.ring, log: (line) => lines.push(line) });
+    core.monitor.init();
+    const read = () => core.scheduler.control("set_security_switches", async (session) => await hilinkSessionOf(session).get("/api/custom-err"));
+    try {
+      await assert.rejects(read, /Socket hang up/);
+      await assert.rejects(read, /Socket hang up/);
+      down = false;
+      await read();
+      await read();
+      assert.deepEqual(lines, [
+        "[fengsui] Router connection idle -> cpe_unreachable: GET /api/custom-err: Socket hang up / network disconnected",
+        "[fengsui] Router connection cpe_unreachable -> idle",
+      ]);
+    } finally {
+      await stopFengSuiCore(core);
+    }
+  });
+
   it("handles execution errors gracefully: sets lastError on non-fatal CpeApiError, and transitions to cpe_unreachable on generic Error", async () => {
     let errorMode: "none" | "non_fatal_cpe" | "network_crash" = "non_fatal_cpe";
 

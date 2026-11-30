@@ -454,6 +454,8 @@ export class MutexSessionScheduler extends EventEmitter {
   #initialized = false;
   #stopping = false;
   #mode: SchedulerMode = "idle";
+  /** The last mode the log was told of: every mode but `polling`, which each session passes through. */
+  #loggedMode: SchedulerMode = "idle";
   /** Login attempts the router said were left after the console's last failed connection test. */
   #remainingLogins: number | null = null;
   /** The throwaway client of a console connection test while its session runs (stop() cancels it as well). */
@@ -558,7 +560,7 @@ export class MutexSessionScheduler extends EventEmitter {
     }
     const latched = this.#active().hydrateCircuitBreaker(loaded.circuitBreaker);
     if (latched) {
-      this.#mode = "circuit_tripped";
+      this.#setMode("circuit_tripped");
     }
     // A pause an earlier run began goes on to its own end: one that is over, or that would run longer than a pause may, is dropped
     const pause = loaded.connectionPause;
@@ -920,7 +922,7 @@ export class MutexSessionScheduler extends EventEmitter {
     // Nothing went to the router while the breaker was open: it may have been replaced meanwhile
     if (latched.tripped) this.device.forget();
     const cb = this.#active().getCircuitBreakerState();
-    this.#mode = "idle";
+    this.#setMode("idle");
     this.#lastError = null;
     this.stateStore.update({ circuitBreaker: cb });
     await this.stateStore.flushAsync();
@@ -1099,7 +1101,7 @@ export class MutexSessionScheduler extends EventEmitter {
       this.device.forget();
       this.#remainingLogins = null;
       const cb = this.#active().getCircuitBreakerState();
-      this.#mode = "idle";
+      this.#setMode("idle");
       this.#lastError = null;
       this.stateStore.update({ circuitBreaker: cb });
       if (anotherRouter) {
@@ -1160,7 +1162,7 @@ export class MutexSessionScheduler extends EventEmitter {
     if (this.#paused()) return Promise.resolve(null);
     return this.#enqueue(opts.priority ?? "normal", async () => {
       if (this.#active().getCircuitBreakerState().tripped) {
-        this.#mode = "circuit_tripped";
+        this.#setMode("circuit_tripped");
         return null;
       }
       if (this.#peerStandby.active || this.#paused()) return null;
@@ -1177,7 +1179,7 @@ export class MutexSessionScheduler extends EventEmitter {
       }
 
       const wasTripped = this.#active().getCircuitBreakerState().tripped;
-      this.#mode = "polling";
+      this.#setMode("polling");
       try {
         const outcome = await open(fn);
         if (outcome.status === "yielded") {
@@ -1185,7 +1187,7 @@ export class MutexSessionScheduler extends EventEmitter {
           return null;
         }
         this.#clearAvoidanceIfActive();
-        this.#mode = "idle";
+        this.#setMode("idle");
         this.#lastError = null;
         return outcome.value;
       } catch (err) {
@@ -1292,7 +1294,7 @@ export class MutexSessionScheduler extends EventEmitter {
           throw new BrowserSessionYieldedError();
         }
         this.#clearAvoidanceIfActive();
-        this.#mode = "idle";
+        this.#setMode("idle");
         this.#lastError = null;
 
         // A generic write that wrote something: recorded, its read-back said, a mismatch alerted
@@ -1325,12 +1327,12 @@ export class MutexSessionScheduler extends EventEmitter {
         // Refused by the write gate in a session that logged in and read fine
         if (err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError) {
           this.#clearAvoidanceIfActive();
-          this.#mode = "idle";
+          this.#setMode("idle");
           throw err;
         }
         // The stop cut the session short after the gate let the write through: it may have reached the router
         if (err instanceof SchedulerStoppedError && gate.write !== null) {
-          if (this.#mode === "polling") this.#mode = "idle";
+          if (this.#mode === "polling") this.#setMode("idle");
           throw new SchedulerStoppedError(true);
         }
         return await this.#handleExecutionError(err, wasTripped);
@@ -1428,6 +1430,24 @@ export class MutexSessionScheduler extends EventEmitter {
     return record;
   }
 
+  /**
+   * Set the mode, and say in the log when the router becomes unreachable, reachable again, trips the
+   * breaker or yields to a browser: `polling`, which every session passes through, is left out, so a
+   * line is written only when the state settles on another mode, never once a poll.
+   */
+  #setMode(mode: SchedulerMode): void {
+    this.#mode = mode;
+    if (mode === "polling" || mode === this.#loggedMode) return;
+    const from = this.#loggedMode;
+    this.#loggedMode = mode;
+    const why = mode === "cpe_unreachable" && this.#lastError ? `: ${this.#lastError}` : "";
+    try {
+      this.#log(`[fengsui] Router connection ${from} -> ${mode}${why}`);
+    } catch {
+      // A log that cannot be written changes nothing
+    }
+  }
+
   #safeEmit(event: string, payload: unknown): void {
     // Each listener on its own: one that throws (the event stream attaches first) must not hide the event from
     // the ones after it, such as self-healing's lock watch or the notification hub. Raw listeners keep `once` working.
@@ -1518,7 +1538,7 @@ export class MutexSessionScheduler extends EventEmitter {
     this.#avoidanceActive = true;
     this.#avoidanceLayer = layer;
     this.#avoidanceStateCode = stateCode;
-    this.#mode = "yielding_browser";
+    this.#setMode("yielding_browser");
 
     if (!wasActive) {
       this.#avoidanceSinceIso = new Date(nowMs).toISOString();
@@ -1554,13 +1574,13 @@ export class MutexSessionScheduler extends EventEmitter {
   async #handleExecutionError(err: unknown, wasTripped: boolean): Promise<never> {
     // Cancelled by stop(): says nothing about the router's health
     if (err instanceof SchedulerStoppedError) {
-      if (this.#mode === "polling") this.#mode = "idle";
+      if (this.#mode === "polling") this.#setMode("idle");
       throw err;
     }
     this.#lastError = err instanceof Error ? err.message : String(err);
     const cb = this.#active().getCircuitBreakerState();
     if (cb.tripped) {
-      this.#mode = "circuit_tripped";
+      this.#setMode("circuit_tripped");
       if (!wasTripped) {
         const code = cb.code ?? "unknown";
         this.stateStore.update({ circuitBreaker: cb });
@@ -1580,7 +1600,7 @@ export class MutexSessionScheduler extends EventEmitter {
     // be settled (no password went out); only transport failures mean unreachable, and a router that refuses the
     // method it logged in by before: nothing gets in until the owner acts, so it alerts
     const answered = err instanceof CpeApiError || err instanceof CpeControlValidationError || (err instanceof LoginMethodError && !err.refusesKnownMethod);
-    this.#mode = answered ? "idle" : "cpe_unreachable";
+    this.#setMode(answered ? "idle" : "cpe_unreachable");
     // Out of sight, the router may be replaced: its model is confirmed again before the next write
     // (an answer FengSui could not read still came from the router that is there)
     const sawRouter = err instanceof CpeAnswerFormatError || err instanceof CpeEncryptionUnavailableError;
