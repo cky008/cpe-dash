@@ -184,14 +184,20 @@ export class AlertEngine {
     this.monitor.off("telemetry", this.#onTelemetry);
   }
 
-  /** `CPE_UNREACHABLE` / `CPE_RECOVERED` from the scheduler mode (recovery only on a healthy session). */
+  /**
+   * `CPE_UNREACHABLE` / `CPE_RECOVERED` from the scheduler mode (recovery only on a healthy session).
+   * Only the end of a session says anything: `idle` after one that got an answer, `cpe_unreachable`
+   * after one that did not. A session still running (`polling`) says neither: an unreachable router
+   * takes seconds to fail each attempt (up to the request timeout), so counting it as healthy would
+   * restart the hold window every time an evaluation lands inside an attempt, and the alert would
+   * never fire.
+   */
   evaluateSchedulerHealth(nowMs = this.#now()): void {
     if (!this.#enabled()) return;
     const status = this.scheduler.getStatus();
-    const healthy = status.mode === "idle" || status.mode === "polling";
     const sinceMs = this.#unreachable.sinceMs;
     const action = this.#unreachable.update(
-      status.mode === "cpe_unreachable" ? true : healthy ? false : null,
+      status.mode === "cpe_unreachable" ? true : status.mode === "idle" ? false : null,
       nowMs,
       this.unreachableAfterMs
     );

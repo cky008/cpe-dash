@@ -328,6 +328,22 @@ describe("AlertEngine on a model reports verified", () => {
 });
 
 describe("AlertEngine scheduler health rules", () => {
+  it("keeps counting an unreachable router while each new attempt is still running", async () => {
+    const fx = createEngineFixture({ failing: () => true });
+    await assert.rejects(() => fx.core.monitor.refreshTelemetry(), /ECONNREFUSED/);
+    const status = fx.scheduler.getStatus.bind(fx.scheduler);
+    let attempting = false;
+    // An attempt that takes seconds to fail: the evaluation lands while its session is open
+    Object.defineProperty(fx.scheduler, "getStatus", { value: () => (attempting ? { ...status(), mode: "polling" as const } : status()) });
+    for (let t = 1_000_000; t <= 1_065_000; t += 5_000) {
+      attempting = !attempting;
+      fx.setClock(t);
+      fx.engine.evaluateSchedulerHealth();
+    }
+    assert.deepEqual(fx.codes(), ["CPE_UNREACHABLE"], "a session in progress neither confirms nor clears the fault");
+    await fx.cleanup();
+  });
+
   it("raises CPE unreachable after the hold window and recovery only on a healthy session", async () => {
     let failing = true;
     const fx = createEngineFixture({ failing: () => failing });
