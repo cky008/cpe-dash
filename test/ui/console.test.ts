@@ -1672,6 +1672,22 @@ describe("the console in a browser", () => {
     assert.deepEqual(ca, { role: "list", name: "Carrier aggregation", chips: ca.chips, items: ca.chips });
   });
 
+  it("names each card's eye button by what it reveals, and keeps the name when it is pressed", async () => {
+    await signIn(page, live(), DESKTOP);
+    const eyes = `[...document.querySelectorAll('#dashboardView button[aria-label^="Show "][aria-pressed]')]`;
+    await page.waitUntil(`${eyes}.length === 3`, "the three eye buttons");
+    const read = (): Promise<string[]> => page.evaluate<string[]>(`${eyes}.map((b) => b.getAttribute('aria-label') + ': ' + b.getAttribute('aria-pressed'))`);
+    const before = await read();
+    assert.deepEqual(before.map((line) => line.replace(/: .*/, "")).sort(), ["Show cell details in full", "Show device details in full", "Show network details in full"]);
+    const first = before[0]?.replace(/: .*/, "") ?? "";
+    const pressed = before[0]?.endsWith("true") ?? false;
+    await page.evaluate(`${eyes}.find((b) => b.getAttribute('aria-label') === ${literal(first)}).click(); true`);
+    await page.waitUntil(`${eyes}.some((b) => b.getAttribute('aria-label') === ${literal(first)} && b.getAttribute('aria-pressed') === ${literal(String(!pressed))})`, "the toggle flipped, its name kept");
+    // Put it back for the tests after this one
+    await page.evaluate(`${eyes}.find((b) => b.getAttribute('aria-label') === ${literal(first)}).click(); true`);
+    await page.waitUntil(`${eyes}.some((b) => b.getAttribute('aria-label') === ${literal(first)} && b.getAttribute('aria-pressed') === ${literal(String(pressed))})`, "back as it was");
+  });
+
   it("sends a reply once, however often Cmd+Enter is pressed while it goes out", async () => {
     const d = live();
     const cpe = d.router.cpe;

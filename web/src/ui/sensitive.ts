@@ -1,5 +1,6 @@
 import { DASH } from "../core/format.ts";
 import { type SensitiveKind, displayValue } from "../core/privacy.ts";
+import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon } from "./dom.ts";
 
@@ -11,6 +12,14 @@ export function sensitive(ctx: AppContext, kind: SensitiveKind, value: string, s
   return h("span", { class: "num select-all" }, displayValue(kind, value, ctx.privacy.isMasked(scope)));
 }
 
+/** The eye buttons' names: one per scope, so a list of the page's buttons tells them apart. */
+const REVEAL_KEYS: Readonly<Record<string, MessageKey>> = {
+  identity: "id.reveal_identity",
+  network: "id.reveal_network",
+  cell: "id.reveal_cell",
+  sms: "id.reveal_sms",
+};
+
 /** Eye button that flips one privacy scope (the header button flips all of them). */
 export function revealButton(ctx: AppContext, scope: string): HTMLButtonElement {
   const masked = ctx.privacy.isMasked(scope);
@@ -19,7 +28,9 @@ export function revealButton(ctx: AppContext, scope: string): HTMLButtonElement 
     {
       class: `btn btn-ghost btn-xs btn-square rounded-md ${masked ? "" : "text-primary"}`,
       title: ctx.t(masked ? "id.reveal" : "id.mask"),
-      attrs: { type: "button", "aria-pressed": String(!masked), "aria-label": ctx.t(masked ? "id.reveal" : "id.mask") },
+      // A toggle: the name stays the same and aria-pressed says whether it is on, so it is never
+      // read as "Mask, pressed"
+      attrs: { type: "button", "aria-pressed": String(!masked), "aria-label": ctx.t(REVEAL_KEYS[scope] ?? "id.reveal") },
     },
     icon(masked ? "eye-off" : "eye", "text-sm")
   );
