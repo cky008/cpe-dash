@@ -356,6 +356,25 @@ describe("createFengSuiRuntime", () => {
     }
   });
 
+  it("still writes every other store when the state's last write fails at shutdown, and says so", async () => {
+    const cpe = createStrictCpe();
+    const dir = tempDir("fengsui-shutdown-full-disk-");
+    const envPath = writeEnv(dir, baseEnv(dir, cpe.password));
+    const stack = createFengSuiRuntime({ config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: cpe.fetchImpl, notifyFetchImpl: createNotifyFetch().fetchImpl, log: () => undefined });
+    try {
+      const flushed: string[] = [];
+      Object.defineProperty(stack.core.stateStore, "flushAsync", { value: () => Promise.reject(new Error("ENOSPC: no space left on device")) });
+      for (const [name, store] of [["settings", stack.settings], ["audit", stack.audit]] as const) {
+        const flush = store.flush.bind(store);
+        Object.defineProperty(store, "flush", { value: () => (flushed.push(name), flush()) });
+      }
+      await assert.rejects(() => stack.close(), /ENOSPC/);
+      assert.deepEqual(flushed, ["settings", "audit"], "the stores after the failed one are still written");
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
   it("closes in order when startup fails (port taken), so no CPE session or poller outlives the process", async () => {
     const cpe = createStrictCpe({ latencyMs: 25 });
     const dir = tempDir("fengsui-startfail-");

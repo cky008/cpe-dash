@@ -506,27 +506,42 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     async close(closeTransport?: () => Promise<void>): Promise<void> {
       if (closed) return;
       closed = true;
-      // Every step is bounded so the whole shutdown fits docker stop's 10 s grace before SIGKILL:
-      // nothing may wait for a CPE session before the scheduler has cancelled it.
-      sseBus.stop();
+      // Every step is bounded so the whole shutdown fits docker stop's grace before SIGKILL:
+      // nothing may wait for a CPE session before the scheduler has cancelled it. Each step runs even when
+      // one before it failed (the state's last write on a full disk, say), so every other store is still
+      // written; the first failure is thrown once all of them have run.
+      const failures: unknown[] = [];
+      const step = async (work: () => unknown): Promise<void> => {
+        try {
+          await work();
+        } catch (err) {
+          failures.push(err);
+        }
+      };
+      await step(() => sseBus.stop());
       const transportClosed = closeTransport?.();
-      await telegramBot?.stop();
-      notificationHub?.stop();
-      alertEngine.stop();
-      agentTest.stop();
+      await step(() => telegramBot?.stop());
+      await step(() => notificationHub?.stop());
+      await step(() => alertEngine.stop());
+      await step(() => agentTest.stop());
       // No new automatic write starts; one in flight ends with the scheduler below
       const selfHealStopped = selfHeal.stop();
       // Queued requests answer 503 now; the in-flight session gets its grace, is cancelled and logs out
-      await stopFengSuiCore(core);
-      await selfHealStopped;
-      await telegramBot?.drain();
-      await sms?.stop();
-      await transportClosed;
-      await telegramState?.flush().catch(() => undefined);
-      await settings.flush().catch(() => undefined);
-      await audit.flush().catch(() => undefined);
+      await step(() => stopFengSuiCore(core));
+      await step(() => selfHealStopped);
+      await step(() => telegramBot?.drain());
+      await step(() => sms?.stop());
+      await step(() => transportClosed);
+      await step(() => telegramState?.flush());
+      await step(() => settings.flush());
+      await step(() => audit.flush());
       stopWriteFailureReports?.();
       stopWriteFailureReports = null;
+      if (failures.length === 1) throw failures[0];
+      if (failures.length > 1) {
+        const messages = failures.map((err) => (err instanceof Error ? err.message : String(err)));
+        throw new AggregateError(failures, `${failures.length} steps of the shutdown failed: ${messages.join("; ")}`);
+      }
     },
   };
 }
