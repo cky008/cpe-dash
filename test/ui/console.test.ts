@@ -1092,7 +1092,7 @@ describe("the console in a browser", () => {
       for (const problem of await namelessControls(page)) problems.push(`${where}: ${problem}`);
     };
     // The scan must catch an icon-only button nobody named
-    await page.evaluate("(() => { const b = document.createElement('button'); b.id = 'namelessCanary'; b.innerHTML = '<svg class=\\'ico\\'></svg>'; document.getElementById('appView').append(b); return true; })()");
+    await page.evaluate("(() => { const b = document.createElement('button'); b.id = 'namelessCanary'; const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('class', 'ico'); b.append(s); document.getElementById('appView').append(b); return true; })()");
     const canary = await namelessControls(page);
     await page.evaluate("document.getElementById('namelessCanary').remove(); true");
     assert.ok(canary.length === 1 && canary[0]?.includes("namelessCanary"), JSON.stringify(canary));

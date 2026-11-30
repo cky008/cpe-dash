@@ -274,13 +274,22 @@ export async function launchChrome(): Promise<ChromeHandle> {
   }
 }
 
-/** A new tab, attached, with page and runtime events on. */
+/**
+ * Run in every page before its own scripts: a request, inline style or Trusted Types sink that the page's
+ * Content-Security-Policy refuses becomes an uncaught exception, which every browser test fails on.
+ */
+const FAIL_ON_POLICY_VIOLATION = `addEventListener("securitypolicyviolation", (e) => {
+  throw new Error("Content-Security-Policy refused " + (e.blockedURI || "inline") + " (" + e.effectiveDirective + ") at " + (e.sourceFile || "the page") + ":" + e.lineNumber);
+}, true);`;
+
+/** A new tab, attached, with page and runtime events on, failing on any Content-Security-Policy violation. */
 export async function openPage(chrome: ChromeHandle): Promise<Page> {
   const { targetId } = await chrome.cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await chrome.cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
   const page = new Page(chrome.cdp, sessionId);
   await page.send("Page.enable");
   await page.send("Runtime.enable");
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: FAIL_ON_POLICY_VIOLATION });
   return page;
 }
 

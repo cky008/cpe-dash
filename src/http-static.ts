@@ -19,8 +19,12 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
+/**
+ * The console builds every element from text (web/src/ui/dom.ts), so Trusted Types is enforced with no policy at all:
+ * a string that reaches an HTML or script sink is refused, and no policy may be created to let one through.
+ */
 export const STATIC_CSP =
-  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+  "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'";
 
 /** Build output named by its content hash (scripts/build-web.ts: `emit` and esbuild's `[hash]`): its bytes never change under its URL. */
 const HASHED_ASSET = /^assets\/[a-z]+\.[0-9A-Za-z]{8,10}\.(?:js|css)$/;

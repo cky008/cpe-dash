@@ -1171,7 +1171,7 @@ Phase 3 前端工程师在实现 Web 仪表盘时，**必须严格遵守以下�
    - 严禁引用 Google Fonts、unpkg、jsdelivr 等任何公网外部资源，确保断网诊断蜂窝故障时首屏 `< 50ms` 秒开渲染；建议首屏 JS+CSS Gzip 总体积控制在 `< 80 KB` 以内（2026-11-02 起，原为 60 KB）。
 3. **严格 CSP 响应头兼容要求**：
    - 后端静态资源默认下发严格内容安全策略：
-     `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`
+     `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`
    - **注意**：`script-src 'self'` **禁止 HTML 内联 `<script>` 与 `eval()`**！所有前端编译后的脚本必须作为外部同源静态文件（如 `<script type="module" src="/assets/app.js"></script>`）引入。
 4. **原生双语 (`zh-CN` / `en`) 对齐**：
    - 可直接调用 `GET /api/i18n/zh-CN` 与 `GET /api/i18n/en`（或复用 [`locales/`](../../locales/) 词条命名空间），确保前后端状态提示、避让横幅与告警文案 100% 同构。
