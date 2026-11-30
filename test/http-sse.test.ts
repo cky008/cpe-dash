@@ -43,7 +43,7 @@ import type { AppConfig } from "../src/types.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 import { mockConnection } from "./helpers/connection.ts";
 import { testHttpServer } from "./helpers/http-server.ts";
-import { selfSignedCertificate } from "./helpers/self-signed.ts";
+import { selfSignedCertificate, serialNumber } from "./helpers/self-signed.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 function rawHttpRequest(opts: {
@@ -685,6 +685,15 @@ describe("FengSuiHttpServer over HTTPS (TLS_CERT_FILE / TLS_KEY_FILE)", () => {
       assert.equal(plainStatus.authenticated, false, "nor does the HTTPS cookie over plain HTTP");
     } finally {
       await fx.cleanup();
+    }
+  });
+
+  it("gives the test certificates a serial number DER accepts, so OpenSSL never refuses one", () => {
+    // A leading 0x00 before a byte below 0x80 is illegal padding: about one random serial in 512 had it
+    for (let i = 0; i < 4096; i++) {
+      const serial = serialNumber();
+      assert.equal(serial.length, 8);
+      assert.ok(serial[0] !== 0 && (serial[0] ?? 0) < 0x80, `serial ${serial.toString("hex")} starts with a byte DER allows`);
     }
   });
 

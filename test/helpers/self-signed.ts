@@ -42,13 +42,24 @@ export interface SelfSigned {
   fingerprint256: string;
 }
 
+/**
+ * A positive 64-bit serial number whose first byte is never zero. A random one could start with 0x00 followed by a
+ * byte below 0x80, which DER forbids as padding; OpenSSL then refuses the whole certificate
+ * (`ERR_OSSL_ASN1_ILLEGAL_PADDING`), about once in 512 certificates.
+ */
+export function serialNumber(): Buffer {
+  const serial = crypto.randomBytes(8);
+  serial[0] = ((serial[0] ?? 0) & 0x7f) | 0x01;
+  return serial;
+}
+
 export function selfSignedCertificate(commonName = "router.example", opts: { notBefore?: Date; notAfter?: Date } = {}): SelfSigned {
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
   const name = sequence(der(0x31, sequence(oid("2.5.4.3"), der(0x0c, Buffer.from(commonName, "utf8")))));
   const ecdsaWithSha256 = sequence(oid("1.2.840.10045.4.3.2"));
   const tbs = sequence(
     der(0xa0, integer(Buffer.from([2]))),
-    integer(crypto.randomBytes(8)),
+    integer(serialNumber()),
     ecdsaWithSha256,
     name,
     sequence(utcTime(opts.notBefore ?? new Date(Date.now() - 86_400_000)), utcTime(opts.notAfter ?? new Date(Date.now() + 365 * 86_400_000))),
