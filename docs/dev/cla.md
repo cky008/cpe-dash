@@ -7,10 +7,11 @@
 ## 一次性设置
 
 1. **把协议放进 Gist。**CLA Assistant 只从 GitHub Gist 读协议文本。在 https://gist.github.com 新建一个 Gist，文件名 `CLA.md`，内容整份复制仓库里的 [`CLA.md`](../../CLA.md)。公开或私密都可以。
-2. **登录 CLA Assistant。**在 https://cla-assistant.io 用 GitHub 账号登录，按提示安装它的 GitHub App（README 推荐用 App，而不是旧的 OAuth 授权，API 限额更宽裕），只授权 `cky008/cpe-dash` 一个仓库就够了。
+2. **装 GitHub App，再登录面板。**先在 https://github.com/apps/cla-assistant 安装它的 GitHub App，只选 `cky008/cpe-dash` 一个仓库：以后在 PR 上留言、打状态的是它（README 推荐装，API 限额更宽裕）。登录 https://cla-assistant.io 不会提示安装 App，而是旧的 OAuth 授权：读写 Gist、读写 webhook 和提交状态、读组织和邮箱，**范围是整个账号**，进面板必须给；组织旁边的 Grant 不用点。第 4 步做完、App 能打状态（第 6 步）之后就撤销它。
 3. **关联仓库和协议。**点 Configure CLA，仓库选 `cky008/cpe-dash`，协议选第 1 步的 Gist，然后 Link。
 4. **免签名单。**编辑这个关联，在免签的用户名里填 `cky008` 和 `*[bot]`：作者不需要给自己签，Dependabot 这类机器人也签不了。
-5. **（可选）设为必需检查。**CLA Assistant 会在每个 PR 上报一个状态（名字一般是 `license/cla`，以第一个 PR 的检查列表为准）。想让没签的 PR 合并不了，就在仓库的规则集里把它加进必需的状态检查。
+5. **（可选）设为必需检查。**CLA Assistant 会在每个 PR 上报一个状态 `license/cla`。想让没签的 PR 合并不了，就在仓库的规则集里把它加进必需的状态检查；没有经过 PR、没有这个状态的提交也会被挡，直接推 `main` 前先想好。
+6. **撤销 OAuth 授权。**打开 `https://cla-assistant.io/check/cky008/cpe-dash?pullRequest=<PR 号>` 让它重查一个开着的 PR（浏览器会跳回 GitHub 首页），确认 `license/cla` 的创建者是 `cla-assistant[bot]`，再到 GitHub 的 Settings → Applications → Authorized OAuth Apps 撤销 CLA assistant（Installed GitHub Apps 里的那个留着），然后再重查一次。以后要进面板改设置，重新登录授权，改完再撤。
 
 设置好后，外部贡献者第一次提 PR，机器人会在 PR 下留言请他签；签过之后的 PR 不再问。在 CLA Assistant 的面板里能看到每个版本有谁签过。
 
