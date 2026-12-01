@@ -7,6 +7,7 @@ import {
   maskMacTail,
   maskPhoneNumber,
 } from "../../../src/privacy-mask.ts";
+import { replaceVerificationCode } from "../../../src/sms/otp.ts";
 
 /**
  * Display-side privacy mode (anti-screenshot). It uses the daemon's own masks (src/privacy-mask.ts),
@@ -48,7 +49,7 @@ export function displayValue(kind: SensitiveKind, value: string, masked: boolean
 /** Hide every occurrence of a verification code inside a message body. */
 export function maskCodeInText(text: string, code: string | null): string {
   if (!code || code.length < 3) return text;
-  return text.split(code).join("•".repeat(code.length));
+  return replaceVerificationCode(text, code, (written) => "•".repeat(written.length));
 }
 
 /**

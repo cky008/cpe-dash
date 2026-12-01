@@ -71,6 +71,11 @@ export type MessageView = (message: SmsMessageRecord) => SmsMessageRecord;
 
 const asStored: MessageView = (message) => message;
 
+/** The stored message with its code as this version finds it: one stored before may name none where this version sees one. */
+function withCode<T extends SmsMessageRecord>(message: T): T {
+  return { ...message, verificationCode: message.direction === "in" && typeof message.content === "string" ? extractVerificationCode(message.content) : null };
+}
+
 function defaultMeta(): SmsMirrorMeta {
   return { seeded: false, lastSyncAt: null, lastFullSyncAt: null, via: null, counters: null };
 }
@@ -120,10 +125,10 @@ export class SmsMirrorStore {
     this.#meta = defaultMeta();
     if (!parsed || parsed.version !== 1) return;
     for (const m of Array.isArray(parsed.messages) ? parsed.messages : []) {
-      if (m && typeof m.uid === "string") this.#messages.set(m.uid, m);
+      if (m && typeof m.uid === "string") this.#messages.set(m.uid, withCode(m));
     }
     for (const m of Array.isArray(parsed.trash) ? parsed.trash : []) {
-      if (m && typeof m.uid === "string" && typeof m.deletedAtIso === "string" && Number.isFinite(Date.parse(m.deletedAtIso))) this.#trash.set(m.uid, m);
+      if (m && typeof m.uid === "string" && typeof m.deletedAtIso === "string" && Number.isFinite(Date.parse(m.deletedAtIso))) this.#trash.set(m.uid, withCode(m));
     }
     for (const uid of Array.isArray(parsed.notified) ? parsed.notified : []) {
       if (typeof uid === "string") this.#notified.add(uid);

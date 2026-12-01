@@ -15,7 +15,7 @@ With a SIM card inserted, the router can send and receive SMS messages. FengSui 
 FengSui reads the router's SMS count every 5 seconds, syncs only when there are new messages, and performs a full reconciliation every 30 minutes. On initial launch, existing messages on the router are treated as history and do not trigger notifications.
 
 - **Threads**: The same number is grouped into one conversation thread however it is written (with a UK SIM, `07700900123` and `+447700900123`), sorted chronologically.
-- **Verification codes**: Automatically detected and copied with a single click.
+- **Verification codes**: Automatically detected and copied with a single click, also one written in halves (`123-456`) or with letters (`7Q3DH`); `123-456` is copied as `123456`.
 - **Multipart messages**: Multi-segment messages received in parts are merged into a single display.
 - **Back on a phone**: after you open a conversation on a phone, the system Back gesture or key returns to the list instead of leaving the console.
 - **Privacy toggle**: The eye icon in the header can hide both numbers and message bodies, useful for screenshots or screencasting.

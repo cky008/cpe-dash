@@ -565,7 +565,7 @@ export type AlertCode =
   - `index`：CPE 存储索引（删除后可能被复用，前端请使用 uid）
   - `date`："yyyy-MM-dd HH:mm:ss"（路由器本地时间）
   - `smstat`："0" 未读、"1" 已读、"3"/"4" 发件
-  - `verificationCode`：自动提取的验证码
+  - `verificationCode`：自动提取的验证码：4–8 位数字（正文里写成 `123-456` 的也去掉中间的横线或空格），或 5–10 位大写字母加数字（照正文的写法）
   - `codeHidden`：只出现在令牌和智能体读到的副本里：这条短信有验证码，但烽燧收到它已超过 10 分钟（或是首次同步时就在路由器上、或在烽燧重启前收到），验证码已从 `content` 换成 `[code hidden]`，`verificationCode` 为 `null`。控制台和 Telegram 照常看到全部验证码
   - `pending`：发送后尚未从 CPE 回读的临时记录，下次同步时替换
   - `localOnly`：从「最近删除」恢复：路由器上已删除，只有烽燧保存（v1.8.0）

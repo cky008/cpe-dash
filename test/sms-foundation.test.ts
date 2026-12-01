@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { maskPhoneNumber } from "../src/sanitize.ts";
 import { parseSmsMessageBlock } from "../src/protocols/hilink/sms.ts";
-import { extractVerificationCode } from "../src/sms/otp.ts";
+import { HIDDEN_CODE, extractVerificationCode, hideVerificationCode } from "../src/sms/otp.ts";
 import { MAX_SMS_SEGMENTS, SMS_TEXT_MODE_7BIT, SMS_TEXT_MODE_UCS2, detectSmsTextMode } from "../src/sms/text-mode.ts";
 import {
   COUNTRY_DIAL_CODES,
@@ -83,11 +83,67 @@ describe("SMS codec: GSM-7 / UCS-2 segmentation, OTP extraction and message bloc
     assert.equal(extractVerificationCode(""), null);
   });
 
+  it("reads a code however the sender wrote it: with a full stop after it, in two halves, with letters, tied to a site", () => {
+    const codes: Array<[string, string]> = [
+      ["Your Apple Account Code is: 123456. Don't share it with anyone.", "123456"],
+      ["Your code arrived.\n@example.com #123456 %example.com", "123456"],
+      ["Your Revolut code is 123-456. Never share it", "123456"],
+      ["123-456 is your Revolut code", "123456"],
+      ["Revolut verification: 123-456", "123456"],
+      ["Your code is 123 456", "123456"],
+      ["Your code: 1234\u20115678", "12345678"],
+      ["G-123456 is your Google verification code.", "123456"],
+      ["Use code G-123456 to sign in", "123456"],
+      ["Your Steam verification code is 7Q3DH", "7Q3DH"],
+      ["Your Steam code is: BCDFG", "BCDFG"],
+      ["7Q3DH is your Steam code", "7Q3DH"],
+      ["您的 Steam 验证码：7Q3DH，请勿转发", "7Q3DH"],
+      ["Your code is AB12-CD34", "AB12-CD34"],
+      ["验证码是：123456，请勿泄露", "123456"],
+      ["验证码【123456】", "123456"],
+      ["验证码：2026年11月30日前有效，您的验证码为 8842", "8842"],
+      ["Your code 4821 2026-10-30 18:30", "4821"],
+    ];
+    for (const [text, code] of codes) assert.equal(extractVerificationCode(text), code, text);
+  });
+
+  it("takes no offer code, address, word, date, size, amount or phone number for a verification code", () => {
+    const none = [
+      "Use code SAVE20 for 20% off",
+      "Your promo code is SAVE20",
+      "Your Eircode is D02XY45",
+      "Your postal code is D02XY45",
+      "Your code is INVALID. Try again",
+      "YOUR CODE IS READY",
+      "Your verification is complete. Valid until 30 Nov 2026.",
+      "Verify by 30/11/2026.",
+      "Verify your plan: 5000 MB left",
+      "code: your bill is 1234.56 euro",
+      "Verify: call 555-123-4567",
+      "Call 01 234-567 to verify",
+    ];
+    for (const text of none) assert.equal(extractVerificationCode(text), null, text);
+  });
+
+  it("hides a code wherever the text has it, in one run or in halves", () => {
+    const content = "Your Revolut code is 123-456 (123 456).\n@revolut.com #123456";
+    const hidden = hideVerificationCode({ content, verificationCode: extractVerificationCode(content) });
+    assert.equal(hidden.content, `Your Revolut code is ${HIDDEN_CODE} (${HIDDEN_CODE}).\n@revolut.com #${HIDDEN_CODE}`);
+    assert.deepEqual([hidden.verificationCode, hidden.codeHidden], [null, true]);
+    assert.equal(hideVerificationCode({ content: "Code ab12-cd34 and AB12CD34", verificationCode: "AB12-CD34" }).content, `Code ${HIDDEN_CODE} and ${HIDDEN_CODE}`);
+    assert.equal(hideVerificationCode({ content: "a.c(4 abc4", verificationCode: "a.c(4" }).content, `${HIDDEN_CODE} abc4`, "a stored code is text, not a pattern");
+  });
+
   it("bounds OTP regex work on oversized untrusted sender text (ReDoS guard)", () => {
     const hostile = `code ${" ".repeat(200_000)}x`;
     const started = performance.now();
     assert.equal(extractVerificationCode(hostile), null);
     assert.ok(performance.now() - started < 500);
+    for (const text of ["code is ".repeat(300), "code: : : ".repeat(250), "@a.".repeat(700), `code ${"1-".repeat(1_000)}`, `code ${"A1".repeat(1_000)}`, `${"20 nov ".repeat(290)}code`]) {
+      const from = performance.now();
+      extractVerificationCode(text);
+      assert.ok(performance.now() - from < 500, text.slice(0, 12));
+    }
     // A code beyond the scan window is ignored rather than scanned
     assert.equal(extractVerificationCode(`${"a".repeat(5_000)} verification code 99887766`), null);
   });

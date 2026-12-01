@@ -15,6 +15,7 @@ describe("web core: privacy mode", () => {
     assert.equal(maskValue("otp", " "), "");
     assert.equal(displayValue("ip", "198.51.100.42", false), "198.51.100.42");
     assert.equal(maskCodeInText("Code 482913, again 482913", "482913"), "Code ••••••, again ••••••");
+    assert.equal(maskCodeInText("Code 123-456, or 123 456", "123456"), "Code •••••••, or •••••••", "written in halves");
     assert.equal(maskCodeInText("Code 12", "12"), "Code 12");
     assert.equal(maskCodeInText("plain", null), "plain");
   });

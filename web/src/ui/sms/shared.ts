@@ -1,5 +1,5 @@
 import type { ContactRecord, CountryDialInfo, SenderInfo } from "../../../../src/api-contract.ts";
-import { maskValue } from "../../core/privacy.ts";
+import { maskCodeInText, maskValue } from "../../core/privacy.ts";
 import { type TextSegment, initialsOf, linkifySegments } from "../../core/sms.ts";
 import { copyText } from "../clipboard.ts";
 import type { AppContext } from "../context.ts";
@@ -66,8 +66,7 @@ export function senderTitle(ctx: AppContext, sender: SenderInfo, contact: { name
 
 /** Message text with links as anchors and, in privacy mode, the verification code hidden. */
 export function messageBody(ctx: AppContext, content: string, code: string | null): Node[] {
-  let text = content;
-  if (code && ctx.privacy.isMasked(SMS_SCOPE)) text = text.split(code).join("•".repeat(code.length));
+  const text = ctx.privacy.isMasked(SMS_SCOPE) ? maskCodeInText(content, code) : content;
   return linkifySegments(text).map((segment: TextSegment) =>
     segment.href
       ? h("a", { attrs: { href: segment.href, target: "_blank", rel: "noopener noreferrer nofollow" }, class: "break-all" }, segment.text)

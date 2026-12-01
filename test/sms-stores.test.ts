@@ -347,6 +347,28 @@ describe("SmsMirrorStore: CPE mirror, notification cursor and thread views", () 
     assert.deepEqual(junk.listTrash().map((m) => m.content), ["Dinner at 7?"]);
   });
 
+  it("looks for the code again in messages an earlier version stored without one", async () => {
+    const { mirror, cipher, contacts } = makeStores();
+    mirror.ingest(
+      [
+        wire({ index: 1, phone: "Revolut", content: "Your Revolut code is 123-456", date: "2026-10-29 09:00:00" }),
+        wire({ index: 2, phone: "Steam", content: "Your Steam code is 7Q3DH", date: "2026-10-29 09:01:00" }),
+        wire({ index: 3, phone: "+353830000001", content: "code is 123-456", date: "2026-10-29 09:02:00", direction: "out" }),
+      ],
+      "incremental"
+    );
+    mirror.trash(mirror.list().filter((m) => m.index === 2).map((m) => m.uid), "2026-10-29T10:00:00.000Z");
+    await mirror.flush();
+    const stored = JSON.parse(JSON.stringify(cipher.readJsonFileOrQuarantine(mirror.filePath))) as { messages: Array<{ verificationCode: string | null }>; trash: Array<{ verificationCode: string | null }> };
+    for (const m of [...stored.messages, ...stored.trash]) m.verificationCode = null;
+    fs.writeFileSync(mirror.filePath, cipher.serializeJson(stored));
+
+    const again = new SmsMirrorStore({ filePath: mirror.filePath, cipher, defaultCountryCode: "+353", contacts });
+    again.load();
+    assert.deepEqual(again.list().map((m) => [m.index, m.verificationCode]), [[3, null], [1, "123456"]]);
+    assert.deepEqual(again.listTrash().map((m) => m.verificationCode), ["7Q3DH"]);
+  });
+
   it("groups threads across number spellings with filters, search, contact names and brand hints", () => {
     const { mirror, contacts } = makeStores();
     contacts.upsert({ phone: "0830000001", name: "Aoife", note: "neighbour" });

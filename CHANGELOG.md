@@ -9,6 +9,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **Password sign-in can be turned off, and nothing you set can lock you out.** With an account linked you can keep the password as well, or use linked accounts only. The console refuses a change that would leave you no sign-in of your own, and lets you turn the password off only from a session a linked account signed in. A reset code from `cpe-dash reset-login` or Telegram `/reset` still gets you in whatever is set: alone it signs you in, and with a new password it turns password sign-in back on.
 - **Open access for a private network (off by default).** For a console reached only over Tailscale or another private network, chosen networks can enter without signing in: Tailscale's ranges by default, private LAN ranges or your own CIDR blocks if you add them. A session that came in this way still needs the console password to change how the console is signed in to. A request that comes through a reverse proxy not listed in `TRUSTED_PROXIES` is never let in this way. Tokens and MCP are not affected by any of this: they need their token as before.
 
+### Fixed
+- **Verification codes that were shown in clear.** A code with a full stop right after it (Apple's "Account Code is: 123456."), one written in halves (Revolut's `123-456`) and one with letters (Steam's `7Q3DH`) were not recognised: privacy mode left them readable, tokens and AI agents could read them after the ten minutes, and there was nothing to copy. They are now, in messages already stored too, and the line that ties a code to a site (`@example.com #123456`) is read as well. A code is hidden in every way the text writes it, and `123-456` is copied as `123456`. A date such as "30 Nov 2026" and an offer code such as `SAVE20` are not taken for one.
+
 ## [1.10.1] — 2026-11-30
 
 ### Highlights
