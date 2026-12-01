@@ -772,7 +772,11 @@ describe("signing in with a linked GitHub account", () => {
       assert.match(csp, /default-src 'none'/);
       assert.ok(!csp.includes("sandbox"));
       assert.ok(html.includes(`action="https://github.com/settings/apps/new?state=${state}"`));
-      const manifest = JSON.parse(/name="manifest" value="([^"]*)"/.exec(html)?.[1]?.replaceAll("&quot;", '"').replaceAll("&amp;", "&") ?? "{}") as Record<string, unknown>;
+      const unescape = (text: string): string => text.replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+      const manifest = JSON.parse(unescape(/name="manifest" value="([^"]*)"/.exec(html)?.[1] ?? "{}")) as Record<string, unknown>;
+      // The page is written from the daemon's own copy of the state: what the address carries besides it goes nowhere
+      const tampered = await (await fetch(`${f.baseUrl}${pageUrl}&state=%22%3E%3Cscript%3Ealert(1)%3C/script%3E`, { headers: { Cookie: oauth }, redirect: "manual" })).text();
+      assert.ok(!tampered.includes("<script>alert"), "nothing of the address is reflected");
       assert.equal(manifest["redirect_url"], `${f.baseUrl}/api/auth/oauth/github/created`);
       assert.deepEqual(manifest["callback_urls"], [`${f.baseUrl}/api/auth/oauth/github/callback`]);
       assert.equal((await f.send("GET", pageUrl)).location, "/?signin=expired", "another browser gets no page");

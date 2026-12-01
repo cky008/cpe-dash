@@ -86,6 +86,8 @@ export interface SignInRoutesOptions {
 }
 
 interface PendingRoundTrip {
+  /** The round trip's own name, as the daemon drew it: what a page is filled from, never the copy a request carries. */
+  state: string;
   provider: RoundTripProvider;
   /** OpenID Connect: the nonce the ID token must carry. */
   oidcNonce: string;
@@ -97,6 +99,11 @@ interface PendingRoundTrip {
   intent: "sign-in" | "link" | "create";
   sessionId: string | null;
   expiresAtMs: number;
+}
+
+/** Text for an HTML attribute or element: the five characters that could end either one. */
+function htmlText(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
 function sha256(value: string): Buffer {
@@ -232,7 +239,7 @@ export class SignInRoutes {
     const oidcNonce = crypto.randomBytes(16).toString("hex");
     const { verifier, challenge } = pkcePair();
     const redirectUri = `${this.#origin(request)}${provider === "github" ? GITHUB_CALLBACK_PATH : OIDC_CALLBACK_PATH}`;
-    this.#pending.set(state, { provider, oidcNonce, nonceHash: sha256(nonce), verifier, redirectUri, bucketKey: request.bucketKey, intent, sessionId, expiresAtMs: nowMs + STATE_TTL_MS });
+    this.#pending.set(state, { state, provider, oidcNonce, nonceHash: sha256(nonce), verifier, redirectUri, bucketKey: request.bucketKey, intent, sessionId, expiresAtMs: nowMs + STATE_TTL_MS });
     return { state, cookie: this.#stateCookie(nonce, STATE_TTL_MS / 1000, request.isHttps), challenge, redirectUri, oidcNonce };
   }
 
@@ -274,14 +281,15 @@ export class SignInRoutes {
     const entry = this.#takePending(request, true);
     if (!entry || entry.intent !== "create") return this.#redirect(request.res, "/?signin=expired", []);
     const origin = this.#origin(request);
-    const state = request.searchParams.get("state") ?? "";
     const manifest = githubAppManifest({ origin, callbackUrl: entry.redirectUri, redirectUrl: `${origin}${GITHUB_CREATED_PATH}`, suffix: crypto.randomBytes(3).toString("hex") });
-    const escaped = JSON.stringify(manifest).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+    // Nothing of the request is written into the page as it came: the state is the daemon's own copy, and every value is escaped
+    const action = htmlText(`${GITHUB_APP_REGISTER_URL}?state=${entry.state}`);
+    const escaped = htmlText(JSON.stringify(manifest));
     const nonce = crypto.randomBytes(16).toString("base64");
     const html =
       `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>FengSui</title>` +
       `<body style="font:16px system-ui,sans-serif;margin:3rem auto;max-width:30rem;padding:0 1rem">` +
-      `<form method="post" action="${GITHUB_APP_REGISTER_URL}?state=${state}"><input type="hidden" name="manifest" value="${escaped}">` +
+      `<form method="post" action="${action}"><input type="hidden" name="manifest" value="${escaped}">` +
       `<p>Continuing to GitHub to create the sign-in app for this console… / 正在前往 GitHub 创建登录应用…</p><button type="submit">Continue / 继续</button></form>` +
       `<script nonce="${nonce}">document.forms[0].submit()</script></html>`;
     request.res.writeHead(200, {
