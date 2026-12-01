@@ -102,7 +102,11 @@ function fakeAccess(teamDomain = TEAM) {
   return { fetchImpl, sign, state };
 }
 
-const ISSUER = "https://id.example.com/application/o/fengsui";
+/** As Authentik writes its issuers: with a slash at the end, which is part of the issuer. */
+const ISSUER = "https://id.example.com/application/o/fengsui/";
+/** A second application of the same service, and one of a service that writes its issuer without the slash (Keycloak). */
+const OTHER_ISSUER = "https://id.example.com/application/o/other/";
+const REALM_ISSUER = "https://id.example.com/realms/demo";
 const OIDC = { name: "Authentik", issuer: ISSUER, clientId: "fengsui-console", clientSecret: "test_oidc_secret_0000" };
 
 /** A sign-in service that speaks OpenID Connect: its discovery document, keys, and a token endpoint where each code is a person. */
@@ -130,8 +134,10 @@ function fakeOidc(people: Record<string, Record<string, unknown>> = { code_of_ow
   };
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    if (url === `${ISSUER}/.well-known/openid-configuration`) {
-      return json(state.discoveryStatus, { issuer: ISSUER, authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/token", jwks_uri: "https://id.example.com/jwks", ...state.discovery });
+    // One discovery document per issuer, at the issuer without its terminating slash, as the specification has it
+    const named = [ISSUER, OTHER_ISSUER, REALM_ISSUER].find((issuer) => url === `${issuer.endsWith("/") ? issuer.slice(0, -1) : issuer}/.well-known/openid-configuration`);
+    if (named) {
+      return json(state.discoveryStatus, { issuer: named, authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/token", jwks_uri: "https://id.example.com/jwks", ...state.discovery });
     }
     if (url === "https://id.example.com/jwks") {
       return json(200, { keys: state.keys ?? [{ ...rsa.publicKey.export({ format: "jwk" }), kid: "rsa-1", use: "sig" }, { ...ec.publicKey.export({ format: "jwk" }), kid: "ec-1" }, { kty: "RSA", kid: "enc", use: "enc", n: "AQAB", e: "AQAB" }, { kty: "oct", kid: "x" }] });
@@ -175,12 +181,17 @@ describe("sign-in settings: what is valid (src/sign-in.ts)", () => {
   });
 
   it("reads an OpenID Connect setup: an HTTPS issuer, and the saved secret kept for the same client", () => {
+    // The slash at the end is the service's to decide, and is kept as written
     assert.equal(normalizeIssuer(" https://id.example.com/application/o/fengsui/ "), ISSUER);
+    assert.equal(normalizeIssuer("https://id.example.com/application/o/fengsui"), "https://id.example.com/application/o/fengsui");
     assert.equal(normalizeIssuer("https://accounts.example.com"), "https://accounts.example.com");
+    assert.equal(normalizeIssuer("https://tenant.example.com/"), "https://tenant.example.com/");
+    assert.equal(normalizeIssuer("HTTPS://ID.Example.com/realms/demo"), REALM_ISSUER);
     for (const bad of ["http://id.example.com", "https://user:pw@id.example.com", "https://id.example.com/?x=1", "https://id.example.com/#f", "not a url", `https://id.example.com/${"a".repeat(300)}`]) {
       assert.equal(normalizeIssuer(bad), null, bad);
     }
-    assert.deepEqual(readOidcConfig({ ...OIDC, issuer: `${ISSUER}/` }, null), OIDC);
+    assert.deepEqual(readOidcConfig({ ...OIDC, issuer: ` ${ISSUER} ` }, null), OIDC);
+    assert.equal(sanitizeSignInState({ oidc: { ...OIDC, issuer: "https://tenant.example.com/" } }).oidc?.issuer, "https://tenant.example.com/");
     assert.deepEqual(readOidcConfig({ ...OIDC, clientSecret: "" }, OIDC), OIDC);
     assert.throws(() => readOidcConfig({ ...OIDC, clientSecret: "", clientId: "another-client" }, OIDC), /client secret/);
     assert.throws(() => readOidcConfig({ ...OIDC, name: " " }, null), /"name"/);
@@ -396,7 +407,7 @@ describe("any OpenID Connect service (src/sign-in-providers.ts)", () => {
     const check = async (change: (idp: ReturnType<typeof fakeOidc>) => void): Promise<void> => {
       const idp = fakeOidc();
       change(idp);
-      await new OidcClient({ fetchImpl: idp.fetchImpl }).check(OIDC);
+      await new OidcClient({ fetchImpl: idp.fetchImpl }).resolveIssuer(OIDC.issuer);
     };
     await check(() => undefined);
     await assert.rejects(check((idp) => (idp.state.discovery = { issuer: "https://evil.example.com" })), refused(/not this issuer's/));
@@ -404,6 +415,26 @@ describe("any OpenID Connect service (src/sign-in-providers.ts)", () => {
     await assert.rejects(check((idp) => (idp.state.discovery = { jwks_uri: "not a url" })), refused(/not this issuer's/));
     await assert.rejects(check((idp) => (idp.state.discovery = { authorization_endpoint: 5 })), refused(/not this issuer's/));
     await assert.rejects(check((idp) => (idp.state.discoveryStatus = 404)), unreachable(/check the issuer URL/));
+  it("saves an issuer as the service writes it, with its slash at the end or without, and compares it exactly from then on", async () => {
+    const idp = fakeOidc();
+    idp.state.nonce = "n-1";
+    const client = new OidcClient({ fetchImpl: idp.fetchImpl });
+    // Typed with a slash too few or too many: the same document at the same address, saved in the service's spelling
+    assert.equal(await client.resolveIssuer("https://id.example.com/application/o/fengsui"), ISSUER);
+    assert.equal(await client.resolveIssuer(ISSUER), ISSUER);
+    assert.equal(await client.resolveIssuer(`${REALM_ISSUER}/`), REALM_ISSUER);
+    assert.equal(await client.resolveIssuer(REALM_ISSUER), REALM_ISSUER);
+    await assert.rejects(client.resolveIssuer(`${ISSUER}/`), unreachable(/check the issuer URL/), "two slashes are another address");
+    // A service whose issuer ends in a slash signs in: the document and the token both carry it
+    assert.equal((await client.identity(OIDC, { ...grant, code: "code_of_owner" })).subject, `${ISSUER} u-1001`);
+    // Once saved, nothing is forgiven: a setup that lost the slash is not this issuer's
+    const fresh = new OidcClient({ fetchImpl: idp.fetchImpl });
+    await assert.rejects(fresh.identity({ ...OIDC, issuer: "https://id.example.com/application/o/fengsui" }, { ...grant, code: "code_of_owner" }), refused(/not this issuer's \(it names https:\/\/id\.example\.com\/application\/o\/fengsui\/;/));
+    await assert.rejects(fresh.resolveIssuer(OTHER_ISSUER.replace("other", "fengsui/x")), unreachable(/check the issuer URL/));
+    const nameless = (async () => json(200, { authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/token", jwks_uri: "https://id.example.com/jwks" })) as typeof fetch;
+    await assert.rejects(new OidcClient({ fetchImpl: nameless }).resolveIssuer(ISSUER), refused(/it names no issuer/));
+  });
+
     // The document is read once an hour, the keys again only for a key ID the cache lacks (and then not every time)
     const idp = fakeOidc();
     idp.state.nonce = "n-1";
@@ -874,7 +905,8 @@ describe("signing in with any OpenID Connect service", () => {
       assert.equal(unknown.body["errorCode"], "SIGN_IN_PROVIDER_FAILED");
       assert.equal(f.settings.signIn.oidc, null);
 
-      const saved = await f.send("POST", "/api/console/sign-in/oidc", { cookie, body: OIDC });
+      // Typed without the slash the service's issuer ends in: saved as the service writes it, or its tokens would never match
+      const saved = await f.send("POST", "/api/console/sign-in/oidc", { cookie, body: { ...OIDC, issuer: "https://id.example.com/application/o/fengsui" } });
       assert.equal(saved.status, 200);
       assert.deepEqual(saved.body["oidc"], { name: "Authentik", issuer: ISSUER, clientId: OIDC.clientId, callbackUrl: `${f.baseUrl}/api/auth/oauth/oidc/callback` });
       assert.ok(!JSON.stringify(saved.body).includes(OIDC.clientSecret));
@@ -910,7 +942,7 @@ describe("signing in with any OpenID Connect service", () => {
       // A session of the linked account may turn the password off; then the setup cannot go, nor change issuer
       assert.equal((await f.send("POST", "/api/console/sign-in/password", { cookie: session, body: { enabled: false } })).status, 200);
       assert.equal((await f.send("POST", "/api/console/sign-in/oidc", { cookie: session, body: { remove: true } })).body["errorCode"], "WOULD_LOCK_OUT");
-      assert.equal((await f.send("POST", "/api/console/sign-in/oidc", { cookie: session, body: { ...OIDC, issuer: "https://other.example.com" } })).body["errorCode"], "WOULD_LOCK_OUT");
+      assert.equal((await f.send("POST", "/api/console/sign-in/oidc", { cookie: session, body: { ...OIDC, issuer: OTHER_ISSUER } })).body["errorCode"], "WOULD_LOCK_OUT");
       assert.equal((await f.send("POST", "/api/console/sign-in/password", { cookie: session, body: { enabled: true } })).status, 200);
       const again = await f.passwordSession();
       const removed = await f.send("POST", "/api/console/sign-in/oidc", { cookie: again, body: { remove: true } });

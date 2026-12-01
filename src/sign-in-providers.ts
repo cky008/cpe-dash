@@ -276,6 +276,11 @@ interface OidcMetadata {
   secretInBody: boolean;
 }
 
+function notThisIssuers(issuer: string, named: unknown): SignInProviderError {
+  const says = typeof named === "string" ? `it names ${cleanIdentityLabel(named).slice(0, 120)}` : "it names no issuer";
+  return new SignInProviderError("refused", `The discovery document at ${issuer} is not this issuer's (${says}; the issuer must match exactly, and every endpoint must be HTTPS)`);
+}
+
 function httpsUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
@@ -302,21 +307,41 @@ export class OidcClient {
     this.#now = opts.now ?? Date.now;
   }
 
+  /** The issuer's discovery document: the issuer it names itself, and where it says its endpoints are. */
+  async #readDiscovery(issuer: string): Promise<{ named: string; metadata: OidcMetadata }> {
+    // As the specification has it: one terminating slash is removed before the well-known path is added
+    const base = issuer.endsWith("/") ? issuer.slice(0, -1) : issuer;
+    const res = await providerFetch(this.#fetch, `${base}/.well-known/openid-configuration`, { method: "GET", headers: { Accept: "application/json" } });
+    if (!res.ok) throw new SignInProviderError("unreachable", `${issuer} has no OpenID Connect discovery document (HTTP ${res.status}): check the issuer URL`);
+    const body = await readJsonObject(res);
+    const named = body["issuer"];
+    const [authorizationEndpoint, tokenEndpoint, jwksUri] = [httpsUrl(body["authorization_endpoint"]), httpsUrl(body["token_endpoint"]), httpsUrl(body["jwks_uri"])];
+    if (typeof named !== "string" || !authorizationEndpoint || !tokenEndpoint || !jwksUri) throw notThisIssuers(issuer, named);
+    const methods = body["token_endpoint_auth_methods_supported"];
+    const secretInBody = Array.isArray(methods) && methods.includes("client_secret_post") && !methods.includes("client_secret_basic");
+    return { named, metadata: { fetchedAtMs: this.#now(), authorizationEndpoint, tokenEndpoint, jwksUri, secretInBody } };
+  }
+
   async #discover(issuer: string): Promise<OidcMetadata> {
     const cached = this.#metadata.get(issuer);
     if (cached && this.#now() - cached.fetchedAtMs < KEYS_TTL_MS) return cached;
-    const res = await providerFetch(this.#fetch, `${issuer}/.well-known/openid-configuration`, { method: "GET", headers: { Accept: "application/json" } });
-    if (!res.ok) throw new SignInProviderError("unreachable", `${issuer} has no OpenID Connect discovery document (HTTP ${res.status}): check the issuer URL`);
-    const body = await readJsonObject(res);
-    const [authorizationEndpoint, tokenEndpoint, jwksUri] = [httpsUrl(body["authorization_endpoint"]), httpsUrl(body["token_endpoint"]), httpsUrl(body["jwks_uri"])];
-    // The document must be the issuer's own: one that names another issuer is not followed
-    if (body["issuer"] !== issuer || !authorizationEndpoint || !tokenEndpoint || !jwksUri) {
-      throw new SignInProviderError("refused", `The discovery document at ${issuer} is not this issuer's (the issuer must match exactly, and every endpoint must be HTTPS)`);
-    }
-    const methods = body["token_endpoint_auth_methods_supported"];
-    const metadata: OidcMetadata = { fetchedAtMs: this.#now(), authorizationEndpoint, tokenEndpoint, jwksUri, secretInBody: Array.isArray(methods) && methods.includes("client_secret_post") && !methods.includes("client_secret_basic") };
+    const { named, metadata } = await this.#readDiscovery(issuer);
+    // The document must be the issuer's own, character for character: one that names another issuer is not followed
+    if (named !== issuer) throw notThisIssuers(issuer, named);
     this.#metadata.set(issuer, metadata);
     return metadata;
+  }
+
+  /**
+   * Reach the issuer and read its discovery document: what saving a setup checks. Returns the issuer as the
+   * service itself writes it, which is what gets saved: typed with a trailing slash too many or too few, it
+   * is the same document at the same address, and the service's spelling is the one its tokens carry.
+   */
+  async resolveIssuer(typed: string): Promise<string> {
+    const { named, metadata } = await this.#readDiscovery(typed);
+    if (named !== typed && named !== `${typed}/` && `${named}/` !== typed) throw notThisIssuers(typed, named);
+    this.#metadata.set(named, metadata);
+    return named;
   }
 
   async #signingKeys(jwksUri: string, wantedKid: string): Promise<TeamKeys> {
@@ -344,11 +369,6 @@ export class OidcClient {
     const keys: TeamKeys = { fetchedAtMs: nowMs, byKid };
     this.#keys.set(jwksUri, keys);
     return keys;
-  }
-
-  /** Reach the issuer and read its discovery document: what saving a setup checks. */
-  async check(config: Pick<OidcProviderConfig, "issuer">): Promise<void> {
-    await this.#discover(config.issuer);
   }
 
   /** Where the browser goes to sign in. Asks for who the person is (`openid email profile`) and nothing else. */

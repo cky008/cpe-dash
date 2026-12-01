@@ -103,16 +103,22 @@ export function normalizeTeamDomain(raw: string): string | null {
 
 const OIDC_TEXT = /^[\x21-\x7e]{1,512}$/;
 
-/** An issuer as stored: `https://host[/path]`, nothing else (no credentials, query or fragment), without a trailing slash. */
+/**
+ * An issuer as stored: `https://host[/path]`, nothing else (no credentials, query or fragment). A trailing
+ * slash is kept as written: it is part of the issuer for some services (Authentik, Auth0) and not for others
+ * (Google), and the discovery document and every ID token are compared with it character for character.
+ */
 export function normalizeIssuer(raw: string): string | null {
+  const text = raw.trim();
   let url: URL;
   try {
-    url = new URL(raw.trim());
+    url = new URL(text);
   } catch {
     return null;
   }
-  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || raw.length > 255) return null;
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash || text.length > 255) return null;
+  // The URL parser gives a bare host the path "/": only a slash that was written counts
+  return url.pathname === "/" && !text.endsWith("/") ? url.origin : `${url.origin}${url.pathname}`;
 }
 
 function oidcName(raw: unknown): string | null {

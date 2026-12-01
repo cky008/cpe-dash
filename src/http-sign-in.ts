@@ -597,11 +597,12 @@ export class SignInRoutes {
           audit?.record({ action: "sign-in.oidc", outcome: "applied", detail: "removed", actor: WEB });
           return ok();
         }
-        const config = readOidcConfig(body, state.oidc);
+        const typed = readOidcConfig(body, state.oidc);
+        // Saved only once the issuer answers with a discovery document of its own, and under the issuer as that
+        // document writes it (a trailing slash more or less than what was typed)
+        const config = { ...typed, issuer: await this.#oidc.resolveIssuer(typed.issuer) };
         // Another issuer's accounts do not carry over: the change must still leave a way in
         if (!this.#staysReachable(res, { ...state, oidc: config })) return true;
-        // Saved only once the issuer answers with a discovery document of its own
-        await this.#oidc.check(config);
         settings.setOidcProvider(config);
         audit?.record({ action: "sign-in.oidc", outcome: "applied", detail: `${config.name} (${new URL(config.issuer).host})`, actor: WEB });
         return ok();
