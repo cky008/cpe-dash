@@ -932,6 +932,40 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("keeps what was typed when a sign-in setup is not saved, and says why under the form", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "Sign-in");
+    const at = (name: string): string => `document.querySelector(${literal(`#settingsDialog [data-signin="${name}"]`)})`;
+    const type = (name: string, value: string): string => `(() => { const box = ${at(name)}; box.value = ${literal(value)}; box.dispatchEvent(new Event('input')); return true; })()`;
+    await page.waitUntil(`${at("oidc-save")} !== null`, "the sign-in panel");
+
+    // Another sign-in service, with an issuer that is no HTTPS address: refused before anything is asked of it
+    const typed = { "oidc-name": "Authentik", "oidc-issuer": "http://id.example.com", "oidc-clientId": "fengsui-console", "oidc-clientSecret": "a secret typed once" };
+    for (const [name, value] of Object.entries(typed)) await page.evaluate(type(name, value));
+    await page.evaluate(`${at("oidc-save")}.click(); true`);
+    await page.waitUntil(`${at("oidc-error")} !== null`, "the reason under the form");
+    assert.match(await page.evaluate<string>(`${at("oidc-error")}.textContent`), /Wrong Issuer/);
+    for (const [name, value] of Object.entries(typed)) assert.equal(await page.evaluate<string>(`${at(name)}.value`), value, name);
+    assert.equal(d.stack.settings.signIn.oidc, null, "nothing was saved");
+
+    // GitHub by hand is folded away under the one click; a save that is refused leaves it open, as typed
+    assert.equal(await page.evaluate<boolean>(`${at("github-auto")} !== null && ${at("github-manual")}.open === false`), true);
+    await page.evaluate(`${at("github-manual")}.querySelector('summary').click(); true`);
+    await page.waitUntil(`${at("github-manual")}.open === true`, "the by-hand form");
+    await page.evaluate(type("github-client-id", "x"));
+    await page.evaluate(type("github-client-secret", "a client secret typed once"));
+    await page.evaluate(`${at("github-save")}.click(); true`);
+    await page.waitUntil(`${at("github-error")} !== null`, "the reason under the GitHub form");
+    assert.match(await page.evaluate<string>(`${at("github-error")}.textContent`), /Wrong Client ID/);
+    assert.equal(await page.evaluate<boolean>(`${at("github-manual")}.open`), true);
+    assert.deepEqual(await page.evaluate<string[]>(`[${at("github-client-id")}.value, ${at("github-client-secret")}.value]`), ["x", "a client secret typed once"]);
+    // What was typed for the other service is still there too
+    assert.equal(await page.evaluate<string>(`${at("oidc-issuer")}.value`), "http://id.example.com");
+    assert.equal(d.stack.settings.signIn.github, null, "nothing was saved");
+    await closeDialogs(page);
+  });
+
   it("creates a token with its permissions, edits them, and sets the agents' switch and a self-healing window", async () => {
     const d = live();
     await signIn(page, d);

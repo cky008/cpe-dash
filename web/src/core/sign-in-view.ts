@@ -1,4 +1,5 @@
-import type { SignInMethods } from "../../../src/api-contract.ts";
+import type { ApiErrorEnvelope, SignInMethods } from "../../../src/api-contract.ts";
+import type { SettingsTextKey } from "../i18n/settings.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 
 /**
@@ -33,6 +34,7 @@ const RESULT_KEYS: Readonly<Record<string, MessageKey>> = {
   unknown: "login.signin_unknown",
   expired: "login.signin_expired",
   limited: "login.signin_limited",
+  credentials: "login.signin_credentials",
 };
 
 /** What to say about a round trip's result (`ok` needs no words; the rest, known or not, did not go through). */
@@ -57,4 +59,25 @@ export function takeSignInResult(search: string): { result: string | null; rest:
 export function autoEntry(methods: SignInMethods, signedOutHere: boolean): "open" | "access" | null {
   if (signedOutHere) return null;
   return methods.open ? "open" : methods.access ? "access" : null;
+}
+
+const PROBLEM_KEYS: Readonly<Record<NonNullable<ApiErrorEnvelope["signIn"]>["problem"], SettingsTextKey>> = {
+  name: "signin_problem_name",
+  issuer: "signin_problem_issuer",
+  "client-id": "signin_problem_client_id",
+  "client-secret": "signin_problem_client_secret",
+  unreachable: "signin_problem_unreachable",
+  "no-discovery": "signin_problem_no_discovery",
+  "not-issuer": "signin_problem_not_issuer",
+  endpoint: "signin_problem_endpoint",
+};
+
+/**
+ * The sentences that say why a sign-in setup was not saved, in the owner's language: the problem, and for an
+ * endpoint pasted as the issuer, the issuer the service's own document names (when the daemon could read it).
+ */
+export function signInProblemKeys(signIn: NonNullable<ApiErrorEnvelope["signIn"]>): SettingsTextKey[] {
+  const key = Object.hasOwn(PROBLEM_KEYS, signIn.problem) ? PROBLEM_KEYS[signIn.problem] : null;
+  if (!key) return [];
+  return signIn.problem === "endpoint" && signIn.issuer ? [key, "signin_problem_endpoint_issuer"] : [key];
 }

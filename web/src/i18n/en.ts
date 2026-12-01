@@ -34,6 +34,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "login.signin_failed": "The sign-in did not go through. Try again, or sign in another way",
   "login.signin_expired": "This sign-in timed out. Please try again",
   "login.signin_limited": "Too many failed attempts. Please try again later",
+  "login.signin_credentials": "The service turned down the Client ID or secret saved here: check them under Settings → Sign-in and save again",
   "login.signin_linked": "Account linked",
   "login.access_failed": "Couldn't enter through Cloudflare Access. Sign in another way",
   "login.back": "Back to sign-in",

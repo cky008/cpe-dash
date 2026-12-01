@@ -2,13 +2,15 @@ import type { LinkedIdentitySummary, SignInSettingsResponse } from "../../../src
 import { ApiError } from "../core/api.ts";
 import { formatAgo } from "../core/format.ts";
 import type { MessageParams } from "../core/i18n.ts";
+import { signInProblemKeys } from "../core/sign-in-view.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon } from "./dom.ts";
 
 /**
  * Settings → Sign-in, below the password: the accounts linked to the console (GitHub, Cloudflare
- * Access), the guided setup of each, password sign-in on or off, and open access for chosen networks.
+ * Access, any OpenID Connect service), the guided setup of each, password sign-in on or off, and open
+ * access for chosen networks.
  * It reads `/api/console/sign-in` and redraws itself after each change; the daemon decides what is
  * allowed (it never leaves the owner without a sign-in), this only says so in advance where it can.
  */
@@ -32,40 +34,83 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
   const host = h("section", { class: "space-y-4 border-t border-base-content/10 pt-4", data: { role: "sign-in" } });
   let state: SignInSettingsResponse | null = null;
   let busy = false;
-  /** What the owner typed and has not saved yet: kept across redraws. */
-  const draft = { clientId: "", clientSecret: "", editGithub: false, password: "", networks: null as string | null, oidc: null as { name: string; issuer: string; clientId: string; clientSecret: string } | null };
+  /**
+   * What the owner typed and has not saved yet: kept across redraws, and let go of only once it is saved (a
+   * setup that was refused stays as typed, with what to correct said next to it).
+   */
+  const draft = {
+    clientId: "",
+    clientSecret: "",
+    editGithub: false,
+    /** The by-hand GitHub form is open (it is folded away by default: one click does the same). */
+    manualGithub: false,
+    password: "",
+    networks: null as string | null,
+    oidc: null as { name: string; issuer: string; clientId: string; clientSecret: string } | null,
+    /** Why the form's last save was refused, and the issuer the service's own document names when the daemon could read it. */
+    error: null as { form: "github" | "oidc"; text: string; issuer: string | null } | null,
+  };
+  const mark = <T extends HTMLElement>(el: T, name: string): T => {
+    el.dataset["signin"] = name;
+    return el;
+  };
 
   const heading = (text: string): HTMLElement => h("div", { class: "fs-label" }, text);
   const small = (text: string, cls = "muted"): HTMLElement => h("p", { class: `text-xs leading-relaxed ${cls}` }, text);
 
-  const fail = (err: unknown): void => {
-    // The daemon's own sentence says exactly why (what would lock the owner out, what Access refused)
+  /** Why a change was refused: in the owner's language where the daemon named the problem, else its own sentence. */
+  const reasonOf = (err: unknown): string => {
     const envelope = err instanceof ApiError ? err.envelope : null;
+    if (envelope?.errorCode === "WRONG_PASSWORD") return t("signin_need_password");
+    const signIn = envelope?.signIn;
+    const named = signIn ? signInProblemKeys(signIn).map((key) => t(key, { endpoint: signIn.endpoint ?? "", issuer: signIn.issuer ?? "" })) : [];
+    if (named.length > 0) return named.join("");
+    // The daemon's own sentence says exactly why (what would lock the owner out, what Access refused)
     const own = envelope && ["WOULD_LOCK_OUT", "SIGN_IN_PROVIDER_FAILED", "SIGN_IN_METHOD_OFF", "VALIDATION_ERROR", "UNAUTHORIZED"].includes(envelope.errorCode);
-    ctx.toast(envelope?.errorCode === "WRONG_PASSWORD" ? t("signin_need_password") : own ? `${t("signin_refused")}${envelope.message}` : ctx.describeError(err), "error");
+    return own ? `${t("signin_refused")}${envelope.message}` : ctx.describeError(err);
   };
+  const fail = (err: unknown): void => ctx.toast(reasonOf(err), "error");
   /** An open-access session changes these settings only with the console password. */
   const needsPassword = (): boolean => state !== null && state.sessionVia === "open" && state.password.set;
   const withPassword = (body: object): object => (needsPassword() ? { ...body, password: draft.password } : body);
 
-  const change = (what: Parameters<AppContext["api"]["signInChange"]>[0], body: object, done: SettingsTextKey): void => {
-    if (busy) return;
+  /**
+   * Make a change; resolves to whether it was saved. A `form`'s refusal is said next to the form, which keeps
+   * what was typed; any other refusal is a passing notice.
+   */
+  const change = async (what: Parameters<AppContext["api"]["signInChange"]>[0], body: object, done: SettingsTextKey, form?: "github" | "oidc"): Promise<boolean> => {
+    if (busy) return false;
     busy = true;
+    draft.error = null;
     render();
-    void ctx.api
-      .signInChange(what, withPassword(body))
-      .then((next) => {
-        state = next;
-        ctx.toast(t(done), "success");
-      }, fail)
-      .finally(() => {
-        busy = false;
-        render();
-      });
+    try {
+      state = await ctx.api.signInChange(what, withPassword(body));
+      ctx.toast(t(done), "success");
+      return true;
+    } catch (err) {
+      if (form) draft.error = { form, text: reasonOf(err), issuer: (err instanceof ApiError ? err.envelope?.signIn?.issuer : undefined) ?? null };
+      else fail(err);
+      return false;
+    } finally {
+      busy = false;
+      render();
+    }
+  };
+  /** What a form's last save was refused for, under the form. */
+  const formError = (form: "github" | "oidc", useIssuer?: (issuer: string) => void): HTMLElement | null => {
+    const error = draft.error;
+    if (error?.form !== form) return null;
+    const issuer = error.issuer;
+    return h(
+      "div",
+      { class: "space-y-1.5", data: { signin: `${form}-error` } },
+      notice(error.text, "danger"),
+      issuer !== null && useIssuer ? button(t("signin_problem_use_issuer"), "btn-ghost btn-xs", () => useIssuer(issuer)) : null
+    );
   };
 
-  /** Follow a round trip to GitHub. The demo has no GitHub to go to (an empty address): its account is simply there. */
-  const toGithub = (begin: Promise<{ url: string }>): void => {
+  /** Follow a round trip to a provider. The demo has none to go to (an empty address): its account is simply there. */
+  const toProvider = (begin: Promise<{ url: string }>): void => {
     if (busy) return;
     busy = true;
     render();
@@ -94,7 +139,7 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
           tone: "warning",
         })
         .then((ok) => {
-          if (ok) change("identities/remove", { id: identity.id }, "signin_removed");
+          if (ok) void change("identities/remove", { id: identity.id }, "signin_removed");
         });
     });
     remove.disabled = busy;
@@ -119,14 +164,14 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
 
   const githubBlock = (s: SignInSettingsResponse): HTMLElement => {
     if (s.github.clientId !== null && !draft.editGithub) {
-      const link = button(t("signin_github_link"), "btn-primary", () => toGithub(ctx.api.signInLinkGithub(withPassword({}))));
+      const link = button(t("signin_github_link"), "btn-primary", () => toProvider(ctx.api.signInLinkGithub(withPassword({}))));
       link.disabled = busy;
       const edit = button(t("signin_edit"), "btn-ghost", () => {
         draft.editGithub = true;
         draft.clientId = s.github.clientId ?? "";
         render();
       });
-      const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => change("github", { remove: true }, "signin_saved"));
+      const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => void change("github", { remove: true }, "signin_saved"));
       remove.disabled = busy;
       return h(
         "div",
@@ -136,67 +181,96 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
         h("div", { class: "flex flex-wrap gap-2" }, link, edit, remove)
       );
     }
-    const clientId = input("text", draft.clientId, "off", "Ov23li…");
-    const clientSecret = input("password", draft.clientSecret, "off");
+    const clientId = mark(input("text", draft.clientId, "off", "Ov23li…"), "github-client-id");
+    const clientSecret = mark(input("password", draft.clientSecret, "off"), "github-client-secret");
     clientId.addEventListener("input", () => (draft.clientId = clientId.value));
     clientSecret.addEventListener("input", () => (draft.clientSecret = clientSecret.value));
-    const save = button(t("signin_save"), "btn-primary", () => {
-      change("github", { clientId: clientId.value.trim(), clientSecret: clientSecret.value.trim() }, "signin_saved");
-      draft.editGithub = false;
-      draft.clientSecret = "";
-    });
+    const save = mark(
+      button(t("signin_save"), "btn-primary", () => {
+        void change("github", { clientId: clientId.value, clientSecret: clientSecret.value }, "signin_saved", "github").then((saved) => {
+          // Only a setup that was saved lets go of what was typed
+          if (!saved) return;
+          Object.assign(draft, { editGithub: false, manualGithub: false, clientId: "", clientSecret: "" });
+          render();
+        });
+      }),
+      "github-save"
+    );
     save.disabled = busy;
     const register = h("a", { class: "btn btn-xs rounded-lg btn-ghost", attrs: { href: s.github.registerUrl, target: "_blank", rel: "noopener noreferrer" } }, t("signin_github_open"));
-    const auto = button(t("signin_github_auto"), "btn-primary", () => toGithub(ctx.api.signInCreateGithub(withPassword({}))));
-    auto.disabled = busy;
-    return h(
-      "div",
-      { class: "space-y-2" },
-      heading("GitHub"),
-      // One click when nothing is set up yet; editing an existing setup is the manual form
-      ...(draft.editGithub ? [] : [small(t("signin_github_auto_note")), auto]),
+    const manual = [
       small(t("signin_github_manual_note")),
       h("div", { class: "flex items-center gap-2" }, h("code", { class: "font-mono text-[0.6875rem] break-all select-all" }, s.github.callbackUrl), copyButton(s.github.callbackUrl), register),
       field("Client ID", clientId),
       field("Client secret", clientSecret),
-      h("div", { class: "flex gap-2" }, save, draft.editGithub ? button(t("signin_cancel"), "btn-ghost", () => ((draft.editGithub = false), render())) : null)
-    );
+      formError("github"),
+      h("div", { class: "flex gap-2" }, save, draft.editGithub ? button(t("signin_cancel"), "btn-ghost", () => ((draft.editGithub = false), (draft.error = null), render())) : null),
+    ];
+    // Editing an existing setup is the by-hand form itself
+    if (draft.editGithub) return h("div", { class: "space-y-2" }, heading("GitHub"), ...manual);
+    const auto = mark(button(t("signin_github_auto"), "btn-primary", () => toProvider(ctx.api.signInCreateGithub(withPassword({})))), "github-auto");
+    auto.disabled = busy;
+    // Nothing set up yet: the one click, and the by-hand form folded away under it
+    const byHand = mark(h("details", { class: "space-y-2" }, h("summary", { class: "cursor-pointer text-xs muted" }, t("signin_github_manual")), ...manual), "github-manual");
+    byHand.open = draft.manualGithub || draft.error?.form === "github";
+    byHand.addEventListener("toggle", () => (draft.manualGithub = byHand.open));
+    return h("div", { class: "space-y-2" }, heading("GitHub"), small(t("signin_github_auto_note")), auto, byHand);
   };
 
   const oidcBlock = (s: SignInSettingsResponse): HTMLElement => {
     const { name, issuer, clientId, callbackUrl } = s.oidc;
     if (name !== null && draft.oidc === null) {
-      const link = button(t("signin_oidc_link", { name }), "btn-primary", () => toGithub(ctx.api.signInLinkOidc(withPassword({}))));
+      const link = button(t("signin_oidc_link", { name }), "btn-primary", () => toProvider(ctx.api.signInLinkOidc(withPassword({}))));
       const edit = button(t("signin_edit"), "btn-ghost", () => {
         draft.oidc = { name, issuer: issuer ?? "", clientId: clientId ?? "", clientSecret: "" };
         render();
       });
-      const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => change("oidc", { remove: true }, "signin_saved"));
+      const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => void change("oidc", { remove: true }, "signin_saved"));
       for (const control of [link, remove]) control.disabled = busy;
       return h("div", { class: "space-y-2" }, heading(t("signin_oidc")), small(t("signin_oidc_ready", { name, issuer: issuer ?? "" })), h("div", { class: "flex flex-wrap gap-2" }, link, edit, remove));
     }
     const typed = (draft.oidc ??= { name: "", issuer: "", clientId: "", clientSecret: "" });
     const box = (key: keyof typeof typed, type: "text" | "password", placeholder = ""): HTMLInputElement => {
-      const el = input(type, typed[key], "off", placeholder);
+      const el = mark(input(type, typed[key], "off", placeholder), `oidc-${key}`);
       el.addEventListener("input", () => (typed[key] = el.value));
       return el;
     };
-    const save = button(t("signin_save"), "btn-primary", () => {
-      change("oidc", { name: typed.name.trim(), issuer: typed.issuer.trim(), clientId: typed.clientId.trim(), clientSecret: typed.clientSecret.trim() }, "signin_saved");
-      draft.oidc = null;
-    });
+    const save = mark(
+      button(t("signin_oidc_save_link"), "btn-primary", () => {
+        void change("oidc", { ...typed }, "signin_saved", "oidc").then((saved) => {
+          // Only a setup that was saved lets go of what was typed
+          if (!saved) return;
+          draft.oidc = null;
+          render();
+          // Saved: straight on to the service to sign in, which links the account (as the one click for GitHub does)
+          toProvider(ctx.api.signInLinkOidc(withPassword({})));
+        });
+      }),
+      "oidc-save"
+    );
     save.disabled = busy;
     return h(
       "div",
       { class: "space-y-2" },
       heading(t("signin_oidc")),
       small(t("signin_oidc_note")),
-      h("div", { class: "flex items-center gap-2" }, h("code", { class: "font-mono text-[0.6875rem] break-all select-all" }, callbackUrl), copyButton(callbackUrl)),
+      h(
+        "ol",
+        { class: "list-decimal pl-5 space-y-1.5 text-xs leading-relaxed" },
+        h("li", null, t("signin_oidc_step1"), h("div", { class: "mt-1 flex items-center gap-2" }, h("code", { class: "font-mono text-[0.6875rem] break-all select-all" }, callbackUrl), copyButton(callbackUrl))),
+        h("li", null, t("signin_oidc_step2")),
+        h("li", null, `${t("signin_oidc_step3")} ${t("signin_oidc_mismatch")}`)
+      ),
       field(t("signin_oidc_name"), box("name", "text", "Authentik")),
       field(t("signin_oidc_issuer"), box("issuer", "text", "https://accounts.google.com")),
       field("Client ID", box("clientId", "text")),
       field("Client secret", box("clientSecret", "password")),
-      h("div", { class: "flex gap-2" }, save, name !== null ? button(t("signin_cancel"), "btn-ghost", () => ((draft.oidc = null), render())) : null)
+      formError("oidc", (issuer) => {
+        typed.issuer = issuer;
+        draft.error = null;
+        render();
+      }),
+      h("div", { class: "flex gap-2" }, save, name !== null ? button(t("signin_cancel"), "btn-ghost", () => ((draft.oidc = null), (draft.error = null), render())) : null)
     );
   };
 
@@ -205,7 +279,7 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     const who = detected?.email ?? "?";
     if (teamDomain === null) {
       const enable = detected
-        ? button(t("signin_access_enable", { who }), "btn-primary", () => change("access", { teamDomain: detected.teamDomain, audience: detected.audience, link: true }, "signin_saved"))
+        ? button(t("signin_access_enable", { who }), "btn-primary", () => void change("access", { teamDomain: detected.teamDomain, audience: detected.audience, link: true }, "signin_saved"))
         : null;
       if (enable) enable.disabled = busy;
       return h(
@@ -217,9 +291,9 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
       );
     }
     const linked = s.identities.some((identity) => identity.provider === "cloudflare-access" && identity.label === detected?.email);
-    const link = detected && !linked ? button(t("signin_access_link", { who }), "btn-primary", () => change("access/link", {}, "signin_linked")) : null;
+    const link = detected && !linked ? button(t("signin_access_link", { who }), "btn-primary", () => void change("access/link", {}, "signin_linked")) : null;
     if (link) link.disabled = busy;
-    const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => change("access", { remove: true }, "signin_saved"));
+    const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => void change("access", { remove: true }, "signin_saved"));
     remove.disabled = busy;
     return h(
       "div",
@@ -237,7 +311,7 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     toggle.checked = s.password.enabled;
     // Off only from a session a linked account signed in: that shows the account really gets the owner in
     toggle.disabled = busy || (s.password.enabled && !viaLinked);
-    toggle.addEventListener("change", () => change("password", { enabled: toggle.checked }, "signin_saved"));
+    toggle.addEventListener("change", () => void change("password", { enabled: toggle.checked }, "signin_saved"));
     return h(
       "label",
       { class: "flex items-start gap-3 cursor-pointer" },
@@ -265,7 +339,7 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     const save = (enabled: boolean): void => {
       const networks = chosen();
       draft.networks = null;
-      change("open", networks.length > 0 ? { enabled, networks } : { enabled }, "signin_saved");
+      void change("open", networks.length > 0 ? { enabled, networks } : { enabled }, "signin_saved");
     };
     toggle.addEventListener("change", () => {
       if (!toggle.checked) return save(false);

@@ -32,6 +32,7 @@ export const zhCN = {
   "login.signin_failed": "这次登录没有成功，请再试一次，或换一种方式登录",
   "login.signin_expired": "这次登录超时了，请再试一次",
   "login.signin_limited": "失败次数太多，请稍后再试",
+  "login.signin_credentials": "对方不认这里保存的 Client ID 或 secret：到「设置 → 登录」核对后重新保存",
   "login.signin_linked": "账号已绑定",
   "login.access_failed": "没能通过 Cloudflare Access 进入，请换一种方式登录",
   "login.back": "返回登录",

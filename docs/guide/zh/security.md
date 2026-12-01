@@ -60,9 +60,14 @@ HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器�
 
 控制台只有你一个主人，没有账号体系。除了密码，你可以在「设置 → 登录」里把外面的账号绑定到控制台，绑几个都行，哪个来源的都算你本人；不认识的、不用了的，随时在同一个地方移除，用它登录着的会话会立刻退出。
 
-- **GitHub 账号**：点「一键创建并绑定」。烽燧替你在 GitHub 建一个只用来登录的应用：你在 GitHub 点 Create GitHub App，再点授权，回来就绑定好了，Client ID 和 secret 不用你抄。也可以手动：自己新建一个 OAuth 应用（页面给出回调地址和一个已经填好的注册链接），把 Client ID 和 client secret 填回来，再点「绑定一个 GitHub 账号」。烽燧不向 GitHub 要任何权限，只读账号的 ID 和用户名，拿到就把访问令牌丢掉。回调地址跟着你打开控制台的地址走，换了地址要回 GitHub 改。
-- **Cloudflare Access**：先在 Cloudflare Zero Trust 里给控制台的域名建一个 Access 应用，再通过那个域名打开控制台。「设置 → 登录」会自己认出团队域名和 AUD，点一下就启用并绑定你当前的身份，不用手填。之后通过 Access 打开控制台会自动登录。烽燧每次都验证 Cloudflare 的签名，不看没有签名的请求头。
-- **其他登录服务（OpenID Connect）**：Google、Microsoft、Authentik、Keycloak、GitLab 这类支持 OpenID Connect 的服务都可以。在它那边新建一个应用，回调地址用页面上给出的那个，再把 issuer 地址、Client ID 和 secret 填进来，起个名字（登录页按钮上显示），然后点「绑定一个账号」。issuer 必须是 HTTPS 地址；末尾多一个或少一个斜杠不要紧，烽燧保存时按对方的写法来。
+- **GitHub 账号**：点「一键创建并绑定」。烽燧替你在 GitHub 建一个只用来登录的应用：你在 GitHub 点 Create GitHub App，再点授权，回来就绑定好了，Client ID 和 secret 不用你抄。想用自己建的 OAuth 应用，展开下面的「手动设置」：页面给出回调地址和一个已经填好的注册链接，把 Client ID 和 client secret 填回来，再点「绑定一个 GitHub 账号」。烽燧不向 GitHub 要任何权限，只读账号的 ID 和用户名，拿到就把访问令牌丢掉。回调地址跟着你打开控制台的地址走，换了地址要回 GitHub 改。
+- **Cloudflare Access**：只适用于流量经过 Cloudflare 的域名（橙云代理或 Tunnel，在 Access 里建 Self-hosted 应用）。先在 Cloudflare Zero Trust 里给控制台的域名建好这个应用，再通过那个域名打开控制台。「设置 → 登录」会自己认出团队域名和 AUD，点一下就启用并绑定你当前的身份，不用手填。之后通过 Access 打开控制台会自动登录。烽燧每次都验证 Cloudflare 的签名，不看没有签名的请求头。域名是 DNS only，或者指向内网、Tailscale 的，流量不经过 Cloudflare，这一栏用不了：在 Access 里建一个 SaaS 应用、选 OIDC，按下一条填。
+- **其他登录服务（OpenID Connect）**：Google、Microsoft、Authentik、Keycloak、GitLab、Cloudflare Access（SaaS 应用）这类支持 OpenID Connect 的服务都可以，分三步：
+  1. 在对方那边新建一个应用，把页面上给出的回调地址贴到它的 Redirect URL（也叫 Callback URL）里，保存。
+  2. 把对方给的 Issuer、Client ID、Client secret 填回来，起个名字（登录页按钮上显示）。
+  3. 点「保存并绑定」：会跳到对方登录，回来就绑定好了。
+
+  Issuer 必须是 HTTPS 地址。末尾多一个或少一个斜杠、没写 `https://`、贴成了 `/.well-known/openid-configuration` 的地址都不要紧，烽燧会按对方的写法保存。贴成了 authorization、token 这类端点地址时，烽燧会告诉你这是哪个地址、Issuer 应该是什么。对方报 redirect_uri 不匹配，就是回调地址没在它那边存上。
 - **只用绑定的账号、不用密码**：先退出，用绑定的账号登录进来，再把「允许用密码登录」关掉。必须这样关，是为了确认那个账号真的登得进来。
 - **免登录（无密码）**：默认关闭。打开后，选中网段里的设备打开控制台不用登录，默认只有 Tailscale 的网段，可以加局域网或自己的网段。只适合纯内网。免登录进来的会话要修改登录方式，还是得输入控制台密码。
 
