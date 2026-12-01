@@ -18,8 +18,7 @@ export const VERIFIED_FIRMWARE: ReadonlyArray<{ model: string; softwareVersion: 
  * write record), with a test and a CHANGELOG line naming the issue, never the person. The steps are in
  * CONTRIBUTING.md. The Supported devices table (`supportedDevicesSection`, device-catalog.ts) then marks
  * it ✓, and the console shows it as verified on that router. The model stays unverified as a whole; a
- * verified write no longer counts as experimental there (its owner can still turn it off). Empty until
- * the first report.
+ * verified write no longer counts as experimental there (its owner can still turn it off).
  */
 export interface VerifiedFeature {
   /** The brand the router connected as (Settings → Router): the device report's `access.family`. */
@@ -40,6 +39,11 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "networkMode", access: "write", issue: 3 },
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "operatorSelect", access: "write", issue: 3 },
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "trafficReset", access: "write", issue: 3 },
+  // The G5 Pro's first report (2026-11-30). Its operator scan was taken but listed nobody, so choosing the operator is not here
+  { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "telemetry", access: "read", issue: 45 },
+  { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "simCard", access: "read", issue: 45 },
+  { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "networkMode", access: "write", issue: 45 },
+  { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "dataLimit", access: "write", issue: 45 },
 ];
 
 /**

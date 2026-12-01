@@ -104,6 +104,18 @@ describe("verified features of other models", () => {
     assert.ok(VERIFIED_FIRMWARE.length > 0);
   });
 
+  it("marks what the G5 Pro's report showed working (#45), and nothing it did not", () => {
+    const marks = Object.fromEntries(familyFeatures("zte-zwrt").map(({ feature }) => [feature, supportMark("zte-zwrt", "G5 Pro (MC8512)", feature)]));
+    const works = ["telemetry", "simCard", "networkMode", "dataLimit"];
+    for (const [feature, mark] of Object.entries(marks)) assert.equal(mark, works.includes(feature) ? "✓" : feature === "battery" ? "—" : "?", feature);
+    const access = new DeviceAccess({ family: "zte-zwrt" });
+    access.see("MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04");
+    assert.deepEqual((["networkMode", "dataLimit", "operatorSelect", "bandLock"] as const).map((feature) => access.writeState(feature)), ["verified", "verified", "enabled", "enabled"]);
+    assert.equal(access.snapshot().verification, "unverified-model", "four features are not the model");
+    const row = supportedDevicesSection("zh-CN").split("\n").find((line) => line.startsWith("| G5 Pro (MC8512) |")) ?? "";
+    assert.match(row, /\| ✓ \|.*\| ✓\/\?\/\? \|.*\| ✓\/\? \|/);
+  });
+
   it("counts a model as verified once reports settle every feature FengSui does on it, with nothing more to check", () => {
     const base = { family: "zte-zwrt", model: "MU5250", softwareVersion: "BD_ZTE_MU5250V1.0.0B05", issue: 41 } as const;
     // What FengSui implements on zWRT today, in the registry's order: the signal, connected devices, SMS, band and cell locks, reboot,

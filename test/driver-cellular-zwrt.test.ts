@@ -120,7 +120,8 @@ describe("zte-zwrt: the cellular settings", () => {
       const { features } = fx.core.scheduler.getStatus().device;
       assert.deepEqual(
         [features.networkMode, features.simSlot, features.simPin, features.roaming, features.dataLimit, features.operatorSelect, features.apn, features.airplaneSwitch, features.ussd, features.trafficReset],
-        ["enabled", "enabled", "enabled", "enabled", "enabled", "enabled", "enabled", "not_implemented", "not_implemented", "not_implemented"]
+        // The stand-in is an MC8512: a report verified its network mode and data limit (#45)
+        ["verified", "enabled", "enabled", "enabled", "verified", "enabled", "enabled", "not_implemented", "not_implemented", "not_implemented"]
       );
       const sent = mock.requests.length;
       await assert.rejects(fx.core.controls.sendUssd({ kind: "send", code: "*100#" }, { confirm: true }), DeviceReadOnlyError);
