@@ -170,6 +170,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
   let minted: string | null = null;
   /** The console password form as typed (kept across redraws, dropped when the dialog closes). */
   const loginDraft = { current: "", next: "", repeat: "" };
+  /** The ways to sign in whose settings are open: kept while the settings are. */
+  const signInRows = new Set<string>();
   let pairing: PairingCodeResponse | null = null;
   let tokens: PublicTokenRecord[] | null = null;
   /** The chats the bot reaches (read again each time the Telegram tab opens). */
@@ -911,12 +913,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
       nextError.node,
       field(t("repeat_password"), repeat),
       repeatError.node,
-      h(
-        "div",
-        { class: "flex items-center justify-between gap-2" },
-        h("span", { class: "text-xs faint" }, changedAt ? t("password_changed_at", { when: formatAgo(Date.parse(changedAt), ctx.now(), ctx.tr.locale) }) : ""),
-        submit
-      )
+      submit
     );
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -939,8 +936,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
         .catch(fail)
         .finally(() => (submit.disabled = false));
     });
-    // Below the password: linked accounts, password sign-in on or off, open access
-    return h("div", { class: "space-y-5" }, form, signInPanel(ctx, { t, notice, input, field, button, copyButton, spinner }));
+    const changed = changedAt ? t("password_changed_at", { when: formatAgo(Date.parse(changedAt), ctx.now(), ctx.tr.locale) }) : "";
+    return signInPanel(ctx, { t, notice, input, field, button, copyButton, spinner }, { form, fromEnv: summary?.login.fromEnv === true, changed }, signInRows);
   };
 
   // ---------------------------------------------------------------- tokens

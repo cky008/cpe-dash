@@ -921,6 +921,8 @@ describe("the console in a browser", () => {
     assert.equal(await page.evaluate<boolean>(isOpen("confirmDialog")), false);
     // Escape asks about a password being typed; discarding it clears the form
     await openSettings(page, "Sign-in");
+    await page.waitUntil("document.querySelector('[data-signin=\"row-open\"]') !== null", "the ways to sign in");
+    await page.click('#settingsDialog [data-signin="row-password"] > summary');
     await page.evaluate(`(() => { const box = document.querySelector('#settingsDialog input[autocomplete="current-password"]'); box.value = 'typed'; box.dispatchEvent(new Event('input')); box.focus(); return true; })()`);
     for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
     await page.waitUntil(isOpen("confirmDialog"), "the question on Escape");
@@ -930,6 +932,40 @@ describe("the console in a browser", () => {
     await openSettings(page, "Sign-in");
     assert.equal(await page.evaluate<string>(`document.querySelector('#settingsDialog input[autocomplete="current-password"]').value`), "");
     await closeDialogs(page);
+  });
+
+  it("lists every way to sign in as a row with its state, and keeps an opened one open through a change", async () => {
+    const d = live();
+    d.stack.settings.setGithubProvider({ clientId: "Iv23liDEMOCONSOLE001", clientSecret: "x".repeat(40) });
+    d.stack.settings.linkIdentity("github", "1001", "@octo-owner");
+    d.stack.settings.setOidcProvider({ name: "Cloudflare", issuer: "https://id.example.com/app", clientId: "client-1", clientSecret: "y".repeat(40) });
+    await signIn(page, d, PHONE);
+    await openSettings(page, "Sign-in");
+    await page.waitUntil("document.querySelector('[data-signin=\"row-open\"]') !== null", "the ways to sign in");
+    const rows = (): Promise<Array<[string, string, boolean]>> =>
+      page.evaluate(`[...document.querySelectorAll('#settingsDialog .fs-row')].map((row) => [row.dataset.signin, row.querySelector('.fs-row-state').textContent, row.open])`);
+    assert.deepEqual(await rows(), [
+      ["row-password", "on", false],
+      ["row-github", "1 linked", false],
+      ["row-oidc", "no account yet", false],
+      ["row-access", "not set up", false],
+      ["row-open", "off", false],
+    ]);
+    assert.match(await page.evaluate<string>("document.querySelector('[data-signin=\"row-github\"] summary').textContent"), /@octo-owner/, "who signs in through it is on the row");
+    // Opened from the keyboard, as a button is
+    await page.evaluate("document.querySelector('[data-signin=\"row-open\"] > summary').focus(); true");
+    for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: type === "keyDown" ? "\r" : "" });
+    await page.waitUntil("document.querySelector('[data-signin=\"row-open\"]').open === true", "the row opened");
+    await page.clickText('[data-signin="row-open"] button', "Save networks");
+    await page.waitUntil("document.querySelector('[data-signin=\"row-open\"]')?.open === true && !document.querySelector('[data-signin=\"row-open\"] button').disabled", "the row still open after the change");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('[data-signin=\"row-github\"]').open"), false);
+    const overflow = "(() => { const box = document.querySelector('#settingsDialog .modal-box') ?? document.querySelector('#settingsDialog'); return box.scrollWidth - box.clientWidth; })()";
+    for (const name of ["password", "github", "oidc", "access"]) await page.evaluate(`document.querySelector('[data-signin="row-${name}"] > summary').click(); true`);
+    assert.ok((await page.evaluate<number>(overflow)) <= 1, "no sideways scrolling on a phone with every row open");
+    await closeDialogs(page);
+    d.stack.settings.unlinkIdentity(d.stack.settings.signIn.identities[0]?.id ?? "");
+    d.stack.settings.setGithubProvider(null);
+    d.stack.settings.setOidcProvider(null);
   });
 
   it("keeps what was typed when a sign-in setup is not saved, and says why under the form", async () => {
@@ -1038,6 +1074,8 @@ describe("the console in a browser", () => {
     assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).textContent`), /whole number from 1 to 1440, or 0 for off/);
     assert.notEqual(d.stack.settings.behaviourOverrides.wanReconnectAfterMin, 99999);
     await openSettings(page, "Sign-in");
+    await page.waitUntil("document.querySelector('[data-signin=\"row-open\"]') !== null", "the ways to sign in");
+    await page.click('#settingsDialog [data-signin="row-password"] > summary');
     await page.evaluate(`(() => { for (const [i, v] of [[1, 'short'], [2, 'short']]) { const box = document.querySelectorAll('#settingsDialog input[type="password"]')[i]; box.value = v; box.dispatchEvent(new Event('input')); } document.querySelector('#settingsDialog form').requestSubmit(); return true; })()`);
     const next = `document.querySelectorAll('#settingsDialog input[type="password"]')[1]`;
     await page.waitUntil(`${next}.getAttribute('aria-invalid') === 'true'`, "the new password marked too short");

@@ -5,14 +5,14 @@ import type { MessageParams } from "../core/i18n.ts";
 import { signInProblemKeys } from "../core/sign-in-view.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
 import type { AppContext } from "./context.ts";
-import { h, icon } from "./dom.ts";
+import { type Child, h, icon, mount } from "./dom.ts";
 
 /**
- * Settings → Sign-in, below the password: the accounts linked to the console (GitHub, Cloudflare
- * Access, any OpenID Connect service), the guided setup of each, password sign-in on or off, and open
- * access for chosen networks.
- * It reads `/api/console/sign-in` and redraws itself after each change; the daemon decides what is
- * allowed (it never leaves the owner without a sign-in), this only says so in advance where it can.
+ * Settings → Sign-in: every way to sign in is one row that says what it is right now (the password, GitHub,
+ * another sign-in service, Cloudflare Access, open access); its settings and the accounts linked through it
+ * are inside, opened on demand. It reads `/api/console/sign-in` and redraws itself after each change; the
+ * daemon decides what is allowed (it never leaves the owner without a sign-in), this only says so in advance
+ * where it can.
  */
 
 export interface SignInPanelTools {
@@ -25,15 +25,30 @@ export interface SignInPanelTools {
   spinner: () => HTMLElement;
 }
 
-const PROVIDER_NAMES = { github: "GitHub", "cloudflare-access": "Cloudflare Access", oidc: "OpenID Connect" } as const;
+/** The console password's own part: its form, and what its row says of it. */
+export interface PasswordPart {
+  form: HTMLElement;
+  /** It is still the one from `.env`: said on the row, where it is seen without opening it. */
+  fromEnv: boolean;
+  changed: string;
+}
+
+type RowName = "password" | "github" | "oidc" | "access" | "open";
+/** What a row's badge says at a glance: it works, it needs a step, it is off or not set up. */
+type RowTone = "on" | "todo" | "off";
+
+const ROW_ICONS: Readonly<Record<RowName, string>> = { password: "key", github: "github", oidc: "user", access: "shield", open: "unlock" };
+
 const TAILSCALE = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
 const LAN = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"];
 
-export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLElement {
+export function signInPanel(ctx: AppContext, tools: SignInPanelTools, password: PasswordPart, openRows: Set<string>): HTMLElement {
   const { t, notice, input, field, button, copyButton, spinner } = tools;
-  const host = h("section", { class: "space-y-4 border-t border-base-content/10 pt-4", data: { role: "sign-in" } });
+  const host = h("section", { class: "space-y-4", data: { role: "sign-in" } });
   let state: SignInSettingsResponse | null = null;
   let busy = false;
+  /** The daemon has no such settings (an older one): the password is all there is. */
+  let unavailable = false;
   /**
    * What the owner typed and has not saved yet: kept across redraws, and let go of only once it is saved (a
    * setup that was refused stays as typed, with what to correct said next to it).
@@ -55,8 +70,37 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     return el;
   };
 
-  const heading = (text: string): HTMLElement => h("div", { class: "fs-label" }, text);
   const small = (text: string, cls = "muted"): HTMLElement => h("p", { class: `text-xs leading-relaxed ${cls}` }, text);
+
+  /** One way to sign in: its name, a line on it and its state, with what there is to set inside. */
+  const row = (name: RowName, title: string, about: string, badge: { tone: RowTone; text: string }, ...body: Child[]): HTMLElement => {
+    const el = mark(
+      h(
+        "details",
+        { class: "fs-row" },
+        h(
+          "summary",
+          { data: { focusKey: `signin-${name}` } },
+          icon("chevron-left", "fs-row-chevron"),
+          icon(ROW_ICONS[name], "fs-row-icon"),
+          h("span", { class: "min-w-0 flex-1" }, h("span", { class: "block text-sm font-medium" }, title), h("span", { class: "block text-xs muted break-words" }, about)),
+          h("span", { class: "fs-row-state", data: { tone: badge.tone } }, badge.text)
+        ),
+        h("div", { class: "fs-row-body" }, ...body)
+      ),
+      `row-${name}`
+    );
+    // A row with a refused save stays open on what to correct
+    el.open = openRows.has(name) || draft.error?.form === name;
+    el.addEventListener("toggle", () => (el.open ? openRows.add(name) : openRows.delete(name)));
+    return el;
+  };
+  const accounts = (provider: LinkedIdentitySummary["provider"]): LinkedIdentitySummary[] => state?.identities.filter((identity) => identity.provider === provider) ?? [];
+  const accountList = (list: ReadonlyArray<LinkedIdentitySummary>): HTMLElement | null => (list.length > 0 ? h("ul", { class: "space-y-1.5" }, ...list.map(identityRow)) : null);
+  /** Who signs in through it, on its row: the names, and whether this session is one of them. */
+  const names = (list: ReadonlyArray<LinkedIdentitySummary>): string => list.map((identity) => (identity.current ? `${identity.label} · ${t("signin_current")}` : identity.label)).join(", ");
+  const linkedBadge = (list: ReadonlyArray<LinkedIdentitySummary>): { tone: RowTone; text: string } =>
+    list.some((identity) => identity.usable) ? { tone: "on", text: t("signin_state_linked", { n: String(list.length) }) } : { tone: "todo", text: t("signin_state_unlinked") };
 
   /** Why a change was refused: in the owner's language where the daemon named the problem, else its own sentence. */
   const reasonOf = (err: unknown): string => {
@@ -153,7 +197,7 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
         h(
           "div",
           { class: "text-sm truncate" },
-          `${identity.provider === "oidc" ? (state?.oidc.name ?? PROVIDER_NAMES.oidc) : PROVIDER_NAMES[identity.provider]} · ${identity.label}`,
+          identity.label,
           identity.current ? h("span", { class: "badge badge-xs badge-primary ml-1.5 align-middle" }, t("signin_current")) : null
         ),
         h("div", { class: "text-[0.6875rem] faint" }, identity.usable ? used : t("signin_not_usable"))
@@ -162,9 +206,13 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     );
   };
 
-  const githubBlock = (s: SignInSettingsResponse): HTMLElement => {
+  /** Not set up: said so, unless accounts of an earlier setup are still listed. */
+  const none = (list: ReadonlyArray<LinkedIdentitySummary>): { tone: RowTone; text: string } => (list.length > 0 ? { tone: "todo", text: t("signin_state_unusable") } : { tone: "off", text: t("signin_state_none") });
+
+  const githubRow = (s: SignInSettingsResponse): HTMLElement => {
+    const list = accounts("github");
     if (s.github.clientId !== null && !draft.editGithub) {
-      const link = button(t("signin_github_link"), "btn-primary", () => toProvider(ctx.api.signInLinkGithub(withPassword({}))));
+      const link = button(t(list.length > 0 ? "signin_link_another" : "signin_github_link"), list.length > 0 ? "" : "btn-primary", () => toProvider(ctx.api.signInLinkGithub(withPassword({}))));
       link.disabled = busy;
       const edit = button(t("signin_edit"), "btn-ghost", () => {
         draft.editGithub = true;
@@ -173,12 +221,14 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
       });
       const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => void change("github", { remove: true }, "signin_saved"));
       remove.disabled = busy;
-      return h(
-        "div",
-        { class: "space-y-2" },
-        heading("GitHub"),
-        small(t("signin_github_ready", { id: s.github.clientId })),
-        h("div", { class: "flex flex-wrap gap-2" }, link, edit, remove)
+      return row(
+        "github",
+        "GitHub",
+        list.length > 0 ? names(list) : t("signin_about_unlinked"),
+        linkedBadge(list),
+        accountList(list),
+        h("div", { class: "flex flex-wrap gap-2" }, link, edit, remove),
+        small(t("signin_github_ready", { id: s.github.clientId }), "faint")
       );
     }
     const clientId = mark(input("text", draft.clientId, "off", "Ov23li…"), "github-client-id");
@@ -207,27 +257,36 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
       h("div", { class: "flex gap-2" }, save, draft.editGithub ? button(t("signin_cancel"), "btn-ghost", () => ((draft.editGithub = false), (draft.error = null), render())) : null),
     ];
     // Editing an existing setup is the by-hand form itself
-    if (draft.editGithub) return h("div", { class: "space-y-2" }, heading("GitHub"), ...manual);
+    if (draft.editGithub) return row("github", "GitHub", names(list) || t("signin_about_github"), linkedBadge(list), ...manual);
     const auto = mark(button(t("signin_github_auto"), "btn-primary", () => toProvider(ctx.api.signInCreateGithub(withPassword({})))), "github-auto");
     auto.disabled = busy;
     // Nothing set up yet: the one click, and the by-hand form folded away under it
-    const byHand = mark(h("details", { class: "space-y-2" }, h("summary", { class: "cursor-pointer text-xs muted" }, t("signin_github_manual")), ...manual), "github-manual");
+    const byHand = mark(h("details", { class: "fs-fold" }, h("summary", { class: "text-xs muted" }, t("signin_github_manual")), h("div", { class: "space-y-2.5 pt-2" }, ...manual)), "github-manual");
     byHand.open = draft.manualGithub || draft.error?.form === "github";
     byHand.addEventListener("toggle", () => (draft.manualGithub = byHand.open));
-    return h("div", { class: "space-y-2" }, heading("GitHub"), small(t("signin_github_auto_note")), auto, byHand);
+    return row("github", "GitHub", names(list) || t("signin_about_github"), none(list), accountList(list), small(t("signin_github_auto_note")), auto, byHand);
   };
 
-  const oidcBlock = (s: SignInSettingsResponse): HTMLElement => {
+  const oidcRow = (s: SignInSettingsResponse): HTMLElement => {
+    const list = accounts("oidc");
     const { name, issuer, clientId, callbackUrl } = s.oidc;
     if (name !== null && draft.oidc === null) {
-      const link = button(t("signin_oidc_link", { name }), "btn-primary", () => toProvider(ctx.api.signInLinkOidc(withPassword({}))));
+      const link = button(t(list.length > 0 ? "signin_link_another" : "signin_oidc_link", { name }), list.length > 0 ? "" : "btn-primary", () => toProvider(ctx.api.signInLinkOidc(withPassword({}))));
       const edit = button(t("signin_edit"), "btn-ghost", () => {
         draft.oidc = { name, issuer: issuer ?? "", clientId: clientId ?? "", clientSecret: "" };
         render();
       });
       const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => void change("oidc", { remove: true }, "signin_saved"));
       for (const control of [link, remove]) control.disabled = busy;
-      return h("div", { class: "space-y-2" }, heading(t("signin_oidc")), small(t("signin_oidc_ready", { name, issuer: issuer ?? "" })), h("div", { class: "flex flex-wrap gap-2" }, link, edit, remove));
+      return row(
+        "oidc",
+        t("signin_oidc_named", { name }),
+        list.length > 0 ? names(list) : t("signin_about_unlinked"),
+        linkedBadge(list),
+        accountList(list),
+        h("div", { class: "flex flex-wrap gap-2" }, link, edit, remove),
+        small(t("signin_oidc_ready", { issuer: issuer ?? "" }), "faint break-all")
+      );
     }
     const typed = (draft.oidc ??= { name: "", issuer: "", clientId: "", clientSecret: "" });
     const box = (key: keyof typeof typed, type: "text" | "password", placeholder = ""): HTMLInputElement => {
@@ -249,11 +308,12 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
       "oidc-save"
     );
     save.disabled = busy;
-    return h(
-      "div",
-      { class: "space-y-2" },
-      heading(t("signin_oidc")),
-      small(t("signin_oidc_note")),
+    return row(
+      "oidc",
+      name !== null ? t("signin_oidc_named", { name }) : t("signin_oidc"),
+      names(list) || t("signin_about_oidc"),
+      name !== null ? linkedBadge(list) : none(list),
+      accountList(list),
       h(
         "ol",
         { class: "list-decimal pl-5 space-y-1.5 text-xs leading-relaxed" },
@@ -274,7 +334,8 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     );
   };
 
-  const accessBlock = (s: SignInSettingsResponse): HTMLElement => {
+  const accessRow = (s: SignInSettingsResponse): HTMLElement => {
+    const list = accounts("cloudflare-access");
     const { detected, teamDomain, audience } = s.access;
     const who = detected?.email ?? "?";
     if (teamDomain === null) {
@@ -282,10 +343,12 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
         ? button(t("signin_access_enable", { who }), "btn-primary", () => void change("access", { teamDomain: detected.teamDomain, audience: detected.audience, link: true }, "signin_saved"))
         : null;
       if (enable) enable.disabled = busy;
-      return h(
-        "div",
-        { class: "space-y-2" },
-        heading("Cloudflare Access"),
+      return row(
+        "access",
+        "Cloudflare Access",
+        names(list) || t("signin_about_access"),
+        detected ? { tone: "todo", text: t("signin_state_ready") } : none(list),
+        accountList(list),
         detected ? notice(t("signin_access_detected", { team: detected.teamDomain, who })) : small(t("signin_access_guide")),
         enable
       );
@@ -295,26 +358,31 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     if (link) link.disabled = busy;
     const remove = button(t("signin_setup_remove"), "btn-ghost text-error", () => void change("access", { remove: true }, "signin_saved"));
     remove.disabled = busy;
-    return h(
-      "div",
-      { class: "space-y-2" },
-      heading("Cloudflare Access"),
-      small(t("signin_access_ready", { team: teamDomain, aud: (audience ?? "").slice(-6) })),
-      detected ? null : small(t("signin_access_outside"), "faint"),
-      h("div", { class: "flex flex-wrap gap-2" }, link, remove)
+    return row(
+      "access",
+      "Cloudflare Access",
+      list.length > 0 ? names(list) : t("signin_about_unlinked"),
+      linkedBadge(list),
+      accountList(list),
+      h("div", { class: "flex flex-wrap gap-2" }, link, remove),
+      detected ? null : small(t("signin_access_outside")),
+      small(t("signin_access_ready", { team: teamDomain, aud: (audience ?? "").slice(-6) }), "faint")
     );
   };
 
-  const passwordBlock = (s: SignInSettingsResponse): HTMLElement => {
+  const passwordRow = (s: SignInSettingsResponse | null): HTMLElement => {
+    const about = password.fromEnv ? t("signin_about_password_env") : password.changed;
+    // Not loaded, or an older daemon: the password alone, which is on
+    if (!s) return row("password", t("signin_password_title"), about, { tone: password.fromEnv ? "todo" : "on", text: t("signin_state_on") }, password.form);
     const viaLinked = s.sessionVia === "github" || s.sessionVia === "cloudflare-access" || s.sessionVia === "oidc";
     const toggle = h("input", { class: "toggle toggle-sm toggle-primary mt-0.5", attrs: { type: "checkbox", role: "switch" } });
     toggle.checked = s.password.enabled;
     // Off only from a session a linked account signed in: that shows the account really gets the owner in
     toggle.disabled = busy || (s.password.enabled && !viaLinked);
     toggle.addEventListener("change", () => void change("password", { enabled: toggle.checked }, "signin_saved"));
-    return h(
+    const allow = h(
       "label",
-      { class: "flex items-start gap-3 cursor-pointer" },
+      { class: "flex items-start gap-3 cursor-pointer border-t border-base-content/10 pt-3" },
       toggle,
       h(
         "span",
@@ -323,9 +391,11 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
         h("span", { class: "block text-xs muted" }, t(s.password.enabled && !viaLinked ? "signin_password_note_first" : "signin_password_note"))
       )
     );
+    const badge: { tone: RowTone; text: string } = s.password.enabled ? { tone: password.fromEnv ? "todo" : "on", text: t("signin_state_on") } : { tone: "off", text: t("signin_state_off") };
+    return row("password", t("signin_password_title"), about, badge, password.form, allow);
   };
 
-  const openBlock = (s: SignInSettingsResponse): HTMLElement => {
+  const openRow = (s: SignInSettingsResponse): HTMLElement => {
     const custom = s.open.networks.filter((network) => !TAILSCALE.includes(network) && !LAN.includes(network));
     const tailscale = h("input", { class: "checkbox checkbox-xs", attrs: { type: "checkbox" } });
     const lan = h("input", { class: "checkbox checkbox-xs", attrs: { type: "checkbox" } });
@@ -350,9 +420,12 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
     });
     const apply = button(t("signin_open_apply"), "btn-ghost", () => save(s.open.enabled));
     for (const control of [toggle, tailscale, lan, more, apply]) control.disabled = busy;
-    return h(
-      "div",
-      { class: "space-y-2" },
+    const covered = [...(tailscale.checked ? ["Tailscale"] : []), ...(lan.checked ? [t("signin_open_lan")] : []), ...custom];
+    return row(
+      "open",
+      t("signin_open_title"),
+      s.open.enabled ? covered.join(", ") : t("signin_about_open"),
+      s.open.enabled ? { tone: "todo", text: t("signin_state_open") } : { tone: "off", text: t("signin_state_off") },
       h(
         "label",
         { class: "flex items-start gap-3 cursor-pointer" },
@@ -373,25 +446,20 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
   function render(): void {
     const s = state;
     if (!s) {
-      host.replaceChildren(heading(t("signin_title")), spinner());
+      mount(host, h("div", { class: "fs-rows" }, passwordRow(null)), unavailable ? null : spinner());
       return;
     }
-    let passwordRow: HTMLElement | null = null;
+    let prove: HTMLElement | null = null;
     if (needsPassword()) {
-      const password = input("password", draft.password, "current-password");
-      password.addEventListener("input", () => (draft.password = password.value));
-      passwordRow = h("div", { class: "space-y-1.5" }, notice(t("signin_open_session"), "pending"), field(t("current_password"), password));
+      const current = input("password", draft.password, "current-password");
+      current.addEventListener("input", () => (draft.password = current.value));
+      prove = h("div", { class: "space-y-1.5" }, notice(t("signin_open_session"), "pending"), field(t("current_password"), current));
     }
-    host.replaceChildren(
-      heading(t("signin_title")),
+    mount(
+      host,
       small(t("signin_intro")),
-      ...(passwordRow ? [passwordRow] : []),
-      s.identities.length > 0 ? h("ul", { class: "space-y-1.5" }, ...s.identities.map(identityRow)) : small(t("signin_none"), "faint"),
-      githubBlock(s),
-      accessBlock(s),
-      oidcBlock(s),
-      passwordBlock(s),
-      openBlock(s),
+      prove,
+      h("div", { class: "fs-rows", attrs: { role: "group", "aria-label": t("signin_title") } }, passwordRow(s), githubRow(s), oidcRow(s), accessRow(s), openRow(s)),
       small(`${t("signin_recovery")}${s.recovery.telegram ? ` ${t("signin_recovery_telegram")}` : ""}`, "faint")
     );
   }
@@ -403,7 +471,11 @@ export function signInPanel(ctx: AppContext, tools: SignInPanelTools): HTMLEleme
       render();
     },
     // An older daemon, or the demo: nothing to set here
-    () => host.replaceChildren()
+    () => {
+      unavailable = true;
+      openRows.add("password");
+      render();
+    }
   );
   return host;
 }

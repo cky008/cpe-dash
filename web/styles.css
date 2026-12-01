@@ -1635,6 +1635,84 @@ body {
     background: color-mix(in oklab, var(--color-success) 11%, var(--surface-solid));
     border: 1px solid color-mix(in oklab, var(--color-success) 35%, transparent);
   }
+  /* A list whose rows say what they are and open on their settings (Settings → Sign-in) */
+  .fs-rows {
+    border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
+    border-radius: 0.875rem;
+    overflow: clip;
+  }
+  .fs-row + .fs-row {
+    border-top: 1px solid color-mix(in oklab, var(--color-base-content) 9%, transparent);
+  }
+  .fs-row > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    padding: 0.625rem 0.875rem;
+    list-style: none;
+    cursor: pointer;
+  }
+  .fs-row > summary::-webkit-details-marker {
+    display: none;
+  }
+  .fs-row > summary:hover {
+    background: color-mix(in oklab, var(--color-base-content) 4%, transparent);
+  }
+  .fs-row > summary:focus-visible {
+    outline-offset: -3px;
+    border-radius: 0.875rem;
+  }
+  .fs-row-chevron {
+    flex: none;
+    font-size: 0.8rem;
+    opacity: 0.55;
+    rotate: 180deg;
+  }
+  .fs-row[open] > summary > .fs-row-chevron {
+    rotate: 270deg;
+  }
+  .fs-row-icon {
+    flex: none;
+    opacity: 0.75;
+  }
+  .fs-row-state {
+    flex: none;
+    padding: 0.125rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    border: 1px solid color-mix(in oklab, var(--color-base-content) 16%, transparent);
+  }
+  .fs-row-state[data-tone="on"] {
+    background: color-mix(in oklab, var(--color-success) 14%, var(--surface-solid));
+    border-color: color-mix(in oklab, var(--color-success) 45%, transparent);
+  }
+  .fs-row-state[data-tone="todo"] {
+    background: color-mix(in oklab, var(--color-warning) 18%, var(--surface-solid));
+    border-color: color-mix(in oklab, var(--color-warning) 50%, transparent);
+  }
+  .fs-row-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 0.25rem 0.875rem 1rem 2.375rem;
+  }
+  .fs-row-body > .btn {
+    align-self: flex-start;
+  }
+  .fs-fold > summary {
+    cursor: pointer;
+  }
+  @media (max-width: 480px) {
+    .fs-row-body {
+      padding-inline-start: 0.875rem;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .fs-row-chevron {
+      transition: rotate 0.15s;
+    }
+  }
   .fab-compose {
     box-shadow:
       0 10px 24px -8px color-mix(in oklab, var(--color-primary) 70%, transparent),
