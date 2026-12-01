@@ -264,6 +264,25 @@ export function resolveClientIp(
   return lastValidTrusted;
 }
 
+/** Headers a reverse proxy adds for the client it forwards for. */
+const FORWARDING_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip", "x-forwarded-host", "x-forwarded-proto", "via"] as const;
+
+/**
+ * Whether a request came through a reverse proxy the daemon was not told about: its peer is not in
+ * `trustedProxies`, yet a forwarding header says someone stands behind it. The address the daemon sees is then
+ * the proxy's, not the visitor's, so nothing may be granted on the strength of that address (open access).
+ * A proxy that adds none of these headers cannot be told from a visitor.
+ */
+export function forwardedByUnlistedProxy(
+  socketRemoteAddress: string | undefined,
+  headers: Readonly<Record<string, string | string[] | undefined>>,
+  trustedProxies: ReadonlyArray<string>
+): boolean {
+  if (!FORWARDING_HEADERS.some((name) => headers[name] !== undefined)) return false;
+  const peer = normalizeSocketIp(socketRemoteAddress ?? "");
+  return !peer || !isIpInBlockList(buildTrustedProxyBlockList(trustedProxies), peer);
+}
+
 /**
  * Determine whether the incoming HTTP request arrived over HTTPS (either direct TLS socket
  * or `X-Forwarded-Proto: https` from a `trustedProxies` peer).

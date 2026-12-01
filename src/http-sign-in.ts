@@ -69,6 +69,8 @@ export interface SignInRequest {
   isHttps: boolean;
   clientIp: string;
   bucketKey: string;
+  /** The request came through a reverse proxy that is not in TRUSTED_PROXIES: `clientIp` is the proxy's address, not the visitor's. */
+  viaUnlistedProxy: boolean;
 }
 
 export interface SignInRoutesOptions {
@@ -134,7 +136,7 @@ export class SignInRoutes {
   }
 
   /** What the sign-in page offers this client. */
-  methods(request: Pick<SignInRequest, "req" | "clientIp">): SignInMethods {
+  methods(request: Pick<SignInRequest, "req" | "clientIp" | "viaUnlistedProxy">): SignInMethods {
     const state = this.#opts.settings.signIn;
     const usable = usableIdentities(state);
     return {
@@ -142,7 +144,8 @@ export class SignInRoutes {
       github: usable.some((identity) => identity.provider === "github"),
       access: usable.some((identity) => identity.provider === "cloudflare-access") && this.#assertionOf(request.req) !== "",
       oidc: state.oidc && usable.some((identity) => identity.provider === "oidc") ? state.oidc.name : null,
-      open: state.open.enabled && addressInNetworks(request.clientIp, state.open.networks),
+      // Never on the strength of a proxy's own address: everyone it forwards for would be let in
+      open: state.open.enabled && !request.viaUnlistedProxy && addressInNetworks(request.clientIp, state.open.networks),
     };
   }
 
@@ -459,7 +462,16 @@ export class SignInRoutes {
 
   #openSignIn(request: SignInRequest): void {
     if (!this.#csrfOk(request)) return;
-    if (!this.methods(request).open) return this.#reject(request.res, 404, "SIGN_IN_METHOD_OFF", "Open access is off, or does not cover this address");
+    if (!this.methods(request).open) {
+      return this.#reject(
+        request.res,
+        404,
+        "SIGN_IN_METHOD_OFF",
+        request.viaUnlistedProxy
+          ? "This request came through a reverse proxy that is not in TRUSTED_PROXIES, so the address FengSui sees is the proxy's: open access does not apply until the proxy is listed there"
+          : "Open access is off, or does not cover this address"
+      );
+    }
     const session = this.#opts.auth.createSession(request.req, request.bucketKey, { via: "open" });
     this.#opts.audit?.record({ action: "login.open", outcome: "applied", detail: `open access from ${request.clientIp}`, actor: WEB });
     this.#sendSession(request, session);
@@ -490,7 +502,7 @@ export class SignInRoutes {
         usable: usable.has(identity.id),
         current: session.identityId === identity.id,
       })),
-      open: { enabled: state.open.enabled, networks: state.open.networks, clientAddress: request.clientIp, clientCovered: addressInNetworks(request.clientIp, state.open.networks) },
+      open: { enabled: state.open.enabled, networks: state.open.networks, clientAddress: request.clientIp, clientCovered: !request.viaUnlistedProxy && addressInNetworks(request.clientIp, state.open.networks) },
       sessionVia: session.via,
       recovery: { command: true, telegram: settings.telegramReset },
     };

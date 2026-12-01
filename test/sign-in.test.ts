@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { AuthStatusResponse, SignInSettingsResponse } from "../src/api-contract.ts";
-import { loadConfig } from "../src/config.ts";
+import { forwardedByUnlistedProxy, loadConfig } from "../src/config.ts";
 import { ConsoleSettings } from "../src/console-settings.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
@@ -269,6 +269,18 @@ describe("sign-in settings: what is valid (src/sign-in.ts)", () => {
 
 // ------------------------------------------------------------ the providers
 
+describe("a reverse proxy nobody listed (src/config.ts)", () => {
+  it("is known by a forwarding header from a peer that is not a trusted proxy", () => {
+    const forwarded = { "x-forwarded-for": "203.0.113.10" };
+    assert.equal(forwardedByUnlistedProxy("172.18.0.2", forwarded, []), true);
+    assert.equal(forwardedByUnlistedProxy("::ffff:172.18.0.2", { via: "1.1 proxy" }, ["10.0.0.0/8"]), true);
+    assert.equal(forwardedByUnlistedProxy("172.18.0.2", forwarded, ["172.18.0.0/16"]), false, "a listed proxy: its header is believed instead");
+    assert.equal(forwardedByUnlistedProxy("192.168.8.20", {}, []), false, "a visitor, straight");
+    assert.equal(forwardedByUnlistedProxy("192.168.8.20", { "x-forwarded-for": undefined }, []), false);
+    assert.equal(forwardedByUnlistedProxy(undefined, forwarded, ["172.18.0.0/16"]), true, "no peer address is nobody's proxy");
+  });
+});
+
 describe("GitHub sign-in (src/sign-in-providers.ts)", () => {
   it("sends the browser to GitHub with PKCE and no scope, and prefills the app registration", () => {
     const { verifier, challenge } = pkcePair();
@@ -403,18 +415,6 @@ describe("any OpenID Connect service (src/sign-in-providers.ts)", () => {
     await assert.rejects(new OidcClient({ fetchImpl: noToken }).identity(OIDC, { ...grant, code: "x" }), refused(/HTTP 200/));
   });
 
-  it("follows only a discovery document that is the issuer's own, over HTTPS", async () => {
-    const check = async (change: (idp: ReturnType<typeof fakeOidc>) => void): Promise<void> => {
-      const idp = fakeOidc();
-      change(idp);
-      await new OidcClient({ fetchImpl: idp.fetchImpl }).resolveIssuer(OIDC.issuer);
-    };
-    await check(() => undefined);
-    await assert.rejects(check((idp) => (idp.state.discovery = { issuer: "https://evil.example.com" })), refused(/not this issuer's/));
-    await assert.rejects(check((idp) => (idp.state.discovery = { token_endpoint: "http://id.example.com/token" })), refused(/every endpoint must be HTTPS/));
-    await assert.rejects(check((idp) => (idp.state.discovery = { jwks_uri: "not a url" })), refused(/not this issuer's/));
-    await assert.rejects(check((idp) => (idp.state.discovery = { authorization_endpoint: 5 })), refused(/not this issuer's/));
-    await assert.rejects(check((idp) => (idp.state.discoveryStatus = 404)), unreachable(/check the issuer URL/));
   it("saves an issuer as the service writes it, with its slash at the end or without, and compares it exactly from then on", async () => {
     const idp = fakeOidc();
     idp.state.nonce = "n-1";
@@ -435,6 +435,18 @@ describe("any OpenID Connect service (src/sign-in-providers.ts)", () => {
     await assert.rejects(new OidcClient({ fetchImpl: nameless }).resolveIssuer(ISSUER), refused(/it names no issuer/));
   });
 
+  it("follows only a discovery document that is the issuer's own, over HTTPS", async () => {
+    const check = async (change: (idp: ReturnType<typeof fakeOidc>) => void): Promise<void> => {
+      const idp = fakeOidc();
+      change(idp);
+      await new OidcClient({ fetchImpl: idp.fetchImpl }).resolveIssuer(OIDC.issuer);
+    };
+    await check(() => undefined);
+    await assert.rejects(check((idp) => (idp.state.discovery = { issuer: "https://evil.example.com" })), refused(/not this issuer's/));
+    await assert.rejects(check((idp) => (idp.state.discovery = { token_endpoint: "http://id.example.com/token" })), refused(/every endpoint must be HTTPS/));
+    await assert.rejects(check((idp) => (idp.state.discovery = { jwks_uri: "not a url" })), refused(/not this issuer's/));
+    await assert.rejects(check((idp) => (idp.state.discovery = { authorization_endpoint: 5 })), refused(/not this issuer's/));
+    await assert.rejects(check((idp) => (idp.state.discoveryStatus = 404)), unreachable(/check the issuer URL/));
     // The document is read once an hour, the keys again only for a key ID the cache lacks (and then not every time)
     const idp = fakeOidc();
     idp.state.nonce = "n-1";
@@ -581,7 +593,7 @@ describe("linked accounts in the console settings (src/console-settings.ts)", ()
 
 const PASSWORD = "sign_in_console_password";
 
-async function consoleFixture(opts: { github?: Record<string, { id: number; login: string }>; maxFailures?: number } = {}) {
+async function consoleFixture(opts: { github?: Record<string, { id: number; login: string }>; maxFailures?: number; trustedProxies?: string } = {}) {
   const cpe = createStrictCpe();
   const dir = tempDir("fengsui-sign-in-");
   const envPath = path.join(dir, ".env");
@@ -595,6 +607,8 @@ async function consoleFixture(opts: { github?: Record<string, { id: number; logi
       "WEB_PORT=0",
       "ALLOWED_HOSTS=127.0.0.1",
       `RATE_LIMIT_MAX_AUTH_FAILURES=${opts.maxFailures ?? 50}`,
+      // Unset, the daemon trusts a proxy on its own host (127.0.0.1, ::1), as it does out of the box
+      ...(opts.trustedProxies === undefined ? [] : [`TRUSTED_PROXIES=${opts.trustedProxies}`]),
       `STATE_FILE=${path.join(dir, "state.json")}`,
       `STATIC_DIR=${path.join(dir, "no-static")}`,
     ].join("\n")
@@ -1216,6 +1230,49 @@ describe("open access: no sign-in from chosen networks", () => {
       assert.equal((await f.status({ cookie: second })).authenticated, false);
       assert.equal((await f.status({ cookie: open })).authenticated, true);
       assert.equal((await f.send("POST", "/api/auth/open")).status, 404);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("lets nobody in on a reverse proxy's own address when the proxy is not in TRUSTED_PROXIES", async () => {
+    // The test's requests come from loopback: here it stands for a proxy the owner did not list (another address is)
+    const f = await consoleFixture({ trustedProxies: "192.168.8.2" });
+    try {
+      // The owner chose networks that cover the proxy (here loopback; a Docker bridge address under "lan" is the same case)
+      f.settings.setOpenAccess(true, ["127.0.0.0/8"]);
+      assert.equal((await f.status()).methods.open, true, "a visitor straight from that network");
+      for (const header of ["X-Forwarded-For", "Forwarded", "X-Real-IP", "CF-Connecting-IP", "True-Client-IP", "X-Forwarded-Host", "X-Forwarded-Proto", "Via"]) {
+        // Whoever the proxy forwards for (anyone on the internet) arrives from the proxy's address
+        const forwarded = { [header]: header === "Forwarded" ? "for=203.0.113.10" : "203.0.113.10" };
+        assert.equal((await f.status({ headers: forwarded })).methods.open, false, header);
+        const refused = await f.send("POST", "/api/auth/open", { headers: forwarded });
+        assert.equal(refused.status, 404, header);
+        assert.equal(refused.body["errorCode"], "SIGN_IN_METHOD_OFF");
+        assert.match(String(refused.body["message"]), /not in TRUSTED_PROXIES/, header);
+        assert.deepEqual(refused.cookies, [], "no session");
+      }
+      // The settings say so too, to a signed-in owner looking through that proxy
+      const cookie = await f.passwordSession();
+      assert.equal((await f.summary(cookie, { "X-Forwarded-For": "203.0.113.10" })).open.clientCovered, false);
+      assert.equal((await f.summary(cookie)).open.clientCovered, true);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("goes by the visitor's own address once the proxy is in TRUSTED_PROXIES (a proxy on the daemon's own host is, out of the box)", async () => {
+    const f = await consoleFixture();
+    try {
+      f.settings.setOpenAccess(true, [...NETWORK_PRESETS.tailscale]);
+      const fromTailnet = { "X-Forwarded-For": "100.101.102.103" };
+      assert.equal((await f.status({ headers: fromTailnet })).methods.open, true);
+      assert.equal((await f.send("POST", "/api/auth/open", { headers: fromTailnet })).status, 200);
+      const fromInternet = { "X-Forwarded-For": "203.0.113.10" };
+      assert.equal((await f.status({ headers: fromInternet })).methods.open, false);
+      assert.equal((await f.send("POST", "/api/auth/open", { headers: fromInternet })).status, 404);
+      // The proxy itself, forwarding for nobody, is not in the tailnet either
+      assert.equal((await f.status()).methods.open, false);
     } finally {
       await f.cleanup();
     }

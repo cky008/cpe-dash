@@ -67,7 +67,7 @@ The console has one owner, you, and no user accounts. Besides the password you c
 - **Open access (no sign-in)**: Off by default. When on, devices in the chosen networks open the console without signing in: Tailscale's ranges by default, and private LAN ranges or your own networks if you add them. For private networks only. A session that came in this way still needs the console password to change how the console is signed in to.
 
 > [!WARNING]
-> Open access goes by the client address FengSui sees. Behind a reverse proxy or a Docker bridge network, that is the proxy's address: the page shows the address FengSui sees, so check it before turning this on.
+> Open access goes by the client address FengSui sees. Behind a reverse proxy or a Docker bridge network, that is the proxy's address: the page shows the address FengSui sees, so check it before turning this on, and list the proxy in `TRUSTED_PROXIES`. From a proxy that is not listed there, a request carrying a forwarding header (such as `X-Forwarded-For`) is not let in; a proxy that adds no such header cannot be told apart.
 
 Whatever you set, FengSui does not let you lock yourself out: a change that would leave you no sign-in is refused, and when nothing gets you in, a reset code from `reset-login` or Telegram `/reset` still does. Tokens and MCP are not affected by these settings: they need their token as before.
 

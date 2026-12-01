@@ -7,6 +7,7 @@ import type { TLSSocket } from "node:tls";
 import type { AgentTestService } from "./agent-test-service.ts";
 import {
   canonicalizeRateLimitBucketKey,
+  forwardedByUnlistedProxy,
   isAllowedHttpHostHeader,
   resolveClientIp,
   resolveRequestSecureScheme,
@@ -465,7 +466,18 @@ export class FengSuiHttpServer {
 
     // 3. Authentication Routes
     const authMessages = this.#apiAuthMessages(locale);
-    const signInRequest: SignInRequest = { req, res, method, pathname, searchParams: parsedUrl.searchParams, rawHost, isHttps, clientIp, bucketKey };
+    const signInRequest: SignInRequest = {
+      req,
+      res,
+      method,
+      pathname,
+      searchParams: parsedUrl.searchParams,
+      rawHost,
+      isHttps,
+      clientIp,
+      bucketKey,
+      viaUnlistedProxy: forwardedByUnlistedProxy(req.socket.remoteAddress, req.headers, this.#config.trustedProxies),
+    };
     if (pathname === "/api/auth/status" && method === "GET") {
       const methods = this.#signIn.methods(signInRequest);
       if (req.headers.authorization !== undefined) {
