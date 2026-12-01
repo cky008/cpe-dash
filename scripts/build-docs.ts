@@ -69,6 +69,7 @@ const UI = {
     otherLanguage: "English",
     menu: "文档目录",
     onThisPage: "本页内容",
+    close: "关闭",
     previous: "上一页",
     next: "下一页",
     edit: "在 GitHub 上编辑此页",
@@ -107,6 +108,7 @@ const UI = {
     otherLanguage: "中文",
     menu: "Docs menu",
     onThisPage: "On this page",
+    close: "Close",
     previous: "Previous",
     next: "Next",
     edit: "Edit this page on GitHub",
@@ -433,7 +435,7 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
       const header = `
 <header class="site-header">
   <div class="mx-auto max-w-7xl px-4 sm:px-6 h-16 flex items-center gap-3">
-    ${menu ? `<button type="button" class="icon-btn lg:hidden" data-menu-toggle aria-expanded="false" aria-label="${ui.menu}"><svg class="svg-icon" aria-hidden="true"><use href="#i-menu"/></svg></button>` : ""}
+    ${menu ? `<button type="button" class="icon-btn lg:hidden" data-menu-toggle aria-haspopup="dialog" aria-expanded="false" aria-label="${ui.menu}"><svg class="svg-icon" aria-hidden="true"><use href="#i-menu"/></svg></button>` : ""}
     <a href="${r}${info.prefix}" class="flex items-center gap-2.5 shrink-0" aria-label="${SITE_NAME}">
       <svg class="w-8 h-8" aria-hidden="true"><use href="#i-mark"/></svg>
       <span class="font-semibold text-lg tracking-tight">烽燧</span><span class="faint hidden sm:inline text-sm">FengSui</span>
@@ -490,6 +492,13 @@ export async function buildDocsSite(opts: { root?: string; out?: string; siteUrl
     <div data-results role="listbox"></div>
   </div>
 </dialog>`;
+      // Phones and tablets: the header's button opens the page's headings and the docs menu over the text, wherever
+      // the reader is in it. The site script fills it from the page's own menus, so nothing is in the page twice
+      const menuDialog = `
+<dialog class="docs-drawer" data-docs-drawer aria-label="${ui.menu}">
+  <div class="docs-drawer-head"><span class="font-semibold">${ui.menu}</span><button type="button" class="icon-btn" data-menu-close aria-label="${ui.close}" autofocus><svg class="svg-icon" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+  <div class="docs-drawer-body" data-menu-body></div>
+</dialog>`;
       return `<!doctype html>
 <html lang="${info.locale}" data-root="${r || "./"}" data-search="${searchFile}">
 <head>
@@ -501,7 +510,7 @@ ${icons}
 ${header}
 <main id="main">${main}</main>
 ${footer}
-${searchDialog}
+${searchDialog}${menu ? menuDialog : ""}
 </body>
 </html>
 `;

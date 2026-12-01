@@ -374,9 +374,6 @@ kbd {
 .sidebar {
   display: none;
 }
-.sidebar[data-open="true"] {
-  display: block;
-}
 @media (min-width: 1024px) {
   .sidebar {
     display: block;
@@ -387,7 +384,8 @@ kbd {
     overflow-y: auto;
   }
 }
-.sidebar h2 {
+.sidebar h2,
+.docs-drawer-nav h2 {
   font-size: 0.75rem;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -395,18 +393,21 @@ kbd {
   color: var(--faint);
   margin: 1.5rem 0 0.5rem;
 }
-.sidebar a {
+.sidebar a,
+.docs-drawer-nav a {
   display: block;
   padding: 0.35rem 0.75rem;
   border-radius: 10px;
   font-size: 0.925rem;
   color: var(--muted);
 }
-.sidebar a:hover {
+.sidebar a:hover,
+.docs-drawer-nav a:hover {
   color: var(--ink);
   background: var(--bg-soft);
 }
-.sidebar a[aria-current="page"] {
+.sidebar a[aria-current="page"],
+.docs-drawer-nav a[aria-current="page"] {
   color: var(--ink);
   font-weight: 600;
   background: var(--bg-soft);
@@ -426,26 +427,91 @@ kbd {
     font-size: 0.85rem;
   }
 }
-.toc p {
+.toc p,
+.docs-drawer-toc p {
   font-weight: 600;
   margin-bottom: 0.5rem;
 }
-.toc a {
+.toc a,
+.docs-drawer-toc a {
   display: block;
   padding: 0.2rem 0;
   color: var(--muted);
   border-left: 2px solid transparent;
   padding-left: 0.75rem;
 }
-.toc a.depth-3 {
+.toc a.depth-3,
+.docs-drawer-toc a.depth-3 {
   padding-left: 1.5rem;
 }
-.toc a:hover {
+.toc a:hover,
+.docs-drawer-toc a:hover {
   color: var(--ink);
 }
-.toc a[aria-current="true"] {
+.toc a[aria-current="true"],
+.docs-drawer-toc a[aria-current="true"] {
   color: var(--ink);
   border-left-color: var(--brand);
+}
+
+/* The menu on a phone or tablet: from the side, over the text */
+.docs-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(21rem, 86dvw);
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-right: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--ink);
+  overscroll-behavior: contain;
+}
+.docs-drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.docs-drawer::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+html:has(.docs-drawer[open]) {
+  overflow: hidden;
+}
+.docs-drawer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.75rem 0.75rem 0.75rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+.docs-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 1rem 1.25rem 2rem;
+}
+.docs-drawer-toc {
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.925rem;
+}
+.docs-drawer-toc a {
+  padding-block: 0.35rem;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .docs-drawer {
+    transition: translate 0.2s ease-out;
+  }
+  @starting-style {
+    .docs-drawer[open] {
+      translate: -100% 0;
+    }
+  }
 }
 
 /* ---------- Article ---------- */

@@ -76,11 +76,47 @@ for (const pre of document.querySelectorAll<HTMLPreElement>(".article pre")) {
 }
 
 // ---------- Mobile menu ----------
-const menu = document.querySelector<HTMLElement>("[data-sidebar]");
-document.querySelector<HTMLButtonElement>("[data-menu-toggle]")?.addEventListener("click", (event) => {
-  const open = menu?.dataset["open"] !== "true";
-  if (menu) menu.dataset["open"] = String(open);
-  (event.currentTarget as HTMLButtonElement).setAttribute("aria-expanded", String(open));
+// Over the text at the place being read: the page's headings first, then the docs menu, both copied from the page's own
+const drawer = document.querySelector<HTMLDialogElement>("[data-docs-drawer]");
+const menuToggle = document.querySelector<HTMLButtonElement>("[data-menu-toggle]");
+const menuBody = drawer?.querySelector<HTMLElement>("[data-menu-body]");
+
+function fillMenu(body: HTMLElement): void {
+  for (const [source, part] of [["[data-toc]", "toc"], ["[data-sidebar]", "nav"]] as const) {
+    const from = document.querySelector<HTMLElement>(source);
+    if (!from) continue;
+    const nav = document.createElement("nav");
+    nav.className = `docs-drawer-${part}`;
+    nav.setAttribute("aria-label", from.getAttribute("aria-label") ?? "");
+    nav.append(...[...from.children].map((child) => child.cloneNode(true)));
+    body.append(nav);
+  }
+}
+
+menuToggle?.addEventListener("click", () => {
+  if (!drawer || !menuBody) return;
+  if (menuBody.childElementCount === 0) fillMenu(menuBody);
+  // Where the reader is: the last heading above the place being read, also after a jump no heading scrolled by for
+  let here: HTMLAnchorElement | null = null;
+  for (const a of menuBody.querySelectorAll<HTMLAnchorElement>(".docs-drawer-toc a")) {
+    a.removeAttribute("aria-current");
+    const heading = document.getElementById(decodeURIComponent(a.hash.slice(1)));
+    if (heading && heading.getBoundingClientRect().top <= 120) here = a;
+  }
+  here?.setAttribute("aria-current", "true");
+  drawer.showModal();
+  menuToggle.setAttribute("aria-expanded", "true");
+  menuBody.querySelector('.docs-drawer-toc [aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+});
+drawer?.addEventListener("close", () => menuToggle?.setAttribute("aria-expanded", "false"));
+drawer?.addEventListener("click", (event) => {
+  const target = event.target as Element;
+  // The backdrop, the close button, or a heading: the jump follows on the page the dialog uncovers
+  if (target === drawer || target.closest('[data-menu-close], a[href^="#"]')) drawer.close();
+});
+// Turned sideways, wide enough for the menu beside the text
+window.matchMedia("(min-width: 1024px)").addEventListener("change", (event) => {
+  if (event.matches) drawer?.close();
 });
 
 // ---------- On this page ----------

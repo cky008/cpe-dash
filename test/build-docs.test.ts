@@ -40,6 +40,23 @@ describe("documentation site (scripts/build-docs.ts)", () => {
   });
   after(() => removeTempDir(dir));
 
+  it("opens the docs menu over the text from the header, which stays in view, and nowhere in the page twice", () => {
+    for (const [lang, label] of [["zh", "文档目录"], ["en", "Docs menu"]] as const) {
+      const prefix = lang === "en" ? ["en"] : [];
+      const page = fs.readFileSync(path.join(site, ...prefix, "docs", "security", "index.html"), "utf8");
+      assert.match(page, new RegExp(`<dialog class="docs-drawer" data-docs-drawer aria-label="${label}">`), lang);
+      assert.match(page, /<button type="button" class="icon-btn lg:hidden" data-menu-toggle aria-haspopup="dialog" aria-expanded="false"/);
+      // Filled by the script from the page's own menus
+      assert.match(page, /<div class="docs-drawer-body" data-menu-body><\/div>/);
+      assert.equal((page.match(/data-sidebar/g) ?? []).length, 1, lang);
+      // The home page has no docs menu
+      assert.doesNotMatch(fs.readFileSync(path.join(site, ...prefix, "index.html"), "utf8"), /data-docs-drawer/);
+    }
+    const css = fs.readFileSync(path.join("docs", "site", "site.css"), "utf8");
+    assert.match(css, /\.docs-drawer \{\n {2}position: fixed;/, "over the text, wherever the reader is in it");
+    assert.doesNotMatch(css, /\.sidebar\[data-open/);
+  });
+
   it("inlines the diagrams, so they follow the site's theme toggle, and lets nothing but drawing through", () => {
     for (const lang of ["zh", "en"] as const) {
       const page = fs.readFileSync(path.join(site, ...(lang === "en" ? ["en"] : []), "docs", "architecture", "index.html"), "utf8");
