@@ -91,7 +91,9 @@ export function githubRegisterUrl(origin: string, callbackUrl: string): string {
 }
 
 /**
- * The manifest of a GitHub App that only signs people in: no permissions, no events, an inactive webhook.
+ * The manifest of a GitHub App that only signs people in: no permissions, no events, and no webhook at all
+ * (it needs none, and GitHub refuses a webhook address on localhost or a private network, which is where a
+ * console usually lives).
  * It is public, so that a second GitHub account can be linked too (a private app is the owner's account
  * only); who gets in is decided here, by the linked accounts, not by who can reach the app's page. Posted to GitHub from a form, it registers the app at one click and GitHub hands
  * the app's client ID and secret back (`githubAppFromManifest`), so the owner copies nothing.
@@ -105,7 +107,6 @@ export function githubAppManifest(app: { origin: string; callbackUrl: string; re
     redirect_url: app.redirectUrl,
     callback_urls: [app.callbackUrl],
     public: true,
-    hook_attributes: { url: `${app.origin}/api/health`, active: false },
     default_permissions: {},
     default_events: [],
   };

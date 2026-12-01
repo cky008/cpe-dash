@@ -318,7 +318,7 @@ describe("GitHub sign-in (src/sign-in-providers.ts)", () => {
 });
 
 describe("a GitHub App at one click (src/sign-in-providers.ts)", () => {
-  it("describes an app that only signs in: no permissions, no events, its webhook off, open to a second account", () => {
+  it("describes an app that only signs in: no permissions, no events, no webhook, open to a second account", () => {
     const manifest = githubAppManifest({ origin: "https://cpe.example.com", callbackUrl: "https://cpe.example.com/api/auth/oauth/github/callback", redirectUrl: "https://cpe.example.com/api/auth/oauth/github/created", suffix: "a1b2c3" });
     assert.equal(manifest["name"], "FengSui console a1b2c3");
     assert.ok(String(manifest["name"]).length <= 34, "GitHub's limit for an app name");
@@ -327,7 +327,9 @@ describe("a GitHub App at one click (src/sign-in-providers.ts)", () => {
     assert.equal(manifest["public"], true, "a private app lets only its owner's account sign in");
     assert.deepEqual(manifest["default_permissions"], {});
     assert.deepEqual(manifest["default_events"], []);
-    assert.deepEqual(manifest["hook_attributes"], { url: "https://cpe.example.com/api/health", active: false });
+    // GitHub refuses a webhook address on localhost or a private network, and signing in needs no webhook
+    assert.equal("hook_attributes" in manifest, false);
+    assert.ok(!JSON.stringify(githubAppManifest({ origin: "http://localhost:18384", callbackUrl: "http://localhost:18384/api/auth/oauth/github/callback", redirectUrl: "http://localhost:18384/api/auth/oauth/github/created", suffix: "a1b2c3" })).includes("hook"));
   });
 
   it("takes the new app's client ID and secret from GitHub and nothing else", async () => {
