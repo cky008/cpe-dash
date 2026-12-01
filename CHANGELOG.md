@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.0] — 2026-12-01
+
 ### Highlights
 - **Sign in with GitHub, or with your own sign-in service.** Link a GitHub account at one click, or any OpenID Connect service such as Google, Authentik or a Cloudflare Access SaaS application, under Settings → Sign-in. The password stays, or goes, as you like; a reset code always gets you in.
 - **More verification codes are recognised, and hidden.** Codes with a full stop after them, in two halves or with letters (Apple, Revolut, Steam) were shown in clear in privacy mode.
@@ -1266,7 +1268,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.10.1...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.0...HEAD
+[1.11.0]: https://github.com/cky008/cpe-dash/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/cky008/cpe-dash/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/cky008/cpe-dash/compare/v1.9.6...v1.10.0
 [1.9.6]: https://github.com/cky008/cpe-dash/compare/v1.9.5...v1.9.6
