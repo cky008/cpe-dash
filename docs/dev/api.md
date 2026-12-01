@@ -764,10 +764,11 @@ export type AlertCode =
   - `endpoints`：unknown：其他错误码、传输失败、单个请求超时或读不了的响应（过大、中途断开、错误码不是数字）
   - `lteBands`：net-mode-list 通告的 LTE 频段，没有时为 null
   - `features`：telemetry、neighbors、topology、smsRead、smsWrite、bandLock、cellLock、reboot、reconnect、
-  - `features`：mobileData、securitySwitches、wifi、antenna、accessControl 各一项：已验证型号为
+  - `features`：mobileData、securitySwitches、wifi、antenna、accessControl 等每个功能各一项：已验证型号上验证过的为
   - `features`：{ state: "supported", source: "verified" }；其他型号上，烽燧有通用实现的写操作（bandLock、reboot、
   - `features`：reconnect、mobileData、smsWrite，阶段 3）在探测找到它回读要读的接口（只写接口则为同一模块）时为
-  - `features`：{ state: "supported", source: "probe" }（依据见 protocol.md 附录 A.11），其余为 { state: "unknown", source: "none" }
+  - `features`：{ state: "supported", source: "probe" }（依据见 protocol.md 附录 A.11），其余为 { state: "unknown", source: "none" }；
+  - `features`：已验证型号上后来才加的蜂窝设置和状态读数，只有登记在 VERIFIED_FEATURES 里的算验证过，登记在 UNSUPPORTED_FEATURES 里的为 { state: "unsupported", source: "none" }
 
 - **派生值**：`verification` 与 `features` 在读取时按 [`src/firmware.ts`](../../src/firmware.ts) 的验证清单计算，升级后新加入清单的固件对已存的识别结果立即生效。
 

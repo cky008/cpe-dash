@@ -11,6 +11,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Fixed
 - **Verification codes that were shown in clear.** A code with a full stop right after it (Apple's "Account Code is: 123456."), one written in halves (Revolut's `123-456`) and one with letters (Steam's `7Q3DH`) were not recognised: privacy mode left them readable, tokens and AI agents could read them after the ten minutes, and there was nothing to copy. They are now, in messages already stored too, and the line that ties a code to a site (`@example.com #123456`) is read as well. A code is hidden in every way the text writes it, and `123-456` is copied as `123456`. A date such as "30 Nov 2026" and an offer code such as `SAVE20` are not taken for one.
+- **Settings → Device no longer calls verified what was never tested on the H168-383.** The feature list said "verified" of the cellular settings FengSui does not send on it (the SIM slot, the SIM PIN, airplane mode, the access point, the data limit) and of USSD, which it has switched off. They read "not open" and "unsupported" now, as the write gate has had it all along, a reading nobody checked reads "not verified", and the line above no longer says every feature was tested. The device report's `features` follow.
 
 ## [1.10.1] — 2026-11-30
 

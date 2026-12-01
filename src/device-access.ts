@@ -1,7 +1,7 @@
 import { type DeviceProbeResult, experimentalEvidence } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
-import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, isCellularWriteFeature, sectionFeature } from "./features.ts";
-import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, isVerifiedFeature, isVerifiedModel } from "./firmware.ts";
+import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
+import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
 export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
@@ -336,10 +336,7 @@ export class DeviceAccess {
     // The verified model's verification covers the writes FengSui had then; the cellular settings came
     // later: it gets the ones checked on it in person and filed in VERIFIED_FEATURES, no other. Like its
     // other writes they are verified ones, which no switch turns off (the switches are experimental writes')
-    if (isVerifiedModel(current.model)) {
-      if (!isCellularWriteFeature(feature)) return "verified";
-      return isVerifiedFeature(this.#family, current.model, feature, "write", this.#verifiedFeatures) ? "verified" : "not_implemented";
-    }
+    if (isVerifiedModel(current.model)) return verificationCovers(this.#family, current.model, feature, this.#verifiedFeatures) ? "verified" : "not_implemented";
     // A model nobody verified writes only what FengSui implements for its family (in the form of the
     // interface it speaks): a driver's writes, or on a HiLink model the generic ones (a write without
     // one stays the verified model's alone)

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DEVICE_PROBE_PATHS, EXPERIMENTAL_PROBE_PATHS, type ProbeSession, deviceProfileOf, experimentalEvidence, isDeviceProbeResult, probeDevice } from "../src/device-profile.ts";
-import { DEVICE_FEATURES, WRITE_FEATURES, isStatusReadFeature } from "../src/features.ts";
+import { DeviceAccess } from "../src/device-access.ts";
+import { DEVICE_FEATURES, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES, ROUTER_FAMILIES, ROUTER_FAMILY_FACTS } from "../src/router-family.ts";
 
 /**
@@ -157,8 +158,13 @@ describe("experimental capability: evidence per write", () => {
     assert.deepEqual([smsOnly.trafficReset, smsOnly.ussd], [false, false], "a switch list that names neither");
   });
 
-  it("leaves the verified model's features as they were", async () => {
+  it("never goes by the probe on the verified model, and calls verified the writes the gate opens on it", async () => {
     const probe = await probeDevice(fakeSession(H168), { nowIso: NOW, origin: "startup" });
-    for (const feature of DEVICE_FEATURES) assert.deepEqual(deviceProfileOf(probe).capabilities.features[feature], isStatusReadFeature(feature) ? { state: "unknown", source: "none" } : { state: "supported", source: "verified" }, feature);
+    for (const feature of DEVICE_FEATURES) assert.notEqual(deviceProfileOf(probe).capabilities.features[feature].source, "probe", feature);
+    for (const feature of WRITE_FEATURES) {
+      const access = new DeviceAccess();
+      access.see("H168-383", "4.4.0.1(H1006SP19C00)");
+      assert.equal(deviceProfileOf(probe).capabilities.features[feature].source === "verified", access.writeState(feature) === "verified", `${feature}: the Device tab says verified where the gate does`);
+    }
   });
 });

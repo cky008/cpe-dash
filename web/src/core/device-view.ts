@@ -1,10 +1,10 @@
 import type {
-  DeviceFeature,
   DeviceIdentity,
   DeviceProfile,
   DeviceReport,
   EndpointProbe,
   EndpointState,
+  FeatureCapability,
   ProbeOrigin,
   ReadSection,
   ReadState,
@@ -16,6 +16,7 @@ import type {
 } from "../../../src/api-contract.ts";
 import type { DeviceSupportRow, SupportMark } from "../../../src/device-catalog.ts";
 import { deviceIssueUrl } from "../../../src/feedback.ts";
+import { type DeviceFeature, featureAccess } from "../../../src/features.ts";
 import { unnamedModel } from "../../../src/router-family.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
 import { type NoticeTone, schemeText } from "./console-view.ts";
@@ -44,6 +45,16 @@ export const STATE_KEYS: Readonly<Record<EndpointState, SettingsTextKey>> = {
   restricted: "state_restricted",
   unknown: "state_unknown",
 };
+
+/**
+ * What the verified model's feature list says of a feature: tested on it, not there, or neither, which is a
+ * reading nobody checked, or a write the gate keeps closed until somebody has.
+ */
+export function deviceFeatureKey(feature: DeviceFeature, capability: FeatureCapability): SettingsTextKey {
+  if (capability.source === "verified") return "source_verified";
+  if (capability.state !== "unknown") return STATE_KEYS[capability.state];
+  return featureAccess(feature) === "write" ? "capability_not_open" : "capability_not_verified";
+}
 
 /** The read sections, in the order the Device tab lists them. */
 export const SECTION_KEYS: Readonly<Record<ReadSection, SettingsTextKey>> = {

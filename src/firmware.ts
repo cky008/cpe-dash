@@ -1,6 +1,6 @@
 import type { DeviceFeature } from "./features.ts";
 import { type RouterFamily, familyFeatures, routerVariant } from "./router-family.ts";
-import { isStatusReadFeature } from "./features.ts";
+import { featureAccess, isCellularWriteFeature, isStatusReadFeature } from "./features.ts";
 import type { SupportedLocale } from "./types.ts";
 
 /**
@@ -96,7 +96,7 @@ export function isReportVerifiedModel(
     // The status reads are confirmed one by one (a CPE has no battery to report on)
     if (isStatusReadFeature(feature)) continue;
     if (isVerifiedFeature(family, name, feature, access, verified)) confirmed += 1;
-    else if (!unsupported.some((entry) => entry.family === family && entry.model === name && entry.feature === feature)) return false;
+    else if (!isUnsupportedFeature(family, name, feature, unsupported)) return false;
   }
   return confirmed > 0;
 }
@@ -153,6 +153,21 @@ export function deviceVerification(
   if (!isVerifiedModel(model)) return family && isReportVerifiedModel(family, model, verified, undefined, variant) ? "report-verified" : "unverified-model";
   if (!softwareVersion?.trim()) return "unknown";
   return isVerifiedFirmware(model, softwareVersion) ? "verified" : "new-firmware";
+}
+
+/**
+ * On the verified model: whether its verification covers this feature. It covers what FengSui did then; the
+ * cellular settings and the status reads came later, and each is verified by an entry of its own.
+ */
+export function verificationCovers(family: RouterFamily, model: string, feature: DeviceFeature, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): boolean {
+  const later = isStatusReadFeature(feature) || isCellularWriteFeature(feature);
+  return isVerifiedModel(model) && (!later || isVerifiedFeature(family, model, feature, featureAccess(feature), list));
+}
+
+/** A report, or the protocol, showed the feature not working on this model (`UNSUPPORTED_FEATURES`). */
+export function isUnsupportedFeature(family: RouterFamily, model: string, feature: DeviceFeature, list: ReadonlyArray<UnsupportedFeature> = UNSUPPORTED_FEATURES): boolean {
+  const name = model.trim();
+  return list.some((entry) => entry.family === family && entry.model === name && entry.feature === feature);
 }
 
 /** One key per model and build: the alert fires once for each new combination. */

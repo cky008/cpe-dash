@@ -50,11 +50,11 @@ import {
   READBACK_KEYS,
   READ_STATE_KEYS,
   SECTION_KEYS,
-  STATE_KEYS,
   WRITE_STATE_KEYS,
   bandText,
   checksSummary,
   detectedText,
+  deviceFeatureKey,
   endpointText,
   loginText,
   readText,
@@ -586,7 +586,7 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
           { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs" },
           icon(supported ? "check" : "info", supported ? "text-success" : "text-base-content/40"),
           h("span", { class: "truncate" }, t(featureKey(feature))),
-          h("span", { class: "ml-auto faint" }, capability.source === "verified" ? t("source_verified") : t(STATE_KEYS[capability.state]))
+          h("span", { class: "ml-auto faint" }, t(deviceFeatureKey(feature, capability)))
         );
       });
       const endpoints = profile.capabilities.endpoints.map((endpoint) =>

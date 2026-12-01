@@ -13,7 +13,7 @@ import {
   readStructure,
   valueShape,
 } from "../src/device-profile.ts";
-import { DEVICE_FEATURES, isStatusReadFeature } from "../src/features.ts";
+import { DEVICE_FEATURES, isCellularWriteFeature, isStatusReadFeature } from "../src/features.ts";
 
 /**
  * The device profile's pure core: what the probe asks the router (a fixed list of GETs), how answers
@@ -181,8 +181,13 @@ describe("device profile: the probe", () => {
     assert.equal(profile.capabilities.probedAtIso, NOW);
     assert.deepEqual(profile.capabilities.lteBands, [1, 3, 20]);
     assert.equal(profile.verification, "verified");
-    // What the verified model's verification covers; the status reads came later and are not part of it
-    for (const feature of DEVICE_FEATURES) assert.deepEqual(profile.capabilities.features[feature], isStatusReadFeature(feature) ? { state: "unknown", source: "none" } : { state: "supported", source: "verified" }, feature);
+    // What the verified model's verification covers; the status reads and cellular settings came later, and count one by one
+    const opened = new Set<string>(["roaming", "networkMode", "operatorSelect", "trafficReset"]);
+    for (const feature of DEVICE_FEATURES) {
+      const later = isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
+      const expected = feature === "ussd" ? { state: "unsupported", source: "none" } : later ? { state: "unknown", source: "none" } : { state: "supported", source: "verified" };
+      assert.deepEqual(profile.capabilities.features[feature], expected, feature);
+    }
   });
 
   it("falls back to basic_information, and leaves what nobody answered null", async () => {

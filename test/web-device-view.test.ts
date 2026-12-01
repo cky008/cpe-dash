@@ -5,6 +5,7 @@ import { CATALOG_SECTIONS, deviceSupportRow } from "../src/device-catalog.ts";
 import { type DeviceProfile, type DeviceReport, buildDeviceReport } from "../src/device-profile.ts";
 import { DEVICE_FEATURES } from "../src/features.ts";
 import {
+  deviceFeatureKey,
   featureKey,
   STATE_KEYS,
   bandText,
@@ -91,6 +92,16 @@ describe("web core: device view", () => {
     assert.match(detectedText(profile(), NOW, "zh-CN", zh), /3 分钟前/);
     assert.match(detectedText({ ...profile(), origin: "connection-test" }, NOW, "en", en), /3m ago/);
     assert.notEqual(detectedText(profile(), NOW, "en", en), detectedText({ ...profile(), origin: "connection-test" }, NOW, "en", en));
+  });
+
+  it("says verified only of a tested feature; a write nobody checked is not open, a reading not verified", () => {
+    const none = { state: "unknown", source: "none" } as const;
+    const said = (key: SettingsTextKey): string[] => [SETTINGS_TEXT["zh-CN"][key], SETTINGS_TEXT.en[key]];
+    assert.deepEqual(said(deviceFeatureKey("bandLock", { state: "supported", source: "verified" })), ["已验证", "verified"]);
+    assert.deepEqual(said(deviceFeatureKey("simSlot", none)), ["未开放", "not open"]);
+    assert.deepEqual(said(deviceFeatureKey("battery", none)), ["未验证", "not verified"]);
+    assert.deepEqual(said(deviceFeatureKey("ussd", { state: "unsupported", source: "none" })), ["不支持", "unsupported"]);
+    for (const locale of ["zh-CN", "en"] as const) assert.doesNotMatch(SETTINGS_TEXT[locale].verification_verified, /全部功能|Every FengSui feature/);
   });
 
   it("labels every feature and endpoint state in both languages", () => {

@@ -1,8 +1,8 @@
 import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
-import { type DeviceVerification, deviceVerification, isVerifiedModel } from "./firmware.ts";
+import { type DeviceVerification, deviceVerification, isUnsupportedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { type ProbeAnswer, type ProbeSign, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
 import { hexToBands, isAllBands64 } from "./band-mask.ts";
-import { DEVICE_FEATURES, type DeviceFeature, type ReadSection, type StatusReadFeature, WRITE_FEATURES, type WriteFeature, featureRecord, isStatusReadFeature } from "./features.ts";
+import { DEVICE_FEATURES, type DeviceFeature, type ReadSection, type StatusReadFeature, WRITE_FEATURES, type WriteFeature, featureRecord } from "./features.ts";
 
 /**
  * Who the router is and what it says it can do. One read session (at daemon start and in the
@@ -541,16 +541,16 @@ export function experimentalEvidence(probe: DeviceProbeResult, family: RouterFam
  */
 export function deviceProfileOf(probe: DeviceProbeResult, family?: RouterFamily): DeviceProfile {
   const { identity } = probe;
-  const verifiedModel = identity.model !== null && isVerifiedModel(identity.model);
+  const model = identity.model ?? "";
+  const brand = family ?? "huawei";
+  const verifiedModel = isVerifiedModel(model);
   const evidence: Partial<Record<DeviceFeature, boolean>> = verifiedModel ? {} : experimentalEvidence(probe, family);
   const features = {} as Record<DeviceFeature, FeatureCapability>;
   for (const feature of DEVICE_FEATURES) {
-    // The status reads came after the verified model was verified: nothing about them is verified yet
-    features[feature] = verifiedModel && !isStatusReadFeature(feature)
-      ? { state: "supported", source: "verified" }
-      : evidence[feature] === true
-        ? { state: "supported", source: "probe" }
-        : { state: "unknown", source: "none" };
+    // What came after the verified model was verified (the status reads, the cellular settings) counts one by one
+    if (verificationCovers(brand, model, feature)) features[feature] = { state: "supported", source: "verified" };
+    else if (verifiedModel && isUnsupportedFeature(brand, model, feature)) features[feature] = { state: "unsupported", source: "none" };
+    else features[feature] = evidence[feature] === true ? { state: "supported", source: "probe" } : { state: "unknown", source: "none" };
   }
   return {
     identity: { ...identity },
