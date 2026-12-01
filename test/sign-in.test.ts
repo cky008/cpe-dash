@@ -577,8 +577,11 @@ async function consoleFixture(opts: { github?: Record<string, { id: number; logi
   const github = fakeGithub(opts.github ?? { code_of_owner: { id: 1001, login: "octo-owner" }, code_of_stranger: { id: 6666, login: "stranger" } });
   const access = fakeAccess();
   const oidc = fakeOidc();
-  const signInFetch = ((input: string | URL | Request, init?: RequestInit) =>
-    String(input).includes("cloudflareaccess.com") ? access.fetchImpl(input, init) : String(input).startsWith("https://id.example.com") ? oidc.fetchImpl(input, init) : github.fetchImpl(input, init)) as typeof fetch;
+  // Each stand-in answers for its own host, read from the parsed address
+  const signInFetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const host = new URL(String(input)).hostname;
+    return host === TEAM ? access.fetchImpl(input, init) : host === "id.example.com" ? oidc.fetchImpl(input, init) : github.fetchImpl(input, init);
+  }) as typeof fetch;
   const sseBus = new SseEventBus({ heartbeatMs: 2000 });
   const server = testHttpServer({ config, core, sseBus, mcpServer: new FengSuiMcpServer({ allowMutations: true, core }), signInFetch });
   const bound = await server.listen();
