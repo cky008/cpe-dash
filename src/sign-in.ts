@@ -40,6 +40,15 @@ export interface OidcProviderConfig {
   clientSecret: string;
 }
 
+/**
+ * Why a sign-in setup was not saved. `name`, `issuer`, `client-id`, `client-secret`: that field is not one.
+ * `unreachable`: no answer from the service (network, DNS, TLS, a timeout). `no-discovery`: the address
+ * answers but has no OpenID Connect discovery document. `not-issuer`: the document there names another
+ * issuer. `endpoint`: the address is one of the service's endpoints, pasted where its issuer belongs.
+ */
+export type SignInProblem = "name" | "issuer" | "client-id" | "client-secret" | "unreachable" | "no-discovery" | "not-issuer" | "endpoint";
+export type OidcEndpointKind = "authorization" | "token" | "jwks" | "userinfo";
+
 export interface SignInIdentity {
   id: string;
   provider: SignInProvider;
@@ -102,14 +111,39 @@ export function normalizeTeamDomain(raw: string): string | null {
 }
 
 const OIDC_TEXT = /^[\x21-\x7e]{1,512}$/;
+const WELL_KNOWN = "/.well-known/openid-configuration";
+/** Characters a copy from a web page or a chat brings along unseen: zero-width spaces and joiners, the word joiner, a byte-order mark. */
+const INVISIBLE: ReadonlySet<string> = new Set(["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff"]);
+
+/** A setup field that is not one, with which (`problem`), so the console can say so in the owner's language. */
+export class SignInSetupError extends CpeControlValidationError {
+  readonly problem: SignInProblem;
+
+  constructor(problem: SignInProblem, message: string) {
+    super(message);
+    this.name = "SignInSetupError";
+    this.problem = problem;
+  }
+}
+
+/** A value as pasted, without what nobody meant to paste: invisible characters anywhere, blanks at either end. */
+export function tidyPasted(raw: string): string {
+  return [...raw].filter((ch) => !INVISIBLE.has(ch)).join("").trim();
+}
 
 /**
  * An issuer as stored: `https://host[/path]`, nothing else (no credentials, query or fragment). A trailing
  * slash is kept as written: it is part of the issuer for some services (Authentik, Auth0) and not for others
  * (Google), and the discovery document and every ID token are compared with it character for character.
+ *
+ * What people paste is met halfway: invisible characters and blanks go, a missing `https://` is added, and
+ * the address of the discovery document itself (`…/.well-known/openid-configuration`) is read as its issuer.
+ * Nothing else is guessed: `http://` stays refused, and the document's own check stays as strict as it was.
  */
 export function normalizeIssuer(raw: string): string | null {
-  const text = raw.trim();
+  let text = tidyPasted(raw);
+  if (!text.includes("://")) text = `https://${text}`;
+  if (text.endsWith(WELL_KNOWN)) text = text.slice(0, -WELL_KNOWN.length);
   let url: URL;
   try {
     url = new URL(text);
@@ -129,24 +163,24 @@ function oidcName(raw: unknown): string | null {
 /** `{ name, issuer, clientId, clientSecret }`; an empty secret keeps the one saved for the same issuer and client ID. */
 export function readOidcConfig(body: Readonly<Record<string, unknown>>, current: OidcProviderConfig | null): OidcProviderConfig {
   const name = oidcName(body["name"]);
-  if (!name) throw new CpeControlValidationError('"name" must be what you call this sign-in service (1 to 32 characters)');
+  if (!name) throw new SignInSetupError("name", '"name" must be what you call this sign-in service (1 to 32 characters)');
   const issuer = typeof body["issuer"] === "string" ? normalizeIssuer(body["issuer"]) : null;
-  if (!issuer) throw new CpeControlValidationError('"issuer" must be the service\'s issuer URL (https://…, as its OpenID Connect settings show it)');
-  const clientId = typeof body["clientId"] === "string" ? body["clientId"].trim() : "";
-  if (!OIDC_TEXT.test(clientId)) throw new CpeControlValidationError('"clientId" must be the client ID the service gave this console');
-  const given = typeof body["clientSecret"] === "string" ? body["clientSecret"].trim() : "";
+  if (!issuer) throw new SignInSetupError("issuer", '"issuer" must be the service\'s issuer URL (https://…, as its OpenID Connect settings show it)');
+  const clientId = typeof body["clientId"] === "string" ? tidyPasted(body["clientId"]) : "";
+  if (!OIDC_TEXT.test(clientId)) throw new SignInSetupError("client-id", '"clientId" must be the client ID the service gave this console');
+  const given = typeof body["clientSecret"] === "string" ? tidyPasted(body["clientSecret"]) : "";
   const clientSecret = given || (current?.issuer === issuer && current.clientId === clientId ? current.clientSecret : "");
-  if (!OIDC_TEXT.test(clientSecret)) throw new CpeControlValidationError('"clientSecret" must be the client secret the service gave this console');
+  if (!OIDC_TEXT.test(clientSecret)) throw new SignInSetupError("client-secret", '"clientSecret" must be the client secret the service gave this console');
   return { name, issuer, clientId, clientSecret };
 }
 
 /** `{ clientId, clientSecret }`; an empty secret keeps the one already saved for the same client ID. */
 export function readGithubConfig(body: Readonly<Record<string, unknown>>, current: GithubProviderConfig | null): GithubProviderConfig {
-  const clientId = typeof body["clientId"] === "string" ? body["clientId"].trim() : "";
-  if (!CLIENT_ID.test(clientId)) throw new CpeControlValidationError('"clientId" must be the Client ID of your GitHub OAuth app');
-  const given = typeof body["clientSecret"] === "string" ? body["clientSecret"].trim() : "";
+  const clientId = typeof body["clientId"] === "string" ? tidyPasted(body["clientId"]) : "";
+  if (!CLIENT_ID.test(clientId)) throw new SignInSetupError("client-id", '"clientId" must be the Client ID of your GitHub OAuth app');
+  const given = typeof body["clientSecret"] === "string" ? tidyPasted(body["clientSecret"]) : "";
   const clientSecret = given || (current?.clientId === clientId ? current.clientSecret : "");
-  if (!CLIENT_SECRET.test(clientSecret)) throw new CpeControlValidationError('"clientSecret" must be a client secret generated on the OAuth app\'s page');
+  if (!CLIENT_SECRET.test(clientSecret)) throw new SignInSetupError("client-secret", '"clientSecret" must be a client secret generated on the OAuth app\'s page');
   return { clientId, clientSecret };
 }
 

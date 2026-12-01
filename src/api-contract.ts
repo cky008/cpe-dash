@@ -4,6 +4,7 @@
  * (`satisfies`), and the web dashboard imports the same declarations, so a field renamed on one side
  * fails to compile on the other. Type-only module: it emits nothing at runtime.
  */
+import type { OidcEndpointKind, SignInProblem } from "./sign-in.ts";
 import type { AccessControlSnapshot, TimeRulesState } from "./access-control.ts";
 import type { MacFilterEntry, TimeRule, TimeRuleInput, WifiFilterMode, WifiFilterPolicy, WifiMacFilterState } from "./access-plan.ts";
 import type { AlertEventRecord } from "./state-store.ts";
@@ -235,6 +236,13 @@ export interface ApiErrorEnvelope {
   feature?: DeviceFeature;
   /** Only `429 RATE_LIMITED`. */
   retryAfterSec?: number;
+  /**
+   * Only a sign-in setup that was not saved (`400 VALIDATION_ERROR`, `502 SIGN_IN_PROVIDER_FAILED` under
+   * `/api/console/sign-in/*`): what is wrong, named so the console can say it in the owner's language
+   * (`message` stays English). With `endpoint`, the address typed is that endpoint of the service and not its
+   * issuer; `issuer` is the issuer the service's own document names, where it could be read.
+   */
+  signIn?: { problem: SignInProblem; endpoint?: OidcEndpointKind; issuer?: string };
   /** Only `403 TOKEN_NOT_PERMITTED`: the permission the token lacks (`all`: a change that needs every permission). */
   permission?: TokenPermission | "all";
   /** Only `409 BROWSER_SESSION_YIELDED`. */

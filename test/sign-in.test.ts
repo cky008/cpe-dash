@@ -22,6 +22,8 @@ import {
   readOidcConfig,
   readOpenNetworks,
   sanitizeSignInState,
+  SignInSetupError,
+  tidyPasted,
   usableIdentities,
 } from "../src/sign-in.ts";
 import { AccessVerifier, OidcClient, SignInProviderError, githubAppFromManifest, githubAppManifest, githubAuthorizeUrl, githubIdentity, githubRegisterUrl, peekAccessAssertion, pkcePair } from "../src/sign-in-providers.ts";
@@ -107,6 +109,8 @@ const ISSUER = "https://id.example.com/application/o/fengsui/";
 /** A second application of the same service, and one of a service that writes its issuer without the slash (Keycloak). */
 const OTHER_ISSUER = "https://id.example.com/application/o/other/";
 const REALM_ISSUER = "https://id.example.com/realms/demo";
+/** An issuer whose endpoints sit right under it, as a Cloudflare Access SaaS application's do: the addresses people paste by mistake. */
+const SAAS_ISSUER = "https://id.example.com/cdn-cgi/access/sso/oidc/abc123";
 const OIDC = { name: "Authentik", issuer: ISSUER, clientId: "fengsui-console", clientSecret: "test_oidc_secret_0000" };
 
 /** A sign-in service that speaks OpenID Connect: its discovery document, keys, and a token endpoint where each code is a person. */
@@ -135,16 +139,25 @@ function fakeOidc(people: Record<string, Record<string, unknown>> = { code_of_ow
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     // One discovery document per issuer, at the issuer without its terminating slash, as the specification has it
-    const named = [ISSUER, OTHER_ISSUER, REALM_ISSUER].find((issuer) => url === `${issuer.endsWith("/") ? issuer.slice(0, -1) : issuer}/.well-known/openid-configuration`);
+    const named = [ISSUER, OTHER_ISSUER, REALM_ISSUER, SAAS_ISSUER].find((issuer) => url === `${issuer.endsWith("/") ? issuer.slice(0, -1) : issuer}/.well-known/openid-configuration`);
+    if (named === SAAS_ISSUER) {
+      return json(200, { issuer: named, authorization_endpoint: `${named}/authorization`, token_endpoint: `${named}/token`, jwks_uri: `${named}/jwks`, userinfo_endpoint: `${named}/userinfo` });
+    }
     if (named) {
       return json(state.discoveryStatus, { issuer: named, authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/token", jwks_uri: "https://id.example.com/jwks", ...state.discovery });
     }
+    // An endpoint's own address has no discovery document under it: a sign-in page answers there instead
+    if (url === `${SAAS_ISSUER}/authorization/.well-known/openid-configuration`) return new Response("<!doctype html><title>Sign in</title>", { status: 200 });
     if (url === "https://id.example.com/jwks") {
       return json(200, { keys: state.keys ?? [{ ...rsa.publicKey.export({ format: "jwk" }), kid: "rsa-1", use: "sig" }, { ...ec.publicKey.export({ format: "jwk" }), kid: "ec-1" }, { kty: "RSA", kid: "enc", use: "enc", n: "AQAB", e: "AQAB" }, { kty: "oct", kid: "x" }] });
     }
     if (url === "https://id.example.com/token") {
       const body = new URLSearchParams(String(init?.body));
-      state.tokenRequests.push({ body, authorization: new Headers(init?.headers).get("authorization") });
+      const authorization = new Headers(init?.headers).get("authorization");
+      state.tokenRequests.push({ body, authorization });
+      // The secret, in the header or in the body, must be the one this service gave out
+      const secret = authorization ? decodeURIComponent(Buffer.from(authorization.replace("Basic ", ""), "base64").toString("utf8").split(":")[1] ?? "") : body.get("client_secret");
+      if (secret !== OIDC.clientSecret) return json(401, { error: "invalid_client" });
       const person = people[body.get("code") ?? ""];
       return person ? json(200, { access_token: "at", id_token: idToken(person) }) : json(400, { error: "invalid_grant" });
     }
@@ -187,12 +200,37 @@ describe("sign-in settings: what is valid (src/sign-in.ts)", () => {
     assert.equal(normalizeIssuer("https://accounts.example.com"), "https://accounts.example.com");
     assert.equal(normalizeIssuer("https://tenant.example.com/"), "https://tenant.example.com/");
     assert.equal(normalizeIssuer("HTTPS://ID.Example.com/realms/demo"), REALM_ISSUER);
+    // What people paste is met halfway: the document's own address, no scheme, characters nobody sees
+    assert.equal(normalizeIssuer(`${REALM_ISSUER}/.well-known/openid-configuration`), REALM_ISSUER);
+    assert.equal(normalizeIssuer("https://id.example.com/application/o/fengsui/.well-known/openid-configuration"), "https://id.example.com/application/o/fengsui");
+    assert.equal(normalizeIssuer("id.example.com/realms/demo"), REALM_ISSUER);
+    assert.equal(normalizeIssuer("accounts.example.com"), "https://accounts.example.com");
+    assert.equal(normalizeIssuer("\u200b https://id.example.com/realms/\u200ddemo\ufeff \u2060"), REALM_ISSUER);
+    assert.equal(normalizeIssuer(""), null);
+    assert.equal(tidyPasted(" \u200bfengsui\u200c-console\ufeff\n"), "fengsui-console");
     for (const bad of ["http://id.example.com", "https://user:pw@id.example.com", "https://id.example.com/?x=1", "https://id.example.com/#f", "not a url", `https://id.example.com/${"a".repeat(300)}`]) {
       assert.equal(normalizeIssuer(bad), null, bad);
     }
     assert.deepEqual(readOidcConfig({ ...OIDC, issuer: ` ${ISSUER} ` }, null), OIDC);
     assert.equal(sanitizeSignInState({ oidc: { ...OIDC, issuer: "https://tenant.example.com/" } }).oidc?.issuer, "https://tenant.example.com/");
     assert.deepEqual(readOidcConfig({ ...OIDC, clientSecret: "" }, OIDC), OIDC);
+    assert.deepEqual(readOidcConfig({ ...OIDC, clientId: ` ${OIDC.clientId}\u200b`, clientSecret: `\ufeff${OIDC.clientSecret} ` }, null), OIDC, "what was pasted along unseen is dropped");
+    // Which field is wrong goes with the refusal, for the console to say in the owner's language
+    const problem = (run: () => unknown): string => {
+      try {
+        run();
+      } catch (err) {
+        return err instanceof SignInSetupError ? err.problem : "another error";
+      }
+      return "accepted";
+    };
+    assert.equal(problem(() => readOidcConfig({ ...OIDC, name: "" }, null)), "name");
+    assert.equal(problem(() => readOidcConfig({ ...OIDC, issuer: "http://id.example.com" }, null)), "issuer");
+    assert.equal(problem(() => readOidcConfig({ ...OIDC, clientId: "has space" }, null)), "client-id");
+    assert.equal(problem(() => readOidcConfig({ ...OIDC, clientSecret: "" }, null)), "client-secret");
+    assert.equal(problem(() => readGithubConfig({ clientId: "no", clientSecret: GITHUB.clientSecret }, null)), "client-id");
+    assert.equal(problem(() => readGithubConfig({ clientId: GITHUB.clientId, clientSecret: "short" }, null)), "client-secret");
+    assert.deepEqual(readGithubConfig({ clientId: `\u200b${GITHUB.clientId}`, clientSecret: ` ${GITHUB.clientSecret}\u200b` }, null), GITHUB);
     assert.throws(() => readOidcConfig({ ...OIDC, clientSecret: "", clientId: "another-client" }, OIDC), /client secret/);
     assert.throws(() => readOidcConfig({ ...OIDC, name: " " }, null), /"name"/);
     assert.throws(() => readOidcConfig({ ...OIDC, name: 5 }, null), /"name"/);
@@ -401,6 +439,9 @@ describe("any OpenID Connect service (src/sign-in-providers.ts)", () => {
     await assert.rejects(attempt({ sub: "" }), refused(/names nobody/));
     idp.state.claims = {};
     await assert.rejects(client.identity(OIDC, { ...grant, code: "made_up" }), refused(/invalid_grant/));
+    // A secret the service does not know is a setup to correct, and is told apart from a sign-in that failed
+    await assert.rejects(client.identity({ ...OIDC, clientSecret: "another_oidc_secret_00" }, { ...grant, code: "code_of_owner" }), (err: unknown) => err instanceof SignInProviderError && err.credentials && /invalid_client/.test(err.message));
+    await assert.rejects(client.identity(OIDC, { ...grant, code: "made_up" }), (err: unknown) => err instanceof SignInProviderError && !err.credentials);
     idp.state.signWith = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
     await assert.rejects(client.identity(OIDC, { ...grant, code: "code_of_owner" }), refused(/signature does not match/));
     idp.state.signWith = null;
@@ -435,6 +476,31 @@ describe("any OpenID Connect service (src/sign-in-providers.ts)", () => {
     await assert.rejects(fresh.resolveIssuer(OTHER_ISSUER.replace("other", "fengsui/x")), unreachable(/check the issuer URL/));
     const nameless = (async () => json(200, { authorization_endpoint: "https://id.example.com/authorize", token_endpoint: "https://id.example.com/token", jwks_uri: "https://id.example.com/jwks" })) as typeof fetch;
     await assert.rejects(new OidcClient({ fetchImpl: nameless }).resolveIssuer(ISSUER), refused(/it names no issuer/));
+  });
+
+  it("says which address was pasted when it is one of the service's endpoints, and what the issuer is", async () => {
+    const idp = fakeOidc();
+    const client = new OidcClient({ fetchImpl: idp.fetchImpl });
+    const pasted = (endpoint: string, issuer: string | null) => (err: unknown) =>
+      err instanceof SignInProviderError && err.reason === "refused" && err.problem === "endpoint" && err.endpoint === endpoint && err.issuer === issuer;
+    // The endpoints sit next to the issuer on the service's page: its own document lists the address typed
+    for (const endpoint of ["authorization", "token", "jwks", "userinfo"]) {
+      await assert.rejects(client.resolveIssuer(`${SAAS_ISSUER}/${endpoint}`), pasted(endpoint, SAAS_ISSUER), endpoint);
+    }
+    await assert.rejects(client.resolveIssuer(`${SAAS_ISSUER}/token/`), pasted("token", SAAS_ISSUER));
+    assert.equal(await client.resolveIssuer(SAAS_ISSUER), SAAS_ISSUER, "the issuer itself is saved");
+    // Endpoints that live elsewhere than under the issuer: the name of the address still says what it is
+    await assert.rejects(client.resolveIssuer("https://id.example.com/token"), pasted("token", null));
+    await assert.rejects(client.resolveIssuer("https://id.example.com/oauth2/v2/auth"), pasted("authorization", null));
+    await assert.rejects(client.resolveIssuer("https://id.example.com/oauth2/v3/certs"), pasted("jwks", null));
+    // Anything else without a document is a wrong issuer, no more; so is a page where the document should be
+    const wrong = (problem: string) => (err: unknown) => err instanceof SignInProviderError && err.problem === problem && err.endpoint === null;
+    await assert.rejects(client.resolveIssuer("https://id.example.com/application/o/nobody/"), wrong("no-discovery"));
+    await assert.rejects(client.resolveIssuer("https://id.example.com"), wrong("no-discovery"));
+    await assert.rejects(new OidcClient({ fetchImpl: (async () => new Response("<html>")) as typeof fetch }).resolveIssuer(ISSUER), wrong("no-discovery"));
+    await assert.rejects(new OidcClient({ fetchImpl: (async () => { throw new Error("fetch failed"); }) as typeof fetch }).resolveIssuer(ISSUER), wrong("unreachable"));
+    idp.state.discovery = { issuer: "https://evil.example.com" };
+    await assert.rejects(client.resolveIssuer(ISSUER), wrong("not-issuer"));
   });
 
   it("follows only a discovery document that is the issuer's own, over HTTPS", async () => {
@@ -915,14 +981,32 @@ describe("signing in with any OpenID Connect service", () => {
       assert.equal((await f.summary(cookie)).oidc.callbackUrl, `${f.baseUrl}/api/auth/oauth/oidc/callback`);
       assert.equal((await f.send("GET", "/api/auth/oauth/oidc/start")).location, "/?signin=off");
       assert.equal((await f.send("POST", "/api/console/sign-in/oidc/link", { cookie })).body["errorCode"], "SIGN_IN_METHOD_OFF");
+      // What is wrong is named besides the sentence, so the console can say it in the owner's language
+      const refusal = async (body: unknown, route = "oidc"): Promise<[number, unknown]> => {
+        const reply = await f.send("POST", `/api/console/sign-in/${route}`, { cookie, body });
+        return [reply.status, reply.body["signIn"]];
+      };
+      assert.deepEqual(await refusal({ ...OIDC, issuer: "http://id.example.com" }), [400, { problem: "issuer" }]);
+      assert.deepEqual(await refusal({ ...OIDC, name: "" }), [400, { problem: "name" }]);
+      assert.deepEqual(await refusal({ ...OIDC, clientId: "has space" }), [400, { problem: "client-id" }]);
+      assert.deepEqual(await refusal({ ...OIDC, clientSecret: "" }), [400, { problem: "client-secret" }]);
+      assert.deepEqual(await refusal({ clientId: "x", clientSecret: GITHUB.clientSecret }, "github"), [400, { problem: "client-id" }]);
+      assert.deepEqual(await refusal({ ...OIDC, issuer: `${SAAS_ISSUER}/token` }), [502, { problem: "endpoint", endpoint: "token", issuer: SAAS_ISSUER }]);
+      assert.deepEqual(await refusal({ ...OIDC, issuer: "https://id.example.com/userinfo" }), [502, { problem: "endpoint", endpoint: "userinfo" }]);
+      assert.deepEqual(await refusal({ ...OIDC, issuer: "https://id.example.com/application/o/nobody/" }), [502, { problem: "no-discovery" }]);
+      assert.equal(f.settings.signIn.oidc, null, "nothing was saved");
       assert.equal((await f.send("POST", "/api/console/sign-in/oidc", { cookie, body: { ...OIDC, issuer: "http://id.example.com" } })).status, 400);
       const unknown = await f.send("POST", "/api/console/sign-in/oidc", { cookie, body: { ...OIDC, issuer: "https://id.example.com/nobody" } });
       assert.equal(unknown.status, 502);
       assert.equal(unknown.body["errorCode"], "SIGN_IN_PROVIDER_FAILED");
       assert.equal(f.settings.signIn.oidc, null);
 
-      // Typed without the slash the service's issuer ends in: saved as the service writes it, or its tokens would never match
-      const saved = await f.send("POST", "/api/console/sign-in/oidc", { cookie, body: { ...OIDC, issuer: "https://id.example.com/application/o/fengsui" } });
+      // Pasted the way people paste: the document's own address, no https://, an invisible character, blanks around the
+      // client ID. Saved as the service writes its issuer (with the slash), or its tokens would never match
+      const saved = await f.send("POST", "/api/console/sign-in/oidc", {
+        cookie,
+        body: { ...OIDC, issuer: " id.example.com/application/o/fengsui/.well-known/openid-configuration\u200b", clientId: ` ${OIDC.clientId} `, clientSecret: `${OIDC.clientSecret}\ufeff` },
+      });
       assert.equal(saved.status, 200);
       assert.deepEqual(saved.body["oidc"], { name: "Authentik", issuer: ISSUER, clientId: OIDC.clientId, callbackUrl: `${f.baseUrl}/api/auth/oauth/oidc/callback` });
       assert.ok(!JSON.stringify(saved.body).includes(OIDC.clientSecret));
@@ -965,6 +1049,24 @@ describe("signing in with any OpenID Connect service", () => {
       assert.equal(removed.status, 200);
       assert.equal((await f.status({ cookie: session })).authenticated, false, "its sessions end with the setup");
       assert.equal((removed.body as unknown as SignInSettingsResponse).identities[0]?.usable, false);
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it("says so when the provider turns the saved client ID or secret down: a setup to correct, not a sign-in to retry", async () => {
+    const f = await consoleFixture();
+    try {
+      const cookie = await f.passwordSession();
+      // Saved with a secret the services do not know: nothing checks a secret before the first round trip
+      f.settings.setOidcProvider({ ...OIDC, clientSecret: "another_oidc_secret_00" });
+      f.settings.setGithubProvider({ ...GITHUB, clientSecret: "another_github_secret_0000000000" });
+      const oidcLink = await f.send("POST", "/api/console/sign-in/oidc/link", { cookie });
+      const oidcState = new URL(String(oidcLink.body["url"])).searchParams.get("state");
+      assert.equal((await f.send("GET", `/api/auth/oauth/oidc/callback?code=code_of_owner&state=${oidcState}`, { cookie: f.cookieOf(oidcLink, "fengsui_oauth") })).location, "/?signin=credentials");
+      const githubLink = await f.send("POST", "/api/console/sign-in/github/link", { cookie });
+      assert.equal((await f.githubRoundTrip("code_of_owner", githubLink)).location, "/?signin=credentials");
+      assert.deepEqual(f.settings.signIn.identities, []);
     } finally {
       await f.cleanup();
     }

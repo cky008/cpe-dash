@@ -8,6 +8,7 @@ import { CpeControlValidationError } from "./cpe-domain.ts";
 import { type HttpAuthGuard, type WebSessionRecord, parseCookiesNullProto } from "./http-auth.ts";
 import {
   type SignInIdentity,
+  SignInSetupError,
   type SignInState,
   addressInNetworks,
   lockoutReason,
@@ -205,8 +206,8 @@ export class SignInRoutes {
     res.end();
   }
 
-  #reject(res: ServerResponse, statusCode: number, errorCode: ApiErrorEnvelope["errorCode"], message: string): void {
-    this.#opts.sendJson(res, statusCode, { ok: false, errorCode, message } satisfies ApiErrorEnvelope);
+  #reject(res: ServerResponse, statusCode: number, errorCode: ApiErrorEnvelope["errorCode"], message: string, signIn?: ApiErrorEnvelope["signIn"]): void {
+    this.#opts.sendJson(res, statusCode, { ok: false, errorCode, message, ...(signIn ? { signIn } : {}) } satisfies ApiErrorEnvelope);
   }
 
   #rateLimited(res: ServerResponse, retrySec: number): void {
@@ -380,7 +381,8 @@ export class SignInRoutes {
       if (err.reason === "refused") auth.guard(bucketKey, false);
       this.#opts.log?.(`[sign-in] ${name}: ${err.message}`);
       audit?.record({ action: `login.${provider}`, outcome: "failed", detail: err.message, actor: WEB });
-      return done(err.reason === "refused" ? "failed" : "unreachable");
+      // A client ID or secret the provider turned down is a setup to correct, and the page says so
+      return done(err.credentials ? "credentials" : err.reason === "refused" ? "failed" : "unreachable");
     }
 
     if (entry.intent === "link") {
@@ -534,14 +536,16 @@ export class SignInRoutes {
         this.#reject(res, err.statusCode, "BAD_PAYLOAD", err.message);
         return true;
       }
+      // Which field, or what about the service: named besides the English sentence, for the console to say in the owner's language
       if (err instanceof CpeControlValidationError) {
-        this.#reject(res, 400, "VALIDATION_ERROR", err.message);
+        this.#reject(res, 400, "VALIDATION_ERROR", err.message, err instanceof SignInSetupError ? { problem: err.problem } : undefined);
         return true;
       }
       // The OpenID Connect service could not be reached, or its discovery document is not its own: nothing was saved
       if (err instanceof SignInProviderError) {
         this.#opts.log?.(`[sign-in] ${err.message}`);
-        this.#reject(res, 502, "SIGN_IN_PROVIDER_FAILED", err.message);
+        const { problem, endpoint, issuer } = err;
+        this.#reject(res, 502, "SIGN_IN_PROVIDER_FAILED", err.message, problem ? { problem, ...(endpoint ? { endpoint } : {}), ...(issuer ? { issuer } : {}) } : undefined);
         return true;
       }
       throw err;

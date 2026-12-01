@@ -1,5 +1,14 @@
 import crypto from "node:crypto";
-import { type AccessProviderConfig, type GithubProviderConfig, type OidcProviderConfig, type SignInProvider, cleanIdentityLabel, normalizeTeamDomain } from "./sign-in.ts";
+import {
+  type AccessProviderConfig,
+  type GithubProviderConfig,
+  type OidcEndpointKind,
+  type OidcProviderConfig,
+  type SignInProblem,
+  type SignInProvider,
+  cleanIdentityLabel,
+  normalizeTeamDomain,
+} from "./sign-in.ts";
 
 /**
  * The two outside sign-in providers, each reduced to one question: who is this? GitHub answers through
@@ -27,11 +36,22 @@ export interface ExternalIdentity {
 /** `refused`: the provider or the assertion said no; `unreachable`: no usable answer (network, a malformed reply). */
 export class SignInProviderError extends Error {
   readonly reason: "refused" | "unreachable";
+  /** What is wrong with the setup, where that is known: the console says it in the owner's language. */
+  readonly problem: SignInProblem | null;
+  /** `problem: "endpoint"`: which endpoint the address is, and the issuer the service's document names (where it could be read). */
+  readonly endpoint: OidcEndpointKind | null;
+  readonly issuer: string | null;
+  /** The provider turned the client ID or secret down: a setup to correct, not a sign-in to retry. */
+  readonly credentials: boolean;
 
-  constructor(reason: "refused" | "unreachable", message: string) {
+  constructor(reason: "refused" | "unreachable", message: string, detail: { problem?: SignInProblem; endpoint?: OidcEndpointKind; issuer?: string; credentials?: boolean } = {}) {
     super(message);
     this.name = "SignInProviderError";
     this.reason = reason;
+    this.problem = detail.problem ?? null;
+    this.endpoint = detail.endpoint ?? null;
+    this.issuer = detail.issuer ?? null;
+    this.credentials = detail.credentials === true;
   }
 }
 
@@ -54,7 +74,7 @@ async function providerFetch(fetchImpl: typeof fetch, url: string, init: Request
   try {
     return await fetchImpl(url, { ...init, redirect: "error", signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
   } catch (err) {
-    throw new SignInProviderError("unreachable", `No answer from ${new URL(url).host}: ${err instanceof Error ? err.message : String(err)}`);
+    throw new SignInProviderError("unreachable", `No answer from ${new URL(url).host}: ${err instanceof Error ? err.message : String(err)}`, { problem: "unreachable" });
   }
 }
 
@@ -145,7 +165,7 @@ export async function githubIdentity(
   if (!tokenRes.ok || typeof accessToken !== "string" || !accessToken) {
     // GitHub answers 200 with `error` for a wrong secret or a spent code: its short name only, never the body
     const error = typeof token["error"] === "string" ? token["error"].slice(0, 64) : `HTTP ${tokenRes.status}`;
-    throw new SignInProviderError("refused", `GitHub refused the sign-in (${error})`);
+    throw new SignInProviderError("refused", `GitHub refused the sign-in (${error})`, { credentials: error === "incorrect_client_credentials" });
   }
   const userRes = await providerFetch(fetchImpl, GITHUB_USER_URL, {
     method: "GET",
@@ -279,7 +299,25 @@ interface OidcMetadata {
 
 function notThisIssuers(issuer: string, named: unknown): SignInProviderError {
   const says = typeof named === "string" ? `it names ${cleanIdentityLabel(named).slice(0, 120)}` : "it names no issuer";
-  return new SignInProviderError("refused", `The discovery document at ${issuer} is not this issuer's (${says}; the issuer must match exactly, and every endpoint must be HTTPS)`);
+  return new SignInProviderError("refused", `The discovery document at ${issuer} is not this issuer's (${says}; the issuer must match exactly, and every endpoint must be HTTPS)`, { problem: "not-issuer" });
+}
+
+/** The last part of an endpoint's address, as services commonly name it: for an address that is no issuer and whose issuer could not be found. */
+const ENDPOINT_NAMES: Readonly<Record<string, OidcEndpointKind>> = {
+  authorization: "authorization",
+  authorize: "authorization",
+  auth: "authorization",
+  token: "token",
+  jwks: "jwks",
+  "jwks.json": "jwks",
+  certs: "jwks",
+  keys: "jwks",
+  userinfo: "userinfo",
+};
+
+function sameAddress(a: string, b: string): boolean {
+  const bare = (text: string): string => (text.endsWith("/") ? text.slice(0, -1) : text);
+  return bare(a) === bare(b);
 }
 
 function httpsUrl(value: unknown): string | null {
@@ -309,18 +347,51 @@ export class OidcClient {
   }
 
   /** The issuer's discovery document: the issuer it names itself, and where it says its endpoints are. */
-  async #readDiscovery(issuer: string): Promise<{ named: string; metadata: OidcMetadata }> {
+  async #readDiscovery(issuer: string): Promise<{ named: string; metadata: OidcMetadata; endpoints: Record<OidcEndpointKind, string | null> }> {
     // As the specification has it: one terminating slash is removed before the well-known path is added
     const base = issuer.endsWith("/") ? issuer.slice(0, -1) : issuer;
     const res = await providerFetch(this.#fetch, `${base}/.well-known/openid-configuration`, { method: "GET", headers: { Accept: "application/json" } });
-    if (!res.ok) throw new SignInProviderError("unreachable", `${issuer} has no OpenID Connect discovery document (HTTP ${res.status}): check the issuer URL`);
-    const body = await readJsonObject(res);
+    const none = (why: string): SignInProviderError => new SignInProviderError("unreachable", `${issuer} has no OpenID Connect discovery document (${why}): check the issuer URL`, { problem: "no-discovery" });
+    if (!res.ok) throw none(`HTTP ${res.status}`);
+    let body: Record<string, unknown>;
+    try {
+      body = await readJsonObject(res);
+    } catch (err) {
+      // A page where the document should be (a sign-in page, a 200 "not found"): the address is not an issuer
+      if (err instanceof SignInProviderError) throw none("what answers there is not JSON");
+      throw err;
+    }
     const named = body["issuer"];
     const [authorizationEndpoint, tokenEndpoint, jwksUri] = [httpsUrl(body["authorization_endpoint"]), httpsUrl(body["token_endpoint"]), httpsUrl(body["jwks_uri"])];
     if (typeof named !== "string" || !authorizationEndpoint || !tokenEndpoint || !jwksUri) throw notThisIssuers(issuer, named);
     const methods = body["token_endpoint_auth_methods_supported"];
     const secretInBody = Array.isArray(methods) && methods.includes("client_secret_post") && !methods.includes("client_secret_basic");
-    return { named, metadata: { fetchedAtMs: this.#now(), authorizationEndpoint, tokenEndpoint, jwksUri, secretInBody } };
+    return {
+      named,
+      metadata: { fetchedAtMs: this.#now(), authorizationEndpoint, tokenEndpoint, jwksUri, secretInBody },
+      endpoints: { authorization: authorizationEndpoint, token: tokenEndpoint, jwks: jwksUri, userinfo: httpsUrl(body["userinfo_endpoint"]) },
+    };
+  }
+
+  /**
+   * Whether an address that has no discovery document is one of a service's endpoints, pasted where the issuer
+   * belongs (they sit side by side on the service's page). The issuer of most services is the endpoint's address
+   * without its last part, and its document then lists the address typed; failing that, the last part's name says.
+   */
+  async #endpointPasted(typed: string): Promise<SignInProviderError | null> {
+    const url = new URL(typed);
+    const parts = url.pathname.split("/").filter(Boolean);
+    const last = parts.pop();
+    if (last === undefined) return null;
+    try {
+      const { named, endpoints } = await this.#readDiscovery(`${url.origin}${parts.map((part) => `/${part}`).join("")}`);
+      const kind = (Object.keys(endpoints) as OidcEndpointKind[]).find((key) => endpoints[key] !== null && sameAddress(endpoints[key], typed));
+      if (kind) return new SignInProviderError("refused", `${typed} is the service's ${kind} endpoint, not its issuer: the issuer is ${named}`, { problem: "endpoint", endpoint: kind, issuer: named });
+    } catch (err) {
+      if (!(err instanceof SignInProviderError)) throw err;
+    }
+    const guessed = Object.hasOwn(ENDPOINT_NAMES, last.toLowerCase()) ? ENDPOINT_NAMES[last.toLowerCase()] : undefined;
+    return guessed ? new SignInProviderError("refused", `${typed} looks like the service's ${guessed} endpoint, not its issuer`, { problem: "endpoint", endpoint: guessed }) : null;
   }
 
   async #discover(issuer: string): Promise<OidcMetadata> {
@@ -339,7 +410,11 @@ export class OidcClient {
    * is the same document at the same address, and the service's spelling is the one its tokens carry.
    */
   async resolveIssuer(typed: string): Promise<string> {
-    const { named, metadata } = await this.#readDiscovery(typed);
+    const { named, metadata } = await this.#readDiscovery(typed).catch(async (err: unknown) => {
+      // Nothing is guessed in the owner's place: the setup is refused, saying which address it is and what belongs there
+      const pasted = err instanceof SignInProviderError && err.problem === "no-discovery" ? await this.#endpointPasted(typed) : null;
+      throw pasted ?? err;
+    });
     if (named !== typed && named !== `${typed}/` && `${named}/` !== typed) throw notThisIssuers(typed, named);
     this.#metadata.set(named, metadata);
     return named;
@@ -400,7 +475,8 @@ export class OidcClient {
     const token = await readJsonObject(res);
     const idToken = token["id_token"];
     if (!res.ok || typeof idToken !== "string" || idToken.length > MAX_ASSERTION_LENGTH * 2) {
-      return refuse(typeof token["error"] === "string" ? token["error"].slice(0, 64) : `HTTP ${res.status}`);
+      const error = typeof token["error"] === "string" ? token["error"].slice(0, 64) : `HTTP ${res.status}`;
+      throw new SignInProviderError("refused", `${config.name} did not sign this in: ${error}`, { credentials: error === "invalid_client" || error === "unauthorized_client" });
     }
     const [headerPart = "", claimsPart = "", signaturePart = "", ...rest] = idToken.split(".");
     const header = decodeSegment(headerPart);
