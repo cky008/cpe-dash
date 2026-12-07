@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.2] — 2026-12-07
+
 ### Highlights
 - ZTE G5 Pro owners can retest all 27 reported features with a bilingual guide and a standalone Python script. The MC8512 fixes preserve LTE bands during a 5G-only change and compare the radio's separate band lists after a reset.
 
@@ -1301,7 +1303,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.1...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.2...HEAD
+[1.11.2]: https://github.com/cky008/cpe-dash/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/cky008/cpe-dash/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/cky008/cpe-dash/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/cky008/cpe-dash/compare/v1.10.0...v1.10.1
