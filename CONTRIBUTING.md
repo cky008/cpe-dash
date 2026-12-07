@@ -23,6 +23,10 @@ You need Node.js 22.12 or later (the daemon and the dev tools alike; CI runs the
 
 需要 Node.js 22.12 或更高版本（守护进程和开发工具都是；CI 正好在 22.12.0 上跑门禁）。不需要路由器：演示环境在同一个进程里用 Mock 路由器运行真实的守护进程。
 
+The gate also needs Python 3.8+ (`python3`) for the standalone issue-reporting tools. Their tests run against local fixtures and a loopback server.
+
+完整门禁还需 Python 3.8 或更高版本（`python3`），用于测试给报告人的独立脚本；这些测试使用本机夹具与回环服务。
+
 ```bash
 npm ci
 npm run demo        # console at http://127.0.0.1:18484, no .env, no network

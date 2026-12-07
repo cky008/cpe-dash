@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { queryFengSui, assessReports, liveReadings, readReportText, safeOrigin, localizedOutput } from "../scripts/retest-h165.ts";
+import { queryFengSui, assessReports, liveReadings, readReportText, safeOrigin, localizedOutput } from "../issue-tests/71/retest-h165.ts";
 
 import { DEVICE_FEATURES, FEATURES } from "../src/features.ts";
 
@@ -42,7 +42,7 @@ describe("H165-383 owner's retest script", () => {
     assert.equal(assessReports(latest).features.bandLock, "match");
   });
   it("lets owners choose English or Chinese for help, errors and feature results", () => {
-    const run = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", "scripts/retest-h165.ts", ...args], { encoding: "utf8" });
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--experimental-strip-types", "issue-tests/71/retest-h165.ts", ...args], { encoding: "utf8" });
     for (const [language, help] of [["en", "Usage"], ["zh", "用法"]] as const) {
       const result = run("--help", "--lang", language);
       assert.equal(result.status, 0);

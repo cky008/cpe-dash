@@ -8,7 +8,7 @@ import { loadConfig, parseDotEnv } from "../src/config.ts";
  * Zero-Secret, Zero-PII & Pure-TypeScript Repository Gate for `cpe-dash` (FengSui / 烽燧).
  *
  * Scans tracked files, working tree, and full `git log -p --all` history for:
- *   1. Forbidden `.js` / `.mjs` / `.cjs` source files in `src/`, `scripts/`, `test/` or `web/`, and type escapes
+ *   1. Forbidden `.js` / `.mjs` / `.cjs` source files in the repository’s TypeScript directories, and type escapes
  *      (explicit `any`, `@ts-ignore` / `@ts-expect-error` / `@ts-nocheck`) in their TypeScript.
  *   2. Tracked `.env`, `data/*` (except empty `.gitkeep`), `.probe-cache/`, captures (`*.har`, `*.pcap*`, `*.saz`),
  *      contact exports (`*.vcf`), `*.apk*`, `*.dll`, `*.pem`, `*.key`.
@@ -61,7 +61,7 @@ const HIGH_RISK_PATTERNS: ReadonlyArray<{ name: string; regex: RegExp }> = [
 ];
 
 /** Hand-written sources: backend, scripts, tests and the web dashboard (its build output lives in dist/). */
-const TYPESCRIPT_SOURCE_DIRS = ["src", "scripts", "test", "web"] as const;
+const TYPESCRIPT_SOURCE_DIRS = ["src", "scripts", "test", "web", "issue-tests"] as const;
 
 /** Escapes from strict typing (铁律一): explicit `any` and directives that silence the compiler. */
 export const TYPE_ESCAPES: ReadonlyArray<{ name: string; regex: RegExp }> = [
@@ -267,7 +267,7 @@ function main(): void {
     process.exit(1);
   }
 
-  // 2. Enforce 100% Pure TypeScript rule (forbid .js/.mjs/.cjs inside src/, scripts/, test/, web/)
+  // 2. Enforce 100% Pure TypeScript rule (forbid .js/.mjs/.cjs inside the TypeScript directories)
   const jsViolations: string[] = [];
   for (const subDir of TYPESCRIPT_SOURCE_DIRS) {
     const absSub = path.join(root, subDir);

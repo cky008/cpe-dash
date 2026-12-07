@@ -133,6 +133,7 @@ cpe-dash/
 
 ### 铁律一：100% 严格 TypeScript，绝对禁绝纯 `.js` 源码
 - 仓库内所有源码、探针脚本（`scripts/*.ts`）、测试套件（`test/*.test.ts`）与前后端模块**必须 100% 采用严格 TypeScript**，严禁编写、提交或混用任何手写 `.js` / `.mjs` / `.cjs` 源文件（由 [`scripts/audit-secrets.ts`](scripts/audit-secrets.ts) 自动拦截）。
+- 给设备报告人单独下载的复测工具放在 `issue-tests/<issue 编号>/`。这个目录可以同时提供严格 TypeScript 和只用标准库的 Python 客户端，两种实现用相同的本机夹具在门禁里对照。真实报告、凭据和抓包留在报告人本机。
 - `tsconfig.json` 强制开启 `"strict": true`、`"noImplicitAny": true`、`"noUncheckedIndexedAccess": true`、`"noUnusedLocals": true`、`"noUnusedParameters": true`、`"erasableSyntaxOnly": true`、`"verbatimModuleSyntax": true` 与 `"rewriteRelativeImportExtensions": true`。
 - 严禁使用显式或隐式 `any`；对所有网络 I/O、XML 解析与 `catch (err: unknown)` 必须执行显式类型收窄。
 

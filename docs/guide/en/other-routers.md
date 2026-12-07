@@ -160,27 +160,9 @@ The agent never logs in to the router itself: every request goes through FengSui
 
 ## H165-383 retest for issue #71
 
-Choose English with `--lang en` or Chinese with `--lang zh`. Use Node 22.12 or later and download [retest-h165.ts](https://github.com/cky008/cpe-dash/blob/v1.11.1/scripts/retest-h165.ts) using **Download raw file**. Save a report from **Settings → Device → Create device report** before testing as `before.json` and another afterwards as `after.json`. Compare the two with this command. It lists all 27 features and separates SMS sending, marking read and deletion. The read rows describe the latest report. Write results come from records dated after the baseline. The write sequence keeps each readback in order, including a failed change followed by a successful restore.
+Choose the [Python 3.8+ script](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/retest-h165.py) or [Node.js 22.12+ script](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/retest-h165.ts). Both run live read checks through FengSui, compare two device reports across all 27 features, and summarize a sanitized HAR offline. Choose English with `--lang en` or Chinese with `--lang zh`. The [test kit](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/README.md) lists the commands.
 
-```sh
-node --experimental-strip-types retest-h165.ts --lang en after.json before.json
-```
-
-For a live check, set `FENGSUI_TEST_TOKEN` privately in your terminal to a FengSui token with read permission. Include SMS read permission if you want to check message counters and sync status. Use your FengSui address in the command. The script reads four API endpoints and prints whether readings are present and whether the two NR channels agree. It keeps their values private.
-
-```sh
-node --experimental-strip-types retest-h165.ts --lang en --live http://localhost:18384
-```
-
-To use an agent, open **Settings → Device → Copy prompt and start test**. Clear the SMS testing checkbox. Give your agent the device-specific prompt together with these instructions for this retest. These instructions take precedence for the whole session.
-
-> Help me retest issue #71 on my H165-383 using FengSui v1.11.1. Use only my existing FengSui connection. Ask before the first read, save a baseline device report locally, and list every feature in its checks. For each item, tell me what it checks, what I might lose, and how you would restore it. Ask "Run this item?" and wait. If I say no, mark it skipped and continue. If I say stop, stop and help me restore anything still changed.
-
-> Start with available reads. Compare SIM state, PIN/PUK counter availability, roaming and the NR channel against the 5G carrier. Keep identifiers, radio channels, credentials and message data private. For each enabled, reversible write I accept, record its original setting locally and include restoration in the same request for permission. Change it once, read it back, restore it, then check the original setting and connectivity. If the result is unclear or recovery fails, stop and tell me what to check locally. Never retry a write automatically. Prioritize redial and Auto/4G preferred mode. Leave the separate SA/NSA preference alone. Continue with the remaining available features, one at a time.
-
-> Leave disabled or unavailable items alone. Use existing evidence for irreversible actions such as resetting counters. Only observe PIN/PUK counters and the USSD switch. For SMS, check counters and sync status. Record any send, receive, mark-read or delete result I already observed during normal use. Leave messages intact. If an action cannot be tested safely, record why.
-
-> For each feature, distinguish previous evidence, passed, failed, inconclusive, unavailable and skipped. Show write readback and restoration separately. Save the final device report locally. Remind me to choose End test and review the summary before sharing it.
+Give the [guided retest prompt](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/prompt.en.md) to an agent connected to FengSui. It walks you through the baseline, each test you approve, restoring the original setting, an optional comparison on the router's own page, running the script, and preparing a report for your review.
 
 ## Try it first
 

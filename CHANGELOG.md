@@ -5,13 +5,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 ## [Unreleased]
 
 ### Highlights
-- The first H165-383 device report confirmed eight features. This release adds fixes for redial, preferred network mode and SIM status, plus a script and an optional guided retest for owners.
+- The first H165-383 device report confirmed eight features. This release adds fixes for redial, preferred network mode and SIM status, plus a bilingual retest kit for owners.
 
 ### Added
 - The Huawei H165-383 has its first eight verified features (#71). On firmware 4.4.0.1(H1600SP1C983), the report confirmed telemetry, LTE neighbors, connected devices, SMS reading, LTE band lock and unlock, reboot, operator selection and traffic counter reset. SMS sending, redial and network mode failed during testing. The model remains partially verified.
 
 ### Development
-- Added a read-only H165-383 retest script for #71. It checks live FengSui readings and can compare two device reports to identify new write results.
+- Added a bilingual H165-383 retest kit for #71. Use either Python or Node.js to check live readings, compare device reports and summarize a sanitized HAR offline. The agent prompts guide owners through the full retest and ask before each item.
 - Updated the type-aware linter and patched three dependencies used by the coverage tests: `glob`, `minimatch` and `cross-spawn`.
 
 ### Fixed

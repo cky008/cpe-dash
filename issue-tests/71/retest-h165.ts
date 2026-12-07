@@ -146,14 +146,63 @@ function readFile(name: string): unknown {
   return readReportText(readFileSync(name, "utf8"));
 }
 
+const HAR_PATHS = new Set(["net/net-mode", "net/net-mode-custom", "net/reconnect", "net/lock-freq", "net/register",
+  "dialup/dial", "dialup/mobile-dataswitch", "device/control"].map(name => "/api/" + name));
+const HAR_VALUES: Readonly<Record<string, readonly string[]>> = {
+  NetworkMode: ["00", "01", "02", "03", "08", "0302", "0803"], networkOption: ["0", "1", "2"], LTEBandOption: ["0", "1", "2"],
+  Action: ["0", "1"], ReconnectAction: ["0", "1"], reconnect_action: ["0", "1"], dataswitch: ["0", "1"], lock_mode: ["0", "1", "2", "3"],
+};
+const HAR_FIELDS = new Set([...Object.keys(HAR_VALUES), ..."NetworkBand LTEBand NRBand band_list freq_list freq band bandwidth arfcn pci lock_freq_info lte_info nr_info Rat Mode Plmn Control".split(" ")]);
+
+function harFields(post: Dict): string[] {
+  const fields = new Set<string>();
+  function add(name: unknown, value: unknown): void {
+    if (typeof name !== "string" || !HAR_FIELDS.has(name)) return;
+    const scalar = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+    fields.add(HAR_VALUES[name]?.includes(scalar) ? name + "=" + scalar : name);
+  }
+  const body = typeof post.text === "string" ? post.text.trim() : "";
+  if (body.length > 65536 || body.includes("<!")) return [];
+  if (Array.isArray(post.params) && post.params.length) {
+    for (const field of rows(post.params)) add(field.name, field.value);
+  } else if (body.startsWith("<")) {
+    for (const match of body.matchAll(/<([A-Za-z][A-Za-z0-9_-]{0,47})>([^<>]*)/g)) add(match[1], match[2]);
+  } else if (body.startsWith("{")) {
+    try { for (const [name, value] of Object.entries(record(JSON.parse(body)))) add(name, value); }
+    catch { return []; }
+  } else if (typeof post.mimeType === "string" && post.mimeType.includes("application/x-www-form-urlencoded")) {
+    const form = new URLSearchParams(body);
+    if (form.size <= 100) for (const [name, value] of form) add(name, value);
+  }
+  return [...fields].sort();
+}
+
+/** Keep only known settings paths, documented field names and a few non-identifying switch values. */
+function summarizeHar(file: string) {
+  if (statSync(file).size > 64 * 1024 * 1024) throw new Error("The HAR is too large.");
+  const data = record(JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")));
+  const entries = record(data.log).entries;
+  if (!Array.isArray(entries)) throw new Error("Expected a HAR file.");
+  const har: Array<{ path: string; fields: string[] }> = [];
+  for (const entry of rows(entries)) {
+    const request = record(entry.request);
+    if (request.method !== "POST" || typeof request.url !== "string") continue;
+    const path = URL.parse(request.url)?.pathname;
+    if (path && HAR_PATHS.has(path)) har.push({ path, fields: harFields(record(request.postData)) });
+  }
+  return { har };
+}
+
 type Language = "en" | "zh";
 const COMMAND = "node --experimental-strip-types retest-h165.ts [--lang en|zh] after.json [before.json]";
 const LIVE_COMMAND = "node --experimental-strip-types retest-h165.ts [--lang en|zh] --live http://localhost:18384";
+const HAR_COMMAND = "node --experimental-strip-types retest-h165.ts [--lang en|zh] --har capture.har";
 const HELP = {
-  en: "Usage (Node 22.12+)\n" + COMMAND + "\n" + LIVE_COMMAND + "\nFor --live, set FENGSUI_TEST_TOKEN privately to a FengSui read token. You can combine the files and --live.",
-  zh: "用法（Node 22.12 或更高版本）\n" + COMMAND + "\n" + LIVE_COMMAND + "\n实时检查前请在本机设置只读令牌 FENGSUI_TEST_TOKEN。可以同时指定报告文件和 --live。",
+  en: "Usage (Node 22.12+)\n" + COMMAND + "\n" + LIVE_COMMAND + "\n" + HAR_COMMAND + "\nFor --live, set FENGSUI_TEST_TOKEN privately to a FengSui read token. You can combine the files and --live.",
+  zh: "用法（Node 22.12 或更高版本）\n" + COMMAND + "\n" + LIVE_COMMAND + "\n" + HAR_COMMAND + "\n实时检查前请在本机设置只读令牌 FENGSUI_TEST_TOKEN。可以同时指定报告文件和 --live。",
 };
 const ZH: Readonly<Record<string, string>> = {
+  har: "HAR 摘要", path: "路径", fields: "字段", "Expected a HAR file.": "需要 HAR 格式的文件。", "The HAR is too large.": "HAR 文件过大。",
   version: "烽燧版本", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
   telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",
   smsWrite: "短信发送与管理", bandLock: "锁频段", cellLock: "锁小区", reboot: "重启", reconnect: "重拨", mobileData: "移动数据",
@@ -206,6 +255,10 @@ function showError(error: unknown, language: Language): string {
 
 async function main(args: string[], language: Language): Promise<void> {
   if (args.length === 1 && args[0] === "--help") { console.log(HELP[language]); return; }
+  if (args[0] === "--har" && args.length === 2 && args[1]) {
+    console.log(localizedOutput(summarizeHar(args[1]), language));
+    return;
+  }
   const i = args.indexOf("--live");
   const files = i < 0 ? args : args.slice(0, i);
   if ((!files[0] && i < 0) || files.length > 2 || (i >= 0 && args.length !== i + 2)) {

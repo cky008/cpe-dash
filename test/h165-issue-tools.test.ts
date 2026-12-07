@@ -1,0 +1,82 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { promisify } from "node:util";
+import { DEVICE_FEATURES, FEATURES } from "../src/features.ts";
+
+const exec = promisify(execFile);
+const tools = [
+  { command: process.execPath, args: ["--experimental-strip-types", "issue-tests/71/retest-h165.ts"] },
+  { command: "python3", args: ["issue-tests/71/retest-h165.py"] },
+];
+async function outputs(args: string[], token?: string): Promise<string[]> {
+  const values = await Promise.all(tools.map(async tool => {
+    const { stdout } = await exec(tool.command, [...tool.args, ...args], { env: { ...process.env, FENGSUI_TEST_TOKEN: token ?? "" } });
+    return stdout;
+  }));
+  assert.deepEqual(JSON.parse(values[0] ?? ""), JSON.parse(values[1] ?? ""));
+  return values;
+}
+
+describe("the standalone Python and Node tools for issue 71", () => {
+  it("agree on all device checks and fresh writes, in either language", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-reports-"));
+    try {
+      const fixture = { identity: {model:"H165-383", softwareVersion:"test"}, fengsuiVersion:"1.11.1",
+        checks: DEVICE_FEATURES.map(feature => ({feature,access:FEATURES[feature].access,result:"works"})), writes: [] };
+      const before = join(dir, "before.json"), after = join(dir, "after.json");
+      await writeFile(before, JSON.stringify({...fixture, generatedAtIso:"2026-01-01T10:00:00Z"}));
+      await writeFile(after, JSON.stringify({...fixture, generatedAtIso:"2026-01-01T10:30:00Z", writes: [
+        { atIso:"2026-01-01T10:10:00Z",model:"H165-383",action:"set_network_mode",feature:"networkMode",outcome:"applied",readback:"mismatch" },
+        { atIso:"2026-01-01T10:15:00Z",model:"H165-383",action:"set_network_mode",feature:"networkMode",outcome:"applied",readback:"match" },
+      ]}));
+      for (const language of ["en", "zh"]) {
+        const [out] = await outputs(["--lang", language, after, before]);
+        assert.ok(out?.includes(language === "zh" ? "回读不一致" : "mismatch"));
+      }
+    } finally { await rm(dir, {recursive:true,force:true}); }
+  });
+  it("make only the four authenticated reads and disclose no raw radio or SMS data", async () => {
+    const paths: string[] = [];
+    const server = createServer((req, res) => {
+      paths.push(req.url ?? "");
+      if (req.method !== "GET" || req.headers.authorization !== "Bearer fixture") { res.writeHead(401).end(); return; }
+      const payloads: Record<string, unknown> = {
+        "/api/telemetry": { telemetry:{ capturedAtMs:Date.now(),device:{deviceName:"H165-383"},status:{sim:{state:"ready",pinAttemptsLeft:2,pukAttemptsLeft:9}},rf:{nrArfcnRaw:"650000",caCarriers:[{rat:"NR",arfcn:650000}]}}},
+        "/api/cellular": {cellular:{networkMode:{current:"auto",options:["auto","lte","private-data"]}}},
+        "/api/device/profile": { profile:{identity:{model:"H165-383"},capabilities:{features:{ussd:{state:"unsupported"}}}}},
+      };
+      if (req.url === "/api/sms/status") { res.writeHead(403).end(); return; }
+      res.setHeader("Content-Type","application/json"); res.end(JSON.stringify(payloads[req.url ?? ""]));
+    });
+    await new Promise<void>(resolve => server.listen(0,"127.0.0.1",resolve));
+    try {
+      const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      const [out] = await outputs(["--lang","zh","--live",url], "fixture");
+      assert.match(out ?? "", /与 NR 载波一致/); assert.doesNotMatch(out ?? "", /650000|fixture|private-data/);
+      assert.equal(paths.length,8); assert.equal(new Set(paths).size,4);
+    } finally { await new Promise<void>((resolve,reject) => server.close(err => err ? reject(err) : resolve())); }
+  });
+  it("summarize the same HAR fields offline, without exposing identifiers, headers, hosts or unknown field names", async () => {
+    const dir = await mkdtemp(join(tmpdir(),"h165-har-"));
+    try {
+      const sample = join(dir,"one.har");
+      const entry = (path: string, text: string) => ({request:{url:"https://router.example.com"+path+"?private=hidden",method:"POST",
+        headers:[{name:"Authorization",value:"private-data"}],postData:{text}}});
+      await writeFile(sample,JSON.stringify({log:{entries:[
+        entry("/api/net/net-mode","<request><NetworkMode>03</NetworkMode><LTEBand>private-data</LTEBand><PrivateName>hidden</PrivateName></request>"),
+        entry("/api/dialup/dial",'{"Action":1}'),entry("/api/user/login","private-data"),entry("/api/sms/sms-list","private-data"),
+      ]}}));
+      for(const lang of ["en","zh"]){
+        const [out] = await outputs(["--lang",lang,"--har",sample]);
+        assert.match(out ?? "", /NetworkMode=03/); assert.match(out ?? "", /Action=1/);
+        assert.doesNotMatch(out ?? "", /private-data|hidden|PrivateName|example.com|login|sms-list/);
+      }
+    } finally { await rm(dir,{recursive:true,force:true}); }
+  });
+});
