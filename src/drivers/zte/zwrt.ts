@@ -1,3 +1,4 @@
+import { bandsOfMask, MAX_MASK_BAND } from "../../band-mask.ts";
 import crypto from "node:crypto";
 import type { ApnChoice, ApnRestore, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef } from "../../cellular.ts";
 import { CpeEncryptionUnavailableError, CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
@@ -237,6 +238,8 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
   const carriers = [...lteRows, ...nrRows];
 
   const t = parts.traffic;
+  const dayRx = counterOf(t?.["day_rx_bytes"]);
+  const dayTx = counterOf(t?.["day_tx_bytes"]);
   const d = parts.device;
   return {
     model: labelOf(parts.info["model_name"]),
@@ -259,8 +262,9 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
       ? {
           downloadBytesPerSec: nonNegativeOf(t["real_rx_speed"]),
           uploadBytesPerSec: nonNegativeOf(t["real_tx_speed"]),
-          totalDownloadBytes: null,
-          totalUploadBytes: null,
+          totalDownloadBytes: counterOf(t["total_rx_bytes"]),
+          totalUploadBytes: counterOf(t["total_tx_bytes"]),
+          todayBytes: dayRx !== null && dayTx !== null ? dayRx + dayTx : null,
           sessionDownloadBytes: counterOf(t["real_rx_bytes"]),
           sessionUploadBytes: counterOf(t["real_tx_bytes"]),
           sessionSeconds: nonNegativeOf(t["real_time"]),
@@ -388,9 +392,22 @@ export function withZwrtStatus(
   };
 }
 
+/** The lock field is a decimal/hex mask on some firmware; others return a delimited list. */
+function lteLockBands(value: unknown): DriverLockState["lteBands"] {
+  if (typeof value === "number" && (!Number.isSafeInteger(value) || value < 0)) return null;
+  const raw = typeof value === "number" ? String(value) : value;
+  if (typeof raw !== "string" || raw.length > 4096) return null;
+  const text = raw.trim();
+  if (!/^\d+$/.test(text)) return bandsOf(text);
+  if (text.length > 79) return null;
+  const mask = BigInt(text);
+  if ((mask >> BigInt(MAX_MASK_BAND)) !== 0n) return null;
+  return bandLockOf(bandsOfMask(mask));
+}
+
 export function parseZwrtLockState(netinfo: Record<string, unknown>): DriverLockState {
   // The explicit list includes bands above B64 that cannot fit in some firmware's mask.
-  const lte = bandsOf(textOf(netinfo["lte_band"])) ?? bandsOf(netinfo["lte_band_lock"] ?? netinfo["lte_band"]);
+  const lte = bandsOf(textOf(netinfo["lte_band"])) ?? (netinfo["lte_band_lock"] === undefined ? bandsOf(netinfo["lte_band"]) : lteLockBands(netinfo["lte_band_lock"]));
   const nr = bandsOf(netinfo["nr5g_sa_band_lock"]);
   const cell = rowsOf(netinfo["lock_nr_cell"])[0];
   let nrCell: CellLockState | null = null;

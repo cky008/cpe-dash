@@ -13,6 +13,10 @@ order: 23
 
 [adron-s/e3372h_my_webroot](https://github.com/adron-s/e3372h_my_webroot) 保存的 HiLink 管理页提供了 H165-383 读取 SIM 状态和剩余次数时使用的字段与取值依据。
 
+感谢 [Huawei HiLink 控制台](https://github.com/vzakharchenko/huawei-hilink)记录飞行模式字段和联网状态的对应样本。
+
+感谢 [Huawei Mobile WiFi 短信客户端](https://github.com/cyyself/HUAWEI-Mobile-WiFi-SMS-API-VB.NET)记录逐收件人的成功和失败回执。
+
 感谢 [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api)：烽燧为其他华为型号做兼容时，参考了它整理的接口与机型资料（包括网络制式、手动选网、漫游、清零流量统计与 USSD）。烽燧不包含它的代码，也不依赖它。
 
 [kenshaw/hilink](https://github.com/kenshaw/hilink) 提供了短信提交字段与发送状态读取的另一份接口对照。
@@ -39,6 +43,8 @@ order: 23
 感谢 [Damecek/zte-mce888-ultra-daemon](https://github.com/Damecek/zte-mce888-ultra-daemon)：烽燧为中兴 goform 接口的已连接设备做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 烽燧核对 zWRT 锁频和邻区读取时参考了 [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng) 的接口记录。
+
+感谢 [MC7500 的接口记录](https://github.com/OurKode/ZTE-MC7500)说明 LTE 十进制掩码和 CPU 温度单位。
 
 感谢 [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs)：烽燧为中兴 zWRT 接口的短信、手动选网、锁频段、载波、联网状态与接入点做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 

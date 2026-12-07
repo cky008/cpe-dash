@@ -32,7 +32,7 @@ RPC = {
 }
 FIELDS = set(("lte_band lte_band_lock nr5g_sa_band_lock nr5g_nsa_band_lock nr5g_band nr5g_type default_lte_ext_band_lock "
               "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr5g_bandwidth simcard_roam "
-              "cpuss_temp roam_enable ipv4_address ipv6_address connect_status uptime cells list lte_nbr_contents nr5g_nbr_contents "
+              "day_rx_bytes day_tx_bytes total_rx_bytes total_tx_bytes cpuss_temp roam_enable ipv4_address ipv6_address connect_status uptime cells list lte_nbr_contents nr5g_nbr_contents "
               "m_netselect_contents lock_nr_cell lock_lte_cell apnListArray lan_access_list_info wireless_access_list_info "
               "access_total_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band").split())
 BANDS = {"lte_band", "default_lte_ext_band_lock", "nr5g_sa_band_lock", "nr5g_nsa_band_lock",
@@ -110,6 +110,13 @@ def describe_fields(payload):
             item["count"] = len(bands)
             if key in {"lte_band", "default_lte_ext_band_lock"}:
                 item["B71"] = 71 in bands
+        if key == "lte_band_lock" and type(value) in (str, int):
+            text = str(value).strip()
+            if re.fullmatch(r"[0-9]{1,79}|0[xX][0-9a-fA-F]{1,66}", text):
+                mask = int(text, 16 if text.lower().startswith("0x") else 10)
+                if mask.bit_length() <= 262:
+                    item["maskBandCount"] = bin(mask).count("1")
+                    item["B71"] = bool(mask & (1 << 70))
         if key == "nr5g_type" and str(value) in ("0", "1"):
             item["type"] = str(value)
         if isinstance(value, list):

@@ -13,6 +13,10 @@ The device notes from [PlayFaster](https://github.com/PlayFaster/ha-huawei-route
 
 The HiLink web interface preserved in [adron-s/e3372h_my_webroot](https://github.com/adron-s/e3372h_my_webroot) documents the SIM states and remaining-attempt fields used by the H165-383 reader.
 
+The [Huawei HiLink console](https://github.com/vzakharchenko/huawei-hilink) records the flight-mode field alongside the connection state.
+
+The [Huawei Mobile WiFi SMS client](https://github.com/cyyself/HUAWEI-Mobile-WiFi-SMS-API-VB.NET) documents per-recipient success and failure fields.
+
 Thanks to [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api): when building compatibility for other Huawei models, FengSui referenced its API and model research (including the network mode, operator selection, roaming, clearing the traffic counters and USSD). FengSui does not contain its code or depend on it.
 
 [kenshaw/hilink](https://github.com/kenshaw/hilink) provided a second reference for the SMS submission fields and status read.
@@ -39,6 +43,8 @@ Thanks to [zhovner/mf823-pro](https://github.com/zhovner/mf823-pro): FengSui con
 Thanks to [Damecek/zte-mce888-ultra-daemon](https://github.com/Damecek/zte-mce888-ultra-daemon): FengSui consulted the interface notes it collects when adding connected devices for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
 
 FengSui used the zWRT band and neighbor interface records from [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng).
+
+The [MC7500 interface notes](https://github.com/OurKode/ZTE-MC7500) document the decimal LTE band mask and CPU temperature units.
 
 Thanks to [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs): FengSui consulted the interface notes it collects when adding SMS, operator selection, band locks, carriers, the connection state and access points for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
 

@@ -61,12 +61,13 @@ describe("MC8512 owner retest", () => {
       const rpc = (id: number, method: string) => ({id, method:"call", params:["private-sid","zte_nwinfo_api",method,{privateKey:"private-value"}]});
       await writeFile(file, JSON.stringify({log:{entries:[{
         request:{url:"http://cpe.example.com/ubus/?private-host",postData:{text:JSON.stringify([rpc(1,"nwinfo_get_netinfo"), rpc(2,"private-method"), rpc(3,"nwinfo_set_sa_bandlock")])}},
-        response:{content:{text:JSON.stringify([{id:3,result:[0,{}]}, {id:1,result:[0,{lte_band:"1,3,71",nr5g_sa_band_lock:"41",simcard_roam:"private-value"}]}])}},
+        response:{content:{text:JSON.stringify([{id:3,result:[0,{}]}, {id:1,result:[0,{lte_band:"1,3,71",lte_band_lock:"5",nr5g_sa_band_lock:"41",simcard_roam:"private-value"}]}])}},
       }]}}));
       for (const language of ["en", "zh"]) {
         const {stdout} = await run("python3", [tool, "--har", file, "--lang", language]);
         assert.match(stdout, /nwinfo_get_netinfo/);
         assert.match(stdout, /"B71": true/);
+        assert.match(stdout, /"maskBandCount": 2/);
         assert.match(stdout, /nwinfo_set_sa_bandlock/);
         assert.doesNotMatch(stdout, /private|example\.com/);
       }

@@ -23,6 +23,32 @@ describe("zte-zwrt on the G5 series", () => {
     assert.deepEqual((await read())?.lteBands, [1, 3]);
   });
 
+  it("decodes a decimal LTE mask separately from the explicit list on zWRT", async () => {
+    const r = zwrtRouter();
+    const read = async () => (await r.client.withSession((s) => s.lockState()))?.lteBands;
+    r.netinfo["lte_band_lock"] = "5";
+    assert.deepEqual(await read(), [1,3]);
+    r.netinfo["lte_band"] = "5";
+    assert.deepEqual(await read(), [5]);
+    delete r.netinfo["lte_band"];
+    r.netinfo["lte_band_lock"] = String((1n << 70n) | 1n);
+    assert.deepEqual(await read(), [1,71]);
+    r.netinfo["lte_band_lock"] = "9".repeat(90);
+    assert.equal(await read(), null);
+  });
+
+  it("keeps daily, monthly and running zWRT counters separate and needs both daily directions", async () => {
+    const traffic: Record<string,unknown> = {day_rx_bytes:"1048576", day_tx_bytes:"512", month_rx_bytes:"3145728", month_tx_bytes:"1024", total_rx_bytes:"4194304", total_tx_bytes:"2048"};
+    const r = zwrtRouter({traffic});
+    const read = async () => (await r.client.withSession((s) => s.telemetry()))?.traffic;
+    const t = await read();
+    assert.deepEqual([t?.todayBytes,t?.monthDownloadBytes,t?.totalDownloadBytes,t?.totalUploadBytes], [1049088n,3145728n,4194304n,2048n]);
+    delete traffic["day_tx_bytes"];
+    assert.equal((await read())?.todayBytes, null);
+    Object.assign(traffic, {day_rx_bytes:"0", day_tx_bytes:"0"});
+    assert.equal((await read())?.todayBytes, 0n);
+  });
+
   it("reads roaming, NR bandwidth and WAN addresses from the fields the router supplied", async () => {
     const r = zwrtRouter();
     Object.assign(r.netinfo, { nr5g_bandwidth: "100", simcard_roam: "1" });

@@ -193,7 +193,8 @@ def live(url, lang):
         n = sim.get(key)
         return "reported" if type(n) is int and 0 <= n <= maximum else "not reported"
 
-    return {"sim": choice(sim.get("state"), ["ready", "absent", "pin_required", "puk_required", "error"]),
+    return {"batteryReading": "reported" if type(obj(status.get("battery")).get("percent")) in (int, float) else "not reported",
+            "sim": choice(sim.get("state"), ["ready", "absent", "pin_required", "puk_required", "error"]),
             "pinCounter": counter("pinAttemptsLeft", 3), "pukCounter": counter("pukAttemptsLeft", 10),
             "roaming": "roaming" if active is True else "home" if active is False else "not reported",
             "nrChannel": ("matches NR carrier" if int(nr.group(1)) in channels else "different") if nr and channels else "not comparable",
@@ -299,6 +300,7 @@ ZH = {
     "sms_mark_read": "标为已读",
     "sms_delete": "删除短信",
     "sim": "SIM 卡",
+    "batteryReading": "电池读数",
     "pinCounter": "PIN 剩余次数",
     "pukCounter": "PUK 剩余次数",
     "nrChannel": "NR 信道",

@@ -364,8 +364,8 @@ export function hilinkRouterStatus(statusXml: string, pinXml = ""): RouterStatus
   const level = percentValue(tag("BatteryLevel"));
   const charge = level === null || level === 0 ? null : level <= 4 ? level * 25 : level;
   const snap = emptyRouterStatus();
-  if (charge !== null) {
-    const status = tag("BatteryStatus");
+  const status = tag("BatteryStatus");
+  if (charge !== null && status !== "2") {
     snap.battery = { percent: charge, charging: status === "1" ? true : status === "0" ? false : null, temperatureC: null, minutesToFull: null, minutesToEmpty: null };
   }
   const roaming = tag("RoamingStatus");
