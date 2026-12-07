@@ -181,7 +181,7 @@ describe("the supported devices guide page", () => {
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet/);
     assert.deepEqual(marksOf(en, "soyealink", "B535-333"), marksOf(en, "huawei", "B535-232"), "another maker on the same interface marks the same");
     const notes = en.split('<a id="brand-huawei"></a>')[1]?.split('<a id="brand-brovi"></a>')[0] ?? "";
-    assert.match(notes, /- △ Band lock: locks 4G \(LTE\) bands only; FengSui locks 5G bands on a verified model only \(every model but the H168-383\)\./);
+    assert.match(notes, /- △ Band lock: locks 4G \(LTE\) bands only; FengSui locks 5G bands on a verified model only \(every model but the H168-383 and H165-383\)\./);
     assert.match(notes, /- A USB modem connects only in HiLink mode, with its web interface \(E8231, E8372h-153/);
   });
 
@@ -220,8 +220,8 @@ describe("the supported devices guide page", () => {
       const allowed = [battery, ...reported(cells[0])].map((column) => column + offset);
       cells.forEach((cell, i) => assert.ok(cell !== "—" || allowed.includes(i), `${cells[0]}: — outside the Battery column and what a report says it lacks`));
     }
-    // The one feature reported missing: USSD, which the H168-383 reports switched off (issue #3)
-    assert.deepEqual(UNSUPPORTED_FEATURES, [{ family: "huawei", model: "H168-383", feature: "ussd", issue: 3 }]);
+    // The H168-383 reports USSD switched off (issue #3); the H165-383 has its own report test.
+    assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.model === "H168-383"), [{ family: "huawei", model: "H168-383", feature: "ussd", issue: 3 }]);
     // Nothing implemented: the whole row stays empty, and the brand's table says what the notes have of such models
     assert.deepEqual(marksOf(supportedDevicesSection("en"), "dlink", "D-Link DWR-2000M"), FEATURE_COLUMNS.map(() => ""));
     assert.deepEqual(marksOf(supportedDevicesSection("en"), "tplink", "TL-TR961 5G"), FEATURE_COLUMNS.map(() => ""));

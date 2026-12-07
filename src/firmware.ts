@@ -44,6 +44,15 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "simCard", access: "read", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "networkMode", access: "write", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "dataLimit", access: "write", issue: 45 },
+  // H165-383 report #71: the lock and unlock were LTE only.
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "telemetry", access: "read", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "neighbors", access: "read", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "topology", access: "read", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "smsRead", access: "read", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "bandLock", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "reboot", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "operatorSelect", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "trafficReset", access: "write", issue: 71 },
 ];
 
 /**
@@ -77,6 +86,10 @@ export interface UnsupportedFeature {
 export const UNSUPPORTED_FEATURES: ReadonlyArray<UnsupportedFeature> = [
   // The H168-383 reports USSD switched off (`global/module-switch` `ussd_enabled` 0), and FengSui sends nothing then (2026-11-13)
   { family: "huawei", model: "H168-383", feature: "ussd", issue: 3 },
+  // SMS sending failed in the native UI as well. Marking read and deleting were not exercised.
+  { family: "huawei", model: "H165-383", feature: "smsWrite", issue: 71 },
+  { family: "huawei", model: "H165-383", feature: "reconnect", issue: 71 },
+  { family: "huawei", model: "H165-383", feature: "networkMode", issue: 71 },
 ];
 
 /**

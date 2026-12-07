@@ -1037,7 +1037,7 @@ $$
 
 ### A.12 蜂窝设置的通用写入（v1.9.0；H168-383 上四项在真机上核对过）
 
-v1.9.0 给烽燧加了一组「蜂窝设置」（[`src/cellular.ts`](../../src/cellular.ts)，契约见 [`api.md`](api.md) 2.13）。它们是在 H168-383 验证之后才有的。H168-383 上只开放 2026-11-13 主人在场核对过的四项（数据漫游、网络制式、选网与搜网、清零流量统计；登记在 `VERIFIED_FEATURES`，[#3](https://github.com/cky008/cpe-dash/issues/3)），请求和下表相同（网络制式与选网按 A.12.1 的写法）；USSD 它自己报告关着（`ussd_enabled` 为 0，登记在 `UNSUPPORTED_FEATURES`），其余闸门记为「没有实现」，烽燧不向它发送。未验证的华为 HiLink 型号上，请求格式有记录的五项走通用实现（[`src/protocols/hilink/generic-writes.ts`](../../src/protocols/hilink/generic-writes.ts)），规则同 A.11：每次只发一次，同一会话回读，不重试。事实取自参考项目 `master@d2eb2af`、接口资料库（见 [`sources.md`](sources.md) 18.6）与 H168-383 自带的管理页脚本（18.9）；除 H168-383 上的四项外，**均未在真机验证**。
+v1.9.0 给烽燧加了一组「蜂窝设置」（[`src/cellular.ts`](../../src/cellular.ts)，契约见 [`api.md`](api.md) 2.13）。它们是在 H168-383 验证之后才有的。H168-383 上只开放 2026-11-13 主人在场核对过的四项（数据漫游、网络制式、选网与搜网、清零流量统计；登记在 `VERIFIED_FEATURES`，[#3](https://github.com/cky008/cpe-dash/issues/3)），请求和下表相同（网络制式与选网按 A.12.1 的写法）；USSD 它自己报告关着（`ussd_enabled` 为 0，登记在 `UNSUPPORTED_FEATURES`），其余闸门记为「没有实现」，烽燧不向它发送。未验证的华为 HiLink 型号上，请求格式有记录的五项走通用实现（[`src/protocols/hilink/generic-writes.ts`](../../src/protocols/hilink/generic-writes.ts)），规则同 A.11：每次只发一次，同一会话回读，不重试。事实取自参考项目 `master@d2eb2af`、接口资料库（见 [`sources.md`](sources.md) 18.6）与 H168-383 自带的管理页脚本（18.9）；H165-383 上的搜网、手动与自动选网、清零流量统计也已由 [#71](https://github.com/cky008/cpe-dash/issues/71) 的真机报告确认。
 
 | 功能 | 请求（字段按顺序） | 烽燧的做法 |
 | :--- | :--- | :--- |
@@ -1079,7 +1079,7 @@ v1.9.0 给烽燧加了一组「蜂窝设置」（[`src/cellular.ts`](../../src/c
 | `operatorSelect` | `net/net-mode` 或 `net/net-mode-list` 有应答（`net/register`、`net/plmn-list` 属于这个模块；**推断**） |
 | `roaming` | `dialup/mobile-dataswitch` 有应答（`dialup/connection` 属于这个模块；**推断**；写入时缺字段照样不写） |
 | `trafficReset` | `global/module-switch` 里有 `statistic_enabled` |
-| `ussd` | `global/module-switch` 里有 `ussd_enabled`（取值在写入的会话里再读） |
+| `ussd` | `global/module-switch` 的 `ussd_enabled` 为 `1`（为 `0` 表示关闭；写入的会话里再核对一次） |
 
 识别时不为这些功能多发请求：依据全部来自 A.7 已有的探测。
 

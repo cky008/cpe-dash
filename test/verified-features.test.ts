@@ -9,7 +9,7 @@ import type { SchedulerStatusSnapshot } from "../src/scheduler.ts";
 import { experimentalOffer, experimentalWrites, reportVerified, unconfirmedWrite } from "../web/src/core/device-access-view.ts";
 import { WRITE_STATE_KEYS, verificationNotice, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
-import { VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels } from "../src/firmware.ts";
+import { UNSUPPORTED_FEATURES, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels } from "../src/firmware.ts";
 import { ROUTER_FAMILY_FACTS, familyFeatures, isRouterFamily } from "../src/router-family.ts";
 
 /**
@@ -114,6 +114,33 @@ describe("verified features of other models", () => {
     assert.equal(access.snapshot().verification, "unverified-model", "four features are not the model");
     const row = supportedDevicesSection("zh-CN").split("\n").find((line) => line.startsWith("| G5 Pro (MC8512) |")) ?? "";
     assert.match(row, /\| ✓ \|.*\| ✓\/\?\/\? \|.*\| ✓\/\? \|/);
+  });
+
+  it("registers exactly the H165-383 results reported in #71", () => {
+    const model = "H165-383";
+    const firmware = "4.4.0.1(H1600SP1C983)";
+    const reads = ["telemetry", "neighbors", "topology", "smsRead"] as const;
+    const writes = ["bandLock", "reboot", "operatorSelect", "trafficReset"] as const;
+    const failed = ["smsWrite", "reconnect", "networkMode"] as const;
+    const verified = VERIFIED_FEATURES.filter((entry) => entry.issue === 71);
+    assert.deepEqual(verified, [...reads.map((feature) => ({ feature, access: "read" })), ...writes.map((feature) => ({ feature, access: "write" }))]
+      .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71 })));
+    assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.issue === 71), failed.map((feature) => ({ family: "huawei", model, feature, issue: 71 })));
+    const access = new DeviceAccess({ family: "huawei" });
+    access.see(model, firmware);
+    for (const feature of writes) assert.equal(access.writeState(feature), "verified", feature);
+    assert.equal(access.snapshot().verification, "unverified-model");
+    for (const feature of [...reads, ...writes]) assert.equal(supportMark("huawei", model, feature), "✓", feature);
+    for (const feature of failed) assert.equal(supportMark("huawei", model, feature), "—", feature);
+    for (const lang of ["en", "zh-CN"] as const) {
+      const row = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("| H165-383 |"));
+      assert.ok(row);
+      const cells = row.split("|").slice(1, -1).map((cell) => cell.trim());
+      const mark = (feature: typeof reads[number] | typeof writes[number]): string | undefined =>
+        cells[2 + FEATURE_COLUMNS.findIndex((column) => column.features.includes(feature))];
+      assert.deepEqual(reads.map(mark), ["✓", "✓", "✓", "✓/—"]);
+      assert.deepEqual([mark("bandLock"), mark("reboot"), mark("operatorSelect")], ["✓", "✓/—", "—/✓"]);
+    }
   });
 
   it("counts a model as verified once reports settle every feature FengSui does on it, with nothing more to check", () => {

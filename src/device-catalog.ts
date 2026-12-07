@@ -478,6 +478,13 @@ const TPLINK_ARCHER_SESSION: ReadonlyArray<ModelFact> = ([null, "ex"] as const).
 export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   ...NO_BATTERY_FACTS,
   {
+    family: "huawei",
+    models: ["H165-383"],
+    features: [],
+    zh: "4.4.0.1(H1600SP1C983) 上实测的是 LTE 邻区读取、LTE 锁频与解除锁定。短信发送在烽燧和路由器管理页上都失败了，标为已读和删除未测；USSD 开关关闭，未发送指令",
+    en: "Build 4.4.0.1(H1600SP1C983) was tested with LTE neighbors and an LTE band lock and unlock. SMS sending failed in both FengSui and the router’s own page. Marking messages read and deleting them were untested. The USSD switch was off and no code was sent",
+  },
+  {
     family: "openwrt",
     features: ["simCard"],
     zh: "PIN 和 PUK 的剩余次数只有移远模组报告（`AT+QPINC`）；广和通模组只报告卡是否可用",

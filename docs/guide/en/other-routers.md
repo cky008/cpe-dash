@@ -45,7 +45,7 @@ The header shows "Unverified model"; choose it to open Settings → Device.
 
 ## Writes: what FengSui implements is available by default
 
-FengSui implements some writes from each brand's interface notes. Where it implements a write for your router, that write is available by default, with no switch to turn on first. Because none of them was checked on a real device, they are called experimental writes.
+FengSui implements some writes from each brand's interface notes. Where it implements a write for your router, that write is available by default, with no switch to turn on first. A write is marked experimental until a device report verifies it on that model.
 
 **Other Huawei HiLink models:**
 
@@ -56,7 +56,7 @@ FengSui implements some writes from each brand's interface notes. Where it imple
 - SMS (send, mark as read, delete)
 - Five of the cellular settings: network mode, operator selection, data roaming, clearing the traffic counters, USSD (see [Cellular settings](router-switches.md#cellular-settings))
 
-Each one also needs the router to have what it takes: when FengSui identifies the router, it reads the endpoint that the write is read back from, and a write whose endpoint does not answer is marked "not on this router" and is never sent. Cell lock, security switches, Wi-Fi 7, antenna selection and access control are not implemented on these models yet.
+USSD is available only when the router reports its USSD module enabled. Each write also needs the router to have what it takes: when FengSui identifies the router, it reads the endpoint that the write is read back from, and a write whose endpoint does not answer is marked "not on this router" and is never sent. Cell lock, security switches, Wi-Fi 7, antenna selection and access control are not implemented on these models yet.
 
 **Other brands:**
 

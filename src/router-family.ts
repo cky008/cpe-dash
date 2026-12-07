@@ -134,6 +134,8 @@ export interface ProbeSign {
   all?: ReadonlyArray<ProbeAnswer>;
   any?: ReadonlyArray<ProbeAnswer>;
   lteBands?: true;
+  /** An allowlisted module switch: 1 enables the write, 0 explicitly disables it. */
+  enabledSwitch?: { path: string; tag: string };
 }
 
 /** `net/net-mode` with the settings a generic band lock or mode change sends back and checks. */
@@ -182,7 +184,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       roaming: { all: [{ path: "/api/dialup/mobile-dataswitch" }] },
       // The statistics module; the USSD write reads its switch first
       trafficReset: { all: [{ path: "/api/global/module-switch", tags: ["statistic_enabled"] }] },
-      ussd: { all: [{ path: "/api/global/module-switch", tags: ["ussd_enabled"] }] },
+      ussd: { enabledSwitch: { path: "/api/global/module-switch", tag: "ussd_enabled" } },
     },
   },
   "zte-goform": {

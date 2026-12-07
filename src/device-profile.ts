@@ -518,21 +518,36 @@ export function isDeviceProbeResult(value: unknown): value is DeviceProbeResult 
 /**
  * Whether the probe found what each write of the brand needs on a model nobody verified, by the brand's
  * signs (`ROUTER_FAMILY_FACTS[family].probe`: HiLink's generic writes; a brand without signs gets none):
- * the endpoints that must have answered, with the tags they must name. Tag names only, never values.
+ * the endpoints and tags that must have answered, and any module switch that must be on.
  */
-export function experimentalEvidence(probe: DeviceProbeResult, family: RouterFamily = "huawei"): Partial<Record<WriteFeature, boolean>> {
+function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Partial<Record<WriteFeature, EndpointState>> {
   const answered = (path: string): boolean => probe.endpoints.some((e) => e.path === path && e.state === "supported");
   const has = ({ path, tags = [] }: ProbeAnswer): boolean => {
     const seen = new Set((probe.observations.find((o) => o.path === path)?.fields ?? []).map((f) => f.tag.toLowerCase()));
     return answered(path) && tags.every((tag) => seen.has(tag.toLowerCase()));
   };
   const holds = (sign: ProbeSign): boolean => (sign.all ?? []).every(has) && (sign.any === undefined || sign.any.some(has)) && (sign.lteBands !== true || (probe.lteBands?.length ?? 0) > 0);
-  const evidence: Partial<Record<WriteFeature, boolean>> = {};
+  const stateOf = (sign: ProbeSign): EndpointState => {
+    if (!holds(sign)) return "unknown";
+    const flag = sign.enabledSwitch;
+    if (!flag) return "supported";
+    if (!answered(flag.path)) return "unknown";
+    const fields = probe.observations.find((o) => o.path === flag.path)?.fields.filter((f) => f.tag.toLowerCase() === flag.tag.toLowerCase());
+    const field = fields?.length === 1 ? fields[0] : undefined;
+    if (field?.count !== 1) return "unknown";
+    if (field.value === "0") return "unsupported";
+    return field.value === "1" ? "supported" : "unknown";
+  };
+  const states: Partial<Record<WriteFeature, EndpointState>> = {};
   for (const feature of WRITE_FEATURES) {
     const sign = ROUTER_FAMILY_FACTS[family].probe?.[feature];
-    if (sign) evidence[feature] = holds(sign);
+    if (sign) states[feature] = stateOf(sign);
   }
-  return evidence;
+  return states;
+}
+
+export function experimentalEvidence(probe: DeviceProbeResult, family: RouterFamily = "huawei"): Partial<Record<WriteFeature, boolean>> {
+  return Object.fromEntries(Object.entries(experimentalStates(probe, family)).map(([feature, state]) => [feature, state === "supported"]));
 }
 
 /**
@@ -544,13 +559,16 @@ export function deviceProfileOf(probe: DeviceProbeResult, family?: RouterFamily)
   const model = identity.model ?? "";
   const brand = family ?? "huawei";
   const verifiedModel = isVerifiedModel(model);
-  const evidence: Partial<Record<DeviceFeature, boolean>> = verifiedModel ? {} : experimentalEvidence(probe, family);
+  const states: Partial<Record<DeviceFeature, EndpointState>> = verifiedModel ? {} : experimentalStates(probe, brand);
   const features = {} as Record<DeviceFeature, FeatureCapability>;
   for (const feature of DEVICE_FEATURES) {
     // What came after the verified model was verified (the status reads, the cellular settings) counts one by one
     if (verificationCovers(brand, model, feature)) features[feature] = { state: "supported", source: "verified" };
     else if (verifiedModel && isUnsupportedFeature(brand, model, feature)) features[feature] = { state: "unsupported", source: "none" };
-    else features[feature] = evidence[feature] === true ? { state: "supported", source: "probe" } : { state: "unknown", source: "none" };
+    else {
+      const state = states[feature] ?? "unknown";
+      features[feature] = { state, source: state === "unknown" ? "none" : "probe" };
+    }
   }
   return {
     identity: { ...identity },

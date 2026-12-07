@@ -113,7 +113,10 @@ describe("experimental capability: evidence per write", () => {
     assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes], signed);
     // A sign names only endpoints the probe reads; no driver family needs one (their writes open by the facts)
     const probed: ReadonlySet<string> = new Set([...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS]);
-    for (const sign of Object.values(ROUTER_FAMILY_FACTS.huawei.probe ?? {})) for (const answer of [...(sign.all ?? []), ...(sign.any ?? [])]) assert.ok(probed.has(answer.path), answer.path);
+    for (const sign of Object.values(ROUTER_FAMILY_FACTS.huawei.probe ?? {})) {
+      for (const answer of [...(sign.all ?? []), ...(sign.any ?? [])]) assert.ok(probed.has(answer.path), answer.path);
+      if (sign.enabledSwitch) assert.ok(probed.has(sign.enabledSwitch.path), sign.enabledSwitch.path);
+    }
     for (const family of ROUTER_FAMILIES.filter((f) => f !== "huawei")) assert.equal(ROUTER_FAMILY_FACTS[family].probe, undefined, family);
     for (const family of ROUTER_FAMILIES) for (const feature of ROUTER_FAMILY_FACTS[family].writes) assert.ok((FAMILY_WRITE_FEATURES as ReadonlyArray<string>).includes(feature) && (WRITE_FEATURES as ReadonlyArray<string>).includes(feature), `${family} ${feature}`);
     const probe = await probeDevice(fakeSession(B535), { nowIso: NOW, origin: "startup" });
@@ -156,6 +159,27 @@ describe("experimental capability: evidence per write", () => {
     assert.deepEqual([noSwitch.trafficReset, noSwitch.ussd], [false, false]);
     const smsOnly = await evidence({ ...B535, "/api/global/module-switch": "<response><sms_enabled>1</sms_enabled></response>" });
     assert.deepEqual([smsOnly.trafficReset, smsOnly.ussd], [false, false], "a switch list that names neither");
+  });
+
+  it("offers USSD only when the HiLink module switch explicitly enables it (#71)", async () => {
+    for (const [xml, state] of [
+      ["<ussd_enabled>0</ussd_enabled>", "unsupported"],
+      ["<ussd_enabled>1</ussd_enabled>", "supported"],
+      ["<USSD_ENABLED>1</USSD_ENABLED>", "supported"],
+      ["<USSD_ENABLED>1</USSD_ENABLED><ussd_enabled>0</ussd_enabled>", "unknown"],
+      ["<ussd_enabled>unknown</ussd_enabled>", "unknown"],
+      ["<ussd_enabled>1</ussd_enabled><ussd_enabled>0</ussd_enabled>", "unknown"],
+      ["<sms_enabled>1</sms_enabled>", "unknown"],
+    ] as const) {
+      const session = fakeSession({ ...B535, "/api/global/module-switch": `<response>${xml}</response>` });
+      const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
+      const access = new DeviceAccess();
+      access.see(probe.identity.model, probe.identity.softwareVersion);
+      access.noteProbe(probe);
+      assert.deepEqual(deviceProfileOf(probe).capabilities.features.ussd, { state, source: state === "unknown" ? "none" : "probe" }, xml);
+      assert.equal(access.writeState("ussd"), state === "supported" ? "enabled" : "unsupported", xml);
+      assert.deepEqual(session.asked, [...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS]);
+    }
   });
 
   it("never goes by the probe on the verified model, and calls verified the writes the gate opens on it", async () => {

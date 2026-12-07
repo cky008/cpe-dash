@@ -4,10 +4,14 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+- The Huawei H165-383 has its first eight verified features (#71). On firmware 4.4.0.1(H1600SP1C983), the report confirmed telemetry, LTE neighbors, connected devices, SMS reading, LTE band lock and unlock, reboot, operator selection and traffic counter reset. SMS sending, redial and network mode failed during testing. The model remains partially verified.
+
 ### Development
 - Updated the type-aware linter and patched three dependencies used by the coverage tests: `glob`, `minimatch` and `cross-spawn`.
 
 ### Fixed
+- On Huawei HiLink routers, the USSD control now opens only when the router reports its USSD module enabled (#71).
 - CI and release builds now fetch Alpine security updates even when the base image digest stays the same. Docker previously reused the layer that installed those updates.
 - The live demo reconnects when an event stream is refused because all connection slots are in use. Previously the dashboard could stay on “connecting” after a slot became available.
 
