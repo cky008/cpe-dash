@@ -32,6 +32,8 @@ Hover over any term with a <kbd>?</kbd> to see a short explanation, or click it 
 
 On Huawei HiLink routers, the SIM and roaming indicators use the router’s status response. On the H165-383 the SIM card also shows the PIN and PUK attempts left when the router reports them. These readings do not send a PIN or change any settings.
 
+On the H165-383, **Preferred network mode** follows the options reported by the router (Auto, 4G only, or 5G only). Selecting 5G only requires standalone 5G coverage. Redial drops and reconnects the mobile link. Both operations can briefly interrupt internet access. You can compare the result with the router’s page once service returns.
+
 Each row appears only where the router reports it; brands and models report different things.
 
 <a id="sim-pin"></a>

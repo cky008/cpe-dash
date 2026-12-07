@@ -133,6 +133,7 @@ export class EphemeralCpeSession {
   /** Session-wide deadline; `logout()` uses fresh signals so the slot can always be released. */
   readonly #deadline: AbortSignal | null;
   #releasing = false;
+  #owedPost: { path: string; body: string } | null = null;
   /** GETs in flight, and the ones waiting for a slot (`MAX_PARALLEL_GETS`). */
   #getsInFlight = 0;
   readonly #getQueue: Array<() => void> = [];
@@ -392,7 +393,7 @@ export class EphemeralCpeSession {
   async #post(
     apiPath: string,
     body: string | ((token: string) => string),
-    opts: { clearTokensOnResponse?: boolean; contentType?: string; overrideTimeoutMs?: number; onAnswer?: () => void },
+    opts: { clearTokensOnResponse?: boolean; contentType?: string; overrideTimeoutMs?: number; onAnswer?: () => void; onSend?: () => void },
     releasing: boolean
   ): Promise<string> {
     const timeoutMs = opts.overrideTimeoutMs ?? this.timeoutMs;
@@ -410,6 +411,7 @@ export class EphemeralCpeSession {
       const cookie = this.#cookieHeader();
       if (cookie) headers.Cookie = cookie;
 
+      opts.onSend?.();
       let res: Response;
       try {
         res = await cpeFetch(this.fetchImpl, `${this.baseUrl}${apiPath}`, apiPath, {
@@ -445,6 +447,28 @@ export class EphemeralCpeSession {
   /** `timeoutMs`: this request's wait instead of the client's (a router that answers once it has searched or registered). */
   async postXml(apiPath: string, requestObj: Record<string, unknown>, timeoutMs?: number): Promise<string> {
     return await this.postRaw(apiPath, buildXmlRequest(requestObj), timeoutMs === undefined ? {} : { overrideTimeoutMs: timeoutMs });
+  }
+
+  /** Complete both halves of a redial. Once the first goes on the wire, the second is owed even on cancellation. */
+  async postXmlPair(path: string, first: Record<string, unknown>, last: Record<string, unknown>): Promise<void> {
+    const body = buildXmlRequest(last);
+    try {
+      await this.#post(path, buildXmlRequest(first), { onSend: () => { this.#owedPost = { path, body }; } }, false);
+    } finally {
+      await this.#settleOwedPost();
+    }
+  }
+
+  async #settleOwedPost(): Promise<void> {
+    const owed = this.#owedPost;
+    if (!owed) return;
+    this.#owedPost = null;
+    await this.#post(owed.path, owed.body, { overrideTimeoutMs: Math.min(this.timeoutMs, 3000) }, true);
+  }
+
+  /** Allow the radio to settle within this session's deadline. */
+  async waitForRadio(ms: number): Promise<void> {
+    await waitForRetry(ms, this.#requestSignal(ms + 1000, false));
   }
 
   /**
@@ -647,6 +671,7 @@ export class EphemeralCpeSession {
     this.#releasing = true;
     this.#closing.abort(new CpeSessionClosedError());
     if (!this.loggedIn && !this.#authOutcomeUnknown) return null;
+    await this.#settleOwedPost().catch(() => undefined);
     const boundedLogoutMs = Math.min(this.timeoutMs, 3000);
     try {
       await this.#post("/api/user/logout", buildXmlRequest({ Logout: 1 }), { overrideTimeoutMs: boundedLogoutMs }, true);

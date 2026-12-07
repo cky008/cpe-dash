@@ -245,7 +245,7 @@ export function hilinkModesOffered(netModeList: string | null): NetworkMode[] {
 }
 
 /** A GET of the tolerant kind: the answer, or `null` when the router answers with an error code (a broken session still throws). */
-async function getOrNull(session: EphemeralCpeSession, apiPath: string): Promise<string | null> {
+export async function getOrNull(session: EphemeralCpeSession, apiPath: string): Promise<string | null> {
   try {
     return await session.get(apiPath);
   } catch (err) {
@@ -290,16 +290,21 @@ export function hilinkApnOf(xml: string | null): ApnView | null {
   };
 }
 
-/** The cellular settings a HiLink model nobody verified reports; a part it answers with an error code is `null`. */
-export async function genericCellularRead(session: EphemeralCpeSession): Promise<Omit<CellularSettingsSnapshot, "capturedAtIso" | "capturedAtMs">> {
+async function readModeSettings(session: EphemeralCpeSession): Promise<CellularSettingsSnapshot["networkMode"]> {
   const netMode = await getOrNull(session, NET_MODE);
   // A router of the two-field kind names its modes in its page's own list, by its own codes
   const twoField = usesModeOption(netMode);
   const options = twoField ? optionModesOffered(await getOrNull(session, NET_MODE_CONFIG)) : hilinkModesOffered(await getOrNull(session, NET_MODE_LIST));
+  return netMode === null && options.length === 0 ? null : { current: netMode === null ? null : twoField ? optionModeOf(netMode) : hilinkModeOf(getXmlTag(netMode, "NetworkMode")), options };
+}
+
+/** The cellular settings a HiLink model nobody verified reports; a part it answers with an error code is `null`. */
+export async function genericCellularRead(session: EphemeralCpeSession, readMode = readModeSettings): Promise<Omit<CellularSettingsSnapshot, "capturedAtIso" | "capturedAtMs">> {
+  const networkMode = await readMode(session);
   const connection = await getOrNull(session, CONNECTION);
   const roaming = connection === null ? null : getXmlTag(connection, "RoamAutoConnectEnable")?.trim();
   return {
-    networkMode: netMode === null && options.length === 0 ? null : { current: netMode === null ? null : twoField ? optionModeOf(netMode) : hilinkModeOf(getXmlTag(netMode, "NetworkMode")), options },
+    networkMode,
     simSlots: null,
     operator: registrationOf(await getOrNull(session, REGISTER)),
     apn: hilinkApnOf(await getOrNull(session, PROFILES)),

@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { isLinkChange } from "../src/cellular.ts";
+import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
+import { getXmlTag } from "../src/protocols/hilink/xml.ts";
+import { createCpeFamily } from "./helpers/cpe-family.ts";
+import { daemonOn } from "./helpers/driver-daemon.ts";
+
+const MODE = "/api/net/net-mode";
+const DIAL = "/api/dialup/dial";
+function router(onRequest?: (path: string, method: string, body: string, reply: Response) => Response) {
+  const mock = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", writes: { cellular: {} }, endpoints: {
+    [MODE]: "<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand><networkOption>0</networkOption><LTEBandOption>0</LTEBandOption></response>",
+    "/api/net/net-mode-list": "<response><AccessList><Access>03</Access><Access>00</Access><Access>08</Access></AccessList></response>",
+    "/api/net/net-feature-switch": "<response><reconnect_switch>1</reconnect_switch></response>",
+  } });
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (target, init) => {
+    const reply = await mock.fetchImpl(target, init);
+    const path = new URL(String(target)).pathname;
+    const method = init?.method ?? "GET";
+    const body = String(init?.body ?? "");
+    if (path === DIAL || path === "/api/net/reconnect" || path === "/api/user/logout") calls.push(path + " " + (getXmlTag(body, "Action") ?? ""));
+    return onRequest?.(path, method, body, reply) ?? reply;
+  };
+  return { ...daemonOn("huawei", fetchImpl, "http://192.168.8.1", mock.password), mock, calls };
+}
+
+describe("H165-383 cellular controls (#71)", () => {
+  it("uses the reported preferred modes, keeps the band masks and can restore the independent 5G preference", async () => {
+    const fx = router();
+    try {
+      await fx.core.monitor.identifyDevice();
+      const view = (await fx.core.controls.readCellular())?.networkMode;
+      assert.equal(view?.current, "auto");
+      assert.deepEqual(view?.options.toSorted(), ["auto", "lte", "nr_sa"]);
+      await assert.rejects(fx.core.controls.setNetworkMode("lte_tdd", { confirm: true }), /offers no/);
+      await fx.core.controls.setNetworkMode("nr_sa", { confirm: true });
+      const first = fx.mock.stats.writes.filter(w => w.path === MODE);
+      assert.equal(first.length, 1);
+      const body = first[0]?.body ?? "";
+      for (const [key, value] of Object.entries({ NetworkMode: "08", NetworkBand: "03", LTEBand: "05", networkOption: "1" })) assert.equal(getXmlTag(body, key), value);
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+      const change = fx.linkChanges.at(-1)?.change;
+      assert.deepEqual(change, { kind: "network_mode", previous: "auto", previous5gOption: "0" });
+      assert.ok(isLinkChange(change));
+      assert.equal(isLinkChange({ ...change, previous5gOption: "9" }), false);
+      fx.mock.setConnectionStatus("902");
+      await fx.core.controls.revertLinkChange(change);
+      assert.equal(fx.mock.settings.netMode.NetworkMode, "00");
+      assert.equal(fx.mock.settings.netMode.networkOption, "0");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("checks a mode write that returned -1 after registration settles, without repeating the POST", async () => {
+    const fx = router((path, method, _body, reply) => path === MODE && method === "POST"
+      ? new Response("<error><code>-1</code></error>", { headers: reply.headers }) : reply);
+    try {
+      await fx.core.monitor.identifyDevice();
+      await fx.core.controls.setNetworkMode("lte", { confirm: true });
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+      assert.equal(fx.mock.stats.writes.filter(w => w.path === MODE).length, 1);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("reports a refused write when the settled mode is unchanged, with the original code", async () => {
+    const fx = router((path, method, _body, reply) => {
+      if (path === MODE && method === "GET") return new Response("<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand><networkOption>0</networkOption></response>", { headers: reply.headers });
+      return path === MODE && method === "POST" ? new Response("<error><code>-1</code></error>", { headers: reply.headers }) : reply;
+    });
+    try {
+      await fx.core.monitor.identifyDevice();
+      await assert.rejects(fx.core.controls.setNetworkMode("lte", { confirm: true }), /-1/);
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.code, "-1");
+      assert.equal(fx.mock.stats.writes.filter(w => w.path === MODE).length, 1);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("completes a redial before logout if the session is cancelled after disconnect", async () => {
+    const mock = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", writes: {} });
+    const steps: string[] = [];
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: mock.password, fetchImpl: async (target, init) => {
+      const reply = await mock.fetchImpl(target, init);
+      const path = new URL(String(target)).pathname;
+      if (path === DIAL) {
+        const action = getXmlTag(String(init?.body), "Action");
+        steps.push("dial " + action);
+        if (action === "0") client.abortActiveSession(new Error("stop during disconnect"));
+      }
+      if (path === "/api/user/logout") steps.push("logout");
+      return reply;
+    } });
+    await assert.rejects(client.withSession(async s => { await s.postXmlPair(DIAL, { Action: 0 }, { Action: 1 }); }), /stop during disconnect/);
+    assert.deepEqual(steps, ["dial 0", "dial 1", "logout"]);
+  });
+
+  it("disconnects and dials once in the same session, including when a disconnect answer is lost", async () => {
+    for (const loseAnswer of [false, true]) {
+      const fx = router((path, _method, body, reply) => {
+        if (loseAnswer && path === DIAL && getXmlTag(body, "Action") === "0") throw new Error("reply lost");
+        return reply;
+      });
+      try {
+        await fx.core.monitor.identifyDevice();
+        fx.calls.length = 0;
+        const redial = fx.core.controls.reconnectCellular();
+        if (loseAnswer) await assert.rejects(redial);
+        else { await redial; assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "pending"); }
+        assert.deepEqual(fx.calls.slice(0, 3), [DIAL + " 0", DIAL + " 1", "/api/user/logout "]);
+      } finally { await fx.cleanup(); }
+    }
+  });
+});

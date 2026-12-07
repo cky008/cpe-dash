@@ -282,8 +282,8 @@ export class CpeControlService {
 
   async setNetworkMode(mode: NetworkMode, opts: { confirm: boolean }): Promise<{ networkMode: NetworkMode; cellular: CellularSettingsSnapshot | null }> {
     requireCellularConfirmation(opts.confirm);
-    const { previous } = await this.#backend.setNetworkMode(mode, summaryOf("controls.network_mode_updated", { mode }));
-    this.#noteLinkChange(previous === null ? null : { kind: "network_mode", previous }, "network_mode");
+    const outcome = await this.#backend.setNetworkMode(mode, summaryOf("controls.network_mode_updated", { mode }));
+    this.#noteLinkChange(outcome.previous === null ? null : { ...outcome, kind: "network_mode", previous: outcome.previous }, "network_mode");
     return { networkMode: mode, cellular: await this.#cellularAfter() };
   }
 

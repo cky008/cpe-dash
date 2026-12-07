@@ -1,3 +1,4 @@
+import type { FiveGOption, NetworkMode } from "./cellular.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
 import type { WriteCheck } from "./device-access.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
@@ -37,6 +38,11 @@ export type PublicProbePath = "/api/monitoring/check-notifications";
 /** The one thing a driver may ask without a login: a login-free endpoint, outside the admin session. */
 export interface LoginFreeProbe {
   probePublic(path: PublicProbePath): Promise<string>;
+}
+
+export interface NetworkModeOutcome extends LinkChangeOutcome<NetworkMode> {
+  /** Separate 5G preference to restore with the preferred mode, if the router reported it. */
+  previous5gOption?: FiveGOption;
 }
 
 /** A change that may cut the WAN, with the value the setting had right before it. */

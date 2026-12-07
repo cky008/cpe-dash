@@ -1,0 +1,90 @@
+import { type CellularSettingsSnapshot, type FiveGOption, type NetworkMode, isFiveGOption } from "../../cellular.ts";
+import { CpeControlValidationError } from "../../control-error.ts";
+import { type WriteCheck, settleCheck } from "../../device-access.ts";
+import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
+import { NETWORK_MODE_TIMEOUT_MS, getOrNull } from "../../protocols/hilink/generic-writes.ts";
+import { getXmlBlocks, getXmlTag } from "../../protocols/hilink/xml.ts";
+import type { NetworkModeOutcome } from "../../router-contract.ts";
+import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
+
+const MODE = "/api/net/net-mode";
+const MODE_LIST = "/api/net/net-mode-list";
+const DIAL = "/api/dialup/dial";
+const PREFERRED = [
+  { code: "00", mode: "auto" }, { code: "03", mode: "lte" }, { code: "08", mode: "nr_sa" },
+] as const;
+
+function offeredModes(xml: string | null): NetworkMode[] {
+  if (!xml) return [];
+  const codes = getXmlBlocks(getXmlBlocks(xml, "AccessList")[0] ?? "", "Access").map(s => s.trim());
+  return PREFERRED.filter(({ code }) => codes.includes(code)).map(({ mode }) => mode);
+}
+
+function preferredMode(xml: string): NetworkMode | null {
+  const reported = getXmlTag(xml, "NetworkMode")?.trim();
+  return PREFERRED.find(({ code }) => code === reported)?.mode ?? null;
+}
+
+function readMask(xml: string, key: "NetworkBand" | "LTEBand"): string | null {
+  const value = getXmlTag(xml, key)?.trim() ?? "";
+  const pattern = key === "LTEBand" ? /^[\da-f]{1,32}$/i : /^[\da-f]{1,16}$/i;
+  return pattern.test(value) ? value : null;
+}
+
+export async function h165ReadMode(session: EphemeralCpeSession): Promise<CellularSettingsSnapshot["networkMode"]> {
+  const xml = await getOrNull(session, MODE);
+  const options = offeredModes(await getOrNull(session, MODE_LIST));
+  return xml || options.length ? { current: xml ? preferredMode(xml) : null, options } : null;
+}
+
+/** The ordinary mobile-network page changes the preferred network separately from the 5G preference. */
+export async function h165NetworkMode(session: EphemeralCpeSession, check: WriteCheck, mode: NetworkMode, restoreOption?: FiveGOption): Promise<NetworkModeOutcome> {
+  const options = offeredModes(await session.get(MODE_LIST));
+  const target = PREFERRED.find(item => item.mode === mode);
+  if (!target || !options.includes(mode)) throw new CpeControlValidationError(`This router offers no "${mode}" preferred network mode`);
+  const before = await session.get(MODE);
+  const networkBand = readMask(before, "NetworkBand");
+  const lteBand = readMask(before, "LTEBand");
+  const previousOption = getXmlTag(before, "networkOption")?.trim();
+  if (networkBand === null || lteBand === null || !isFiveGOption(previousOption)) {
+    throw new CpeAnswerFormatError("The router did not report both band masks and its 5G preference");
+  }
+  const previous = preferredMode(before);
+  const option = mode === "nr_sa" ? "1" : restoreOption ?? previousOption;
+  const changed = previous !== mode || option !== previousOption;
+  check.endpoints.push(MODE);
+  let refusal: CpeApiError | null = null;
+  try {
+    await session.postXml(MODE, { NetworkMode: target.code, NetworkBand: networkBand, LTEBand: lteBand, networkOption: option }, NETWORK_MODE_TIMEOUT_MS);
+  } catch (err) {
+    if (!(err instanceof CpeApiError) || err.code !== "-1") throw err;
+    if (!changed) throw err;
+    refusal = err;
+  }
+  // The router can report -1 even as the modem changes networks. Only a settled read can confirm it.
+  const read = (): Promise<string> => session.get(MODE).catch(() => "");
+  let after = refusal ? "" : await read();
+  if (refusal || preferredMode(after) !== mode) {
+    await session.waitForRadio(15_000);
+    after = await read();
+  }
+  const actual = preferredMode(after);
+  const afterOption = getXmlTag(after, "networkOption")?.trim();
+  const afterNetwork = readMask(after, "NetworkBand");
+  const afterLte = readMask(after, "LTEBand");
+  let match: boolean | null = null;
+  if (actual !== null && isFiveGOption(afterOption) && afterNetwork !== null && afterLte !== null) {
+    match = actual === mode && afterOption === option
+      && BigInt("0x" + afterNetwork) === BigInt("0x" + networkBand)
+      && BigInt("0x" + afterLte) === BigInt("0x" + lteBand);
+  }
+  if (refusal && match === false && actual === previous && afterOption === previousOption) throw refusal;
+  settleCheck(check, match);
+  return { previous: changed ? previous : null, previous5gOption: previousOption };
+}
+
+export async function h165Reconnect(session: EphemeralCpeSession, check: WriteCheck): Promise<void> {
+  check.endpoints.push(DIAL);
+  await session.postXmlPair(DIAL, { Action: 0 }, { Action: 1 });
+  check.readback = "pending";
+}

@@ -310,9 +310,15 @@ export interface CellularSettingsSnapshot {
  * A setting whose change can take the router off the network by accident, with the value it had
  * right before (read in the write's own session): what it is put back to if the WAN stays down.
  */
+export type FiveGOption = "0" | "1" | "2";
+
+export function isFiveGOption(value: unknown): value is FiveGOption {
+  return value === "0" || value === "1" || value === "2";
+}
+
 export type LinkChange =
   | { kind: "sim_slot"; previous: SimSlotRef }
-  | { kind: "network_mode"; previous: NetworkMode }
+  | { kind: "network_mode"; previous: NetworkMode; previous5gOption?: FiveGOption }
   | { kind: "operator"; previous: OperatorSelection }
   | { kind: "apn"; previous: ApnRestore };
 
@@ -330,7 +336,7 @@ export function isLinkChange(value: unknown): value is LinkChange {
     case "sim_slot":
       return isRecord(previous) && (previous["kind"] === "physical" || previous["kind"] === "embedded") && Number.isInteger(previous["index"]);
     case "network_mode":
-      return isNetworkMode(previous);
+      return isNetworkMode(previous) && (value["previous5gOption"] === undefined || isFiveGOption(value["previous5gOption"]));
     case "operator":
       return isRecord(previous) && (previous["mode"] === "auto" || (previous["mode"] === "manual" && isPlmn(previous["plmn"]) && (previous["rat"] === null || (OPERATOR_RATS as ReadonlyArray<unknown>).includes(previous["rat"]))));
     case "apn":

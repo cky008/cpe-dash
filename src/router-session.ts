@@ -32,6 +32,7 @@ import type { DiscoverySession } from "./endpoint-discovery.ts";
 import type {
   BandLockOutcome,
   LinkChangeOutcome,
+  NetworkModeOutcome,
   LockContext,
   LockOutcome,
   LoginFreeProbe,
@@ -92,7 +93,7 @@ export interface RouterSession {
   markSmsRead(indices: ReadonlyArray<number>, write: WriteContext): Promise<number>;
   deleteSms(indices: ReadonlyArray<number>, write: WriteContext): Promise<number>;
 
-  setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<LinkChangeOutcome<NetworkMode>>;
+  setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<NetworkModeOutcome>;
   scanOperators(write: WriteContext): Promise<OperatorChoice[]>;
   selectOperator(selection: OperatorSelection, write: WriteContext): Promise<LinkChangeOutcome<OperatorSelection>>;
   setSimSlot(slot: SimSlotRef, write: WriteContext): Promise<LinkChangeOutcome<SimSlotRef>>;

@@ -118,6 +118,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/device/seccellinfo",
   "/api/device/signal",
   "/api/dialup/connection",
+  "/api/dialup/dial",
   "/api/dialup/mobile-dataswitch",
   "/api/dialup/profiles",
   "/api/global/module-switch",

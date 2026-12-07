@@ -1048,6 +1048,8 @@ v1.9.0 给烽燧加了一组「蜂窝设置」（[`src/cellular.ts`](../../src/c
 | 清零流量统计（`trafficReset`） | `POST /api/monitoring/clear-traffic`：`<ClearTraffic>1</ClearTraffic>` | 前后各读一次 `monitoring/traffic-statistics` 的 `TotalConnectTime`：变小算一致；没变小只说「看不出」（流量一直在走），不算不一致。H168-383 实测清零后所有流量和时长计数都变小，`month_statistics` 的 `MonthLastClearTime` 不变 |
 | USSD（`ussd`） | `POST /api/ussd/send`：`<content>`（指令）、`<codeType>codeType</codeType>`、`<timeout>`（空）；之后 `GET /api/ussd/status`（`result` ≥ 1 表示还在等）与 `GET /api/ussd/get`（`content` 是应答） | 发送前先 `GET global/module-switch`，`ussd_enabled` 不是 `1` 就不发。`ussd/status` 每秒问一次，最多 30 次，等不到就返回「没有应答」。会话里回复运营商的提问就是再发一次；参考项目没有结束会话的调用，所以「取消」在这里拒绝。指令和应答都不进任何记录 |
 
+H165-383 的首选网络使用普通移动网络页面的写法，与下文 H168-383 的开发者页面分别处理。型号确认后使用 `AccessList` 的 00/03/08，携带当前的两个频段掩码与独立的 5G 偏好；收到 `-1` 后等射频重新注册，在同一会话核对结果。重拨使用 `dialup/dial` 的两个动作，并在会话中断时于注销前补发欠下的连接动作。两项变更仍待 [#71](https://github.com/cky008/cpe-dash/issues/71) 的固件复测。
+
 #### A.12.1 5G 机型的两字段写法（H168-383 真机核对，2026-11-13）
 
 出处是 H168-383（固件 4.4.0.1）自带的管理页脚本（登录后才给；只读取事实，见 [`sources.md`](sources.md) 18.9），每一条都在真机上核对过：

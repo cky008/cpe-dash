@@ -36,6 +36,7 @@ import { getXmlTag } from "../../protocols/hilink/xml.ts";
 import type {
   BandLockOutcome,
   LinkChangeOutcome,
+  NetworkModeOutcome,
   LockContext,
   LockOutcome,
   LoginFreeProbe,
@@ -51,6 +52,7 @@ import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
+import { h165NetworkMode, h165ReadMode, h165Reconnect } from "./h165.ts";
 import { genericLockState } from "../lock-state.ts";
 import { applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
 import type { NetModeKeep } from "./band-lock.ts";
@@ -101,6 +103,10 @@ export class HilinkRouterSession implements RouterSession {
   constructor(session: EphemeralCpeSession, ctx: RouterSessionContext) {
     this.#session = session;
     this.#ctx = ctx;
+  }
+
+  get #usesH165Controls(): boolean {
+    return this.#ctx.device.confirmed && this.#ctx.device.current?.model === "H165-383";
   }
 
   /** The HiLink session itself (its GETs serve an agent's read-only endpoint discovery). */
@@ -172,7 +178,7 @@ export class HilinkRouterSession implements RouterSession {
 
   /** Read on a model nobody verified only (`huaweiDriver.reads("cellular")`): the H168-383 is asked nothing. */
   async readCellular(): Promise<CellularSettingsSnapshot> {
-    const read = await genericCellularRead(this.#session);
+    const read = await genericCellularRead(this.#session, this.#usesH165Controls ? h165ReadMode : undefined);
     const nowMs = Date.now();
     return { capturedAtIso: new Date(nowMs).toISOString(), capturedAtMs: nowMs, ...read };
   }
@@ -253,15 +259,19 @@ export class HilinkRouterSession implements RouterSession {
 
   async reconnect(write: WriteContext): Promise<{ reconnecting: true; requestedAtIso: string }> {
     if (!write.generic) return await triggerCellularReconnect(this.#session);
-    await genericReconnect(this.#session, write.check);
+    await this.#genericRedial(write);
     return { reconnecting: true as const, requestedAtIso: new Date().toISOString() };
+  }
+
+  #genericRedial(write: WriteContext): Promise<void> {
+    return this.#usesH165Controls ? h165Reconnect(this.#session, write.check) : genericReconnect(this.#session, write.check);
   }
 
   /** `monitoring/status` and the mobile data switch decide; a model nobody verified may lack the switch. */
   async autoReconnect(write: WriteContext): Promise<WanRepairOutcome> {
     const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session) : await readWanRepairBlocker(this.#session);
     if (skipped) return { applied: false, skipped };
-    if (write.generic) await genericReconnect(this.#session, write.check);
+    if (write.generic) await this.#genericRedial(write);
     else await triggerCellularReconnect(this.#session);
     return { applied: true };
   }
@@ -297,7 +307,8 @@ export class HilinkRouterSession implements RouterSession {
 
   // The cellular settings: on a model nobody verified, and on the H168-383 where VERIFIED_FEATURES opened them (the gate decides)
 
-  async setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<LinkChangeOutcome<NetworkMode>> {
+  async setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<NetworkModeOutcome> {
+    if (this.#usesH165Controls) return await h165NetworkMode(this.#session, write.check, mode);
     const previous = await genericNetworkMode(this.#session, write.check, mode);
     return { previous: previous === mode ? null : previous };
   }
@@ -315,8 +326,10 @@ export class HilinkRouterSession implements RouterSession {
     if (change.kind === "sim_slot" || change.kind === "apn") throw unbuilt(change.kind === "sim_slot" ? "auto_restore_sim_slot" : "auto_restore_apn");
     const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session) : await readWanRepairBlocker(this.#session);
     if (skipped) return { applied: false, skipped };
-    if (change.kind === "network_mode") await genericNetworkMode(this.#session, write.check, change.previous);
-    else await genericSelectOperator(this.#session, write.check, change.previous);
+    if (change.kind === "network_mode") {
+      if (this.#usesH165Controls) await h165NetworkMode(this.#session, write.check, change.previous, change.previous5gOption);
+      else await genericNetworkMode(this.#session, write.check, change.previous);
+    } else await genericSelectOperator(this.#session, write.check, change.previous);
     return { applied: true };
   }
 
