@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.1] — 2026-12-07
+
 ### Highlights
 - The first H165-383 device report confirmed eight features. This release adds fixes for redial, preferred network mode and SIM status, plus a bilingual retest kit for owners.
 
@@ -1286,7 +1288,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.0...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.1...HEAD
+[1.11.1]: https://github.com/cky008/cpe-dash/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/cky008/cpe-dash/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/cky008/cpe-dash/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/cky008/cpe-dash/compare/v1.9.6...v1.10.0
