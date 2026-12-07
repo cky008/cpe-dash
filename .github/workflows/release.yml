@@ -96,6 +96,8 @@ jobs:
           # Build provenance (which commit and workflow built it) and an SBOM, attached to the image
           provenance: mode=max
           sbom: true
+          # Refresh the runtime packages on release day, just as CI does.
+          no-cache-filters: runtime
           cache-from: type=gha
           cache-to: type=gha,mode=max
       # A signed attestation anyone can check: gh attestation verify oci://ghcr.io/<owner>/cpe-dash:<version> -R <owner>/cpe-dash
