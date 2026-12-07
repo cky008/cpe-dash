@@ -8,11 +8,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - ZTE G5 Pro owners can retest all 27 reported features with a bilingual guide and a standalone Python script. The MC8512 fixes preserve LTE bands during a 5G-only change and compare the radio's separate band lists after a reset.
 
 ### Fixed
+- zWRT reads a decimal LTE mask separately from the full band list and reads daily usage from both daily counters when available. HiLink respects the explicit no-battery status even if a stale level is also present. The MC8512 and H165-383 retest scripts now report these observations (#45, #71).
 - zWRT uses the full LTE band list, including B71, and compares unlocked LTE, SA and reported NSA lists with the router’s defaults. A partial list no longer confirms an unlock. Only the affected radio is changed for an NR-only request.
 - zWRT reads stored LTE and 5G neighbors, CPU temperature, current roaming status, data roaming permission, NR bandwidth and fallback WAN addresses when the firmware supplies them. The G5 manual APN form uses its documented method names and encrypted password field.
 - The MC8512 catalog records the two unavailable reads and the failed band-lock readback from FengSui v1.9.6. Four features retain their device verification. Tests of the new behavior on the reporter's firmware are pending.
 
 ### Development
+- The online demo budget is 532 KiB gzip after adding G5 device support. The console keeps its existing budget.
 - The web build preserves HTML comments in the console template, including the icon attribution.
 
 ## [1.11.1] — 2026-12-07

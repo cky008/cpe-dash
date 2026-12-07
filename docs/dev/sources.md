@@ -1065,7 +1065,7 @@ issue #45 的设备报告（G5 Pro MC8512）里有几项对不上。回头重读
 | [zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs/tree/120336c80efbb8f4a2e352cc7a76d9319a1dba24/src/g5ts)，GPL-3.0 | G5 TS 的 `lte_neighbor_cell` 提供 PCI 与 EARFCN。`nr5g_bandwidth` 以 MHz 表示；`get_wwaniface` 提供 WAN 地址和数据漫游开关。`getManuApnList`、`addManuApn`、`modifyManuApn` 使用同一套表单，口令字段用会话密钥作 AES-GCM 加密。 |
 | [open-u60-pro](https://github.com/jesther-ai/open-u60-pro/tree/5596b8dfe6dd91144666986ce1b6143118a176b7)，MIT | U60 系列的 `simcard_roam` 和漫游开关是不同的值；另有下划线命名的 APN 表单。已有分支保留。 |
 
-两个参考实现对 NSA 写操作给出不同的方法名。MC8512 的 B04/B07 还需要原厂 SA、NSA 各自的一次动作和回读。缺少真机应答的当日流量和运营商编号也需要按字段对照。没有复制参考项目的实现或数据。
+两个参考实现对 NSA 写操作给出不同的方法名。MC8512 的 B04/B07 还需要原厂 SA、NSA 各自的一次动作和回读。当日流量的接口见后续二次核对；运营商编号仍需要对照真机字段。没有复制参考项目的实现或数据。
 
 ### 华为 H165-383 真机报告（#71）
 
@@ -1087,3 +1087,11 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - [Huawei-HiLink 的 PIN 读取](https://github.com/AndreasAmMueller/Huawei-HiLink/blob/660a400317d5ea68414f958646d0c9e329733877/hilink.class.php)（MIT）分别从 `GET /api/pin/status` 取 `SimPinTimes` 和 `SimPukTimes`。家中 H168-383 的只读核对看到了有效计数；#71 的 H165 SP1 报告保留了字段结构，新版在 SP1 的显示仍需报告人确认。
 
 - [if0xx/Huawei-Hilink-API 的发送结果读取](https://github.com/if0xx/Huawei-Hilink-API/blob/5e77a07bd479029fb4ce7d87e3c2c4a0d9e0c49a/src/if0xx/HuaweiHilinkApi/Router.php)（MIT）也核对失败列表是否含实际收件人。[cpemanager 的接口清单](https://github.com/yuan-666/cpemanager/blob/09f3c5c00d951639b640eec8310e6f0f52738e77/docs/API_REFERENCE.md)（未声明许可证）列出华为 `net/lock-freq` 的读写路径，但未对应 #71 的 SP1 固件或给出它的写后回读和恢复记录，因此保留请报告人提供已有原厂抓包的步骤。以上只对照接口事实。
+
+### #45 / #71 再核对：单个 LTE 数字、无电池状态和短信回执
+
+- 中兴 zWRT 的两个字段用途不同：`lte_band` 是完整频段列表，单个 `5` 是 B5；`lte_band_lock` 在使用十进制掩码的固件上，同样的 `5` 表示 B1 和 B3。读取优先用完整列表。参见 [MC7500 的接口文档](https://github.com/OurKode/ZTE-MC7500/blob/5f71ad347051fc6ad4d464c25f66510c6354fbc0/docs/API.md)（MIT，十进制写格式，同时独立确认 `cpuss_temp` 为摄氏度）以及[带 MC8512 记录的面板](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js)（AGPL-3.0，十进制和带前缀的十六进制读取）。不从短掩码推定固件不支持 B71。
+- 华为 [HiLink 管理页的电池与 SIM 常量](https://github.com/adron-s/e3372h_my_webroot/blob/6b2c49854fc57b81bd0b60a0efa68cf1e466889f/WebApp/common/js/main.js)（未声明许可证）中 `BatteryStatus=2` 明确表示无电池。即使同时收到旧电量，也不应生成电池读数；同一应答中的 SIM 和漫游数据照常解析。复核了 [H165 参考机的 SIM 状态处理](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/custom_components/huawei_router_5g/binary_sensor.py) 和 [HiLink 短信收件人回执](https://github.com/cyyself/HUAWEI-Mobile-WiFi-SMS-API-VB.NET/blob/876071049b1d2cb1b4710ad120f3a016ac85c07b/sms.vb)（后者未声明许可证），与 v1.11.1 按收件人分别核对成功和失败的处理一致。型号与固件的验证仍以设备报告为准。
+
+- #45 的当日流量在旧报告中为空。MC7500 的接口文档记录了实机上的 `get_wwandst`：`day_rx_bytes` 与 `day_tx_bytes` 合成当日总量，`total_` 是累计，`month_` 是月度；某方向缺失时不把它当零。仍需 B04/B07 复测。
+- #71 报告仅确认 `monitoring/status` 有 `flymode`。[另一款 HiLink 的状态记录](https://github.com/vzakharchenko/huawei-hilink/blob/4387a99639298d2f429b696e49e9df62ed56bff1/README.md)（Apache-2.0）显示已联网时值为 0，未给出 H165 固件开关前后的一对回读。暂不据此增加飞行模式写入或实测登记。[华为关于部分旧型号 5G 下短信的说明](https://consumer.huawei.com/cn/support/content/zh-cn15798975/)给出 LTE 对照的思路，适用清单未含 H165；不能据此认定 #71 的原因是 SA。用同一 SIM、同一接收端，在原厂页和烽燧分别核对收发、必要时比较 LTE。MC8532B 与 MC8512 即使同叫 G5 Pro，固件实现也不能互相当真机证据。

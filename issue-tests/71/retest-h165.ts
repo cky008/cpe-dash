@@ -97,7 +97,8 @@ export function liveReadings(response: unknown, now: number) {
   const match = typeof rf.nrArfcnRaw === "string" ? /^(?:DL:\s*)?(\d{1,7})(?:\s+UL:\s*\d{1,7})?$/i.exec(rf.nrArfcnRaw.trim()) : null;
   let nrChannel = "not comparable";
   if (match && carriers.length) nrChannel = carriers.some(c => c.arfcn === Number(match[1])) ? "matches NR carrier" : "different";
-  return { sim: allowed(sim.state, ["ready", "absent", "pin_required", "puk_required", "error"], "not reported"),
+  return { batteryReading: typeof record(status.battery).percent === "number" ? "reported" : "not reported",
+    sim: allowed(sim.state, ["ready", "absent", "pin_required", "puk_required", "error"], "not reported"),
     pinCounter: counter(sim.pinAttemptsLeft, 3), pukCounter: counter(sim.pukAttemptsLeft, 10),
     roaming: active === true ? "roaming" : active === false ? "home" : "not reported", nrChannel };
 }
@@ -225,7 +226,7 @@ const ZH: Readonly<Record<string, string>> = {
   airplaneSwitch: "飞行模式开关", networkMode: "首选网络制式", operatorSelect: "选择运营商", roaming: "漫游", apn: "接入点",
   dataLimit: "流量上限", trafficReset: "清零流量统计", ussd: "USSD",
   reconnect_cellular: "蜂窝重拨", set_network_mode: "设置网络制式", sms_send: "发送短信", sms_mark_read: "标为已读", sms_delete: "删除短信",
-  sim: "SIM 卡", pinCounter: "PIN 剩余次数", pukCounter: "PUK 剩余次数", nrChannel: "NR 信道", preferredMode: "当前首选制式",
+  batteryReading: "电池读数", sim: "SIM 卡", pinCounter: "PIN 剩余次数", pukCounter: "PUK 剩余次数", nrChannel: "NR 信道", preferredMode: "当前首选制式",
   preferredModeOptions: "可选制式", smsCounters: "短信计数", smsSync: "短信同步",
   "writes since baseline": "基线报告之后的写入", "latest recorded writes; these may predate this version": "最近一次写入记录，可能早于此版本",
   works: "正常", failed: "失败", untested: "未测试", "not reported": "未报告", "not tested in this interval": "本轮未测试",

@@ -19,3 +19,5 @@ For Chinese output use `--lang zh`. On Windows use `py -3` in place of `python3`
 The device report lists all 27 features. Read results describe the latest report. The comparison lists writes recorded after the baseline and keeps their readbacks in time order. Record the change and its restoration in your notes while testing, especially if a feature has several controls. If the history fills up, export an intermediate report. A refused test, a missing reading and a failed write each tell us something different.
 
 The SMS send status distinguishes an accepted request with an unconfirmed recipient from an explicit router-reported send failure. Record handset delivery separately if the owner observed it.
+
+On FengSui v1.11.2 or later, the live summary also shows whether the router reported a battery reading; an explicit no-battery status takes precedence over a stale level.

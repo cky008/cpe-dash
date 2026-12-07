@@ -71,6 +71,12 @@ describe("router status: shared rules (src/router-status.ts)", () => {
 });
 
 describe("router status: HiLink (from answers the poll reads anyway)", () => {
+  it("honors the explicit HiLink no-battery status even with a retained level, while reading the SIM", () => {
+    const status = hilinkRouterStatus("<response><BatteryStatus>2</BatteryStatus><BatteryLevel>4</BatteryLevel><SimStatus>1</SimStatus></response>");
+    assert.equal(status?.battery, null);
+    assert.equal(status?.sim?.state, "ready");
+  });
+
   it("reads the battery of a mobile router from monitoring/status: a percentage, or bars worth 25 % each", () => {
     assert.deepEqual(hilinkRouterStatus("<response><ConnectionStatus>901</ConnectionStatus><BatteryStatus>1</BatteryStatus><BatteryLevel>85</BatteryLevel></response>")?.battery, {
       percent: 85,

@@ -92,6 +92,8 @@ describe("H165-383 owner's retest script", () => {
       rf: { nrArfcnRaw: "650000", caCarriers: [{ rat: "LTE", arfcn: 300 }, { rat: "NR", arfcn: 650000 }], nrScc: [] } };
     const out = liveReadings({telemetry: t}, now);
     assert.equal(out.nrChannel, "matches NR carrier");
+    assert.equal(out.batteryReading, "not reported");
+    assert.equal(liveReadings({telemetry:{...t,status:{...t.status,battery:{percent:42}}}},now).batteryReading,"reported");
     assert.equal(out.pinCounter, "reported"); assert.equal(out.pukCounter, "reported");
     assert.equal(out.roaming, "home");
     assert.doesNotMatch(JSON.stringify(out), /650000|300/);

@@ -15,3 +15,5 @@ python3 retest-mc8512.py --lang en --har native.har
 4. Share the two device reports and the reviewed summaries. The report's `checks` can include older results. The script's `writes` lists only actions between the two export times on the same firmware, in time order. Tell us which action changed the setting and which restored it. Send a HAR privately only if more evidence is needed. [HAR instructions](https://fengsui.iocky.com/en/docs/other-routers/#har)
 
 中文：升级后先导出基线，按[中文提示词](prompt.zh.md)逐项实测并恢复，再导出报告。上面三个命令把 `--lang en` 改为 `--lang zh` 即可。Windows 可把 `python3` 换为 `py -3`。登录原厂管理页前先暂停烽燧，结束时退出网页、恢复连接。对外分享前请自己核对输出。原始 HAR 仅通过维护者邮箱私下发送。[抓包与发送步骤](https://fengsui.iocky.com/docs/other-routers/#har)
+
+The HAR summary distinguishes a decimal or hexadecimal LTE mask from the full explicit list. It reports a band count and B71 presence for each.
