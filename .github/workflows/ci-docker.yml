@@ -87,6 +87,8 @@ jobs:
           load: true
           push: false
           tags: cpe-dash:ci
+          # Recheck Alpine's security updates even when the pinned base image is unchanged.
+          no-cache-filters: runtime
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
 

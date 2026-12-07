@@ -467,6 +467,10 @@ describe("Third-party notices", () => {
     const dockerfile = read("Dockerfile");
     const runtime = dockerfile.slice(dockerfile.lastIndexOf("\nFROM "));
     assert.match(runtime, /^RUN apk upgrade --no-cache && /m);
+    for (const name of ["ci-docker.yml", "release.yml"]) {
+      const build = read(`.github/workflows/${name}`).split("uses: docker/build-push-action@")[1]?.split(/\n {6}- /)[0] ?? "";
+      assert.match(build, /^ {10}no-cache-filters: runtime$/m, `${name} must run apk upgrade even when the base digest is unchanged`);
+    }
     // Before the scan: a fixable HIGH or CRITICAL CVE in a base package fails the job, and the upgrade is what fixes it
     assert.match(read(".github/workflows/ci-docker.yml"), /severity-cutoff: high/);
   });

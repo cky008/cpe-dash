@@ -16,7 +16,7 @@ import { daemonOn } from "./helpers/driver-daemon.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
 import { prepareSmsSubmission } from "../src/sms/submission.ts";
 import { createBrandSmsFixture, smsWritesOf } from "./helpers/sms-brand-fixture.ts";
-import { OPENWRT_PASSWORD, openwrtRouter } from "./helpers/openwrt-router.ts";
+import { openwrtRouter } from "./helpers/openwrt-router.ts";
 import { ZTE_PASSWORD, zteRouter, zteSms } from "./helpers/zte-goform-router.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
 import { zteZwrtProtocol } from "../src/drivers/zte/zwrt.ts";
@@ -467,7 +467,6 @@ describe("a message the router took, then an error", () => {
     assert.equal(parts, 2, "a message of two parts");
     assert.equal(accepted, 1);
     assert.deepEqual(outcome, { state: "unconfirmed", code: null }, "not failed: sending it again would send its first part twice");
-    void OPENWRT_PASSWORD;
   });
 });
 

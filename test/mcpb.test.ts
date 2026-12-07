@@ -32,8 +32,7 @@ const RELEASES = "https://github.com/cky008/cpe-dash/releases/download";
 const pkg = readPackageJson();
 
 // Claude Desktop hands the extension the real `process`: it has every part the entry uses
-const realProcess: ExtensionProcess = process;
-void realProcess;
+const realProcess = process satisfies ExtensionProcess;
 
 let outDir = "";
 let built: BuiltMcpb;
@@ -63,7 +62,7 @@ interface Run {
  * send `initialize`, then `requests` once it has answered, close stdin and wait for the process to end.
  */
 async function runInstalled(installDir: string, env: Record<string, string>, requests: ReadonlyArray<Record<string, unknown>>, cwd = installDir): Promise<Run> {
-  const child = spawn(process.execPath, [path.join(installDir, ENTRY_POINT)], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(realProcess.execPath, [path.join(installDir, ENTRY_POINT)], { cwd, env, stdio: ["pipe", "pipe", "pipe"] });
   let stdout = "";
   let stderr = "";
   child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString("utf8")));
