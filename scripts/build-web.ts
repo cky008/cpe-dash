@@ -199,6 +199,8 @@ async function buildOnce(): Promise<void> {
     if (!html.includes(placeholder)) throw new Error(`web/index.html lacks ${placeholder}`);
     html = html.replaceAll(placeholder, url);
   }
+  // Keep the source annotations in the template. The distributed page keeps the icon attribution.
+  html = html.replace(/<!--(?! Stroke icon sprite:)[\s\S]*?-->/g, "");
   if (DEMO) html = demoHtml(html);
   fs.writeFileSync(path.join(OUT, "index.html"), html);
   // Pages would otherwise run the site through Jekyll

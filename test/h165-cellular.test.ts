@@ -3,13 +3,23 @@ import { describe, it } from "node:test";
 import { isLinkChange } from "../src/cellular.ts";
 import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
-import { createCpeFamily } from "./helpers/cpe-family.ts";
+import { type FamilyWrites, createCpeFamily } from "./helpers/cpe-family.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 
 const MODE = "/api/net/net-mode";
 const DIAL = "/api/dialup/dial";
+const modelWrite: NonNullable<FamilyWrites["modelWrite"]> = (path, xml, settings) => {
+  if (path === DIAL) return /^<request><Action>[01]<\/Action><\/request>$/.test(xml) ? true : "100005";
+  if (path !== MODE) return undefined;
+  const mode = getXmlTag(xml, "NetworkMode");
+  const option = getXmlTag(xml, "networkOption");
+  if (!mode || !["00", "03", "08"].includes(mode) || !option || !["0", "1", "2"].includes(option)
+    || getXmlTag(xml, "LTEBand") !== settings.LTEBand || getXmlTag(xml, "NetworkBand") !== settings.NetworkBand) return "-1";
+  Object.assign(settings, { NetworkMode: mode, networkOption: option });
+  return true;
+};
 function router(onRequest?: (path: string, method: string, body: string, reply: Response) => Response) {
-  const mock = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", writes: { cellular: {} }, endpoints: {
+  const mock = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", writes: { cellular: {}, modelWrite }, endpoints: {
     [MODE]: "<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand><networkOption>0</networkOption><LTEBandOption>0</LTEBandOption></response>",
     "/api/net/net-mode-list": "<response><AccessList><Access>03</Access><Access>00</Access><Access>08</Access></AccessList></response>",
     "/api/net/net-feature-switch": "<response><reconnect_switch>1</reconnect_switch></response>",
@@ -77,7 +87,7 @@ describe("H165-383 cellular controls (#71)", () => {
   });
 
   it("completes a redial before logout if the session is cancelled after disconnect", async () => {
-    const mock = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", writes: {} });
+    const mock = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", writes: { modelWrite } });
     const steps: string[] = [];
     const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: mock.password, fetchImpl: async (target, init) => {
       const reply = await mock.fetchImpl(target, init);

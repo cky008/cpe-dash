@@ -1,0 +1,232 @@
+/**
+ * H165-383 retest for issue #71. Download this single file; Node 22.12+ needs no dependencies.
+ * node --experimental-strip-types retest-h165.ts after.json [before.json] [--live http://localhost:18384]
+ * The files are exports from Settings → Device → Create device report. --live reads cached telemetry, network mode, SMS status and USSD availability
+ * from FengSui using FENGSUI_TEST_TOKEN (a read-only API token). No writes and no router login.
+ */
+import { readFileSync, statSync } from "node:fs";
+import { isIP } from "node:net";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+type Dict = Record<string, unknown>;
+const record = (value: unknown): Dict => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Dict : {};
+const rows = (items: unknown): Dict[] => Array.isArray(items) ? items.map(record) : [];
+const allowed = (value: unknown, list: string[], missing = "unknown"): string => typeof value === "string" && list.includes(value) ? value : missing;
+const ACTIONS = ["reconnect_cellular", "set_network_mode", "sms_send", "sms_mark_read", "sms_delete"];
+// This downloadable file runs on its own. A test compares its allowlist with the capability registry.
+const READS = ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "airplaneMode"];
+const WRITES = [
+  "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl",
+  "simSlot", "simPin", "airplaneSwitch", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd",
+];
+
+export function readReportText(text: string): unknown {
+  const block = /^```json[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/im.exec(text);
+  try {
+    const data: unknown = JSON.parse(block?.[1] ?? text);
+    return record(data).report ?? data;
+  } catch { throw new Error("Expected an exported device report (JSON or a Markdown report with a JSON block)."); }
+}
+
+function report(value: unknown) {
+  const data = record(value);
+  const identity = record(data.identity);
+  if (identity.model !== "H165-383") throw new Error("This report must identify the router as H165-383.");
+  const at = typeof data.generatedAtIso === "string" ? Date.parse(data.generatedAtIso) : NaN;
+  if (!Number.isFinite(at) || !Array.isArray(data.checks) || !Array.isArray(data.writes)) throw new Error("Incomplete device report.");
+  return { data, at, firmware: identity.softwareVersion };
+}
+
+export function assessReports(latest: unknown, baseline?: unknown) {
+  const current = report(latest);
+  const before = baseline === undefined ? null : report(baseline);
+  if (before && (before.at >= current.at || !current.firmware || before.firmware !== current.firmware)) {
+    throw new Error("Use an earlier baseline from the same router and firmware.");
+  }
+  const reads: Record<string, string> = {};
+  for (const feature of READS) {
+    const check = rows(current.data.checks).find(row => row.feature === feature);
+    reads[feature] = allowed(check?.result, ["works", "failed", "untested"], "not reported");
+  }
+  const history = rows(current.data.writes).filter(row => {
+    const time = typeof row.atIso === "string" ? Date.parse(row.atIso) : NaN;
+    return row.model === "H165-383" && time <= current.at && time > (before?.at ?? -Infinity);
+  }).sort((a, b) => Date.parse(String(a.atIso)) - Date.parse(String(b.atIso)));
+  function outcome(row: Dict): string {
+    if (row.outcome === "failed") return "failed";
+    return row.outcome === "applied" ? allowed(row.readback, ["match", "mismatch", "pending", "accepted", "unknown", "none"]) : "unknown";
+  }
+  const actions = Object.fromEntries(ACTIONS.map(action => {
+    const last = history.findLast(row => row.action === action);
+    return [action, last ? outcome(last) : "not tested in this interval"];
+  }));
+  const writeSequence: Record<string, string[]> = {};
+  const features: Record<string, string> = { ...reads };
+  for (const feature of WRITES) {
+    const sequence = history.filter(row => row.feature === feature).map(outcome);
+    features[feature] = sequence.at(-1) ?? "not tested in this interval";
+    if (sequence.length) writeSequence[feature] = sequence;
+  }
+  const version = current.data.fengsuiVersion;
+  const ussd = record(record(record(current.data.capabilities).features).ussd);
+  return { version: typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : "unknown",
+    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence,
+    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported") };
+}
+
+export function liveReadings(response: unknown, now: number) {
+  const data = record(record(response).telemetry);
+  if (record(data.device).deviceName !== "H165-383") throw new Error("No cached H165-383 reading. Check the FengSui dashboard first.");
+  if (typeof data.capturedAtMs !== "number" || data.capturedAtMs > now + 60_000 || now - data.capturedAtMs > 300_000) {
+    throw new Error("The telemetry is stale. Resume normal polling, wait for an update, and try again.");
+  }
+  const status = record(data.status), sim = record(status.sim), active = record(status.roaming).active;
+  const counter = (n: unknown, max: number): string => typeof n === "number" && Number.isInteger(n) && n >= 0 && n <= max ? "reported" : "not reported";
+  const rf = record(data.rf);
+  const carriers = [...rows(rf.caCarriers), ...rows(rf.nrScc)].filter(c => c.rat === "NR" && typeof c.arfcn === "number" && Number.isInteger(c.arfcn) && c.arfcn > 0);
+  const match = typeof rf.nrArfcnRaw === "string" ? /^(?:DL:\s*)?(\d{1,7})(?:\s+UL:\s*\d{1,7})?$/i.exec(rf.nrArfcnRaw.trim()) : null;
+  let nrChannel = "not comparable";
+  if (match && carriers.length) nrChannel = carriers.some(c => c.arfcn === Number(match[1])) ? "matches NR carrier" : "different";
+  return { sim: allowed(sim.state, ["ready", "absent", "pin_required", "puk_required", "error"], "not reported"),
+    pinCounter: counter(sim.pinAttemptsLeft, 3), pukCounter: counter(sim.pukAttemptsLeft, 10),
+    roaming: active === true ? "roaming" : active === false ? "home" : "not reported", nrChannel };
+}
+
+/** A read token may travel over HTTP only to a local address; HTTPS uses standard certificate validation. */
+export function safeOrigin(input: string): string {
+  const url = new URL(input);
+  const h = url.hostname.replace(/^\[|\]$/g, "");
+  const v4 = isIP(h) === 4 && /^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(h);
+  const local = v4 || h === "localhost" || h === "::1" || (isIP(h) === 6 && /^f[cd]/i.test(h)) || /\.(?:local|lan|internal)$/.test(h);
+  if (!(url.protocol === "https:" || (url.protocol === "http:" && local)) || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    throw new Error("Use the FengSui origin only (HTTPS or a private LAN address over HTTP).");
+  }
+  return url.origin;
+}
+
+/** Run four read-only checks via the daemon. Never contact the router or fetch an SMS list. */
+export async function queryFengSui(url: string, token: string, request: typeof fetch = fetch) {
+  const origin = safeOrigin(url);
+  const read = async (path: string, optional = false): Promise<Dict> => {
+    const res = await request(origin + path, { method: "GET", headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(6000) });
+    if (optional && res.status === 403) return { denied: true };
+    if (!res.ok) throw new Error("FengSui returned HTTP " + res.status + " for " + path + ".");
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("FengSui returned no data.");
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > 1024 * 1024) { await reader.cancel(); throw new Error("FengSui returned more data than expected."); }
+      chunks.push(part.value);
+    }
+    const data: unknown = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return record(data);
+  };
+  const observations = liveReadings(await read("/api/telemetry"), Date.now());
+  const mode = record(record((await read("/api/cellular")).cellular).networkMode);
+  const modes = ["auto", "lte", "nr_sa", "nr_nsa", "nr_lte", "lte_tdd", "lte_fdd", "lte_wcdma", "wcdma", "gsm"];
+  const sms = await read("/api/sms/status", true);
+  const status = record(sms.status);
+  const profile = record((await read("/api/device/profile")).profile);
+  if (record(profile.identity).model !== "H165-383") throw new Error("The current profile does not identify an H165-383.");
+  const ussd = record(record(record(profile.capabilities).features).ussd);
+  return { ...observations, preferredMode: allowed(mode.current, modes, "not reported"),
+    preferredModeOptions: Array.isArray(mode.options) ? modes.filter(m => (mode.options as unknown[]).includes(m)) : [],
+    smsCounters: sms.denied ? "needs sms-read permission" : typeof record(status.counters).localInbox === "number" ? "reported" : "not reported",
+    smsSync: sms.denied ? "not checked" : typeof status.lastSyncAt === "string" ? "previous sync recorded" : "no sync recorded",
+    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported") };
+}
+
+function readFile(name: string): unknown {
+  if (statSync(name).size > 8 * 1024 * 1024) throw new Error("The report is too large.");
+  return readReportText(readFileSync(name, "utf8"));
+}
+
+type Language = "en" | "zh";
+const COMMAND = "node --experimental-strip-types retest-h165.ts [--lang en|zh] after.json [before.json]";
+const LIVE_COMMAND = "node --experimental-strip-types retest-h165.ts [--lang en|zh] --live http://localhost:18384";
+const HELP = {
+  en: "Usage (Node 22.12+)\n" + COMMAND + "\n" + LIVE_COMMAND + "\nFor --live, set FENGSUI_TEST_TOKEN privately to a FengSui read token. You can combine the files and --live.",
+  zh: "用法（Node 22.12 或更高版本）\n" + COMMAND + "\n" + LIVE_COMMAND + "\n实时检查前请在本机设置只读令牌 FENGSUI_TEST_TOKEN。可以同时指定报告文件和 --live。",
+};
+const ZH: Readonly<Record<string, string>> = {
+  version: "烽燧版本", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
+  telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",
+  smsWrite: "短信发送与管理", bandLock: "锁频段", cellLock: "锁小区", reboot: "重启", reconnect: "重拨", mobileData: "移动数据",
+  securitySwitches: "安全开关", wifi: "Wi-Fi", antenna: "天线", accessControl: "访问控制", simSlot: "切换 SIM 卡槽", simPin: "SIM PIN",
+  airplaneSwitch: "飞行模式开关", networkMode: "首选网络制式", operatorSelect: "选择运营商", roaming: "漫游", apn: "接入点",
+  dataLimit: "流量上限", trafficReset: "清零流量统计", ussd: "USSD",
+  reconnect_cellular: "蜂窝重拨", set_network_mode: "设置网络制式", sms_send: "发送短信", sms_mark_read: "标为已读", sms_delete: "删除短信",
+  sim: "SIM 卡", pinCounter: "PIN 剩余次数", pukCounter: "PUK 剩余次数", nrChannel: "NR 信道", preferredMode: "当前首选制式",
+  preferredModeOptions: "可选制式", smsCounters: "短信计数", smsSync: "短信同步",
+  "writes since baseline": "基线报告之后的写入", "latest recorded writes; these may predate this version": "最近一次写入记录，可能早于此版本",
+  works: "正常", failed: "失败", untested: "未测试", "not reported": "未报告", "not tested in this interval": "本轮未测试",
+  match: "回读一致", mismatch: "回读不一致", pending: "等待回读", accepted: "请求已接受", unknown: "未知", none: "无回读",
+  supported: "支持", unsupported: "不支持", restricted: "受限", ready: "就绪", absent: "无卡", pin_required: "需要 PIN", puk_required: "需要 PUK",
+  error: "错误", reported: "已报告", home: "本地网络", "matches NR carrier": "与 NR 载波一致", different: "不一致", "not comparable": "无法比较",
+  auto: "自动", lte: "仅 4G", nr_sa: "5G SA", nr_nsa: "5G NSA", nr_lte: "5G 与 LTE", lte_tdd: "LTE TDD", lte_fdd: "LTE FDD",
+  lte_wcdma: "LTE 和 WCDMA", wcdma: "WCDMA", gsm: "GSM", "needs sms-read permission": "需要短信读取权限", "not checked": "未检查",
+  "previous sync recorded": "有历史同步记录", "no sync recorded": "未发现同步记录",
+  "Expected an exported device report (JSON or a Markdown report with a JSON block).": "请使用导出的 JSON 设备报告，或包含该 JSON 的 Markdown 报告。",
+  "This report must identify the router as H165-383.": "该报告需要来自 H165-383。",
+  "Incomplete device report.": "设备报告不完整。", "Use an earlier baseline from the same router and firmware.": "请使用来自同一路由器和固件、时间更早的基线报告。",
+  "No cached H165-383 reading. Check the FengSui dashboard first.": "未找到 H165-383 读数，请先检查烽燧面板。",
+  "The telemetry is stale. Resume normal polling, wait for an update, and try again.": "遥测已过期，请恢复正常轮询并等待更新。",
+  "Use the FengSui origin only (HTTPS or a private LAN address over HTTP).": "请输入烽燧的根地址，使用 HTTPS 或局域网 HTTP。",
+  "FengSui returned no data.": "烽燧没有返回数据。", "FengSui returned more data than expected.": "烽燧返回的数据超过上限。",
+  "The current profile does not identify an H165-383.": "当前设备档案未识别为 H165-383。", "The report is too large.": "报告文件过大。",
+  "Set FENGSUI_TEST_TOKEN privately to a read-only FengSui token for --live.": "请在本机将 FENGSUI_TEST_TOKEN 设为烽燧只读令牌，再使用 --live。",
+  "Could not read the file or reach FengSui.": "无法读取文件或连接烽燧。",
+};
+
+/** Only fixed labels and allowlisted values reach the output. Keep the English JSON stable. */
+export function localizedOutput(data: Record<string, unknown>, language: Language): string {
+  function translate(value: unknown): unknown {
+    if (typeof value === "string") return ZH[value] ?? value;
+    if (Array.isArray(value)) return value.map(translate);
+    if (value !== null && typeof value === "object") {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [ZH[key] ?? key, translate(item)]));
+    }
+    return value;
+  }
+  return JSON.stringify(language === "zh" ? translate(data) : data, null, 2);
+}
+
+function showError(error: unknown, language: Language): string {
+  const message = error instanceof Error && !("code" in error) && !(error instanceof TypeError) && !(error instanceof SyntaxError)
+    ? error.message : "Could not read the file or reach FengSui.";
+  if (language === "en") return message;
+  const http = /^FengSui returned HTTP (\d{3}) for (\/api\/[a-z/]+)\.$/.exec(message);
+  return http ? `烽燧接口 ${http[2]} 返回 HTTP ${http[1]}。` : ZH[message] ?? message;
+}
+
+async function main(args: string[], language: Language): Promise<void> {
+  if (args.length === 1 && args[0] === "--help") { console.log(HELP[language]); return; }
+  const i = args.indexOf("--live");
+  const files = i < 0 ? args : args.slice(0, i);
+  if ((!files[0] && i < 0) || files.length > 2 || (i >= 0 && args.length !== i + 2)) {
+    throw new Error(HELP[language]);
+  }
+  if (files[0]) console.log(localizedOutput(assessReports(readFile(files[0]), files[1] ? readFile(files[1]) : undefined), language));
+  if (i < 0) return;
+  const origin = safeOrigin(args[i+1] ?? "");
+  const token = process.env.FENGSUI_TEST_TOKEN;
+  if (!token) throw new Error("Set FENGSUI_TEST_TOKEN privately to a read-only FengSui token for --live.");
+  console.log(localizedOutput(await queryFengSui(origin, token), language));
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const flag = args.indexOf("--lang");
+  const language = flag < 0 ? "en" : args.splice(flag, 2)[1];
+  if ((language !== "en" && language !== "zh") || args.includes("--lang")) {
+    console.error("Choose --lang en or --lang zh. 请选择 --lang en 或 --lang zh。");
+    process.exitCode = 1;
+  } else {
+    main(args, language).catch((err: unknown) => { console.error(showError(err, language)); process.exitCode = 1; });
+  }
+}

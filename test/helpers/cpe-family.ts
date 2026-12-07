@@ -77,6 +77,8 @@ export interface FamilyCellular {
 
 /** How the family models the generic writes (see `CpeFamilyOptions.writes`). */
 export interface FamilyWrites {
+  /** Optional model-specific form. A test can apply the write, refuse it with a code, or defer to the standard forms. */
+  modelWrite?: (path: string, xml: string, netMode: Record<string, string>) => true | string | undefined;
   /** The router answers OK but changes nothing (a firmware that ignores the request). */
   ignore?: boolean;
   /** POST paths the router refuses with this error code. */
@@ -439,18 +441,8 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       if (!writes.ignore) change();
       return ok();
     };
-    if (model === "H165-383" && p === "/api/dialup/dial") {
-      if (body === "<request><Action>0</Action></request>") return act(() => { connectionStatus = "902"; });
-      if (body === "<request><Action>1</Action></request>") return act(() => { connectionStatus = "901"; stats.reconnects += 1; });
-      return xmlError("100005");
-    }
-    if (model === "H165-383" && p === "/api/net/net-mode" && getXmlTag(body, "networkOption") !== null) {
-      const mode = getXmlTag(body, "NetworkMode");
-      const option = getXmlTag(body, "networkOption");
-      if (!mode || !["00", "03", "08"].includes(mode) || !option || !["0", "1", "2"].includes(option)
-        || getXmlTag(body, "LTEBand") !== netMode.LTEBand || getXmlTag(body, "NetworkBand") !== netMode.NetworkBand) return xmlError("-1");
-      return act(() => Object.assign(netMode, { NetworkMode: mode, networkOption: option }));
-    }
+    const custom = writes.modelWrite?.(p, body, netMode);
+    if (custom !== undefined) return custom === true ? ok() : xmlError(custom);
     if (p === "/api/net/net-mode" && twoField) {
       // What the H168-383 took: its page's two fields (00 with networkOption, 03 with LTEBandOption), or
       // the three fields followed by that same mode's field; anything else it refused with -1
