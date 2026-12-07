@@ -41,6 +41,24 @@ describe("the standalone Python and Node tools for issue 71", () => {
       }
     } finally { await rm(dir, {recursive:true,force:true}); }
   });
+  it("reports the SMS outcome without asking for the number or confusing acceptance with confirmation", async () => {
+    const dir = await mkdtemp(join(tmpdir(),"h165-sms-"));
+    try {
+      const file = join(dir,"report.json");
+      for (const [readback, reason, expected] of [
+        ["unknown", "send_unconfirmed", "submitted, recipient unconfirmed"],
+        ["mismatch", "send_failed", "router reported send failure"],
+        ["match", null, "router confirmed the send"],
+      ]) {
+        const fixture = { identity:{model:"H165-383",softwareVersion:"test"}, generatedAtIso:"2026-01-01T10:30:00Z",
+          fengsuiVersion:"1.11.1", checks:[], writes:[{model:"H165-383",atIso:"2026-01-01T10:05:00Z",action:"sms_send",
+            feature:"smsWrite",outcome:"applied",readback,reason}] };
+        await writeFile(file,JSON.stringify(fixture));
+        const [out] = await outputs([file]);
+        assert.equal((JSON.parse(out ?? "{}") as {smsSendStatus?:string}).smsSendStatus,expected);
+      }
+    } finally { await rm(dir,{recursive:true,force:true}); }
+  });
   it("make only the four authenticated reads and disclose no raw radio or SMS data", async () => {
     const paths: string[] = [];
     const server = createServer((req, res) => {

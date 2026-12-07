@@ -15,6 +15,13 @@ order: 23
 
 感谢 [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api)：烽燧为其他华为型号做兼容时，参考了它整理的接口与机型资料（包括网络制式、手动选网、漫游、清零流量统计与 USSD）。烽燧不包含它的代码，也不依赖它。
 
+[kenshaw/hilink](https://github.com/kenshaw/hilink) 提供了短信提交字段与发送状态读取的另一份接口对照。
+
+[Huawei-Hilink-API](https://github.com/if0xx/Huawei-Hilink-API) 记录了短信客户端怎样核对失败收件人列表。
+
+[cpemanager](https://github.com/yuan-666/cpemanager) 列出了华为射频锁的读写路径。
+
+
 ## 中兴
 
 感谢 [exbyte-dev/zltrouter](https://github.com/exbyte-dev/zltrouter)：烽燧为中兴 goform 接口的短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

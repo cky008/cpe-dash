@@ -100,19 +100,31 @@ def compare(after_path, before_path):
     actions = dict.fromkeys(ACTIONS, missing)
     features = {**reads, **dict.fromkeys(WRITES, missing)}
     sequence = {}
+    sms_send_status = missing
     for _, row in sorted(events, key=lambda event: event[0]):
         action, feature = row.get("action"), row.get("feature")
         outcome = row.get("outcome")
         result = choice(row.get("readback"), ["match", "mismatch", "pending", "accepted", "none"], "unknown") if outcome == "applied" else choice(outcome, ["failed"], "unknown")
         if action in ACTIONS:
             actions[action] = result
+        if action == "sms_send":
+            if outcome == "failed":
+                sms_send_status = "send operation failed"
+            elif result == "match":
+                sms_send_status = "router confirmed the send"
+            elif result == "mismatch" and row.get("reason") == "send_failed":
+                sms_send_status = "router reported send failure"
+            elif row.get("reason") == "send_unconfirmed" or result == "accepted":
+                sms_send_status = "submitted, recipient unconfirmed"
+            else:
+                sms_send_status = "no confirmed result"
         if feature in WRITES:
             features[feature] = result
             sequence.setdefault(feature, []).append(result)
     version = data.get("fengsuiVersion")
     return {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version) else "unknown",
             "evidence": "writes since baseline" if before_path else "latest recorded writes; these may predate this version",
-            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "ussd": capability(data)}
+            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "smsSendStatus": sms_send_status, "ussd": capability(data)}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -242,6 +254,12 @@ def har_fields(path):
 
 
 ZH = {
+  "smsSendStatus": "短信发送结果",
+  "submitted, recipient unconfirmed": "已提交，收件人状态未确认",
+  "router reported send failure": "路由器报告发送失败",
+  "router confirmed the send": "路由器确认发送",
+  "send operation failed": "发送操作失败",
+  "no confirmed result": "无确定结果",
     "version": "烽燧版本",
     "evidence": "证据范围",
     "reads": "最新报告中的读取",

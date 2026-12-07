@@ -68,10 +68,19 @@ export function assessReports(latest: unknown, baseline?: unknown) {
     features[feature] = sequence.at(-1) ?? "not tested in this interval";
     if (sequence.length) writeSequence[feature] = sequence;
   }
+  const lastSend = history.findLast(row => row.action === "sms_send");
+  let smsSendStatus = "not tested in this interval";
+  if (lastSend) {
+    if (lastSend.outcome === "failed") smsSendStatus = "send operation failed";
+    else if (lastSend.readback === "match") smsSendStatus = "router confirmed the send";
+    else if (lastSend.readback === "mismatch" && lastSend.reason === "send_failed") smsSendStatus = "router reported send failure";
+    else if (lastSend.reason === "send_unconfirmed" || lastSend.readback === "accepted") smsSendStatus = "submitted, recipient unconfirmed";
+    else smsSendStatus = "no confirmed result";
+  }
   const version = current.data.fengsuiVersion;
   const ussd = record(record(record(current.data.capabilities).features).ussd);
   return { version: typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : "unknown",
-    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence,
+    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence, smsSendStatus,
     ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported") };
 }
 
@@ -202,6 +211,12 @@ const HELP = {
   zh: "用法（Node 22.12 或更高版本）\n" + COMMAND + "\n" + LIVE_COMMAND + "\n" + HAR_COMMAND + "\n实时检查前请在本机设置只读令牌 FENGSUI_TEST_TOKEN。可以同时指定报告文件和 --live。",
 };
 const ZH: Readonly<Record<string, string>> = {
+  "smsSendStatus": "短信发送结果",
+  "submitted, recipient unconfirmed": "已提交，收件人状态未确认",
+  "router reported send failure": "路由器报告发送失败",
+  "router confirmed the send": "路由器确认发送",
+  "send operation failed": "发送操作失败",
+  "no confirmed result": "无确定结果",
   har: "HAR 摘要", path: "路径", fields: "字段", "Expected a HAR file.": "需要 HAR 格式的文件。", "The HAR is too large.": "HAR 文件过大。",
   version: "烽燧版本", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
   telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",

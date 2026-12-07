@@ -290,11 +290,22 @@ export async function genericSendSms(
   opts.onAccepted?.();
   let status = "";
   const result = await pollSendStatus(prepared, async () => (status = await session.get("/api/sms/send-status")), opts);
-  // The send result reads an empty status as sent (the H168-383's way); the read-back wants the router to say so
-  const delivered = splitPhoneList(getXmlTag(status, "SucPhone")).length >= prepared.phones.length;
-  if (result.timedOutWaitingStatus) settleCheck(check, null, "send_failed", "send_unconfirmed");
-  else settleCheck(check, result.ok ? (delivered ? true : null) : false, "send_failed");
-  return result;
+  // Generic firmware reports the recipients of the last send. Missing or unrelated names cannot confirm this one.
+  const successes = splitPhoneList(getXmlTag(status, "SucPhone"));
+  const failures = splitPhoneList(getXmlTag(status, "FailPhone"));
+  const sentPhones = prepared.phones.filter(phone => successes.includes(phone));
+  const failedPhones = prepared.phones.filter(phone => failures.includes(phone));
+  const failed = failedPhones.length > 0 || (result.failCode !== null && successes.length === 0 && failures.length === 0);
+  if (failed) {
+    settleCheck(check, false, "send_failed");
+    return { ...result, ok: false, sentPhones, failedPhones };
+  }
+  if (result.timedOutWaitingStatus || result.failCode !== null || sentPhones.length !== prepared.phones.length) {
+    settleCheck(check, null, "send_failed", "send_unconfirmed");
+    return { ...unconfirmedSendResult(prepared), sentPhones };
+  }
+  settleCheck(check, true);
+  return { ...result, ok: true, sentPhones, failedPhones };
 }
 
 /** The SMS counts before a generic write (a broken session fails it) or after (never fails it). */

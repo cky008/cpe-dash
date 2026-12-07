@@ -259,23 +259,44 @@ describe("generic writes: plaintext SMS", () => {
   });
 
   it("calls a send a match only when send-status names its recipients as delivered", async () => {
-    // A status with none of the fields FengSui reads: the send is reported as before, its read-back proves nothing
+    // A status with none of the fields FengSui reads: the generic send remains unconfirmed
     const silent = router({ smsOutcome: "silent" });
     const silentCheck = newWriteCheck();
     const quiet = await silent.session((s) => genericSendSms(s, silentCheck, prepareSmsSubmission(["+353830000002"], "hi"), { sleep: async () => undefined }));
-    assert.deepEqual([quiet.value.ok, quiet.value.timedOutWaitingStatus], [true, false]);
-    assert.deepEqual(silentCheck, { endpoints: ["/api/sms/send-sms"], readback: "unknown", reason: "unreadable" });
+    assert.deepEqual([quiet.value.ok, quiet.value.timedOutWaitingStatus, quiet.value.sentPhones], [true, true, []]);
+    assert.deepEqual(silentCheck, { endpoints: ["/api/sms/send-sms"], readback: "unknown", reason: "send_unconfirmed" });
     assert.equal(silent.cpe.stats.writes.filter((w) => w.path === "/api/sms/send-sms").length, 1, "a send is never repeated");
 
     // Two recipients, one named as delivered and none as failed: not a match either
     const partial = router({ smsOutcome: "partial" });
     const partialCheck = newWriteCheck();
     await partial.session((s) => genericSendSms(s, partialCheck, prepareSmsSubmission(["+353830000002", "+353830000003"], "hi"), { sleep: async () => undefined }));
-    assert.deepEqual([partialCheck.readback, partialCheck.reason], ["unknown", "unreadable"]);
+    assert.deepEqual([partialCheck.readback, partialCheck.reason], ["unknown", "send_unconfirmed"]);
     const both = router();
     const bothCheck = newWriteCheck();
     await both.session((s) => genericSendSms(s, bothCheck, prepareSmsSubmission(["+353830000002", "+353830000003"], "hi"), { sleep: async () => undefined }));
     assert.deepEqual([bothCheck.readback, bothCheck.reason], ["match", null]);
+  });
+
+  it("checks the actual recipients of a generic SMS and keeps a reported failure without an error code", async (t) => {
+    const recipient = "+353830000002", other = "+353830000003";
+    for (const [sent, failed, rawCode, expected] of [
+      [other, "", "0", "unknown"], ["", other, "123", "unknown"], ["", recipient, "", "mismatch"],
+      [recipient, "", "0", "match"], ["", "", "123", "mismatch"],
+    ] as const) {
+      const fx = router(), check = newWriteCheck();
+      const { value } = await fx.session(async session => {
+        t.mock.method(session, "get", async () =>
+          `<response><Phone></Phone><SucPhone>${sent}</SucPhone><FailPhone>${failed}</FailPhone><SendFailCode>${rawCode}</SendFailCode></response>`
+        );
+        return await genericSendSms(session, check, prepareSmsSubmission([recipient], "Hi"), {sleep:async () => undefined});
+      });
+      assert.equal(check.readback, expected);
+      assert.equal(value.timedOutWaitingStatus, expected === "unknown");
+      assert.equal(value.ok, expected !== "mismatch");
+      assert.ok(!value.sentPhones.includes(other) && !value.failedPhones.includes(other));
+      assert.equal(posts(fx.cpe).length, 1);
+    }
   });
 
   it("marks read and deletes one message per request, and checks the counts", async () => {

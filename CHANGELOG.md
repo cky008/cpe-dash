@@ -15,6 +15,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Updated the type-aware linter and patched three dependencies used by the coverage tests: `glob`, `minimatch` and `cross-spawn`.
 
 ### Fixed
+- On Huawei routers using generic HiLink SMS, a send now stays unconfirmed if the status omits a recipient or lists someone else. A failure reported for the intended recipient still counts even when the router gives no error code. FengSui sends each message once.
 - H165-383 redial now uses the router’s dial operation. Preferred network mode follows the three choices on its mobile network page, preserves the band masks, and checks the result after radio registration when the router answers `-1`. Both changes await confirmation on the firmware in #71.
 - Huawei HiLink routers can now show the SIM and roaming status they report even with no battery. The H165-383 also reads its SIM state and remaining PIN and PUK attempts. On LTE with 5G, a duplicate LTE channel in the NR field is replaced only when the router identifies a single NR channel. Device reports now keep the router’s `-1` error when a write is refused (#71).
 - On Huawei HiLink routers, the USSD control now opens only when the router reports its USSD module enabled (#71).

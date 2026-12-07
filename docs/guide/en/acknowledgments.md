@@ -15,6 +15,13 @@ The HiLink web interface preserved in [adron-s/e3372h_my_webroot](https://github
 
 Thanks to [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api): when building compatibility for other Huawei models, FengSui referenced its API and model research (including the network mode, operator selection, roaming, clearing the traffic counters and USSD). FengSui does not contain its code or depend on it.
 
+[kenshaw/hilink](https://github.com/kenshaw/hilink) provided a second reference for the SMS submission fields and status read.
+
+[Huawei-Hilink-API](https://github.com/if0xx/Huawei-Hilink-API) documents how its SMS client checks the failed-recipient list.
+
+[cpemanager](https://github.com/yuan-666/cpemanager) lists the read and write paths for Huawei radio locks.
+
+
 ## ZTE
 
 Thanks to [exbyte-dev/zltrouter](https://github.com/exbyte-dev/zltrouter): FengSui consulted the interface notes it collects when adding SMS for ZTE's goform interface. FengSui contains none of its code and does not depend on it.

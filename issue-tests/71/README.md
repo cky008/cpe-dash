@@ -6,7 +6,7 @@ Use this kit with FengSui v1.11.1 on the H165-383. The scripts need either Pytho
 - [Python script](retest-h165.py) · [Node script](retest-h165.ts)
 - [Original device report](https://github.com/cky008/cpe-dash/issues/71)
 
-The prompt guides a person and their agent through a baseline, tests they choose, restoration, an optional native router capture, and a final report. The scripts work in either language. They read FengSui or local files and print a summary.
+The prompt guides a person and their agent through a baseline, tests they choose, restoration, an optional native router capture, and a final report. Owners can include a real SMS round trip, sync, mark as read and delete. The agent asks before taking each action. The scripts work in either language. They read FengSui or local files and print a summary.
 
 | Step | Python | Node |
 | --- | --- | --- |
@@ -17,3 +17,5 @@ The prompt guides a person and their agent through a baseline, tests they choose
 For Chinese output use `--lang zh`. On Windows use `py -3` in place of `python3`. Replace the live URL with your FengSui address. The live option needs a FengSui read token. Set `FENGSUI_TEST_TOKEN` locally or enter it at the Python tool's hidden prompt. SMS read permission is optional. Offline comparisons and HAR summaries do not need a token.
 
 The device report lists all 27 features. Read results describe the latest report. The comparison lists writes recorded after the baseline and keeps their readbacks in time order. Record the change and its restoration in your notes while testing, especially if a feature has several controls. If the history fills up, export an intermediate report. A refused test, a missing reading and a failed write each tell us something different.
+
+The SMS send status distinguishes an accepted request with an unconfirmed recipient from an explicit router-reported send failure. Record handset delivery separately if the owner observed it.
