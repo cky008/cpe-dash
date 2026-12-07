@@ -177,14 +177,14 @@ order: 2
 
 | 型号 | 形态 | 接口 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 实测反馈 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| U60 Pro (MU5250) | 随身路由器 | zWRT · goform | ? |  | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U60+Pro+%28MU5250%29) |
-| G5 Ultra (MC8530) | 室内 CPE | zWRT · goform | ? |  | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8530%29) |
-| G5 Ultra (MC8531) | 室内 CPE | zWRT · goform | ? |  | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8531%29) |
-| G5 Pro (MC8512) | 室内 CPE | zWRT · goform | ✓ |  | ? | ? | ? | ? | ? | ? |  |  | — | ✓/?/? |  | ✓/? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Pro+%28MC8512%29) |
-| G5TS (MC8520) | 室内 CPE | zWRT · goform | ? |  | ? | ? | ? | △ | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5TS+%28MC8520%29) |
-| G5F | 室内 CPE | zWRT · goform | ? |  | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5F) |
-| MC888D | 室内 CPE | zWRT · goform | ? |  | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MC888D) |
-| U50 Pro (MU5120) | 随身路由器 | zWRT · goform | ? |  | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U50+Pro+%28MU5120%29) |
+| U60 Pro (MU5250) | 随身路由器 | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U60+Pro+%28MU5250%29) |
+| G5 Ultra (MC8530) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8530%29) |
+| G5 Ultra (MC8531) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8531%29) |
+| G5 Pro (MC8512) | 室内 CPE | zWRT · goform | ✓ | — | — | ? | — | ? | ? | ? |  |  | — | ✓/?/? |  | ✓/? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Pro+%28MC8512%29) |
+| G5TS (MC8520) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | △ | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5TS+%28MC8520%29) |
+| G5F | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5F) |
+| MC888D | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MC888D) |
+| U50 Pro (MU5120) | 随身路由器 | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U50+Pro+%28MU5120%29) |
 | MC8510 | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MC8510) |
 | G5C | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5C) |
 | G5B | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5B) |

@@ -1045,7 +1045,7 @@ issue #45 的设备报告（G5 Pro MC8512）里有几项对不上。回头重读
 | 已连接设备 | 有线 `router_lan_access_list`，Wi-Fi `router_wireless_access_list {start_id, end_id}` 每页 64 台，数量看 `router_get_user_list_num` 的 `access_total_num`；`interface_type` 是 `Ethernet`、`5G`、`2.4G` 之类 | zte-cpe-rs `lan.rs` 的样例、G5 TS 网页；空列表可能是 `""` |
 | 自动 APN | `getAutoApnList` 里 `isEnable` 的那一项；手动列表有的固件叫 `getManuApnList`（没有下划线），先试老名字 | zte-cpe-rs `apn.rs`、G5 TS 网页 |
 
-**查到了、这次没做的**：
+**1.11.0 时查到的线索**（后续进展见下节）：
 
 - **写 APN 的驼峰命名**（`addManuApn`、`modifyManuApn`）：只有 G5 TS 一处记录，先不换写法，读取能用就够了。
 - **附近的小区**：`nwinfo_scan_nbr`、`nwinfo_get_lte_nbr_contents`、`nwinfo_get_nr5g_nbr_contents`（U60 Pro 清单）和 `lte_neighbor_cell`（`pci,频点`）、`nr_neighbor_cell`。前三个只有方法名，没有应答格式；后一个只有 LTE 的格式，#45 那台是纯 5G SA。等格式或真机数据。
@@ -1054,6 +1054,18 @@ issue #45 的设备报告（G5 Pro MC8512）里有几项对不上。回头重读
 
 许可：zte-cpe-rs 为 GPL-3.0，open-u60-pro 为 MIT。只取接口事实，没有复制代码和测试数据。
 
+
+### MC8512 二次核对（#45，2026-12-07）
+
+1.9.6 的报告在 B04 登记了四项。两个读取不可用、锁频回读不符按原始失败保留；空搜网、人工看到重拨 / 重启，以及写入前被拒的锁小区没有提升验证状态。B07 来自表单。以下兼容改动用模拟路由器回归，等待报告人按实际固件复测。
+
+| 资料 | 查到的接口事实 |
+| --- | --- |
+| [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js)，AGPL-3.0 | LTE 的完整 `lte_band` 可含 B71，短掩码只到 B64。原厂的三组默认频段在 `uci.get(zwrt_zte_nwinfo, default_band_lock)`。分别核对 LTE、SA 和设备报出的 NSA。有默认列表时，单独还原 SA 可写整张 SA 列表。附近小区读上一次的 `nwinfo_get_lte_nbr_contents` 和 `nwinfo_get_nr5g_nbr_contents`，记录可能是对象或逗号分列的行。普通读取不发起主动无线扫描。另有独立的 CPU 温度读数：同一会话读取 <code>zwrt_bsp.thermal.get_cpu_temp</code> 的 <code>cpuss_temp</code>（摄氏度），无电池也能读。 |
+| [zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs/tree/120336c80efbb8f4a2e352cc7a76d9319a1dba24/src/g5ts)，GPL-3.0 | G5 TS 的 `lte_neighbor_cell` 提供 PCI 与 EARFCN。`nr5g_bandwidth` 以 MHz 表示；`get_wwaniface` 提供 WAN 地址和数据漫游开关。`getManuApnList`、`addManuApn`、`modifyManuApn` 使用同一套表单，口令字段用会话密钥作 AES-GCM 加密。 |
+| [open-u60-pro](https://github.com/jesther-ai/open-u60-pro/tree/5596b8dfe6dd91144666986ce1b6143118a176b7)，MIT | U60 系列的 `simcard_roam` 和漫游开关是不同的值；另有下划线命名的 APN 表单。已有分支保留。 |
+
+两个参考实现对 NSA 写操作给出不同的方法名。MC8512 的 B04/B07 还需要原厂 SA、NSA 各自的一次动作和回读。缺少真机应答的当日流量和运营商编号也需要按字段对照。没有复制参考项目的实现或数据。
 
 ### 华为 H165-383 真机报告（#71）
 

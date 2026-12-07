@@ -214,7 +214,7 @@ describe("the supported devices guide page", () => {
     // Never — for "not done yet": only where the hardware is missing (a battery) or a report says the router lacks it
     const battery = 2 + FEATURE_COLUMNS.findIndex((module) => module.features.includes("battery"));
     const reported = (model: string | undefined): number[] =>
-      UNSUPPORTED_FEATURES.filter((e) => e.model === model).map((e) => 2 + FEATURE_COLUMNS.findIndex((module) => module.features.includes(e.feature)));
+      UNSUPPORTED_FEATURES.filter((e) => e.model === model || DEVICE_CATALOG.some(entry => displayName(entry) === model && catalogMatches(entry, e.model) && entry.families.includes(e.family))).map((e) => 2 + FEATURE_COLUMNS.findIndex((module) => module.features.includes(e.feature)));
     for (const cells of rows(supportedDevicesSection("en"))) {
       const offset = cells.length - FEATURE_COLUMNS.length - 3;
       const allowed = [battery, ...reported(cells[0])].map((column) => column + offset);
@@ -403,7 +403,7 @@ describe("the row of the router the console shows", () => {
     assert.deepEqual([row.model, row.section, row.family], ["U60 Pro (MU5250)", "zte", "zte-zwrt"]);
     assert.deepEqual(
       row.modules.map((m) => m.mark).slice(0, LEGACY),
-      ["?", "", "?", "?", "?", "?", "?", "?", "", "", "?"]
+      ["?", "?", "?", "?", "?", "?", "?", "?", "", "", "?"]
     );
     assert.deepEqual(row.modules[5], { zh: "锁小区", en: "Cell lock", mark: "?" });
     assert.deepEqual(

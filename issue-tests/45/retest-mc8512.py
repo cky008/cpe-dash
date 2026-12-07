@@ -1,0 +1,230 @@
+"""FengSui MC8512 compatibility retest. Python 3.8+ with no additional packages."""
+import argparse
+import base64
+import datetime
+import getpass
+import ipaddress
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
+
+FEATURES = ("telemetry neighbors topology smsRead smsWrite bandLock cellLock reboot reconnect mobileData "
+            "securitySwitches wifi antenna accessControl battery simCard simSlot simPin airplaneMode airplaneSwitch "
+            "networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
+ACTIONS = set(("lock_band lock_cell unlock_rf_locks reconnect_cellular reboot_cpe set_mobile_data set_network_mode "
+               "scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
+               "set_roaming set_apn set_data_limit reset_traffic send_ussd sms_send sms_mark_read "
+               "sms_delete set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule auto_unlock_rf_locks auto_reconnect_cellular auto_restore_apn auto_restore_operator auto_restore_sim_slot auto_restore_network_mode").split())
+RESULTS = {"works", "failed", "untested", "match", "mismatch", "accepted", "pending", "none", "unknown"}
+RPC = {
+    "zte_nwinfo_api": ("nwinfo_get_netinfo nwinfo_get_lte_nbr_contents nwinfo_get_nr5g_nbr_contents "
+                       "nwinfo_set_lte_ext_band nwinfo_set_sa_bandlock nwinfo_set_nrbandlock nwinfo_lock_nr_cell "
+                       "nwinfo_reset_band_cell_setting nwinfo_manual_scan nwinfo_m_netselect_status nwinfo_m_netselect_contents nwinfo_manual_register").split(),
+    "zwrt_data": ["get_wwaniface", "get_wwandst"],
+    "zwrt_bsp.thermal": ["get_cpu_temp"], "system": ["info"], "uci": ["get"],
+    "zwrt_router.api": ["router_lan_access_list", "router_wireless_access_list", "router_get_user_list_num"],
+    "zwrt_apn_object": ["getAutoApnList", "getManuApnList", "get_manu_apn_list", "addManuApn", "modifyManuApn"],
+}
+FIELDS = set(("lte_band lte_band_lock nr5g_sa_band_lock nr5g_nsa_band_lock nr5g_band nr5g_type default_lte_ext_band_lock "
+              "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr5g_bandwidth simcard_roam "
+              "cpuss_temp roam_enable ipv4_address ipv6_address connect_status uptime cells list lte_nbr_contents nr5g_nbr_contents "
+              "m_netselect_contents lock_nr_cell lock_lte_cell apnListArray lan_access_list_info wireless_access_list_info "
+              "access_total_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band").split())
+BANDS = {"lte_band", "default_lte_ext_band_lock", "nr5g_sa_band_lock", "nr5g_nsa_band_lock",
+         "default_nr5g_sa_band_lock", "default_nr5g_nsa_band_lock", "nr5g_band"}
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def rows(value):
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def read_file(path, limit):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError()
+    return raw.decode("utf-8-sig")
+
+
+def at(text):
+    date = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    if date.tzinfo is None:
+        raise ValueError()
+    return date.timestamp()
+
+
+def device_report(path):
+    raw = read_file(path, 8 << 20)
+    block = re.search(r"^" + chr(96)*3 + r"json\s*\n(.*?)^" + chr(96)*3, raw, re.M | re.S | re.I)
+    data = obj(json.loads(block.group(1) if block else raw))
+    data = obj(data.get("report", data))
+    if (obj(data.get("identity")).get("model") != "MC8512" or not data["identity"].get("softwareVersion")
+            or not isinstance(data.get("checks"), list) or not isinstance(data.get("writes"), list)):
+        raise ValueError()
+    return data, at(data["generatedAtIso"])
+
+
+def compare(after_path, before_path):
+    after, end = device_report(after_path)
+    start = float("-inf")
+    if before_path:
+        before, start = device_report(before_path)
+        if before["identity"]["softwareVersion"] != after["identity"]["softwareVersion"] or start >= end:
+            raise ValueError()
+    checks = dict.fromkeys(FEATURES, "untested")
+    for row in rows(after["checks"]):
+        feature, result = row.get("feature"), row.get("result")
+        if feature in checks and result in ("works", "failed", "untested"):
+            checks[feature] = result
+    events = []
+    for row in rows(after["writes"]):
+        feature = row.get("feature")
+        if feature not in checks or row.get("model") != "MC8512":
+            continue
+        stamp = at(row["atIso"])
+        if start < stamp <= end:
+            action = row.get("action")
+            result = row.get("readback") if row.get("outcome") == "applied" else row.get("outcome")
+            events.append((stamp, [feature, action if action in ACTIONS else "other", result if result in RESULTS else "unknown"]))
+    version = after.get("fengsuiVersion")
+    return {"version": version if isinstance(version, str) and re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version) else None,
+            "sinceBaseline": bool(before_path), "checks": checks, "writes": [row for _, row in sorted(events, key=lambda e: e[0])]}
+
+
+def describe_fields(payload):
+    result = {}
+    for key in FIELDS.intersection(obj(payload)):
+        value = payload[key]
+        item = {"present": value is not None and value != ""}
+        if key in BANDS and isinstance(value, str) and re.fullmatch(r"\d{1,3}(?:\s*,\s*\d{1,3}){0,255}", value):
+            bands = {int(n) for n in value.split(",")}
+            item["count"] = len(bands)
+            if key in {"lte_band", "default_lte_ext_band_lock"}:
+                item["B71"] = 71 in bands
+        if key == "nr5g_type" and str(value) in ("0", "1"):
+            item["type"] = str(value)
+        if isinstance(value, list):
+            item["count"] = len(value)
+        result[key] = item
+    return result
+
+
+def decode_part(part, encoded=False):
+    if not isinstance(part, str) or len(part) > 4 << 20:
+        return None
+    try:
+        return json.loads(base64.b64decode(part, validate=True) if encoded else part)
+    except (ValueError, UnicodeError):
+        return None
+
+
+def har(path):
+    entries = obj(json.loads(read_file(path, 64 << 20)).get("log")).get("entries")
+    if not isinstance(entries, list):
+        raise ValueError()
+    calls = []
+    for entry in rows(entries):
+        req = obj(entry.get("request"))
+        if urlsplit(req.get("url", "")).path.rstrip("/") != "/ubus":
+            continue
+        commands = decode_part(obj(req.get("postData")).get("text"))
+        content = obj(obj(entry.get("response")).get("content"))
+        answers = decode_part(content.get("text"), content.get("encoding") == "base64")
+        replies = {r["id"]: r for r in rows(answers if isinstance(answers, list) else [answers]) if type(r.get("id")) is int}
+        for call in rows(commands if isinstance(commands, list) else [commands]):
+            params = call.get("params")
+            if call.get("method") != "call" or not isinstance(params, list) or len(params) != 4:
+                continue
+            _, service, method, args = params
+            if not isinstance(service, str) or method not in RPC.get(service, ()):
+                continue
+            if service == "uci" and (obj(args).get("config"), obj(args).get("section")) != ("zwrt_zte_nwinfo", "default_band_lock"):
+                continue
+            pair = replies.get(call["id"], {}) if type(call.get("id")) is int else {}
+            response = pair.get("result")
+            ok = isinstance(response, list) and bool(response) and response[0] == 0
+            data = obj(response[1]) if ok and len(response) > 1 else {}
+            calls.append({"method": method, "reply": ("ok" if ok else "error") if pair else "missing",
+                          "requestFields": describe_fields(args), "responseFields": describe_fields(data.get("values", data))})
+    return {"calls": calls}
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def live(url, lang):
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or parsed.username is not None or parsed.password is not None or parsed.path not in ("", "/") or parsed.query or parsed.fragment:
+        raise ValueError()
+    if parsed.hostname != "localhost":
+        ip = ipaddress.ip_address(parsed.hostname)
+        networks = ["127.0.0.0/8", "192.168.0.0/16", "10.0.0.0/8", "172.16.0.0/12", "100.64.0.0/10", "::1/128", "fc00::/7"]
+        if not any(ip in ipaddress.ip_network(n) for n in networks):
+            raise ValueError()
+    token = os.environ.get("FENGSUI_TEST_TOKEN")
+    if not token and sys.stdin.isatty():
+        token = getpass.getpass("FengSui token: " if lang == "en" else "烽燧只读令牌（输入隐藏）：")
+    if not token:
+        raise ValueError()
+    opener = build_opener(ProxyHandler({}), NoRedirect())
+    def read(path):
+        req = Request(url.rstrip("/") + path, headers={"Authorization": "Bearer " + token})
+        with opener.open(req, timeout=8) as response:
+            raw = response.read((1 << 20) + 1)
+        if len(raw) > 1 << 20:
+            raise ValueError()
+        return obj(json.loads(raw))
+    t = obj(read("/api/telemetry").get("telemetry"))
+    stamp = t.get("capturedAtMs")
+    if obj(t.get("device")).get("deviceName") != "MC8512" or type(stamp) not in (int, float) or not -60000 <= time.time()*1000-stamp <= 300000:
+        raise ValueError()
+    settings = obj(read("/api/cellular").get("cellular"))
+    device = obj(t.get("device"))
+    sim = obj(obj(t.get("status")).get("sim"))
+    return {"model":"MC8512", "pinCounterPresent": type(sim.get("pinAttemptsLeft")) is int,
+            "pukCounterPresent": type(sim.get("pukAttemptsLeft")) is int,
+            "roamingActiveKnown": type(obj(obj(t.get("status")).get("roaming")).get("active")) is bool,
+            "roamingAllowedKnown": type(settings.get("dataRoaming")) is bool,
+            "apnPresent": bool(obj(settings.get("apn")).get("apn")), "uptimeAvailable": "uptime" not in t.get("unavailable", []) and type(device.get("uptimeSec")) is int,
+            "connectionStatusPresent": bool(device.get("connectionStatus"))}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="MC8512 owner retest / MC8512 机主复测（标准库）")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--live", metavar="FENGSUI_URL", help="read live FengSui status / 通过烽燧读取状态")
+    mode.add_argument("--report", metavar="AFTER", help="exported report, JSON or Markdown / 导出的设备报告")
+    mode.add_argument("--har", metavar="FILE", help="summarize the native router HAR locally / 在本机汇总原厂网页 HAR")
+    parser.add_argument("--before", metavar="BASELINE", help="earlier report on the same firmware / 同固件基线")
+    parser.add_argument("--lang", choices=["en", "zh"], default="en")
+    args = parser.parse_args()
+    if args.before and not args.report:
+        parser.error("--before requires --report / --before 需配合 --report")
+    try:
+        if args.report:
+            out = compare(args.report, args.before)
+        elif args.har:
+            out = har(args.har)
+        else:
+            out = live(args.live, args.lang)
+    except (ValueError, TypeError, KeyError, OSError, RecursionError):
+        sys.exit("请检查地址、登录权限、遥测新鲜度、MC8512 报告或 HAR 格式。" if args.lang == "zh" else
+                 "Check the address, read permission, fresh MC8512 telemetry, report or HAR format.")
+    if args.lang == "zh":
+        out["说明"] = "checks 是设备报告的历史结果，writes 按时间排列。HAR 只保留已知操作及所需字段的结构。"
+    print(json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

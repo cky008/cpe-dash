@@ -107,7 +107,7 @@ describe("verified features of other models", () => {
   it("marks what the G5 Pro's report showed working (#45), and nothing it did not", () => {
     const marks = Object.fromEntries(familyFeatures("zte-zwrt").map(({ feature }) => [feature, supportMark("zte-zwrt", "G5 Pro (MC8512)", feature)]));
     const works = ["telemetry", "simCard", "networkMode", "dataLimit"];
-    for (const [feature, mark] of Object.entries(marks)) assert.equal(mark, works.includes(feature) ? "✓" : feature === "battery" ? "—" : "?", feature);
+    for (const [feature, mark] of Object.entries(marks)) assert.equal(mark, works.includes(feature) ? "✓" : ["battery", "bandLock", "neighbors", "topology"].includes(feature) ? "—" : "?", feature);
     const access = new DeviceAccess({ family: "zte-zwrt" });
     access.see("MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04");
     assert.deepEqual((["networkMode", "dataLimit", "operatorSelect", "bandLock"] as const).map((feature) => access.writeState(feature)), ["verified", "verified", "enabled", "enabled"]);
@@ -150,6 +150,7 @@ describe("verified features of other models", () => {
     // operator, data roaming, the access point and the data limit
     assert.deepEqual(familyFeatures("zte-zwrt"), [
       { feature: "telemetry", access: "read" },
+      { feature: "neighbors", access: "read" },
       { feature: "topology", access: "read" },
       { feature: "smsRead", access: "read" },
       { feature: "smsWrite", access: "write" },

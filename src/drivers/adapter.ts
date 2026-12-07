@@ -186,8 +186,7 @@ export class DriverRouterSession implements RouterSession {
       operator: state.operator ?? null,
       apn: state.apn ?? null,
       dataLimit: state.dataLimit ?? null,
-      // The drivers read the roaming switch in the poll (`status.roaming`)
-      dataRoaming: null,
+      dataRoaming: state.dataRoaming ?? null,
     };
   }
 
@@ -415,7 +414,7 @@ export class DriverRouterSession implements RouterSession {
     }
     const lte = target.lte ?? before?.lteBands ?? "all";
     const saved = savedBandSetting(target, before);
-    await this.#session.setBandLock({ lte, nr: target.nr, networkMode: target.networkMode }, write.check);
+    await this.#session.setBandLock({ lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode }, write.check);
     return { state: driverBandLockState({ ...target, lte }, before), experimental: true, saved };
   }
 

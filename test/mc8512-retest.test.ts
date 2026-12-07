@@ -1,0 +1,75 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { describe, it } from "node:test";
+import { promisify } from "node:util";
+import { DEVICE_FEATURES } from "../src/features.ts";
+
+const run = promisify(execFile);
+const tool = "issue-tests/45/retest-mc8512.py";
+
+describe("MC8512 owner retest", () => {
+  it("keeps all feature rows and the order of writes on the same firmware", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mc8512-report-"));
+    try {
+      const fixture = { identity: {model: "MC8512", softwareVersion: "B04"}, fengsuiVersion: "1.11.2", checks: [], writes: [] };
+      const before = join(dir, "before.json"), after = join(dir, "after.json");
+      await writeFile(before, JSON.stringify({...fixture, generatedAtIso:"2026-01-01T10:00:00Z"}));
+      const event = {model:"MC8512", feature:"bandLock", action:"lock_band", outcome:"applied", readback:"match"};
+      await writeFile(after, JSON.stringify({...fixture, generatedAtIso:"2026-01-01T11:00:00Z", writes:[
+        {...event, atIso:"2026-01-01T10:30:00Z"}, {...event, atIso:"2026-01-01T10:05:00Z",readback:"mismatch"}, {...event, atIso:"2026-01-01T09:00:00Z"}]}));
+      const result = JSON.parse((await run("python3", [tool, "--report", after, "--before", before])).stdout) as {checks: object; writes: string[][]};
+      assert.deepEqual(Object.keys(result.checks).sort(), [...DEVICE_FEATURES].sort());
+      assert.deepEqual(result.writes, [["bandLock","lock_band","mismatch"],["bandLock","lock_band","match"]]);
+      await writeFile(before, JSON.stringify({...fixture, generatedAtIso:"2026-01-01T10:00:00Z",identity:{model:"MC8512",softwareVersion:"B07"}}));
+      await assert.rejects(run("python3", [tool, "--report", after, "--before", before]));
+    } finally { await rm(dir, {recursive:true, force:true}); }
+  });
+
+  it("reads actual telemetry nesting and never forwards the live token across redirects", async () => {
+    let redirect = false;
+    let redirected = 0;
+    const server = createServer((req, res) => {
+      if (req.url === "/forbidden") redirected++;
+      if (redirect) { res.writeHead(302, {location:"/forbidden"}); res.end(); return; }
+      assert.equal(req.headers.authorization, "Bearer fixture");
+      res.end(JSON.stringify(req.url === "/api/cellular" ? {cellular:{dataRoaming:false}} : {telemetry:{
+        capturedAtMs:Date.now(), device:{deviceName:"MC8512", uptimeSec:0, connectionStatus:"connected"},
+        unavailable:[], status:{sim:{pinAttemptsLeft:3,pukAttemptsLeft:10}},
+      }}));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    try {
+      const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+      const read = () => run("python3", [tool, "--live", url], {env:{...process.env,FENGSUI_TEST_TOKEN:"fixture"}});
+      const data = JSON.parse((await read()).stdout) as Record<string, unknown>;
+      for (const key of ["pinCounterPresent","pukCounterPresent","roamingAllowedKnown","uptimeAvailable","connectionStatusPresent"]) assert.equal(data[key], true);
+      redirect = true;
+      await assert.rejects(read());
+      assert.equal(redirected, 0);
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+
+  it("pairs batched native reads with their own replies and shares only known fields", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mc8512-har-"));
+    try {
+      const file = join(dir, "device.har");
+      const rpc = (id: number, method: string) => ({id, method:"call", params:["private-sid","zte_nwinfo_api",method,{privateKey:"private-value"}]});
+      await writeFile(file, JSON.stringify({log:{entries:[{
+        request:{url:"http://cpe.example.com/ubus/?private-host",postData:{text:JSON.stringify([rpc(1,"nwinfo_get_netinfo"), rpc(2,"private-method"), rpc(3,"nwinfo_set_sa_bandlock")])}},
+        response:{content:{text:JSON.stringify([{id:3,result:[0,{}]}, {id:1,result:[0,{lte_band:"1,3,71",nr5g_sa_band_lock:"41",simcard_roam:"private-value"}]}])}},
+      }]}}));
+      for (const language of ["en", "zh"]) {
+        const {stdout} = await run("python3", [tool, "--har", file, "--lang", language]);
+        assert.match(stdout, /nwinfo_get_netinfo/);
+        assert.match(stdout, /"B71": true/);
+        assert.match(stdout, /nwinfo_set_sa_bandlock/);
+        assert.doesNotMatch(stdout, /private|example\.com/);
+      }
+    } finally { await rm(dir, {recursive:true, force:true}); }
+  });
+});

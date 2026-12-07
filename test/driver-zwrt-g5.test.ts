@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { parseZwrtTelemetry } from "../src/drivers/zte/zwrt.ts";
+import { parseZwrtTelemetry, zwrtDecryptField } from "../src/drivers/zte/zwrt.ts";
 import { zwrtScanRows } from "../src/drivers/zte/cellular.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
-import { cellularOf, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
-import { zwrtRouter } from "./helpers/zte-zwrt-router.ts";
+import { cellularOf, daemonOn, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
+import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
 
 /**
  * What the G5 series answers where it differs from the U60 Pro's way: as the G5 TS's own page and the
@@ -14,6 +14,89 @@ import { zwrtRouter } from "./helpers/zte-zwrt-router.ts";
 const methods = (calls: Array<{ method: string }>): string[] => calls.map((call) => call.method);
 
 describe("zte-zwrt on the G5 series", () => {
+  it("keeps B71 from the full LTE list when the mask describes only the lower bands", async () => {
+    const r = zwrtRouter();
+    Object.assign(r.netinfo, { lte_band_lock: "0x5", lte_band: "1,3,71" });
+    const read = () => r.client.withSession((s) => s.lockState());
+    assert.deepEqual((await read())?.lteBands, [1, 3, 71]);
+    r.netinfo["lte_band"] = "";
+    assert.deepEqual((await read())?.lteBands, [1, 3]);
+  });
+
+  it("reads roaming, NR bandwidth and WAN addresses from the fields the router supplied", async () => {
+    const r = zwrtRouter();
+    Object.assign(r.netinfo, { nr5g_bandwidth: "100", simcard_roam: "1" });
+    Object.assign(r.state.wwan, { roam_enable: "0", ipv4_address: "198.51.100.42", ipv6_address: "2001:db8::42" });
+    const read = () => r.client.withSession((s) => s.telemetry());
+    const t = await read();
+    assert.equal(t?.nr?.bandwidthMhz, 100);
+    assert.deepEqual(t?.status?.roaming, { active: true, dataAllowed: false });
+    assert.deepEqual([t?.wan.ipv4, t?.wan.ipv6], ["198.51.100.42", "2001:db8::42"]);
+    for (const [raw, expected] of [["Home", false], ["0", false], ["?", null]] as const) {
+      r.netinfo["simcard_roam"] = raw;
+      assert.equal((await read())?.status?.roaming?.active, expected);
+    }
+    r.netinfo["nr5g_bandwidth"] = "-1";
+    assert.equal((await read())?.nr?.bandwidthMhz, null);
+    assert.equal((await r.client.withSession((s) => cellularOf(s).read()))?.dataRoaming, false);
+  });
+
+  it("reads CPU temperature independently of a battery and tolerates missing or invalid readings", async () => {
+    for (const [raw, expected] of [["43.5",43.5],[undefined,null],["invalid",null]] as const) {
+      const r = zwrtRouter({cpuTemp:raw, device:{bat_online:"0"}});
+      const t = await r.client.withSession((s) => s.telemetry());
+      assert.equal(t?.temperatures?.find(sensor => sensor.kind === "cpu")?.celsius ?? null, expected);
+      assert.equal(t?.status?.battery, null);
+      assert.ok(t?.nr);
+    }
+  });
+
+  it("reads stored LTE and NR neighbors independently without starting a radio scan", async () => {
+    const r = zwrtRouter({ neighborResults: { lte: { list: ["211,300,B1,-85,-9,16"] }, nr: { cells: [{ pci: 142, arfcn: 650000, band: "N78", rsrp: -90 }] } } });
+    const read = await r.client.withSession((s) => s.neighbours());
+    assert.deepEqual(read?.map((row) => [row.rat, row.band, row.arfcn, row.pci, row.rsrpDbm]), [["LTE", 1, 300, 211, -85], ["NR", 78, 650000, 142, -90]]);
+    assert.ok(!methods(r.calls).includes("nwinfo_scan_nbr"));
+    const partial = zwrtRouter({ neighborResults: { nr: { cells: [] } } });
+    assert.deepEqual(await partial.client.withSession((s) => s.neighbours()), []);
+    partial.netinfo["lte_neighbor_cell"] = "211,300";
+    assert.deepEqual((await partial.client.withSession((s) => s.neighbours()))?.map((row) => [row.rat, row.pci]), [["LTE", 211]]);
+    const raw = zwrtRouter({ neighborResults: { lte: "211,300,B1,-85,-9,16", nr: [{pci:142,arfcn:650000}] } });
+    assert.deepEqual((await raw.client.withSession((s) => s.neighbours()))?.map(row => row.rat), ["LTE","NR"]);
+    const single = zwrtRouter({ neighborResults: { nr: {pci:142,arfcn:650000} } });
+    assert.equal((await single.client.withSession((s) => s.neighbours()))?.length, 1);
+    const bad = zwrtRouter({ neighborResults: { nr: { cells: ["not a cell"] } } });
+    await assert.rejects(bad.client.withSession((s) => s.neighbours()), SectionUnavailableError);
+  });
+  it("leaves LTE untouched on an NR-only request even when all LTE bands are open", async () => {
+    const r = zwrtRouter();
+    const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
+    try {
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(r.calls.filter((call) => call.method.startsWith("nwinfo_set_")).map((call) => call.method), ["nwinfo_set_sa_bandlock"]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("preserves unrelated cell and NSA locks on a request to release only one radio", async () => {
+    const r = zwrtRouter();
+    Object.assign(r.netinfo, { nr5g_nsa_band_lock: "41", lock_lte_cell: "211,300" });
+    await assert.rejects(r.client.withSession((s) => s.setBandLock({lte:"all",nr:null,networkMode:null}, newCheck())));
+    assert.ok(!methods(r.calls).includes("nwinfo_reset_band_cell_setting"));
+    await r.client.withSession((s) => s.setBandLock({keepLte:true,lte:"all",nr:"all",networkMode:null}, newCheck()));
+    assert.ok(!methods(r.calls).includes("nwinfo_reset_band_cell_setting"));
+    r.netinfo["nr5g_sa_band_lock"] = "78";
+    await assert.rejects(r.client.withSession((s) => s.setBandLock({keepLte:true,lte:"all",nr:"all",networkMode:null}, newCheck())));
+    assert.ok(!methods(r.calls).includes("nwinfo_reset_band_cell_setting"));
+  });
+
+  it("uses the factory SA list to restore only SA bands when the firmware names them", async () => {
+    const r = zwrtRouter({bandDefaults:{lte:"1,3,71",nr:"41,78"}});
+    Object.assign(r.netinfo, { nr5g_sa_band_lock:"41", nr5g_nsa_band_lock:"78" });
+    const check = newCheck();
+    await r.client.withSession((s) => s.setBandLock({keepLte:true,lte:"all",nr:"all",networkMode:null}, check));
+    assert.deepEqual(methods(r.calls).filter(name => name.startsWith("nwinfo_set_")), ["nwinfo_set_sa_bandlock"]);
+    assert.equal(check.readback, "match");
+  });
+
   it("takes the connection's state from the data call where the traffic counters name none", async () => {
     const counters = { real_time: 0, real_rx_bytes: 1, real_tx_bytes: 1, real_rx_speed: 1, real_tx_speed: 1, month_rx_bytes: 1, month_tx_bytes: 1, month_time: 0 };
     const up = zwrtRouter({ traffic: counters });
@@ -59,16 +142,35 @@ describe("zte-zwrt on the G5 series", () => {
 
   it("takes an unlock that lists every band as an unlock, and says so only when it shows", async () => {
     const everyBand = { lte: "1,3,7,8,20,28,38,40,41", nr: "1,3,8,28,41,78" };
-    const { client, netinfo } = zwrtRouter({ everyBand });
+    const { client, netinfo } = zwrtRouter({ everyBand, bandDefaults: everyBand });
     netinfo["lte_band_lock"] = "1,3";
     netinfo["nr5g_sa_band_lock"] = "41";
     const first = newCheck();
     await client.withSession((s) => s.unlockAll(first));
     assert.deepEqual([first.readback, first.reason], ["match", null]);
-    // Already open: the same lists again tell nothing either way
+    // Already open: reported defaults are still proof.
     const again = newCheck();
     await client.withSession((s) => s.unlockAll(again));
-    assert.deepEqual([again.readback, again.reason], ["unknown", "unreadable"]);
+    assert.equal(again.readback, "match");
+    const partial = zwrtRouter({ everyBand: { lte: "1,3", nr: "41,78" }, bandDefaults: everyBand });
+    partial.netinfo["lte_band_lock"] = "1";
+    partial.netinfo["nr5g_sa_band_lock"] = "41";
+    const short = newCheck();
+    await partial.client.withSession((s) => s.unlockAll(short));
+    assert.equal(short.readback, "mismatch");
+    const separate = zwrtRouter({ everyBand, bandDefaults: { ...everyBand, nsa: "41,78" } });
+    separate.netinfo["nr5g_nsa_band_lock"] = "41";
+    const nsa = newCheck();
+    await separate.client.withSession((s) => s.unlockAll(nsa));
+    assert.equal(nsa.readback, "mismatch");
+    separate.netinfo["nr5g_nsa_band_lock"] = "41,78";
+    await separate.client.withSession((s) => s.unlockAll(nsa));
+    assert.equal(nsa.readback, "match");
+    const unknown = zwrtRouter({ everyBand });
+    unknown.netinfo["lte_band_lock"] = "1";
+    const uncertain = newCheck();
+    await unknown.client.withSession((s) => s.unlockAll(uncertain));
+    assert.equal(uncertain.readback, "unknown");
     // A list that lost a band it had is not an unlock
     const stuck = zwrtRouter({ everyBand: { lte: "1", nr: "41" } });
     stuck.netinfo["lte_band_lock"] = "1,3";
@@ -89,6 +191,27 @@ describe("zte-zwrt on the G5 series", () => {
     await u60.client.withSession((s) => s.setBandLock({ lte: [1, 3], nr: [78], networkMode: null }, newCheck()));
     assert.deepEqual(u60.calls.find((call) => call.method === "nwinfo_set_nrbandlock")?.args, { nr5g_band: "78", nr5g_type: "0" });
     assert.ok(!methods(u60.calls).includes("nwinfo_set_sa_bandlock"));
+  });
+
+  it("uses the G5 APN form once with its password encrypted", async () => {
+    const r = zwrtRouter({ apn: { mode: 0, profiles: [], camel: true } });
+    const choice = { mode: "manual", apn: "example.apn", ipType: "ipv4", auth: "pap", username: "demo-user", password: "demo-pass" } as const;
+    for (const method of ["addManuApn", "modifyManuApn"]) {
+      const firstCall = r.calls.length;
+      const check = newCheck();
+      const key = await r.client.withSession(async (s) => {
+        await cellularOf(s).setApn(choice, check, noWait);
+        return r.state.key;
+      });
+      const writes = r.calls.slice(firstCall).filter((call) => /^(?:add|modify)/.test(call.method));
+      assert.deepEqual(writes.map((call) => call.method), [method]);
+      assert.ok(key);
+      assert.equal(zwrtDecryptField(key, String(writes[0]?.args["password"])), choice.password);
+      assert.equal(check.readback, "match");
+    }
+    const noKey = zwrtRouter({ apn: { mode: 0, profiles: [], camel: true }, encryption: false });
+    await assert.rejects(noKey.client.withSession((s) => cellularOf(s).setApn(choice, newCheck(), noWait)));
+    assert.ok(!noKey.calls.some((call) => /^(add|modify)/.test(call.method)));
   });
 
   it("names the access point the router chose, without its credentials, under either spelling of the calls", async () => {

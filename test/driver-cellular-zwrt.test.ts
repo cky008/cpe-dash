@@ -17,6 +17,7 @@ describe("zte-zwrt: the cellular settings", () => {
     const { client } = zwrtRouter({ sim: { current_sim_slot: "2", sim_states: "sim ready", pinnumber: "3", pin_status: "0" }, monthLimit: { enable: 1, type: 2, value: "21474836480", ratio: 80, overflow_auto_disconn: 1 } });
     assert.deepEqual(await client.withSession((s) => cellularOf(s).read()), {
       networkMode: "auto",
+      dataRoaming: true,
       simSlots: [
         { kind: "physical", index: 1 },
         { kind: "embedded", index: 1 },

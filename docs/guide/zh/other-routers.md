@@ -164,6 +164,10 @@ HAR 里会带上 IMEI、IMSI、登录会话这类内容，所以请**发邮件�
 
 把[完整复测提示词](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/prompt.zh.md)交给连接烽燧的智能体。它会引导你保存基线，逐项征得同意后实测并还原，按需要在原厂页面复核，运行脚本，再把整理好的报告交你审核。
 
+## MC8512 的 #45 复测
+
+中兴 G5 Pro MC8512 单独锁定 NR 时保留 LTE 选择。解锁时按设备报告的默认频段核对，固件分开报告 NSA 时也会单独核对。使用 [MC8512 复测包](https://github.com/cky008/cpe-dash/tree/main/issue-tests/45) 核对本机固件、对照原厂读数并导出各项结果。
+
 ## 先试试
 
 不用安装：打开[在线演示的「其他华为型号」模式](https://cky008.github.io/fengsui-demo/?router=other)，它模拟一台烽燧没验证过的华为路由器（只有 4G）。默认可用的写操作、逐项关闭、回读结果、设备报告和一键 AI 智能体测试都能点；数据全是虚构的，刷新即复原。

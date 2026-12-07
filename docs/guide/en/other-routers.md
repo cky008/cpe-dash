@@ -164,6 +164,10 @@ Choose the [Python 3.8+ script](https://github.com/cky008/cpe-dash/blob/v1.11.1/
 
 Give the [guided retest prompt](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/prompt.en.md) to an agent connected to FengSui. It walks you through the baseline, each test you approve, restoring the original setting, an optional comparison on the router's own page, running the script, and preparing a report for your review.
 
+## MC8512 retest for issue #45
+
+On the ZTE G5 Pro MC8512, an NR-only request preserves the LTE selection. Unlock results use the router’s default band lists, including separate NSA bands where reported. Use the [MC8512 retest kit](https://github.com/cky008/cpe-dash/tree/main/issue-tests/45) to check these changes on your firmware, compare native readings, and export a result for each feature.
+
 ## Try it first
 
 No install needed: the [live demo's other-model mode](https://cky008.github.io/fengsui-demo/?router=other) simulates a Huawei router FengSui was not verified on (4G only). You can try the writes that are on by default, turn one off, see the read-back results, the device report and the one-click AI agent test there; every value is fictional, and a reload resets it.

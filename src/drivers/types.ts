@@ -62,6 +62,8 @@ export interface DriverLockState {
   /** `all`: no band lock (every band the router supports). */
   lteBands: number[] | "all" | null;
   nrBands: number[] | "all" | null;
+  /** Separate NSA selection on firmware that reports it. */
+  nrNsaBands?: number[] | "all" | null;
   lteCell: CellLockState | null;
   nrCell: CellLockState | null;
   networkMode: DriverNetworkMode | null;
@@ -71,6 +73,8 @@ export interface DriverLockState {
 }
 
 export interface DriverBandLockTarget {
+  /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */
+  keepLte?: boolean;
   lte: number[] | "all";
   /** `null`: leave the NR bands as they are. */
   nr: number[] | "all" | null;
@@ -175,6 +179,7 @@ export interface DriverDataLink {
 
 /** What a router reports of its cellular settings; a part its interface has no read for is left out. */
 export interface DriverCellularState {
+  dataRoaming?: boolean | null;
   /** The network mode in use (`null`: read, but not one FengSui names). */
   networkMode?: NetworkMode | null;
   /** The modes this router can be set to, where it differs from the family's own list. */

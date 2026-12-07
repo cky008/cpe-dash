@@ -23,6 +23,9 @@ export interface ZwrtCall {
 }
 
 export interface ZwrtRouterOptions {
+  bandDefaults?: { lte: string; nr: string; nsa?: string };
+  neighborResults?: { lte?: unknown; nr?: unknown };
+  cpuTemp?: unknown;
   login?: Record<string, unknown>;
   status?: number;
   /** `object.method` that answers with `status` (default 6, permission denied). */
@@ -141,7 +144,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
   const answer = (body: RpcBody): { json: unknown } => {
     const [session, object, method, args] = body.params;
     calls.push({ session, object, method, args });
-    const reply = (payload: Record<string, unknown> | null, status = 0) => ({ json: { jsonrpc: "2.0", id: body.id, result: payload === null ? [status] : [status, payload] } });
+    const reply = (payload: unknown, status = 0) => ({ json: { jsonrpc: "2.0", id: body.id, result: payload === null ? [status] : [status, payload] } });
     if (opts.fail === `${object}.${method}`) return reply(null, opts.status ?? 6);
     if (method === "web_login_info") return reply({ zte_web_sault: ZWRT_SALT });
     if (method === "web_login") {
@@ -163,6 +166,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       return reply({ result: 0 });
     }
     if (object === "uci") {
+      if (args["config"] === "zwrt_zte_nwinfo") return reply({ values: { default_lte_ext_band_lock: opts.bandDefaults?.lte, default_nr5g_sa_band_lock: opts.bandDefaults?.nr, default_nr5g_nsa_band_lock: opts.bandDefaults?.nsa } });
       if (args["config"] === "zwrt_wms") return reply({ values: { zte_wms_number_encode: opts.hexNumbers ? "1" : "0" } });
       return reply({ values: { model_name: opts.model ?? "MC8512", wa_inner_version: "BD_ZTEMC8512V1.0.0B05", hardware_version: "MC8512_HW1.0" } });
     }
@@ -208,6 +212,8 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       return reply(null, 3);
     }
     if (method === "nwinfo_get_netinfo") return reply(netinfo);
+    if (method === "nwinfo_get_lte_nbr_contents" && opts.neighborResults?.lte) return reply(opts.neighborResults.lte);
+    if (method === "nwinfo_get_nr5g_nbr_contents" && opts.neighborResults?.nr) return reply(opts.neighborResults.nr);
     if (object === "system" && method === "info") return opts.uptimeSec === undefined ? reply(null, 6) : reply({ uptime: opts.uptimeSec, memory: { total: 1000, free: 250 } });
     if (object === "zwrt_router.api" && opts.hosts) {
       if (method === "router_get_user_list_num") return reply({ access_total_num: opts.hosts.lan.length + opts.hosts.wifi.length });
@@ -221,6 +227,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       state.wwan = { enable: on ? "1" : "0", connect_mode: String(args["connect_mode"] ?? "0"), roam_enable: String(args["roam_enable"] ?? "0"), connect_status: on ? "ipv4_ipv6_connected" : "disconnected" };
       return reply({ result: 0 });
     }
+    if (method === "get_cpu_temp") return opts.cpuTemp !== undefined ? reply({ cpuss_temp: opts.cpuTemp }) : reply(null, 3);
     if (method === "get_device_info") return reply(opts.device ?? { bat_temperature: 36 });
     if (method === "get_sim_info") return opts.sim === false ? reply(null, 6) : reply({ ...state.sim });
     if (method === "get_sim_info_before") return reply({ current_sim_slot: state.sim["current_sim_slot"] ?? "1" });
@@ -267,8 +274,8 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       if (method === list) return reply({ apnListArray: apn.profiles.map((profile) => ({ ...profile })) });
       if (method === "getAutoApnList") return apn.auto ? reply({ apnListArray: apn.auto.map((profile) => ({ ...profile })) }) : reply(null, 3);
       if (method === "set_apn_mode") apn.mode = Number(args["apn_mode"]);
-      if (method === "add_manu_apn") apn.profiles.push({ ...args, profileId: apn.profiles.length + 1, isEnable: 0 });
-      if (method === "modify_manu_apn") apn.profiles = apn.profiles.map((profile) => (profile["profileId"] === args["profileId"] ? { ...profile, ...args } : profile));
+      if (method === (apn.camel ? "addManuApn" : "add_manu_apn")) apn.profiles.push({ ...args, profileId: apn.profiles.length + 1, isEnable: 0 });
+      if (method === (apn.camel ? "modifyManuApn" : "modify_manu_apn")) apn.profiles = apn.profiles.map((profile) => (profile["profileId"] === args["profileId"] ? { ...profile, ...args } : profile));
       if (method === "enable_manu_apn_id") {
         if (!apn.profiles.some((profile) => profile["profileId"] === args["profileId"])) return reply({ result: 1 });
         apn.profiles = apn.profiles.map((profile) => ({ ...profile, isEnable: profile["profileId"] === args["profileId"] ? 1 : 0 }));

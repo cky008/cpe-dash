@@ -86,6 +86,10 @@ export interface UnsupportedFeature {
 export const UNSUPPORTED_FEATURES: ReadonlyArray<UnsupportedFeature> = [
   // The H168-383 reports USSD switched off (`global/module-switch` `ussd_enabled` 0), and FengSui sends nothing then (2026-11-13)
   { family: "huawei", model: "H168-383", feature: "ussd", issue: 3 },
+  // MC8512 B04 on FengSui 1.9.6: two reads unavailable and a band-lock readback mismatch.
+  { family: "zte-zwrt", model: "MC8512", feature: "neighbors", issue: 45 },
+  { family: "zte-zwrt", model: "MC8512", feature: "topology", issue: 45 },
+  { family: "zte-zwrt", model: "MC8512", feature: "bandLock", issue: 45 },
   // SMS sending failed in the native UI as well. Marking read and deleting were not exercised.
   { family: "huawei", model: "H165-383", feature: "smsWrite", issue: 71 },
   { family: "huawei", model: "H165-383", feature: "reconnect", issue: 71 },

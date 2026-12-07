@@ -76,6 +76,7 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
   if (!after) return settle(check, []);
   const results: Array<boolean | null> = [sameBands("all", after.lteBands)];
   if (opts.nr) results.push(sameBands("all", after.nrBands));
+  if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands));
   for (const cell of [after.lteCell, after.nrCell]) if (cell) results.push(!cell.locked);
   if (opts.mode) results.push(after.networkMode === null ? null : after.networkMode === "auto");
   settle(check, results);
