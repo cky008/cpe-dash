@@ -151,6 +151,9 @@ export class DemoTransport {
         return;
       }
       let ended = false;
+      const on: SseResponse["on"] = (event, listener) => {
+        if (event === "close") closeListeners.push(listener);
+      };
       const response: SseResponse = {
         writeHead: () => undefined,
         write: (chunk: string) => {
@@ -167,12 +170,10 @@ export class DemoTransport {
         get destroyed() {
           return source.closed;
         },
-        on: (event, listener) => {
-          if (event === "close") closeListeners.push(listener);
-        },
+        on,
       };
-      this.#services.sseBus.subscribe({
-        req: { on: (event, listener) => void (event === "close" && closeListeners.push(listener)) },
+      const subscription = this.#services.sseBus.subscribe({
+        req: { on },
         res: response,
         clientIp: CONSOLE_IP,
         sessionId: SESSION_ID,
@@ -181,6 +182,10 @@ export class DemoTransport {
         sms: true,
         initialSnapshot: this.#services.api.hello(false, true),
       });
+      if (!subscription.accepted) {
+        source.dispatch("error");
+        source.close();
+      }
     }, 0);
     return source;
   };

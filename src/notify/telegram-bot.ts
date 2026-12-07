@@ -1745,8 +1745,8 @@ export class TelegramBot implements NotificationChannel {
       const mode = action === "nm" ? this.#checked("networkMode", { mode: arg }) : null;
       const enabled = action === "ap" && (arg === "1" || arg === "0") ? this.#checked("airplaneSwitch", { enabled: arg === "1" }) : null;
       const op: PendingCellularOpBody | null = mode !== null ? { kind: "netmode", mode } : enabled !== null ? { kind: "airplane", enabled } : null;
-      if (!op) return void (await answer());
       await answer();
+      if (!op) return;
       const token = this.#holdOp(chatId, op);
       const keyboard: InlineKeyboard = { inline_keyboard: [[{ text: this.#tx("btn_confirm"), callback_data: `${action}ok:${token}` }, { text: this.#tx("btn_cancel"), callback_data: `opno:${token}` }]] };
       if (op.kind === "netmode") return await card(this.#tx("netmode_confirm", { mode: this.#modeName(op.mode) }), keyboard);

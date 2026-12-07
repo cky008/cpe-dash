@@ -125,6 +125,31 @@ describe("the live demo's back end", () => {
     await sleep(5);
   });
 
+  it("reports a refused event stream and accepts a new one when a slot is freed", async () => {
+    const { runtime } = await demo("verified");
+    const bus = runtime.services.sseBus;
+    const open = () => runtime.transport.createEventSource("/api/events");
+    const limit = Math.min(bus.maxClients, bus.maxClientsPerIp);
+    const streams = Array.from({ length: limit }, open);
+    await until(async () => bus.getClientCount() === limit, "the demo streams to connect");
+
+    const refused = open();
+    const events: string[] = [];
+    refused.addEventListener("hello", () => events.push("hello"));
+    refused.addEventListener("error", () => events.push("error"));
+    await until(async () => events.length > 0, "the stream refusal");
+    assert.deepEqual(events, ["error"]);
+    refused.close();
+    assert.equal(bus.getClientCount(), limit);
+
+    streams[0]?.close();
+    assert.equal(bus.getClientCount(), limit - 1);
+    const next = open();
+    let connected = false;
+    next.addEventListener("hello", () => { connected = true; });
+    await until(async () => connected, "the next stream to receive hello");
+  });
+
   it("moves the H168-383's serving cells under band and cell locks and back, and the daemon's check agrees", async () => {
     const { runtime } = await demo("verified");
     assert.equal((await write(runtime, "/api/control/band-lock", { lteBands: [3], nrBands: [78] })).status, 200);

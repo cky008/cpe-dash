@@ -273,7 +273,7 @@ export function show(el: Element, visible: boolean): void {
 /** Restart a CSS animation class on an element. */
 export function replay(el: HTMLElement, cls: string): void {
   el.classList.remove(cls);
-  void el.offsetWidth;
+  el.getBoundingClientRect(); // Flush the class removal before restarting the animation.
   el.classList.add(cls);
 }
 

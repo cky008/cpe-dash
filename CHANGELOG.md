@@ -4,6 +4,12 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Development
+- Updated the type-aware linter and patched three dependencies used by the coverage tests: `glob`, `minimatch` and `cross-spawn`.
+
+### Fixed
+- The live demo reconnects when an event stream is refused because all connection slots are in use. Previously the dashboard could stay on “connecting” after a slot became available.
+
 ## [1.11.0] — 2026-12-01
 
 ### Highlights

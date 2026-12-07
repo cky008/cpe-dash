@@ -437,8 +437,6 @@ describe("tp-link: signing in and out", () => {
 
   it("latches when the page hands out no token after a login, and fails a read the router no longer answers", async () => {
     const noToken = new LanRouterMock((req) => {
-      const real = tplinkRouter();
-      void real;
       return req.path === "/cgi/getParm" ? { text: `var ee="010001";\nvar nn="c${"0".repeat(126)}1";\nvar seq="1";\n$.ret=0;` } : req.path === "/cgi/login" ? { text: "$.ret=0;", setCookie: ["JSESSIONID=abc123; Path=/"] } : req.path === "/" ? { text: "<html>home</html>" } : { status: 404, text: "" };
     });
     const client = new DriverCpeClient({ protocol: tplinkProtocol, cpeUrl: TPLINK_URL, cpePassword: TPLINK_PASSWORD, fetchImpl: noToken.fetchImpl });
