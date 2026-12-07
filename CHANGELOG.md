@@ -4,6 +4,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Development
+- The web build preserves HTML comments in the console template, including the icon attribution.
+
 ## [1.11.1] — 2026-12-07
 
 ### Highlights

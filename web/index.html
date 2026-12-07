@@ -16,7 +16,7 @@
     <link rel="stylesheet" href="{{APP_CSS}}" />
   </head>
   <body class="min-h-dvh text-base-content antialiased">
-    <!-- Stroke icon sprite: paths adapted from Lucide (ISC License, https://lucide.dev). The build puts FengSui's own logo here as #i-mark, from web/brand/logo.svg (docs/dev/brand.md) -->
+    <!-- Icon paths adapted from Lucide (ISC License, https://lucide.dev). -->
     <svg xmlns="http://www.w3.org/2000/svg" class="hidden" aria-hidden="true">
       {{BRAND_MARK}}
       <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
@@ -73,7 +73,6 @@
 
     <div id="toasts" class="fs-toasts" role="status" aria-live="polite"></div>
 
-    <!-- 1. Login -->
     <main id="loginView" class="hidden relative min-h-dvh flex items-center justify-center p-6">
       <div class="absolute right-4 top-4 flex items-center gap-1">
         <button type="button" data-action="toggle-locale" class="btn btn-ghost btn-sm rounded-lg gap-1.5 font-normal text-base-content/70" data-i18n-aria="nav.language_switch">
@@ -120,7 +119,6 @@
       </div>
     </main>
 
-    <!-- 2. Application -->
     <div id="appView" class="hidden min-h-dvh flex flex-col">
       <a href="#dashboardView" class="skip-link" data-skip-link data-i18n="nav.skip">跳到主要内容</a>
       <header class="fs-header sticky top-0 z-30">
@@ -174,14 +172,12 @@
         </div>
       </header>
 
-      <!-- The banners' titles are announced from these two (they exist before any banner does); the banners themselves are plain content -->
+      <!-- Keep the live regions in the DOM before a banner appears. -->
       <div id="bannerLive" class="sr-only" aria-live="polite" aria-atomic="true"></div>
       <div id="bannerAlert" class="sr-only" role="alert" aria-atomic="true"></div>
       <div id="bannerArea" class="mx-auto w-full max-w-[1600px] px-3 sm:px-5 empty:hidden pt-3 space-y-2"></div>
 
-      <!-- 2a. Dashboard -->
       <main id="dashboardView" class="mx-auto w-full max-w-[1600px] px-3 sm:px-5 py-4 space-y-4">
-        <!-- Shown while the readings are not being updated (src/ui/freshness-view.ts): on a phone the header pills are hidden -->
         <p id="staleNote" class="fs-stale-note hidden"></p>
         <section class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4">
           <article id="operatorCard" class="fs-card"></article>
@@ -203,7 +199,6 @@
         </section>
       </main>
 
-      <!-- 2b. SMS centre -->
       <main id="smsView" class="hidden flex-1 min-h-0 mx-auto w-full max-w-[1600px] px-0 sm:px-5 sm:py-4" data-mobile-view="list">
         <div class="fs-card flex-1 min-h-0 flex overflow-hidden rounded-none sm:rounded-[1.125rem]">
           <aside id="smsSidebar" class="hidden md:flex w-56 shrink-0 flex-col border-r border-base-content/[0.07] bg-base-200/40 p-3 gap-1"></aside>
@@ -211,7 +206,6 @@
           <section id="smsChatPane" class="flex flex-1 min-w-0 flex-col"></section>
         </div>
       </main>
-      <!-- Outside both mains, so it is the page's footer (contentinfo); shown with the dashboard -->
       <footer id="appFooter" class="py-6 text-center text-xs faint flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
         <span class="serif" data-i18n="app.brand">烽燧</span><span>·</span>
         <a href="https://github.com/cky008/cpe-dash" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1 hover:text-base-content"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-github" /></svg>GitHub</a><span>·</span>
@@ -221,7 +215,6 @@
       </footer>
     </div>
 
-    <!-- Dialogs -->
     <dialog id="confirmDialog" class="modal modal-bottom sm:modal-middle" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
       <div class="modal-box sm:max-w-md">
         <h3 id="confirmTitle" class="text-lg font-bold serif"></h3>

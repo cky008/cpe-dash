@@ -63,6 +63,16 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("ships the HTML template's notices intact", async () => {
+    const template = fs.readFileSync(path.join(ROOT, "web", "index.html"), "utf8");
+    const notices = template.match(/<!--[\s\S]*?-->/g) ?? [];
+    assert.ok(notices.some((notice) => notice.includes("Lucide")), "the icon attribution is present");
+    const response = await fetch(base);
+    assert.equal(response.status, 200);
+    const html = await response.text();
+    for (const notice of notices) assert.ok(html.includes(notice), notice);
+  });
+
   async function open(query: string): Promise<Page> {
     assert.ok(chrome, "Chrome is running");
     const page = await openPage(chrome);
