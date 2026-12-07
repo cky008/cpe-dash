@@ -387,10 +387,15 @@ export function observeFields(leaves: ReadonlyArray<StructureLeaf>, valueOf: (ta
 
 // ── Probe ────────────────────────────────────────────────────────────────────
 
+/** Diagnostic router codes, including HiLink's generic refusal. Never retain arbitrary error text. */
+export function isRouterErrorCode(value: unknown): value is string {
+  return typeof value === "string" && (value === "-1" || /^\d{4,8}$/.test(value));
+}
+
 /** The router's error code on an error thrown for its answer (`CpeApiError`), else `null`. */
 export function cpeErrorCode(err: unknown): string | null {
   if (!(err instanceof Error) || !("code" in err)) return null;
-  return typeof err.code === "string" && /^\d{4,8}$/.test(err.code) ? err.code : null;
+  return isRouterErrorCode(err.code) ? err.code : null;
 }
 
 /**
@@ -615,7 +620,7 @@ export class ApiErrorTally {
   record(method: string, apiPath: string, code: string): void {
     if (method !== "GET" && method !== "POST") return;
     const path = apiPath.split("?")[0] ?? "";
-    if (!/^\/api\/[A-Za-z0-9_/-]{1,96}$/.test(path) || !/^\d{4,8}$/.test(code)) return;
+    if (!/^\/api\/[A-Za-z0-9_/-]{1,96}$/.test(path) || !isRouterErrorCode(code)) return;
     const key = `${method} ${path} ${code}`;
     const lastAtIso = new Date(this.#now()).toISOString();
     const known = this.#stats.get(key);

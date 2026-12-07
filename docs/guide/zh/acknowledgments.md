@@ -9,6 +9,8 @@ order: 23
 
 ## 华为
 
+[adron-s/e3372h_my_webroot](https://github.com/adron-s/e3372h_my_webroot) 保存的 HiLink 管理页提供了 H165-383 读取 SIM 状态和剩余次数时使用的字段与取值依据。
+
 感谢 [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api)：烽燧为其他华为型号做兼容时，参考了它整理的接口与机型资料（包括网络制式、手动选网、漫游、清零流量统计与 USSD）。烽燧不包含它的代码，也不依赖它。
 
 ## 中兴

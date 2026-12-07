@@ -19,7 +19,7 @@
 | 型号 | 资料记载的功能（未实测） | 资料标注待验证的功能 | 实测反馈 |
 | :--- | :--- | :--- | :--- |
 | **Huawei H168-383** (5G CPE Ultra 6 / Wi-Fi 7) | **已在真机验证（固件 4.4.0.1）**：登录、信号与载波聚合、附近的基站、流量、已连接设备、短信、锁频段、锁小区、路由器开关、访问控制、重拨与重启 | — | — |
-| **Huawei H165-383** (5G CPE 6) | SCRAM / Type-4 登录鉴权、5G NR / 4G LTE 实时信号监控、网络制式切换、4G/5G 频段锁定、流量与连接时长统计、设备重启 | 载波聚合分量监控、NR/LTE 小区锁定、外置/内置天线模式切换 | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H165-383) |
+| **Huawei H165-383** (5G CPE 6) | 固件 `4.4.0.1(H1600SP1C983)` 确认遥测、LTE 邻区、已连接设备、读取短信、LTE 锁频与解除锁定、重启、选网及清零流量统计 | 此次重拨、修改网络制式和发送短信失败。原厂页面提供 5G 锁频及 ARFCN/PCI 锁定，烽燧的这些写入尚待确认 | [实测报告 #71](https://github.com/cky008/cpe-dash/issues/71) |
 | **Huawei H158-381** (5G CPE Pro 5) | 已基于同系海思 Balong 5100 平台验证基础鉴权与信号监控协议兼容性 | 5G 3CC (300MHz) 载波聚合状态、4G/5G 频段锁定、网络模式切换（SA/NSA/4G）、流量统计、终端列表、远程重启 | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H158-381) |
 | **Huawei H155-381** (5G CPE 5 国行版) | SCRAM / Type-4 登录鉴权、5G/4G 主服务小区射频参数（RSRP/RSRQ/SINR/PCI/CellID/EARFCN/NR-ARFCN）、网络模式切换、4G/5G 频段锁定、流量统计、设备重启 | 载波聚合（SCC）详细分量指标、上下行 MCS/MIMO 阶数、锁定指定频点/PCI（取决于固件是否开放 `/api/net/cell-lock`） | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H155-381) |
 | **Huawei H155-382** (5G CPE 5 海外版) | SCRAM / Type-4 登录鉴权、5G/4G 信号与频段状态监控、网络制式切换、4G/5G 频段锁定、流量统计、设备重启 | 海外版固件扩展锁小区接口（`/api/net/cell-lock`）、外置天线切换、APN 配置读取 | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H155-382) |

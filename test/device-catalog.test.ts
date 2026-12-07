@@ -170,14 +170,14 @@ describe("the supported devices guide page", () => {
     // not done on it; everything else is verified
     const later = FEATURE_COLUMNS.map((module) => module.features.every((feature) => STATUS_READ_FEATURES.includes(feature as StatusReadFeature) || isCellularWriteFeature(feature)));
     assert.deepEqual(later.filter(Boolean).length, 6);
-    const filed: Readonly<Record<string, string>> = { battery: "—", networkMode: "✓", roaming: "△", ussd: "—" };
+    const filed: Readonly<Record<string, string>> = { battery: "—", simCard: "△", networkMode: "✓", roaming: "△", ussd: "—" };
     assert.deepEqual(rows(en, "huawei")[0], ["H168-383", "Indoor CPE", ...FEATURE_COLUMNS.map((module, i) => (!later[i] ? "✓" : (filed[module.features[0] ?? ""] ?? ""))), ""], "the verified model: verified, and the cellular settings checked on it");
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet \(every model in this table\)/);
     // Generic reads and writes ?, band lock and nearby cells △ (their conditions under the table), what
     // FengSui writes on the verified model only stays empty
     assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?", "△", "", "?", "?", "", "", "—"]);
     // The cellular settings on a HiLink model: the mode and the operator, roaming and the traffic counters (no APN or limit), USSD
-    assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(LEGACY), ["", "", "?", "△", "?"]);
+    assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(LEGACY), ["△", "", "?", "△", "?"]);
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet/);
     assert.deepEqual(marksOf(en, "soyealink", "B535-333"), marksOf(en, "huawei", "B535-232"), "another maker on the same interface marks the same");
     const notes = en.split('<a id="brand-huawei"></a>')[1]?.split('<a id="brand-brovi"></a>')[0] ?? "";
@@ -415,7 +415,7 @@ describe("the row of the router the console shows", () => {
     const h168 = deviceSupportRow("huawei", "H168-383");
     assert.deepEqual(h168.modules.map((m) => m.mark), rows(supportedDevicesSection("en"), "huawei")[0]?.slice(2, -1), "the console's row is the table's");
     // Its notes: the battery it does not have, and the data settings it has in part
-    assert.deepEqual(h168.notes.map((n) => n.en), ["Battery: only a mobile router has a battery", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
+    assert.deepEqual(h168.notes.map((n) => n.en), ["Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
   });
 
   it("gives a model the list lacks its brand's defaults and its brand's section", () => {

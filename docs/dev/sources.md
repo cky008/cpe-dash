@@ -1053,3 +1053,12 @@ issue #45 的设备报告（G5 Pro MC8512）里有几项对不上。回头重读
 - `nwinfo_scan_nbr`、`nwinfo_set_sa_celllock` 等方法只在 U60 Pro 的方法清单里，没有参数。
 
 许可：zte-cpe-rs 为 GPL-3.0，open-u60-pro 为 MIT。只取接口事实，没有复制代码和测试数据。
+
+
+### 华为 H165-383 真机报告（#71）
+
+[设备报告 #71](https://github.com/cky008/cpe-dash/issues/71) 使用烽燧 1.9.6 和固件 `4.4.0.1(H1600SP1C983)`。已验证项按报告的 `checks` 登记。以下修复用模拟应答验证，等下个版本的真机报告。
+
+- `monitoring/status` 的 `RoamingStatus`（0 本地、1 漫游）和 `SimStatus`（1 卡可用、255 没有卡）独立于电池。H165-383 的同一轮读取还使用报告确认存在的 `GET /api/pin/status`。`SimState` 的 255、256、257、260、261 分别表示无卡、错误、可用、需要 PIN、需要 PUK。`PinOptState` 的 258/259 表示 PIN 检查关/开。`SimPinTimes` 和 `SimPukTimes` 是剩余次数。依据为[管理页的常量和状态处理](https://github.com/adron-s/e3372h_my_webroot/blob/6b2c49854fc57b81bd0b60a0efa68cf1e466889f/WebApp/common/js/main.js)及[同一版本的 SIM 管理页](https://github.com/adron-s/e3372h_my_webroot/blob/6b2c49854fc57b81bd0b60a0efa68cf1e466889f/WebApp/common/js/pincodemanagement.js)（仓库未声明许可证，只取字段与取值）。读取不开放 PIN/PUK 写入，不向 H168-383 添加请求。
+- LTE 主载波的下行频点被重复填进 `nrearfcn` 时，使用载波表和辅小区表中唯一明确的 NR 频点。没有独立证据或读到多个不同的 NR 频点时留空。写操作被路由器以 `-1` 拒绝时，把原始错误码保留在写入历史和 API 错误计数中。
+- 报告中的重拨与网络制式写入均收到 `-1`。原厂页面将首选制式与 5G 模式分开，开发者选项中有 4G/5G 锁定。`lock-freq` 的 GET 只确认读到两种制式的字段，仍缺该固件成功写入的请求与回读。手动暂停连接可避免浏览器会话被挤掉；在浏览器已登录和无人登录时，本固件的免登录状态都可能是 `-1`。

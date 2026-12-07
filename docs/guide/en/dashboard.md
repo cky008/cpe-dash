@@ -30,6 +30,8 @@ Hover over any term with a <kbd>?</kbd> to see a short explanation, or click it 
 
 ## Operator and SIM card
 
+On Huawei HiLink routers, the SIM and roaming indicators use the router’s status response. On the H165-383 the SIM card also shows the PIN and PUK attempts left when the router reports them. These readings do not send a PIN or change any settings.
+
 Each row appears only where the router reports it; brands and models report different things.
 
 <a id="sim-pin"></a>

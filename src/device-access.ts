@@ -1,4 +1,4 @@
-import { type DeviceProbeResult, experimentalEvidence } from "./device-profile.ts";
+import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
 import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
@@ -104,7 +104,7 @@ export function isWriteResultRecord(value: unknown): value is WriteResultRecord 
     Array.isArray(r["endpoints"]) &&
     r["endpoints"].every((e: unknown) => typeof e === "string" && ENDPOINT_PATH.test(e)) &&
     (r["outcome"] === "applied" || r["outcome"] === "failed") &&
-    (r["code"] === null || (typeof r["code"] === "string" && /^\d{4,8}$/.test(r["code"]))) &&
+    (r["code"] === null || isRouterErrorCode(r["code"])) &&
     READBACKS.has(r["readback"]) &&
     (r["reason"] === null || REASONS.has(r["reason"]))
   );
@@ -166,7 +166,7 @@ export function isReadRecord(value: unknown): value is ReadRecord {
       SECTIONS.has(section) &&
       isRecord(capability) &&
       READ_STATES.has(capability["state"]) &&
-      (capability["code"] === null || (typeof capability["code"] === "string" && /^\d{4,8}$/.test(capability["code"])))
+      (capability["code"] === null || isRouterErrorCode(capability["code"]))
   );
 }
 

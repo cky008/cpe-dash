@@ -15,6 +15,19 @@ import {
 import { formatBytesBinary, formatRateBitsPerSec } from "../src/units.ts";
 
 describe("RF, 3CA, MCS & Transmit Power Parsers", () => {
+  it("drops a duplicated LTE downlink from the NR reading and uses an unambiguous NR carrier (#71)", () => {
+    const snapshot = (nr: string, band: string, secondary = "") => parseRfSignalSnapshot({
+      signalXml: `<response><bandInfo>B1</bandInfo><earfcn>DL:300 UL:18300</earfcn><nrearfcn>${nr}</nrearfcn><band>${band}</band></response>`,
+      secCellXml: secondary,
+    }).nrArfcnRaw;
+    const carriers = "20MHz@300(B1) + 100MHz@650000(N78)";
+    assert.equal(snapshot("300", carriers), "650000");
+    assert.equal(snapshot("DL:300 UL:18300", "20MHz@300(B1)"), "");
+    assert.equal(snapshot("DL:650000 UL:650000", carriers), "DL:650000 UL:650000");
+    assert.equal(snapshot("300", carriers, "<response><nrseccell_list>640000,N78,100MHz,211,-93dBm,-10dB,-70dBm,8dB;</nrseccell_list></response>"), "");
+    assert.equal(snapshot("300", "", "<response><nrseccell_list>650000,N78,100MHz,211,-93dBm,-10dB,-70dBm,8dB;</nrseccell_list></response>"), "650000");
+  });
+
   it("parses numeric values with RF/frequency units and handles placeholders", () => {
     assert.equal(parseNumberWithUnit("-88dBm"), -88);
     assert.equal(parseNumberWithUnit("-7.5dB"), -7.5);

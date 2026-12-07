@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hilinkRouterStatus } from "../src/drivers/huawei/requests.ts";
+import { fetchGlobalTelemetry, hilinkRouterStatus } from "../src/drivers/huawei/requests.ts";
 import { driverRouterStatus, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
+import { createCpeFamily } from "./helpers/cpe-family.ts";
 import { emptyCell } from "../src/protocols/readings.ts";
 import type { DriverTelemetry } from "../src/drivers/types.ts";
 import { ecioOf, iccidOf, imeiOf, imsiOf, msisdnOf, rscpOf, txPowerOf } from "../src/protocols/values.ts";
@@ -80,6 +82,40 @@ describe("router status: HiLink (from answers the poll reads anyway)", () => {
     assert.equal(hilinkRouterStatus("<response><BatteryStatus>0</BatteryStatus><BatteryLevel>3</BatteryLevel></response>")?.battery?.percent, 75);
     assert.equal(hilinkRouterStatus("<response><BatteryStatus>0</BatteryStatus><BatteryLevel>3</BatteryLevel></response>")?.battery?.charging, false);
     assert.equal(hilinkRouterStatus("<response><BatteryLevel>60</BatteryLevel></response>")?.battery?.charging, null);
+  });
+
+  it("reads SIM and roaming status even when a HiLink CPE has no battery (#71)", () => {
+    const status = hilinkRouterStatus("<response><BatteryLevel/><SimStatus>1</SimStatus><RoamingStatus>0</RoamingStatus></response>");
+    assert.equal(status?.battery, null);
+    assert.deepEqual(status?.roaming, { active: false, dataAllowed: null });
+    assert.equal(status?.sim?.state, "ready");
+    assert.equal(status?.sim?.pinAttemptsLeft, null);
+    const roaming = hilinkRouterStatus("<response><RoamingStatus>1</RoamingStatus></response>");
+    assert.equal(roaming?.roaming?.active, true);
+    assert.equal(hilinkRouterStatus("<response><SimStatus>255</SimStatus></response>")?.sim?.state, "absent");
+    assert.equal(hilinkRouterStatus("<response><SimStatus>999</SimStatus><RoamingStatus>9</RoamingStatus></response>"), null);
+  });
+
+  it("reads H165-383 SIM details in the existing poll without sending a PIN or changing other routers' requests (#71)", async () => {
+    for (const [model, reply, expected] of [
+      ["H165-383", "<response><SimState>260</SimState><PinOptState>259</PinOptState><SimPinTimes>2</SimPinTimes><SimPukTimes>10</SimPukTimes></response>", "pin_required"],
+      ["H165-383", "<response><SimState>261</SimState></response>", "puk_required"],
+      ["H165-383", "<error><code>100003</code></error>", "ready"],
+      ["B535-232", "<response><SimState>260</SimState></response>", "ready"],
+    ] as const) {
+      const cpe = createCpeFamily({ model, login: "sha256", tokenFlow: "token", endpoints: {
+        "/api/monitoring/status": "<response><SimStatus>1</SimStatus><RoamingStatus>0</RoamingStatus></response>", "/api/pin/status": reply,
+      } });
+      const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl });
+      const snapshot = await client.withSession((session) => fetchGlobalTelemetry(session, { tolerant: true }));
+      assert.equal(snapshot?.status?.sim?.state, expected, model);
+      if (expected === "pin_required") {
+        assert.equal(snapshot?.status?.sim?.pinAttemptsLeft, 2);
+        assert.equal(snapshot?.status?.sim?.pukAttemptsLeft, 10);
+        assert.equal(snapshot?.status?.sim?.pinLockEnabled, true);
+      }
+      assert.deepEqual(cpe.stats.requests.filter((r) => r.path.startsWith("/api/pin/")), model === "H165-383" ? [{ method: "GET", path: "/api/pin/status" }] : []);
+    }
   });
 
   it("shows no battery on a CPE: empty tags, or a level of 0, say nothing", () => {

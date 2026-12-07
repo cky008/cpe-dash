@@ -128,6 +128,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/monitoring/start_date",
   "/api/monitoring/status",
   "/api/monitoring/traffic-statistics",
+  "/api/pin/status",
   "/api/net/ca-scell-info",
   "/api/net/cell-info",
   "/api/net/current-plmn",

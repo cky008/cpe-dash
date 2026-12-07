@@ -109,7 +109,7 @@ describe("Device identifiers in the telemetry snapshot (IMEI / IMSI / own number
     const { wcdma, rrcConnected, qci, ulMimoLayers, ...olderRf } = current.rf;
     const { sensors, ...olderThermal } = current.thermal;
     const { status, ...older } = current;
-    assert.ok(iccid !== undefined && wcdma === null && rrcConnected === null && qci === null && ulMimoLayers === null && sensors.length === 0 && status === null);
+    assert.ok(iccid !== undefined && wcdma === null && rrcConnected === null && qci === null && ulMimoLayers === null && sensors.length === 0 && status?.sim?.state === "ready");
     const dir = tempDir("fengsui-upgrade-");
     try {
       const filePath = path.join(dir, "state.json");

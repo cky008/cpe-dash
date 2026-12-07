@@ -339,6 +339,20 @@ describe("experimental gate: every generic write", () => {
     }
   });
 
+  it("keeps HiLink's -1 refusal in the write history and API errors (#71)", async () => {
+    const { cpe, fx } = await identified({ errors: { "/api/net/reconnect": "-1" } });
+    try {
+      await assert.rejects(fx.core.controls.reconnectCellular(), (err) => err instanceof CpeApiError && err.code === "-1");
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/reconnect"]);
+      const write = fx.core.scheduler.genericWrites.at(-1);
+      assert.equal(write?.code, "-1");
+      assert.ok(isWriteResultRecord(write), "a saved refusal survives reload");
+      assert.ok(fx.core.scheduler.apiErrorSnapshot().entries.some((e) => e.method === "POST" && e.path === "/api/net/reconnect" && e.code === "-1" && e.count === 1));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("keeps only a router code that is a code: router text in its place is not recorded", async () => {
     const { cpe, fx } = await identified({ errors: { "/api/dialup/mobile-dataswitch": "busy 860000000000000", "/api/device/control": "860000000000000" } });
     try {

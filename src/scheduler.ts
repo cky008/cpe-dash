@@ -4,7 +4,7 @@ import { type AuditActor, type AuditOutcome, currentActor } from "./audit-log.ts
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN_UNCONFIRMED_CODE, LoginMethodError, ReentrantCpeSessionError, hashCredentialsFingerprint } from "./session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
 import { DeviceAccess, type DeviceAccessSnapshot, type WriteCheck, type WriteResultRecord, modelLabel, newWriteCheck } from "./device-access.ts";
-import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, isDeviceProbeResult } from "./device-profile.ts";
+import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, isRouterErrorCode, isDeviceProbeResult } from "./device-profile.ts";
 import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
@@ -1373,7 +1373,7 @@ export class MutexSessionScheduler extends EventEmitter {
       model: modelLabel(this.device.current?.model ?? "?"),
       endpoints: [...check.endpoints],
       outcome,
-      code: code !== null && /^\d{4,8}$/.test(code) ? code : null,
+      code: isRouterErrorCode(code) ? code : null,
       readback: check.readback,
       reason: check.reason,
     };

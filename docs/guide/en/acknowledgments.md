@@ -9,6 +9,8 @@ When adding support for each brand of router, FengSui consulted the interface no
 
 ## Huawei
 
+The HiLink web interface preserved in [adron-s/e3372h_my_webroot](https://github.com/adron-s/e3372h_my_webroot) documents the SIM states and remaining-attempt fields used by the H165-383 reader.
+
 Thanks to [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api): when building compatibility for other Huawei models, FengSui referenced its API and model research (including the network mode, operator selection, roaming, clearing the traffic counters and USSD). FengSui does not contain its code or depend on it.
 
 ## ZTE

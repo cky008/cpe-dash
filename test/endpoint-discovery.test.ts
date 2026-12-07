@@ -111,7 +111,7 @@ describe("endpoint discovery: one session, structure only", () => {
       [
         ["/api/device/autorun-version", "supported", null, false],
         ["/api/wlan/multi-basic-settings", "supported", null, false],
-        ["/api/pin/status", "restricted", "100003", false],
+        ["/api/pin/status", "restricted", "100003", true],
         ["/api/device/vendorname", "unsupported", "100002", false],
         ["/api/net/plmn-list", "refused", null, true],
         ["/api/net/net-mode-list", "supported", null, true],

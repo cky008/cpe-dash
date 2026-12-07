@@ -37,7 +37,7 @@ import {
 import { parseSmsCountersOrNull } from "../../protocols/hilink/sms.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
 import { H168_383_LTE_BANDS, hexMaskToBands, parseBandNumber } from "../../rf-bounds.ts";
-import { type BatteryStatus, type RouterStatusSnapshot, emptyRouterStatus, percentValue } from "../../router-status.ts";
+import { type RouterStatusSnapshot, type SimState, countValue, emptyRouterStatus, hasRouterStatus, partOrNull, percentValue } from "../../router-status.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../../units.ts";
 import {
@@ -275,13 +275,19 @@ export async function fetchGlobalTelemetry(
     getXmlTag(statusXml, "temperature");
   const parsedTemp = parseNumberWithUnit(rawTemp);
 
+  const deviceName = (getXmlTag(deviceInfoXml, "DeviceName") ?? getXmlTag(basicInfoXml, "devicename") ?? "").trim();
+  // #71 confirms the read on this modem. It shares the telemetry session; an optional read cannot erase its other readings.
+  const pinXml = deviceName === "H165-383" ? await session.get("/api/pin/status").catch((err: unknown) => {
+    if (!session.open) throw err;
+    return "";
+  }) : "";
   const nowMs = Date.now();
   return {
     capturedAtIso: new Date(nowMs).toISOString(),
     capturedAtMs: nowMs,
     device: {
       // What the router reports, or "" (the write gate goes by it, so a model is never assumed)
-      deviceName: (getXmlTag(deviceInfoXml, "DeviceName") ?? getXmlTag(basicInfoXml, "devicename") ?? "").trim(),
+      deviceName,
       marketingName: (getXmlTag(basicInfoXml, "spreadname_en") ?? "").trim(),
       hardwareVersion: getXmlTag(deviceInfoXml, "HardwareVersion") ?? "",
       softwareVersion: getXmlTag(deviceInfoXml, "SoftwareVersion") ?? "",
@@ -317,7 +323,7 @@ export async function fetchGlobalTelemetry(
       sensors: [],
     },
     sms: parseSmsCountersOrNull(smsCountXml),
-    status: hilinkRouterStatus(statusXml),
+    status: hilinkRouterStatus(statusXml, pinXml),
     ...(options.tolerant ? { unavailable } : {}),
   };
 }
@@ -343,20 +349,39 @@ export function netModeKeepOf(bandConfig: BandConfigSnapshot | null | undefined)
   return DEFAULT_NET_MODE_KEEP;
 }
 
+const PIN_STATES: ReadonlyMap<string, SimState> = new Map([
+  ["255", "absent"], ["256", "error"], ["257", "ready"], ["260", "pin_required"], ["261", "puk_required"],
+]);
+
 /**
  * The battery of a HiLink mobile router, in the `monitoring/status` answer the poll reads anyway
  * (protocol notes A 3.3: `<BatteryStatus>` `1` charging, `0` not; `<BatteryLevel>` a percentage, or
  * `1`–`4` bars on older firmware, worth 25 % each). A router without a battery leaves them empty; a
  * level of `0` says nothing either way and is left out, so a CPE that answers zeros shows no battery.
  */
-export function hilinkRouterStatus(statusXml: string): RouterStatusSnapshot | null {
+export function hilinkRouterStatus(statusXml: string, pinXml = ""): RouterStatusSnapshot | null {
   const tag = (name: string): string => (getXmlTag(statusXml, name) ?? "").trim();
   const level = percentValue(tag("BatteryLevel"));
   const charge = level === null || level === 0 ? null : level <= 4 ? level * 25 : level;
-  if (charge === null) return null;
-  const status = tag("BatteryStatus");
-  const battery: BatteryStatus = { percent: charge, charging: status === "1" ? true : status === "0" ? false : null, temperatureC: null, minutesToFull: null, minutesToEmpty: null };
-  return { ...emptyRouterStatus(), battery };
+  const snap = emptyRouterStatus();
+  if (charge !== null) {
+    const status = tag("BatteryStatus");
+    snap.battery = { percent: charge, charging: status === "1" ? true : status === "0" ? false : null, temperatureC: null, minutesToFull: null, minutesToEmpty: null };
+  }
+  const roaming = tag("RoamingStatus");
+  if (roaming === "0" || roaming === "1") snap.roaming = { active: roaming === "1", dataAllowed: null };
+  const simStatus = tag("SimStatus");
+  const pin = (name: string): string => getXmlTag(pinXml, name)?.trim() ?? "";
+  const lock = pin("PinOptState");
+  const state = PIN_STATES.get(pin("SimState")) ?? (simStatus === "1" ? "ready" : simStatus === "255" ? "absent" : null);
+  snap.sim = partOrNull({
+    state,
+    slot: null,
+    pinLockEnabled: lock === "259" ? true : lock === "258" ? false : null,
+    pinAttemptsLeft: countValue(pin("SimPinTimes"), 3),
+    pukAttemptsLeft: countValue(pin("SimPukTimes"), 10),
+  });
+  return hasRouterStatus(snap) ? snap : null;
 }
 
 /**

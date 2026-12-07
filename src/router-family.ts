@@ -163,7 +163,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
   huawei: {
     defaultUsername: "admin",
     defaultAddress: "192.168.8.1",
-    reads: ["telemetry", "neighbors", "topology", "smsRead", "battery"],
+    reads: ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard"],
     // The generic writes of a HiLink model nobody verified; the H168-383 has its own verified set, and none of the cellular settings
     writes: ["bandLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd"],
     networkModes: ["auto", "lte", "nr_sa"],

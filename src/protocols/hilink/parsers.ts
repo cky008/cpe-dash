@@ -1,3 +1,4 @@
+import { arfcnOf } from "../values.ts";
 import { decomposeLteEci } from "../../rf-math.ts";
 import { maskMacAddress, sanitizeFreeText, sanitizeIpToken } from "../../sanitize.ts";
 import { isResponseDocument } from "../../device-profile.ts";
@@ -243,6 +244,20 @@ export function parseNeighborCellsXml(xml: string): {
   };
 }
 
+/** Some NSA modems repeat the LTE downlink in nrearfcn. A single distinct NR carrier can supply the missing channel. */
+function nrChannel(raw: string, lte: string, carriers: CaBannerComponent[], secondary: SecondaryCellEntry[], lteAnchor: boolean): string {
+  const downlink = (text: string): number | null => parseIntOrNull(/^(?:DL:\s*)?(\d{1,7})(?:\s+UL:\s*\d{1,7})?$/i.exec(text.trim())?.[1]);
+  const channel = downlink(raw);
+  if (!lteAnchor || channel === null || channel !== downlink(lte)) return raw;
+  const candidates = new Set<number>();
+  for (const cell of [...carriers, ...secondary]) {
+    const nr = cell.rat === "NR" ? arfcnOf(cell.arfcn, "NR") : null;
+    if (nr !== null) candidates.add(nr);
+  }
+  if (candidates.has(channel)) return raw;
+  return candidates.size === 1 ? String([...candidates][0]) : "";
+}
+
 /**
  * Parse a unified RF + 3CA + MIMO + MCS + TxPower snapshot while verifying hex/decimal
  * mathematical equivalence and optionally redacting raw location-sensitive identifiers.
@@ -266,6 +281,8 @@ export function parseRfSignalSnapshot(params: {
   const fromCaScell = listed.lteScc.length === 0 && listed.nrScc.length === 0 && params.caScellXml ? parseCaScellInfoXml(params.caScellXml) : [];
   const lteScc = fromCaScell.length > 0 ? fromCaScell : listed.lteScc;
   const { nrScc } = listed;
+  const pccBand = getXmlTag(signalXml, "bandInfo") ?? caCarriers[0]?.band ?? "";
+  const earfcnRaw = getXmlTag(signalXml, "earfcn") ?? "";
 
   const pccDlBw = parseNumberWithUnit(getXmlTag(signalXml, "dlbandwidth"));
   const fallbackCount = 1 + lteScc.length + nrScc.length;
@@ -316,10 +333,10 @@ export function parseRfSignalSnapshot(params: {
     caActive: caComponentCount > 1,
     caComponentCount,
     totalAggregatedBandwidthMhz,
-    pccBand: getXmlTag(signalXml, "bandInfo") ?? caCarriers[0]?.band ?? "",
+    pccBand,
     pci: parseIntOrNull(getXmlTag(signalXml, "pci")),
-    earfcnRaw: getXmlTag(signalXml, "earfcn") ?? "",
-    nrArfcnRaw: getXmlTag(signalXml, "nrearfcn") ?? "",
+    earfcnRaw,
+    nrArfcnRaw: nrChannel(getXmlTag(signalXml, "nrearfcn") ?? "", earfcnRaw, caCarriers, nrScc, /^B\d+$/i.test(pccBand)),
     lteUlBandwidthMhz: parseNumberWithUnit(getXmlTag(signalXml, "ulbandwidth")),
     lteDlBandwidthMhz: pccDlBw,
     nrUlBandwidthMhz: parseNumberWithUnit(getXmlTag(signalXml, "nrulbandwidth")),
