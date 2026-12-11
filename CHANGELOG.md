@@ -4,9 +4,11 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.3] — 2026-12-11
+
 ### Highlights
 - Telegram notifications for a new SMS are shorter. A message with one clear verification code starts with that code and its sender, ready to copy; any other message starts with its text. Who sent it and when come last, under two buttons: Conversation and More.
-- Writing an SMS in Telegram happens on one card: the number, the text, then a confirmation that shows the number and the whole text. Nothing goes out before you tap Send, and a send whose result never came back says so instead of sending again.
+- Writing an SMS in Telegram happens on one card. It asks for the number, then the text, then shows a confirmation with the number and the whole text. Nothing goes out before you tap Send, and a send whose result never came back says so instead of sending again.
 
 ### Changed
 - Each new SMS gets a notification of its own, without the "New SMS" header, the country line, most emoji or blank lines. A brand the text names still counts only as the number's claim. More holds Mark as read and Delete; Delete still asks once more.
@@ -22,6 +24,16 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Development
 - The online demo budget is 540 KiB gzip: it runs the daemon's own Telegram bot and code detection, which grew with this release. The console keeps its 232 KiB budget.
+
+### Known limitations
+- Real Telegram clients have not been checked yet. The new flow was tested against a simulated Telegram; lock-screen previews and a group with the bot's privacy mode on still need a check on real clients.
+- Codes are hidden after ten minutes only in REST and MCP reads. The event stream (`/api/events`) still sends each new SMS once, as it arrives.
+
+### Upgrading
+- Nothing to change in `.env` or `docker-compose.yml`. On an H168-383 the requests FengSui sends are those of 1.11.2.
+- **Telegram:** a send card left open from before the upgrade does nothing when tapped; start again with `/new`. Buttons on earlier SMS notifications keep working.
+- **Telegram groups:** text goes into a draft only when it replies to the bot's prompt or to the card.
+- **Scripts and agents that read SMS with a token:** after ten minutes, every code-like part of a message reads `[code hidden]`, not only the code FengSui would copy. A message with two codes FengSui cannot tell apart offers none.
 
 ## [1.11.2] — 2026-12-07
 
@@ -1322,7 +1334,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.2...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.3...HEAD
+[1.11.3]: https://github.com/cky008/cpe-dash/compare/v1.11.2...v1.11.3
 [1.11.2]: https://github.com/cky008/cpe-dash/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/cky008/cpe-dash/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/cky008/cpe-dash/compare/v1.10.1...v1.11.0
