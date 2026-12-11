@@ -2164,7 +2164,7 @@ export class TelegramBot implements NotificationChannel {
 
   /**
    * Text for a draft: in a private chat whatever its person sends while it waits for input, in a group only a reply
-   * to its prompt or its card. `false` when the text is not the draft's (it goes on as any other message).
+   * to its prompt or its card. `false` when the text is not the draft's (the message then goes on like the rest).
    */
   async #composeInput(to: ReplyTo, scope: ComposeScope, text: string, replyTo: number | undefined, sourceMessageId: number | undefined): Promise<boolean> {
     const { draft, expired } = this.#compose.lookup(scope, this.#now());
