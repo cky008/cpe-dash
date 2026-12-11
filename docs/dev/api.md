@@ -1271,4 +1271,4 @@ Phase 3 前端工程师在实现 Web 仪表盘时，**必须严格遵守以下�
 | 同步完成刷新 | SSE `sms:sync`（`{ archiveTotal, cpeStats }`） | SSE `sms:sync`（`SmsSyncSummary`）+ `sms:status` | 统计字段迁移至 `sms:status` |
 | 未读数徽标 | SSE `status:update`（`{ unreadMessages }`） | SSE `sms:status`（`unreadOnCpe`、`mirror.unreadTotal`） | 首帧 `hello.sms` 即可渲染 |
 | 通讯录变化 | SSE `contacts:updated` | SSE `contacts:updated`（`{ total }`） | — |
-| Telegram 机器人（来信推送 / 回复 / 删除） | 旧版内置机器人 | 「烽燧」Telegram 机器人：来信卡片（验证码、回复即发送、已读 / 会话 / 删除确认按钮）、引导式发短信 `/new`、`/inbox`、`/unread`、`/chat`、`/contacts`、`/status`、`/alerts`、`/mute`、`.vcf` 导入 | 只在 `serve` 守护进程运行；也推送告警 |
+| Telegram 机器人（来信推送 / 回复 / 删除） | 旧版内置机器人 | 「烽燧」Telegram 机器人：来信通知（有唯一验证码时验证码在第一行；「对话」「更多」按钮，「更多」里是标为已读和删除，删除仍要确认；回复通知先进确认卡片）、在一张卡片上写短信 `/new`（号码、正文、确认，点「发送」才发出）、`/inbox`、`/unread`、`/chat`、`/contacts`、`/status`、`/alerts`、`/mute`、`.vcf` 导入 | 只在 `serve` 守护进程运行；也推送告警 |
