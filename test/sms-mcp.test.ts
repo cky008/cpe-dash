@@ -7,6 +7,7 @@ import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server
 import { ContactBook } from "../src/sms/contacts.ts";
 import { type McpSmsAccess, type McpSmsSendPolicy, SmsMcpTools } from "../src/sms/mcp-tools.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
+import { HIDDEN_CODE } from "../src/sms/otp.ts";
 import { SmsService } from "../src/sms/service.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
@@ -227,6 +228,40 @@ describe("MCP SMS tools: one-time codes", () => {
     // The console, Telegram and FengSui itself still see every code
     assert.equal(fx.sms.getThread("alpha:demobank").messages[1]?.verificationCode, "731846");
     assert.equal(fx.sms.listThreads({ filter: "otp" })[0]?.latestOtp, "731846");
+    await fx.cleanup();
+  });
+
+  it("gives codes FengSui will not copy the same ten minutes: two codes, an old one, nine digits", async () => {
+    const fx = createMcpSmsFixture({ access: "read" });
+    await fx.sms.sync("full");
+    const texts = ["登录验证码 483716；安全验证码 692834。", "旧验证码 483716 已失效，请重新申请。", "Your verification code is 483716829."];
+    texts.forEach((content, n) => fx.mock.pushIncoming({ phone: `+35383000009${n}`, content, date: `2026-10-30 10:0${n}:00` }));
+    await fx.sms.sync("incremental");
+    const read = async (n: number) => {
+      const thread = (await fx.call("get_sms_thread", { threadKey: `+35383000009${n}` })).structuredContent["thread"] as { messages: Array<Record<string, unknown>> };
+      return thread.messages.map((m) => [m["content"], m["verificationCode"], m["codeHidden"] ?? false]);
+    };
+    for (const [n, content] of texts.entries()) assert.deepEqual(await read(n), [[content, null, false]], "fresh: the agent reads it as it is");
+
+    fx.advance(10 * 60_000);
+    assert.deepEqual(await read(0), [[`登录验证码 ${HIDDEN_CODE}；安全验证码 ${HIDDEN_CODE}。`, null, true]]);
+    assert.deepEqual(await read(1), [[`旧验证码 ${HIDDEN_CODE} 已失效，请重新申请。`, null, true]]);
+    assert.deepEqual(await read(2), [[`Your verification code is ${HIDDEN_CODE}.`, null, true]]);
+    assert.deepEqual((await fx.call("list_sms_threads", { search: "6928" })).structuredContent["threads"], [], "search cannot find a hidden code");
+
+    // Reading again, or syncing again, does not start the ten minutes over
+    await fx.sms.sync("full");
+    assert.deepEqual(await read(2), [[`Your verification code is ${HIDDEN_CODE}.`, null, true]]);
+    assert.equal(fx.sms.getThread("+353830000092").messages[0]?.content, texts[2], "the console still reads it all");
+    await fx.cleanup();
+  });
+
+  it("hides codes in messages that were already there when FengSui started, from the first read", async () => {
+    const fx = createMcpSmsFixture({ access: "read" });
+    fx.mock.pushIncoming({ phone: "+353830000095", content: "登录验证码 483716；安全验证码 692834。", date: "2026-10-29 10:00:00" });
+    await fx.sms.sync("full");
+    const thread = (await fx.call("get_sms_thread", { threadKey: "+353830000095" })).structuredContent["thread"] as { messages: Array<{ content: string; codeHidden?: true }> };
+    assert.deepEqual(thread.messages.map((m) => [m.content, m.codeHidden]), [[`登录验证码 ${HIDDEN_CODE}；安全验证码 ${HIDDEN_CODE}。`, true]]);
     await fx.cleanup();
   });
 });
