@@ -12,7 +12,7 @@ import { type InputOf, type OperationName, TELEGRAM_COMMANDS, operationActions, 
 import { BrowserSessionYieldedError, DeviceReadOnlyError, DeviceWriteDisabledError } from "../scheduler.ts";
 import { refusalOf } from "../refusal.ts";
 import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "../sms/text-mode.ts";
-import { getCountryByDialCode, resolveRecipientPhone } from "../sms/phone.ts";
+import { canonicalThreadKey, getCountryByDialCode, resolveRecipientPhone } from "../sms/phone.ts";
 import type { SmsService } from "../sms/service.ts";
 import type { EnrichedSmsMessage } from "../sms/types.ts";
 import type { TelegramChatRecord } from "../api-contract.ts";
@@ -22,6 +22,11 @@ import type { SupportedLocale } from "../types.ts";
 import type { NotificationChannel } from "./hub.ts";
 import { type TelegramApi, TelegramApiError } from "./telegram-api.ts";
 import { SMS_LIMITS } from "../sms/limits.ts";
+import { CpeApiError } from "../session-errors.ts";
+import { type ComposeDraft, type ComposeNotice, type ComposeScope, type ComposeTapRefusal, ComposeRegistry, composeCallback, parseComposeCallback } from "./telegram-compose.ts";
+import { escapeTelegramHtml, smsNotificationHtml, smsSourceLabel, smsTimeLabel } from "./telegram-layout.ts";
+
+export { escapeTelegramHtml };
 
 export interface TelegramUpdate {
   update_id: number;
@@ -54,6 +59,8 @@ export interface TelegramUpdate {
 
 type InlineButton = { text: string; callback_data: string };
 type InlineKeyboard = { inline_keyboard: InlineButton[][] };
+/** A prompt that opens a reply to itself, for the person it mentions or answers only (`selective`). */
+type ForceReplyMarkup = { force_reply: true; selective: true; input_field_placeholder?: string };
 
 /** Where an answer goes: the chat, and the forum topic the command, reply or button came from (`null`: none). */
 interface ReplyTo {
@@ -76,7 +83,18 @@ function isTransientTelegramError(err: unknown): boolean {
   return err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError");
 }
 
-const WIZARD_TTL_MS = 15 * 60_000;
+/**
+ * Why an edit of a card failed: nothing to change, the card is gone (deleted, or too old to edit), worth another
+ * try (network, rate limit, Telegram's own trouble), or anything else.
+ */
+function editFailureOf(err: unknown): "unchanged" | "gone" | "transient" | "other" {
+  if (err instanceof TelegramApiError && err.errorCode === 400) {
+    if (/message is not modified/i.test(err.description)) return "unchanged";
+    if (/message to edit not found|MESSAGE_ID_INVALID|message can't be edited/i.test(err.description)) return "gone";
+  }
+  return isTransientTelegramError(err) ? "transient" : "other";
+}
+
 const QUICK_COUNTRIES = ["+353", "+86", "+44", "+1", "+852"] as const;
 const MAX_VCF_BYTES = SMS_LIMITS.vcfBytes;
 const MAX_TELEGRAM_TEXT = 3900;
@@ -89,10 +107,6 @@ const MAX_MUTE_MS = 7 * 24 * 60 * 60_000;
 const OUTBOX_MAX = 50;
 const OUTBOX_MAX_AGE_MS = 24 * 60 * 60_000;
 const INBOX_PAGE_SIZE = 8;
-
-export function escapeTelegramHtml(text: string | number): string {
-  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
 
 /** Telegram's answer to a message for a forum topic that was deleted or closed since. */
 function isGoneTopicError(err: unknown): boolean {
@@ -174,47 +188,80 @@ const TEXT = {
     reset_limited: "<b>请稍后再试</b>：每小时最多申请 3 次重置码。",
     auth_limited: "<b>验证暂时停用</b>\n\n失败次数过多，请 10 分钟后再试。",
     help:
-      "<b>烽燧 · 5G CPE 助手</b>\n\n<b>短信</b>\n/new 引导式发短信\n/inbox 最近会话\n/unread 未读短信\n/chat <code>号码</code> 查看对话\n/send <code>号码 内容</code> 快速发送（需确认）\n/contacts <code>[关键词]</code> 通讯录\n/contact <code>号码 姓名</code> 添加联系人\n/sync 立即同步\n\n<b>设备</b>\n/status 信号、流量与短信概况\n/alerts 最近告警\n/mute <code>30m|2h|1d|off</code> 告警静音\n\n<b>蜂窝</b>\n/netmode 网络制式\n/airplane 飞行模式\n/ussd <code>代码</code> 发送 USSD 代码（比如查余额）\n\n直接<b>回复</b>任意短信通知即可回信；发送 <code>.vcf</code> 文件可导入通讯录。",
-    new_sms: "📩 <b>新短信</b>",
+      "<b>烽燧 · 5G CPE 助手</b>\n\n<b>短信</b>\n/new 发短信，也可以 <code>/new 号码 内容</code>（/send 一样）。发出前都会让你确认\n/cancel 取消正在写的短信\n/inbox 最近会话\n/unread 未读短信\n/chat <code>号码</code> 查看对话\n/contacts <code>[关键词]</code> 通讯录\n/contact <code>号码 姓名</code> 添加联系人\n/sync 立即同步\n\n<b>设备</b>\n/status 信号、流量与短信概况\n/alerts 最近告警\n/mute <code>30m|2h|1d|off</code> 告警静音\n\n<b>蜂窝</b>\n/netmode 网络制式\n/airplane 飞行模式\n/ussd <code>代码</code> 发送 USSD 代码（比如查余额）\n\n<b>回复</b>短信通知就能回信。在群里写短信时，回复机器人的输入提示。发送 <code>.vcf</code> 文件可导入通讯录。",
     firmware_prompt: "🤖 把下面这段提示词原样交给 Claude Code（在 cpe-dash 仓库里运行），让它核对新固件的兼容性：",
-    otp: "🔑 验证码 <code>{code}</code>",
-    reply_hint: "<i>直接回复本消息即可给 {phone} 写回信，确认后发出</i>",
-    btn_read: "✅ 已读",
-    btn_chat: "💬 对话",
-    btn_delete: "🗑 删除",
-    btn_delete_confirm: "⚠️ 确认删除",
+    reply_hint: "<i>回复这条消息给 {phone} 写短信，发出前会再确认</i>",
+    btn_read: "标为已读",
+    read_done: "已标为已读",
+    btn_chat: "对话",
+    btn_more: "更多",
+    btn_less: "收起",
+    btn_delete: "删除",
+    btn_delete_confirm: "确认删除",
     deleted_to_trash: "已删除：在烽燧的「最近删除」里保留 {days} 天，可以恢复",
     deleted_for_good: "已彻底删除",
-    btn_cancel: "✖ 取消",
+    btn_cancel: "取消",
     btn_agent_test_ack: "👌 知道了，不再提醒",
     agent_test_acked: "好的，这次测试不再提醒。要恢复测试前的设置，在控制台「设置 → 设备」点「结束测试」",
     agent_test_nothing: "没有要确认的测试提醒",
-    btn_new: "✍️ 发短信",
+    btn_new: "发短信",
+    btn_back_to_draft: "返回草稿",
     btn_prev: "◀ 上一页",
     btn_next: "下一页 ▶",
-    btn_read_all: "✅ 全部标为已读",
-    btn_send_now: "📤 立即发送",
-    btn_edit_content: "✏️ 改内容",
-    btn_change_phone: "👤 换号码",
-    btn_inbox: "💬 会话",
-    btn_unread: "🔵 未读",
-    btn_status: "📡 状态",
-    wiz_phone:
-      "<b>发短信 · 第 1 步：收件人</b>\n\n当前区号：{country}\n直接发送本地号码、带 + 的国际号码，或联系人姓名。",
-    wiz_content: "<b>发短信 · 第 2 步：正文</b>\n\n收件人：{recipient}\n直接发送短信内容。",
-    wiz_confirm:
-      "<b>发短信 · 确认</b>\n\n收件人：{recipient}\n编码：{encoding} · {segments} 段\n\n<blockquote>{content}</blockquote>",
-    wiz_too_long: "<b>内容过长</b>\n\n需要 {segments} 段，CPE 单次最多 {max} 段，请精简后重发。",
-    wiz_no_contact: "没有匹配“{query}”的联系人，请直接输入号码。",
-    wiz_pick: "<b>选择收件人</b>",
-    wiz_cancelled: "<b>已取消</b>",
-    wiz_expired: "发送流程已过期，请重新开始。",
-    wiz_tap_confirm: "请点击上方「立即发送」或「取消」。",
-    country_switched: "已切换区号 {code}",
-    sending: "📤 正在发送至 {recipient}…",
-    sent_ok: "✅ <b>已发送</b> · {recipient}\n编码：{encoding} · {segments} 段",
-    sent_unknown: "📨 <b>已提交</b> · {recipient}\nCPE 未在超时内回报投递结果。",
-    sent_failed: "❌ <b>发送失败</b> · {recipient}\n错误码：<code>{code}</code>",
+    btn_read_all: "全部标为已读",
+    btn_send: "发送",
+    btn_edit_text: "改内容",
+    btn_change_number: "换号码",
+    btn_change_country: "更改区号",
+    btn_details: "详情",
+    btn_write_again: "再写一条",
+    btn_inbox: "会话",
+    btn_unread: "未读",
+    btn_status: "状态",
+    c_title_new: "<b>发短信</b>",
+    c_recipient_private: "输入号码或联系人姓名。",
+    c_recipient_group: "回复下面的提示，输入号码或联系人姓名。",
+    c_country: "本地号码按{country}发送。",
+    c_country_none: "还不知道默认区号：请输入带 + 的完整号码。",
+    c_country_pick: "选一个区号：",
+    c_pick: "选一个收件人：",
+    c_body_title: "<b>发给 {recipient}</b>",
+    c_body_private: "输入短信内容。",
+    c_body_group: "回复下面的提示，输入短信内容。",
+    c_body_old: "原来的内容：",
+    c_confirm_title: "<b>确认发送给 {recipient}</b>",
+    c_segments: "{segments} 段",
+    c_details: "编码 {encoding} · {chars} 个字符 · {segments} 段",
+    c_sending: "正在发送给 {recipient}…",
+    c_sent: "<b>已发送给 {recipient}</b>",
+    c_unknown:
+      "<b>已提交，结果未确认</b>\n发给 {recipient}。路由器没有在等待时间内说发出去没有。烽燧不会自动重发：在对话里看它有没有出现，再决定要不要重写一条。",
+    c_failed: "未能发送：{reason}",
+    c_failed_code: "未能发送：路由器报告错误 {code}",
+    c_cancelled: "已取消草稿。",
+    op_cancelled: "<b>已取消</b>",
+    c_expired: "草稿已过期，请重新开始：/new",
+    c_replaced: "这份草稿已被新的取代。",
+    c_moved: "草稿已移到下面。",
+    c_stale: "草稿已更新，请用最新的卡片。",
+    c_expired_short: "草稿已过期，请重新开始。",
+    c_busy: "这条正在发送，撤不回了；结果会写在卡片上。",
+    c_busy_new: "上一条还在发送，等它有结果再写新的。",
+    c_confirm_expired: "确认已过期：核对后再点一次「发送」。",
+    c_not_yours: "这是别人的草稿。",
+    c_none: "没有正在写的短信。",
+    c_bad_number: "“{input}”不是能发的号码。请输入本地号码、带 + 的国际号码，或联系人姓名。",
+    c_need_country: "还不知道默认区号：请输入带 + 的完整号码，或点「更改区号」选一个。",
+    c_no_contact: "没有叫“{query}”的联系人，请直接输入号码。",
+    c_too_long: "太长了：要 {segments} 段，路由器一次最多发 {max} 段。请精简后再输入。",
+    c_tap_confirm: "要改内容先点「改内容」；要发出，点「发送」。",
+    c_hint_grouped: "号码要连着写，中间不能有空格。号码有空格，或者内容以数字开头时，先发 <code>/new 号码</code>，再按提示输入内容。",
+    c_hint_contact: "快捷写法只认号码。要发给联系人，先发 /new，再输入名字。",
+    c_reply_lead: "回复此条消息",
+    c_prompt_recipient: "{lead}，输入收件人号码或联系人姓名。",
+    c_prompt_body: "{lead}，输入发给 {recipient} 的短信内容。",
+    c_placeholder_recipient: "号码或联系人",
+    c_placeholder_body: "短信内容",
     yielded: "⏸ 有人正在使用 CPE 官方后台，烽燧已礼貌让位，请稍后重试。",
     error: "⚠️ 操作失败：{error}",
     not_dialable: "<code>{phone}</code> 是服务号，无法直接回复。",
@@ -254,7 +301,7 @@ const TEXT = {
     status_mode_paused: "已暂停连接路由器（到时间自动恢复，也可以在控制台「设置 → 路由器」恢复）",
     status_line_sms: "💬 短信：未读 {unread} · 存储 {used}% · 会话 {threads}",
     status_line_session: "🛡 会话：{mode}",
-    cmd_new: "引导式发短信",
+    cmd_new: "发短信",
     cmd_inbox: "最近会话",
     cmd_unread: "未读短信",
     cmd_status: "信号与流量概况",
@@ -336,47 +383,80 @@ const TEXT = {
     reset_limited: "<b>Try again later</b>: at most 3 reset codes an hour.",
     auth_limited: "<b>Verification paused</b>\n\nToo many failures, try again in 10 minutes.",
     help:
-      "<b>FengSui · 5G CPE assistant</b>\n\n<b>SMS</b>\n/new guided send\n/inbox recent conversations\n/unread unread messages\n/chat <code>number</code> show a conversation\n/send <code>number text</code> quick send (with confirmation)\n/contacts <code>[query]</code> contact book\n/contact <code>number name</code> add a contact\n/sync sync now\n\n<b>Device</b>\n/status signal, traffic and SMS overview\n/alerts recent alerts\n/mute <code>30m|2h|1d|off</code> mute alerts\n\n<b>Cellular</b>\n/netmode network mode\n/airplane airplane mode\n/ussd <code>code</code> send a USSD code (a balance check, say)\n\n<b>Reply</b> to any SMS notification to answer it; send a <code>.vcf</code> file to import contacts.",
-    new_sms: "📩 <b>New SMS</b>",
+      "<b>FengSui · 5G CPE assistant</b>\n\n<b>SMS</b>\n/new write an SMS, or <code>/new number text</code> (/send works too). You confirm before anything is sent\n/cancel drop the SMS you are writing\n/inbox recent conversations\n/unread unread messages\n/chat <code>number</code> show a conversation\n/contacts <code>[query]</code> contact book\n/contact <code>number name</code> add a contact\n/sync sync now\n\n<b>Device</b>\n/status signal, traffic and SMS overview\n/alerts recent alerts\n/mute <code>30m|2h|1d|off</code> mute alerts\n\n<b>Cellular</b>\n/netmode network mode\n/airplane airplane mode\n/ussd <code>code</code> send a USSD code (a balance check, say)\n\n<b>Reply</b> to an SMS notification to answer it. In a group, write an SMS by replying to the bot's prompts. Send a <code>.vcf</code> file to import contacts.",
     firmware_prompt: "🤖 Hand this prompt to Claude Code (run it in the cpe-dash repository) to check the new firmware:",
-    otp: "🔑 Code <code>{code}</code>",
-    reply_hint: "<i>Reply to this message to write to {phone}; it goes out once you confirm</i>",
-    btn_read: "✅ Read",
-    btn_chat: "💬 Thread",
-    btn_delete: "🗑 Delete",
-    btn_delete_confirm: "⚠️ Confirm delete",
+    reply_hint: "<i>Reply to this message to write to {phone}; you confirm before it goes out</i>",
+    btn_read: "Mark as read",
+    read_done: "Marked as read",
+    btn_chat: "Conversation",
+    btn_more: "More",
+    btn_less: "Less",
+    btn_delete: "Delete",
+    btn_delete_confirm: "Confirm delete",
     deleted_to_trash: "Deleted: FengSui keeps it in Recently deleted for {days} days, where it can be restored",
     deleted_for_good: "Deleted for good",
-    btn_cancel: "✖ Cancel",
+    btn_cancel: "Cancel",
     btn_agent_test_ack: "👌 Got it, no more reminders",
     agent_test_acked: "OK, no more reminders for this test. To put back the settings from before it, choose “End test” under Settings → Device in the console",
     agent_test_nothing: "No test reminder is waiting for an answer",
-    btn_new: "✍️ New SMS",
+    btn_new: "New SMS",
+    btn_back_to_draft: "Back to draft",
     btn_prev: "◀ Prev",
     btn_next: "Next ▶",
-    btn_read_all: "✅ Mark all read",
-    btn_send_now: "📤 Send now",
-    btn_edit_content: "✏️ Edit text",
-    btn_change_phone: "👤 Change number",
-    btn_inbox: "💬 Inbox",
-    btn_unread: "🔵 Unread",
-    btn_status: "📡 Status",
-    wiz_phone:
-      "<b>New SMS · step 1: recipient</b>\n\nCountry code: {country}\nSend a local number, a +international number, or a contact name.",
-    wiz_content: "<b>New SMS · step 2: text</b>\n\nTo: {recipient}\nSend the message text.",
-    wiz_confirm:
-      "<b>New SMS · confirm</b>\n\nTo: {recipient}\nEncoding: {encoding} · {segments} segment(s)\n\n<blockquote>{content}</blockquote>",
-    wiz_too_long: "<b>Too long</b>\n\nNeeds {segments} segments; the CPE accepts at most {max}. Please shorten it.",
-    wiz_no_contact: "No contact matches “{query}”; send a number instead.",
-    wiz_pick: "<b>Choose a recipient</b>",
-    wiz_cancelled: "<b>Cancelled</b>",
-    wiz_expired: "This send flow expired, please start again.",
-    wiz_tap_confirm: "Tap “Send now” or “Cancel” above.",
-    country_switched: "Country code set to {code}",
-    sending: "📤 Sending to {recipient}…",
-    sent_ok: "✅ <b>Sent</b> · {recipient}\nEncoding: {encoding} · {segments} segment(s)",
-    sent_unknown: "📨 <b>Submitted</b> · {recipient}\nThe CPE did not report delivery before the timeout.",
-    sent_failed: "❌ <b>Send failed</b> · {recipient}\nError code: <code>{code}</code>",
+    btn_read_all: "Mark all as read",
+    btn_send: "Send",
+    btn_edit_text: "Edit text",
+    btn_change_number: "Change number",
+    btn_change_country: "Change country code",
+    btn_details: "Details",
+    btn_write_again: "Write another",
+    btn_inbox: "Inbox",
+    btn_unread: "Unread",
+    btn_status: "Status",
+    c_title_new: "<b>New SMS</b>",
+    c_recipient_private: "Send a number or a contact's name.",
+    c_recipient_group: "Reply to the prompt below with a number or a contact's name.",
+    c_country: "Local numbers go to {country}.",
+    c_country_none: "No default country code is known yet: send the full number with +.",
+    c_country_pick: "Pick a country code:",
+    c_pick: "Pick a recipient:",
+    c_body_title: "<b>To {recipient}</b>",
+    c_body_private: "Send the SMS text.",
+    c_body_group: "Reply to the prompt below with the SMS text.",
+    c_body_old: "The text so far:",
+    c_confirm_title: "<b>Send to {recipient}?</b>",
+    c_segments: "{segments} segments",
+    c_details: "{encoding} · {chars} characters · {segments} segment(s)",
+    c_sending: "Sending to {recipient}…",
+    c_sent: "<b>Sent to {recipient}</b>",
+    c_unknown:
+      "<b>Submitted; result unconfirmed</b>\nTo {recipient}. The router did not say in time whether it went out. FengSui does not send it again by itself: check the conversation for it before you write it again.",
+    c_failed: "Could not send: {reason}",
+    c_failed_code: "Could not send: the router reported error {code}",
+    c_cancelled: "Draft cancelled.",
+    op_cancelled: "<b>Cancelled</b>",
+    c_expired: "Draft expired. Start again: /new",
+    c_replaced: "A newer draft replaced this one.",
+    c_moved: "The draft moved down.",
+    c_stale: "Draft updated. Use the current card.",
+    c_expired_short: "Draft expired. Start again.",
+    c_busy: "It is being sent and cannot be taken back; the card will show the result.",
+    c_busy_new: "The last SMS is still being sent. Start a new one once it has a result.",
+    c_confirm_expired: "The confirmation expired: check it and tap Send again.",
+    c_not_yours: "This is someone else's draft.",
+    c_none: "You are not writing an SMS.",
+    c_bad_number: "“{input}” is not a number an SMS can go to. Send a local number, a +international number or a contact's name.",
+    c_need_country: "No default country code is known yet: send the full number with +, or tap Change country code.",
+    c_no_contact: "No contact is called “{query}”; send the number instead.",
+    c_too_long: "Too long: it needs {segments} segments and the router sends at most {max} at a time. Shorten it and send it again.",
+    c_tap_confirm: "To change the text, tap Edit text first; to send it, tap Send.",
+    c_hint_grouped: "Write the number without spaces. When it has spaces, or the text starts with a digit, send <code>/new number</code> first and then the text.",
+    c_hint_contact: "The shortcut takes a number only. To write to a contact, send /new and then the name.",
+    c_reply_lead: "Reply to this message",
+    c_prompt_recipient: "{lead} with the recipient's number or a contact's name.",
+    c_prompt_body: "{lead} with the SMS text for {recipient}.",
+    c_placeholder_recipient: "Number or contact",
+    c_placeholder_body: "SMS text",
     yielded: "⏸ Someone is using the CPE web admin; FengSui is yielding politely, try again later.",
     error: "⚠️ Failed: {error}",
     not_dialable: "<code>{phone}</code> is a service sender and cannot be replied to.",
@@ -416,7 +496,7 @@ const TEXT = {
     status_mode_paused: "The connection to the router is paused (it resumes by itself; or resume it in the console under Settings → Router)",
     status_line_sms: "💬 SMS: unread {unread} · storage {used}% · threads {threads}",
     status_line_session: "🛡 Session: {mode}",
-    cmd_new: "Guided SMS send",
+    cmd_new: "Write an SMS",
     cmd_inbox: "Recent conversations",
     cmd_unread: "Unread SMS",
     cmd_status: "Signal and traffic overview",
@@ -476,6 +556,9 @@ const TEXT = {
 } as const satisfies Record<SupportedLocale, Record<string, string>>;
 
 type TextKey = keyof (typeof TEXT)["en"];
+
+/** What a tap that does nothing says. */
+const TAP_REFUSAL_TEXT: Readonly<Record<ComposeTapRefusal, TextKey>> = { stale: "c_stale", expired: "c_expired_short", busy: "c_busy" };
 
 // ---------------------------------------------------------------------------------------------
 // Encrypted bot state (authorized chats, reply routing, alert mute)
@@ -730,18 +813,6 @@ export class TelegramStateStore {
 // Two-way bot
 // ---------------------------------------------------------------------------------------------
 
-interface WizardSession {
-  step: "phone" | "content" | "confirm";
-  countryCode: string;
-  phone?: string;
-  content?: string;
-  /** Bound into the confirm card's Send button, so an older card cannot send a newer draft. */
-  confirmToken?: string;
-  /** Until when that Send button works: two minutes, as every confirmation, whatever keeps the wizard open. */
-  confirmUntil?: number;
-  expiresAt: number;
-}
-
 export interface TelegramBotOptions {
   api: TelegramApi;
   core: Pick<FengSuiCore, "scheduler" | "monitor" | "controls">;
@@ -775,8 +846,8 @@ export interface TelegramBotOptions {
  * contact commands, device status, alert delivery with mute, and `.vcf` contact import.
  * Every CPE action goes through `SmsService` / the shared scheduler; reads come from caches.
  */
-/** Buttons that would write to the router (send, mark read, delete). */
-const WRITE_CALLBACKS: ReadonlySet<string> = new Set(["wizstart", "wizsend", "read", "readall", "del", "delok"]);
+/** Buttons that would write to the router (send, mark read, delete), or lead to a draft that would. */
+const WRITE_CALLBACKS: ReadonlySet<string> = new Set(["wizstart", "cs", "read", "nr", "readall", "del", "delok"]);
 
 /** The cellular cards' buttons: pick, confirm, cancel, and end a USSD session. */
 /**
@@ -833,7 +904,8 @@ export class TelegramBot implements NotificationChannel {
   /** Aborted by `stop()`: cuts the poll loop's backoff and standby pauses short. */
   #lifecycle: AbortController | null = null;
   #handlers = new Set<Promise<void>>();
-  #wizards = new Map<string, WizardSession>();
+  /** SMS drafts being written, one per chat, topic and person (in memory only: a restart forgets them). */
+  #compose = new ComposeRegistry();
   /** Cellular writes waiting for their confirm button, by one-time token (in memory only: a restart forgets them). */
   #pendingOps = new Map<string, PendingCellularOp>();
   /** The operator's USSD answers that await a reply, by `chat:message` (in memory only), until they expire. */
@@ -956,7 +1028,7 @@ export class TelegramBot implements NotificationChannel {
   /** Unlink one chat linked with /auth (one TELEGRAM_CHAT_IDS lists stays authorized); `false` when it was not linked. */
   unlinkChat(chatId: string): boolean {
     if (!this.state.unlink(chatId)) return false;
-    this.#wizards.delete(chatId);
+    this.#compose.dropChat(chatId);
     this.#log("[telegram] unlinked a chat from the console");
     return true;
   }
@@ -993,30 +1065,65 @@ export class TelegramBot implements NotificationChannel {
 
   // ----------------------------------------------------------------- notification channel
 
+  /**
+   * A new SMS, one notification each: its code and who sent it first when it has one code to copy, else its text
+   * first; who sent it and when come last (`telegram-layout.ts`). Buttons: the conversation, and More for marking
+   * it read or deleting it. A reply to the notification writes to the sender, behind a confirmation.
+   */
   async notifySms(message: EnrichedSmsMessage): Promise<void> {
-    const lines = [this.#tx("new_sms"), "", this.#senderLine(message), `⏱ ${escapeTelegramHtml(message.date)}`];
-    if (message.verificationCode) lines.push(this.#tx("otp", { code: message.verificationCode }));
-    lines.push("", `<blockquote>${escapeTelegramHtml(truncate(message.content, 3000))}</blockquote>`);
+    const source = smsSourceLabel(
+      {
+        contactName: message.contact?.name ?? null,
+        number: message.sender.e164 ?? message.phone,
+        alphanumeric: message.sender.type === "alphanumeric",
+        brandClaim: message.sender.brandHint ?? null,
+      },
+      this.locale
+    );
+    const html = smsNotificationHtml({
+      content: message.content,
+      code: message.verificationCode,
+      source,
+      time: smsTimeLabel(message.date, new Date(this.#now())),
+      locale: this.locale,
+    });
     // Where the gate refuses SMS writes (a model nobody verified without them, or with them turned off), a message can be read, not answered: no reply, read or delete
     const writable = this.#readOnlyModel() === null;
-    // Nor is a button offered for what the router's interface has no way to do (send; delete one message)
-    const abilities = this.sms?.abilities ?? null;
-    const canSend = abilities?.send !== false;
-    const canDelete = (abilities?.delete ?? "message") === "message";
+    // Nor is a reply taken where the router's interface has no way to send
+    const canSend = this.sms?.abilities?.send !== false;
     const replyPhone = writable && canSend && message.sender.dialable ? (message.sender.e164 ?? message.phone) : null;
-    if (replyPhone) lines.push(this.#tx("reply_hint", { phone: replyPhone }));
-
-    const row: InlineButton[] = [];
-    const readCb = callbackData("read", message.uid);
-    const chatCb = callbackData("chat", message.threadKey);
-    const delCb = callbackData("del", message.uid);
-    if (writable && message.isUnread && readCb) row.push({ text: this.#tx("btn_read"), callback_data: readCb });
-    if (chatCb) row.push({ text: this.#tx("btn_chat"), callback_data: chatCb });
-    if (writable && canDelete && delCb) row.push({ text: this.#tx("btn_delete"), callback_data: delCb });
-
+    const keyboard = this.#smsKeyboard(message, false);
     for (const chatId of this.state.authorizedChats(this.allowedChatIds)) {
-      await this.#deliver({ chatId, html: lines.join("\n"), keyboard: { inline_keyboard: [row] }, replyPhone: replyPhone ?? undefined });
+      await this.#deliver({ chatId, html, ...(keyboard ? { keyboard } : {}), replyPhone: replyPhone ?? undefined });
     }
+  }
+
+  /**
+   * A notification's buttons: the conversation and More, or (`expanded`) what More holds: mark it read while it is
+   * unread, and delete it where the router deletes one message. Only what this router lets FengSui do is offered.
+   */
+  #smsKeyboard(message: { uid: string; threadKey: string; isUnread: boolean }, expanded: boolean): InlineKeyboard | undefined {
+    const writable = this.#readOnlyModel() === null;
+    const canDelete = (this.sms?.abilities?.delete ?? "message") === "message";
+    const more: InlineButton[] = [];
+    const readCb = callbackData("nr", message.uid);
+    const delCb = callbackData("del", message.uid);
+    if (writable && message.isUnread && readCb) more.push({ text: this.#tx("btn_read"), callback_data: readCb });
+    if (writable && canDelete && delCb) more.push({ text: this.#tx("btn_delete"), callback_data: delCb });
+    const chatCb = callbackData("chat", message.threadKey);
+    const toggle = callbackData(expanded ? "less" : "more", message.uid);
+    const row: InlineButton[] = chatCb ? [{ text: this.#tx("btn_chat"), callback_data: chatCb }] : [];
+    if (more.length > 0 && toggle) row.push({ text: this.#tx(expanded ? "btn_less" : "btn_more"), callback_data: toggle });
+    const rows = expanded && more.length > 0 ? [more, row] : [row];
+    return row.length > 0 ? { inline_keyboard: rows } : undefined;
+  }
+
+  /** The notification buttons of a message FengSui keeps, as they are now (none when it is gone). */
+  #smsKeyboardOf(uid: string, expanded: boolean): InlineKeyboard {
+    const sms = this.sms;
+    const record = sms?.mirror.findByUids([uid])[0];
+    if (!sms || !record) return { inline_keyboard: [] };
+    return this.#smsKeyboard({ uid, threadKey: canonicalThreadKey(record.phone, sms.defaultCountryCode), isUnread: record.isUnread }, expanded) ?? { inline_keyboard: [] };
   }
 
   async notifyAlert(alert: AlertEventRecord): Promise<void> {
@@ -1273,39 +1380,40 @@ export class TelegramBot implements NotificationChannel {
     }
     if (!text) return;
 
-    if (!text.startsWith("/") && msg.reply_to_message?.message_id !== undefined && this.#ussdThreadOpen(chatId, msg.reply_to_message.message_id)) {
+    const replyTo = msg.reply_to_message?.message_id;
+    // The draft this person writes in this topic (in a private chat, the chat's own)
+    const scope = this.#scopeOf(to, msg.from?.id);
+    if (!text.startsWith("/") && replyTo !== undefined && this.#ussdThreadOpen(chatId, replyTo)) {
       await this.#cmdUssd(to, text, "reply");
       return;
     }
-    if (!text.startsWith("/") && msg.reply_to_message?.message_id !== undefined) {
-      const target = this.state.replyTarget(chatId, msg.reply_to_message.message_id);
+    if (!text.startsWith("/") && replyTo !== undefined) {
+      const target = this.state.replyTarget(chatId, replyTo);
       if (target) {
-        // Like /send and the wizard: the reply is shown on a confirmation card and goes out only on its Send button
+        // Like /new and /send: the reply is shown on a confirmation card and goes out only on its Send button
         if (await this.#refuseReadOnly(to)) return;
-        const wiz = this.#newWizard(chatId);
-        wiz.phone = target;
-        await this.#showConfirm(to, wiz, text);
+        await this.#startDraft(to, scope, target, text, msg.message_id);
         return;
       }
     }
-    if (!text.startsWith("/") && this.#wizard(chatId)) {
-      await this.#handleWizardInput(to, text);
-      return;
-    }
+    // A draft takes what its person sends in a private chat, and in a group only a reply to its prompt or its card
+    if (!text.startsWith("/") && (await this.#composeInput(to, scope, text, replyTo, msg.message_id))) return;
 
     const match = text.match(/^\/([A-Za-z0-9_]{1,32})(?:@\S+)?(?:\s+([\s\S]*))?$/);
     if (!match) {
-      if (privateChat) await this.#send(to, this.#tx("help"), this.#newSmsKeyboard());
+      if (privateChat) await this.#send(to, this.#tx("help"), this.#newSmsKeyboard(scope));
       return;
     }
     const command = (match[1] ?? "").toLowerCase();
     const rest = (match[2] ?? "").trim();
-    if (command !== "cancel") this.#wizards.delete(chatId);
-    await this.#dispatchCommand(to, command, rest);
+    // Another command leaves a draft as it is: /new or /help takes the writer back to it
+    await this.#dispatchCommand(to, command, rest, scope, msg.message_id);
   }
 
   /** A linked group became a supergroup: Telegram tells both chats, so the second notice finds nothing to move. */
   #migrateChat(from: string, to: string): void {
+    // A draft belongs to the chat it was written in
+    this.#compose.dropChat(from);
     if (this.state.moveChat(from, to)) {
       // What waited for the old chat (an outage) goes to the new one, rather than failing the authorisation check
       for (const pending of this.#outbox) if (pending.chatId === from) pending.chatId = to;
@@ -1315,11 +1423,11 @@ export class TelegramBot implements NotificationChannel {
     }
   }
 
-  async #dispatchCommand(to: ReplyTo, command: string, rest: string): Promise<void> {
+  async #dispatchCommand(to: ReplyTo, command: string, rest: string, scope: ComposeScope, sourceMessageId: number | undefined): Promise<void> {
     switch (command) {
       case "start":
       case "help":
-        return await this.#reply(to, "help", undefined, this.#newSmsKeyboard());
+        return await this.#reply(to, "help", undefined, this.#newSmsKeyboard(scope));
       case "status":
         return await this.#cmdStatus(to);
       case "alerts":
@@ -1333,8 +1441,7 @@ export class TelegramBot implements NotificationChannel {
       case "ussd":
         return await this.#cmdUssd(to, rest, "send");
       case "cancel":
-        this.#wizards.delete(to.chatId);
-        return await this.#reply(to, "wiz_cancelled");
+        return await this.#cancelDraft(to, scope);
     }
     const sms = this.sms;
     if (!sms) {
@@ -1344,15 +1451,14 @@ export class TelegramBot implements NotificationChannel {
     if ((command === "new" || command === "send") && (await this.#refuseReadOnly(to))) return;
     switch (command) {
       case "new":
-        return await this.#startWizard(to);
+      case "send":
+        return await this.#cmdNew(to, scope, rest, sourceMessageId);
       case "inbox":
         return await this.#cmdInbox(to, sms, Number.parseInt(rest || "1", 10) || 1);
       case "unread":
         return await this.#cmdUnread(to, sms);
       case "chat":
         return await this.#cmdChat(to, sms, rest);
-      case "send":
-        return await this.#cmdSend(to, rest);
       case "contacts":
         return await this.#cmdContacts(to, sms, rest);
       case "contact":
@@ -1411,39 +1517,21 @@ export class TelegramBot implements NotificationChannel {
       switch (action) {
         case "wizstart":
           await answer();
-          return await this.#startWizard(to);
-        case "wizcancel":
-          this.#wizards.delete(chatId);
-          await answer(this.#plain("wiz_cancelled"));
-          if (messageId !== undefined) await this.#edit(chatId, messageId, this.#tx("wiz_cancelled"));
+          return await this.#resumeOrStart(to, this.#scopeOf(to, cq.from?.id), undefined);
+        case "cs":
+          // Checked and acted on before anything is awaited: a second tap finds the draft changed or being sent
+          return await this.#composeTap(to, sms, this.#scopeOf(to, cq.from?.id), arg, messageId, answer);
+        case "more":
+        case "less":
+          await answer();
+          if (messageId !== undefined) await this.#setButtons(chatId, messageId, this.#smsKeyboardOf(arg, action === "more"));
           return;
-        case "wizcc": {
-          const wiz = this.#wizard(chatId) ?? this.#newWizard(chatId);
-          wiz.countryCode = getCountryByDialCode(arg)?.code ?? wiz.countryCode;
-          wiz.step = "phone";
-          await answer(this.#plain("country_switched", { code: wiz.countryCode }));
-          if (messageId !== undefined) await this.#edit(chatId, messageId, this.#wizardPhonePrompt(wiz), this.#countryKeyboard(wiz.countryCode));
+        case "nr":
+          // A notification's "Mark as read": the conversation stays one tap away
+          await sms.markRead({ uids: [arg] });
+          await answer(this.#plain("read_done"));
+          if (messageId !== undefined) await this.#setButtons(chatId, messageId, this.#smsKeyboardOf(arg, false));
           return;
-        }
-        case "wizpick":
-          await answer();
-          return await this.#advanceToContent(to, arg);
-        case "wizback": {
-          await answer();
-          const wiz = this.#wizard(chatId);
-          if (arg === "content" && wiz?.phone) return await this.#advanceToContent(to, wiz.phone);
-          return await this.#startWizard(to, wiz?.countryCode);
-        }
-        case "wizsend": {
-          const wiz = this.#wizard(chatId);
-          if (!wiz?.phone || !wiz.content || wiz.step !== "confirm" || arg !== wiz.confirmToken || this.#now() > (wiz.confirmUntil ?? 0)) {
-            await answer(this.#plain("wiz_expired"), true);
-            return;
-          }
-          this.#wizards.delete(chatId);
-          await answer();
-          return await this.#executeSend(to, wiz.phone, wiz.content, messageId);
-        }
         case "read":
           await sms.markRead({ uids: [arg] });
           await answer(this.#plain("btn_read"));
@@ -1464,6 +1552,10 @@ export class TelegramBot implements NotificationChannel {
         case "inbox":
           await answer();
           return await this.#cmdInbox(to, sms, Number.parseInt(arg || "1", 10) || 1);
+        case "page":
+          // Paging turns the list it is on, rather than adding a list per page
+          await answer();
+          return await this.#cmdInbox(to, sms, Number.parseInt(arg || "1", 10) || 1, messageId);
         case "unread":
           await answer();
           return await this.#cmdUnread(to, sms);
@@ -1502,11 +1594,14 @@ export class TelegramBot implements NotificationChannel {
           if (messageId !== undefined) await this.#clearButtons(chatId, messageId);
           return;
         }
-        case "delno":
+        case "delno": {
+          const op = this.#pendingOps.get(arg);
           this.#pendingOps.delete(arg);
           await answer(this.#plain("btn_cancel"));
-          if (messageId !== undefined) await this.#clearButtons(chatId, messageId);
+          // Back to the notification's own buttons; nothing to restore once the confirmation is gone
+          if (messageId !== undefined) await this.#setButtons(chatId, messageId, op?.chatId === chatId && op.kind === "sms_delete" ? this.#smsKeyboardOf(op.uid, false) : { inline_keyboard: [] });
           return;
+        }
         default:
           await answer();
       }
@@ -1739,7 +1834,7 @@ export class TelegramBot implements NotificationChannel {
     if (action === "opno") {
       this.#pendingOps.delete(arg);
       await answer(this.#plain("btn_cancel"));
-      return await card(this.#tx("wiz_cancelled"));
+      return await card(this.#tx("op_cancelled"));
     }
     if (action === "nm" || action === "ap") {
       const mode = action === "nm" ? this.#checked("networkMode", { mode: arg }) : null;
@@ -1811,7 +1906,7 @@ export class TelegramBot implements NotificationChannel {
     return this.#describeError(err);
   }
 
-  async #cmdInbox(to: ReplyTo, sms: SmsService, page: number): Promise<void> {
+  async #cmdInbox(to: ReplyTo, sms: SmsService, page: number, editMessageId?: number): Promise<void> {
     const threads = sms.listThreads();
     if (threads.length === 0) return await this.#reply(to, "inbox_empty", undefined, this.#newSmsKeyboard());
     const pages = Math.max(1, Math.ceil(threads.length / INBOX_PAGE_SIZE));
@@ -1839,9 +1934,10 @@ export class TelegramBot implements NotificationChannel {
     }
     if (row.length > 0) keyboard.push(row);
     const nav: InlineButton[] = [];
-    if (current > 1) nav.push({ text: this.#tx("btn_prev"), callback_data: `inbox:${current - 1}` });
-    if (current < pages) nav.push({ text: this.#tx("btn_next"), callback_data: `inbox:${current + 1}` });
+    if (current > 1) nav.push({ text: this.#tx("btn_prev"), callback_data: `page:${current - 1}` });
+    if (current < pages) nav.push({ text: this.#tx("btn_next"), callback_data: `page:${current + 1}` });
     if (nav.length > 0) keyboard.push(nav);
+    if (editMessageId !== undefined) return await this.#edit(to.chatId, editMessageId, lines.join("\n"), { inline_keyboard: keyboard });
     await this.#send(to, lines.join("\n"), { inline_keyboard: keyboard });
   }
 
@@ -1856,7 +1952,7 @@ export class TelegramBot implements NotificationChannel {
       for (const m of unread.slice(-3)) {
         lines.push(
           `<i>${escapeTelegramHtml(m.date)}</i> ${escapeTelegramHtml(truncate(m.content.replace(/\s+/g, " "), 120))}` +
-            (m.verificationCode ? ` · 🔑 <code>${escapeTelegramHtml(m.verificationCode)}</code>` : "")
+            (m.verificationCode ? ` · <code>${escapeTelegramHtml(m.verificationCode)}</code>` : "")
         );
       }
       lines.push("");
@@ -1891,16 +1987,6 @@ export class TelegramBot implements NotificationChannel {
       readCb ? { inline_keyboard: [[{ text: this.#tx("btn_read"), callback_data: readCb }]] } : undefined
     );
     if (replyPhone && sent.message_id) this.state.bindReply(to.chatId, sent.message_id, replyPhone);
-  }
-
-  async #cmdSend(to: ReplyTo, rest: string): Promise<void> {
-    const match = rest.match(/^(\S+)\s+([\s\S]+)$/);
-    if (!match?.[1] || !match[2]) return await this.#startWizard(to);
-    const resolved = resolveRecipientPhone(match[1], this.defaultCountryCode);
-    if (!resolved.ok) return await this.#reply(to, "error", { error: resolved.error });
-    const wiz = this.#newWizard(to.chatId);
-    wiz.phone = resolved.phone;
-    await this.#showConfirm(to, wiz, match[2]);
   }
 
   async #cmdContacts(to: ReplyTo, sms: SmsService, query: string): Promise<void> {
@@ -1954,185 +2040,482 @@ export class TelegramBot implements NotificationChannel {
     }
   }
 
-  // ----------------------------------------------------------------- guided send wizard
+  // ----------------------------------------------------------------- writing an SMS: one card per draft
 
-  #newWizard(chatId: string, countryCode = this.defaultCountryCode): WizardSession {
-    const wiz: WizardSession = { step: "phone", countryCode, expiresAt: this.#now() + WIZARD_TTL_MS };
-    this.#wizards.set(chatId, wiz);
-    return wiz;
+  /**
+   * Whose draft a message or a tap is about: the chat, the topic the bot answers it in, and the person (in a private
+   * chat, the chat itself: its one person, whether or not Telegram names them).
+   */
+  #scopeOf(to: ReplyTo, userId: number | string | undefined): ComposeScope {
+    const link = this.state.groupLink(to.chatId);
+    const privateChat = chatKind(to.chatId) === "private";
+    return { chatId: to.chatId, topic: link ? link.threadId : to.topic, actorId: privateChat ? to.chatId : String(userId ?? "") };
   }
 
-  #wizard(chatId: string): WizardSession | null {
-    const wiz = this.#wizards.get(chatId);
-    if (!wiz) return null;
-    if (this.#now() > wiz.expiresAt) {
-      this.#wizards.delete(chatId);
-      return null;
+  /** The live draft of a scope; one found past its time is ended on its card. */
+  #liveDraft(scope: ComposeScope): ComposeDraft | null {
+    const { draft, expired } = this.#compose.lookup(scope, this.#now());
+    if (expired) void this.#refresh(expired);
+    return draft;
+  }
+
+  /** /new and /send: without arguments, back to the draft (or a new one); `number` or `number text` start one there. */
+  async #cmdNew(to: ReplyTo, scope: ComposeScope, rest: string, sourceMessageId: number | undefined): Promise<void> {
+    if (rest === "") return await this.#resumeOrStart(to, scope, sourceMessageId);
+    // `rest` is trimmed: the number, then (after any spaces or lines) the text as written
+    const space = rest.search(/\s/);
+    const token = space < 0 ? rest : rest.slice(0, space);
+    const body = space < 0 ? null : rest.slice(space).replace(/^\s+/, "");
+    // The shortcut takes one number written without spaces: a name, or a number in groups, goes through the card
+    if (/[^\d+()\-.]/.test(token)) return await this.#reply(to, "c_hint_contact");
+    // Text starting with digits cannot be told from the rest of a number: never send a number's tail as the text
+    if (body !== null && /^[\d+()\-.]+(?:\s|$)/.test(body)) return await this.#reply(to, "c_hint_grouped");
+    const country = this.defaultCountryCode;
+    const resolved = resolveRecipientPhone(token, country);
+    if (!resolved.ok) {
+      const refused = this.#numberRefusal(token, country);
+      return await this.#reply(to, refused.key, refused.params);
     }
-    wiz.expiresAt = this.#now() + WIZARD_TTL_MS;
-    return wiz;
+    await this.#startDraft(to, scope, resolved.phone, body, sourceMessageId);
   }
 
-  async #startWizard(to: ReplyTo, countryCode?: string): Promise<void> {
-    const wiz = this.#newWizard(to.chatId, countryCode);
-    await this.#send(to, this.#wizardPhonePrompt(wiz), this.#countryKeyboard(wiz.countryCode));
+  /** Why a typed number is refused: no country to read a local number in, or not a number at all. */
+  #numberRefusal(input: string, country: string): ComposeNotice & { key: TextKey } {
+    const local = !/^\s*(?:\+|00)/.test(input) && !/^\d{3,6}$/.test(input.replace(/[\s()\-.]/g, ""));
+    return !country && local ? { key: "c_need_country" } : { key: "c_bad_number", params: { input: truncate(input, 40) } };
   }
 
-  #wizardPhonePrompt(wiz: WizardSession): string {
-    const country = getCountryByDialCode(wiz.countryCode);
-    const label = country ? `${country.flag} ${this.locale === "en" ? country.nameEn : country.nameZh} (${country.code})` : wiz.countryCode;
-    return this.#tx("wiz_phone", { country: label });
+  /** Back to this person's draft in this topic (on a new card at the bottom), or a new one at the recipient. */
+  async #resumeOrStart(to: ReplyTo, scope: ComposeScope, sourceMessageId: number | undefined): Promise<void> {
+    const draft = this.#liveDraft(scope);
+    if (draft?.phase === "submitting") return await this.#reply(to, "c_busy_new");
+    if (!draft) return await this.#startDraft(to, scope, null, null, sourceMessageId);
+    // The card moves down: the old one says so and acts no more, and the prompt is asked again
+    const old = draft.panelMessageId;
+    this.#compose.change(draft, this.#now(), { notice: draft.notice });
+    if (old !== null) void this.#edit(to.chatId, old, this.#tx("c_moved"), { inline_keyboard: [] });
+    draft.panelMessageId = null;
+    await this.#showNewCard(to, draft, sourceMessageId);
   }
 
-  #countryKeyboard(active: string): InlineKeyboard {
-    // The country numbers are read in (the SIM's, or the one tapped) comes first when it is not a quick pick
-    const codes = (QUICK_COUNTRIES as ReadonlyArray<string>).includes(active) || !getCountryByDialCode(active) ? QUICK_COUNTRIES : [active, ...QUICK_COUNTRIES];
-    const buttons = codes.map((code) => {
-      const c = getCountryByDialCode(code);
-      return { text: `${c?.flag ?? ""} ${code}${code === active ? " ✓" : ""}`, callback_data: `wizcc:${code}` };
+  /**
+   * A new draft for this scope, replacing the one it has (whose card says so), unless that one is being sent. It
+   * starts where what is known takes it: no number, the recipient; a number, the text; both, the confirmation.
+   */
+  async #startDraft(to: ReplyTo, scope: ComposeScope, phone: string | null, content: string | null, sourceMessageId: number | undefined): Promise<void> {
+    const segments = content === null ? 0 : detectSmsTextMode(content).segments;
+    const tooLong = segments > MAX_SMS_SEGMENTS;
+    const phase = phone === null ? "recipient" : content === null || tooLong ? "body" : "confirm";
+    const opened = this.#compose.open(scope, { countryCode: this.defaultCountryCode, phone, content, phase }, this.#now());
+    if (opened.busy) return await this.#reply(to, "c_busy_new");
+    if (tooLong) opened.draft.notice = { key: "c_too_long", params: { segments, max: MAX_SMS_SEGMENTS } };
+    if (opened.replaced) void this.#refresh(opened.replaced);
+    await this.#showNewCard(to, opened.draft, sourceMessageId);
+  }
+
+  /** Send the draft's card (and, in a group, its prompt); a change made meanwhile shows on it at once. */
+  async #showNewCard(to: ReplyTo, draft: ComposeDraft, sourceMessageId: number | undefined): Promise<void> {
+    const revision = draft.revision;
+    const view = this.#cardView(draft);
+    let sent: { message_id?: number };
+    try {
+      sent = await this.#send(to, view.html, view.keyboard);
+    } catch (err) {
+      // No card, no way to go on: the draft goes, and the person can start again
+      if (this.#compose.isLive(draft)) this.#compose.close(draft, { kind: "cancelled" });
+      throw err;
+    }
+    if (sent.message_id === undefined) return;
+    draft.panelMessageId = sent.message_id;
+    if (draft.revision !== revision || draft.ending !== null) await this.#refresh(draft);
+    await this.#prompt(to, draft, sourceMessageId);
+  }
+
+  /**
+   * In a group, a short prompt for the input the draft waits for: it opens a reply for its writer only (it answers
+   * their message, or mentions them), and only a reply to it (or to the card) feeds the draft. A private chat needs
+   * none: what its person sends is the input. Editing a card never opens a reply, so each new input gets a prompt.
+   */
+  async #prompt(to: ReplyTo, draft: ComposeDraft, sourceMessageId: number | undefined): Promise<void> {
+    // None while it shows contacts to tap
+    if (chatKind(draft.scope.chatId) === "private" || (draft.phase !== "recipient" && draft.phase !== "body") || draft.picks.length > 0 || !this.#compose.isLive(draft)) return;
+    const revision = draft.revision;
+    const actor = draft.scope.actorId;
+    const leadText = escapeTelegramHtml(this.#plain("c_reply_lead"));
+    const lead = /^\d{1,20}$/.test(actor) ? `<a href="tg://user?id=${actor}">${leadText}</a>` : leadText;
+    const html = interpolateTemplate(TEXT[this.locale][draft.phase === "recipient" ? "c_prompt_recipient" : "c_prompt_body"], {
+      lead,
+      recipient: escapeTelegramHtml(this.#recipientLabel(draft.phone ?? "")),
     });
-    return {
-      inline_keyboard: [buttons.slice(0, 3), buttons.slice(3), [{ text: this.#tx("btn_cancel"), callback_data: "wizcancel:1" }]],
+    const markup: ForceReplyMarkup = {
+      force_reply: true,
+      selective: true,
+      input_field_placeholder: this.#plain(draft.phase === "recipient" ? "c_placeholder_recipient" : "c_placeholder_body"),
     };
-  }
-
-  async #handleWizardInput(to: ReplyTo, text: string): Promise<void> {
-    const wiz = this.#wizard(to.chatId);
-    if (!wiz) return;
-    if (wiz.step === "phone") {
-      if (/[A-Za-z一-龥]/.test(text) && this.sms) {
-        const matches = this.sms.listContacts(text, 8);
-        const options = matches.flatMap((c) => c.phones.slice(0, 2).map((phone) => ({ name: c.name, phone })));
-        if (options.length === 0) {
-          await this.#send(to, this.#tx("wiz_no_contact", { query: text }), this.#countryKeyboard(wiz.countryCode));
-          return;
-        }
-        if (options.length === 1 && options[0]) return await this.#advanceToContent(to, options[0].phone);
-        const rows = options.flatMap((o) => {
-          const cb = callbackData("wizpick", o.phone);
-          return cb ? [[{ text: truncate(`${o.name} · ${o.phone}`, 40), callback_data: cb }]] : [];
-        });
-        rows.push([{ text: this.#tx("btn_cancel"), callback_data: "wizcancel:1" }]);
-        await this.#send(to, this.#tx("wiz_pick"), { inline_keyboard: rows.slice(0, 10) });
-        return;
-      }
-      // A wizard opened before the SIM's country was known takes it once it is (and never guesses before)
-      wiz.countryCode ||= this.defaultCountryCode;
-      const resolved = resolveRecipientPhone(text, wiz.countryCode);
-      if (!resolved.ok) {
-        await this.#send(to, this.#tx("error", { error: resolved.error }), this.#countryKeyboard(wiz.countryCode));
-        return;
-      }
-      return await this.#advanceToContent(to, resolved.phone);
+    try {
+      const sent = await this.#send(to, html, markup, sourceMessageId);
+      // A prompt that arrives after the draft moved on never takes input
+      if (draft.revision === revision && this.#compose.isLive(draft) && sent.message_id !== undefined) draft.promptMessageId = sent.message_id;
+    } catch (err) {
+      // The card says to reply, and a reply to the card is taken too
+      this.#log(`[telegram] could not post an SMS draft's prompt: ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (wiz.step === "content") return await this.#showConfirm(to, wiz, text);
-    await this.#send(to, this.#tx("wiz_tap_confirm"));
   }
 
-  async #advanceToContent(to: ReplyTo, phone: string): Promise<void> {
-    const wiz = this.#wizard(to.chatId) ?? this.#newWizard(to.chatId);
-    wiz.phone = phone;
-    wiz.step = "content";
-    await this.#send(to, this.#tx("wiz_content", { recipient: this.#recipientLabel(phone) }), {
-      inline_keyboard: [
-        [
-          { text: this.#tx("btn_change_phone"), callback_data: "wizback:phone" },
-          { text: this.#tx("btn_cancel"), callback_data: "wizcancel:1" },
-        ],
-      ],
-    });
+  /**
+   * Text for a draft: in a private chat whatever its person sends while it waits for input, in a group only a reply
+   * to its prompt or its card. `false` when the text is not the draft's (the message then goes on like the rest).
+   */
+  async #composeInput(to: ReplyTo, scope: ComposeScope, text: string, replyTo: number | undefined, sourceMessageId: number | undefined): Promise<boolean> {
+    const { draft, expired } = this.#compose.lookup(scope, this.#now());
+    const privateChat = chatKind(scope.chatId) === "private";
+    const mine = (d: ComposeDraft): boolean => privateChat || (replyTo !== undefined && (replyTo === d.promptMessageId || replyTo === d.panelMessageId));
+    if (expired) {
+      void this.#refresh(expired);
+      if (!draft && mine(expired)) {
+        await this.#reply(to, "c_expired");
+        return true;
+      }
+    }
+    if (!draft || draft.phase === "submitting" || !mine(draft)) return false;
+    const now = this.#now();
+    if (draft.phase === "confirm") {
+      // Typing never sends: the card says what to tap
+      draft.notice = { key: "c_tap_confirm" };
+      await this.#refresh(draft);
+      return true;
+    }
+    if (draft.phase === "body") {
+      const { segments } = detectSmsTextMode(text);
+      if (segments > MAX_SMS_SEGMENTS) {
+        draft.notice = { key: "c_too_long", params: { segments, max: MAX_SMS_SEGMENTS } };
+        await this.#refresh(draft);
+        return true;
+      }
+      this.#compose.change(draft, now, { phase: "confirm", content: text });
+      await this.#refresh(draft);
+      return true;
+    }
+    // The recipient: a contact's name, or a number (read in the country known now, if the draft opened before one was)
+    if (/[A-Za-z一-龥]/.test(text) && this.sms) {
+      const options = this.sms.listContacts(text, 8).flatMap((c) => c.phones.slice(0, 2).map((phone) => ({ name: c.name, phone })));
+      const only = options.length === 1 ? options[0] : undefined;
+      if (only) {
+        this.#compose.change(draft, now, { phase: draft.content === null ? "body" : "confirm", phone: only.phone });
+      } else if (options.length === 0) {
+        draft.notice = { key: "c_no_contact", params: { query: truncate(text, 40) } };
+      } else {
+        draft.picks = options.slice(0, 8);
+        draft.notice = null;
+      }
+    } else {
+      draft.countryCode ||= this.defaultCountryCode;
+      const resolved = resolveRecipientPhone(text, draft.countryCode);
+      if (resolved.ok) this.#compose.change(draft, now, { phase: draft.content === null ? "body" : "confirm", phone: resolved.phone });
+      else draft.notice = this.#numberRefusal(text, draft.countryCode);
+    }
+    await this.#refresh(draft);
+    await this.#prompt(to, draft, sourceMessageId);
+    return true;
   }
 
-  async #showConfirm(to: ReplyTo, wiz: WizardSession, content: string): Promise<void> {
-    const mode = detectSmsTextMode(content);
-    if (mode.segments > MAX_SMS_SEGMENTS) {
-      wiz.step = "content";
-      await this.#send(to, this.#tx("wiz_too_long", { segments: mode.segments, max: MAX_SMS_SEGMENTS }));
+  /** /cancel: the draft goes, its card and prompt act no more. One being sent cannot be taken back, and is not. */
+  async #cancelDraft(to: ReplyTo, scope: ComposeScope): Promise<void> {
+    const draft = this.#liveDraft(scope);
+    if (!draft) return await this.#reply(to, "c_none");
+    if (draft.phase === "submitting") return await this.#reply(to, "c_busy");
+    this.#compose.close(draft, { kind: "cancelled" });
+    void this.#refresh(draft);
+    await this.#reply(to, "c_cancelled");
+  }
+
+  /**
+   * A tap on a draft's card. Whose draft, which card and which revision are checked before anything is awaited, and
+   * Send takes the confirmation in the same step: a second tap, an update Telegram delivers again, an old card,
+   * another person or another topic finds it changed or being sent.
+   */
+  async #composeTap(
+    to: ReplyTo,
+    sms: SmsService,
+    scope: ComposeScope,
+    arg: string,
+    messageId: number | undefined,
+    answer: (text?: string, alert?: boolean) => Promise<unknown>
+  ): Promise<void> {
+    const tap = parseComposeCallback(arg);
+    if (!tap) {
+      await answer();
       return;
     }
-    wiz.step = "confirm";
-    wiz.content = content;
-    wiz.confirmToken = crypto.randomBytes(4).toString("hex");
-    wiz.confirmUntil = this.#now() + PENDING_OP_TTL_MS;
-    await this.#send(
-      to,
-      this.#tx("wiz_confirm", {
-        recipient: this.#recipientLabel(wiz.phone ?? ""),
-        encoding: mode.encoding,
-        segments: mode.segments,
-        content,
-      }),
-      {
-        inline_keyboard: [
-          [
-            { text: this.#tx("btn_send_now"), callback_data: `wizsend:${wiz.confirmToken}` },
-            { text: this.#tx("btn_edit_content"), callback_data: "wizback:content" },
-          ],
-          [
-            { text: this.#tx("btn_change_phone"), callback_data: "wizback:phone" },
-            { text: this.#tx("btn_cancel"), callback_data: "wizcancel:1" },
-          ],
-        ],
+    const now = this.#now();
+    const checked = this.#compose.checkTap(scope, { nonce: tap.nonce, revision: tap.revision, messageId }, now);
+    if (checked.refusal !== null) {
+      if (checked.ended) void this.#refresh(checked.ended);
+      const owner = this.#compose.ownerOf(tap.nonce);
+      await answer(this.#plain(owner !== null && owner !== scope.actorId ? "c_not_yours" : TAP_REFUSAL_TEXT[checked.refusal]), true);
+      return;
+    }
+    const draft = checked.draft;
+    switch (tap.op) {
+      case "send": {
+        const taken = this.#compose.consume(draft, now);
+        if (!taken) {
+          // The Send button of this revision is past its two minutes: a new one, for a new tap
+          this.#compose.change(draft, now, { notice: { key: "c_confirm_expired" } });
+          await answer(this.#plain("c_confirm_expired"), true);
+          return await this.#refresh(draft);
+        }
+        await answer();
+        return await this.#submit(sms, draft, taken.phone, taken.content);
       }
-    );
+      case "x":
+        this.#compose.close(draft, { kind: "cancelled" });
+        await answer(this.#plain("c_cancelled"));
+        return await this.#refresh(draft);
+      case "cc":
+        if (draft.phase !== "recipient") break;
+        draft.countryOpen = !draft.countryOpen;
+        await answer();
+        return await this.#refresh(draft);
+      case "ccs": {
+        const country = tap.arg !== null ? getCountryByDialCode(tap.arg) : null;
+        if (draft.phase !== "recipient" || !country) break;
+        this.#compose.change(draft, now, { countryCode: country.code });
+        await answer();
+        await this.#refresh(draft);
+        return await this.#prompt(to, draft, undefined);
+      }
+      case "pk": {
+        const pick = tap.arg !== null ? draft.picks[Number(tap.arg)] : undefined;
+        if (draft.phase !== "recipient" || !pick) break;
+        this.#compose.change(draft, now, { phase: draft.content === null ? "body" : "confirm", phone: pick.phone });
+        await answer();
+        await this.#refresh(draft);
+        return await this.#prompt(to, draft, undefined);
+      }
+      case "num":
+        // The text stays: a new number takes the draft back to its confirmation
+        this.#compose.change(draft, now, { phase: "recipient", phone: null });
+        await answer();
+        await this.#refresh(draft);
+        return await this.#prompt(to, draft, undefined);
+      case "txt":
+        if (draft.phone === null) break;
+        // The text so far stays on the card to read; the new text replaces it
+        this.#compose.change(draft, now, { phase: "body" });
+        await answer();
+        await this.#refresh(draft);
+        return await this.#prompt(to, draft, undefined);
+      case "info":
+        draft.details = !draft.details;
+        await answer();
+        return await this.#refresh(draft);
+    }
+    await answer(this.#plain("c_stale"), true);
   }
 
-  async #executeSend(to: ReplyTo, phone: string, content: string, editMessageId?: number): Promise<void> {
-    const sms = this.sms;
-    if (!sms) return await this.#reply(to, "sms_disabled");
-    if (await this.#refuseReadOnly(to)) return;
-    const recipient = this.#recipientLabel(phone);
-    let statusMessageId = editMessageId;
-    if (statusMessageId !== undefined) {
-      await this.#edit(to.chatId, statusMessageId, this.#tx("sending", { recipient }));
-    } else {
-      statusMessageId = (await this.#send(to, this.#tx("sending", { recipient }))).message_id;
-    }
-
-    let text: string;
+  /**
+   * Send what the person confirmed, once. Sent and failed-for-sure are told apart from "submitted, result
+   * unconfirmed": a send that may have gone out is never offered again as failed, never sent again by itself, and
+   * never shown as sent.
+   */
+  async #submit(sms: SmsService, draft: ComposeDraft, phone: string, content: string): Promise<void> {
+    void this.#refresh(draft);
     try {
-      const outcome = await sms.send({ phones: [phone], content, source: "telegram" });
-      const r = outcome.result;
-      text = r.ok
-        ? r.timedOutWaitingStatus
-          ? this.#tx("sent_unknown", { recipient })
-          : this.#tx("sent_ok", { recipient, encoding: r.encoding, segments: r.segments })
-        : this.#tx("sent_failed", { recipient, code: r.failCode ?? "unknown" });
+      const { result } = await sms.send({ phones: [phone], content, source: "telegram" });
+      if (result.ok && !result.timedOutWaitingStatus) this.#compose.close(draft, { kind: "sent", segments: result.segments });
+      else if (result.ok) this.#compose.close(draft, { kind: "unknown" });
+      else this.#compose.reopen(draft, this.#now(), { key: "c_failed_code", params: { code: result.failCode ?? "?" } });
     } catch (err) {
-      text = err instanceof BrowserSessionYieldedError ? this.#tx("yielded") : this.#tx("error", { error: this.#describeError(err) });
+      // Refused before anything went out (the gate, a pause, the person at the router's own page, the router saying no): the draft is back to confirm
+      const refusal = refusalOf(err);
+      if ((refusal !== null && refusal.errorCode !== "WRITE_OUTCOME_UNKNOWN") || err instanceof CpeApiError) {
+        this.#compose.reopen(draft, this.#now(), { key: "c_failed", params: { reason: this.#describeError(err) } });
+      } else {
+        this.#log(`[telegram] an SMS send ended without a result: ${err instanceof Error ? err.name : "error"}`);
+        this.#compose.close(draft, { kind: "unknown" });
+      }
     }
-    if (statusMessageId !== undefined) {
-      await this.#edit(to.chatId, statusMessageId, text);
-      this.state.bindReply(to.chatId, statusMessageId, phone);
-    } else {
-      await this.#send(to, text);
+    await this.#refresh(draft);
+    // A reply to a card that went (or may have gone) out writes to the same number, behind a confirmation
+    const kind = draft.ending?.kind;
+    if ((kind === "sent" || kind === "unknown") && draft.panelMessageId !== null) this.state.bindReply(draft.scope.chatId, draft.panelMessageId, phone);
+  }
+
+  /** The card of a draft as it stands: its phase, or how it ended. */
+  #cardView(draft: ComposeDraft): { html: string; keyboard: InlineKeyboard } {
+    const none: InlineKeyboard = { inline_keyboard: [] };
+    const recipient = this.#recipientLabel(draft.phone ?? "");
+    const notice = draft.notice ? `<i>${this.#tx(draft.notice.key as TextKey, draft.notice.params)}</i>` : null;
+    // A draft that went (or may have gone) out has its number (a short one): the conversation is a tap away
+    const chatRow: InlineButton[] = [{ text: this.#tx("btn_chat"), callback_data: `chat:${draft.phone ?? ""}` }];
+    const ending = draft.ending;
+    if (ending) {
+      switch (ending.kind) {
+        case "sent": {
+          const lines = [this.#tx("c_sent", { recipient })];
+          if (ending.segments > 1) lines.push(this.#tx("c_segments", { segments: ending.segments }));
+          return { html: lines.join("\n"), keyboard: { inline_keyboard: [[...chatRow, { text: this.#tx("btn_write_again"), callback_data: "wizstart:1" }]] } };
+        }
+        case "unknown":
+          return { html: this.#tx("c_unknown", { recipient }), keyboard: { inline_keyboard: [chatRow] } };
+        case "cancelled":
+          return { html: this.#tx("c_cancelled"), keyboard: none };
+        case "expired":
+          return { html: this.#tx("c_expired"), keyboard: none };
+        case "replaced":
+          return { html: this.#tx("c_replaced"), keyboard: none };
+      }
+    }
+    const cancel: InlineButton = { text: this.#tx("btn_cancel"), callback_data: composeCallback(draft, "x") };
+    const group = chatKind(draft.scope.chatId) === "group";
+    const text = draft.content ?? "";
+    const content = draft.content === null ? null : `<blockquote>${escapeTelegramHtml(text)}</blockquote>`;
+    switch (draft.phase) {
+      case "submitting":
+        return { html: this.#tx("c_sending", { recipient }), keyboard: none };
+      case "recipient": {
+        const country = getCountryByDialCode(draft.countryCode);
+        const lines = [this.#tx("c_title_new"), ...(notice ? [notice] : []), this.#tx(group ? "c_recipient_group" : "c_recipient_private")];
+        lines.push(
+          country
+            ? this.#tx("c_country", { country: this.locale === "en" ? `${country.nameEn} (${country.code})` : `${country.nameZh}（${country.code}）` })
+            : this.#tx("c_country_none")
+        );
+        if (content) lines.push(this.#tx("c_body_old"), content);
+        if (draft.picks.length > 0) {
+          lines.push(this.#tx("c_pick"));
+          const rows = draft.picks.map((pick, i) => [{ text: truncate(`${pick.name} · ${pick.phone}`, 40), callback_data: composeCallback(draft, "pk", i) }]);
+          return { html: lines.join("\n"), keyboard: { inline_keyboard: [...rows, [cancel]] } };
+        }
+        if (draft.countryOpen) {
+          lines.push(this.#tx("c_country_pick"));
+          // The country in use first when it is not a quick pick, marked
+          const active = draft.countryCode;
+          const codes = (QUICK_COUNTRIES as ReadonlyArray<string>).includes(active) || !country ? QUICK_COUNTRIES : [active, ...QUICK_COUNTRIES];
+          const buttons = codes
+            .map((code) => getCountryByDialCode(code))
+            .filter((c) => c !== null)
+            .map((c) => ({ text: `${c.flag} ${c.code}${c.code === active ? " ✓" : ""}`, callback_data: composeCallback(draft, "ccs", c.code) }));
+          return {
+            html: lines.join("\n"),
+            keyboard: { inline_keyboard: [buttons.slice(0, 3), buttons.slice(3), [{ text: this.#tx("btn_less"), callback_data: composeCallback(draft, "cc") }, cancel]] },
+          };
+        }
+        return { html: lines.join("\n"), keyboard: { inline_keyboard: [[{ text: this.#tx("btn_change_country"), callback_data: composeCallback(draft, "cc") }, cancel]] } };
+      }
+      case "body": {
+        const lines = [this.#tx("c_body_title", { recipient }), ...(notice ? [notice] : []), this.#tx(group ? "c_body_group" : "c_body_private")];
+        if (content) lines.push(this.#tx("c_body_old"), content);
+        return { html: lines.join("\n"), keyboard: { inline_keyboard: [[{ text: this.#tx("btn_change_number"), callback_data: composeCallback(draft, "num") }, cancel]] } };
+      }
+      case "confirm": {
+        // The whole text, as it will go out: four segments at most, so it always fits the card whole
+        const mode = detectSmsTextMode(text);
+        const lines = [this.#tx("c_confirm_title", { recipient }), ...(notice ? [notice] : []), `<blockquote>${escapeTelegramHtml(text)}</blockquote>`];
+        if (mode.segments > 1 && !draft.details) lines.push(this.#tx("c_segments", { segments: mode.segments }));
+        if (draft.details) lines.push(this.#tx("c_details", { encoding: mode.encoding, chars: Array.from(text).length, segments: mode.segments }));
+        return {
+          html: lines.join("\n"),
+          keyboard: {
+            inline_keyboard: [
+              [
+                { text: this.#tx("btn_send"), callback_data: composeCallback(draft, "send") },
+                { text: this.#tx("btn_edit_text"), callback_data: composeCallback(draft, "txt") },
+              ],
+              [
+                { text: this.#tx("btn_change_number"), callback_data: composeCallback(draft, "num") },
+                { text: this.#tx(draft.details ? "btn_less" : "btn_details"), callback_data: composeCallback(draft, "info") },
+                cancel,
+              ],
+            ],
+          },
+        };
+      }
+    }
+  }
+
+  /**
+   * Show the draft's current state on its card. Edits run one at a time and each shows the latest state, so an
+   * older edit that finishes late never puts back what a newer one replaced.
+   */
+  #refresh(draft: ComposeDraft): Promise<void> {
+    draft.dirty = true;
+    draft.rendering ??= this.#render(draft);
+    return draft.rendering;
+  }
+
+  /** The edits of one card, in turn, until it shows the latest state (a card not sent yet waits for its send). */
+  async #render(draft: ComposeDraft): Promise<void> {
+    // The caller keeps this promise before the first edit starts
+    await Promise.resolve();
+    try {
+      for (let messageId = draft.panelMessageId; draft.dirty && messageId !== null; messageId = draft.panelMessageId) {
+        draft.dirty = false;
+        await this.#editCard(draft, messageId, this.#cardView(draft));
+      }
+    } finally {
+      // Ended in the same step as the last look at `dirty`: a later change starts a new run
+      draft.rendering = null;
+    }
+  }
+
+  /**
+   * Edit a draft's card. Unchanged is done; a card that is gone is sent again once (for a draft still going, or a
+   * result to tell) and the draft follows the new card; a network error or a rate limit is tried twice more after a
+   * short wait; anything else is logged, and the draft keeps its state (no card is sent again blindly).
+   */
+  async #editCard(draft: ComposeDraft, messageId: number, view: { html: string; keyboard: InlineKeyboard }): Promise<void> {
+    const to: ReplyTo = { chatId: draft.scope.chatId, topic: draft.scope.topic };
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.api.call("editMessageText", {
+          chat_id: to.chatId,
+          message_id: messageId,
+          text: truncateTelegramHtml(view.html, MAX_TELEGRAM_TEXT),
+          parse_mode: "HTML",
+          link_preview_options: { is_disabled: true },
+          reply_markup: view.keyboard,
+        });
+        return;
+      } catch (err) {
+        const failure = editFailureOf(err);
+        if (failure === "unchanged") return;
+        const kind = draft.ending?.kind;
+        if (failure === "gone" && (kind === undefined || kind === "sent" || kind === "unknown")) {
+          try {
+            const sent = await this.#send(to, view.html, view.keyboard);
+            if (draft.panelMessageId === messageId && sent.message_id !== undefined) draft.panelMessageId = sent.message_id;
+          } catch (sendErr) {
+            this.#log(`[telegram] could not send an SMS draft's card again: ${sendErr instanceof Error ? sendErr.message : String(sendErr)}`);
+          }
+          return;
+        }
+        const waitSec = err instanceof TelegramApiError ? err.retryAfterSec : null;
+        if (failure === "transient" && attempt < 2 && (waitSec === null || waitSec <= 5)) {
+          await this.#pause((waitSec ?? 1) * 1000);
+          continue;
+        }
+        if (failure !== "gone") this.#log(`[telegram] could not update an SMS draft's card: ${err instanceof Error ? err.message : String(err)}`);
+        return;
+      }
     }
   }
 
   // ----------------------------------------------------------------- helpers
-
-  #senderLine(message: EnrichedSmsMessage): string {
-    const number = message.sender.e164 ?? message.phone;
-    const country = this.locale === "en" ? message.sender.countryEn : message.sender.countryZh;
-    const who = message.contact
-      ? `<b>${escapeTelegramHtml(message.contact.name)}</b> · ${escapeTelegramHtml(number)}`
-      : message.sender.brandHint && message.sender.type !== "alphanumeric"
-        ? // The text names the brand, not the network: a number can write "Bank:" whoever sends it, so the number leads and the brand is its claim (audit 3.7)
-          `<b>${escapeTelegramHtml(number)}</b> · ${escapeTelegramHtml(this.locale === "en" ? `says “${message.sender.brandHint}”` : `自称「${message.sender.brandHint}」`)}`
-        : `<b>${escapeTelegramHtml(number)}</b>`;
-    return `${who} ${message.sender.flag} ${escapeTelegramHtml(country)}`;
-  }
 
   #recipientLabel(phone: string): string {
     const contact = this.sms?.contacts.resolvePhone(phone);
     return contact ? `${contact.name} · ${phone}` : phone;
   }
 
-  #newSmsKeyboard(): InlineKeyboard | undefined {
+  /** New SMS (Back to draft while this person writes one here), the inbox, unread messages and the status. */
+  #newSmsKeyboard(scope?: ComposeScope): InlineKeyboard | undefined {
     if (!this.sms) return undefined;
+    const writing = scope !== undefined && this.#liveDraft(scope) !== null;
     return {
       inline_keyboard: [
-        ...(this.#readOnlyModel() === null ? [[{ text: this.#tx("btn_new"), callback_data: "wizstart:1" }]] : []),
+        ...(this.#readOnlyModel() === null ? [[{ text: this.#tx(writing ? "btn_back_to_draft" : "btn_new"), callback_data: "wizstart:1" }]] : []),
         [
           { text: this.#tx("btn_inbox"), callback_data: "inbox:1" },
           { text: this.#tx("btn_unread"), callback_data: "unread:1" },
@@ -2143,9 +2526,11 @@ export class TelegramBot implements NotificationChannel {
   }
 
   async #clearButtons(chatId: string, messageId: number): Promise<void> {
-    await this.api
-      .call("editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: { inline_keyboard: [] } })
-      .catch(() => undefined);
+    await this.#setButtons(chatId, messageId, { inline_keyboard: [] });
+  }
+
+  async #setButtons(chatId: string, messageId: number, keyboard: InlineKeyboard): Promise<void> {
+    await this.api.call("editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: keyboard }).catch(() => undefined);
   }
 
   /**
@@ -2192,7 +2577,6 @@ export class TelegramBot implements NotificationChannel {
   async #refuseReadOnly(to: ReplyTo): Promise<boolean> {
     const model = this.#readOnlyModel();
     if (model === null) return false;
-    this.#wizards.delete(to.chatId);
     await this.#reply(to, "read_only", { model });
     return true;
   }
@@ -2241,26 +2625,31 @@ export class TelegramBot implements NotificationChannel {
    * A group linked with a group code gets everything in the topic it was linked from; anywhere else
    * an answer goes to the topic of what it answers (`to.topic`), and a notification to none.
    */
-  async #send(to: ReplyTo, html: string, keyboard?: InlineKeyboard): Promise<{ message_id?: number }> {
+  async #send(to: ReplyTo, html: string, keyboard?: InlineKeyboard | ForceReplyMarkup, replyTo?: number): Promise<{ message_id?: number }> {
     const link = this.state.groupLink(to.chatId);
     const threadId = link ? link.threadId : to.topic;
-    const call = (thread: number | null): Promise<{ message_id?: number }> =>
+    const call = (thread: number | null, answering: number | undefined): Promise<{ message_id?: number }> =>
       this.api.call<{ message_id?: number }>("sendMessage", {
         chat_id: to.chatId,
         ...(thread !== null ? { message_thread_id: thread } : {}),
         text: truncateTelegramHtml(html, MAX_TELEGRAM_TEXT),
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true },
+        ...(answering !== undefined ? { reply_parameters: { message_id: answering, allow_sending_without_reply: true } } : {}),
         ...(keyboard ? { reply_markup: keyboard } : {}),
       });
     try {
-      return await call(threadId);
+      return await call(threadId, replyTo);
     } catch (err) {
-      // The forum topic was deleted or closed since: the group's General topic rather than nowhere
-      if (threadId === null || !isGoneTopicError(err)) throw err;
-      const sent = await call(null);
-      if (link) this.#leaveGoneTopic(to.chatId, threadId);
-      return sent;
+      if (threadId !== null && isGoneTopicError(err)) {
+        // The forum topic was deleted or closed since: the group's General topic rather than nowhere
+        const sent = await call(null, undefined);
+        if (link) this.#leaveGoneTopic(to.chatId, threadId);
+        return sent;
+      }
+      // A message it could not answer (or a Bot API server too old for replies of this kind): sent on its own
+      if (replyTo !== undefined && err instanceof TelegramApiError && err.errorCode === 400) return await call(threadId, undefined);
+      throw err;
     }
   }
 

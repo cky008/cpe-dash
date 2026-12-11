@@ -15,7 +15,8 @@ import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { SmsService } from "../src/sms/service.ts";
 import type { EnrichedSmsMessage } from "../src/sms/types.ts";
 import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.ts";
-import { DeviceNotIdentifiedError } from "../src/scheduler.ts";
+import { BrowserSessionYieldedError, DeviceNotIdentifiedError, SchedulerStoppedError } from "../src/scheduler.ts";
+import { CpeApiError } from "../src/session-errors.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
@@ -30,14 +31,27 @@ const HUMAN_LOGGED_IN = "<response><State>0</State><lockstatus>0</lockstatus><re
 interface TgCall {
   method: string;
   payload: Record<string, unknown>;
+  /** The ID Telegram gave a message the call sent. */
+  messageId?: number;
 }
+
+/** How Telegram answers an edit: a Bot API error, or no answer at all. */
+type EditFailure = { code: number; description: string; retryAfter?: number } | "network";
 
 function createFakeTelegram(opts: { updates?: TelegramUpdate[][]; vcf?: string; failPolls?: boolean; sendDelayMs?: number; rateLimitPolls?: number } = {}) {
   const calls: TgCall[] = [];
   /** Switch at run time: `"network"` fails every sendMessage like an unreachable host, a number is a Telegram error code. */
-  const failures: { send?: "network" | number } = {};
+  /** `sendIf`: only the messages it picks fail: `"network"` as an unreachable host, a number as Telegram refusing it. */
+  const failures: {
+    send?: "network" | number;
+    sendIf?: (payload: Record<string, unknown>) => "network" | number | false;
+    /** Holds a message's answer until the promise it gives settles. */
+    sendWait?: (payload: Record<string, unknown>) => Promise<void> | undefined;
+  } = {};
   /** Forum topics deleted or closed since: a sendMessage into one is refused the way Telegram does. */
   const goneTopics = new Set<number>();
+  /** Answers for the next editMessageText calls, in order (then they succeed). */
+  const editFailures: EditFailure[] = [];
   let completedSends = 0;
   let messageSeq = 100;
   const batches = [...(opts.updates ?? [])];
@@ -45,11 +59,25 @@ function createFakeTelegram(opts: { updates?: TelegramUpdate[][]; vcf?: string; 
     const url = new URL(String(input));
     if (url.pathname.includes("/file/")) return new Response(opts.vcf ?? "", { status: 200 });
     const method = url.pathname.split("/").pop() ?? "";
-    calls.push({ method, payload: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> });
+    const call: TgCall = { method, payload: JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown> };
+    calls.push(call);
     const ok = (result: unknown): Response => new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+    if (method === "editMessageText") {
+      const failure = editFailures.shift();
+      if (failure === "network") throw new TypeError("fetch failed");
+      if (failure) {
+        const parameters = failure.retryAfter !== undefined ? { parameters: { retry_after: failure.retryAfter } } : {};
+        return new Response(JSON.stringify({ ok: false, error_code: failure.code, description: failure.description, ...parameters }), { status: failure.code });
+      }
+      return ok(true);
+    }
     if (method === "sendMessage") {
-      if (failures.send === "network") throw new TypeError("fetch failed");
-      const thread = calls.at(-1)?.payload["message_thread_id"];
+      const forced = failures.sendIf?.(call.payload) ?? false;
+      if (failures.send === "network" || forced === "network") throw new TypeError("fetch failed");
+      if (forced !== false) {
+        return new Response(JSON.stringify({ ok: false, error_code: forced, description: "Bad Request: message to be replied not found" }), { status: forced });
+      }
+      const thread = call.payload["message_thread_id"];
       if (typeof thread === "number" && goneTopics.has(thread)) {
         return new Response(JSON.stringify({ ok: false, error_code: 400, description: "Bad Request: message thread not found" }), { status: 400 });
       }
@@ -60,8 +88,10 @@ function createFakeTelegram(opts: { updates?: TelegramUpdate[][]; vcf?: string; 
         return new Response(JSON.stringify({ ok: false, error_code: failures.send, description: "Forbidden: bot was blocked by the user" }), { status: failures.send });
       }
       if (opts.sendDelayMs) await new Promise((resolve) => setTimeout(resolve, opts.sendDelayMs));
+      await failures.sendWait?.(call.payload);
       completedSends += 1;
-      return ok({ message_id: ++messageSeq });
+      call.messageId = ++messageSeq;
+      return ok({ message_id: call.messageId });
     }
     if (method === "getFile") return ok({ file_path: "documents/contacts.vcf", file_size: (opts.vcf ?? "").length });
     if (method === "getMe") return ok({ id: 42, is_bot: true, username: "FengSuiBot" });
@@ -91,13 +121,31 @@ function createFakeTelegram(opts: { updates?: TelegramUpdate[][]; vcf?: string; 
     ((call?.payload["reply_markup"] as { inline_keyboard?: Array<Array<{ callback_data: string }>> } | undefined)?.inline_keyboard ?? [])
       .flat()
       .map((b) => b.callback_data);
+  /** What a chat shows last: a message sent or edited (text and buttons). */
+  const shown = (chatId: string) =>
+    calls.filter((c) => (c.method === "sendMessage" || c.method === "editMessageText") && c.payload["chat_id"] === chatId);
+  const latestText = (chatId: string) => String(shown(chatId).at(-1)?.payload["text"] ?? "");
+  /** The card of the SMS draft shown last in a chat: its text, buttons and message ID. */
+  const draftCard = (chatId: string) => {
+    // The newest message sent with a draft's buttons, as its latest send or edit shows it
+    const idOf = (c: TgCall): number | undefined => (c.method === "sendMessage" ? c.messageId : Number(c.payload["message_id"]));
+    const newest = shown(chatId).findLast((c) => c.method === "sendMessage" && buttons(c).some((data) => data.startsWith("cs:")));
+    const call = newest ? shown(chatId).findLast((c) => idOf(c) === newest.messageId) : undefined;
+    return { text: String(call?.payload["text"] ?? ""), buttons: buttons(call), messageId: (call && idOf(call)) ?? -1 };
+  };
+  /** The callback data of a draft card's button for `op` ("send", "x", "txt"…), as the card shows it last. */
+  const draftButton = (chatId: string, op: string) => draftCard(chatId).buttons.find((data) => new RegExp(`^cs:[^:]+:${op}(?::|$)`).test(data)) ?? "cs:missing";
   return {
     fetchImpl,
     calls,
     failures,
     goneTopics,
+    editFailures,
     sends,
     lastText,
+    latestText,
+    draftCard,
+    draftButton,
     buttons,
     completedSends: () => completedSends,
     of: (method: string) => calls.filter((c) => c.method === method),
@@ -119,6 +167,7 @@ function createBotFixture(
     country?: () => string;
     /** "Got it" under the AI agent test's reminder. */
     acknowledgeAgentTest?: () => boolean;
+    locale?: "en" | "zh-CN";
   } = {}
 ) {
   const mock = createMockSmsCpe({
@@ -160,7 +209,7 @@ function createBotFixture(
     allowedChatIds: opts.allowedChatIds ?? ["1001"],
     ...(opts.envGroupMembers ? { envGroupMembers: opts.envGroupMembers } : {}),
     defaultCountryCode: opts.country ?? "+353",
-    locale: "en",
+    locale: opts.locale ?? "en",
     now: () => clock,
     log: (line) => logs.push(line),
   });
@@ -179,9 +228,11 @@ function createBotFixture(
         ...(fromId !== undefined ? { from: { id: fromId } } : {}),
       },
     });
-  /** callback_data of the "Send now" button on the card last sent to this chat. */
-  const sendButton = (chatId: number): string =>
-    tg.buttons(tg.sends(String(chatId)).at(-1)).find((data) => data.startsWith("wizsend:")) ?? "wizsend:missing";
+  /** Tap the button `op` of the SMS draft card a chat shows last (`fromId`, `topic`: who taps, and where). */
+  const tap = (chatId: number, op: string, fromId?: number, topic?: number) => {
+    const card = tg.draftCard(String(chatId));
+    return callback(chatId, tg.draftButton(String(chatId), op), card.messageId, fromId, topic);
+  };
   return {
     mock,
     core,
@@ -194,7 +245,7 @@ function createBotFixture(
     logs,
     message,
     callback,
-    sendButton,
+    tap,
     advance: (ms: number) => {
       clock += ms;
     },
@@ -617,15 +668,14 @@ describe("TelegramBot", () => {
         assert.equal(fx.tg.sends("-1004").length, before + 1, `${command} answered`);
         assert.equal(lastTopic(), 77, command);
       }
-      // The send wizard and its confirmation stay in the topic, step by step
+      // A draft's card, its prompts and its confirmation stay in the topic, step by step
       await fx.message(-1004, "/new", topic);
       assert.equal(lastTopic(), 77, "/new");
-      await fx.message(-1004, "+353830000001", topic);
-      assert.match(fx.tg.lastText("-1004"), /step 2: text/);
-      assert.equal(lastTopic(), 77, "the content step");
-      await fx.message(-1004, "See you there", topic);
-      assert.match(fx.tg.lastText("-1004"), /New SMS · confirm/);
-      assert.equal(lastTopic(), 77, "the confirmation");
+      await fx.message(-1004, "+353830000001", { ...topic, reply_to_message: { message_id: fx.tg.sends("-1004").at(-1)!.messageId! } });
+      assert.match(fx.tg.draftCard("-1004").text, /^<b>To \+353830000001<\/b>/);
+      assert.equal(lastTopic(), 77, "the text's prompt");
+      await fx.message(-1004, "See you there", { ...topic, reply_to_message: { message_id: fx.tg.sends("-1004").at(-1)!.messageId! } });
+      assert.match(fx.tg.draftCard("-1004").text, /Send to \+353830000001\?/);
       // A button on a card in the topic answers there too
       await fx.callback(-1004, "status:1", 778, 1001, 77);
       assert.equal(lastTopic(), 77, "status button");
@@ -683,7 +733,7 @@ describe("TelegramBot", () => {
       fx.advance(60_000);
       await fx.message(2003, "/auth PAIR-CODE");
       await fx.message(2003, "+353830000001");
-      assert.doesNotMatch(fx.tg.lastText("2003"), /step 2: text/, "the old send did not come back with the new link");
+      assert.doesNotMatch(fx.tg.latestText("2003"), /<b>To \+353830000001<\/b>/, "the old draft did not come back with the new link");
       assert.equal(fx.bot.chatRecords().find((chat) => chat.chatId === "2003")?.linkedAtIso, iso(t0 + 180_000));
 
       // A supergroup migration keeps how and when the group was linked; a restart reads it all back
@@ -818,12 +868,11 @@ describe("TelegramBot", () => {
     const personal = announced.find((m) => m.phone === "+353830000001")!;
     await fx.bot.notifySms({ ...personal, contact: null, sender: { ...personal.sender, brandHint: "Revolut" } });
     const text = String(fx.tg.sends("1001")[0]?.payload["text"]);
-    assert.doesNotMatch(text, /<b>Revolut<\/b>/);
-    assert.match(text, /<b>\+353830000001<\/b> · says “Revolut”/);
+    assert.equal(text, "Dinner at 7?\n<i>+353830000001 · says “Revolut” · 10-29 18:00</i>");
     await fx.cleanup();
   });
 
-  it("delivers SMS cards with OTP, buttons and reply routing, then sends replies to the bound number", async () => {
+  it("puts a code and who sent it first, else the text first, with who and when last; buttons Conversation and More", async () => {
     const fx = createBotFixture();
     fx.state.authorize("1002");
     const announced: EnrichedSmsMessage[] = [];
@@ -833,24 +882,41 @@ describe("TelegramBot", () => {
     const personal = announced.find((m) => m.phone === "+353830000001")!;
     await fx.bot.notifySms(otp);
     await fx.bot.notifySms(personal);
+    await fx.bot.notifySms({ ...personal, contact: { name: "Aoife <3", phones: ["+353830000001"] } as unknown as EnrichedSmsMessage["contact"] });
 
-    const otpCard = fx.tg.sends("1001")[0];
-    assert.match(String(otpCard?.payload["text"]), /🔑 Code <code>482913<\/code>/);
-    assert.doesNotMatch(String(otpCard?.payload["text"]), /Reply to this message/);
-    assert.deepEqual(fx.tg.buttons(otpCard), [`read:${otp.uid}`, "chat:alpha:demobank", `del:${otp.uid}`]);
-    assert.equal(fx.tg.sends("1002").length, 2);
+    const [otpCard, personalCard, contactCard] = fx.tg.sends("1001");
+    // One message per SMS, to every linked chat; no header, country, emoji or reply hint
+    assert.equal(fx.tg.sends("1002").length, 3);
+    assert.equal(otpCard?.payload["text"], "<code>482913</code> · DemoBank\nYour verification code is 482913\n<i>10-29 09:00</i>");
+    assert.equal(personalCard?.payload["text"], "Dinner at 7?\n<i>+353830000001 · 10-29 18:00</i>");
+    assert.equal(contactCard?.payload["text"], "Dinner at 7?\n<i>Aoife &lt;3 · 10-29 18:00</i>");
+    for (const card of [otpCard, personalCard]) {
+      assert.deepEqual(card?.payload["link_preview_options"], { is_disabled: true });
+      assert.equal(card?.payload["parse_mode"], "HTML");
+    }
+    assert.deepEqual(fx.tg.buttons(otpCard), ["chat:alpha:demobank", `more:${otp.uid}`]);
 
-    const personalCard = fx.tg.sends("1001")[1]!;
-    assert.match(String(personalCard.payload["text"]), /Reply to this message to write to \+353830000001; it goes out once you confirm/);
-    const cardId = 100 + fx.tg.sends().indexOf(personalCard) + 1;
-    await fx.message(1001, "Thanks, see you!", { reply_to_message: { message_id: cardId } });
-    // A reply is shown on the confirmation card first, as /send is, and nothing goes out until Send is tapped
-    assert.match(fx.tg.lastText("1001"), /Thanks, see you!/);
+    // More holds Mark as read and Delete; Less puts the two buttons back
+    await fx.callback(1001, `more:${otp.uid}`, otpCard?.messageId);
+    const expanded = fx.tg.of("editMessageReplyMarkup").at(-1)?.payload["reply_markup"] as { inline_keyboard: Array<Array<{ callback_data: string }>> };
+    assert.deepEqual(expanded.inline_keyboard.map((row) => row.map((b) => b.callback_data)), [[`nr:${otp.uid}`, `del:${otp.uid}`], ["chat:alpha:demobank", `less:${otp.uid}`]]);
+    await fx.callback(1001, `less:${otp.uid}`, otpCard?.messageId);
+    assert.deepEqual(fx.tg.buttons(fx.tg.of("editMessageReplyMarkup").at(-1)), ["chat:alpha:demobank", `more:${otp.uid}`]);
+    // Marked read: the conversation stays, and More keeps Delete
+    await fx.callback(1001, `nr:${otp.uid}`, otpCard?.messageId);
+    assert.deepEqual(fx.mock.setReadBatches, [[40001]]);
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Marked as read/);
+    assert.deepEqual(fx.tg.buttons(fx.tg.of("editMessageReplyMarkup").at(-1)), ["chat:alpha:demobank", `more:${otp.uid}`]);
+    await fx.callback(1001, `more:${otp.uid}`, otpCard?.messageId);
+    assert.deepEqual(fx.tg.buttons(fx.tg.of("editMessageReplyMarkup").at(-1)), [`del:${otp.uid}`, "chat:alpha:demobank", `less:${otp.uid}`]);
+
+    // A reply to a notification opens a confirmation, and only Send sends it
+    await fx.message(1001, "Thanks, see you!", { reply_to_message: { message_id: personalCard!.messageId! } });
+    assert.match(fx.tg.draftCard("1001").text, /Send to \+353830000001\?[\s\S]*Thanks, see you!/);
     assert.deepEqual(fx.mock.sentRequests, []);
-    await fx.callback(1001, fx.sendButton(1001));
+    await fx.tap(1001, "send");
     assert.match(fx.mock.sentRequests[0] ?? "", /Thanks, see you!/);
-    const edits = fx.tg.of("editMessageText").map((c) => String(c.payload["text"]));
-    assert.ok(edits.some((t) => /✅ <b>Sent<\/b> · \+353830000001/.test(t)));
+    assert.match(fx.tg.draftCard("1001").text, /Sent to \+353830000001/);
     // An edited card shows no preview of a link in it, as a sent one does not (its text can come from third parties)
     for (const edit of fx.tg.of("editMessageText")) assert.deepEqual(edit.payload["link_preview_options"], { is_disabled: true });
 
@@ -858,6 +924,25 @@ describe("TelegramBot", () => {
     await fx.message(1001, "random chatter", { reply_to_message: { message_id: 9999 } });
     assert.match(fx.tg.lastText("1001"), /FengSui · 5G CPE assistant/);
     assert.equal(escapeTelegramHtml("<b>&"), "&lt;b&gt;&amp;");
+    await fx.cleanup();
+  });
+
+  it("delivers a new notification for every SMS while a draft is open, and never touches the draft's card", async () => {
+    const fx = createBotFixture();
+    const announced: EnrichedSmsMessage[] = [];
+    fx.service.on("sms:new", (m: EnrichedSmsMessage) => announced.push(m));
+    await fx.service.sync("full");
+    await fx.message(1001, "/new 0830000002 Draft text");
+    const card = fx.tg.draftCard("1001");
+    const otp = announced.find((m) => m.phone === "DemoBank")!;
+    await fx.bot.notifySms(otp);
+    await fx.bot.notifySms({ ...otp, uid: "second-code", content: "Your verification code is 739104", verificationCode: "739104" });
+    const notes = fx.tg.sends("1001").slice(-2);
+    assert.deepEqual(notes.map((c) => String(c.payload["text"]).split("\n")[0]), ["<code>482913</code> · DemoBank", "<code>739104</code> · DemoBank"]);
+    assert.equal(fx.tg.of("editMessageText").length, 0, "no notification edits another message");
+    assert.deepEqual(fx.tg.draftCard("1001"), card, "the draft's card is as it was");
+    await fx.tap(1001, "send");
+    assert.match(fx.mock.sentRequests.at(-1) ?? "", /Draft text/);
     await fx.cleanup();
   });
 
@@ -871,130 +956,589 @@ describe("TelegramBot", () => {
     Object.defineProperty(fx.service, "abilities", { get: () => ({ send: false, delete: "conversation", markRead: "router" }) });
     await fx.bot.notifySms(personal);
     const card = fx.tg.sends("1001").at(-1)!;
-    assert.doesNotMatch(String(card.payload["text"]), /Reply to this message/);
-    assert.deepEqual(fx.tg.buttons(card), [`read:${personal.uid}`, "chat:+353830000001"]);
-    // The conversation view offers no reply either
+    assert.deepEqual(fx.tg.buttons(card), ["chat:+353830000001", `more:${personal.uid}`]);
+    await fx.callback(1001, `more:${personal.uid}`, card.messageId);
+    assert.deepEqual(fx.tg.buttons(fx.tg.of("editMessageReplyMarkup").at(-1)), [`nr:${personal.uid}`, "chat:+353830000001", `less:${personal.uid}`]);
+    // No reply is taken, and the conversation view offers none either
+    await fx.message(1001, "a reply", { reply_to_message: { message_id: card.messageId! } });
+    assert.doesNotMatch(fx.tg.latestText("1001"), /Send to/);
     await fx.message(1001, "/chat +353830000001");
     assert.doesNotMatch(fx.tg.lastText("1001"), /Reply to this message/);
     await fx.cleanup();
   });
 
-  it("runs the guided send wizard with country switch, contact pick, segment preview and confirmation", async () => {
+  it("writes an SMS on one card: the country on one line, a contact pick, the text, one confirmation and one send", async () => {
     const fx = createBotFixture();
     await fx.service.sync("full");
     fx.service.upsertContact({ phone: "0830000001", name: "Aoife" });
     fx.service.upsertContact({ phone: "0830000005", name: "Aoife Work" });
 
     await fx.message(1001, "/new");
-    assert.match(fx.tg.lastText("1001"), /step 1: recipient[\s\S]*Ireland \(\+353\)/);
-    assert.ok(fx.tg.buttons(fx.tg.sends("1001").at(-1)).includes("wizcc:+44"));
-    await fx.callback(1001, "wizcc:+44");
-    assert.match(String(fx.tg.of("editMessageText").at(-1)?.payload["text"]), /United Kingdom \(\+44\)/);
+    let card = fx.tg.draftCard("1001");
+    assert.equal(card.text, "<b>New SMS</b>\nSend a number or a contact's name.\nLocal numbers go to Ireland (+353).");
+    assert.deepEqual(card.buttons.map((data) => data.split(":").slice(2).join(":")), ["cc", "x"], "Change country code and Cancel, not five countries");
+    await fx.tap(1001, "cc");
+    card = fx.tg.draftCard("1001");
+    assert.match(card.text, /Pick a country code/);
+    assert.ok(card.buttons.some((data) => data.endsWith(":ccs:+44")));
+    await fx.callback(1001, card.buttons.find((data) => data.endsWith(":ccs:+44"))!, card.messageId);
+    assert.match(fx.tg.draftCard("1001").text, /Local numbers go to United Kingdom \(\+44\)/);
+    assert.deepEqual(fx.tg.draftCard("1001").buttons.map((data) => data.split(":")[2]), ["cc", "x"], "the list closes once picked");
 
     await fx.message(1001, "Aoife");
-    assert.match(fx.tg.lastText("1001"), /Choose a recipient/);
-    assert.ok(fx.tg.buttons(fx.tg.sends("1001").at(-1)).includes("wizpick:+353830000005"));
-    await fx.callback(1001, "wizpick:+353830000005");
-    assert.match(fx.tg.lastText("1001"), /step 2: text[\s\S]*Aoife Work · \+353830000005/);
-
+    card = fx.tg.draftCard("1001");
+    assert.match(card.text, /Pick a recipient/);
+    const picks = (fx.tg.of("editMessageText").at(-1)?.payload["reply_markup"] as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> }).inline_keyboard.flat();
+    assert.deepEqual(picks.map((b) => b.text).sort(), ["Aoife Work · +353830000005", "Aoife · +353830000001", "Cancel"]);
+    await fx.callback(1001, picks.find((b) => b.text === "Aoife · +353830000001")!.callback_data, card.messageId);
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To Aoife · \+353830000001<\/b>/);
     await fx.message(1001, "x".repeat(700));
-    assert.match(fx.tg.lastText("1001"), /Too long[\s\S]*Needs 5 segments/);
-    await fx.message(1001, "Hello from the wizard <3");
-    assert.match(fx.tg.lastText("1001"), /confirm[\s\S]*7BIT · 1 segment[\s\S]*Hello from the wizard &lt;3/);
+    assert.match(fx.tg.draftCard("1001").text, /Too long: it needs 5 segments and the router sends at most 4/);
+    await fx.message(1001, "Hello from the card <3");
+    card = fx.tg.draftCard("1001");
+    assert.equal(card.text, "<b>Send to Aoife · +353830000001?</b>\n<blockquote>Hello from the card &lt;3</blockquote>");
+    assert.deepEqual(card.buttons.map((data) => data.split(":")[2]), ["send", "txt", "num", "info", "x"]);
+    await fx.tap(1001, "info");
+    assert.match(fx.tg.draftCard("1001").text, /7BIT · 22 characters · 1 segment/);
+    // Typing never sends; Edit text keeps the text to read and takes a new one
     await fx.message(1001, "typing instead of tapping");
-    assert.match(fx.tg.lastText("1001"), /Tap “Send now”/);
-    await fx.callback(1001, "wizback:content");
-    assert.match(fx.tg.lastText("1001"), /step 2: text/);
-    await fx.message(1001, "Hello from the wizard <3");
-    const send = fx.sendButton(1001);
-    await fx.callback(1001, send);
-    assert.match(fx.mock.sentRequests.at(-1) ?? "", /Hello from the wizard &lt;3/);
-    await fx.callback(1001, send);
-    assert.equal(fx.mock.sentRequests.length, 1);
-
-    // Plain numbers, invalid input, unknown names, cancel and expiry
-    await fx.message(1001, "/new");
-    await fx.message(1001, "12");
-    assert.match(fx.tg.lastText("1001"), /Failed: Invalid recipient/);
-    await fx.message(1001, "Zed");
-    assert.match(fx.tg.lastText("1001"), /No contact matches “Zed”/);
-    await fx.message(1001, "0830000002");
-    assert.match(fx.tg.lastText("1001"), /\+353830000002/);
-    await fx.callback(1001, "wizback:phone");
-    assert.match(fx.tg.lastText("1001"), /step 1: recipient/);
-    await fx.callback(1001, "wizcancel:1");
-    assert.match(String(fx.tg.of("editMessageText").at(-1)?.payload["text"]), /Cancelled/);
-    await fx.message(1001, "/new");
-    fx.advance(16 * 60_000);
-    await fx.message(1001, "0830000002");
-    assert.match(fx.tg.lastText("1001"), /FengSui · 5G CPE assistant/);
-    await fx.message(1001, "/cancel");
-    assert.match(fx.tg.lastText("1001"), /Cancelled/);
+    assert.match(fx.tg.draftCard("1001").text, /To change the text, tap Edit text first/);
+    assert.equal(fx.mock.sentRequests.length, 0);
+    await fx.tap(1001, "txt");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To Aoife · \+353830000001<\/b>[\s\S]*The text so far:\n<blockquote>Hello from the card &lt;3<\/blockquote>/);
+    await fx.message(1001, "Hello again");
+    const send = fx.tg.draftButton("1001", "send");
+    const cardId = fx.tg.draftCard("1001").messageId;
+    await fx.callback(1001, send, cardId);
+    await fx.callback(1001, send, cardId);
+    assert.equal(fx.mock.sentRequests.length, 1, "sent once");
+    assert.match(fx.mock.sentRequests[0] ?? "", /Hello again/);
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Draft updated/);
+    card = fx.tg.draftCard("1001");
+    assert.equal(card.text, "<b>Sent to Aoife · +353830000001</b>");
+    assert.deepEqual(card.buttons, ["chat:+353830000001", "wizstart:1"]);
+    // Everything happened on one card, and the private chat got no prompts
+    assert.equal(fx.tg.sends("1001").length, 1);
     await fx.cleanup();
   });
 
-  it("reads a local number in the country learnt after the wizard opened, and in none before", async () => {
+  it("starts /new and /send where their arguments take it, and refuses what it cannot tell apart", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/new 0830000002");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To \+353830000002<\/b>\nSend the SMS text\./);
+    await fx.message(1001, "/new 0830000002 Hi there\nsecond line");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>Send to \+353830000002\?<\/b>\n<blockquote>Hi there\nsecond line<\/blockquote>$/);
+    await fx.message(1001, "/new@FengSuiBot +447700900123 Hello");
+    assert.match(fx.tg.draftCard("1001").text, /Send to \+447700900123\?/, "an international number keeps its +");
+    await fx.message(1001, "/send 50000 STOP");
+    assert.match(fx.tg.draftCard("1001").text, /Send to 50000\?/, "a short code stays short");
+    const current = fx.tg.draftCard("1001");
+
+    // Never a number's tail as the text, nor a name as a number: a hint, and the draft stays as it was
+    await fx.message(1001, "/new 083 000 0001 see you");
+    assert.match(fx.tg.lastText("1001"), /Write the number without spaces/);
+    await fx.message(1001, "/new 0830000001 5 pm then");
+    assert.match(fx.tg.lastText("1001"), /Write the number without spaces/);
+    await fx.message(1001, "/new Aoife hello");
+    assert.match(fx.tg.lastText("1001"), /The shortcut takes a number only/);
+    await fx.message(1001, "/new 12 hello");
+    assert.match(fx.tg.lastText("1001"), /“12” is not a number an SMS can go to/);
+    assert.deepEqual(fx.tg.draftCard("1001"), current);
+    await fx.tap(1001, "send");
+    assert.equal(fx.mock.sentRequests.length, 1);
+    assert.match(fx.mock.sentRequests[0] ?? "", /<Phone>50000<\/Phone>[\s\S]*STOP/);
+    await fx.cleanup();
+  });
+
+  it("keeps a draft through other commands, takes it back with /new, and replaces it only with new arguments", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/new 0830000001");
+    const first = fx.tg.draftCard("1001");
+    await fx.message(1001, "/status");
+    await fx.message(1001, "/help");
+    assert.equal(fx.tg.buttons(fx.tg.sends("1001").at(-1))[0], "wizstart:1");
+    assert.match(JSON.stringify(fx.tg.sends("1001").at(-1)?.payload["reply_markup"]), /Back to draft/);
+    // Back to the draft: a card at the bottom, the old one says so and acts no more
+    await fx.message(1001, "/new");
+    const moved = fx.tg.of("editMessageText").find((c) => c.payload["message_id"] === first.messageId);
+    assert.match(String(moved?.payload["text"]), /The draft moved down/);
+    assert.deepEqual(moved?.payload["reply_markup"], { inline_keyboard: [] });
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To \+353830000001<\/b>/);
+    await fx.callback(1001, first.buttons[0]!, first.messageId);
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Draft updated/);
+    await fx.message(1001, "First draft");
+    const firstConfirm = fx.tg.draftCard("1001");
+
+    // New arguments: a new draft, and the old card says it was replaced; its Send sends nothing
+    await fx.message(1001, "/send 0830000002 Second draft");
+    const replaced = fx.tg.of("editMessageText").filter((c) => c.payload["message_id"] === firstConfirm.messageId).at(-1);
+    assert.match(String(replaced?.payload["text"]), /A newer draft replaced this one/);
+    await fx.callback(1001, firstConfirm.buttons[0]!, firstConfirm.messageId);
+    assert.equal(fx.mock.sentRequests.length, 0, "the replaced card sends nothing");
+    await fx.tap(1001, "send");
+    assert.equal(fx.mock.sentRequests.length, 1);
+    assert.match(fx.mock.sentRequests[0] ?? "", /Second draft/);
+
+    // /cancel ends the draft and its card; with none it says so
+    await fx.message(1001, "/new 0830000003");
+    const cancelled = fx.tg.draftCard("1001");
+    await fx.message(1001, "/cancel");
+    assert.match(fx.tg.lastText("1001"), /Draft cancelled/);
+    assert.match(fx.tg.of("editMessageText").filter((c) => c.payload["message_id"] === cancelled.messageId).at(-1)?.payload["text"] as string, /Draft cancelled/);
+    await fx.message(1001, "/cancel");
+    assert.match(fx.tg.lastText("1001"), /You are not writing an SMS/);
+    await fx.cleanup();
+  });
+
+  it("ends a draft left 15 minutes, and gives each confirmation two minutes before it needs a new tap", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/new");
+    const card = fx.tg.draftCard("1001");
+    fx.advance(16 * 60_000);
+    await fx.message(1001, "0830000002");
+    assert.match(fx.tg.lastText("1001"), /Draft expired\. Start again: \/new/);
+    assert.match(String(fx.tg.of("editMessageText").at(-1)?.payload["text"]), /Draft expired/);
+    await fx.callback(1001, card.buttons[0]!, card.messageId);
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Draft (expired|updated)/);
+    // /cancel finds a draft past its time ended, and its card says so
+    await fx.message(1001, "/new");
+    const left = fx.tg.draftCard("1001");
+    fx.advance(16 * 60_000);
+    await fx.message(1001, "/cancel");
+    assert.match(fx.tg.lastText("1001"), /You are not writing an SMS/);
+    assert.match(String(fx.tg.of("editMessageText").filter((c) => c.payload["message_id"] === left.messageId).at(-1)?.payload["text"]), /Draft expired/);
+
+    await fx.message(1001, "/send 0830000001 Late hello");
+    const late = fx.tg.draftButton("1001", "send");
+    fx.advance(90_000);
+    await fx.message(1001, "just chatting");
+    fx.advance(31_000);
+    await fx.callback(1001, late, fx.tg.draftCard("1001").messageId);
+    assert.equal(fx.mock.sentRequests.length, 0, "a confirmation past its two minutes sends nothing");
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /The confirmation expired/);
+    assert.match(fx.tg.draftCard("1001").text, /The confirmation expired[\s\S]*Late hello/);
+    // The card shows a new Send button, which works for two minutes, once
+    fx.advance(119_000);
+    await fx.tap(1001, "send");
+    await fx.callback(1001, late, fx.tg.draftCard("1001").messageId);
+    assert.equal(fx.mock.sentRequests.length, 1);
+    assert.match(fx.mock.sentRequests[0] ?? "", /Late hello/);
+    await fx.cleanup();
+  });
+
+  it("sends once however often Send arrives at the same time, and /cancel or /new cannot touch a send under way", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/send 0830000001 Only once");
+    const send = fx.tg.draftButton("1001", "send");
+    const cardId = fx.tg.draftCard("1001").messageId;
+    // Two taps (or one update Telegram delivers twice) handled side by side, as the poll loop handles a batch
+    const taps = [fx.callback(1001, send, cardId), fx.callback(1001, send, cardId)];
+    await fx.message(1001, "/cancel");
+    assert.match(fx.tg.lastText("1001"), /It is being sent and cannot be taken back/);
+    await fx.message(1001, "/new 0830000002 Another");
+    assert.match(fx.tg.lastText("1001"), /The last SMS is still being sent/);
+    await fx.message(1001, "/new");
+    assert.match(fx.tg.lastText("1001"), /The last SMS is still being sent/);
+    await Promise.all(taps);
+    assert.equal(fx.mock.sentRequests.length, 1);
+    assert.match(String(fx.tg.of("answerCallbackQuery").map((c) => c.payload["text"]).join("|")), /It is being sent and cannot be taken back/);
+    assert.match(fx.tg.draftCard("1001").text, /Sent to \+353830000001/);
+    await fx.cleanup();
+  });
+
+  it("says a send whose result never came was submitted and unconfirmed, and never sends it again", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    fx.mock.control.sendOutcome = "stuck";
+    await fx.message(1001, "/send 0830000001 Did it go?");
+    await fx.tap(1001, "send");
+    const card = fx.tg.draftCard("1001");
+    assert.match(card.text, /^<b>Submitted; result unconfirmed<\/b>\nTo \+353830000001\./);
+    assert.doesNotMatch(card.text, /Sent to|Could not send/);
+    assert.deepEqual(card.buttons, ["chat:+353830000001"], "a way to check, no way to send it again");
+    assert.equal(fx.mock.sentRequests.length, 1);
+    // A reply to that card writes again only behind a new confirmation
+    await fx.message(1001, "Checking", { reply_to_message: { message_id: card.messageId } });
+    assert.match(fx.tg.draftCard("1001").text, /Send to \+353830000001\?[\s\S]*Checking/);
+    assert.equal(fx.mock.sentRequests.length, 1);
+    await fx.cleanup();
+  });
+
+  it("puts a send that failed for sure back on its confirmation, and sends again only on a new tap", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    fx.mock.control.sendOutcome = "fail";
+    await fx.message(1001, "/send 0830000001 Try me");
+    await fx.tap(1001, "send");
+    let card = fx.tg.draftCard("1001");
+    assert.match(card.text, /^<b>Send to \+353830000001\?<\/b>\n<i>Could not send: the router reported error 113018<\/i>\n<blockquote>Try me<\/blockquote>/);
+    assert.equal(fx.mock.sentRequests.length, 1);
+    fx.mock.control.sendOutcome = "success";
+    await fx.tap(1001, "send");
+    assert.equal(fx.mock.sentRequests.length, 2);
+    card = fx.tg.draftCard("1001");
+    assert.match(card.text, /Sent to \+353830000001/);
+    await fx.cleanup();
+  });
+
+  it("keeps a draft's card right when an edit fails: unchanged is fine, a gone card comes back once, a busy Telegram is retried a bounded number of times", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/new");
+    const first = fx.tg.draftCard("1001");
+    fx.tg.editFailures.push({ code: 400, description: "Bad Request: message is not modified: specified new message content and reply markup are exactly the same" });
+    await fx.tap(1001, "cc");
+    assert.equal(fx.tg.sends("1001").length, 1, "nothing sent for an unchanged card");
+
+    // The card was deleted: one new card, and the draft follows it
+    fx.tg.editFailures.push({ code: 400, description: "Bad Request: message to edit not found" });
+    await fx.message(1001, "0830000001");
+    assert.equal(fx.tg.sends("1001").length, 2);
+    const rebuilt = fx.tg.draftCard("1001");
+    assert.notEqual(rebuilt.messageId, first.messageId);
+    assert.match(rebuilt.text, /^<b>To \+353830000001<\/b>/);
+    await fx.message(1001, "After the rebuild");
+    await fx.tap(1001, "send");
+    assert.match(fx.mock.sentRequests.at(-1) ?? "", /After the rebuild/);
+
+    // Rate-limited, then fine: tried again; down for good: three tries, then left (no new card)
+    await fx.message(1001, "/new");
+    const sendsBefore = fx.tg.sends("1001").length;
+    const editsBefore = fx.tg.of("editMessageText").length;
+    fx.tg.editFailures.push({ code: 429, description: "Too Many Requests: retry after 1", retryAfter: 1 });
+    await fx.tap(1001, "cc");
+    assert.equal(fx.tg.of("editMessageText").length, editsBefore + 2);
+    fx.tg.editFailures.push({ code: 502, description: "Bad Gateway" }, "network", { code: 500, description: "Internal Server Error" });
+    await fx.tap(1001, "cc");
+    assert.equal(fx.tg.of("editMessageText").length, editsBefore + 5);
+    assert.equal(fx.tg.sends("1001").length, sendsBefore, "no card sent again for a busy Telegram");
+    assert.ok(fx.logs.some((line) => line.includes("could not update an SMS draft's card")));
+    // Another kind of refusal is logged, never taken for a gone card
+    fx.tg.editFailures.push({ code: 400, description: "Bad Request: can't parse entities" });
+    await fx.tap(1001, "x");
+    assert.equal(fx.tg.sends("1001").length, sendsBefore);
+    await fx.cleanup();
+  });
+
+  it("reads a local number in the country learnt after the draft opened, and in none before", async () => {
     let country = "";
     const fx = createBotFixture({ country: () => country });
     await fx.service.sync("full");
     await fx.message(1001, "/new");
+    assert.match(fx.tg.draftCard("1001").text, /No default country code is known yet/);
     await fx.message(1001, "0830000002");
-    assert.match(fx.tg.lastText("1001"), /No default country is known/);
-    // The first poll read the SIM while the wizard was open
+    assert.match(fx.tg.draftCard("1001").text, /No default country code is known yet: send the full number with \+, or tap Change country code/);
+    // The first poll read the SIM while the draft was open
     country = "+353";
     await fx.message(1001, "0830000002");
-    assert.match(fx.tg.lastText("1001"), /step 2: text[\s\S]*\+353830000002/);
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To \+353830000002<\/b>/);
     await fx.cleanup();
   });
 
-  it("puts the country numbers are read in first on the wizard's country buttons, marked, beside the quick picks", async () => {
+  it("puts the country numbers are read in first on the country list, marked, beside the quick picks", async () => {
     const fx = createBotFixture({ country: () => "+49" });
     await fx.service.sync("full");
     await fx.message(1001, "/new");
-    const card = fx.tg.sends("1001").at(-1);
-    assert.match(fx.tg.lastText("1001"), /Germany \(\+49\)/);
-    assert.deepEqual(fx.tg.buttons(card).slice(0, 6), ["wizcc:+49", "wizcc:+353", "wizcc:+86", "wizcc:+44", "wizcc:+1", "wizcc:+852"]);
-    assert.ok(JSON.stringify(card?.payload).includes("+49 ✓"), "the country in use is marked");
+    assert.match(fx.tg.draftCard("1001").text, /Germany \(\+49\)/);
+    await fx.tap(1001, "cc");
+    const card = fx.tg.draftCard("1001");
+    assert.deepEqual(card.buttons.slice(0, 6).map((data) => data.split(":").slice(3).join(":")), ["+49", "+353", "+86", "+44", "+1", "+852"]);
+    assert.ok(JSON.stringify(fx.tg.of("editMessageText").at(-1)?.payload).includes("+49 ✓"), "the country in use is marked");
     await fx.cleanup();
   });
 
-  it("binds each confirmation card's Send button to its own draft, so an older card never sends a newer one", async () => {
+  it("in a group takes a draft's input only from its writer's reply to its prompt, in its topic; other members and topics keep their own", async () => {
+    const fx = createBotFixture({ allowedChatIds: ["1001", "-1004"], envGroupMembers: { "-1004": ["1001", "1002"] } });
+    try {
+      await fx.service.sync("full");
+      const as = (user: number, topic?: number, replyTo?: number) => ({
+        from: { id: user },
+        ...(topic !== undefined ? { message_thread_id: topic, is_topic_message: true } : {}),
+        ...(replyTo !== undefined ? { reply_to_message: { message_id: replyTo } } : {}),
+      });
+      const prompts = () => fx.tg.sends("-1004").filter((c) => (c.payload["reply_markup"] as { force_reply?: boolean } | undefined)?.force_reply === true);
+      await fx.message(-1004, "/new", as(1001, 77));
+      const command = 500 + 1;
+      let prompt = prompts().at(-1)!;
+      assert.equal(prompt.payload["text"], `<a href="tg://user?id=1001">Reply to this message</a> with the recipient's number or a contact's name.`);
+      assert.deepEqual(prompt.payload["reply_markup"], { force_reply: true, selective: true, input_field_placeholder: "Number or contact" });
+      assert.deepEqual(prompt.payload["reply_parameters"], { message_id: command, allow_sending_without_reply: true });
+      assert.equal(prompt.payload["message_thread_id"], 77);
+      assert.match(fx.tg.draftCard("-1004").text, /Reply to the prompt below with a number/);
+
+      // Chatter, a reply to the prompt from another member or in another topic: none of it is the draft's
+      const before = fx.tg.calls.length;
+      await fx.message(-1004, "0830000009", as(1001, 77));
+      await fx.message(-1004, "0830000008", as(1002, 77, prompt.messageId));
+      await fx.message(-1004, "0830000007", as(1001, 78, prompt.messageId));
+      assert.equal(fx.tg.calls.length, before, "nothing answered, nothing changed");
+
+      await fx.message(-1004, "0830000001", as(1001, 77, prompt.messageId));
+      assert.match(fx.tg.draftCard("-1004").text, /^<b>To \+353830000001<\/b>\nReply to the prompt below with the SMS text\./);
+      const old = prompt;
+      prompt = prompts().at(-1)!;
+      assert.notEqual(prompt.messageId, old.messageId);
+      assert.match(String(prompt.payload["text"]), /with the SMS text for \+353830000001/);
+      // The first prompt took its input: a reply to it now is nobody's
+      await fx.message(-1004, "late text", as(1001, 77, old.messageId));
+      assert.match(fx.tg.draftCard("-1004").text, /^<b>To \+353830000001<\/b>/);
+
+      // The other member writes a draft of their own beside it, and cannot tap the first one's card
+      await fx.message(-1004, "/new 0830000002 From the second", as(1002, 77));
+      const second = fx.tg.draftCard("-1004");
+      const firstCard = fx.tg.sends("-1004").find((c) => fx.tg.buttons(c).some((d) => d.startsWith("cs:")))!;
+      const firstCancel = fx.tg.of("editMessageText").filter((c) => c.payload["message_id"] === firstCard.messageId).at(-1)!;
+      await fx.callback(-1004, fx.tg.buttons(firstCancel).find((d) => d.endsWith(":x"))!, firstCard.messageId, 1002, 77);
+      assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /someone else's draft/);
+      await fx.message(-1004, "From the first", as(1001, 77, prompt.messageId));
+      // Each Send sends its own draft
+      await fx.callback(-1004, second.buttons.find((d) => d.endsWith(":send"))!, second.messageId, 1002, 77);
+      const firstConfirm = fx.tg.of("editMessageText").filter((c) => c.payload["message_id"] === firstCard.messageId).at(-1)!;
+      assert.match(String(firstConfirm.payload["text"]), /Send to \+353830000001\?[\s\S]*From the first/);
+      await fx.callback(-1004, fx.tg.buttons(firstConfirm).find((d) => d.endsWith(":send"))!, firstCard.messageId, 1001, 77);
+      assert.deepEqual(
+        fx.mock.sentRequests.map((r) => /<Content>([^<]*)<\/Content>/.exec(r)?.[1]),
+        ["From the second", "From the first"]
+      );
+      // A draft in another topic is another draft
+      await fx.message(-1004, "/cancel", as(1001, 78));
+      assert.match(fx.tg.lastText("-1004"), /You are not writing an SMS/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("finds a contact by name: one match goes on, none says so, and a new number keeps the text for the confirmation", async () => {
     const fx = createBotFixture();
     await fx.service.sync("full");
-    await fx.message(1001, "/send 0830000001 First draft");
-    const firstCard = fx.sendButton(1001);
-    await fx.message(1001, "/send 0830000001 Second draft");
-    const secondCard = fx.sendButton(1001);
-    assert.notEqual(firstCard, secondCard);
-    await fx.callback(1001, firstCard);
-    assert.equal(fx.mock.sentRequests.length, 0, "the stale card sends nothing");
-    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /expired/i);
-    await fx.callback(1001, secondCard);
-    assert.equal(fx.mock.sentRequests.length, 1);
-    assert.match(fx.mock.sentRequests.at(-1) ?? "", /Second draft/);
+    fx.service.upsertContact({ phone: "0830000005", name: "Aoife Work" });
+    await fx.message(1001, "/new");
+    await fx.message(1001, "Nobody");
+    assert.match(fx.tg.draftCard("1001").text, /No contact is called “Nobody”; send the number instead/);
+    await fx.message(1001, "Work");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To Aoife Work · \+353830000005<\/b>/);
+    await fx.message(1001, "Hello");
+    // Change number: back to the recipient with the text kept, and a new number goes straight to the confirmation
+    await fx.tap(1001, "num");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>New SMS<\/b>[\s\S]*The text so far:\n<blockquote>Hello<\/blockquote>/);
+    await fx.message(1001, "Work");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>Send to Aoife Work · \+353830000005\?<\/b>\n<blockquote>Hello<\/blockquote>/);
+    await fx.tap(1001, "num");
+    await fx.message(1001, "+447700900123");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>Send to \+447700900123\?<\/b>\n<blockquote>Hello<\/blockquote>/);
+    await fx.message(1001, "/new 0830000001 " + "y".repeat(700));
+    assert.match(fx.tg.draftCard("1001").text, /^<b>To \+353830000001<\/b>\n<i>Too long: it needs 5 segments/);
+    // A long text in several segments says so before it goes, and after
+    await fx.message(1001, "z".repeat(200));
+    assert.match(fx.tg.draftCard("1001").text, /<\/blockquote>\n2 segments$/);
+    await fx.tap(1001, "send");
+    assert.equal(fx.tg.draftCard("1001").text, "<b>Sent to +353830000001</b>\n2 segments");
     await fx.cleanup();
   });
 
-  it("lets a Send button work for two minutes, as every confirmation does, however the chat goes on meanwhile", async () => {
+  it("does nothing for a button its card does not show, or one that is not a draft's", async () => {
     const fx = createBotFixture();
     await fx.service.sync("full");
-    await fx.message(1001, "/send 0830000001 Late hello");
-    const card = fx.sendButton(1001);
-    // Text the wizard reads while it waits on the card keeps nothing alive
-    fx.advance(90_000);
-    await fx.message(1001, "just chatting");
-    fx.advance(31_000);
-    await fx.callback(1001, card);
-    assert.equal(fx.mock.sentRequests.length, 0, "an expired card sends nothing");
-    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /expired/i);
-    // A card tapped in time sends, once
-    await fx.message(1001, "/send 0830000001 On time");
-    const fresh = fx.sendButton(1001);
-    fx.advance(119_000);
-    await fx.callback(1001, fresh);
-    await fx.callback(1001, fresh);
-    assert.equal(fx.mock.sentRequests.length, 1);
-    assert.match(fx.mock.sentRequests.at(-1) ?? "", /On time/);
+    await fx.message(1001, "/new");
+    const card = () => fx.tg.draftCard("1001");
+    const crafted = (op: string) => card().buttons[0]!.replace(/:[a-z]+(?::[+0-9]+)?$/, `:${op}`);
+    for (const op of ["txt", "ccs:+999", "ccs", "pk:3", "pk"]) {
+      await fx.callback(1001, crafted(op), card().messageId);
+      assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Draft updated/, op);
+    }
+    await fx.message(1001, "0830000001");
+    await fx.message(1001, "Hi");
+    for (const op of ["cc", "ccs:+44", "pk:0"]) {
+      await fx.callback(1001, crafted(op), card().messageId);
+      assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Draft updated/, op);
+    }
+    assert.match(card().text, /Send to \+353830000001\?/, "the confirmation is as it was");
+    const answers = fx.tg.of("answerCallbackQuery").length;
+    await fx.callback(1001, "cs:not-a-draft-button", card().messageId);
+    assert.equal(fx.tg.of("answerCallbackQuery").length, answers + 1);
+    assert.equal(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"], undefined);
+    // A tap on a card whose draft ran out of time says so, and the card does too
+    fx.advance(16 * 60_000);
+    await fx.tap(1001, "send");
+    assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /Draft expired/);
+    assert.match(card().text, /Draft expired/);
+    assert.equal(fx.mock.sentRequests.length, 0);
+    await fx.cleanup();
+  });
+
+  it("shows the latest state when taps arrive while the card is being edited, one edit at a time", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/new");
+    const edits = fx.tg.of("editMessageText").length;
+    const cc = fx.tg.draftButton("1001", "cc");
+    const cardId = fx.tg.draftCard("1001").messageId;
+    await Promise.all([fx.callback(1001, cc, cardId), fx.callback(1001, cc, cardId), fx.callback(1001, cc, cardId)]);
+    // Open, closed, open: the card ends open, in no more edits than taps
+    assert.match(fx.tg.draftCard("1001").text, /Pick a country code/);
+    assert.ok(fx.tg.of("editMessageText").length - edits <= 3);
+    // A change while the card is still being sent shows on it once it is there
+    let release = (): void => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    fx.tg.failures.sendWait = (payload) => (String(payload["text"]).startsWith("<b>To +353830000002") ? held : undefined);
+    const sends = fx.tg.calls.length;
+    const starting = fx.message(1001, "/new 0830000002");
+    while (!fx.tg.calls.slice(sends).some((c) => c.method === "sendMessage")) await new Promise((resolve) => setImmediate(resolve));
+    await fx.message(1001, "Typed at once");
+    release();
+    await starting;
+    assert.match(fx.tg.draftCard("1001").text, /Send to \+353830000002\?[\s\S]*Typed at once/);
+    await fx.cleanup();
+  });
+
+  it("tells a send apart by what is known of it: failed for sure, refused before it went, or ended without a result", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    const send = fx.service.send.bind(fx.service);
+    const outcomes: Array<() => Promise<never> | ReturnType<typeof send>> = [
+      async () => ({ result: { ok: false, submitted: true, timedOutWaitingStatus: false, sentPhones: [], failedPhones: ["+353830000001"], failCode: null, encoding: "7BIT", segments: 1 } }) as unknown as ReturnType<typeof send>,
+      async () => {
+        throw new BrowserSessionYieldedError();
+      },
+      async () => {
+        throw new CpeApiError("113018");
+      },
+      async () => {
+        throw new SchedulerStoppedError(true);
+      },
+      async () => {
+        throw new TypeError("socket hang up");
+      },
+    ];
+    const cards: string[] = [];
+    fx.service.send = (() => outcomes.shift()!()) as typeof fx.service.send;
+    await fx.message(1001, "/send 0830000001 Test");
+    for (let i = 0; i < 3; i += 1) {
+      await fx.tap(1001, "send");
+      cards.push(fx.tg.draftCard("1001").text);
+    }
+    assert.match(cards[0] ?? "", /Could not send: the router reported error \?/);
+    assert.match(cards[1] ?? "", /Could not send: ⏸ Someone is using the CPE web admin/);
+    assert.match(cards[2] ?? "", /Could not send: /);
+    for (const card of cards) assert.match(card, /^<b>Send to \+353830000001\?<\/b>/, "back on its confirmation");
+    await fx.tap(1001, "send");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>Submitted; result unconfirmed<\/b>/, "a stop cut it short");
+    await fx.message(1001, "/send 0830000001 Again");
+    await fx.tap(1001, "send");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>Submitted; result unconfirmed<\/b>/);
+    assert.ok(fx.logs.some((line) => line.includes("an SMS send ended without a result: TypeError")));
+    assert.ok(!fx.logs.some((line) => line.includes("Test") || line.includes("Again")), "no text in the log");
+    await fx.cleanup();
+  });
+
+  it("starts again after a card it could not post, and asks in a group without a mention when no one sent the command", async () => {
+    const fx = createBotFixture({ allowedChatIds: ["1001"] });
+    await fx.service.sync("full");
+    fx.tg.failures.sendIf = (payload) => (JSON.stringify(payload["reply_markup"] ?? {}).includes('"cs:') ? "network" : false);
+    await fx.message(1001, "/new 0830000001");
+    assert.ok(fx.logs.some((line) => line.includes("update handler error")));
+    fx.tg.failures.sendIf = undefined;
+    await fx.message(1001, "/new");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>New SMS<\/b>/, "the draft without a card went");
+
+    // A group linked before group codes: anyone may act, even a message sent as the group itself
+    fx.state.authorize("-1005");
+    await fx.message(-1005, "/new", { sender_chat: { id: -1005 } } as Partial<NonNullable<TelegramUpdate["message"]>>);
+    const prompt = fx.tg.sends("-1005").at(-1);
+    assert.equal(prompt?.payload["text"], "Reply to this message with the recipient's number or a contact's name.");
+    // A prompt Telegram would not post as a reply goes on its own; one it would not post at all leaves the card to reply to
+    fx.tg.failures.sendIf = (payload) => (payload["reply_parameters"] !== undefined ? 400 : false);
+    await fx.message(-1005, "/new 0830000001", { from: { id: 1001 } });
+    assert.equal(fx.tg.sends("-1005").at(-1)?.payload["reply_parameters"], undefined);
+    assert.match(String(fx.tg.sends("-1005").at(-1)?.payload["text"]), /with the SMS text for \+353830000001/);
+    fx.tg.failures.sendIf = (payload) => ((payload["reply_markup"] as { force_reply?: boolean } | undefined)?.force_reply ? "network" : false);
+    await fx.message(-1005, "/new 0830000002", { from: { id: 1001 } });
+    assert.ok(fx.logs.some((line) => line.includes("could not post an SMS draft's prompt")));
+    const card = fx.tg.draftCard("-1005");
+    await fx.message(-1005, "Through the card", { from: { id: 1001 }, reply_to_message: { message_id: card.messageId } });
+    assert.match(fx.tg.draftCard("-1005").text, /Send to \+353830000002\?[\s\S]*Through the card/);
+    await fx.cleanup();
+  });
+
+  it("does not bring back the card of a draft that is over, and gives up on a card Telegram asks to leave for long", async () => {
+    const fx = createBotFixture();
+    await fx.service.sync("full");
+    await fx.message(1001, "/new");
+    const sends = fx.tg.sends("1001").length;
+    fx.tg.editFailures.push({ code: 400, description: "Bad Request: message to edit not found" });
+    await fx.tap(1001, "x");
+    assert.equal(fx.tg.sends("1001").length, sends, "a cancelled draft's card stays gone");
+
+    await fx.message(1001, "/new");
+    const edits = fx.tg.of("editMessageText").length;
+    fx.tg.editFailures.push({ code: 429, description: "Too Many Requests: retry after 30", retryAfter: 30 });
+    await fx.tap(1001, "cc");
+    assert.equal(fx.tg.of("editMessageText").length, edits + 1, "not tried again inside the 30 s");
+    assert.ok(fx.logs.some((line) => line.includes("could not update an SMS draft's card: Telegram editMessageText failed (429)")));
+
+    // A gone card that cannot be sent again either: logged, and the draft goes on
+    fx.tg.editFailures.push({ code: 400, description: "Bad Request: MESSAGE_ID_INVALID" });
+    fx.tg.failures.sendIf = () => "network";
+    await fx.tap(1001, "cc");
+    fx.tg.failures.sendIf = undefined;
+    assert.ok(fx.logs.some((line) => line.includes("could not send an SMS draft's card again")));
+    await fx.message(1001, "/new");
+    assert.match(fx.tg.draftCard("1001").text, /^<b>New SMS<\/b>/);
+    await fx.cleanup();
+  });
+
+  it("writes an SMS in Chinese the same way, with the code first in a Chinese notification", async () => {
+    const fx = createBotFixture({ locale: "zh-CN" });
+    const announced: EnrichedSmsMessage[] = [];
+    fx.service.on("sms:new", (m: EnrichedSmsMessage) => announced.push(m));
+    await fx.service.sync("full");
+    await fx.bot.notifySms(announced.find((m) => m.phone === "DemoBank")!);
+    assert.equal(fx.tg.sends("1001").at(-1)?.payload["text"], "<code>482913</code> · DemoBank\nYour verification code is 482913\n<i>10-29 09:00</i>");
+    assert.match(JSON.stringify(fx.tg.sends("1001").at(-1)?.payload["reply_markup"]), /"对话"[\s\S]*"更多"/);
+    await fx.message(1001, "/new");
+    assert.equal(fx.tg.draftCard("1001").text, "<b>发短信</b>\n输入号码或联系人姓名。\n本地号码按爱尔兰（+353）发送。");
+    await fx.message(1001, "0830000001");
+    await fx.message(1001, "你好");
+    assert.equal(fx.tg.draftCard("1001").text, "<b>确认发送给 +353830000001</b>\n<blockquote>你好</blockquote>");
+    await fx.tap(1001, "send");
+    assert.equal(fx.tg.draftCard("1001").text, "<b>已发送给 +353830000001</b>");
+    await fx.cleanup();
+  });
+
+  it("pages the inbox on its own message, restores a notification's buttons when a delete is called off, and explains a card it no longer knows", async () => {
+    const fx = createBotFixture();
+    for (let i = 0; i < 9; i += 1) fx.mock.pushIncoming({ phone: `+3538300000${10 + i}`, content: `Note ${i}`, date: `2026-10-29 1${i}:00:00` });
+    const announced: EnrichedSmsMessage[] = [];
+    fx.service.on("sms:new", (m: EnrichedSmsMessage) => announced.push(m));
+    await fx.service.sync("full");
+    await fx.message(1001, "/inbox");
+    const list = fx.tg.sends("1001").at(-1)!;
+    assert.match(String(list.payload["text"]), /Conversations<\/b> · page 1\/2 · 11 total/);
+    assert.ok(fx.tg.buttons(list).includes("page:2"));
+    await fx.callback(1001, "page:2", list.messageId);
+    const turned = fx.tg.of("editMessageText").at(-1)!;
+    assert.equal(turned.payload["message_id"], list.messageId);
+    assert.match(String(turned.payload["text"]), /page 2\/2/);
+    assert.ok(fx.tg.buttons(turned).includes("page:1"));
+    assert.equal(fx.tg.sends("1001").length, 1, "no second list");
+
+    const personal = announced.find((m) => m.phone === "+353830000001")!;
+    await fx.bot.notifySms(personal);
+    const card = fx.tg.sends("1001").at(-1)!;
+    await fx.callback(1001, `more:${personal.uid}`, card.messageId);
+    await fx.callback(1001, `del:${personal.uid}`, card.messageId);
+    const confirmCall = fx.tg.calls.filter((c) => c.method === "editMessageReplyMarkup").at(-1);
+    const cancelData = fx.tg.buttons(confirmCall).find((data) => data.startsWith("delno:"))!;
+    await fx.callback(1001, cancelData, card.messageId);
+    assert.deepEqual(fx.tg.buttons(fx.tg.of("editMessageReplyMarkup").at(-1)), ["chat:+353830000001", `more:${personal.uid}`]);
+    assert.deepEqual(fx.mock.deleteBatches, []);
+    // A card for a message no longer here gets no buttons to act on it
+    await fx.callback(1001, "more:gone-uid", card.messageId);
+    assert.deepEqual(fx.tg.of("editMessageReplyMarkup").at(-1)?.payload["reply_markup"], { inline_keyboard: [] });
     await fx.cleanup();
   });
 
@@ -1002,20 +1546,20 @@ describe("TelegramBot", () => {
     const fx = createBotFixture();
     await fx.service.sync("full");
     await fx.message(1001, "/send 0830000001 Quick hi");
-    assert.match(fx.tg.lastText("1001"), /confirm[\s\S]*Quick hi/);
+    assert.match(fx.tg.lastText("1001"), /Send to \+353830000001\?[\s\S]*Quick hi/);
     assert.equal(fx.mock.sentRequests.length, 0);
-    await fx.callback(1001, fx.sendButton(1001));
+    await fx.tap(1001, "send");
     assert.equal(fx.mock.sentRequests.length, 1);
     await fx.message(1001, "/send nope text");
-    assert.match(fx.tg.lastText("1001"), /Invalid recipient/);
+    assert.match(fx.tg.lastText("1001"), /The shortcut takes a number only/);
     await fx.message(1001, "/send");
-    assert.match(fx.tg.lastText("1001"), /step 1: recipient/);
+    assert.match(fx.tg.lastText("1001"), /<b>New SMS<\/b>/);
 
     const logins = fx.mock.getLoginCount();
     await fx.message(1001, "/inbox 99");
     assert.match(fx.tg.lastText("1001"), /Conversations<\/b> · page 1\/1 · 2 total/);
     await fx.message(1001, "/unread");
-    assert.match(fx.tg.lastText("1001"), /Unread<\/b> · 2 conversation\(s\)[\s\S]*🔑 <code>482913<\/code>/);
+    assert.match(fx.tg.lastText("1001"), /Unread<\/b> · 2 conversation\(s\)[\s\S]*· <code>482913<\/code>/);
     await fx.message(1001, "/chat 0830000001");
     assert.match(fx.tg.lastText("1001"), /\+353830000001<\/b> · 3 message\(s\)/);
     await fx.message(1001, "/chat");
@@ -1179,7 +1723,7 @@ describe("TelegramBot", () => {
       await fx.message(1001, "on my way", { reply_to_message: { message_id: 999 } });
       assert.match(fx.tg.lastText("1001"), readOnly, "reply-to-send");
 
-      for (const data of ["wizstart:1", `read:${unread.uid}`, "readall:1", `del:${unread.uid}`, `delok:${unread.uid}`, "wizsend:stale"]) {
+      for (const data of ["wizstart:1", `read:${unread.uid}`, `nr:${unread.uid}`, "readall:1", `del:${unread.uid}`, `delok:${unread.uid}`, "cs:AAAAAAAAAAAAAAAA.1:send"]) {
         await fx.callback(1001, data);
         const answer = fx.tg.of("answerCallbackQuery").at(-1)?.payload;
         assert.deepEqual([String(answer?.["text"]).includes("FengSui cannot change SMS on this router (B535-232)"), answer?.["show_alert"]], [true, true], data);
@@ -1220,11 +1764,13 @@ describe("TelegramBot", () => {
       assert.doesNotMatch(fx.tg.lastText("1001"), readOnly);
       await fx.bot.notifySms(fx.service.mirror.enrich(fx.service.mirror.get(unread.uid)!));
       const card = fx.tg.sends("1001").at(-1);
-      assert.deepEqual(fx.tg.buttons(card).map((data) => data.split(":")[0]), ["read", "chat", "del"]);
-      await fx.callback(1001, `read:${unread.uid}`);
+      assert.deepEqual(fx.tg.buttons(card).map((data) => data.split(":")[0]), ["chat", "more"]);
+      await fx.callback(1001, `more:${unread.uid}`, card?.messageId);
+      assert.deepEqual(fx.tg.buttons(fx.tg.of("editMessageReplyMarkup").at(-1)).map((data) => data.split(":")[0]), ["nr", "del", "chat", "less"]);
+      await fx.callback(1001, `nr:${unread.uid}`, card?.messageId);
       assert.deepEqual(fx.mock.setReadBatches, [[unread.index]], "one message per request");
       await fx.message(1001, "/send +353830000001 on my way");
-      await fx.callback(1001, fx.sendButton(1001));
+      await fx.tap(1001, "send");
       const sends = fx.mock.requests.filter((r) => r.path === "/api/sms/send-sms");
       assert.deepEqual(sends.map((r) => [r.method, r.encType]), [["POST", null]], "plaintext send-sms, not the H168-383's encrypted one");
       assert.ok(fx.scheduler.genericWrites.some((w) => w.action === "sms_send"));
@@ -1258,8 +1804,10 @@ describe("TelegramBot", () => {
     await fx.service.sync("full");
     fx.mock.control.stateLoginXml = () => HUMAN_LOGGED_IN;
     await fx.message(1001, "/send 0830000001 hi");
-    await fx.callback(1001, fx.sendButton(1001));
-    assert.match(String(fx.tg.of("editMessageText").at(-1)?.payload["text"]), /yielding politely/);
+    await fx.tap(1001, "send");
+    // Nothing went out: the draft is back on its confirmation, saying why
+    assert.match(String(fx.tg.of("editMessageText").at(-1)?.payload["text"]), /Could not send: ⏸ Someone is using the CPE web admin; FengSui is yielding politely/);
+    assert.ok(fx.tg.draftButton("1001", "send").startsWith("cs:"));
     await fx.callback(1001, `read:${fx.service.getThread("alpha:demobank").messages[0]!.uid}`);
     assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), /yielding politely/);
     await fx.cleanup();
@@ -1398,14 +1946,14 @@ describe("TelegramBot notification outbox", () => {
       assert.equal(fx.bot.pendingNotifications, 0);
       assert.deepEqual(
         fx.tg.sends("1001").filter((_, i, all) => i >= all.length - 4).map((c) => String(c.payload["text"]).split("\n")[0]),
-        ["⚠️ <b>WAN_DOWN</b>", "⚠️ <b>LOCK_ROLLED_BACK</b>", "📩 <b>New SMS</b>", "ℹ️ <b>WAN_UP</b>"],
+        ["⚠️ <b>WAN_DOWN</b>", "⚠️ <b>LOCK_ROLLED_BACK</b>", "Dinner at 7?", "ℹ️ <b>WAN_UP</b>"],
         "the queued ones first, in order, then the new one"
       );
 
       // The delayed SMS card still routes a reply to its sender
       const cardId = 100 + 3;
       await fx.message(1001, "Delayed reply", { reply_to_message: { message_id: cardId } });
-      await fx.callback(1001, fx.sendButton(1001));
+      await fx.tap(1001, "send");
       assert.match(fx.mock.sentRequests.at(-1) ?? "", /Delayed reply/);
     } finally {
       await fx.cleanup();

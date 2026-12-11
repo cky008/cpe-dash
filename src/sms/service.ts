@@ -13,7 +13,7 @@ import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "./text-mode.ts";
 import { AgentSmsGuard, type AgentSmsSendPolicy } from "./agent-guard.ts";
 import type { ContactBook, VcardImportSummary } from "./contacts.ts";
 import { type SmsMirrorStore, computeSmsUid, mirrorDate } from "./mirror.ts";
-import { AGENT_CODE_WINDOW_MS, hideVerificationCode } from "./otp.ts";
+import { AGENT_CODE_WINDOW_MS, containsVerificationCode, hideVerificationCode } from "./otp.ts";
 import { COUNTRY_DIAL_CODES, canonicalThreadKey, resolveRecipientPhone } from "./phone.ts";
 import { prepareSmsSubmission, unconfirmedSendResult } from "./submission.ts";
 import type {
@@ -321,12 +321,14 @@ export class SmsService extends EventEmitter {
   /**
    * The message as the current caller may read it. The console, Telegram and FengSui itself see every
    * code; a token (REST) or an agent (MCP) sees a code only while its message is under ten minutes old
-   * here, so an agent can still sign in with a code it just asked for but cannot collect old ones.
+   * here, so an agent can still sign in with a code it just asked for but cannot collect old ones. That
+   * covers every code the text has, not only one FengSui would copy: two codes, an old one, nine digits.
    */
   seenByCaller<T extends SmsMessageRecord>(message: T): T {
-    if (!message.verificationCode || !callerIsAgent()) return message;
+    if (message.direction !== "in" || !callerIsAgent()) return message;
     const seenAt = this.#codeSeenAtMs.get(message.uid);
-    return seenAt !== undefined && this.#now() - seenAt < AGENT_CODE_WINDOW_MS ? message : hideVerificationCode(message);
+    if (seenAt !== undefined && this.#now() - seenAt < AGENT_CODE_WINDOW_MS) return message;
+    return hideVerificationCode(message);
   }
 
   #callerView(): ((message: SmsMessageRecord) => SmsMessageRecord) | undefined {
@@ -339,7 +341,7 @@ export class SmsService extends EventEmitter {
       if (now - seenAt >= AGENT_CODE_WINDOW_MS) this.#codeSeenAtMs.delete(uid);
     }
     for (const m of messages) {
-      if (m.verificationCode && !this.#codeSeenAtMs.has(m.uid)) this.#codeSeenAtMs.set(m.uid, now);
+      if (!this.#codeSeenAtMs.has(m.uid) && containsVerificationCode(m.content)) this.#codeSeenAtMs.set(m.uid, now);
     }
   }
 

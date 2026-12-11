@@ -4,6 +4,25 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Highlights
+- Telegram notifications for a new SMS are shorter. A message with one clear verification code starts with that code and its sender, ready to copy; any other message starts with its text. Who sent it and when come last, under two buttons: Conversation and More.
+- Writing an SMS in Telegram happens on one card: the number, the text, then a confirmation that shows the number and the whole text. Nothing goes out before you tap Send, and a send whose result never came back says so instead of sending again.
+
+### Changed
+- Each new SMS gets a notification of its own, without the "New SMS" header, the country line, most emoji or blank lines. A brand the text names still counts only as the number's claim. More holds Mark as read and Delete; Delete still asks once more.
+- `/new` takes you back to a draft you left, `/new <number>` starts at the text, and `/new <number> <text>` goes straight to the confirmation (`/send` works the same). The number must be written without spaces in the shortcut, so the end of a number is never sent as text; a number with spaces or a contact's name goes through `/new`. International numbers keep their `+`, and short codes get no country code.
+- The country code is one line on the card, with Change country code to pick another. The confirmation shows segments only when there are several; Details shows the encoding.
+- In a group, each person writes their own draft per topic, and the bot asks for each step with a prompt to reply to. Only a reply to that prompt (or to the card) feeds the draft, so the bot's privacy mode can stay on. Other commands no longer drop a draft, and nobody else can tap your card.
+- The console's tip for pairing a group says how writing an SMS works there.
+
+### Fixed
+- A verification code is chosen by the wording next to it before its length. When a message holds two codes FengSui cannot tell apart, it offers none to copy. Tokens and agents see codes only for ten minutes after FengSui first saw the message, and every code-like part of the text is hidden after that, not only the one FengSui would copy.
+- Tapping Send twice, or Telegram delivering the same tap twice, sends the message once. `/cancel` during a send no longer claims to take it back. When the router gives no result, the card says "Submitted; result unconfirmed", and FengSui never resends it or marks it sent or failed. A send the router refused for sure goes back to the confirmation with the reason.
+- A draft's card is edited in place, one edit at a time. When the card was deleted, FengSui posts it again once; a busy Telegram is retried a bounded number of times.
+
+### Development
+- The online demo budget is 540 KiB gzip: it runs the daemon's own Telegram bot and code detection, which grew with this release. The console keeps its 232 KiB budget.
+
 ## [1.11.2] — 2026-12-07
 
 ### Highlights

@@ -7,7 +7,7 @@ import {
   maskMacTail,
   maskPhoneNumber,
 } from "../../../src/privacy-mask.ts";
-import { replaceVerificationCode } from "../../../src/sms/otp.ts";
+import { replaceVerificationCodes } from "../../../src/sms/otp.ts";
 
 /**
  * Display-side privacy mode (anti-screenshot). It uses the daemon's own masks (src/privacy-mask.ts),
@@ -46,10 +46,12 @@ export function displayValue(kind: SensitiveKind, value: string, masked: boolean
   return masked ? maskValue(kind, value) : value;
 }
 
-/** Hide every occurrence of a verification code inside a message body. */
+/**
+ * A message body with its one-time codes masked: every token the analysis ties to sign-in wording (old codes and
+ * codes FengSui will not copy included), and wherever `code` is written. A body too long to check is masked whole.
+ */
 export function maskCodeInText(text: string, code: string | null): string {
-  if (!code || code.length < 3) return text;
-  return replaceVerificationCode(text, code, (written) => "•".repeat(written.length));
+  return replaceVerificationCodes(text, code, (written) => "•".repeat(Math.min(written.length, 12)));
 }
 
 /**

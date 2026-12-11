@@ -47,14 +47,38 @@ After pairing, FengSui pushes new messages and alerts to you.
 
 If you want to receive notifications in a group (for example, a group with only you and your bot), generate a **group pairing code** under "Settings → Telegram". Send the command shown in the console to the group under your own account (do not send anonymously). All group members can view notifications, but only the person who sent the pairing command can run actions in the group. (A group listed in `TELEGRAM_CHAT_IDS` lets only the users listed with it as `chatId:userId` run them, and only receives notifications when none are listed.) If you send the command inside a topic, notifications go to that topic; if the topic is deleted, notifications fall back to the general topic automatically.
 
-### Actions in Telegram
+### What a new SMS looks like
 
-| Command / Action | Description |
+Each new SMS gets a notification of its own; an older notification is never changed.
+
+- When the message has one code FengSui is sure of, the first line is the code and who sent it, such as `482913 · DemoBank`, and you can long-press the code to copy it. The message follows.
+- Any other message starts with its text.
+- Who sent it and when come last. A brand the text names (such as "[Some Bank]") counts only as the number's claim: it shows as "+353… · says “Some Bank”", never as the sender.
+- Two buttons sit under it: Conversation opens that number's conversation, and More shows Mark as read and Delete. Delete asks once more, and the message goes to the console's [Recently deleted](sms.md#trash).
+
+### Write an SMS in Telegram
+
+You write an SMS on one card: the number, then the text, then a confirmation that shows the number and the whole text. It goes out only when you tap Send.
+
+| How to start | Where it starts |
 | :--- | :--- |
-| Reply to an SMS card | Write back to that number: the reply is shown on a confirmation card and goes out when you tap Send, as with `/send` |
-| Buttons on the card | Mark as read, view thread, delete (asks for confirmation, and the confirm button works once, for two minutes; the message goes to the console's [Recently deleted](sms.md#trash)) |
-| `/new` | Send a new message step by step (the last step shows it with a Send button, which works once, for two minutes) |
-| `/send <number> <content>` | Send quickly (also requires confirmation, with the same two-minute button) |
+| `/new` | Back to the draft you had, or a new one at the number |
+| `/new <number>` | At the text |
+| `/new <number> <text>` | At the confirmation; the text may have several lines |
+| `/send` | The same as `/new` |
+| Reply to an SMS notification | Your reply goes to that number, also through the confirmation |
+
+- In the shortcut, write the number without spaces. For a number with spaces (such as `083 000 0001`) or a contact's name, send `/new` and fill it in on the card.
+- An international number with `+` goes out as written, and a short code of 3 to 6 digits (an operator's or a bank's) gets no country code. A local number gets the country code the card shows; tap Change country code to pick another.
+- The confirmation has Send, Edit text, Change number, Details (encoding and segments) and Cancel. Send works for two minutes; after that the card gets a new Send button. Each button works only on the card as it is now.
+- Once you tap Send it cannot be taken back, and tapping again sends nothing more. When the router gives no result, the card says "Submitted; result unconfirmed": the message may have gone out, FengSui never sends it again by itself, and Conversation lets you check. When the router says for sure the send failed, the card goes back to the confirmation with the reason, and you can tap Send again.
+- A draft left alone for 15 minutes expires; `/cancel` cancels it. Another command (such as `/status`) halfway through keeps the draft, and `/new` takes you back to it.
+- In a group, each person has their own draft per topic, and nobody else can tap your card. The bot answers you with a prompt: **reply to that prompt** (or to the card) with the number and the text. The bot's privacy mode can stay on.
+
+### Other commands
+
+| Command | Description |
+| :--- | :--- |
 | `/inbox`, `/unread`, `/chat <number>` | Thread list, unread messages, and a specific thread |
 | `/contacts`, `/contact <number> <name>` | Search and add contacts; send a `.vcf` file to batch import |
 | `/status`, `/alerts`, `/sync` | Router status, recent alerts, and sync SMS immediately |

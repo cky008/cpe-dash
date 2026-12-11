@@ -20,6 +20,15 @@ describe("web core: privacy mode", () => {
     assert.equal(maskCodeInText("plain", null), "plain");
   });
 
+  it("masks every code the analysis finds, though the message has no code to copy, and leaves the rest readable", () => {
+    assert.equal(maskCodeInText("登录验证码 483716；安全验证码 692834。", null), "登录验证码 ••••••；安全验证码 ••••••。", "two codes");
+    assert.equal(maskCodeInText("验证码为 ４８３７１６，请勿泄露。", "483716"), "验证码为 ••••••，请勿泄露。", "full-width digits");
+    assert.equal(maskCodeInText("旧验证码 483716 已失效，请重新申请。", null), "旧验证码 •••••• 已失效，请重新申请。", "an old code");
+    assert.equal(maskCodeInText("Your verification code is 483716829.", null), "Your verification code is •••••••••.", "nine digits");
+    assert.equal(maskCodeInText("订单号 839172，登录验证码【483716】。", "483716"), "订单号 839172，登录验证码【••••••】。", "an order number stays");
+    assert.equal(maskCodeInText(`${"x".repeat(2_100)} code 4821`, null), "••••••••••••", "a text too long to check is masked whole");
+  });
+
   it("lets a card override the global mode until the global mode changes", () => {
     const p = new PrivacyState();
     let changes = 0;
