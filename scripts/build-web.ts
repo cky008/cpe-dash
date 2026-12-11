@@ -40,8 +40,10 @@ const DEMO_CSP =
  * OpenID Connect) and its settings brought the console to 223.8 KiB and the demo to 522.2 KiB, and the owner let the
  * limits go to 232 and 528; the other brands' drivers loaded on demand: each brand FengSui learns adds its driver here).
  */
-// The zWRT radio, neighbor and APN additions for #45 bring the Linux demo to 528.8 KiB.
-const GZIP_BUDGET_BYTES = (DEMO ? 532 : 232) * 1024;
+// The zWRT radio, neighbor and APN additions for #45 bring the Linux demo to 528.8 KiB. Writing an SMS on one
+// Telegram card and judging one-time codes by their own wording bring it to 536.9 KiB, and the owner let the limit go
+// to 540.
+const GZIP_BUDGET_BYTES = (DEMO ? 540 : 232) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

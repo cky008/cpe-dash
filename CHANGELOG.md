@@ -20,6 +20,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Tapping Send twice, or Telegram delivering the same tap twice, sends the message once. `/cancel` during a send no longer claims to take it back. When the router gives no result, the card says "Submitted; result unconfirmed", and FengSui never resends it or marks it sent or failed. A send the router refused for sure goes back to the confirmation with the reason.
 - A draft's card is edited in place, one edit at a time. When the card was deleted, FengSui posts it again once; a busy Telegram is retried a bounded number of times.
 
+### Development
+- The online demo budget is 540 KiB gzip: it runs the daemon's own Telegram bot and code detection, which grew with this release. The console keeps its 232 KiB budget.
+
 ## [1.11.2] — 2026-12-07
 
 ### Highlights
