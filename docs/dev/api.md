@@ -172,7 +172,7 @@ export interface ApiErrorEnvelope {
 类型定义以源码为准：[`HealthResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
 - **`HealthResponse`**
-  - `version`：当前为 "1.11.3"
+  - `version`：当前为 "1.11.4"
   - `ok`：路由器队列被同一个任务占住超过 `SCHEDULER_STUCK_AFTER_MS`（10 分钟）时为 `false`，状态码 `503`；其余时候 `true`、`200`。路由器离线、暂停或未设置都不算
   - `busySec`：队列里正在跑的任务已运行的秒数（`MutexSessionScheduler.busyForMs()`），空闲时为 `null`
 

@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.4] — 2026-12-12
+
 ### Highlights
 - Forward new SMS to one or more phones. Open **Messages → SMS forwarding**, add up to five numbers and turn it on. The router sends the original sender and full text, including verification codes. Long messages go out in numbered parts.
 - Pause a number, remove it, or pause all forwarding for 1, 8 or 24 hours. You can resume early. Turning forwarding off keeps the list and each number's pause.
@@ -1355,7 +1357,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.3...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.4...HEAD
+[1.11.4]: https://github.com/cky008/cpe-dash/compare/v1.11.3...v1.11.4
 [1.11.3]: https://github.com/cky008/cpe-dash/compare/v1.11.2...v1.11.3
 [1.11.2]: https://github.com/cky008/cpe-dash/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/cky008/cpe-dash/compare/v1.11.0...v1.11.1
