@@ -1102,4 +1102,7 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - [zte-cpe-rs 的 G5 TS 字段](https://github.com/1zun4/zte-cpe-rs/blob/120336c80efbb8f4a2e352cc7a76d9319a1dba24/src/g5ts/api/network.rs#L71-L75)（GPL-3.0，`120336c`）将 `rmcc` 和 `rmnc` 读为整数。[中兴面板的运营商显示](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L4910-L4912)（AGPL-3.0，`a4b8025`）另有 `mcc` 和 `mnc`。烽燧只取完整的一对，单个数字的 MNC 按两位显示，明确给出的三位原样保留。这个读数不用于手动选网。
 - [H165-383 的切换实测](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L471-L514)（Apache-2.0，`797e694`）记录了重新注册期间的延迟。烽燧对首选制式、两个频段掩码和 5G 偏好一起核对。首次读到的值缺失或不一致时沿用同一会话中的 15 秒等待，再读一次。只写一次。部分字段比制式晚更新的情形由模拟测试覆盖，不能据此认定 SP1 固件已经通过复测。
 
+- [中兴面板的 5G 副载波列表](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L954-L986)（AGPL-3.0，`a4b8025`）还记录了另一种 `nrca` 写法。每行至少 11 列，第 2、4、5、6 列依次是 PCI、频段、频点和带宽。第 8 至 11 列是 RSRP、RSRQ、SINR 和 RSSI。仅在这种格式下，RSRP 不高于 −140 dBm 时四个读数都留空。烽燧先按原有两种格式读，读不到载波再试这种写法。
+- [另一台 H165-383 的短信记录](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L564-L576)（Apache-2.0，`797e694`）分别记录路由器接受请求和手机收到短信。复测工具只在本次发送有执行记录且路由器确认时报告发送成功，手机是否收到由机主另记。这份记录不能解释 #71 中原厂页面也发送失败的原因。
+
 以上只取接口事实。两份报告的实测登记和失败记录都保留。

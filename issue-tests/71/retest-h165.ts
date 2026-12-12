@@ -72,6 +72,7 @@ export function assessReports(latest: unknown, baseline?: unknown) {
   let smsSendStatus = "not tested in this interval";
   if (lastSend) {
     if (lastSend.outcome === "failed") smsSendStatus = "send operation failed";
+    else if (lastSend.outcome !== "applied") smsSendStatus = "no confirmed result";
     else if (lastSend.readback === "match") smsSendStatus = "router confirmed the send";
     else if (lastSend.readback === "mismatch" && lastSend.reason === "send_failed") smsSendStatus = "router reported send failure";
     else if (lastSend.reason === "send_unconfirmed" || lastSend.readback === "accepted") smsSendStatus = "submitted, recipient unconfirmed";

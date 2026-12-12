@@ -45,14 +45,17 @@ describe("the standalone Python and Node tools for issue 71", () => {
     const dir = await mkdtemp(join(tmpdir(),"h165-sms-"));
     try {
       const file = join(dir,"report.json");
-      for (const [readback, reason, expected] of [
-        ["unknown", "send_unconfirmed", "submitted, recipient unconfirmed"],
-        ["mismatch", "send_failed", "router reported send failure"],
-        ["match", null, "router confirmed the send"],
+      for (const [outcome, readback, reason, expected] of [
+        ["applied", "unknown", "send_unconfirmed", "submitted, recipient unconfirmed"],
+        ["applied", "mismatch", "send_failed", "router reported send failure"],
+        ["applied", "match", null, "router confirmed the send"],
+        ["failed", "match", null, "send operation failed"],
+        [undefined, "match", null, "no confirmed result"],
+        [undefined, "accepted", "send_unconfirmed", "no confirmed result"],
       ]) {
         const fixture = { identity:{model:"H165-383",softwareVersion:"test"}, generatedAtIso:"2026-01-01T10:30:00Z",
           fengsuiVersion:"1.11.1", checks:[], writes:[{model:"H165-383",atIso:"2026-01-01T10:05:00Z",action:"sms_send",
-            feature:"smsWrite",outcome:"applied",readback,reason}] };
+            feature:"smsWrite",outcome,readback,reason}] };
         await writeFile(file,JSON.stringify(fixture));
         const [out] = await outputs([file]);
         assert.equal((JSON.parse(out ?? "{}") as {smsSendStatus?:string}).smsSendStatus,expected);

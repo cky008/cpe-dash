@@ -44,7 +44,7 @@ order: 23
 
 烽燧核对 zWRT 锁频和邻区读取时参考了 [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng) 的接口记录。
 
-[CPEPanel](https://github.com/academic-cat95/CPEPanel) 记录了中兴 G5 系列在网络信息里列出 5G 邻区小区号（PCI）和频点的顺序。
+[CPEPanel](https://github.com/academic-cat95/CPEPanel) 记录了中兴 G5 系列在网络信息里列出 5G 邻区的物理小区标识（PCI）和频点的顺序。
 
 感谢 [MC7500 的接口记录](https://github.com/OurKode/ZTE-MC7500)说明 LTE 十进制掩码和 CPU 温度单位。
 

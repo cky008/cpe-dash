@@ -178,6 +178,21 @@ describe("zte-zwrt on the G5 series", () => {
     assert.deepEqual(t.carriers.map((c) => [c.rat, c.band, c.arfcn, c.pci, c.bandwidthMhz]), [["LTE", 1, 300, 211, 20]]);
   });
 
+  it("reads the G5 extended NR carrier rows without counting the serving cell or inventing measurements (#45)", () => {
+    const read = (nrca: string) => parseZwrtTelemetry({ info: {}, traffic: null, device: null,
+      netinfo: { network_type: "SA", nr5g_pci: "142", nr5g_action_band: "78", nr5g_action_channel: "650000", nrca } });
+    const t = read("1,142,2,78,650000,100,0,-88,-10,15,-76;bad;0,211,2,n78,650000,80,0,-92,-11,14,-71;");
+    assert.equal(t.nr?.bandwidthMhz, 100);
+    assert.deepEqual(t.carriers, [{ rat: "NR", pci: 211, band: 78, arfcn: 650000, bandwidthMhz: 80,
+      rsrpDbm: -92, rsrqDb: -11, sinrDb: 14, rssiDbm: -71 }]);
+    const quiet = read("0,211,1,78,650000,80,0,-140,-10,0,-65;0,211,2,3,650000,80,0,-88,-10,15,-76;");
+    assert.deepEqual(quiet.carriers, [{ rat: "NR", pci: 211, band: 78, arfcn: 650000, bandwidthMhz: 80,
+      rsrpDbm: null, rsrqDb: null, sinrDb: null, rssiDbm: null }]);
+    assert.equal(read("0,211,2,78,650000,81,0,-88,-10,15,-76;").carriers.length, 0);
+    assert.equal(read("211,78,0,650000,80;").carriers[0]?.pci, 211);
+    assert.equal(read("211,78,650000,80,-88,-10,15;").carriers[0]?.rsrpDbm, -88);
+  });
+
   it("reads a search's list written as one string, and registers with the technology as it came", async () => {
     const list = '2,"DemoNet","27201",7;1,"Three",27202,12;3,"OtherNet",27203,0;';
     assert.deepEqual(zwrtScanRows(list), [

@@ -11,7 +11,7 @@ import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
 import { bandLockOf, bandsToList, checkCellLock, checkLockBands, maskOrListToBands } from "../bands.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { ZTE_MODE_NAMES, type ZwrtApnProfile, awaitOperatorStep, zteModeOf, zteRegisterDone, zteScanDone, zwrtApnBody, zwrtApnProfiles, zwrtScanRows } from "./cellular.ts";
-import { carriersFromRows, servingModeOf } from "../cells.ts";
+import { carrierOf, carriersFromRows, servingModeOf } from "../cells.ts";
 import { zwrtNeighbors } from "./neighbors.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "../login.ts";
@@ -19,7 +19,7 @@ import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSw
 import { settleSmsListing, storedIndices, textOfUcs2Hex, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
-import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../../protocols/readings.ts";
+import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../../protocols/readings.ts";
 import type { LanHttp } from "../../protocols/transport.ts";
 import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../../protocols/ubus.ts";
 import { parseSystemInfo } from "../../protocols/ubus-system.ts";
@@ -55,6 +55,7 @@ import {
   labelOf,
   msisdnOf,
   nonNegativeOf,
+  numberOf,
   pciOf,
   plmnOf,
   rowsOf,
@@ -198,6 +199,21 @@ function zwrtPlmn(mcc: unknown, mnc: unknown): string | null {
   return plmnOf(country, /^\d$/.test(network) ? "0" + network : network);
 }
 
+/** G5's longer nrca layout starts with an uplink flag, PCI and carrier state. */
+function extendedNrCarriers(value: unknown): DriverCarrier[] {
+  const carriers: DriverCarrier[] = [];
+  for (const row of rowsOf(value)) {
+    if (row.length < 11 || smallIntOf(row[0], 1) === null || intOf(row[2]) === null) continue;
+    const [, pci, , band, arfcn, bandwidth, , rsrp, rsrq, sinr, rssi] = row;
+    // At or below -140 this format supplies placeholders for all four signal readings.
+    const signal = (numberOf(rsrp) ?? -140) <= -140 ? {} : { rsrp, rsrq, sinr, rssi };
+    if (bandOf(band) === null) continue;
+    const carrier = carrierOf("NR", { pci, band, arfcn, bandwidth, ...signal }, 10);
+    if (carrier && carrier.pci !== null && carrier.arfcn !== null && carrier.bandwidthMhz !== null) carriers.push(carrier);
+  }
+  return carriers;
+}
+
 /** The netinfo, traffic and device readings of one poll in FengSui's shape. */
 export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netinfo: Record<string, unknown>; traffic: Record<string, unknown> | null; device: Record<string, unknown> | null }): DriverTelemetry {
   const n = (key: string): unknown => parts.netinfo[key];
@@ -232,6 +248,7 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
   ];
   const lteRows = carriersFromRows("LTE", n("lteca"), layout);
   const nrRows = carriersFromRows("NR", n("nrca"), layout);
+  if (!nrRows.length && n("nrca")) nrRows.push(...extendedNrCarriers(n("nrca")));
   // A list that starts with the serving cell itself: its bandwidth is the cell's, the rest are secondary carriers
   for (const [rows, cell] of [
     [lteRows, lte],

@@ -178,6 +178,7 @@ describe("console: the device report's summary", () => {
       generatedAtIso: "2026-11-11T00:00:00.000Z",
       access: {
         family: "zte-zwrt",
+        model: "MU5250",
         writes: "experimental",
         reads: {
           telemetry: { state: "available", code: null },

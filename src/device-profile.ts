@@ -739,7 +739,7 @@ export function buildDeviceReport(input: {
   apiErrors: ApiErrorSnapshot;
   fengsuiVersion: string;
   generatedAtIso: string;
-  access?: DeviceReportAccess | null;
+  access?: (DeviceReportAccess & { model?: string | null }) | null;
   writes?: ReadonlyArray<WriteResultRecord>;
   /** Which status reads the latest poll carried (`statusReadsOf`). */
   statusReads?: Partial<Record<StatusReadFeature, boolean>>;
@@ -754,8 +754,13 @@ export function buildDeviceReport(input: {
         ...(input.access.features ? { features: { ...input.access.features } } : {}),
       }
     : null;
-  const writes: DeviceReportWrite[] = (input.writes ?? []).map(({ id: _id, ...result }) => ({ ...result, endpoints: [...result.endpoints] }));
-  const checks = deviceReportChecks(access, writes, input.statusReads);
+  // The scheduler retains writes across router changes. Use the same model label it recorded.
+  const model = input.probe ? inertText(input.probe.identity.model ?? "") : input.access?.model;
+  const writes: DeviceReportWrite[] = (input.writes ?? [])
+    .filter(write => model === undefined || (model !== "?" && write.model === model))
+    .map(({ id: _id, ...result }) => ({ ...result, endpoints: [...result.endpoints] }));
+  // A history export with no identity cannot establish that a feature works on this router.
+  const checks = deviceReportChecks(access, model ? writes : [], input.statusReads);
   if (!input.probe) return { ...base, verification: "unknown", identity: null, capabilities: null, endpoints: [], apiErrors, access, writes, checks };
   const profile = deviceProfileOf(input.probe, input.access?.family);
   const observed = new Map(input.probe.observations.map((o) => [o.path, o]));

@@ -20,7 +20,7 @@ ACTIONS = set(("lock_band lock_cell unlock_rf_locks reconnect_cellular reboot_cp
                "scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
                "set_roaming set_apn set_data_limit reset_traffic send_ussd sms_send sms_mark_read "
                "sms_delete set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule auto_unlock_rf_locks auto_reconnect_cellular auto_restore_apn auto_restore_operator auto_restore_sim_slot auto_restore_network_mode").split())
-RESULTS = {"works", "failed", "untested", "match", "mismatch", "accepted", "pending", "none", "unknown"}
+READBACKS = {"match", "mismatch", "accepted", "pending", "none", "unknown"}
 RPC = {
     "zte_nwinfo_api": ("nwinfo_get_netinfo nwinfo_get_lte_nbr_contents nwinfo_get_nr5g_nbr_contents "
                        "nwinfo_set_lte_ext_band nwinfo_set_sa_bandlock nwinfo_set_nrbandlock nwinfo_lock_nr_cell "
@@ -31,7 +31,7 @@ RPC = {
     "zwrt_apn_object": ["getAutoApnList", "getManuApnList", "get_manu_apn_list", "addManuApn", "modifyManuApn"],
 }
 FIELDS = set(("lte_band lte_band_lock nr5g_sa_band_lock nr5g_nsa_band_lock nr5g_band nr5g_type default_lte_ext_band_lock "
-              "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr5g_bandwidth simcard_roam "
+              "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr_neighbor_cell rmcc rmnc mcc mnc nr5g_bandwidth simcard_roam "
               "day_rx_bytes day_tx_bytes total_rx_bytes total_tx_bytes cpuss_temp roam_enable ipv4_address ipv6_address connect_status uptime cells list lte_nbr_contents nr5g_nbr_contents "
               "m_netselect_contents lock_nr_cell lock_lte_cell apnListArray lan_access_list_info wireless_access_list_info "
               "access_total_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band").split())
@@ -93,8 +93,10 @@ def compare(after_path, before_path):
         stamp = at(row["atIso"])
         if start < stamp <= end:
             action = row.get("action")
-            result = row.get("readback") if row.get("outcome") == "applied" else row.get("outcome")
-            events.append((stamp, [feature, action if action in ACTIONS else "other", result if result in RESULTS else "unknown"]))
+            result = "failed" if row.get("outcome") == "failed" else "unknown"
+            if row.get("outcome") == "applied" and row.get("readback") in READBACKS:
+                result = row["readback"]
+            events.append((stamp, [feature, action if action in ACTIONS else "other", result]))
     version = after.get("fengsuiVersion")
     return {"version": version if isinstance(version, str) and re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version) else None,
             "sinceBaseline": bool(before_path), "checks": checks, "writes": [row for _, row in sorted(events, key=lambda e: e[0])]}
@@ -198,8 +200,11 @@ def live(url, lang):
         raise ValueError()
     settings = obj(read("/api/cellular").get("cellular"))
     device = obj(t.get("device"))
+    rf = obj(t.get("rf"))
     sim = obj(obj(t.get("status")).get("sim"))
     return {"model":"MC8512", "pinCounterPresent": type(sim.get("pinAttemptsLeft")) is int,
+            "operatorCodePresent": bool(re.fullmatch(r"[0-9]{5,6}", str(rf.get("plmnNumeric")))),
+            "nrCarrierCount": sum(row.get("rat") == "NR" for row in rows(rf.get("caCarriers"))),
             "pukCounterPresent": type(sim.get("pukAttemptsLeft")) is int,
             "roamingActiveKnown": type(obj(obj(t.get("status")).get("roaming")).get("active")) is bool,
             "roamingAllowedKnown": type(settings.get("dataRoaming")) is bool,

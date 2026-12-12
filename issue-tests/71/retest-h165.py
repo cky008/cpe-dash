@@ -110,6 +110,8 @@ def compare(after_path, before_path):
         if action == "sms_send":
             if outcome == "failed":
                 sms_send_status = "send operation failed"
+            elif outcome != "applied":
+                sms_send_status = "no confirmed result"
             elif result == "match":
                 sms_send_status = "router confirmed the send"
             elif result == "mismatch" and row.get("reason") == "send_failed":
