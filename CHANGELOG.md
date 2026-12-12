@@ -4,6 +4,12 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.5] — 2026-12-12
+
+### Highlights
+- **ZTE MC8512** Refresh nearby cells and connected devices to check the new readings without changing network settings. The [MC8512 retest kit](https://github.com/cky008/cpe-dash/tree/v1.11.5/issue-tests/45) can compare two reports from the same firmware. Even one new result helps [#45](https://github.com/cky008/cpe-dash/issues/45).
+- **Huawei H165-383** Refresh cellular settings to see which preferred network modes the router offers. The [H165-383 retest kit](https://github.com/cky008/cpe-dash/tree/v1.11.5/issue-tests/71) works with Python or Node.js. You can share the options you see in [#71](https://github.com/cky008/cpe-dash/issues/71) without changing modes or sending a message.
+
 ### Changed
 - Verified devices now include the Huawei H165-383 and ZTE MC8512 with their tested firmware and the features that worked. Settings → Device and `/api/device/profile` distinguish the 8 checks in #71 and 4 in #45 from the protocol verified on the H168-383. Write permissions have not changed.
 
@@ -21,6 +27,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - On Huawei routers using the generic SMS interface, a pending send with an old failure list or conflicting results for the same recipient stays unconfirmed (#71).
 - When you compare two MC8512 reports, the summary counts only writes between the two exports. Both H165-383 tools ignore writes with missing time zones or impossible dates (#45, #71).
 - The MC8512 capture summary now includes the LTE cell unlock request and network mode restore without exposing cell identifiers (#45).
+
+### Container and CI
+- Updated the Node 26 Alpine image, the development toolchain and the setup-node action (#75, #76).
+
+### Known limitations
+- The MC8512 still needs device checks for nearby cells, connected devices, and locking and unlocking bands on B04 or B07.
+- The H165-383 still needs device checks for reconnecting, changing preferred mode and sending SMS on SP1. If the router’s own page cannot send a message, skip further sends.
 
 ## [1.11.4] — 2026-12-12
 
@@ -1375,7 +1388,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.4...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.5...HEAD
+[1.11.5]: https://github.com/cky008/cpe-dash/compare/v1.11.4...v1.11.5
 [1.11.4]: https://github.com/cky008/cpe-dash/compare/v1.11.3...v1.11.4
 [1.11.3]: https://github.com/cky008/cpe-dash/compare/v1.11.2...v1.11.3
 [1.11.2]: https://github.com/cky008/cpe-dash/compare/v1.11.1...v1.11.2
