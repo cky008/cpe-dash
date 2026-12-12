@@ -1,4 +1,5 @@
 import type { ContactRecord, CountryDialInfo, SenderInfo } from "../../../../src/api-contract.ts";
+import { isForwardedText } from "../../../../src/sms/forwarding.ts";
 import { maskCodeInText, maskValue } from "../../core/privacy.ts";
 import { type TextSegment, initialsOf, linkifySegments } from "../../core/sms.ts";
 import { copyText } from "../clipboard.ts";
@@ -66,6 +67,8 @@ export function senderTitle(ctx: AppContext, sender: SenderInfo, contact: { name
 
 /** Message text with links as anchors and, in privacy mode, the verification code hidden. */
 export function messageBody(ctx: AppContext, content: string, code: string | null): Node[] {
+  // A copy includes the original number and can carry a code apart from its sign-in wording.
+  if (ctx.privacy.isMasked(SMS_SCOPE) && isForwardedText(content)) return [document.createTextNode(ctx.t("forward.masked"))];
   const text = ctx.privacy.isMasked(SMS_SCOPE) ? maskCodeInText(content, code) : content;
   return linkifySegments(text).map((segment: TextSegment) =>
     segment.href

@@ -631,12 +631,12 @@ export class FengSuiHttpServer {
       return;
     }
 
-    // Recently deleted is the owner's safety net: tokens (scripts, agents) may fill it and restore from it, never empty it
+    // Only the owner can purge Recently deleted or read and change automatic forwarding.
     if (identity && CONSOLE_ONLY_PATHS.has(pathname)) {
       this.#sendJson(res, 403, {
         ok: false,
         errorCode: "CONSOLE_ONLY",
-        message: "Messages are deleted for good only from a signed-in web console, not with a Bearer token",
+        message: "This action requires a signed-in web console",
       } satisfies ApiErrorEnvelope);
       return;
     }

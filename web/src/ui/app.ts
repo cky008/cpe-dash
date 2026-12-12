@@ -12,6 +12,7 @@ import { PASSWORD_ONLY, autoEntry, loginLayout, signInResultKey, takeSignInResul
 import { PrivacyState, maskValue } from "../core/privacy.ts";
 import { type EventSourceLike, type SseEvent, SseClient } from "../core/sse.ts";
 import { Store, mergeAlerts, reduceSseEvent } from "../core/store.ts";
+import type { SettingsDictionary } from "../i18n/settings.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import { mountBanners } from "./banners.ts";
 import { mountCharts } from "./charts.ts";
@@ -65,6 +66,10 @@ const DICTIONARIES: Readonly<Record<Locale, () => Promise<Readonly<Record<Messag
   "zh-CN": () => import("../i18n/zh-CN.ts").then((m) => m.zhCN),
   en: () => import("../i18n/en.ts").then((m) => m.en),
 };
+const SETTINGS_WORDS: Readonly<Record<Locale, () => Promise<SettingsDictionary>>> = {
+  "zh-CN": () => import("../i18n/settings-zh-CN.ts").then((m) => m.zh),
+  en: () => import("../i18n/settings-en.ts").then((m) => m.en),
+};
 
 /** Alerts after which what self-healing will do next has changed. */
 const SELF_HEAL_ALERTS: ReadonlySet<string> = new Set(["LOCK_ROLLED_BACK", "LOCK_ROLLBACK_FAILED", "WAN_AUTO_RECONNECT", "WAN_RECONNECT_EXHAUSTED", "SELF_HEAL_READ_ONLY"]);
@@ -92,8 +97,12 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const authStatus = api.authStatus();
   authStatus.catch(() => undefined); // answered at the end of startApp
   const tr = new Translator<MessageKey>(initialLocale, await DICTIONARIES[initialLocale]());
+  const settingsWords: Partial<Record<Locale, SettingsDictionary>> = {};
+  let settingsRequested = false;
   const switchLocale = async (locale: Locale): Promise<void> => {
     if (!tr.has(locale)) tr.add(locale, await DICTIONARIES[locale]());
+    // Let an open dialog redraw only once both its words and the page's are available.
+    if (settingsRequested) settingsWords[locale] ??= await SETTINGS_WORDS[locale]();
     tr.setLocale(locale);
   };
   const store = new Store();
@@ -145,7 +154,14 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
   const loadControls = lazy(() => import("./controls.ts").then((m) => m.mountControls(ctx)));
   const loadMcpGuide = lazy(() => import("./mcp-guide.ts").then((m) => m.mountMcpGuide(ctx)));
-  const loadSettings = lazy(() => import("./settings.ts").then((m) => m.mountSettings(ctx)));
+  const loadSettingsChunk = () => Promise.all([import("./settings.ts"), SETTINGS_WORDS[tr.locale]()]);
+  const loadSettings = lazy(async () => {
+    settingsRequested = true;
+    const locale = tr.locale;
+    const [module, words] = await loadSettingsChunk();
+    settingsWords[locale] = words;
+    return module.mountSettings(ctx, () => settingsWords[tr.locale] ?? words);
+  });
   const openSettings = (tab?: SettingsTab, guided = false): void => {
     void loadSettings().then((dialog) => dialog.open(tab, guided), ignore);
   };
@@ -156,7 +172,6 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const loginView = byId("loginView");
   const appView = byId("appView");
   // Start a dialog's chunk downloading when its button is about to be pressed (core/prefetch.ts)
-  const loadSettingsChunk = (): Promise<unknown> => import("./settings.ts");
   prefetchOnIntent(
     (type, listener) => document.addEventListener(type, listener, { capture: true, passive: true }),
     (target) => (target instanceof Element ? target.closest<HTMLElement>("[data-action]")?.dataset["action"] : undefined),

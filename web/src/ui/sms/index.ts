@@ -13,6 +13,7 @@ import { revealButton } from "../sensitive.ts";
 import { emptyState, loadingState, unavailableState } from "../widgets.ts";
 import { billingLine, openCompose } from "./compose.ts";
 import { openContacts } from "./contacts.ts";
+import { forwardingButton } from "./forwarding.ts";
 import { sendAndReport } from "./send.ts";
 import { openTrash } from "./trash.ts";
 import { SMS_SCOPE, type SendNotice, type SmsShared, avatar, copyOtp, countryName, isBrandSender, messageBody, otpChip, senderTitle, shownNumber } from "./shared.ts";
@@ -75,7 +76,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   const listTitleIcon = h("span", { class: "text-[1.35rem]" });
   const listCount = h("span", { class: "ml-auto text-sm muted num" });
   const privacySlot = h("span");
-  // Phones have no sidebar: Recently deleted opens from the list header
+  // Phones have no sidebar: forwarding and Recently deleted open from the list header
+  const forwardingSlot = h("span", { class: "md:hidden" });
   const trashCount = h("span", { class: "text-[0.625rem] num" });
   const trashButton = h(
     "button",
@@ -96,7 +98,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   const listHeader = h(
     "header",
     { class: "px-4 pt-5 pb-3 space-y-3 shrink-0" },
-    h("div", { class: "flex items-center gap-2.5" }, listTitleIcon, listTitle, listCount, trashButton, privacySlot),
+    h("div", { class: "flex items-center gap-1.5 sm:gap-2.5" }, listTitleIcon, listTitle, listCount, forwardingSlot, trashButton, privacySlot),
     h(
       "search",
       { class: "block", attrs: { role: "search" } },
@@ -245,6 +247,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     trashCount.textContent = trashTotal > 0 ? String(trashTotal) : "";
     trashButton.title = ctx.t("sms.trash");
     trashButton.setAttribute("aria-label", ctx.t("sms.trash"));
+    mount(forwardingSlot, forwardingButton(ctx, "header"));
     // The sidebar is the filters' navigation, not an aside to the content (A20)
     sidebar.setAttribute("role", "navigation");
     sidebar.setAttribute("aria-label", ctx.t("sms.filters_nav"));
@@ -273,6 +276,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
         ctx.t("sms.contacts"),
         h("span", { class: "count" }, shared.contacts.length > 0 ? String(shared.contacts.length) : "")
       ),
+      forwardingButton(ctx, "nav"),
       h(
         "button",
         { class: "nav-item", attrs: { type: "button" }, data: { smsTrash: "nav" }, on: { click: () => openTrash(ctx, shared) } },

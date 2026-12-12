@@ -219,6 +219,7 @@ export class DriverRouterSession implements RouterSession {
     for (const phone of prepared.phones) {
       acceptedThis = false;
       try {
+        options.beforeSubmit?.();
         outcomes.push(await sms.send(phone, prepared.content, write.check, sendOptions));
       } catch (err) {
         // Nothing went out yet: the caller is told what the router said

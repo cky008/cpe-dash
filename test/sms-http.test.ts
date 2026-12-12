@@ -18,6 +18,7 @@ import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { type MockSmsCpeOptions, createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
+import { consoleSettingsFor } from "./helpers/console-settings.ts";
 
 async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSmsCpeOptions; agentSendPolicy?: "known" | "any"; agentSendLimitPerHour?: number; now?: () => number } = {}) {
   const mock = createMockSmsCpe({
@@ -55,6 +56,7 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
   const scheduler = core.scheduler;
   core.monitor.init();
   const cipher = StorageCipher.fromSecret(config.dataEncryptionKey);
+  const settings = consoleSettingsFor(config);
   const contacts = new ContactBook({ filePath: config.contactsFile, cipher, defaultCountryCode: "+353" });
   const mirror = new SmsMirrorStore({ filePath: config.smsFile, cipher, defaultCountryCode: "+353", contacts });
   // Token sends follow the agents' send policy; most tests here are about the routes, so they lift it
@@ -63,6 +65,7 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
     monitor: core.monitor,
     mirror,
     contacts,
+    forwarding: { settings },
     defaultCountryCode: "+353",
     sleep: async () => undefined,
     agentSendPolicy: opts.agentSendPolicy ?? "any",
@@ -77,6 +80,7 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
   const smsEnabled = opts.smsEnabled !== false;
   const server = testHttpServer({
     config,
+    settings,
     core,
     sseBus,
     mcpServer: new FengSuiMcpServer({ allowMutations: true, core }),
@@ -220,6 +224,62 @@ describe("SMS / alert / notification configuration", () => {
 });
 
 describe("/api/sms REST routes, /api/alerts and SMS SSE events", () => {
+  it("only lets the owner read or confirm SMS forwarding changes and never sends while setting them up", async () => {
+    const fx = await createSmsHttpFixture();
+    const route = "/api/sms/forwarding";
+    const phone = "+353830000008";
+    const add = { action: "add", phone, revision: 0 };
+    try {
+      assert.equal((await fx.get(route)).body["errorCode"], "CONSOLE_ONLY");
+      assert.equal((await fx.post(route, add)).body["errorCode"], "CONSOLE_ONLY");
+      const headers = { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: fx.baseUrl };
+      const session = await fetch(fx.baseUrl + "/api/auth/login", { method: "POST", headers, body: JSON.stringify({ password: "sms_http_api_token" }) });
+      const owner = { ...headers, Cookie: session.headers.get("set-cookie")?.split(";")[0] ?? "" };
+      const request = async (body?: object) => {
+        const reply = await fetch(fx.baseUrl + route, { headers: owner, ...(body ? { method: "POST", body: JSON.stringify(body) } : {}) });
+        return { status: reply.status, data: await reply.json() as { forwarding: { enabled: boolean; recipients: { phone: string }[]; revision: number } } };
+      };
+      assert.equal((await request()).data.forwarding.enabled, false);
+      assert.equal((await request(add)).status, 400, "explicit confirmation");
+      const saved = await request({ ...add, confirm: true });
+      assert.equal(saved.status, 200);
+      assert.equal(saved.data.forwarding.recipients[0]?.phone, phone);
+      assert.equal((await request({ ...add, revision: 1, confirm: true })).status, 400, "duplicate");
+      assert.equal((await request({ action: "enable", revision: 1, confirm: true })).data.forwarding.enabled, true);
+      assert.equal((await request({ action: "disable", revision: 1, confirm: true })).status, 400, "stale edit");
+      assert.equal((await request()).data.forwarding.revision, 2);
+      assert.equal((await request({ action: "remove", revision: 2, phone, confirm: true })).data.forwarding.enabled, false);
+      assert.equal(fx.mock.requests.length, 0);
+      assert.ok(!JSON.stringify((await fx.get("/api/sms/status")).body).includes(phone));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps the original notification but never streams automatic copies or grants send permission to a token", async () => {
+    const fx = await createSmsHttpFixture({ agentSendPolicy: "known", mock: { pendingStatusPolls: 0 } });
+    const phone = "+447700900001";
+    try {
+      await fx.sms.sync();
+      await fx.sms.forwarding.change({ action: "add", phone, revision: 0 });
+      await fx.sms.forwarding.change({ action: "enable", revision: 1 });
+      const stream = await fetch(fx.baseUrl + "/api/events", { headers: fx.headers });
+      const pending = readSseUntil(stream, "event: contacts:updated");
+      fx.mock.pushIncoming({ phone: "DemoBank", content: "Account notice", date: "2026-10-30 10:00:00" });
+      await fx.sms.sync();
+      await fx.sms.forwarding.drain();
+      await fx.sms.sync();
+      await fx.post("/api/sms/contacts/upsert", { phone: "0830000009", name: "Sam" });
+      const frames = await pending;
+      assert.match(frames, /event: sms:new/);
+      assert.doesNotMatch(frames, /event: sms:sent|447700900001/);
+      assert.equal(fx.mock.sentRequests.length, 1);
+      assert.equal((await fx.post("/api/sms/send", { phone, content: "Hello" })).body["errorCode"], "RECIPIENT_NOT_ALLOWED");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("serves status, countries, threads, thread detail and contacts from the mirror", async () => {
     const fx = await createSmsHttpFixture();
     await fx.sms.sync("full");

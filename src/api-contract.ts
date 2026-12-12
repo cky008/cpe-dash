@@ -67,6 +67,8 @@ import type { ConnectionPauseStatus } from "./connection-pause.ts";
 import type { AvoidanceBroadcastPayload, ConnectionTestResult, ControlAppliedEvent, SchedulerStatusSnapshot } from "./scheduler.ts";
 import type { SelfHealStatus } from "./self-heal-status.ts";
 import type { VcardImportSummary } from "./sms/contacts.ts";
+import type { ForwardingStatus } from "./sms/forwarding.ts";
+export type { ForwardingChange, ForwardingStatus } from "./sms/forwarding.ts";
 import type {
   SmsSendPreview,
   SmsSentEvent,
@@ -742,6 +744,12 @@ export interface PauseConnectionResponse {
 export interface SmsStatusResponse {
   ok: true;
   status: SmsStatusSnapshot;
+}
+
+/** GET / POST /api/sms/forwarding. Recipients are returned only to an authenticated console. */
+export interface SmsForwardingResponse {
+  ok: true;
+  forwarding: ForwardingStatus;
 }
 
 export interface SmsCountriesResponse {

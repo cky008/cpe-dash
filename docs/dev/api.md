@@ -31,10 +31,10 @@
    - 请求头：`Authorization: Bearer <令牌>`。令牌在控制台「设置 → 令牌」生成（`fsk_` 前缀 + 256 位随机数，**只显示一次**），服务端只保存其 SHA-256，按哈希查找；可设有效期（1 / 7 / 30 / 90 / 365 天或永不过期）、随时撤销，并记录最近使用时间。
    - **排他鉴权规则**：一旦请求携带了 `Authorization` 头，服务端**仅**验证 Bearer Token，绝不回退读取 Cookie。`/mcp` 端点只接受 Bearer。
    - **四项权限**（v1.8.0 起；`src/console-policy.ts` 的 `TOKEN_PERMISSIONS`，每个请求要哪一项由操作登记决定：[`src/operations/registry.ts`](../../src/operations/registry.ts) 的 `permissionForRoute` 给登记了的路由用它记录里的权限，其他路径按所在的前缀，下面的规则就是这样来的）：每个令牌都能调用 `/api/sms/*` 以外的全部 `GET`、`/api/events` SSE，以及只触发读取会话的 `POST /api/telemetry/refresh`、`/api/neighbors/scan`、`/api/topology/refresh`、`/api/settings/refresh`、`/api/access-control/refresh`。其余请求要令牌带有对应的权限：
-     - `sms-read`（读短信和验证码）：`/api/sms/*` 的 `GET`，以及 `POST /api/sms/preview`、`/api/sms/sync`。没有它的令牌在 SSE 上也收不到短信事件（`sms:*`、`contacts:updated`）；
+     - `sms-read`（读短信和验证码）允许读取短信、通讯录和最近删除，调用 `POST /api/sms/preview`、`/api/sms/sync`。没有它的令牌在 SSE 上也收不到短信事件（`sms:*`、`contacts:updated`）。转发设置只允许控制台访问。
      - `control`（改动路由器）：`/api/control/*`（下一项的三个除外）与 `POST /api/session/reset-breaker`；
      - `access`（管理设备上网）：`POST /api/control/wifi-access`、`/api/control/wifi-mac-filter`、`/api/control/time-rule`；
-     - `sms-write`（发短信、删短信、改通讯录）：`/api/sms/*` 的其余 `POST`（发送、标为已读、删除、恢复、通讯录）；
+     - `sms-write` 允许发送、标为已读、删除、恢复短信和修改通讯录。彻底删除和更改转发只能从控制台操作。
      - 不属于以上任何一项的改动要四项都有（`all`）。
    - **缺权限时**：令牌除 `sms-read` 外什么权限都没有（不能做任何改动），而请求要的不是 `sms-read` 时，返回 `403 READ_ONLY_TOKEN`；其余情况返回 `403 TOKEN_NOT_PERMITTED`，附 `permission`（缺的那一项）。旧的两种范围仍然认：`read` 等于 `["sms-read"]`，`full` 等于全部四项（见 2.8 节）。在 `/mcp` 上，令牌只看得到自己能用的工具，直接调用别的工具同样返回 `READ_ONLY_TOKEN` 或 `TOKEN_NOT_PERMITTED`（见 4.3 节）。撤销令牌时，用它打开的 SSE 连接立即断开；有期限的令牌到期时，这些连接同样断开（与控制台会话到期一致）。
    - **任何令牌都不能修改控制台设置**：`/api/console/*` 只接受控制台 Cookie 会话，令牌访问返回 `403 CONSOLE_ONLY`（令牌不能改动签发它的凭据）。
@@ -108,7 +108,7 @@ export interface ApiErrorEnvelope {
     | "SSE_LIMIT_REACHED"        // 429: SSE 全局 (SSE_MAX_CLIENTS，默认 32) 或单 IP 桶 (6) 连接数达上限
     | "READ_ONLY_TOKEN"          // 403: 不能做任何改动的令牌（只有读取，最多加读短信）发起写操作（控制写、短信发送 / 已读 / 删除、通讯录、reset-breaker）
     | "TOKEN_NOT_PERMITTED"      // 403: 令牌缺少这个请求需要的权限（附 `permission`：`sms-read` / `control` / `access` / `sms-write` / `all`，v1.8.0，见 2.8 节）
-    | "CONSOLE_ONLY"             // 403: 用 Bearer 令牌访问 /api/console/*（控制台设置只接受 Cookie 会话），或 POST /api/sms/trash/purge（彻底删除短信，v1.8.0）
+    | "CONSOLE_ONLY"             // 403: 令牌访问 /api/console/*、GET 或 POST /api/sms/forwarding、POST /api/sms/trash/purge
     | "CPE_NOT_CONFIGURED"       // 409: 尚未设置路由器连接（全新安装，引导未完成），不会尝试登录
     | "DEVICE_UNVERIFIED_READ_ONLY" // 409: 路由器不是验证过的型号，烽燧在它上面没有这项写入的实现（或路由器不具备它需要的条件）：被服务端闸门拒绝，没有发出任何写请求（附 model、feature，见 2.10）
     | "DEVICE_WRITE_DISABLED"    // 409: 烽燧在这台路由器上实现了这项写入，但用户已经在「设置 → 设备」把它关闭：被服务端闸门拒绝，没有发出任何写请求（附 model、feature，见 2.11；v1.9.0）
@@ -521,7 +521,7 @@ export type AlertCode =
 
 > **调度原则**：所有 `GET` 路由只读加密本地镜像与通讯录（零 CPE 会话）；新短信由 5s 遥测会话捎带的 `sms-count` 计数变化触发增量同步（另有 `SMS_FULL_SYNC_INTERVAL_MS` 兜底全量对账），无需前端轮询。`POST` 路由沿用 1.3 节的 CSRF 与 Bearer 规则；发送、标记已读、删除走控制写队列，真人在线时返回 `409 BROWSER_SESSION_YIELDED`；参数在入队前校验，非法时返回 `400 VALIDATION_ERROR` 且不产生会话。
 >
-> **`confirm: true`**：`send`、`read`、`delete`、`trash/restore`、`trash/purge` 与通讯录的三个写路由的请求体都要带 `"confirm": true`（见 2.4 节）；下表省略了它。
+> `send`、`read`、`delete`、`forwarding`、`trash/restore`、`trash/purge` 与通讯录的三个写路由的请求体都要带 **`"confirm": true`**（见 2.4 节）。下表省略了它。
 >
 > **可用性**：`SMS_ENABLED=false` 时本组路由全部返回 `404 SMS_DISABLED`。同一数据目录只能运行一个守护进程（`state.json.lock`），第二个守护进程会在启动时直接退出，不存在「无短信模式」的第二进程。
 >
@@ -530,6 +530,8 @@ export type AlertCode =
 | 路由 | 请求 | 成功响应 |
 | :--- | :--- | :--- |
 | `GET /api/sms/status` | — | `{ ok: true, status: SmsStatusSnapshot }` |
+| `GET /api/sms/forwarding` | 只接受控制台 Cookie 会话 | `{ ok: true, forwarding: ForwardingStatus }` |
+| `POST /api/sms/forwarding` | 只接受控制台 Cookie 会话。传 `revision` 与 `action`，按下文补上 `phone` 或 `minutes` | `{ ok: true, forwarding: ForwardingStatus }`，返回保存后的设置 |
 | `GET /api/sms/countries` | — | `{ ok: true, defaultCountryCode: string, countries: CountryDialInfo[] }`（54 个国家/地区）。`defaultCountryCode` 取 `DEFAULT_COUNTRY_CODE`，未设置时取 SIM 卡的国家（IMSI 前三位），两者都不知道时为 `""`，此时不带 `+` 的号码返回 `VALIDATION_ERROR` |
 | `GET /api/sms/threads` | `?filter=all\|unread\|otp&search=<≤100 字符>&limit=1..500`（默认 `all` / 500） | `{ ok: true, threads: SmsThreadSummary[], status: SmsStatusSnapshot }`，按最新消息倒序。用令牌调用时，验证码只在烽燧收到这条短信后 10 分钟内可见，之后从正文和 `verificationCode` 里拿掉（见 `codeHidden`），`latestOtp`、`filter=otp` 和 `search` 也只按看得到的算 |
 | `GET /api/sms/thread` | `?key=<threadKey 或号码>`（别名 `phone=`，≤64 字符） | `{ ok: true, thread: SmsThreadDetail }`，消息按时间正序；无记录时 `messages` 为空数组。令牌看到的验证码同 `GET /api/sms/threads` |
@@ -547,6 +549,11 @@ export type AlertCode =
 | `POST /api/sms/contacts/import-vcf` | `{ vcf: string }`（请求体上限 4 MiB，最多 5000 位联系人） | `{ ok: true, summary: { parsed: number; added: number; updated: number; total: number } }`；用 Bearer 令牌导入时，新建的联系人记为 `source: "mcp"`，也不会把智能体建的联系人升级为 `vcard` |
 
 类型定义以源码为准：[`SmsCounters`](../../src/sms/types.ts) · [`SmsStatusSnapshot`](../../src/sms/service.ts) · [`SmsMessageRecord`](../../src/sms/types.ts) · [`EnrichedSmsMessage`](../../src/sms/types.ts) · [`DeletedSmsMessage`](../../src/sms/types.ts) · [`SenderInfo`](../../src/sms/types.ts) · [`SmsThreadSummary`](../../src/sms/types.ts) · [`SmsThreadDetail`](../../src/sms/types.ts) · [`CountryDialInfo`](../../src/sms/types.ts) · [`SmsSendPreview`](../../src/sms/service.ts) · [`SmsSendResult`](../../src/sms/types.ts) · [`SmsSyncSummary`](../../src/sms/service.ts) · [`ContactRecord`](../../src/sms/types.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
+
+- **[`ForwardingStatus`](../../src/sms/forwarding.ts)** 包含 `enabled`、`recipients: { phone, paused }[]`、`pausedUntil`（毫秒时间戳或 `null`，到期就恢复）、`revision` 和本次启动后的最近结果 `last`（`null` 或 `{ at, outcome }`，时间以毫秒计，结果为 `sent`、`unconfirmed` 或 `failed`）。
+  - `add`、`remove`、`pause`、`resume` 带 `phone`。添加时按默认国家区号补全，之后用返回的完整号码。最多 5 个，删除最后一个会关闭转发。
+  - `enable` 开启或提前结束定时暂停，`disable` 关闭并保留名单，`pauseAll` 带整数 `minutes`（1 至 1440）。每次修改都带刚读到的 `revision`，过期则返回 `400 VALIDATION_ERROR`，重新读取并请用户核对。
+  - 初始完整收件箱和停用期间同步的消息不补发。转发走 `sms_send`，每部分只提交一次。已知的本机号码、原发件人和带转发标记的消息会跳过。令牌与 MCP 读到的转发副本正文为 `[forwarded SMS]`。转发记录不会让收件人通过智能体的 `known` 检查。
 
 - **`SmsCounters`**
   - `localMax`：CPE 短信容量（H168-383 通常为 500；0 表示这台路由器不报告容量）
@@ -1012,7 +1019,7 @@ export type AlertCode =
 | `control:applied` | 任一控制写操作成功后 | `ControlAppliedEvent` |
 | `alert` | 断路器**首次**熔断时（`CIRCUIT_<code>`），以及 AlertEngine 触发任一告警时（见 2.2 节 `AlertCode`） | `AlertEventRecord` |
 | `sms:new` | 同步发现**新到达的未读来信**（首次同步时已存在的短信不推送），每条一帧 | `EnrichedSmsMessage` |
-| `sms:sent` | 任一入口（Web / 令牌 / MCP / Telegram）发送完成 | `{ source: "web" \| "token" \| "mcp" \| "telegram" \| "cli", result: SmsSendResult, messages: EnrichedSmsMessage[] }`（`token`：用 Bearer 令牌调用 REST；`web` 只指控制台会话） |
+| `sms:sent` | 发送完成。自动转发的事件只给控制台 | `{ source: "web" \| "token" \| "mcp" \| "telegram" \| "cli" \| "forward", result: SmsSendResult, messages: EnrichedSmsMessage[] }`（`token` 为 Bearer 令牌调用 REST，`web` 为控制台，`forward` 为自动转发） |
 | `sms:updated` | 标记已读、删除（移进「最近删除」）、恢复或彻底删除完成 | `{ action: "read" \| "deleted" \| "restored" \| "purged", uids: string[], expired?: true }`（`restored` / `purged` 为 v1.8.0；`expired: true` 表示超过保留天数自动清理，而不是有人操作） |
 | `sms:sync` | 每次增量或全量同步完成 | `SmsSyncSummary` |
 | `sms:status` | 计数、同步状态或镜像发生变化 | `SmsStatusSnapshot` |

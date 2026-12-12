@@ -20,6 +20,7 @@ import {
   readVcard,
 } from "../sms/input.ts";
 import { SMS_LIMITS } from "../sms/limits.ts";
+import { readForwardingChange } from "../sms/forwarding.ts";
 import type { OperationTable } from "./record.ts";
 
 /**
@@ -48,6 +49,23 @@ export const SMS_OPERATIONS = {
       description: "Return the router's SMS counters (unread, inbox and outbox, how many it can hold), how many messages FengSui's encrypted copy holds, when it last synced with the router, and changes still waiting to reach the router. Use it to see whether the router's SMS storage is filling up. Reads no message text.",
       annotations: READ_ONLY,
       properties: {},
+    },
+  },
+  smsForwarding: {
+    access: "read",
+    section: "sms",
+    permission: "sms-read",
+    rest: { method: "GET", path: "/api/sms/forwarding", group: "sms", consoleOnly: true, summary: { "zh-CN": "自动转发的号码、暂停状态和上次结果", en: "SMS forwarding recipients, pauses and last result" } },
+  },
+  changeSmsForwarding: {
+    access: "write",
+    section: "sms",
+    permission: "sms-write",
+    input: readForwardingChange,
+    rest: {
+      method: "POST", path: "/api/sms/forwarding", group: "sms", consoleOnly: true, needsState: true,
+      example: '{"action":"add","phone":"+353830000001","revision":0,"confirm":true}',
+      summary: { "zh-CN": "更改自动转发（带上当前 revision），只影响以后的新短信", en: "Change SMS forwarding for new messages using the current revision" },
     },
   },
   smsCountries: {

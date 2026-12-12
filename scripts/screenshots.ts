@@ -55,6 +55,21 @@ const openSettings = async (page: Page, tab: string): Promise<void> => {
   await page.clickText("#settingsDialog nav button", tab);
 };
 
+const openForwarding = async (page: Page, demo: DemoDaemon): Promise<void> => {
+  const forwarding = demo.stack.sms?.forwarding;
+  if (!forwarding) throw new Error("The demo needs SMS");
+  if (!forwarding.status().recipients.length) {
+    await forwarding.change({ action: "add", phone: "+353830000008", revision: 0 });
+    await forwarding.change({ action: "add", phone: "+447700900001", revision: 1 });
+    await forwarding.change({ action: "pause", phone: "+447700900001", revision: 2 });
+    await forwarding.change({ action: "enable", revision: 3 });
+  }
+  await page.click('[data-view="sms"]');
+  await page.waitUntil(`document.querySelector('[data-sms-forwarding="nav"]') !== null`, "SMS navigation");
+  await page.click('[data-sms-forwarding="nav"]');
+  await page.waitUntil(`document.querySelector('#smsForwardingDialog [data-forward="resume"]') !== null`, "the paused recipient");
+};
+
 const SHOTS: ReadonlyArray<Shot> = [
   { name: "dashboard-sujian", scenario: "normal", theme: "fengsui-sujian" },
   { name: "dashboard-jiye", scenario: "normal", theme: "fengsui-jiye" },
@@ -62,6 +77,8 @@ const SHOTS: ReadonlyArray<Shot> = [
   { name: "dashboard-full-jiye", scenario: "normal", theme: "fengsui-jiye", fullPage: true },
   { name: "sms-suzhi", scenario: "normal", theme: "fengsui-suzhi", prepare: openSms },
   { name: "sms-ziming-en", scenario: "normal", theme: "fengsui-ziming", locale: "en", prepare: openSms },
+  { name: "sms-forwarding", scenario: "normal", theme: "fengsui-suzhi", prepare: openForwarding },
+  { name: "sms-forwarding-en", scenario: "normal", theme: "fengsui-ziming", locale: "en", prepare: openForwarding },
   {
     name: "controls-chenxi",
     scenario: "normal",

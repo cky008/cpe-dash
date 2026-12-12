@@ -26,7 +26,7 @@ Every token can read the router's data and have FengSui refresh it now. Anything
 > [!NOTE]
 > The console's switches such as "Let agents change the router" apply to MCP only. The REST API goes by the token's permissions.
 
-No token can change the console's settings (the sign-in password, tokens, the router connection, the switches) or delete messages in Recently deleted for good; only a signed-in console can (`403 CONSOLE_ONLY`). The endpoints the console uses for itself (`/api/auth/*`, `/api/setup/*`, `/api/console/*`) are closed to tokens and not listed below.
+Only a signed-in console can read or change SMS forwarding settings, change console settings or permanently delete messages from Recently deleted. Any token gets `403 CONSOLE_ONLY`. Forwarding does not give agents permission to message a recipient. Tokens see forwarded copies with the text hidden and receive no sent events for those copies. The console's own endpoints (`/api/auth/*`, `/api/setup/*`, `/api/console/*`) are closed to tokens and omitted below.
 
 ## Make a request
 
@@ -178,6 +178,8 @@ The Permission column names what a token needs beyond reading. A request that ch
 | Method | Path | Permission | What it does | Example body |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET` | `/api/sms/status` | Read SMS and codes | Message counts and sync state |  |
+| `GET` | `/api/sms/forwarding` | Console only | SMS forwarding recipients, pauses and last result |  |
+| `POST` | `/api/sms/forwarding` | Console only | Change SMS forwarding for new messages using the current revision | `{"action":"add","phone":"+353830000001","revision":0,"confirm":true}` |
 | `GET` | `/api/sms/countries` | Read SMS and codes | Country and region calling codes |  |
 | `GET` | `/api/sms/threads` | Read SMS and codes | Threads (`?filter=all`, `unread`, `otp`, and `&search=`) |  |
 | `GET` | `/api/sms/thread` | Read SMS and codes | Every message of a thread (`?key=` a number or thread key) |  |

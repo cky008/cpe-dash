@@ -4,6 +4,27 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Highlights
+- Forward new SMS to one or more phones. Open **Messages → SMS forwarding**, add up to five numbers and turn it on. The router sends the original sender and full text, including verification codes. Long messages go out in numbered parts.
+- Pause a number, remove it, or pause all forwarding for 1, 8 or 24 hours. You can resume early. Turning forwarding off keeps the list and each number's pause.
+
+### Added
+- Only the signed-in console can read or change forwarding settings. The encrypted settings keep numbers with their country codes. Changing the router address or brand turns forwarding off.
+- The forwarding dialog shows the last result since startup. FengSui skips the initial inbox, messages synced while paused or off, the sender's own number and copies marked as forwarded. Each part goes through the normal SMS queue once.
+
+### Changed
+- The console loads Settings in the active language only. Switching languages still works without reloading.
+- Tokens and agents see a placeholder for forwarded message bodies. Automatic copies give no permission to send to a new number and do not appear in a token's sent events.
+
+### Fixed
+- When the router accepts an SMS but does not confirm the result in time, the control summary now reports it as unconfirmed.
+
+### Known limitations
+- Forwarding was tested with simulated routers. Actual delivery depends on the router, SIM and carrier. A failed or unconfirmed send is never retried automatically.
+
+### Upgrading
+- No changes to `.env` or Docker Compose are needed. Forwarding is off by default. Choose trusted recipients only. Your carrier may charge for each number and segment.
+
 ## [1.11.3] — 2026-12-11
 
 ### Highlights

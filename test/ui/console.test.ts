@@ -1218,6 +1218,96 @@ describe("the console in a browser", () => {
     assert.deepEqual(problems, []);
   });
 
+  it("loads only the active language of Settings, including forwarding, and switches without reloading", async () => {
+    await signIn(page, live());
+    await openSettings(page, "General");
+    const assets = path.join(ROOT, "dist", "web", "public", "assets");
+    const loaded = async (): Promise<string> => {
+      const urls = await page.evaluate<string[]>("performance.getEntriesByType('resource').map(e => new URL(e.name).pathname).filter(p => p.startsWith('/assets/') && p.endsWith('.js'))");
+      return urls.map((url) => fs.readFileSync(path.join(assets, path.basename(url)), "utf8")).join("\n");
+    };
+    const english = await loaded();
+    assert.match(english, /tab_general:"General"/);
+    assert.doesNotMatch(english, /tab_general:"常规"/);
+    await closeDialogs(page);
+    await page.click('[data-action="toggle-locale"]');
+    await page.waitUntil("document.documentElement.lang === 'zh-CN'", "Chinese");
+    await page.click('[data-action="open-settings"]');
+    await page.waitUntil(`document.querySelector('#settingsDialog nav button[aria-label="常规"]') !== null`, "translated Settings");
+    await page.click('#settingsDialog nav button[aria-label="常规"]');
+    await page.waitUntil(`document.querySelector('[data-sms-forwarding="general"]')?.textContent.includes("短信转发")`, "translated forwarding");
+    assert.match(await loaded(), /tab_general:"常规"/);
+    await closeDialogs(page);
+  });
+
+  it("manages automatic SMS forwarding from Messages and General, on desktop and a phone", async () => {
+    const d = live();
+    const cpe = d.router.cpe;
+    assert.ok(cpe);
+    await signIn(page, d);
+    await page.click('[data-view="sms"]');
+    const selector = "#smsForwardingDialog";
+    const show = async (via: string): Promise<void> => {
+      await page.waitUntil(`document.querySelector('[data-sms-forwarding="${via}"]')?.offsetWidth > 0`, "forwarding button");
+      await page.click(`[data-sms-forwarding="${via}"]`);
+      await page.waitUntil(`${isOpen("smsForwardingDialog")} && document.querySelector('${selector} [data-revision]') !== null`, "forwarding settings");
+    };
+    const change = async (action: string, revision: number): Promise<void> => {
+      await page.click(`${selector} [data-forward="${action}"]`);
+      await page.waitUntil(isOpen("confirmDialog"), "explicit confirmation");
+      if (action === "enable") assert.match(await page.evaluate<string>("document.querySelector('#confirmBody').textContent"), /codes.*charg/i);
+      await page.click("#confirmOk");
+      await page.waitUntil(`document.querySelector('${selector} [data-revision="${revision}"]') !== null`, "forwarding change saved");
+    };
+    const type = (number: string) => page.evaluate(`(() => { const el = document.querySelector("${selector} input[type=tel]"); el.value = ${literal(number)}; el.dispatchEvent(new Event('input')); return true; })()`);
+    const first = "+353830000008";
+    const second = "+447700900001";
+    await show("nav");
+    await type("123");
+    await page.click(`${selector} [data-forward=add]`);
+    await page.waitUntil(`document.querySelector('${selector} [role=alert]')?.textContent?.length > 0`, "short code rejected");
+    await type(first);
+    await change("add", 1);
+    await type(second);
+    await change("add", 2);
+    assert.equal(d.stack.settings.smsForwarding.enabled, false);
+    assert.ok(!(await page.evaluate<string>(`document.querySelector('${selector}').textContent`)).includes(first), "privacy masks the saved number");
+    await page.click(`${selector} [data-forward=enable]`);
+    await page.waitUntil(isOpen("confirmDialog"), "confirm enabling");
+    await page.click("#confirmCancel");
+    assert.equal(d.stack.settings.smsForwarding.enabled, false);
+    await change("enable", 3);
+    await change("pause", 4);
+    assert.ok(d.stack.settings.smsForwarding.recipients[0]?.paused);
+    cpe.pushIncoming({ phone: "DemoBank", content: "Demo confirmation", date: "2026-12-12 08:15:00" });
+    await d.stack.sms?.sync();
+    await d.stack.sms?.forwarding.drain();
+    assert.equal(d.stack.sms?.forwarding.status().last?.outcome, "sent");
+    await change("pauseAll", 5);
+    assert.ok((d.stack.settings.smsForwarding.pausedUntil ?? 0) > Date.now());
+    await closeDialogs(page);
+    await page.waitUntil(`document.querySelector('#smsListPane [data-thread-key="${second}"]') !== null`, "the forwarded copy");
+    await page.click(`#smsListPane [data-thread-key="${second}"]`);
+    await page.waitUntil("document.querySelector('#smsChatPane .bubble-out') !== null", "sent bubble");
+    assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#smsChatPane .bubble-out').textContent"), /Demo confirmation|DemoBank/);
+    await page.viewport(PHONE);
+    await page.click('#smsChatPane button[aria-label="Back"]');
+    await show("header");
+    assert.equal(await sidewaysOverflow(page), 0);
+    await change("enable", 6);
+    await change("resume", 7);
+    await change("disable", 8);
+    assert.equal(d.stack.settings.smsForwarding.recipients.length, 2);
+    await closeDialogs(page);
+    await page.viewport(DESKTOP);
+    await openSettings(page, "General");
+    await show("general");
+    await change("remove", 9);
+    await change("remove", 10);
+    assert.deepEqual(d.stack.settings.smsForwarding.recipients, []);
+    await closeDialogs(page);
+  });
+
   it("says who wrote each message and when to a screen reader, and reads out one that arrives in the open conversation", async () => {
     const d = live();
     const cpe = d.router.cpe;

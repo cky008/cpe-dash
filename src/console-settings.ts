@@ -4,8 +4,9 @@ import { type BehaviourKey, type BehaviourOverrides, sanitizeBehaviourOverrides 
 import { MAX_TOKENS, TOKEN_PERMISSIONS, type TokenPermission, type TokenRequest, type TokenScope, permissionsForScope, scopeForPermissions } from "./console-policy.ts";
 import { WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
-import type { RouterFamily } from "./router-family.ts";
+import { type RouterFamily, routerFamilyOf } from "./router-family.ts";
 import { normalizeFingerprint } from "./router-trust.ts";
+import { type SmsForwarding, defaultForwarding, storedForwarding } from "./sms/forwarding.ts";
 import {
   type AccessProviderConfig,
   type GithubProviderConfig,
@@ -153,6 +154,8 @@ interface PersistedConsoleSettings {
   metricsEnabled: boolean | null;
   /** AI master switches, self-healing, alerts and SMS behaviour set in the console; a missing key follows `.env`. */
   behaviour: BehaviourOverrides;
+  /** Automatic forwarding is off until the owner has added a number and explicitly switched it on. */
+  smsForwarding: SmsForwarding;
   /** Imported from `.env` and not yet confirmed in the console's guided check. */
   reviewPending: boolean;
   /** Experimental writes the owner turned off, each for the model it was turned off on. */
@@ -262,6 +265,7 @@ function defaultState(): PersistedConsoleSettings {
     telegramReset: false,
     metricsEnabled: null,
     behaviour: {},
+    smsForwarding: defaultForwarding(),
     reviewPending: false,
     disabledWrites: [],
     agentTest: null,
@@ -309,7 +313,7 @@ export class ConsoleSettings {
     const { experimental: _consents, ...known } = parsed as Partial<PersistedConsoleSettings> & { experimental?: unknown };
     // /reset was on by default before; only a choice the owner made in the console turns it on now
     const telegramReset = known.telegramResetChosen === true && known.telegramReset === true;
-    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour), signIn: sanitizeSignInState(parsed.signIn) };
+    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour), smsForwarding: storedForwarding(parsed.smsForwarding), signIn: sanitizeSignInState(parsed.signIn) };
     this.#reindex();
     return true;
   }
@@ -358,6 +362,12 @@ export class ConsoleSettings {
   }
 
   setCpe(connection: CpeConnection): void {
+    const previous = this.#state.cpe;
+    if (previous && (previous.url !== connection.url || routerFamilyOf(previous.family) !== routerFamilyOf(connection.family))) {
+      // Another router's inbox must not go to the recipients of the one it replaced.
+      const current = this.#state.smsForwarding;
+      this.#state.smsForwarding = { ...current, enabled: false, pausedUntil: null, revision: current.revision + 1 };
+    }
     this.#state.cpe = { ...connection };
     this.#save();
   }
@@ -487,6 +497,23 @@ export class ConsoleSettings {
   /** What the console set over `.env` (a missing key follows `.env`). */
   get behaviourOverrides(): BehaviourOverrides {
     return { ...this.#state.behaviour };
+  }
+
+  get smsForwarding(): SmsForwarding {
+    const state = this.#state.smsForwarding;
+    return { ...state, recipients: state.recipients.map((row) => ({ ...row })) };
+  }
+
+  async setSmsForwarding(next: SmsForwarding): Promise<void> {
+    const state = storedForwarding(next);
+    this.#state.smsForwarding = state;
+    try {
+      await this.flush();
+    } catch (error) {
+      // A settings change we could not save must never start sending or re-enable a removed recipient.
+      if (this.#state.smsForwarding === state) this.#state.smsForwarding = { ...state, enabled: false, pausedUntil: null };
+      throw error;
+    }
   }
 
   /** Apply a validated patch: a value sets it, `null` goes back to `.env`. */

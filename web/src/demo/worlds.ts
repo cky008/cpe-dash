@@ -1,3 +1,4 @@
+import { isForwardedText } from "../../../src/sms/forwarding.ts";
 import type { OperatorChoice } from "../../../src/cellular.ts";
 import { hexToBands } from "../../../src/band-mask.ts";
 import { getXmlBlocks, getXmlTag } from "../../../src/protocols/hilink/xml.ts";
@@ -358,7 +359,7 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     } else if (path === "/api/sms/send-sms" && home.autoReply) {
       const phone = getXmlTag(body, "Phone");
       const content = getXmlTag(body, "Content") ?? "";
-      if (phone) home.later(home.replyAfterMs, () => cpe.pushIncoming({ phone, content: replyFor(content), date: routerDate(0) }));
+      if (phone && !isForwardedText(content)) home.later(home.replyAfterMs, () => cpe.pushIncoming({ phone, content: replyFor(content), date: routerDate(0) }));
     }
     reserve();
   };
@@ -485,7 +486,7 @@ export function createUnverifiedDemoRouter(opts: DemoWorldOptions = {}): DemoRou
       const body = typeof init?.body === "string" ? init.body : "";
       const phone = getXmlTag(body, "Phone");
       const content = getXmlTag(body, "Content") ?? "";
-      if (phone) home.later(home.replyAfterMs, () => cpe.smsStore?.push({ index: nextIndex++, phone, content: replyFor(content), date: routerDate(0), smstat: "0", box: 1 }));
+      if (phone && !isForwardedText(content)) home.later(home.replyAfterMs, () => cpe.smsStore?.push({ index: nextIndex++, phone, content: replyFor(content), date: routerDate(0), smstat: "0", box: 1 }));
     }
     step();
     return res;
@@ -697,7 +698,7 @@ export function createZteDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
       const phone = (form.get("Number") ?? "").split(";")[0] ?? "";
       const hexBody = form.get("MessageBody") ?? "";
       const content = String.fromCharCode(...(hexBody.match(/.{4}/g) ?? []).map((unit) => Number.parseInt(unit, 16)));
-      if (phone) home.later(home.replyAfterMs, () => zte.state.sms.push(zteSms(nextId++, phone, replyFor(content), "1", routerDate(0))));
+      if (phone && !isForwardedText(content)) home.later(home.replyAfterMs, () => zte.state.sms.push(zteSms(nextId++, phone, replyFor(content), "1", routerDate(0))));
     }
     step();
     return res;
@@ -801,7 +802,7 @@ export function createDlinkDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     }
     for (; replied < state.sent.length; replied += 1) {
       const sent = state.sent[replied];
-      if (sent && sent.phone && home.autoReply) home.later(home.replyAfterMs, () => receive(sent.phone, replyFor(sent.msg)));
+      if (sent && sent.phone && home.autoReply && !isForwardedText(sent.msg)) home.later(home.replyAfterMs, () => receive(sent.phone, replyFor(sent.msg)));
     }
     return res;
   };

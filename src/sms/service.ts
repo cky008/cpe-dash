@@ -4,6 +4,7 @@ import { SMS_LIMITS } from "./limits.ts";
 import { currentActor } from "../audit-log.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../cpe-domain.ts";
 import type { CpeMonitor } from "../cpe-monitor.ts";
+import { gateRefuses } from "../device-access.ts";
 import { t } from "../i18n.ts";
 import { type RouterBackend, SessionBackend } from "../router-backend.ts";
 import type { ControlSummary, SchedulerPriority, SmsListing, SmsSendOutcome as RouterSendOutcome } from "../router-contract.ts";
@@ -12,6 +13,8 @@ import type { MutexSessionScheduler } from "../scheduler.ts";
 import { MAX_SMS_SEGMENTS, detectSmsTextMode } from "./text-mode.ts";
 import { AgentSmsGuard, type AgentSmsSendPolicy } from "./agent-guard.ts";
 import type { ContactBook, VcardImportSummary } from "./contacts.ts";
+import { type ForwardingStores, SmsForwarder } from "./forwarder.ts";
+import { isForwardedText } from "./forwarding.ts";
 import { type SmsMirrorStore, computeSmsUid, mirrorDate } from "./mirror.ts";
 import { AGENT_CODE_WINDOW_MS, containsVerificationCode, hideVerificationCode } from "./otp.ts";
 import { COUNTRY_DIAL_CODES, canonicalThreadKey, resolveRecipientPhone } from "./phone.ts";
@@ -35,7 +38,7 @@ import type {
 } from "./types.ts";
 
 export type SmsSyncMode = "incremental" | "full";
-export type SmsSendSource = "web" | "token" | "mcp" | "telegram" | "cli";
+export type SmsSendSource = "web" | "token" | "mcp" | "telegram" | "cli" | "forward";
 
 export interface SmsSyncSummary {
   mode: SmsSyncMode;
@@ -107,6 +110,7 @@ export interface SmsServiceOptions {
   monitor: CpeMonitor;
   mirror: SmsMirrorStore;
   contacts: ContactBook;
+  forwarding?: ForwardingStores;
   defaultCountryCode: string;
   /** Safety-net full reconcile interval (default 30 min). */
   fullSyncIntervalMs?: number;
@@ -158,6 +162,7 @@ export class SmsService extends EventEmitter {
   readonly monitor: CpeMonitor;
   readonly mirror: SmsMirrorStore;
   readonly contacts: ContactBook;
+  readonly forwarding: SmsForwarder;
   /** The recipient policy and hourly budget every agent or token send passes, whichever way it comes in (MCP or REST). */
   readonly agentGuard: AgentSmsGuard;
   /** The backend of the router's family: every SMS read and write goes through it, whatever the brand. */
@@ -209,6 +214,13 @@ export class SmsService extends EventEmitter {
     this.recentFetchCount = Math.min(50, Math.max(5, opts.recentFetchCount ?? 20));
     this.yieldPollIntervalMs = Math.max(1000, opts.yieldPollIntervalMs ?? 5000);
     this.#sleep = opts.sleep;
+    this.forwarding = new SmsForwarder({
+      stores: opts.forwarding,
+      context: () => ({ countryCode: this.defaultCountryCode, ownNumber: this.monitor.getCachedTelemetry()?.device.msisdn ?? "", now: this.#now() }),
+      canSend: () => this.#abilities?.send !== false && !gateRefuses(this.scheduler.device.writeAccess("smsWrite")),
+      saveCursor: () => this.mirror.flush(),
+      send: async (phones, content, beforeSubmit) => (await this.send({ phones, content, source: "forward", beforeSubmit })).result,
+    });
     this.agentGuard = new AgentSmsGuard({
       knowsRecipient: (phone) => this.knowsRecipient(phone, { ownerSavedOnly: true }),
       sendPolicy: opts.agentSendPolicy ?? "known",
@@ -246,6 +258,7 @@ export class SmsService extends EventEmitter {
   start(): void {
     if (this.#started) return;
     this.#started = true;
+    this.forwarding.start();
     this.monitor.on("telemetry", this.#onTelemetry);
     this.purgeExpiredTrash();
     this.#fullTimer = setInterval(() => {
@@ -264,11 +277,13 @@ export class SmsService extends EventEmitter {
 
   async stop(): Promise<void> {
     this.#started = false;
+    this.forwarding.stop();
     this.monitor.off("telemetry", this.#onTelemetry);
     if (this.#fullTimer) clearInterval(this.#fullTimer);
     if (this.#yieldTimer) clearInterval(this.#yieldTimer);
     this.#fullTimer = null;
     this.#yieldTimer = null;
+    await this.forwarding.drain();
     await Promise.allSettled([this.mirror.flush(), this.contacts.flush()]);
   }
 
@@ -325,7 +340,10 @@ export class SmsService extends EventEmitter {
    * covers every code the text has, not only one FengSui would copy: two codes, an old one, nine digits.
    */
   seenByCaller<T extends SmsMessageRecord>(message: T): T {
-    if (message.direction !== "in" || !callerIsAgent()) return message;
+    if (!callerIsAgent()) return message;
+    // A code and its sign-in wording can fall in different parts. The original, with its normal
+    // ten-minute window, is the only copy an agent needs to read.
+    if (message.direction === "out") return isForwardedText(message.content) ? { ...message, content: "[forwarded SMS]", verificationCode: null } : message;
     const seenAt = this.#codeSeenAtMs.get(message.uid);
     if (seenAt !== undefined && this.#now() - seenAt < AGENT_CODE_WINDOW_MS) return message;
     return hideVerificationCode(message);
@@ -368,7 +386,7 @@ export class SmsService extends EventEmitter {
     const key = canonicalThreadKey(phone, this.defaultCountryCode);
     return this.mirror
       .list()
-      .some((m) => m.direction === "out" && !m.pending && canonicalThreadKey(m.phone, this.defaultCountryCode) === key);
+      .some((m) => m.direction === "out" && !m.pending && !isForwardedText(m.content) && canonicalThreadKey(m.phone, this.defaultCountryCode) === key);
   }
 
   /** Feed router counters (telemetry piggyback) and queue a sync when they moved since the last sync. */
@@ -431,14 +449,16 @@ export class SmsService extends EventEmitter {
     content: string;
     countryCode?: string;
     source: SmsSendSource;
+    beforeSubmit?: () => void;
   }): Promise<SmsSendOutcome> {
+    const revision = this.#forwardingRevision();
     const countryCode = input.countryCode ?? this.defaultCountryCode;
     const resolved = input.phones.map((raw) => {
       const r = resolveRecipientPhone(raw, countryCode);
       if (!r.ok) throw new CpeControlValidationError(r.error);
       return r.phone;
     });
-    const prepared = prepareSmsSubmission(resolved, input.content);
+    const prepared = prepareSmsSubmission(resolved, input.content, { preserveWhitespace: input.source === "forward" });
     const to = prepared.phones.map(maskPhoneNumber).join(", ");
 
     let accepted = false;
@@ -449,12 +469,18 @@ export class SmsService extends EventEmitter {
         {
           statusTimeoutMs: this.sendStatusTimeoutMs,
           sleep: this.#sleep,
+          beforeSubmit: input.beforeSubmit,
           onAccepted: () => {
             accepted = true;
           },
         },
         (value): ControlSummary =>
-          value.result.ok
+          value.result.timedOutWaitingStatus
+            ? {
+                zh: t("zh-CN", "sms.send_unconfirmed_summary", { to }),
+                en: t("en", "sms.send_unconfirmed_summary", { to }),
+              }
+            : value.result.ok
             ? {
                 zh: t("zh-CN", "sms.sent_summary", { to, segments: prepared.mode.segments }),
                 en: t("en", "sms.sent_summary", { to, segments: prepared.mode.segments }),
@@ -475,7 +501,7 @@ export class SmsService extends EventEmitter {
     // What went out is shown at once. A send that failed for some recipients is left to the next sync,
     // unless the router keeps no copy of what it sends: then FengSui's copy is the only one there will be
     const delivered = result.ok ? prepared.phones : routerKeepsSent ? [] : result.sentPhones;
-    const messages = this.#recordSent(delivered, prepared.content, readBack, routerKeepsSent);
+    const messages = this.#recordSent(delivered, prepared.content, readBack, routerKeepsSent, revision);
     this.#safeEmit("sms:sent", { source: input.source, result, messages } satisfies SmsSentEvent);
     this.#emitStatus();
     return { result, resolvedPhones: prepared.phones, messages };
@@ -609,7 +635,13 @@ export class SmsService extends EventEmitter {
     return summary;
   }
 
+  /** A send can read back a single thread before the first full listing. Everything else is still history. */
+  #forwardingRevision(): number | null {
+    return this.mirror.getMeta().lastFullSyncAt === null ? null : this.forwarding.revision;
+  }
+
   async #runSync(mode: SmsSyncMode, priority: SchedulerPriority): Promise<SmsSyncSummary | null> {
+    const revision = this.#forwardingRevision();
     let fetched: SmsListing | null;
     try {
       // A router without SMS (or without a listing FengSui reads) has nothing to sync
@@ -632,7 +664,7 @@ export class SmsService extends EventEmitter {
     // A listing that holds everything is a full sync, whatever was asked for: what it lacks is gone from the router
     const synced: SmsSyncMode = fetched.complete ? "full" : mode;
     const ingest = this.mirror.ingest(fetched.messages, synced, { counters: fetched.counters, via: fetched.via, keepReadState: fetched.readState === "fengsui" });
-    const fresh = this.#announceFreshIncoming(ingest.added);
+    const fresh = this.#announceFreshIncoming(ingest.added, revision);
     const summary: SmsSyncSummary = {
       mode: synced,
       via: fetched.via,
@@ -655,7 +687,7 @@ export class SmsService extends EventEmitter {
    * Announce new unread inbound messages exactly once. On the very first sync everything already
    * stored is history (when `seedExistingOnStart`), so a fresh install never floods notifications.
    */
-  #announceFreshIncoming(added: ReadonlyArray<SmsMessageRecord>): EnrichedSmsMessage[] {
+  #announceFreshIncoming(added: ReadonlyArray<SmsMessageRecord>, revision: number | null): EnrichedSmsMessage[] {
     // What the very first sync finds was already on the router: no code in it counts as fresh
     const seeded = this.mirror.getMeta().seeded;
     if (!seeded) {
@@ -669,9 +701,10 @@ export class SmsService extends EventEmitter {
     if (inbound.length === 0) return [];
     if (seeded) this.#noteFreshCodes(inbound);
     this.mirror.markNotified(inbound.map((m) => m.uid));
+    inbound.sort((a, b) => a.index - b.index);
+    if (seeded) this.forwarding.offer(inbound, revision);
     const fresh = inbound
       .filter((m) => m.isUnread)
-      .sort((a, b) => a.index - b.index)
       .map((m) => this.mirror.enrich(m));
     for (const message of fresh) this.#safeEmit("sms:new", message);
     return fresh;
@@ -681,14 +714,14 @@ export class SmsService extends EventEmitter {
    * Show what was sent: the router's own copy where one was read back; else a provisional record the
    * next sync replaces with it, or (a router that keeps no copy) FengSui's own copy, which stays.
    */
-  #recordSent(phones: ReadonlyArray<string>, content: string, readBack: ReadonlyMap<string, SmsWireMessage[]>, routerKeepsSent: boolean): EnrichedSmsMessage[] {
+  #recordSent(phones: ReadonlyArray<string>, content: string, readBack: ReadonlyMap<string, SmsWireMessage[]>, routerKeepsSent: boolean, revision: number | null): EnrichedSmsMessage[] {
     const recorded: EnrichedSmsMessage[] = [];
     for (const phone of phones) {
       const back = readBack.get(phone) ?? [];
-      const copies = back.filter((m) => m.direction === "out" && m.content.trim() === content);
+      const copies = back.filter((m) => m.direction === "out" && m.content.trim() === content.trim());
       if (copies.length > 0) {
         const ingest = this.mirror.ingest(back, "incremental");
-        this.#announceFreshIncoming(ingest.added);
+        this.#announceFreshIncoming(ingest.added, revision);
         const newest = copies.reduce((a, b) => (b.date > a.date || (b.date === a.date && b.index > a.index) ? b : a));
         const stored = this.mirror.get(computeSmsUid(newest));
         if (stored) recorded.push(this.mirror.enrich(stored));

@@ -5,6 +5,7 @@ import type {
   SmsContactsResponse,
   SmsCountriesResponse,
   SmsDeleteResponse,
+  SmsForwardingResponse,
   SmsPreviewResponse,
   SmsPurgeResponse,
   SmsReadResponse,
@@ -72,6 +73,8 @@ export class SmsHttpRoutes {
     const { sms } = this;
     return {
       smsStatus: (_input, ctx) => ctx.sendJson(200, { ok: true, status: sms.getStatus() } satisfies SmsStatusResponse),
+      smsForwarding: (_input, ctx) => ctx.sendJson(200, { ok: true, forwarding: sms.forwarding.status() } satisfies SmsForwardingResponse),
+      changeSmsForwarding: async (change, ctx) => ctx.sendJson(200, { ok: true, forwarding: await sms.forwarding.change(change) } satisfies SmsForwardingResponse),
       smsCountries: (_input, ctx) => ctx.sendJson(200, { ok: true, defaultCountryCode: sms.defaultCountryCode, countries: sms.countries() } satisfies SmsCountriesResponse),
       smsThreads: (query, ctx) => {
         const threads = sms.listThreads(query);

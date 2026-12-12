@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul, huaweiXssDecode, huaweiXssEncode } from "../../src/protocols/hilink/crypto.ts";
-import { getXmlBlocks, getXmlTag } from "../../src/protocols/hilink/xml.ts";
+import { getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../src/protocols/hilink/xml.ts";
 
 /**
  * In-memory Huawei H168-383 SMS store with the real wire behaviour exercised by `src/drivers/huawei/sms.ts`:
@@ -214,7 +214,7 @@ export function createMockSmsCpe(opts: MockSmsCpeOptions = {}) {
       if (p === "/api/sms/send-sms") {
         sentRequests.push(plainBody);
         const phones = getXmlBlocks(plainBody, "Phone").map((ph) => huaweiXssDecode(ph));
-        const content = huaweiXssDecode(getXmlTag(plainBody, "Content") ?? "");
+        const content = getXmlTextPreserve(plainBody, "Content");
         const date = getXmlTag(plainBody, "Date") ?? "2026-10-30 12:00:00";
         for (const phone of phones) {
           store.push({

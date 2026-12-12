@@ -204,6 +204,19 @@ describe("the live demo's back end", () => {
     assert.equal(await codes(), before + 1, "a new one-time code came in");
   });
 
+  it("never generates automatic replies to forwarded messages on any demo router", async () => {
+    for (const world of ["verified", "other", "zte", "dlink"] as const) {
+      const { runtime } = await demo(world);
+      const answer = await write(runtime, "/api/sms/send", { phone: "+353830000008", content: "[FengSui] DemoBank\nA notice" });
+      assert.equal(answer.status, 200, world);
+      await sleep(20);
+      await write(runtime, "/api/sms/sync", { mode: "full" });
+      const thread = (await get(runtime, "/api/sms/thread?key=%2B353830000008")).json["thread"] as { messages: Array<{ content: string }> };
+      assert.ok(thread.messages.some((m) => m.content.includes("A notice")), world);
+      assert.ok(!thread.messages.some((m) => m.content.includes("automatic demo reply")), world);
+    }
+  });
+
   it("runs another Huawei model's generic writes on its household: mobile data, a reboot, a reply in English", async () => {
     const { runtime, clock } = await demo("other");
     assert.equal((await write(runtime, "/api/control/band-lock", { lteBands: [3] })).status, 200);

@@ -416,7 +416,7 @@ describe("The local gate (npm run check)", () => {
   });
 });
 
-describe("Third-party notices", () => {
+describe("Third-party notices and container contents", () => {
   const ROOT = path.resolve(import.meta.dirname, "..");
   const read = (file: string): string => fs.readFileSync(path.join(ROOT, file), "utf8");
 
@@ -473,6 +473,13 @@ describe("Third-party notices", () => {
     }
     // Before the scan: a fixable HIGH or CRITICAL CVE in a base package fails the job, and the upgrade is what fixes it
     assert.match(read(".github/workflows/ci-docker.yml"), /severity-cutoff: high/);
+  });
+
+  it("keeps local upgrade backups of the SMS mirror and settings out of the Docker build and Git", () => {
+    for (const file of [".dockerignore", ".gitignore"]) {
+      assert.match(read(file), /^data\.bak-\*$/m);
+      assert.match(read(file), /^\.env\.\*$/m);
+    }
   });
 
   it("ships the notices with the console, the demo and the container image", () => {

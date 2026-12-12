@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 data
+data.bak-*
 *.har
 *.pcap*
 *.saz

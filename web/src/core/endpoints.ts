@@ -78,6 +78,8 @@ import type {
   SmsSendRequest,
   SmsSendResponse,
   SmsStatusResponse,
+  ForwardingChange,
+  SmsForwardingResponse,
   SmsSyncResponse,
   SmsThreadResponse,
   SmsThreadsResponse,
@@ -226,6 +228,8 @@ export function createEndpoints(api: ApiClient) {
     timeRule: (body: TimeRuleRequest) => call<AccessControlChangeResponse>("timeRule", { body, options: control }),
 
     smsStatus: () => call<SmsStatusResponse>("smsStatus"),
+    smsForwarding: () => call<SmsForwardingResponse>("smsForwarding"),
+    changeSmsForwarding: (body: ForwardingChange) => call<SmsForwardingResponse>("changeSmsForwarding", { body }),
     smsCountries: () => call<SmsCountriesResponse>("smsCountries"),
     smsThreads: (filter: ThreadFilter, search: string, limit = 500) =>
       call<SmsThreadsResponse>("smsThreads", { query: new URLSearchParams({ filter, search: search.slice(0, 100), limit: String(limit) }).toString() }),

@@ -106,7 +106,7 @@ async function bundleBoot(): Promise<string> {
  * The app as ES modules with code splitting: the SMS centre, controls drawer and cell-lock form are
  * separate chunks loaded on first use. Returns the entry URL and every emitted file.
  */
-type ChunkRole = "eager" | "locale" | "lazy";
+type ChunkRole = "eager" | "locale" | "settings-locale" | "lazy";
 
 /**
  * esbuild keeps a chunk for a shared module even when tree shaking leaves nothing of it in the console (the
@@ -156,8 +156,11 @@ async function bundleApp(): Promise<{ entryUrl: string; preloadUrls: string[]; f
   for (const file of result.outputFiles ?? []) {
     const name = path.basename(file.path);
     const key = path.relative(ROOT, file.path);
-    // Exactly one language chunk loads with the page (the active locale)
-    const role: ChunkRole = eager.has(key) ? "eager" : outputs[key]?.entryPoint?.includes("/i18n/") ? "locale" : "lazy";
+    // One dictionary loads with the page, another in the same language with Settings.
+    const entry = outputs[key]?.entryPoint;
+    const role: ChunkRole = eager.has(key) ? "eager"
+      : /\/i18n\/settings-(?:en|zh-CN)\.ts$/.test(entry ?? "") ? "settings-locale"
+      : /\/i18n\/(?:en|zh-CN)\.ts$/.test(entry ?? "") ? "locale" : "lazy";
     // A request for nothing: find the module that left it (metafile inputs) and keep its import out
     if (file.text.trim() === "") throw new Error(`esbuild emitted an empty chunk ${name}; add the module it came from to SIDE_EFFECT_FREE`);
     files.push({ name, text: file.text, role });
@@ -222,15 +225,18 @@ async function buildOnce(): Promise<void> {
   };
   let firstPaint = report("index.html", html, "eager") + report(path.basename(urls["{{BOOT_JS}}"]), bootJs, "eager") + report(path.basename(urls["{{APP_CSS}}"]), appCss, "eager");
   let largestLocale = 0;
+  let largestSettingsLocale = 0;
   let lazy = 0;
   for (const file of app.files) {
     const gz = report(file.name, file.text, file.role);
     if (file.role === "eager") firstPaint += gz;
     else if (file.role === "locale") largestLocale = Math.max(largestLocale, gz);
+    else if (file.role === "settings-locale") largestSettingsLocale = Math.max(largestSettingsLocale, gz);
     else lazy += gz;
   }
-  // Worst case: the larger of the two dictionaries loads with the page
+  // Count the larger language at each stage, even if a different one is larger for Settings.
   firstPaint += largestLocale;
+  lazy += largestSettingsLocale;
   const note = firstPaint * 1024 <= GZIP_TARGET_BYTES ? "within" : "above";
   console.log(
     `  first paint ${firstPaint.toFixed(1)} KiB gzip incl. one language (${note} the ${GZIP_TARGET_BYTES / 1024} KiB target) + ${lazy.toFixed(1)} KiB on demand; built in ${Date.now() - started} ms -> ${path.relative(ROOT, OUT)}`

@@ -68,9 +68,11 @@ const BROWSER_SHARED_MODULES = [
   "src/operations/sms.ts",
   "src/timeseries.ts",
   "src/units.ts",
+  "src/sms/forwarding.ts",
   "src/sms/input.ts",
   "src/sms/otp.ts",
   "src/sms/phone.ts",
+  "src/sms/submission.ts",
   "src/sms/thread-view.ts",
   "src/sms/vcard.ts",
 ];

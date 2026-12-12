@@ -3,9 +3,11 @@ import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { AuditLog, runAsActor } from "../src/audit-log.ts";
+import { ConsoleSettings } from "../src/console-settings.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../src/cpe-domain.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
-import type { ControlAppliedEvent } from "../src/scheduler.ts";
+import type { ControlAppliedEvent, ControlAuditEvent } from "../src/scheduler.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { MAX_DELETE_BATCH, SmsService, type SmsServiceOptions } from "../src/sms/service.ts";
@@ -48,6 +50,8 @@ function createSmsFixture(
   const scheduler = core.scheduler;
   core.monitor.init();
   const cipher = StorageCipher.fromSecret("svc_key");
+  const settings = new ConsoleSettings({ filePath: path.join(tmpDir, "settings.json"), cipher });
+  const audit = new AuditLog({ filePath: path.join(tmpDir, "audit.json"), cipher });
   const contacts = new ContactBook({ filePath: path.join(tmpDir, "contacts.json"), cipher, defaultCountryCode: "+353" });
   const mirror = new SmsMirrorStore({ filePath: path.join(tmpDir, "sms.json"), cipher, defaultCountryCode: "+353", contacts });
   const service = new SmsService({
@@ -55,6 +59,7 @@ function createSmsFixture(
     monitor: core.monitor,
     mirror,
     contacts,
+    forwarding: { settings, audit },
     defaultCountryCode: "+353",
     sleep: async () => undefined,
     ...opts.service,
@@ -69,9 +74,10 @@ function createSmsFixture(
   const cleanup = async (): Promise<void> => {
     await service.stop();
     await stopFengSuiCore(core);
+    await audit.flush();
     removeTempDir(tmpDir);
   };
-  return { mock, core, scheduler, service, mirror, contacts, events, controls, smsRequests, cleanup };
+  return { mock, core, scheduler, service, mirror, contacts, settings, audit, events, controls, smsRequests, cleanup };
 }
 
 const named = (events: Array<{ name: string; payload: unknown }>, name: string) =>
@@ -100,6 +106,221 @@ describe("Telemetry piggyback of SMS counters", () => {
     assert.equal(disabled.smsRequests("/api/sms/sms-count"), 0);
     await disabled.cleanup();
   });
+});
+
+describe("SmsService automatic forwarding through the shared router queue", () => {
+  const phone = "+353830000008";
+  const second = "+447700900001";
+  const bank = { phone: "DemoBank", content: "Your verification code is 482913", date: "2026-10-30 09:00:00" };
+  const enable = async (service: SmsService): Promise<void> => {
+    await service.forwarding.change({ action: "add", phone, revision: 0 });
+    await service.forwarding.change({ action: "enable", revision: 1 });
+  };
+
+  it("skips the initial inbox even if notifications announce it, forwards the entire text once and hides forwarded copies from agents", async () => {
+    const fx = createSmsFixture({ service: { seedExistingOnStart: false, autoMarkRead: true } });
+    try {
+      await enable(fx.service);
+      await fx.service.forwarding.change({ action: "add", phone: second, revision: 2 });
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 0);
+      fx.mock.pushIncoming(bank);
+      const { control } = fx.mock;
+      control.pendingStatusPolls = 0;
+      const actors: string[] = [];
+      fx.scheduler.on("control:audit", (e: ControlAuditEvent) => { if (e.action === "sms_send") actors.push(e.actor.channel); });
+      await runAsActor({ channel: "token" }, () => fx.service.sync("incremental"));
+      await fx.service.forwarding.drain();
+      assert.deepEqual(actors, ["system"]);
+      assert.equal(fx.service.forwarding.status().last?.outcome, "sent");
+      const copies = fx.mock.store.filter((m) => m.box === 2 && m.phone !== "+353830000001");
+      assert.deepEqual(copies.map((m) => m.phone), [phone, second]);
+      assert.ok(copies.every((m) => m.content === `[FengSui] DemoBank\n${bank.content}`));
+      assert.ok(fx.service.getThread(phone).messages.some((m) => m.content.includes("482913")));
+      for (const channel of ["token", "mcp"] as const) {
+        runAsActor({ channel }, () => {
+          assert.ok(!JSON.stringify(fx.service.getThread(phone)).includes("482913"));
+          assert.ok(fx.service.listThreads({ search: "482913" }).every((thread) => thread.phone === bank.phone));
+        });
+      }
+      assert.doesNotMatch(JSON.stringify([fx.controls, fx.audit.list()]), /482913|353830000008|447700900001|DemoBank/);
+      await fx.service.sync();
+      await fx.mirror.flush();
+      fx.mirror.load();
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 1, "router read-back, marking read, reload and a full sync cannot forward the same message");
+      assert.equal(fx.service.knowsRecipient(phone, { ownerSavedOnly: true }), false, "an automatic copy is not permission for agents to send");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("does not mistake a thread read-back or a partial first listing for the full initial inbox", async () => {
+    const fx = createSmsFixture({ service: { recentFetchCount: 5 } });
+    try {
+      for (let i = 0; i < 10; i++) fx.mock.pushIncoming({ ...bank, content: "From history " + i });
+      await enable(fx.service);
+      await fx.service.send({ source: "web", phones: [second], content: "Hello" });
+      await fx.service.sync("incremental");
+      await fx.service.sync("full");
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 1, "only the owner's manual send");
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 2);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("honours a disabled router write and allows turning forwarding off even when sending is unavailable", async () => {
+    const fx = createSmsFixture();
+    try {
+      await fx.service.sync();
+      await enable(fx.service);
+      const access = fx.scheduler.device.writeAccess.bind(fx.scheduler.device);
+      fx.scheduler.device.writeAccess = (feature) => feature === "smsWrite" ? "disabled" : access(feature);
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 0);
+      assert.equal(fx.service.forwarding.status().last?.outcome, "failed");
+      await fx.service.forwarding.change({ action: "disable", revision: 2 });
+      await assert.rejects(() => fx.service.forwarding.change({ action: "enable", revision: 3 }), /not available/);
+      assert.equal(fx.settings.smsForwarding.enabled, false);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps an unsuccessful settings save off and accepts a fresh owner decision after a service restart", async () => {
+    const fx = createSmsFixture();
+    try {
+      await fx.service.sync();
+      await fx.service.forwarding.change({ action: "add", phone, revision: 0 });
+      const flush = fx.settings.flush.bind(fx.settings);
+      fx.settings.flush = async () => { throw new Error("no space"); };
+      await assert.rejects(fx.service.forwarding.change({ action: "enable", revision: 1 }), /no space/);
+      assert.equal(fx.service.forwarding.status().enabled, false);
+      fx.settings.flush = flush;
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 0);
+      await fx.service.stop();
+      fx.service.start();
+      await fx.service.sync();
+      await fx.service.forwarding.change({ action: "enable", revision: fx.settings.smsForwarding.revision });
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 1);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("never catches up a disabled or paused period and does not send a copy back to its sender", async () => {
+    let now = Date.now();
+    const fx = createSmsFixture({ service: { now: () => now } });
+    const arrival = async (sender = bank.phone, content = bank.content): Promise<void> => {
+      fx.mock.pushIncoming({ ...bank, phone: sender, content });
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+    };
+    try {
+      await fx.service.sync();
+      await arrival();
+      await enable(fx.service);
+      await arrival("0830000008");
+      await arrival("Three", "[FengSui] DemoBank\nWelcome");
+      await fx.service.forwarding.change({ action: "pauseAll", minutes: 60, revision: 2 });
+      await arrival();
+      now += 3_600_000;
+      await fx.service.sync();
+      assert.equal(fx.mock.sentRequests.length, 0);
+      await arrival();
+      assert.equal(fx.mock.sentRequests.length, 1);
+      await fx.service.forwarding.change({ action: "disable", revision: 3 });
+      await arrival();
+      await fx.service.forwarding.change({ action: "enable", revision: 4 });
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.mock.sentRequests.length, 1);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("includes new already-read messages, splits long text without loss and leaves the original unread state alone", async () => {
+    const fx = createSmsFixture();
+    try {
+      await fx.service.sync();
+      await enable(fx.service);
+      const content = "  一段文字\n 🌙".repeat(90) + "END";
+      fx.mock.pushIncoming({ ...bank, content }).smstat = "1";
+      const summary = await fx.service.sync("full");
+      assert.equal(summary?.newIncoming, 0, "Telegram and webhook notification rules did not change");
+      await fx.service.forwarding.drain();
+      const parts = fx.mock.store.filter((m) => m.box === 2 && m.phone === phone);
+      assert.ok(parts.length > 1);
+      assert.equal(parts.map((part) => part.content.slice(part.content.indexOf("\n") + 1)).join(""), content);
+      assert.deepEqual(fx.mock.setReadBatches, []);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("commits the cursor before sending, skips a failed save and cancels a send while the number is being removed", async () => {
+    const fx = createSmsFixture();
+    try {
+      await fx.service.sync();
+      await enable(fx.service);
+      const flush = fx.mirror.flush.bind(fx.mirror);
+      await flush();
+      fx.mirror.flush = async () => { throw new Error("no space"); };
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync();
+      await fx.service.forwarding.drain();
+      assert.equal(fx.service.forwarding.status().last?.outcome, "failed");
+      let release!: () => void;
+      const saving = new Promise<void>((resolve) => { release = resolve; });
+      fx.mirror.flush = () => saving;
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync();
+      await fx.service.forwarding.change({ action: "remove", phone, revision: 2 });
+      release();
+      await fx.service.forwarding.drain();
+      fx.mirror.flush = flush;
+      await fx.service.sync();
+      assert.equal(fx.mock.sentRequests.length, 0);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  for (const outcome of ["fail", "stuck"] as const) {
+    it(`does not retry or report success for a ${outcome} send`, async () => {
+      const fx = createSmsFixture({ service: { sendStatusTimeoutMs: 1 }, mock: { sendOutcome: outcome, pendingStatusPolls: 0 } });
+      try {
+        await fx.service.sync();
+        await enable(fx.service);
+        fx.mock.pushIncoming(bank);
+        await fx.service.sync();
+        await fx.service.forwarding.drain();
+        await fx.service.sync();
+        await fx.service.forwarding.drain();
+        assert.equal(fx.mock.sentRequests.length, 1);
+        assert.equal(fx.service.forwarding.status().last?.outcome, outcome === "stuck" ? "unconfirmed" : "failed");
+        assert.doesNotMatch(JSON.stringify(fx.audit.list()), /482913|353830000008|DemoBank/);
+      } finally {
+        await fx.cleanup();
+      }
+    });
+  }
 });
 
 describe("SmsService: what the router's SMS interface can do", () => {

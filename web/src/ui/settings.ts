@@ -79,12 +79,13 @@ import { pauseView } from "../core/pause-view.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
 import { type RiskyChange, type Unsaved, fewAttemptsLeft, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
-import { SETTINGS_TEXT, type SettingsTextKey } from "../i18n/settings.ts";
+import type { SettingsDictionary, SettingsTextKey } from "../i18n/settings.ts";
 import { emptyState, loadingState } from "./widgets.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
 import { byId, fieldError, guardedBackdrop, h, icon, modalBackdrop, mount, show } from "./dom.ts";
 import { signInPanel } from "./sign-in-settings.ts";
+import { forwardingButton } from "./sms/forwarding.ts";
 
 export type SettingsTab = "router" | "device" | "general" | "login" | "tokens" | "telegram" | "security" | "audit";
 
@@ -149,9 +150,9 @@ function refusedTest(err: unknown): ConnectionTestResult | null {
  * `open("router", true)` is the guided first run: a fresh install fills in the router; an upgrade
  * tests what `.env` imported and asks for a confirmation.
  */
-export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided?: boolean): void } {
+export function mountSettings(ctx: AppContext, words: () => SettingsDictionary): { open(tab?: SettingsTab, guided?: boolean): void } {
   const dialog = byId<HTMLDialogElement>("settingsDialog");
-  const t = (key: SettingsTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(SETTINGS_TEXT[ctx.tr.locale], key, params), params);
+  const t = (key: SettingsTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(words(), key, params), params);
   let tab: SettingsTab = "router";
   let guided = false;
   let summary: ConsoleSettingsResponse | null = null;
@@ -1373,7 +1374,8 @@ export function mountSettings(ctx: AppContext): { open(tab?: SettingsTab, guided
         t("sec_sms"),
         choiceRow("smsAutoMarkRead", t("sms_auto_read"), t("sms_auto_read_note"), onOff()),
         numberRow("smsTrashDays", t("sms_trash_days"), t("sms_trash_days_note"), { min: 1, max: SMS_TRASH_DAYS.max }, t("unit_days"), true),
-        countryRow()
+        countryRow(),
+        ctx.store.state.smsEnabled ? forwardingButton(ctx, "general") : null
       )
     );
   };

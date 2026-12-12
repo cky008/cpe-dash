@@ -350,13 +350,14 @@ export class SseEventBus {
     let delivered = 0;
     const nowMs = Date.now();
     const smsEvent = (SMS_SSE_EVENTS as ReadonlyArray<string>).includes(eventName);
+    const forwarded = eventName === "sms:sent" && payload && typeof payload === "object" && "source" in payload && payload.source === "forward";
     for (const [id, entry] of this.#clients.entries()) {
       if ((entry.expiresAtMs !== null && nowMs >= entry.expiresAtMs) || entry.isLive?.() === false) {
         this.#clients.delete(id);
         this.#closeClient(entry);
         continue;
       }
-      if (smsEvent && !entry.sms) continue;
+      if ((smsEvent && !entry.sms) || (forwarded && entry.tokenId !== null)) continue;
       const chunk = entry.redact && redact ? (redactedFrame ??= frameOf(redact(payload))) : frame;
       if (this.#writeRaw(entry, chunk)) {
         delivered += 1;

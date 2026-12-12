@@ -253,6 +253,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       monitor,
       mirror,
       contacts,
+      forwarding: { settings, audit },
       defaultCountryCode: countryCode,
       fullSyncIntervalMs: config.smsFullSyncIntervalMs,
       seedExistingOnStart: config.smsSeedExistingOnStart,
@@ -540,6 +541,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       await step(() => alertEngine.stop());
       await step(() => agentTest.stop());
       // No new automatic write starts; one in flight ends with the scheduler below
+      sms?.forwarding.stop();
       wanProbe?.stop();
       const selfHealStopped = selfHeal.stop();
       // Queued requests answer 503 now; the in-flight session gets its grace, is cancelled and logs out

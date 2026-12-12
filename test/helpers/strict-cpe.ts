@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul, huaweiXssDecode } from "../../src/protocols/hilink/crypto.ts";
-import { getXmlBlocks, getXmlTag } from "../../src/protocols/hilink/xml.ts";
+import { getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../src/protocols/hilink/xml.ts";
 
 /**
  * Strict H168-383 router model for contract tests. Unlike the feature mocks it enforces the rules
@@ -496,7 +496,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
     }
     if (p === "/api/sms/send-sms") {
       const date = getXmlTag(plainBody, "Date") ?? "";
-      const content = huaweiXssDecode(getXmlTag(plainBody, "Content") ?? "");
+      const content = getXmlTextPreserve(plainBody, "Content");
       for (const phone of getXmlBlocks(plainBody, "Phone")) {
         outbox.push({ index: nextSmsIndex++, phone, content, date, smstat: "3" });
       }

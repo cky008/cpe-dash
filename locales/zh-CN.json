@@ -131,6 +131,7 @@
   },
   "sms": {
     "sent_summary": "短信已发送至 {to}（{segments} 段）",
+    "send_unconfirmed_summary": "发往 {to} 的短信已提交，结果未确认",
     "send_failed_summary": "发往 {to} 的短信发送失败（错误码 {code}）",
     "marked_read_summary": "已在 CPE 上将 {count} 条短信标为已读",
     "deleted_summary": "已从 CPE 删除 {count} 条短信"

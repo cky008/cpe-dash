@@ -112,6 +112,7 @@ export type I18nKey =
   | "topology.wifi_2_4g"
   | "topology.lease_remaining"
   | "sms.sent_summary"
+  | "sms.send_unconfirmed_summary"
   | "sms.send_failed_summary"
   | "sms.marked_read_summary"
   | "sms.deleted_summary"

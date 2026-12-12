@@ -41,7 +41,7 @@ describe("the API reference in the guide", () => {
 
   it("lists each route of the operation registry once, none of the console's own", () => {
     const listed = new Set(API_ROUTES.map((route) => route.path));
-    assert.equal(listed.size + API_ROUTES.filter((r) => r.path === "/api/sms/contacts").length - 1, API_ROUTES.length, "each path once (GET and POST of one path aside)");
+    assert.equal(new Set(API_ROUTES.map((route) => `${route.method} ${route.path}`)).size, API_ROUTES.length, "each method and path once");
     const isConsole = (p: string): boolean => CONSOLE_ROUTE_PREFIXES.some((prefix) => p === prefix || p.startsWith(`${prefix}/`));
     assert.deepEqual([...listed].filter(isConsole), []);
     assert.ok(read("src/http-server.ts").includes('pathname === "/metrics"'));
@@ -59,6 +59,8 @@ describe("the API reference in the guide", () => {
       ["POST", "/api/sms/sync", "sms-read"],
       ["POST", "/api/sms/send", "sms-write"],
       ["POST", "/api/sms/trash/purge", "console"],
+      ["GET", "/api/sms/forwarding", "console"],
+      ["POST", "/api/sms/forwarding", "console"],
       ["GET", "/api/health", "open"],
     ];
     for (const [method, p, permission] of table) {

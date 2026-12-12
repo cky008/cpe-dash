@@ -131,6 +131,7 @@
   },
   "sms": {
     "sent_summary": "SMS sent to {to} ({segments} segment(s))",
+    "send_unconfirmed_summary": "SMS submitted to {to}, result unconfirmed",
     "send_failed_summary": "SMS to {to} failed (code {code})",
     "marked_read_summary": "Marked {count} SMS as read on the CPE",
     "deleted_summary": "Deleted {count} SMS from the CPE"

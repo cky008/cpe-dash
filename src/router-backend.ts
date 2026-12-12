@@ -356,7 +356,10 @@ export class SessionBackend implements RouterBackend {
 
   sendSms(prepared: PreparedSmsSubmission, options: SubmitSmsOptions, summary: (outcome: SmsSendOutcome) => ControlSummary): Promise<SmsSendOutcome> {
     this.#driver.checkSms?.(prepared, this.#scheduler.device);
-    return this.#write("sms_send", (session, write) => session.sendSms(prepared, options, write), summary);
+    return this.#write("sms_send", (session, write) => {
+      options.beforeSubmit?.();
+      return session.sendSms(prepared, options, write);
+    }, summary);
   }
 
   /** Where FengSui keeps the read state itself there is nothing to write, and no session. */

@@ -35,7 +35,7 @@ FengSui is a web console that runs on your own NAS or computer and lets you see 
 
 - **Shows your signal**: RSRP, SINR, modulation, transmit power, and the band and bandwidth of every 4G and 5G carrier, refreshed every 5 seconds, with 7 days of history.
 - **Band and cell locks you can undo**: preview a lock before you apply it. Turn on self-healing (Settings → General, or `LOCK_ROLLBACK_AFTER_MIN`) and FengSui takes off a lock that leaves the internet down; on a router model nobody has verified yet, it does so after 3 minutes even with self-healing off.
-- **SMS**: threads, one-click copy for verification codes, contact import. Messages are stored encrypted on your disk.
+- **SMS** threads, one-click copy for verification codes and contact import. Automatically forward full incoming messages to up to five phone numbers. Messages are stored encrypted on your disk.
 - **Devices and internet access**: see who is connected and how; pause a device's internet access or give it a schedule.
 - **Alerts and Telegram**: get told when the WAN drops, the signal weakens, the router restarts or the SMS box fills up. Read and answer SMS in Telegram.
 - **Works with AI agents**: a built-in MCP server lets Claude, Cursor and others read the signal and its history. Actions that change the router are off by default, and you choose what each token may do.

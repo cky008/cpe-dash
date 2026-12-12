@@ -32,6 +32,7 @@ npm-debug.log*
 # Runtime data (keep the empty data/.gitkeep for Synology DSM bind mounts)
 data/*
 !data/.gitkeep
+data.bak-*
 
 # Router captures, probe output and contact exports: never commit
 .probe-cache/

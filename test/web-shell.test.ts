@@ -263,6 +263,8 @@ describe("web core: endpoint table", () => {
       wifiMacFilter: ["POST", "/api/control/wifi-mac-filter", { mode: "off", confirm: true }],
       timeRule: ["POST", "/api/control/time-rule", { action: "delete", id: "1", confirm: true }],
       smsStatus: ["GET", "/api/sms/status"],
+      smsForwarding: ["GET", "/api/sms/forwarding"],
+      changeSmsForwarding: ["POST", "/api/sms/forwarding", { action: "disable", revision: 3, confirm: true }],
       smsCountries: ["GET", "/api/sms/countries"],
       smsThreads: ["GET", "/api/sms/threads?filter=all&search=&limit=500"],
       smsThread: ["GET", "/api/sms/thread?key=alpha%3Ademobank"],
@@ -359,6 +361,8 @@ describe("web core: endpoint table", () => {
     await ep.wifiMacFilter({ mode: "off", confirm: true });
     await ep.timeRule({ action: "delete", id: "1", confirm: true });
     await ep.smsStatus();
+    await ep.smsForwarding();
+    await ep.changeSmsForwarding({ action: "disable", revision: 3 });
     await ep.smsCountries();
     await ep.smsThreads("all", "");
     await ep.smsThread("alpha:demobank");

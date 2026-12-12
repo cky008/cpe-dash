@@ -1,12 +1,12 @@
 ---
 title: SMS
-seoTitle: Router SMS: send, receive and forward to Telegram
-description: Send and receive router SMS messages in the web console, Telegram, or AI agents, and how messages are stored.
+seoTitle: Automatically forward router SMS to phones or Telegram
+description: Forward full incoming messages to one or more phone numbers, manage pauses, or send and receive SMS in the console and Telegram.
 section: Use FengSui
 order: 8
 ---
 
-With a SIM card inserted, the router can send and receive SMS messages. FengSui organizes them into threads, lets you copy verification codes with one click, and can forward them to Telegram.
+With a SIM card inserted, the router can send and receive SMS messages. FengSui organizes them into threads, lets you copy verification codes with one click, and can forward them to phones or Telegram.
 
 ![SMS center](../../screenshots/sms-suzhi.webp)
 
@@ -19,6 +19,26 @@ FengSui reads the router's SMS count every 5 seconds, syncs only when there are 
 - **Multipart messages**: Multi-segment messages received in parts are merged into a single display.
 - **Back on a phone**: after you open a conversation on a phone, the system Back gesture or key returns to the list instead of leaving the console.
 - **Privacy toggle**: The eye icon in the header can hide both numbers and message bodies, useful for screenshots or screencasting.
+
+## Forward new messages to phones
+
+Open **Messages → SMS forwarding**. On a phone, tap the paper plane at the top of the inbox. You can also go to **Settings → General → SMS forwarding**. Forwarding starts off.
+
+1. Enter a phone number and choose **Add number**. Check the full number including the country code. Add up to five this way. Changing your default country code later leaves these numbers as you saved them.
+2. Choose **Turn on forwarding** and confirm. Numbers you add while forwarding is on will also receive new messages. FengSui keeps the list in encrypted local settings. Tap the eye to check it.
+3. **Pause** next to one number stops copies to that number until you choose **Resume**. The trash icon removes it from the list. Removing the last number turns forwarding off.
+4. Select 1, 8 or 24 hours and choose **Pause all**. Forwarding resumes automatically or you can choose **Resume now**. **Turn off forwarding** keeps your numbers and their individual pauses until you turn it back on.
+
+![SMS forwarding with the second number paused](../../screenshots/sms-forwarding-en.webp)
+
+> [!WARNING]
+> The router sends SMS from its own SIM. Each recipient gets the original sender and the full text, **including verification codes**. Long messages that exceed the router's limit go out in numbered parts. Your carrier may charge for each number and segment, with higher rates for international SMS. Only add numbers you trust.
+
+FengSui skips the inbox it finds on its first full sync. After that, each newly synced incoming message counts, even one already read. Messages synced while forwarding is off or paused stay skipped. If the router was offline, the settings when FengSui first sees the message apply. Forwarding leaves its read status alone.
+
+FengSui skips the original sender, the router's own number when known, and messages starting with the forwarding marker `[FengSui] ` to prevent loops. Turn forwarding back on after changing the router's address or brand. Only a signed-in console can manage forwarding.
+
+Open **SMS forwarding** or tap refresh to check the time and result of the last attempt since startup. FengSui never retries a failed or unconfirmed send. Once the router has taken a message, you cannot recall it.
 
 ## Send messages
 
@@ -35,7 +55,7 @@ Click "New message", select a country, enter a phone number or contact name, and
 
 ## Mark as read and delete
 
-Within a thread, you can mark messages as read or delete them. With "Mark read on the router after forwarding" on under Settings → General (`SMS_AUTO_MARK_READ=true` in `.env`), newly forwarded messages are automatically marked as read on the router.
+You can mark messages as read or delete them in a conversation. Turn on "Mark new SMS as read after sync" in Settings → General (`SMS_AUTO_MARK_READ=true` in `.env`) to mark new messages as read on the router. This setting works independently of forwarding and notifications.
 
 <a id="trash"></a>
 

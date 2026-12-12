@@ -19,7 +19,7 @@ export interface PreparedSmsSubmission {
 /**
  * Validate recipients and body before any CPE session is queued (throws `CpeControlValidationError`).
  */
-export function prepareSmsSubmission(phones: ReadonlyArray<string>, content: string): PreparedSmsSubmission {
+export function prepareSmsSubmission(phones: ReadonlyArray<string>, content: string, opts: { preserveWhitespace?: boolean } = {}): PreparedSmsSubmission {
   const normalized = [...new Set(phones.map((p) => p.trim().replace(/[\s-]/g, "")).filter(Boolean))];
   if (normalized.length === 0) {
     throw new CpeControlValidationError("Provide at least one recipient number");
@@ -32,8 +32,9 @@ export function prepareSmsSubmission(phones: ReadonlyArray<string>, content: str
       throw new CpeControlValidationError(`Recipient "${phone}" is not a dialable number`);
     }
   }
-  const clean = stripInvalidControlChars(content).trim();
-  if (!clean) {
+  const text = stripInvalidControlChars(content);
+  const clean = opts.preserveWhitespace ? text : text.trim();
+  if (!clean.trim()) {
     throw new CpeControlValidationError("Message content is empty");
   }
   const mode = detectSmsTextMode(clean);
@@ -54,6 +55,8 @@ export interface SubmitSmsOptions {
   now?: () => number;
   /** Called once the router accepted `send-sms`: from then on the message is on its way. */
   onAccepted?: () => void;
+  /** Recheck a queued automatic send just before the router session submits it. */
+  beforeSubmit?: () => void;
 }
 
 /** The outcome of an accepted submission whose delivery the router has not confirmed (yet). */
