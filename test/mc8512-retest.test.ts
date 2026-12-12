@@ -34,12 +34,13 @@ describe("MC8512 owner retest", () => {
 
   it("reads actual telemetry nesting and never forwards the live token across redirects", async () => {
     let redirect = false;
+    let settings: object | null = {capturedAtMs:Date.now(),dataRoaming:false};
     let redirected = 0;
     const server = createServer((req, res) => {
       if (req.url === "/forbidden") redirected++;
       if (redirect) { res.writeHead(302, {location:"/forbidden"}); res.end(); return; }
       assert.equal(req.headers.authorization, "Bearer fixture");
-      res.end(JSON.stringify(req.url === "/api/cellular" ? {cellular:{dataRoaming:false}} : {telemetry:{
+      res.end(JSON.stringify(req.url === "/api/cellular" ? {cellular:settings} : {telemetry:{
         capturedAtMs:Date.now(), device:{deviceName:"MC8512", uptimeSec:0, connectionStatus:"connected"},
         rf:{plmnNumeric:"27201",caCarriers:[{rat:"LTE"},{rat:"NR",arfcn:650000},{rat:"NR",pci:142}]},
         unavailable:[], status:{sim:{pinAttemptsLeft:3,pukAttemptsLeft:10}},
@@ -54,6 +55,12 @@ describe("MC8512 owner retest", () => {
       assert.equal(data["nrCarrierCount"], 2);
       assert.doesNotMatch(JSON.stringify(data), /27201|650000|142/);
       for (const key of ["pinCounterPresent","pukCounterPresent","roamingAllowedKnown","uptimeAvailable","connectionStatusPresent"]) assert.equal(data[key], true);
+      assert.equal(data["cellularCache"], "fresh");
+      settings = {capturedAtMs:Date.now()-600_000,dataRoaming:true,apn:{apn:"private"}};
+      const old = JSON.parse((await read()).stdout) as Record<string, unknown>;
+      assert.deepEqual([old["cellularCache"],old["roamingAllowedKnown"],old["apnPresent"]], ["stale",false,false]);
+      settings = null;
+      assert.match((await read()).stdout, /"cellularCache":\s*"empty"/);
       redirect = true;
       await assert.rejects(read());
       assert.equal(redirected, 0);
@@ -68,14 +75,14 @@ describe("MC8512 owner retest", () => {
       await writeFile(file, JSON.stringify({log:{entries:[{
         request:{url:"http://cpe.example.com/ubus/?private-host",postData:{text:JSON.stringify([rpc(1,"nwinfo_get_netinfo"), rpc(2,"private-method"), rpc(3,"nwinfo_set_sa_bandlock")])}},
         response:{content:{text:JSON.stringify([{id:3,result:[0,{}]}, {id:1,result:[0,{lte_band:"1,3,71",lte_band_lock:"5",nr5g_sa_band_lock:"41",simcard_roam:"private-value",
-          nr_neighbor_cell:"142,650000;",rmcc:"private-country", rmnc:"private-network",mcc:"private",mnc:"private"}]}])}},
+          nr_neighbor_cell:"142,650000;",rmcc:"private-country", rmnc:"private-network",mcc:"private",mnc:"private",wireless_num:"private"}]}])}},
       }]}}));
       for (const language of ["en", "zh"]) {
         const {stdout} = await run("python3", [tool, "--har", file, "--lang", language]);
         assert.match(stdout, /nwinfo_get_netinfo/);
         assert.match(stdout, /"B71": true/);
         assert.match(stdout, /"maskBandCount": 2/);
-        for (const field of ["nr_neighbor_cell", "rmcc", "rmnc", "mcc", "mnc"]) assert.ok(stdout.includes(JSON.stringify(field)));
+        for (const field of ["nr_neighbor_cell", "rmcc", "rmnc", "mcc", "mnc", "wireless_num"]) assert.ok(stdout.includes(JSON.stringify(field)));
         assert.doesNotMatch(stdout, /650000|142/);
         assert.match(stdout, /nwinfo_set_sa_bandlock/);
         assert.doesNotMatch(stdout, /private|example\.com/);

@@ -75,7 +75,7 @@ describe("H165-383 owner's retest script", () => {
       assert.equal(init?.redirect, "error");
       const data: Record<string, unknown> = {
         "/api/telemetry": { telemetry: { device: { deviceName: "H165-383" }, capturedAtMs: Date.now() } },
-        "/api/cellular": { cellular: { networkMode: { current: "auto", options: ["auto", "lte", "nr_sa"] }, apn: { apn: "private-name" } } },
+        "/api/cellular": { cellular: { capturedAtMs: Date.now(), networkMode: { current: "auto", options: ["auto", "lte", "nr_sa"] }, apn: { apn: "private-name" } } },
         "/api/sms/status": { status: { counters: { localInbox: 17 }, mirror: { messagesTotal: 10 }, lastSyncAt: time(1) } },
         "/api/device/profile": { profile: { identity: {model:"H165-383"}, capabilities: { features: { ussd: { state: "unsupported" } } } } },
       };
@@ -84,6 +84,9 @@ describe("H165-383 owner's retest script", () => {
     assert.deepEqual(calls, ["/api/telemetry", "/api/cellular", "/api/sms/status", "/api/device/profile"]);
     assert.equal(result.ussd, "unsupported"); assert.equal(result.smsCounters, "reported");
     assert.deepEqual(result.preferredModeOptions, ["auto", "lte", "nr_sa"]);
+    assert.equal(result.monthlyLimitReading, "not reported");
+    assert.equal(result.roamingSwitch, "not reported");
+    assert.equal(result.cellularCache, "fresh");
     assert.doesNotMatch(JSON.stringify(result), /private-name|test-token|messagesTotal|localInbox/);
   });
   it("reads only fresh H165 telemetry and compares NR carriers without exposing identifiers", () => {

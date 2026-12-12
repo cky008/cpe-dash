@@ -120,6 +120,8 @@ The report contains only API structures and safe metadata (model, firmware, web 
 
 The report ends with `checks`, one line per feature with its result on your router: `works`, `failed`, or `untested`. A read that had data, or a write that read back as written in the write record, is `works`. Maintainers record that line in `VERIFIED_FEATURES` in the codebase, and its mark under [Supported devices](supported-devices.md) turns into ✓: the table on the documentation site follows once the record is pushed, and the console shows it as verified from the next release. Once every feature FengSui implements on your model is confirmed, the model counts as verified.
 
+Only the latest write for each feature on the reported model counts. It may be from an earlier version. When retesting a change, save reports before and after the test on the same firmware. A result for one feature is useful on its own.
+
 <a id="har"></a>
 
 ### Send a HAR file (optional)
@@ -160,11 +162,15 @@ The agent never logs in to the router itself: every request goes through FengSui
 
 ## H165-383 retest for issue #71
 
-Choose the [Python 3.8+ script](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/retest-h165.py) or [Node.js 22.12+ script](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/retest-h165.ts). Both run live read checks through FengSui, compare two device reports across all 27 features, and summarize a sanitized HAR offline. Choose English with `--lang en` or Chinese with `--lang zh`. The [test kit](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/README.md) lists the commands.
+You can start by refreshing cellular settings and sharing which preferred modes appear. FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable. If the router’s own SMS page fails, skip further sends.
 
-Give the [guided retest prompt](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/prompt.en.md) to an agent connected to FengSui. It walks you through the baseline, each test you approve, restoring the original setting, an optional comparison on the router's own page, running the script, and preparing a report for your review.
+Choose the [Python 3.8+ script](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/retest-h165.py) or [Node.js 22.12+ script](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/retest-h165.ts). Both run live read checks through FengSui, compare two device reports across all 27 features, and summarize a sanitized HAR offline. Choose English with `--lang en` or Chinese with `--lang zh`. The [test kit](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/README.md) lists the commands.
+
+Give the [guided retest prompt](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/prompt.en.md) to an agent connected to FengSui. It walks you through the baseline, each test you approve, restoring the original setting, an optional comparison on the router's own page, running the script, and preparing a report for your review.
 
 ## MC8512 retest for issue #45
+
+For a read-only check, refresh nearby cells or connected devices once. Include the firmware version and whether the list showed entries, was empty or was unavailable. The live checks for both models use cached cellular settings. If the cache is empty or over five minutes old, refresh cellular settings in the console before running the check again.
 
 On the ZTE G5 Pro MC8512, an NR-only request preserves the LTE selection. Unlock results use the router’s default band lists, including separate NSA bands where reported. Use the [MC8512 retest kit](https://github.com/cky008/cpe-dash/tree/main/issue-tests/45) to check these changes on your firmware, compare native readings, and export a result for each feature.
 

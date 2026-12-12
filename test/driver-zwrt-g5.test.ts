@@ -294,6 +294,20 @@ describe("zte-zwrt on the G5 series", () => {
     assert.deepEqual(silent?.apn, { mode: "auto", apn: null, ipType: null, auth: null, hasUsername: null });
   });
 
+  it("uses the G5 Wi-Fi count for page boundaries and still checks the first page when it says zero (#45)", async () => {
+    const wifi = Array.from({ length: 65 }, (_, i) => ({ mac_address: `02:00:5E:10:00:${i.toString(16).padStart(2, "0")}` }));
+    const listed = async (counts: Record<string, unknown>) => {
+      const { client, calls } = zwrtRouter({ hosts: { lan: [], wifi, counts } });
+      const devices = await client.withSession(s => fullSession(s).hosts());
+      const pages = calls.filter(c => c.method === "router_wireless_access_list").map(c => [c.args["start_id"], c.args["end_id"]]);
+      return [devices?.length, pages];
+    };
+    assert.deepEqual(await listed({ wireless_num: "65" }), [65, [[1, 64], [65, 65]]]);
+    assert.deepEqual(await listed({ wireless_num: 65, access_total_num: 250 }), [65, [[1, 64], [65, 65]]]);
+    assert.deepEqual(await listed({ wireless_num: 0, access_total_num: 65 }), [65, [[1, 64], [65, 128]]]);
+    assert.deepEqual(await listed({ wireless_num: -1 }), [64, [[1, 64]]]);
+  });
+
   it("lists the connected devices, wired and Wi-Fi, as many pages as there are", async () => {
     const device = (n: number, extra: Record<string, unknown> = {}) => ({ mac_address: `02:00:5E:10:00:${n.toString(16).padStart(2, "0")}`, hostname: `device-${n}`, ip_address: `192.168.8.${n + 10}`, ipv6_address: "", ...extra });
     const wifi = Array.from({ length: 130 }, (_, i) => device(i, { interface_type: i % 2 === 0 ? "5G" : "2.4G", duration_time: 60 }));

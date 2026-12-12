@@ -138,14 +138,21 @@ export async function queryFengSui(url: string, token: string, request: typeof f
     return record(data);
   };
   const observations = liveReadings(await read("/api/telemetry"), Date.now());
-  const mode = record(record((await read("/api/cellular")).cellular).networkMode);
+  const cached = record((await read("/api/cellular")).cellular);
+  const age = typeof cached.capturedAtMs === "number" ? Date.now() - cached.capturedAtMs : NaN;
+  const cellularCache = age >= -60_000 && age <= 300_000 ? "fresh" : Object.keys(cached).length ? "stale" : "empty";
+  const cellular = cellularCache === "fresh" ? cached : {};
+  const mode = record(cellular.networkMode);
+  const limit = record(cellular.dataLimit).bytes;
   const modes = ["auto", "lte", "nr_sa", "nr_nsa", "nr_lte", "lte_tdd", "lte_fdd", "lte_wcdma", "wcdma", "gsm"];
   const sms = await read("/api/sms/status", true);
   const status = record(sms.status);
   const profile = record((await read("/api/device/profile")).profile);
   if (record(profile.identity).model !== "H165-383") throw new Error("The current profile does not identify an H165-383.");
   const ussd = record(record(record(profile.capabilities).features).ussd);
-  return { ...observations, preferredMode: allowed(mode.current, modes, "not reported"),
+  return { ...observations, cellularCache, preferredMode: allowed(mode.current, modes, "not reported"),
+    monthlyLimitReading: typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? "reported" : "not reported",
+    roamingSwitch: typeof cellular.dataRoaming === "boolean" ? "reported" : "not reported",
     preferredModeOptions: Array.isArray(mode.options) ? modes.filter(m => (mode.options as unknown[]).includes(m)) : [],
     smsCounters: sms.denied ? "needs sms-read permission" : typeof record(status.counters).localInbox === "number" ? "reported" : "not reported",
     smsSync: sms.denied ? "not checked" : typeof status.lastSyncAt === "string" ? "previous sync recorded" : "no sync recorded",
@@ -229,6 +236,8 @@ const ZH: Readonly<Record<string, string>> = {
   reconnect_cellular: "蜂窝重拨", set_network_mode: "设置网络制式", sms_send: "发送短信", sms_mark_read: "标为已读", sms_delete: "删除短信",
   batteryReading: "电池读数", sim: "SIM 卡", pinCounter: "PIN 剩余次数", pukCounter: "PUK 剩余次数", nrChannel: "NR 信道", preferredMode: "当前首选制式",
   preferredModeOptions: "可选制式", smsCounters: "短信计数", smsSync: "短信同步",
+  monthlyLimitReading: "月流量上限读数", roamingSwitch: "数据漫游开关",
+  cellularCache: "蜂窝设置缓存", fresh: "最近五分钟内", empty: "暂无缓存", stale: "过期或时间无效",
   "writes since baseline": "基线报告之后的写入", "latest recorded writes; these may predate this version": "最近一次写入记录，可能早于此版本",
   works: "正常", failed: "失败", untested: "未测试", "not reported": "未报告", "not tested in this interval": "本轮未测试",
   match: "回读一致", mismatch: "回读不一致", pending: "等待回读", accepted: "请求已接受", unknown: "未知", none: "无回读",

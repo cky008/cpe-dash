@@ -4,7 +4,9 @@ import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { NETWORK_MODE_TIMEOUT_MS, getOrNull } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlBlocks, getXmlTag } from "../../protocols/hilink/xml.ts";
+import { counterOf } from "../../protocols/values.ts";
 import type { NetworkModeOutcome } from "../../router-contract.ts";
+import { countValue } from "../../router-status.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 
 const MODE = "/api/net/net-mode";
@@ -35,6 +37,19 @@ export async function h165ReadMode(session: EphemeralCpeSession): Promise<Cellul
   const xml = await getOrNull(session, MODE);
   const options = offeredModes(await getOrNull(session, MODE_LIST));
   return xml || options.length ? { current: xml ? preferredMode(xml) : null, options } : null;
+}
+
+/** Monthly allowance, not a cut-off switch. The router gives the exact byte count separately from its display string. */
+export async function h165ReadLimit(session: EphemeralCpeSession): Promise<CellularSettingsSnapshot["dataLimit"]> {
+  const xml = await getOrNull(session, "/api/monitoring/start_date");
+  if (!xml) return null;
+  const flag = getXmlTag(xml, "SetMonthData")?.trim();
+  const enabled = flag === "1" ? true : flag === "0" ? false : null;
+  const size = counterOf(getXmlTag(xml, "trafficmaxlimit"));
+  const bytes = size !== null && size > 0n && size <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(size) : null;
+  const threshold = countValue(getXmlTag(xml, "MonthThreshold"), 100);
+  const alertPercent = threshold === 0 ? null : threshold;
+  return enabled === null && bytes === null && alertPercent === null ? null : { enabled, bytes, alertPercent };
 }
 
 /** The ordinary mobile-network page changes the preferred network separately from the 5G preference. */

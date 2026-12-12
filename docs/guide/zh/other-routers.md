@@ -120,6 +120,8 @@ order: 19
 
 报告末尾的 `checks` 逐项列出每个功能在你的路由器上的结果：`works` 能用，`failed` 不能用，`untested` 还没试。读取项读到了数据、写入项在写入记录里回读一致，就是 `works`。维护者照这一行把它登记进代码里的 `VERIFIED_FEATURES`，[支持的设备](supported-devices.md)里那一格随之变成 ✓：文档站上的表在登记推送后更新，控制台里显示「已验证」要等下一个版本。烽燧在你的型号上实现的每项功能都确认过之后，这个型号就算验证过的型号。
 
+每项写入只看报告所列型号的最近一次记录。它可能来自旧版烽燧。复测时，在同一固件上分别保存操作前后的报告。只反馈一项也有帮助。
+
 <a id="har"></a>
 
 ### 提供一份 HAR 文件（可选）
@@ -160,11 +162,15 @@ HAR 里会带上 IMEI、IMSI、登录会话这类内容，所以请**发邮件�
 
 ## H165-383 的 #71 复测
 
-任选 [Python 3.8+ 脚本](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/retest-h165.py) 或 [Node.js 22.12+ 脚本](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/retest-h165.ts)，都可以通过烽燧读取实时状态、比较两份设备报告的全部 27 项功能、在本机生成脱敏 HAR 的摘要。用 `--lang zh` 选择中文、`--lang en` 选择英文。[复测工具包](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/README.md) 列出了命令。
+先刷新蜂窝设置，只反馈首选网络制式有哪些选项也可以。路由器报告月流量上限时，烽燧可以读取，暂不提供修改。原厂页面也发不出短信时，跳过发送。
 
-把[完整复测提示词](https://github.com/cky008/cpe-dash/blob/v1.11.1/issue-tests/71/prompt.zh.md)交给连接烽燧的智能体。它会引导你保存基线，逐项征得同意后实测并还原，按需要在原厂页面复核，运行脚本，再把整理好的报告交你审核。
+任选 [Python 3.8+ 脚本](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/retest-h165.py) 或 [Node.js 22.12+ 脚本](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/retest-h165.ts)，都可以通过烽燧读取实时状态、比较两份设备报告的全部 27 项功能、在本机生成脱敏 HAR 的摘要。用 `--lang zh` 选择中文、`--lang en` 选择英文。[复测工具包](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/README.md) 列出了命令。
+
+把[完整复测提示词](https://github.com/cky008/cpe-dash/blob/main/issue-tests/71/prompt.zh.md)交给连接烽燧的智能体。它会引导你保存基线，逐项征得同意后实测并还原，按需要在原厂页面复核，运行脚本，再把整理好的报告交你审核。
 
 ## MC8512 的 #45 复测
+
+只读检查可以刷新一次「附近的基站」或「已连接设备」，说明当前固件和列表有没有数据、是否可用。这两个型号的实时复测工具都会读取烽燧缓存的蜂窝设置。缓存为空或已超过五分钟时，先在控制台刷新蜂窝设置，再运行复测工具。
 
 中兴 G5 Pro MC8512 单独锁定 NR 时保留 LTE 选择。解锁时按设备报告的默认频段核对，固件分开报告 NSA 时也会单独核对。使用 [MC8512 复测包](https://github.com/cky008/cpe-dash/tree/main/issue-tests/45) 核对本机固件、对照原厂读数并导出各项结果。
 

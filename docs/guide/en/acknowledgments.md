@@ -46,6 +46,8 @@ FengSui used the zWRT band and neighbor interface records from [zte-advanced-rou
 
 [CPEPanel](https://github.com/academic-cat95/CPEPanel) documents the order of the PCI and channel in the ZTE G5 series’ list of nearby 5G cells.
 
+[Kajkac’s ZTE integration](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo) shows how the G5 series counts Wi-Fi devices and returns the last page of the list.
+
 The [MC7500 interface notes](https://github.com/OurKode/ZTE-MC7500) document the decimal LTE band mask and CPU temperature units.
 
 Thanks to [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs): FengSui consulted the interface notes it collects when adding SMS, operator selection, band locks, carriers, the connection state and access points for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.

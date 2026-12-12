@@ -7,7 +7,7 @@ Help me retest FengSui issue #71 on my H165-383. Guide me through all six steps,
 
 1. Ask before the first read. Confirm the router model, firmware, and FengSui version (v1.11.1 or later). If my model differs, stop. In Settings → Device → Create device report, help me save before.json. Make a checklist of every feature in the report. Record my connection method and whether I have local access to restore settings. Never ask me to paste a password, API token, PIN or message into chat.
 
-2. Pick the script I can run: Python 3.8+ or Node.js 22.12+, using either English (en) or Chinese (zh). Download the corresponding raw script from the release's issue-tests/71 folder. Ask for my FengSui URL. Run a live baseline with my consent. For example:
+2. Pick the script I can run: Python 3.8+ or Node.js 22.12+, using either English (en) or Chinese (zh). Download the corresponding raw script from the main branch under issue-tests/71. With my consent, refresh cellular settings once with get_cellular_settings({refresh: true}) before the live check. Ask for my FengSui URL. Run a live baseline with my consent. For example:
    python3 retest-h165.py --lang en --live http://localhost:18384
    node --experimental-strip-types retest-h165.ts --lang en --live http://localhost:18384
    Use my URL. I can enter a read token locally at the Python prompt, or set FENGSUI_TEST_TOKEN privately. Check SIM state, PIN and PUK counter availability, roaming, NR carrier agreement, preferred mode, SMS counters/sync, and the USSD switch. Go through the other reads in the device checklist, including neighbors, topology, settings and access control where available. Share only availability and comparisons.

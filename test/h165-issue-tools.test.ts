@@ -64,12 +64,14 @@ describe("the standalone Python and Node tools for issue 71", () => {
   });
   it("make only the four authenticated reads and disclose no raw radio or SMS data", async () => {
     const paths: string[] = [];
+    let age = 0;
     const server = createServer((req, res) => {
       paths.push(req.url ?? "");
       if (req.method !== "GET" || req.headers.authorization !== "Bearer fixture") { res.writeHead(401).end(); return; }
       const payloads: Record<string, unknown> = {
         "/api/telemetry": { telemetry:{ capturedAtMs:Date.now(),device:{deviceName:"H165-383"},status:{sim:{state:"ready",pinAttemptsLeft:2,pukAttemptsLeft:9}},rf:{nrArfcnRaw:"650000",caCarriers:[{rat:"NR",arfcn:650000}]}}},
-        "/api/cellular": {cellular:{networkMode:{current:"auto",options:["auto","lte","private-data"]}}},
+        "/api/cellular": {cellular:{capturedAtMs:Date.now()-age,networkMode:{current:"auto",options:["auto","lte","private-data"]},
+          dataLimit:{enabled:true,bytes:12884901888,alertPercent:75}, dataRoaming:false}},
         "/api/device/profile": { profile:{identity:{model:"H165-383"},capabilities:{features:{ussd:{state:"unsupported"}}}}},
       };
       if (req.url === "/api/sms/status") { res.writeHead(403).end(); return; }
@@ -79,8 +81,15 @@ describe("the standalone Python and Node tools for issue 71", () => {
     try {
       const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
       const [out] = await outputs(["--lang","zh","--live",url], "fixture");
-      assert.match(out ?? "", /与 NR 载波一致/); assert.doesNotMatch(out ?? "", /650000|fixture|private-data/);
+      assert.match(out ?? "", /与 NR 载波一致/); assert.doesNotMatch(out ?? "", /650000|12884901888|fixture|private-data/);
+      assert.match(out ?? "", /月流量上限读数/);
+      assert.match(out ?? "", /数据漫游开关/);
+      assert.match(out ?? "", /蜂窝设置缓存/);
       assert.equal(paths.length,8); assert.equal(new Set(paths).size,4);
+      age = 600_000;
+      const [old] = await outputs(["--live",url], "fixture");
+      assert.match(old ?? "", /"cellularCache":\s*"stale"/);
+      assert.doesNotMatch(old ?? "", /"auto"|"lte"|12884901888/);
     } finally { await new Promise<void>((resolve,reject) => server.close(err => err ? reject(err) : resolve())); }
   });
   it("summarize the same HAR fields offline, without exposing identifiers, headers, hosts or unknown field names", async () => {

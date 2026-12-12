@@ -10,6 +10,10 @@ Refresh nearby cells or connected devices once. Share the firmware, FengSui vers
 
 ## Optional full test
 
+Before `--live`, refresh cellular settings in FengSui or use `get_cellular_settings` with `refresh: true`. The script only reads the cache. An empty or stale cache says nothing about whether the router supports a setting.
+
+运行 `--live` 前，先在烽燧刷新蜂窝设置，或调用 `get_cellular_settings` 并传入 `refresh: true`。脚本只读缓存。缓存为空或已过期时，无法判断路由器是否支持某项设置。
+
 1. Open **Settings → Device → Start agent test**, then give the agent the [English prompt](prompt.en.md) or [中文提示词](prompt.zh.md). It covers all 27 features, including SMS. Have it export the device report before and after the test. On a busy device, also export after each group of writes so the rolling history retains both the change and its restoration.
 2. Download [retest-mc8512.py](retest-mc8512.py) with **Download raw file**. It needs Python 3.8+ and the standard library. Run the first command on the FengSui host, or replace localhost with its LAN IP address. Enter a FengSui read token at the hidden prompt. The offline commands use local files and need no credentials.
 

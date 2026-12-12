@@ -184,7 +184,15 @@ def live(url, lang):
     nr = re.fullmatch(r"(?:DL:\s*)?([0-9]{1,7})(?:\s+UL:\s*[0-9]{1,7})?", str(rf.get("nrArfcnRaw", "")).strip(), re.I)
     channels = [v["arfcn"] for v in rows(rf.get("caCarriers")) + rows(rf.get("nrScc"))
                 if v.get("rat") == "NR" and type(v.get("arfcn")) is int and v["arfcn"] > 0]
-    mode = obj(obj(read("/api/cellular").get("cellular")).get("networkMode"))
+    cellular = obj(read("/api/cellular").get("cellular"))
+    stamp = cellular.get("capturedAtMs")
+    cache = "empty" if not cellular else "stale"
+    if type(stamp) in (int, float) and -60000 <= time.time()*1000-stamp <= 300000:
+        cache = "fresh"
+    else:
+        cellular = {}
+    mode = obj(cellular.get("networkMode"))
+    limit = obj(cellular.get("dataLimit")).get("bytes")
     sms = read("/api/sms/status")
     sms_status = obj(obj(sms).get("status"))
     profile = obj(read("/api/device/profile").get("profile"))
@@ -201,6 +209,9 @@ def live(url, lang):
             "roaming": "roaming" if active is True else "home" if active is False else "not reported",
             "nrChannel": ("matches NR carrier" if int(nr.group(1)) in channels else "different") if nr and channels else "not comparable",
             "preferredMode": choice(mode.get("current"), MODES),
+            "cellularCache": cache,
+            "monthlyLimitReading": "reported" if type(limit) is int and 0 < limit < 2**53 else "not reported",
+            "roamingSwitch": "reported" if type(cellular.get("dataRoaming")) is bool else "not reported",
             "preferredModeOptions": [m for m in MODES if isinstance(mode.get("options"), list) and m in mode["options"]],
             "smsCounters": "needs sms-read permission" if sms is None else "reported" if type(obj(sms_status.get("counters")).get("localInbox")) is int else "not reported",
             "smsSync": "not checked" if sms is None else "previous sync recorded" if isinstance(sms_status.get("lastSyncAt"), str) else "no sync recorded",
@@ -308,6 +319,12 @@ ZH = {
     "nrChannel": "NR 信道",
     "preferredMode": "当前首选制式",
     "preferredModeOptions": "可选制式",
+    "monthlyLimitReading": "月流量上限读数",
+    "cellularCache": "蜂窝设置缓存",
+    "fresh": "最近五分钟内",
+    "empty": "暂无缓存",
+    "stale": "过期或时间无效",
+    "roamingSwitch": "数据漫游开关",
     "smsCounters": "短信计数",
     "smsSync": "短信同步",
     "writes since baseline": "基线报告之后的写入",

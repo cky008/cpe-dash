@@ -1106,3 +1106,10 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - [另一台 H165-383 的短信记录](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L564-L576)（Apache-2.0，`797e694`）分别记录路由器接受请求和手机收到短信。复测工具只在本次发送有执行记录且路由器确认时报告发送成功，手机是否收到由机主另记。这份记录不能解释 #71 中原厂页面也发送失败的原因。
 
 以上只取接口事实。两份报告的实测登记和失败记录都保留。
+
+### #45 / #71 第三轮核对（2026-12-12）
+
+- [Kajkac/ZTE-MC-Home-assistant-repo](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo/blob/d9a8a8a00b5713b266a8c05989b4977e3b8d7e24/custom_components/zte_router/g5_ultra_client.py#L464-L505)（GPL-3.0，`d9a8a8a`）的 [G5 系列说明](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo/blob/d9a8a8a00b5713b266a8c05989b4977e3b8d7e24/README.md#L42)列出 MC8512。无线设备总数可单列为 `wireless_num`，一页至多 64 台，最后一页到实际台数。数量为 0 仍可能有设备。烽燧保留原来按 `access_total_num` 读取的办法作为后备，最多读 8 页。没有找到报告所用固件的分页实测。
+- [中兴面板维护者的邻区测试](https://github.com/papatsonis/zte-advanced-router-panel-ng/issues/5#issuecomment-6919574526)（AGPL-3.0，2026-12-12 查阅）提到 MC8512 支持邻区接口，部分固件会拒绝读取。未给出 #45 的 B04 或 B07 固件结果。烽燧只读已有列表，不自动启动射频扫描。
+- [PlayFaster 的 H165-383 月流量实测](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L317)（Apache-2.0，`797e694`）在同型号的另一固件上两次调整月流量上限，`trafficmaxlimit` 都随之变化。[字段说明](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L586)确认单位为字节。[开关](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/custom_components/huawei_router_5g/sensor.py#L285-L290)取 `SetMonthData`，提醒比例取 `MonthThreshold`。只在已认出 H165-383 后读取蜂窝设置时加一次 `GET /api/monitoring/start_date`。读到上限并不能说明超额会断网，写入仍不提供。
+- [同一台 H165-383 的会话测试](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L43-L53)和 #71 对第二次登录的影响记录不同。未登录时都可能看到 `State=-1`，无法据此知道浏览器里有没有人在操作。[huawei-lte-api 的型号反馈](https://github.com/Salamek/huawei-lte-api/issues/264)（LGPL-3.0，2026-12-12 查阅）也没有分项结果。保留手动暂停的提示。没有一份记录能代替 SP1 的短信发送、重拨或制式切换复测。

@@ -34,7 +34,7 @@ FIELDS = set(("lte_band lte_band_lock nr5g_sa_band_lock nr5g_nsa_band_lock nr5g_
               "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr_neighbor_cell rmcc rmnc mcc mnc nr5g_bandwidth simcard_roam "
               "day_rx_bytes day_tx_bytes total_rx_bytes total_tx_bytes cpuss_temp roam_enable ipv4_address ipv6_address connect_status uptime cells list lte_nbr_contents nr5g_nbr_contents "
               "m_netselect_contents lock_nr_cell lock_lte_cell apnListArray lan_access_list_info wireless_access_list_info "
-              "access_total_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band").split())
+              "access_total_num wireless_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band").split())
 BANDS = {"lte_band", "default_lte_ext_band_lock", "nr5g_sa_band_lock", "nr5g_nsa_band_lock",
          "default_nr5g_sa_band_lock", "default_nr5g_nsa_band_lock", "nr5g_band"}
 
@@ -199,10 +199,17 @@ def live(url, lang):
     if obj(t.get("device")).get("deviceName") != "MC8512" or type(stamp) not in (int, float) or not -60000 <= time.time()*1000-stamp <= 300000:
         raise ValueError()
     settings = obj(read("/api/cellular").get("cellular"))
+    stamp = settings.get("capturedAtMs")
+    cache = "empty" if not settings else "stale"
+    if type(stamp) in (int, float) and -60000 <= time.time()*1000-stamp <= 300000:
+        cache = "fresh"
+    else:
+        settings = {}
     device = obj(t.get("device"))
     rf = obj(t.get("rf"))
     sim = obj(obj(t.get("status")).get("sim"))
     return {"model":"MC8512", "pinCounterPresent": type(sim.get("pinAttemptsLeft")) is int,
+            "cellularCache": cache,
             "operatorCodePresent": bool(re.fullmatch(r"[0-9]{5,6}", str(rf.get("plmnNumeric")))),
             "nrCarrierCount": sum(row.get("rat") == "NR" for row in rows(rf.get("caCarriers"))),
             "pukCounterPresent": type(sim.get("pukAttemptsLeft")) is int,

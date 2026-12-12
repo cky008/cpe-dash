@@ -14,6 +14,10 @@ Include the firmware and FengSui version. A read-only update can just say which 
 
 ## Optional full test
 
+Before `--live`, refresh cellular settings in FengSui or use `get_cellular_settings` with `refresh: true`. The summary flags an empty cache or one older than five minutes. It reports whether the monthly allowance and the data roaming switch were read, keeping the values private.
+
+运行 `--live` 前，先在烽燧刷新蜂窝设置，或调用 `get_cellular_settings` 并传入 `refresh: true`。摘要会提示缓存为空或超过五分钟，只说明能否读到月流量上限和数据漫游开关，不显示具体值。
+
 The prompt guides a person and their agent through a baseline, tests they choose, restoration, an optional native router capture, and a final report. Owners can include a real SMS round trip, sync, mark as read and delete. The agent asks before taking each action. The scripts work in either language. They read FengSui or local files and print a summary.
 
 | Step | Python | Node |

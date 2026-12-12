@@ -9,6 +9,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - On the Huawei H165-383, FengSui waits for the band masks and 5G preference to settle along with the preferred network mode before reporting a mismatch. It sends the change only once (#71).
 - FengSui now reads the longer ZTE G5 list of 5G carriers and leaves unmeasured signal values blank (#45).
 - Device reports only credit writes from the reported model. The MC8512 and H165-383 retest tools leave incomplete write results unconfirmed (#45, #71).
+- On ZTE G5 routers that report a separate Wi-Fi device count, FengSui can read past the first 64 devices. Both retest kits flag missing or stale cellular settings (#45, #71).
+- On the H165-383, cellular settings can now show the router’s monthly allowance. MCP reports the data roaming switch separately from whether the SIM is roaming (#71).
 
 ## [1.11.4] — 2026-12-12
 

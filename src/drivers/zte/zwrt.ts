@@ -558,7 +558,7 @@ class ZwrtSession implements DriverSessionHandle {
 
   /**
    * Connected devices, as the G5 TS's page asks for them: the wired ones in one call, the Wi-Fi ones
-   * in pages of 64 up to the number of devices in all (`access_total_num`). An answer that names
+   * in pages of 64 up to the Wi-Fi count or, without it, the total number of devices. An answer that names
    * neither list is one the firmware does not give.
    */
   async hosts(): Promise<DriverHost[]> {
@@ -568,13 +568,18 @@ class ZwrtSession implements DriverSessionHandle {
         if (notThere(err)) return null;
         throw err;
       });
-    const total = intOf((await ask("router_get_user_list_num"))?.["access_total_num"]);
+    const counts = await ask("router_get_user_list_num");
+    const wireless = intOf(counts?.["wireless_num"]);
+    // G5 firmware can answer with a zero counter and still return connected devices.
+    const wifiCount = wireless !== null && wireless > 0 ? wireless : null;
+    const total = wifiCount ?? intOf(counts?.["access_total_num"]);
     const lan = zwrtHosts((await ask("router_lan_access_list"))?.["lan_access_list_info"]);
     let wifi: DriverHost[] | null = null;
     // Without a count, one page is asked; the list is bounded either way
     const pages = Math.min(Math.max(1, Math.ceil((total ?? 1) / HOST_PAGE)), MAX_HOST_PAGES);
     for (let page = 0; page < pages; page += 1) {
-      const rows = zwrtHosts((await ask("router_wireless_access_list", { start_id: page * HOST_PAGE + 1, end_id: (page + 1) * HOST_PAGE }))?.["wireless_access_list_info"]);
+      const end = (page + 1) * HOST_PAGE;
+      const rows = zwrtHosts((await ask("router_wireless_access_list", { start_id: page * HOST_PAGE + 1, end_id: Math.min(end, wifiCount ?? end) }))?.["wireless_access_list_info"]);
       if (rows === null) break;
       wifi = [...(wifi ?? []), ...rows];
       if (rows.length < HOST_PAGE) break;
