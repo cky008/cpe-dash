@@ -430,30 +430,30 @@ function lteLockBands(value: unknown): DriverLockState["lteBands"] {
   return bandLockOf(bandsOfMask(mask));
 }
 
+/** An empty field or an all-zero tuple means unlocked. An unreadable channel cannot prove an unlock. */
+function zwrtCellLock(value: unknown, rat: "LTE" | "NR"): CellLockState | null {
+  if (typeof value !== "string" || value.length > 128) return null;
+  const text = value.trim();
+  const parts = text.replace(/;$/, "").split(",").map(part => part.trim());
+  if (!text || (parts.length <= 3 && parts.every(part => /^0+$/.test(part)))) return { locked: false };
+  if (parts.length !== (rat === "NR" ? 3 : 2)) return null;
+  const pci = pciOf(parts[0], rat);
+  const arfcn = arfcnOf(parts[1], rat, { zeroIsNone: rat === "NR" });
+  const band = rat === "NR" ? bandOf(parts[2]) : null;
+  if (pci === null || arfcn === null || (rat === "NR" && band === null)) return null;
+  return { locked: true, pci, arfcn, band };
+}
+
 export function parseZwrtLockState(netinfo: Record<string, unknown>): DriverLockState {
   // The explicit list includes bands above B64 that cannot fit in some firmware's mask.
   const lte = bandsOf(textOf(netinfo["lte_band"])) ?? (netinfo["lte_band_lock"] === undefined ? bandsOf(netinfo["lte_band"]) : lteLockBands(netinfo["lte_band_lock"]));
   const nr = bandsOf(netinfo["nr5g_sa_band_lock"]);
-  const cell = rowsOf(netinfo["lock_nr_cell"])[0];
-  let nrCell: CellLockState | null = null;
-  if (cell && cell.length >= 3) {
-    const arfcn = intOf(cell[1]);
-    nrCell = arfcn === null || arfcn === 0 ? { locked: false } : { locked: true, pci: pciOf(cell[0], "NR"), arfcn, band: bandOf(cell[2]) };
-  }
-  // `lock_lte_cell`: "pci,earfcn", unlocked as "" or zeros (the community's ZTE script, as run on the MU5250)
-  let lteCell: CellLockState | null = null;
-  const lteRaw = netinfo["lock_lte_cell"];
-  if (typeof lteRaw === "string") {
-    const [pci, earfcn] = rowsOf(lteRaw)[0] ?? [];
-    const arfcn = intOf(earfcn);
-    lteCell = arfcn === null || arfcn === 0 ? { locked: false } : { locked: true, pci: pciOf(pci, "LTE"), arfcn, band: null };
-  }
   return {
     lteBands: lte,
     nrBands: nr,
     ...(netinfo["nr5g_nsa_band_lock"] !== undefined ? { nrNsaBands: bandsOf(netinfo["nr5g_nsa_band_lock"]) } : {}),
-    lteCell,
-    nrCell,
+    lteCell: zwrtCellLock(netinfo["lock_lte_cell"], "LTE"),
+    nrCell: zwrtCellLock(netinfo["lock_nr_cell"], "NR"),
     networkMode: networkModeOf(netinfo["net_select"]),
     supportedLte: null,
     supportedNr: null,
@@ -588,9 +588,18 @@ class ZwrtSession implements DriverSessionHandle {
     return [...(lan ?? []), ...(wifi ?? [])];
   }
 
-  async lockState(): Promise<DriverLockState> {
+  async #readLocks(): Promise<{ state: DriverLockState; hasLteCell: boolean; hasNrCell: boolean; unreadableCell: boolean }> {
     this.#guard();
-    return parseZwrtLockState(await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo"));
+    const raw = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo");
+    const state = parseZwrtLockState(raw);
+    const hasLteCell = raw["lock_lte_cell"] !== undefined;
+    const hasNrCell = raw["lock_nr_cell"] !== undefined;
+    const unreadableCell = (hasLteCell && state.lteCell === null) || (hasNrCell && state.nrCell === null);
+    return { state, hasLteCell, hasNrCell, unreadableCell };
+  }
+
+  async lockState(): Promise<DriverLockState> {
+    return (await this.#readLocks()).state;
   }
 
   async #write(check: WriteCheck, method: string, args: Record<string, unknown>, object = "zte_nwinfo_api"): Promise<void> {
@@ -612,8 +621,8 @@ class ZwrtSession implements DriverSessionHandle {
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     let nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
     if ((lte === "all" && nr === null) || ((nrOnly || lte !== "all") && nr === "all")) {
-      const now = await this.lockState();
-      if (nr === null && (now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
+      const { state: now, unreadableCell } = await this.#readLocks();
+      if (nr === null && (unreadableCell || now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
       if (nr === "all" && now.nrBands !== "all") {
@@ -645,17 +654,21 @@ class ZwrtSession implements DriverSessionHandle {
     const checked = checkCellLock(target);
     if (checked.rat === "LTE") await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: String(checked.pci), lock_lte_earfcn: String(checked.arfcn) });
     else await this.#write(check, "nwinfo_lock_nr_cell", { lock_nr_pci: String(checked.pci), lock_nr_earfcn: String(checked.arfcn), lock_nr_cell_band: String(checked.band) });
-    settleCellLock(check, checked, await this.lockState().catch(() => null));
+    const after = await this.lockState().catch(() => null);
+    // Overlapping NR bands can name the same channel and PCI. This form writes the band as well.
+    if (checked.rat === "NR" && after?.nrCell?.locked && after.nrCell.band !== checked.band) settleCheck(check, false);
+    else settleCellLock(check, checked, after);
   }
 
   async unlockAll(check: WriteCheck): Promise<void> {
-    const before = await this.lockState();
+    const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
     // The reset is not on record as clearing an LTE cell lock: the page's own unlock (zeros) first
     if (before.lteCell?.locked === true) await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" });
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
-    const after = await this.lockState().catch(() => null);
+    const reply = await this.#readLocks().catch(() => null);
+    const after = reply?.state ?? null;
     const defaults = after && (Array.isArray(after.lteBands) || Array.isArray(after.nrBands) || Array.isArray(after.nrNsaBands))
       ? await this.#bandDefaults()
       : null;
@@ -667,6 +680,10 @@ class ZwrtSession implements DriverSessionHandle {
         ? { nrNsaBands: releasedBands(before.nrNsaBands ?? null, after.nrNsaBands ?? null, fieldOf(defaults, "default_nr5g_nsa_band_lock")) }
         : {}),
     }, { nr: true, mode: resetMode });
+    // Some models omit a field entirely. A field seen before the reset needs a readable answer.
+    if (check.readback === "match" && (reply?.unreadableCell || (hasNrCell && !after?.nrCell) || (hasLteCell && !after?.lteCell))) {
+      settleCheck(check, null);
+    }
   }
 
   /** `undefined`: not asked yet; `null`: this firmware has no field encryption. */

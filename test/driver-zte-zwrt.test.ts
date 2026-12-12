@@ -142,6 +142,42 @@ describe("zte-zwrt: writes", () => {
     assert.deepEqual(check.endpoints, ["zte-zwrt:zte_nwinfo_api.nwinfo_set_lte_ext_band", "zte-zwrt:zte_nwinfo_api.nwinfo_set_nrbandlock", "zte-zwrt:zte_nwinfo_api.nwinfo_set_netselect"]);
   });
 
+  it("distinguishes an explicit unlock from malformed or missing G5 cell data (#45)", async () => {
+    for (const raw of ["", "0", "0,0,0"]) assert.deepEqual(parseZwrtLockState({ lock_nr_cell: raw }).nrCell, { locked: false });
+    for (const raw of [";", "142,?,78", "142,0,78", "142,650000", "0,0,0;142,650000,78"]) {
+      assert.equal(parseZwrtLockState({ lock_nr_cell: raw }).nrCell, null);
+    }
+    assert.equal(parseZwrtLockState({ lock_lte_cell: "211,?" }).lteCell, null);
+    assert.deepEqual(parseZwrtLockState({ lock_lte_cell: "211,0" }).lteCell, { locked: true, pci: 211, arfcn: 0, band: null });
+    const router = zwrtRouter();
+    router.netinfo["lock_lte_cell"] = "211,?";
+    await assert.rejects(router.client.withSession(s => s.setBandLock({ lte: "all", nr: null, networkMode: null }, newCheck())), CpeControlValidationError);
+    assert.ok(!router.calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
+    const missing = zwrtRouter({ reportedNrLock: null });
+    missing.netinfo["lock_nr_cell"] = "142,?,78";
+    const incomplete = newCheck();
+    await missing.client.withSession(s => s.unlockAll(incomplete));
+    assert.equal(incomplete.readback, "unknown");
+    for (const reportedNrLock of ["142,?,78", null, "", "142,650000,78"]) {
+      const { client, calls, netinfo } = zwrtRouter({ reportedNrLock });
+      netinfo["lock_nr_cell"] = "142,650000,78";
+      const check = newCheck();
+      await client.withSession(s => s.unlockAll(check));
+      assert.equal(check.readback, reportedNrLock === "" ? "match" : reportedNrLock === "142,650000,78" ? "mismatch" : "unknown");
+      assert.equal(calls.filter(c => c.method === "nwinfo_reset_band_cell_setting").length, 1);
+    }
+  });
+
+  it("checks the G5 NR lock band even when the PCI and frequency also fit a different band (#45)", async () => {
+    for (const [reportedNrLock, expected] of [["142,650000,N78", "match"], ["142,650000,77", "mismatch"], ["142,650000,?", "unknown"]] as const) {
+      const { client, calls } = zwrtRouter({ reportedNrLock });
+      const check = newCheck();
+      await client.withSession(s => s.setCellLock({ rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 }, check));
+      assert.equal(check.readback, expected);
+      assert.equal(calls.filter(c => c.method === "nwinfo_lock_nr_cell").length, 1);
+    }
+  });
+
   it("writes every band only where its reset would change nothing else, and refuses the rest before anything is sent", async () => {
     const { calls, client, netinfo } = zwrtRouter();
     const written = (): string[] => calls.filter((c) => c.method.startsWith("nwinfo_set") || c.method === "nwinfo_reset_band_cell_setting").map((c) => c.method);

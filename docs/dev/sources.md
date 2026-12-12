@@ -1113,3 +1113,10 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - [中兴面板维护者的邻区测试](https://github.com/papatsonis/zte-advanced-router-panel-ng/issues/5#issuecomment-6919574526)（AGPL-3.0，2026-12-12 查阅）提到 MC8512 支持邻区接口，部分固件会拒绝读取。未给出 #45 的 B04 或 B07 固件结果。烽燧只读已有列表，不自动启动射频扫描。
 - [PlayFaster 的 H165-383 月流量实测](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L317)（Apache-2.0，`797e694`）在同型号的另一固件上两次调整月流量上限，`trafficmaxlimit` 都随之变化。[字段说明](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L586)确认单位为字节。[开关](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/custom_components/huawei_router_5g/sensor.py#L285-L290)取 `SetMonthData`，提醒比例取 `MonthThreshold`。只在已认出 H165-383 后读取蜂窝设置时加一次 `GET /api/monitoring/start_date`。读到上限并不能说明超额会断网，写入仍不提供。
 - [同一台 H165-383 的会话测试](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L43-L53)和 #71 对第二次登录的影响记录不同。未登录时都可能看到 `State=-1`，无法据此知道浏览器里有没有人在操作。[huawei-lte-api 的型号反馈](https://github.com/Salamek/huawei-lte-api/issues/264)（LGPL-3.0，2026-12-12 查阅）也没有分项结果。保留手动暂停的提示。没有一份记录能代替 SP1 的短信发送、重拨或制式切换复测。
+
+### #45 / #71 第四、五轮核对（2026-12-12）
+
+- [中兴面板的 NR 锁定核对](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L896-L905)（AGPL-3.0，`a4b8025`）将空值和全零视作未锁定，核对 PCI、频点和频段。烽燧按字段位置分别核对，覆盖频点相同的 n77 和 n78。复测时如果解锁后字段消失或内容残缺，不能凭其余频段恢复默认就认定已解锁。
+- [旧款 HiLink 的发送状态处理](https://github.com/adron-s/e3372h_my_webroot/blob/6b2c49854fc57b81bd0b60a0efa68cf1e466889f/WebApp/common/js/sms.js#L2265-L2278)（未声明许可证，`6b2c498`）区分等待发送的号码和成功、失败名单。通用路径轮询到期仍在发送时不采信名单，同一收件人出现在两份名单时也不下结论。只模拟回执，无法据此判定 #71 的原厂短信故障原因。
+
+这两轮只核对接口事实，用模拟应答检验异常分支。没有在 MC8512 或 H165-383 上执行写入。

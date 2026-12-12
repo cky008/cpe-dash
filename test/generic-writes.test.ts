@@ -299,6 +299,26 @@ describe("generic writes: plaintext SMS", () => {
     }
   });
 
+  it("leaves an unfinished or contradictory HiLink SMS status unconfirmed without re-sending (#71)", async (t) => {
+    const recipient = "+353830000002";
+    for (const [pending, sent, failed] of [
+      [recipient, "", recipient], [recipient, recipient, ""], ["", recipient, recipient],
+    ]) {
+      const fx = router(), check = newWriteCheck();
+      const { value } = await fx.session(async session => {
+        t.mock.method(session, "get", async () =>
+          `<response><Phone>${pending}</Phone><SucPhone>${sent}</SucPhone><FailPhone>${failed}</FailPhone></response>`
+        );
+        return await genericSendSms(session, check, prepareSmsSubmission([recipient], "Hi"), {
+          sleep: async () => undefined, now: () => 0, statusIntervalMs: 1, statusTimeoutMs: 2,
+        });
+      });
+      assert.deepEqual([check.readback, check.reason, value.ok, value.timedOutWaitingStatus], ["unknown", "send_unconfirmed", true, true]);
+      assert.deepEqual([value.sentPhones, value.failedPhones], [[], []]);
+      assert.equal(posts(fx.cpe).length, 1);
+    }
+  });
+
   it("marks read and deletes one message per request, and checks the counts", async () => {
     const { cpe, session } = router();
     const read = newWriteCheck();

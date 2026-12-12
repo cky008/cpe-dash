@@ -11,6 +11,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Device reports only credit writes from the reported model. The MC8512 and H165-383 retest tools leave incomplete write results unconfirmed (#45, #71).
 - On ZTE G5 routers that report a separate Wi-Fi device count, FengSui can read past the first 64 devices. Both retest kits flag missing or stale cellular settings (#45, #71).
 - On the H165-383, cellular settings can now show the router’s monthly allowance. MCP reports the data roaming switch separately from whether the SIM is roaming (#71).
+- ZTE zWRT checks the 5G band as well as the channel and PCI after a cell lock. An unreadable or disappearing cell lock field can no longer confirm an unlock (#45).
+- On Huawei routers using the generic SMS interface, a pending send with an old failure list or conflicting results for the same recipient stays unconfirmed (#71).
 
 ## [1.11.4] — 2026-12-12
 
