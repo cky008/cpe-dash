@@ -16,14 +16,16 @@ from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Requ
 FEATURES = ("telemetry neighbors topology smsRead smsWrite bandLock cellLock reboot reconnect mobileData "
             "securitySwitches wifi antenna accessControl battery simCard simSlot simPin airplaneMode airplaneSwitch "
             "networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
+READS = {"telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "airplaneMode"}
 ACTIONS = set(("lock_band lock_cell unlock_rf_locks reconnect_cellular reboot_cpe set_mobile_data set_network_mode "
                "scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
                "set_roaming set_apn set_data_limit reset_traffic send_ussd sms_send sms_mark_read "
                "sms_delete set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule auto_unlock_rf_locks auto_reconnect_cellular auto_restore_apn auto_restore_operator auto_restore_sim_slot auto_restore_network_mode").split())
-RESULTS = {"works", "failed", "untested", "match", "mismatch", "accepted", "pending", "none", "unknown"}
+READBACKS = {"match", "mismatch", "accepted", "pending", "none", "unknown"}
 RPC = {
     "zte_nwinfo_api": ("nwinfo_get_netinfo nwinfo_get_lte_nbr_contents nwinfo_get_nr5g_nbr_contents "
                        "nwinfo_set_lte_ext_band nwinfo_set_sa_bandlock nwinfo_set_nrbandlock nwinfo_lock_nr_cell "
+                       "nwinfo_lock_lte_cell nwinfo_set_netselect "
                        "nwinfo_reset_band_cell_setting nwinfo_manual_scan nwinfo_m_netselect_status nwinfo_m_netselect_contents nwinfo_manual_register").split(),
     "zwrt_data": ["get_wwaniface", "get_wwandst"],
     "zwrt_bsp.thermal": ["get_cpu_temp"], "system": ["info"], "uci": ["get"],
@@ -31,10 +33,11 @@ RPC = {
     "zwrt_apn_object": ["getAutoApnList", "getManuApnList", "get_manu_apn_list", "addManuApn", "modifyManuApn"],
 }
 FIELDS = set(("lte_band lte_band_lock nr5g_sa_band_lock nr5g_nsa_band_lock nr5g_band nr5g_type default_lte_ext_band_lock "
-              "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr5g_bandwidth simcard_roam "
+              "default_nr5g_sa_band_lock default_nr5g_nsa_band_lock lte_neighbor_cell nr_neighbor_cell rmcc rmnc mcc mnc nr5g_bandwidth simcard_roam "
               "day_rx_bytes day_tx_bytes total_rx_bytes total_tx_bytes cpuss_temp roam_enable ipv4_address ipv6_address connect_status uptime cells list lte_nbr_contents nr5g_nbr_contents "
               "m_netselect_contents lock_nr_cell lock_lte_cell apnListArray lan_access_list_info wireless_access_list_info "
-              "access_total_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band").split())
+              "access_total_num wireless_num lteca nrca lock_nr_pci lock_nr_earfcn lock_nr_cell_band "
+              "lock_lte_pci lock_lte_earfcn net_select net_select_mode").split())
 BANDS = {"lte_band", "default_lte_ext_band_lock", "nr5g_sa_band_lock", "nr5g_nsa_band_lock",
          "default_nr5g_sa_band_lock", "default_nr5g_nsa_band_lock", "nr5g_band"}
 
@@ -83,21 +86,35 @@ def compare(after_path, before_path):
     checks = dict.fromkeys(FEATURES, "untested")
     for row in rows(after["checks"]):
         feature, result = row.get("feature"), row.get("result")
-        if feature in checks and result in ("works", "failed", "untested"):
+        if feature in checks and (not before_path or feature in READS) and result in ("works", "failed", "untested"):
             checks[feature] = result
     events = []
     for row in rows(after["writes"]):
         feature = row.get("feature")
-        if feature not in checks or row.get("model") != "MC8512":
+        if feature not in checks or feature in READS or row.get("model") != "MC8512":
             continue
         stamp = at(row["atIso"])
         if start < stamp <= end:
             action = row.get("action")
-            result = row.get("readback") if row.get("outcome") == "applied" else row.get("outcome")
-            events.append((stamp, [feature, action if action in ACTIONS else "other", result if result in RESULTS else "unknown"]))
+            result = "failed" if row.get("outcome") == "failed" else "unknown"
+            if row.get("outcome") == "applied" and row.get("readback") in READBACKS:
+                result = row["readback"]
+            events.append((stamp, [feature, action if action in ACTIONS else "other", result]))
     version = after.get("fengsuiVersion")
-    return {"version": version if isinstance(version, str) and re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}", version) else None,
-            "sinceBaseline": bool(before_path), "checks": checks, "writes": [row for _, row in sorted(events, key=lambda e: e[0])]}
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version):
+        version = None
+    writes = [row for _, row in sorted(events, key=lambda e: e[0])]
+    if before_path:
+        # Older versions accepted a search even if the operator list was empty (#45).
+        reliable_scan = version and tuple(map(int, version.split("."))) >= (1, 10, 0)
+        for feature, action, result in writes:
+            if result == "accepted" and action == "scan_operators" and not reliable_scan:
+                checks[feature] = "untested"
+            elif result in ("match", "accepted"):
+                checks[feature] = "works"
+            else:
+                checks[feature] = "failed" if result in ("failed", "mismatch") else "untested"
+    return {"version": version, "sinceBaseline": bool(before_path), "checks": checks, "writes": writes}
 
 
 def describe_fields(payload):
@@ -160,8 +177,13 @@ def har(path):
             response = pair.get("result")
             ok = isinstance(response, list) and bool(response) and response[0] == 0
             data = obj(response[1]) if ok and len(response) > 1 else {}
-            calls.append({"method": method, "reply": ("ok" if ok else "error") if pair else "missing",
-                          "requestFields": describe_fields(args), "responseFields": describe_fields(data.get("values", data))})
+            summary = {"method": method, "reply": ("ok" if ok else "error") if pair else "missing",
+                       "requestFields": describe_fields(args), "responseFields": describe_fields(data.get("values", data))}
+            if method == "nwinfo_lock_lte_cell":
+                pair_values = [obj(args).get(key) for key in ("lock_lte_pci", "lock_lte_earfcn")]
+                if all(type(v) in (str, int) and re.fullmatch(r"[0-9]{1,6}", str(v)) for v in pair_values):
+                    summary["clearsLteCell"] = all(int(v) == 0 for v in pair_values)
+            calls.append(summary)
     return {"calls": calls}
 
 
@@ -197,9 +219,19 @@ def live(url, lang):
     if obj(t.get("device")).get("deviceName") != "MC8512" or type(stamp) not in (int, float) or not -60000 <= time.time()*1000-stamp <= 300000:
         raise ValueError()
     settings = obj(read("/api/cellular").get("cellular"))
+    stamp = settings.get("capturedAtMs")
+    cache = "empty" if not settings else "stale"
+    if type(stamp) in (int, float) and -60000 <= time.time()*1000-stamp <= 300000:
+        cache = "fresh"
+    else:
+        settings = {}
     device = obj(t.get("device"))
+    rf = obj(t.get("rf"))
     sim = obj(obj(t.get("status")).get("sim"))
     return {"model":"MC8512", "pinCounterPresent": type(sim.get("pinAttemptsLeft")) is int,
+            "cellularCache": cache,
+            "operatorCodePresent": bool(re.fullmatch(r"[0-9]{5,6}", str(rf.get("plmnNumeric")))),
+            "nrCarrierCount": sum(row.get("rat") == "NR" for row in rows(rf.get("caCarriers"))),
             "pukCounterPresent": type(sim.get("pukAttemptsLeft")) is int,
             "roamingActiveKnown": type(obj(obj(t.get("status")).get("roaming")).get("active")) is bool,
             "roamingAllowedKnown": type(settings.get("dataRoaming")) is bool,
@@ -229,7 +261,8 @@ def main():
         sys.exit("请检查地址、登录权限、遥测新鲜度、MC8512 报告或 HAR 格式。" if args.lang == "zh" else
                  "Check the address, read permission, fresh MC8512 telemetry, report or HAR format.")
     if args.lang == "zh":
-        out["说明"] = "checks 是设备报告的历史结果，writes 按时间排列。HAR 只保留已知操作及所需字段的结构。"
+        out["说明"] = ("checks 里的读取来自最新报告，写入只看基线之后的记录。writes 按时间排列。" if args.before else
+                     "checks 是设备报告的历史结果，writes 按时间排列。HAR 只保留已知操作及所需字段的结构。")
     print(json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True))
 
 

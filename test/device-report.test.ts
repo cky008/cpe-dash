@@ -250,6 +250,28 @@ describe("device report: the console route", () => {
 });
 
 describe("device report: one line per feature to register from", () => {
+  it("only credits the model in the report after switching between an MC8512 and an H165-383", async () => {
+    const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
+    const base = { apiErrors: new ApiErrorTally().snapshot(), fengsuiVersion: "1.11.4", generatedAtIso: NOW };
+    const lock = { id: "a", atIso: NOW, action: "lock_band", feature: "bandLock", model: "MC8512",
+      outcome: "applied", code: null, readback: "mismatch", reason: null } as const;
+    const writes = [
+      { ...lock, endpoints: ["zte-zwrt:zte_nwinfo_api.nwinfo_set_sa_bandlock"] },
+      { ...lock, id: "b", model: "H165-383", endpoints: ["/api/net/net-mode"], readback: "match" as const },
+    ];
+    const reportFor = (model: string | null) => sanitizeDeviceReport(buildDeviceReport({
+      ...base, probe: { ...probe, identity: { ...probe.identity, model } }, writes,
+    }));
+    for (const [model, result] of [["MC8512", "failed"], ["H165-383", "works"], ["H168-383", "untested"], [null, "untested"]] as const) {
+      const report = reportFor(model);
+      assert.equal(report.checks.find(c => c.feature === "bandLock")?.result, result);
+      assert.deepEqual(report.writes.map(w => w.model), result === "untested" ? [] : [model]);
+    }
+    const noIdentity = buildDeviceReport({ ...base, probe: null, writes });
+    assert.ok(noIdentity.checks.every(c => c.result === "untested"));
+    assert.equal(writes.length, 2);
+  });
+
   it("lists every feature as VERIFIED_FEATURES names it, with what the reads answered and the latest write's read-back", () => {
     const reads = {
       telemetry: { state: "available", code: null },
@@ -276,7 +298,7 @@ describe("device report: one line per feature to register from", () => {
       apiErrors: new ApiErrorTally().snapshot(),
       fengsuiVersion: "1.9.0",
       generatedAtIso: NOW,
-      access: { family: "zte-zwrt", writes: "experimental", reads },
+      access: { family: "zte-zwrt", model: "MU5250", writes: "experimental", reads },
       // The latest write of a feature counts: a band lock that read back otherwise, then as written
       writes: [
         write("bandLock", "applied", "mismatch"),

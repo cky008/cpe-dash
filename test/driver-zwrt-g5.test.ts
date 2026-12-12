@@ -93,6 +93,33 @@ describe("zte-zwrt on the G5 series", () => {
     const bad = zwrtRouter({ neighborResults: { nr: { cells: ["not a cell"] } } });
     await assert.rejects(bad.client.withSession((s) => s.neighbours()), SectionUnavailableError);
   });
+  it("uses the G5 netinfo neighbor pairs only for a missing or empty radio list (#45)", async () => {
+    const r = zwrtRouter({ neighborResults: { lte: { cells: [{ pci: 211, earfcn: 300, rsrp: -85 }] }, nr: { cells: [] } } });
+    Object.assign(r.netinfo, { lte_neighbor_cell: "142,1850;", nr_neighbor_cell: "bad;142,650000;1008,650000;211,0;" });
+    const rows = await r.client.withSession((s) => s.neighbours());
+    assert.deepEqual(rows?.map((row) => [row.rat, row.pci, row.arfcn, row.rsrpDbm]), [
+      ["LTE", 211, 300, -85], ["NR", 142, 650000, null],
+    ]);
+    assert.equal(methods(r.calls).filter((m) => m === "nwinfo_get_netinfo").length, 1);
+    assert.ok(!methods(r.calls).includes("nwinfo_scan_nbr"));
+
+    const only = zwrtRouter();
+    only.netinfo["nr_neighbor_cell"] = "142,650000,-88;";
+    assert.deepEqual((await only.client.withSession((s) => s.neighbours()))?.map((cell) => [cell.rat, cell.rsrpDbm]), [["NR", null]]);
+    only.netinfo["nr_neighbor_cell"] = "bad";
+    await assert.rejects(only.client.withSession((s) => s.neighbours()), SectionUnavailableError);
+  });
+
+  it("keeps the registered PLMN pair together and preserves the MNC's leading zeros (#45)", () => {
+    const read = (netinfo: Record<string, unknown>) => parseZwrtTelemetry({ info: {}, netinfo, traffic: null, device: null }).plmn;
+    assert.equal(read({ rmcc: 272, rmnc: 1 }), "27201");
+    assert.equal(read({ rmcc: "272", rmnc: "001", mcc: "272", mnc: "02" }), "272001");
+    assert.equal(read({ mcc: "272", mnc: "01" }), "27201");
+    assert.equal(read({ rmcc: "272", mnc: "01" }), null);
+    assert.equal(read({ rmcc: "272", rmnc: "unknown" }), null);
+    assert.equal(read({ rmcc: "000", rmnc: 0 }), null);
+  });
+
   it("leaves LTE untouched on an NR-only request even when all LTE bands are open", async () => {
     const r = zwrtRouter();
     const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
@@ -149,6 +176,21 @@ describe("zte-zwrt on the G5 series", () => {
     const t = read({ lteca: "142,3,0,1850,20.0;211,1,1,300,20.0;" });
     assert.equal(t.lte?.bandwidthMhz, 20);
     assert.deepEqual(t.carriers.map((c) => [c.rat, c.band, c.arfcn, c.pci, c.bandwidthMhz]), [["LTE", 1, 300, 211, 20]]);
+  });
+
+  it("reads the G5 extended NR carrier rows without counting the serving cell or inventing measurements (#45)", () => {
+    const read = (nrca: string) => parseZwrtTelemetry({ info: {}, traffic: null, device: null,
+      netinfo: { network_type: "SA", nr5g_pci: "142", nr5g_action_band: "78", nr5g_action_channel: "650000", nrca } });
+    const t = read("1,142,2,78,650000,100,0,-88,-10,15,-76;bad;0,211,2,n78,650000,80,0,-92,-11,14,-71;");
+    assert.equal(t.nr?.bandwidthMhz, 100);
+    assert.deepEqual(t.carriers, [{ rat: "NR", pci: 211, band: 78, arfcn: 650000, bandwidthMhz: 80,
+      rsrpDbm: -92, rsrqDb: -11, sinrDb: 14, rssiDbm: -71 }]);
+    const quiet = read("0,211,1,78,650000,80,0,-140,-10,0,-65;0,211,2,3,650000,80,0,-88,-10,15,-76;");
+    assert.deepEqual(quiet.carriers, [{ rat: "NR", pci: 211, band: 78, arfcn: 650000, bandwidthMhz: 80,
+      rsrpDbm: null, rsrqDb: null, sinrDb: null, rssiDbm: null }]);
+    assert.equal(read("0,211,2,78,650000,81,0,-88,-10,15,-76;").carriers.length, 0);
+    assert.equal(read("211,78,0,650000,80;").carriers[0]?.pci, 211);
+    assert.equal(read("211,78,650000,80,-88,-10,15;").carriers[0]?.rsrpDbm, -88);
   });
 
   it("reads a search's list written as one string, and registers with the technology as it came", async () => {
@@ -250,6 +292,20 @@ describe("zte-zwrt on the G5 series", () => {
     }
     const silent = await zwrtRouter({ apn: { mode: 0, profiles: [] } }).client.withSession((s) => cellularOf(s).read());
     assert.deepEqual(silent?.apn, { mode: "auto", apn: null, ipType: null, auth: null, hasUsername: null });
+  });
+
+  it("uses the G5 Wi-Fi count for page boundaries and still checks the first page when it says zero (#45)", async () => {
+    const wifi = Array.from({ length: 65 }, (_, i) => ({ mac_address: `02:00:5E:10:00:${i.toString(16).padStart(2, "0")}` }));
+    const listed = async (counts: Record<string, unknown>) => {
+      const { client, calls } = zwrtRouter({ hosts: { lan: [], wifi, counts } });
+      const devices = await client.withSession(s => fullSession(s).hosts());
+      const pages = calls.filter(c => c.method === "router_wireless_access_list").map(c => [c.args["start_id"], c.args["end_id"]]);
+      return [devices?.length, pages];
+    };
+    assert.deepEqual(await listed({ wireless_num: "65" }), [65, [[1, 64], [65, 65]]]);
+    assert.deepEqual(await listed({ wireless_num: 65, access_total_num: 250 }), [65, [[1, 64], [65, 65]]]);
+    assert.deepEqual(await listed({ wireless_num: 0, access_total_num: 65 }), [65, [[1, 64], [65, 128]]]);
+    assert.deepEqual(await listed({ wireless_num: -1 }), [64, [[1, 64]]]);
   });
 
   it("lists the connected devices, wired and Wi-Fi, as many pages as there are", async () => {

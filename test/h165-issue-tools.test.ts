@@ -24,6 +24,24 @@ async function outputs(args: string[], token?: string): Promise<string[]> {
 }
 
 describe("the standalone Python and Node tools for issue 71", () => {
+  it("agrees on the baseline boundaries and ignores writes without an unambiguous date (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-dates-"));
+    try {
+      const fixture = { identity: { model: "H165-383", softwareVersion: "test" }, checks: [], writes: [] };
+      const before = join(dir, "before.json"), after = join(dir, "after.json");
+      await writeFile(before, JSON.stringify({ ...fixture, generatedAtIso: "2026-02-28T10:00:00Z" }));
+      const write = { model: "H165-383", feature: "networkMode", action: "set_network_mode", outcome: "applied", readback: "match" };
+      await writeFile(after, JSON.stringify({ ...fixture, generatedAtIso: "2026-03-03T11:00:00Z", writes: [
+        { ...write, atIso: "2026-02-28T11:00:00+01:00" }, { ...write, atIso: "2026-03-01T10:30:00" },
+        { ...write, atIso: "2026-02-30T10:30:00Z" }, { ...write, atIso: "2026-03-03T12:00:00+01:00", readback: "mismatch" },
+      ] }));
+      const [out] = await outputs([after, before]);
+      assert.deepEqual((JSON.parse(out ?? "") as { writeSequence: object }).writeSequence, { networkMode: ["mismatch"] });
+      await writeFile(before, JSON.stringify({ ...fixture, generatedAtIso: "2026-02-28T10:00:00" }));
+      for (const tool of tools) await assert.rejects(exec(tool.command, [...tool.args, after, before]));
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it("agree on all device checks and fresh writes, in either language", async () => {
     const dir = await mkdtemp(join(tmpdir(), "h165-reports-"));
     try {
@@ -45,14 +63,17 @@ describe("the standalone Python and Node tools for issue 71", () => {
     const dir = await mkdtemp(join(tmpdir(),"h165-sms-"));
     try {
       const file = join(dir,"report.json");
-      for (const [readback, reason, expected] of [
-        ["unknown", "send_unconfirmed", "submitted, recipient unconfirmed"],
-        ["mismatch", "send_failed", "router reported send failure"],
-        ["match", null, "router confirmed the send"],
+      for (const [outcome, readback, reason, expected] of [
+        ["applied", "unknown", "send_unconfirmed", "submitted, recipient unconfirmed"],
+        ["applied", "mismatch", "send_failed", "router reported send failure"],
+        ["applied", "match", null, "router confirmed the send"],
+        ["failed", "match", null, "send operation failed"],
+        [undefined, "match", null, "no confirmed result"],
+        [undefined, "accepted", "send_unconfirmed", "no confirmed result"],
       ]) {
         const fixture = { identity:{model:"H165-383",softwareVersion:"test"}, generatedAtIso:"2026-01-01T10:30:00Z",
           fengsuiVersion:"1.11.1", checks:[], writes:[{model:"H165-383",atIso:"2026-01-01T10:05:00Z",action:"sms_send",
-            feature:"smsWrite",outcome:"applied",readback,reason}] };
+            feature:"smsWrite",outcome,readback,reason}] };
         await writeFile(file,JSON.stringify(fixture));
         const [out] = await outputs([file]);
         assert.equal((JSON.parse(out ?? "{}") as {smsSendStatus?:string}).smsSendStatus,expected);
@@ -61,12 +82,14 @@ describe("the standalone Python and Node tools for issue 71", () => {
   });
   it("make only the four authenticated reads and disclose no raw radio or SMS data", async () => {
     const paths: string[] = [];
+    let age = 0;
     const server = createServer((req, res) => {
       paths.push(req.url ?? "");
       if (req.method !== "GET" || req.headers.authorization !== "Bearer fixture") { res.writeHead(401).end(); return; }
       const payloads: Record<string, unknown> = {
         "/api/telemetry": { telemetry:{ capturedAtMs:Date.now(),device:{deviceName:"H165-383"},status:{sim:{state:"ready",pinAttemptsLeft:2,pukAttemptsLeft:9}},rf:{nrArfcnRaw:"650000",caCarriers:[{rat:"NR",arfcn:650000}]}}},
-        "/api/cellular": {cellular:{networkMode:{current:"auto",options:["auto","lte","private-data"]}}},
+        "/api/cellular": {cellular:{capturedAtMs:Date.now()-age,networkMode:{current:"auto",options:["auto","lte","private-data"]},
+          dataLimit:{enabled:true,bytes:12884901888,alertPercent:75}, dataRoaming:false}},
         "/api/device/profile": { profile:{identity:{model:"H165-383"},capabilities:{features:{ussd:{state:"unsupported"}}}}},
       };
       if (req.url === "/api/sms/status") { res.writeHead(403).end(); return; }
@@ -76,8 +99,15 @@ describe("the standalone Python and Node tools for issue 71", () => {
     try {
       const url = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
       const [out] = await outputs(["--lang","zh","--live",url], "fixture");
-      assert.match(out ?? "", /与 NR 载波一致/); assert.doesNotMatch(out ?? "", /650000|fixture|private-data/);
+      assert.match(out ?? "", /与 NR 载波一致/); assert.doesNotMatch(out ?? "", /650000|12884901888|fixture|private-data/);
+      assert.match(out ?? "", /月流量上限读数/);
+      assert.match(out ?? "", /数据漫游开关/);
+      assert.match(out ?? "", /蜂窝设置缓存/);
       assert.equal(paths.length,8); assert.equal(new Set(paths).size,4);
+      age = 600_000;
+      const [old] = await outputs(["--live",url], "fixture");
+      assert.match(old ?? "", /"cellularCache":\s*"stale"/);
+      assert.doesNotMatch(old ?? "", /"auto"|"lte"|12884901888/);
     } finally { await new Promise<void>((resolve,reject) => server.close(err => err ? reject(err) : resolve())); }
   });
   it("summarize the same HAR fields offline, without exposing identifiers, headers, hosts or unknown field names", async () => {

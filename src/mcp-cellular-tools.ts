@@ -55,15 +55,18 @@ export class CellularMcpTools implements McpToolProvider {
   readonly #handlers: ToolHandlers<"cellular"> = {
     cellular: async ({ refresh }) => {
       const { controls, monitor } = this.#core;
-      const fresh = refresh ? await controls.readCellular() : null;
+      const cellular = (refresh ? await controls.readCellular() : null) ?? monitor.getCachedCellular();
       const status = monitor.getCachedTelemetry()?.status ?? null;
+      // Some routers give the roaming switch only in cellular settings. It says nothing about the current network.
+      const roaming = status?.roaming;
+      const dataAllowed = roaming?.dataAllowed ?? cellular?.dataRoaming ?? null;
       return {
         ok: true,
-        cellular: fresh ?? monitor.getCachedCellular(),
+        cellular,
         // What the 5 s poll already reads of the same settings
         sim: status?.sim ?? null,
         airplaneMode: status?.airplaneMode ?? null,
-        roaming: status?.roaming ?? null,
+        roaming: roaming || dataAllowed !== null ? { active: roaming?.active ?? null, dataAllowed } : null,
       };
     },
     ...toolControlHandlers(

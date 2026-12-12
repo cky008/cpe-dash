@@ -1095,3 +1095,28 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 
 - #45 的当日流量在旧报告中为空。MC7500 的接口文档记录了实机上的 `get_wwandst`：`day_rx_bytes` 与 `day_tx_bytes` 合成当日总量，`total_` 是累计，`month_` 是月度；某方向缺失时不把它当零。仍需 B04/B07 复测。
 - #71 报告仅确认 `monitoring/status` 有 `flymode`。[另一款 HiLink 的状态记录](https://github.com/vzakharchenko/huawei-hilink/blob/4387a99639298d2f429b696e49e9df62ed56bff1/README.md)（Apache-2.0）显示已联网时值为 0，未给出 H165 固件开关前后的一对回读。暂不据此增加飞行模式写入或实测登记。[华为关于部分旧型号 5G 下短信的说明](https://consumer.huawei.com/cn/support/content/zh-cn15798975/)给出 LTE 对照的思路，适用清单未含 H165；不能据此认定 #71 的原因是 SA。用同一 SIM、同一接收端，在原厂页和烽燧分别核对收发、必要时比较 LTE。MC8532B 与 MC8512 即使同叫 G5 Pro，固件实现也不能互相当真机证据。
+
+### #45 / #71 复核（2026-12-12）
+
+- [CPEPanel 的邻区显示](https://github.com/academic-cat95/CPEPanel/blob/e5014a9bfd1af13ee41184dae69305a5fe87f7a0/app/src/main/java/com/cpepanel/ui/SignalTab.kt#L124-L143)（MIT，`e5014a9`）补全了第 26 节缺的格式。`nwinfo_get_netinfo` 的 `nr_neighbor_cell` 按分号分行，前两列是 PCI 和 NR-ARFCN，后面的列含义不明。每种网络优先取已有邻区列表，缺失或为空时共用一次网络信息读取，不启动扫描。
+- [zte-cpe-rs 的 G5 TS 字段](https://github.com/1zun4/zte-cpe-rs/blob/120336c80efbb8f4a2e352cc7a76d9319a1dba24/src/g5ts/api/network.rs#L71-L75)（GPL-3.0，`120336c`）将 `rmcc` 和 `rmnc` 读为整数。[中兴面板的运营商显示](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L4910-L4912)（AGPL-3.0，`a4b8025`）另有 `mcc` 和 `mnc`。烽燧只取完整的一对，单个数字的 MNC 按两位显示，明确给出的三位原样保留。这个读数不用于手动选网。
+- [H165-383 的切换实测](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L471-L514)（Apache-2.0，`797e694`）记录了重新注册期间的延迟。烽燧对首选制式、两个频段掩码和 5G 偏好一起核对。首次读到的值缺失或不一致时沿用同一会话中的 15 秒等待，再读一次。只写一次。部分字段比制式晚更新的情形由模拟测试覆盖，不能据此认定 SP1 固件已经通过复测。
+
+- [中兴面板的 5G 副载波列表](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L954-L986)（AGPL-3.0，`a4b8025`）还记录了另一种 `nrca` 写法。每行至少 11 列，第 2、4、5、6 列依次是 PCI、频段、频点和带宽。第 8 至 11 列是 RSRP、RSRQ、SINR 和 RSSI。仅在这种格式下，RSRP 不高于 −140 dBm 时四个读数都留空。烽燧先按原有两种格式读，读不到载波再试这种写法。
+- [另一台 H165-383 的短信记录](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L564-L576)（Apache-2.0，`797e694`）分别记录路由器接受请求和手机收到短信。复测工具只在本次发送有执行记录且路由器确认时报告发送成功，手机是否收到由机主另记。这份记录不能解释 #71 中原厂页面也发送失败的原因。
+
+以上只取接口事实。两份报告的实测登记和失败记录都保留。
+
+### #45 / #71 第三轮核对（2026-12-12）
+
+- [Kajkac/ZTE-MC-Home-assistant-repo](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo/blob/d9a8a8a00b5713b266a8c05989b4977e3b8d7e24/custom_components/zte_router/g5_ultra_client.py#L464-L505)（GPL-3.0，`d9a8a8a`）的 [G5 系列说明](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo/blob/d9a8a8a00b5713b266a8c05989b4977e3b8d7e24/README.md#L42)列出 MC8512。无线设备总数可单列为 `wireless_num`，一页至多 64 台，最后一页到实际台数。数量为 0 仍可能有设备。烽燧保留原来按 `access_total_num` 读取的办法作为后备，最多读 8 页。没有找到报告所用固件的分页实测。
+- [中兴面板维护者的邻区测试](https://github.com/papatsonis/zte-advanced-router-panel-ng/issues/5#issuecomment-6919574526)（AGPL-3.0，2026-12-12 查阅）提到 MC8512 支持邻区接口，部分固件会拒绝读取。未给出 #45 的 B04 或 B07 固件结果。烽燧只读已有列表，不自动启动射频扫描。
+- [PlayFaster 的 H165-383 月流量实测](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L317)（Apache-2.0，`797e694`）在同型号的另一固件上两次调整月流量上限，`trafficmaxlimit` 都随之变化。[字段说明](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L586)确认单位为字节。[开关](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/custom_components/huawei_router_5g/sensor.py#L285-L290)取 `SetMonthData`，提醒比例取 `MonthThreshold`。只在已认出 H165-383 后读取蜂窝设置时加一次 `GET /api/monitoring/start_date`。读到上限并不能说明超额会断网，写入仍不提供。
+- [同一台 H165-383 的会话测试](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L43-L53)和 #71 对第二次登录的影响记录不同。未登录时都可能看到 `State=-1`，无法据此知道浏览器里有没有人在操作。[huawei-lte-api 的型号反馈](https://github.com/Salamek/huawei-lte-api/issues/264)（LGPL-3.0，2026-12-12 查阅）也没有分项结果。保留手动暂停的提示。没有一份记录能代替 SP1 的短信发送、重拨或制式切换复测。
+
+### #45 / #71 第四、五轮核对（2026-12-12）
+
+- [中兴面板的 NR 锁定核对](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L896-L905)（AGPL-3.0，`a4b8025`）将空值和全零视作未锁定，核对 PCI、频点和频段。烽燧按字段位置分别核对，覆盖频点相同的 n77 和 n78。复测时如果解锁后字段消失或内容残缺，不能凭其余频段恢复默认就认定已解锁。
+- [旧款 HiLink 的发送状态处理](https://github.com/adron-s/e3372h_my_webroot/blob/6b2c49854fc57b81bd0b60a0efa68cf1e466889f/WebApp/common/js/sms.js#L2265-L2278)（未声明许可证，`6b2c498`）区分等待发送的号码和成功、失败名单。通用路径轮询到期仍在发送时不采信名单，同一收件人出现在两份名单时也不下结论。只模拟回执，无法据此判定 #71 的原厂短信故障原因。
+
+这两轮只核对接口事实，用模拟应答检验异常分支。没有在 MC8512 或 H165-383 上执行写入。

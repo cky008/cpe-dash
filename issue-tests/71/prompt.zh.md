@@ -7,7 +7,7 @@
 
 1. 第一次读取前先征求同意。核对型号、固件、烽燧版本（v1.11.1 或更新）；型号不符就停止。在「设置 → 设备 → 创建设备报告」帮我保存 before.json。列出报告的每一项功能。确认我的连接方式，以及断网时我能否在本地恢复。不要让我在聊天里输入密码、令牌、PIN 或短信内容。
 
-2. 帮我选本机已有的 Python 3.8+ 或 Node.js 22.12+，在该版本的 issue-tests/71 目录下载对应脚本的原始文件。中文用 zh，英文用 en。问我烽燧地址，经同意后运行实时基线，例如：
+2. 帮我选本机已有的 Python 3.8+ 或 Node.js 22.12+，从 main 分支的 issue-tests/71 目录下载对应脚本的原始文件。经我同意，在实时检查前调用一次 get_cellular_settings({refresh: true}) 刷新蜂窝设置。中文用 zh，英文用 en。问我烽燧地址，经同意后运行实时基线，例如：
    python3 retest-h165.py --lang zh --live http://localhost:18384
    node --experimental-strip-types retest-h165.ts --lang zh --live http://localhost:18384
    把地址换成我的烽燧地址。我可以在 Python 的隐藏提示里输入只读令牌，或自己在本机设置 FENGSUI_TEST_TOKEN。核对 SIM 状态、能否读到 PIN 和 PUK 剩余次数、漫游、NR 信道与载波是否一致、首选制式、短信计数和同步、USSD 开关。接着逐项读清单里可用的邻区、拓扑、设置、访问控制等，只分享有无结果和是否一致。

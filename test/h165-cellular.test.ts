@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { isLinkChange } from "../src/cellular.ts";
-import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
+import { CellularMcpTools } from "../src/mcp-cellular-tools.ts";
+import { EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 import { type FamilyWrites, createCpeFamily } from "./helpers/cpe-family.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
@@ -37,6 +38,42 @@ function router(onRequest?: (path: string, method: string, body: string, reply: 
 }
 
 describe("H165-383 cellular controls (#71)", () => {
+  it("reports the roaming switch through MCP even before a poll can tell whether the SIM is roaming (#71)", async () => {
+    const fx = router((path, method, _body, reply) => path === "/api/dialup/connection" && method === "GET"
+      ? new Response("<response><RoamAutoConnectEnable>0</RoamAutoConnectEnable></response>", { headers: reply.headers }) : reply);
+    try {
+      await fx.core.monitor.identifyDevice();
+      const tools = new CellularMcpTools({ core: fx.core });
+      const read = (refresh: boolean) => tools.execute("get_cellular_settings", { refresh });
+      assert.equal((await read(false))["roaming"], null);
+      assert.deepEqual((await read(true))["roaming"], { active: null, dataAllowed: false });
+      const requests = fx.mock.stats.requests.length;
+      assert.deepEqual((await read(false))["roaming"], { active: null, dataAllowed: false });
+      assert.equal(fx.mock.stats.requests.length, requests);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("reads the H165 monthly plan in bytes independently of the display unit, with no plan write (#71)", async () => {
+    const path = "/api/monitoring/start_date";
+    let response = "<response><SetMonthData>1</SetMonthData><DataLimit>12GB</DataLimit><trafficmaxlimit>12884901888</trafficmaxlimit><MonthThreshold>75</MonthThreshold></response>";
+    const fx = router((url, method, _body, reply) => url === path && method === "GET" ? new Response(response, { headers: reply.headers }) : reply);
+    try {
+      await fx.core.monitor.identifyDevice();
+      const read = async () => (await fx.core.controls.readCellular())?.dataLimit;
+      assert.deepEqual(await read(), { enabled: true, bytes: 12 * 1024 ** 3, alertPercent: 75 });
+      response = "<response><SetMonthData>0</SetMonthData><trafficmaxlimit>0</trafficmaxlimit><MonthThreshold>101</MonthThreshold></response>";
+      assert.deepEqual(await read(), { enabled: false, bytes: null, alertPercent: null });
+      response = "<response><SetMonthData>2</SetMonthData><trafficmaxlimit>9007199254740992</trafficmaxlimit><MonthThreshold>0</MonthThreshold></response>";
+      assert.equal(await read(), null);
+      response = "<error><code>100002</code></error>";
+      const settings = await fx.core.controls.readCellular();
+      assert.equal(settings?.dataLimit, null);
+      assert.equal(settings?.networkMode?.current, "auto");
+      assert.equal(fx.core.scheduler.device.writeState("dataLimit"), "not_implemented");
+      assert.equal(fx.mock.stats.writes.length, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   it("uses the reported preferred modes, keeps the band masks and can restore the independent 5G preference", async () => {
     const fx = router();
     try {
@@ -71,6 +108,37 @@ describe("H165-383 cellular controls (#71)", () => {
       assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
       assert.equal(fx.mock.stats.writes.filter(w => w.path === MODE).length, 1);
     } finally { await fx.cleanup(); }
+  });
+
+  it("waits for the H165 masks and 5G preference to settle even when the mode has already changed (#71)", async (t) => {
+    const waits: number[] = [];
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { waits.push(ms); });
+    for (const [field, value, persistent, expected] of [
+      ["networkOption", "0", false, "match"],
+      ["LTEBand", "01", true, "mismatch"],
+      ["NetworkBand", "", true, "unknown"],
+    ] as const) {
+      let written = false;
+      let reads = 0;
+      const fx = router((path, method, _body, reply) => {
+        if (path === "/api/user/logout") written = false; // The settings refresh has its own session.
+        if (path !== MODE) return reply;
+        if (method === "POST") written = true;
+        else if (written && (++reads === 1 || persistent)) {
+          const fields = { NetworkMode: "08", NetworkBand: "03", LTEBand: "05", networkOption: "1", [field]: value };
+          return new Response("<response>" + Object.entries(fields).map(([key, text]) => `<${key}>${text}</${key}>`).join("") + "</response>", { headers: reply.headers });
+        }
+        return reply;
+      });
+      try {
+        await fx.core.monitor.identifyDevice();
+        await fx.core.controls.setNetworkMode("nr_sa", { confirm: true });
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, expected, field);
+        assert.equal(reads, 2);
+        assert.equal(fx.mock.stats.writes.filter((w) => w.path === MODE).length, 1);
+      } finally { await fx.cleanup(); }
+    }
+    assert.deepEqual(waits, [15_000, 15_000, 15_000]);
   });
 
   it("reports a refused write when the settled mode is unchanged, with the original code", async () => {

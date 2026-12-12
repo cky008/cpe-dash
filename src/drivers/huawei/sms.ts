@@ -295,12 +295,17 @@ export async function genericSendSms(
   const failures = splitPhoneList(getXmlTag(status, "FailPhone"));
   const sentPhones = prepared.phones.filter(phone => successes.includes(phone));
   const failedPhones = prepared.phones.filter(phone => failures.includes(phone));
+  // An unfinished poll can still carry lists from an earlier send. Contradictory entries prove neither result.
+  if (result.timedOutWaitingStatus || sentPhones.some(phone => failedPhones.includes(phone))) {
+    settleCheck(check, null, "send_failed", "send_unconfirmed");
+    return { ...unconfirmedSendResult(prepared), sentPhones: [] };
+  }
   const failed = failedPhones.length > 0 || (result.failCode !== null && successes.length === 0 && failures.length === 0);
   if (failed) {
     settleCheck(check, false, "send_failed");
     return { ...result, ok: false, sentPhones, failedPhones };
   }
-  if (result.timedOutWaitingStatus || result.failCode !== null || sentPhones.length !== prepared.phones.length) {
+  if (result.failCode !== null || sentPhones.length !== prepared.phones.length) {
     settleCheck(check, null, "send_failed", "send_unconfirmed");
     return { ...unconfirmedSendResult(prepared), sentPhones };
   }

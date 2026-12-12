@@ -59,8 +59,10 @@ export interface ZwrtRouterOptions {
   uptimeSec?: number;
   /** What the router's unlock leaves in the band lists (default: empty, as if every band). */
   everyBand?: { lte: string; nr: string };
+  /** Override the cell a modem reports after a lock or reset. Null drops the field. */
+  reportedNrLock?: string | null;
   /** The connected devices (left out: a firmware without the lists). */
-  hosts?: { lan: unknown[]; wifi: unknown[] };
+  hosts?: { lan: unknown[]; wifi: unknown[]; counts?: Record<string, unknown> };
   /** The model `uci` names. */
   model?: string;
 }
@@ -216,7 +218,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     if (method === "nwinfo_get_nr5g_nbr_contents" && opts.neighborResults?.nr) return reply(opts.neighborResults.nr);
     if (object === "system" && method === "info") return opts.uptimeSec === undefined ? reply(null, 6) : reply({ uptime: opts.uptimeSec, memory: { total: 1000, free: 250 } });
     if (object === "zwrt_router.api" && opts.hosts) {
-      if (method === "router_get_user_list_num") return reply({ access_total_num: opts.hosts.lan.length + opts.hosts.wifi.length });
+      if (method === "router_get_user_list_num") return reply(opts.hosts.counts ?? { access_total_num: opts.hosts.lan.length + opts.hosts.wifi.length });
       if (method === "router_lan_access_list") return reply({ lan_access_list_info: opts.hosts.lan.length > 0 ? opts.hosts.lan : "" });
       if (method === "router_wireless_access_list") return reply({ wireless_access_list_info: opts.hosts.wifi.slice(Number(args["start_id"]) - 1, Number(args["end_id"])) });
     }
@@ -290,6 +292,10 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       netinfo["lte_band_lock"] = "";
       netinfo["nr5g_sa_band_lock"] = opts.everyBand?.nr ?? "";
       netinfo["lock_nr_cell"] = "0,0,0";
+    }
+    if ((method === "nwinfo_reset_band_cell_setting" || method === "nwinfo_lock_nr_cell") && opts.reportedNrLock !== undefined) {
+      if (opts.reportedNrLock === null) delete netinfo["lock_nr_cell"];
+      else netinfo["lock_nr_cell"] = opts.reportedNrLock;
     }
     return reply({ result: 0 });
   };

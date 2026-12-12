@@ -52,7 +52,7 @@ import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
-import { h165NetworkMode, h165ReadMode, h165Reconnect } from "./h165.ts";
+import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
 import { genericLockState } from "../lock-state.ts";
 import { applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
 import type { NetModeKeep } from "./band-lock.ts";
@@ -179,6 +179,7 @@ export class HilinkRouterSession implements RouterSession {
   /** Read on a model nobody verified only (`huaweiDriver.reads("cellular")`): the H168-383 is asked nothing. */
   async readCellular(): Promise<CellularSettingsSnapshot> {
     const read = await genericCellularRead(this.#session, this.#usesH165Controls ? h165ReadMode : undefined);
+    if (this.#usesH165Controls) read.dataLimit = await h165ReadLimit(this.#session);
     const nowMs = Date.now();
     return { capturedAtIso: new Date(nowMs).toISOString(), capturedAtMs: nowMs, ...read };
   }

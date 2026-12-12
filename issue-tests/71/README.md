@@ -1,10 +1,26 @@
 # H165-383 retest for issue #71
 
-Use this kit with FengSui v1.11.1 on the H165-383. The scripts need either Python 3.8+ or Node.js 22.12+. Download one script using **Download raw file**. Neither requires additional packages.
+Use the latest FengSui release (v1.11.1 or later) on the H165-383. The scripts need either Python 3.8+ or Node.js 22.12+. Download one script using **Download raw file**. Neither requires additional packages.
 
 - [English agent prompt](prompt.en.md) · [中文智能体提示词](prompt.zh.md)
 - [Python script](retest-h165.py) · [Node script](retest-h165.ts)
 - [Original device report](https://github.com/cky008/cpe-dash/issues/71)
+
+## One result is enough
+
+Include the firmware and FengSui version. A read-only update can just say which preferred network modes the router offers. If you already tested a reconnect or a mode change, compare reports saved before and after that one action on the same firmware. Say whether the connection returned and the original settings were restored. If the router’s own SMS page fails, skip further sends. Keep numbers, messages and raw captures private.
+
+只反馈一项就有帮助。请附固件和烽燧版本。只读检查可以只说首选网络制式有哪些选项。如果已测过重拨或切换制式，比较同一固件下操作前后的报告，说明网络是否恢复、原设置是否还原。原厂页面也发不出短信时，跳过发送。请勿公开号码、短信或原始抓包。
+
+Keep the exported dates and time zones intact. Both tools skip writes with missing time zones or invalid dates. They need a valid timestamp on each report to compare the two.
+
+请保留导出文件中的日期和时区。两个脚本都会跳过缺少时区或日期无效的写入记录。比较两份报告时，两份报告本身的导出时间都必须有效。
+
+## Optional full test
+
+Before `--live`, refresh cellular settings in FengSui or use `get_cellular_settings` with `refresh: true`. The summary flags an empty cache or one older than five minutes. It reports whether the monthly allowance and the data roaming switch were read, keeping the values private.
+
+运行 `--live` 前，先在烽燧刷新蜂窝设置，或调用 `get_cellular_settings` 并传入 `refresh: true`。摘要会提示缓存为空或超过五分钟，只说明能否读到月流量上限和数据漫游开关，不显示具体值。
 
 The prompt guides a person and their agent through a baseline, tests they choose, restoration, an optional native router capture, and a final report. Owners can include a real SMS round trip, sync, mark as read and delete. The agent asks before taking each action. The scripts work in either language. They read FengSui or local files and print a summary.
 

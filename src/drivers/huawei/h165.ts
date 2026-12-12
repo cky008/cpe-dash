@@ -4,7 +4,9 @@ import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { NETWORK_MODE_TIMEOUT_MS, getOrNull } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlBlocks, getXmlTag } from "../../protocols/hilink/xml.ts";
+import { counterOf } from "../../protocols/values.ts";
 import type { NetworkModeOutcome } from "../../router-contract.ts";
+import { countValue } from "../../router-status.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 
 const MODE = "/api/net/net-mode";
@@ -37,6 +39,19 @@ export async function h165ReadMode(session: EphemeralCpeSession): Promise<Cellul
   return xml || options.length ? { current: xml ? preferredMode(xml) : null, options } : null;
 }
 
+/** Monthly allowance, not a cut-off switch. The router gives the exact byte count separately from its display string. */
+export async function h165ReadLimit(session: EphemeralCpeSession): Promise<CellularSettingsSnapshot["dataLimit"]> {
+  const xml = await getOrNull(session, "/api/monitoring/start_date");
+  if (!xml) return null;
+  const flag = getXmlTag(xml, "SetMonthData")?.trim();
+  const enabled = flag === "1" ? true : flag === "0" ? false : null;
+  const size = counterOf(getXmlTag(xml, "trafficmaxlimit"));
+  const bytes = size !== null && size > 0n && size <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(size) : null;
+  const threshold = countValue(getXmlTag(xml, "MonthThreshold"), 100);
+  const alertPercent = threshold === 0 ? null : threshold;
+  return enabled === null && bytes === null && alertPercent === null ? null : { enabled, bytes, alertPercent };
+}
+
 /** The ordinary mobile-network page changes the preferred network separately from the 5G preference. */
 export async function h165NetworkMode(session: EphemeralCpeSession, check: WriteCheck, mode: NetworkMode, restoreOption?: FiveGOption): Promise<NetworkModeOutcome> {
   const options = offeredModes(await session.get(MODE_LIST));
@@ -62,24 +77,27 @@ export async function h165NetworkMode(session: EphemeralCpeSession, check: Write
     refusal = err;
   }
   // The router can report -1 even as the modem changes networks. Only a settled read can confirm it.
-  const read = (): Promise<string> => session.get(MODE).catch(() => "");
-  let after = refusal ? "" : await read();
-  if (refusal || preferredMode(after) !== mode) {
+  const read = async () => {
+    const after = await session.get(MODE).catch(() => "");
+    const actual = preferredMode(after);
+    const afterOption = getXmlTag(after, "networkOption")?.trim();
+    const afterNetwork = readMask(after, "NetworkBand");
+    const afterLte = readMask(after, "LTEBand");
+    const match = actual === null || !isFiveGOption(afterOption) || afterNetwork === null || afterLte === null
+      ? null
+      : actual === mode && afterOption === option
+        && BigInt("0x" + afterNetwork) === BigInt("0x" + networkBand)
+        && BigInt("0x" + afterLte) === BigInt("0x" + lteBand);
+    return { match, actual, afterOption };
+  };
+  // The mode can arrive before the masks or the 5G preference. Re-read once, never repeat the write.
+  let result = refusal ? null : await read();
+  if (result?.match !== true) {
     await session.waitForRadio(15_000);
-    after = await read();
+    result = await read();
   }
-  const actual = preferredMode(after);
-  const afterOption = getXmlTag(after, "networkOption")?.trim();
-  const afterNetwork = readMask(after, "NetworkBand");
-  const afterLte = readMask(after, "LTEBand");
-  let match: boolean | null = null;
-  if (actual !== null && isFiveGOption(afterOption) && afterNetwork !== null && afterLte !== null) {
-    match = actual === mode && afterOption === option
-      && BigInt("0x" + afterNetwork) === BigInt("0x" + networkBand)
-      && BigInt("0x" + afterLte) === BigInt("0x" + lteBand);
-  }
-  if (refusal && match === false && actual === previous && afterOption === previousOption) throw refusal;
-  settleCheck(check, match);
+  if (refusal && result.match === false && result.actual === previous && result.afterOption === previousOption) throw refusal;
+  settleCheck(check, result.match);
   return { previous: changed ? previous : null, previous5gOption: previousOption };
 }
 

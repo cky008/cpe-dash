@@ -29,11 +29,19 @@ export function readReportText(text: string): unknown {
   } catch { throw new Error("Expected an exported device report (JSON or a Markdown report with a JSON block)."); }
 }
 
+// Device exports use an explicit time zone. Date.parse alone assumes local time and rolls dates like February 30 into March.
+function timestamp(value: unknown): number {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
+  const date = value.slice(0, 10);
+  const midnight = Date.parse(date + "T00:00:00Z");
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().startsWith(date) ? Date.parse(value) : NaN;
+}
+
 function report(value: unknown) {
   const data = record(value);
   const identity = record(data.identity);
   if (identity.model !== "H165-383") throw new Error("This report must identify the router as H165-383.");
-  const at = typeof data.generatedAtIso === "string" ? Date.parse(data.generatedAtIso) : NaN;
+  const at = timestamp(data.generatedAtIso);
   if (!Number.isFinite(at) || !Array.isArray(data.checks) || !Array.isArray(data.writes)) throw new Error("Incomplete device report.");
   return { data, at, firmware: identity.softwareVersion };
 }
@@ -50,7 +58,7 @@ export function assessReports(latest: unknown, baseline?: unknown) {
     reads[feature] = allowed(check?.result, ["works", "failed", "untested"], "not reported");
   }
   const history = rows(current.data.writes).filter(row => {
-    const time = typeof row.atIso === "string" ? Date.parse(row.atIso) : NaN;
+    const time = timestamp(row.atIso);
     return row.model === "H165-383" && time <= current.at && time > (before?.at ?? -Infinity);
   }).sort((a, b) => Date.parse(String(a.atIso)) - Date.parse(String(b.atIso)));
   function outcome(row: Dict): string {
@@ -72,6 +80,7 @@ export function assessReports(latest: unknown, baseline?: unknown) {
   let smsSendStatus = "not tested in this interval";
   if (lastSend) {
     if (lastSend.outcome === "failed") smsSendStatus = "send operation failed";
+    else if (lastSend.outcome !== "applied") smsSendStatus = "no confirmed result";
     else if (lastSend.readback === "match") smsSendStatus = "router confirmed the send";
     else if (lastSend.readback === "mismatch" && lastSend.reason === "send_failed") smsSendStatus = "router reported send failure";
     else if (lastSend.reason === "send_unconfirmed" || lastSend.readback === "accepted") smsSendStatus = "submitted, recipient unconfirmed";
@@ -137,14 +146,21 @@ export async function queryFengSui(url: string, token: string, request: typeof f
     return record(data);
   };
   const observations = liveReadings(await read("/api/telemetry"), Date.now());
-  const mode = record(record((await read("/api/cellular")).cellular).networkMode);
+  const cached = record((await read("/api/cellular")).cellular);
+  const age = typeof cached.capturedAtMs === "number" ? Date.now() - cached.capturedAtMs : NaN;
+  const cellularCache = age >= -60_000 && age <= 300_000 ? "fresh" : Object.keys(cached).length ? "stale" : "empty";
+  const cellular = cellularCache === "fresh" ? cached : {};
+  const mode = record(cellular.networkMode);
+  const limit = record(cellular.dataLimit).bytes;
   const modes = ["auto", "lte", "nr_sa", "nr_nsa", "nr_lte", "lte_tdd", "lte_fdd", "lte_wcdma", "wcdma", "gsm"];
   const sms = await read("/api/sms/status", true);
   const status = record(sms.status);
   const profile = record((await read("/api/device/profile")).profile);
   if (record(profile.identity).model !== "H165-383") throw new Error("The current profile does not identify an H165-383.");
   const ussd = record(record(record(profile.capabilities).features).ussd);
-  return { ...observations, preferredMode: allowed(mode.current, modes, "not reported"),
+  return { ...observations, cellularCache, preferredMode: allowed(mode.current, modes, "not reported"),
+    monthlyLimitReading: typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? "reported" : "not reported",
+    roamingSwitch: typeof cellular.dataRoaming === "boolean" ? "reported" : "not reported",
     preferredModeOptions: Array.isArray(mode.options) ? modes.filter(m => (mode.options as unknown[]).includes(m)) : [],
     smsCounters: sms.denied ? "needs sms-read permission" : typeof record(status.counters).localInbox === "number" ? "reported" : "not reported",
     smsSync: sms.denied ? "not checked" : typeof status.lastSyncAt === "string" ? "previous sync recorded" : "no sync recorded",
@@ -228,6 +244,8 @@ const ZH: Readonly<Record<string, string>> = {
   reconnect_cellular: "蜂窝重拨", set_network_mode: "设置网络制式", sms_send: "发送短信", sms_mark_read: "标为已读", sms_delete: "删除短信",
   batteryReading: "电池读数", sim: "SIM 卡", pinCounter: "PIN 剩余次数", pukCounter: "PUK 剩余次数", nrChannel: "NR 信道", preferredMode: "当前首选制式",
   preferredModeOptions: "可选制式", smsCounters: "短信计数", smsSync: "短信同步",
+  monthlyLimitReading: "月流量上限读数", roamingSwitch: "数据漫游开关",
+  cellularCache: "蜂窝设置缓存", fresh: "最近五分钟内", empty: "暂无缓存", stale: "过期或时间无效",
   "writes since baseline": "基线报告之后的写入", "latest recorded writes; these may predate this version": "最近一次写入记录，可能早于此版本",
   works: "正常", failed: "失败", untested: "未测试", "not reported": "未报告", "not tested in this interval": "本轮未测试",
   match: "回读一致", mismatch: "回读不一致", pending: "等待回读", accepted: "请求已接受", unknown: "未知", none: "无回读",
