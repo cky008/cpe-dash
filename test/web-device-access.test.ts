@@ -4,7 +4,7 @@ import type { DeviceAccessSnapshot, SchedulerStatusSnapshot, WriteResultRecord }
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES } from "../src/router-family.ts";
 import { cellularOpen } from "../web/src/core/cellular-view.ts";
-import { canWrite, experimentalOffer, experimentalWrites, hasSwitch, readbackTone, unavailableSection, unconfirmedWrite, unverifiedModel, verifiedWrites, versionLabel, writeState } from "../web/src/core/device-access-view.ts";
+import { canWrite, experimentalOffer, experimentalWrites, hasSwitch, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites, versionLabel, writeState } from "../web/src/core/device-access-view.ts";
 import { featureKey, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, switchScope, writeResultDetail, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 
@@ -21,6 +21,11 @@ describe("console: the router's write and read access", () => {
     assert.equal(unverifiedModel(status({})), null);
     const other = status({ model: "B535-232", verification: "unverified-model", writes: "experimental" });
     assert.equal(unverifiedModel(other), "B535-232");
+    const generic = status({ family: "huawei", model: "H165-383", verification: "unverified-model", writes: "experimental" });
+    assert.deepEqual(unlockTextKeys(generic), { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body", done: "ctl.unlock_lte_done" });
+    assert.equal(unlockTextKeys(other).label, "ctl.unlock_lte");
+    assert.equal(unlockTextKeys(status({ family: "zte-zwrt", model: "MC8512", writes: "experimental" })).label, "ctl.unlock_all");
+    assert.equal(unlockTextKeys(status({ family: "huawei" })).label, "ctl.unlock_all");
     assert.equal(unverifiedModel(status({ model: null, writes: "experimental" })), "?");
     assert.equal(unverifiedModel(status({ model: null, writes: "unknown" })), null);
   });
@@ -46,6 +51,7 @@ describe("console: the router's write and read access", () => {
     assert.deepEqual(Object.keys(SECTION_KEYS), [...READ_SECTIONS]);
     for (const locale of ["zh-CN", "en"] as const) {
       const text = SETTINGS_TEXT[locale];
+      assert.doesNotMatch(text.access_note, /未验证型号|unverified model/i, "the same note appears on partially verified devices");
       for (const key of [...Object.values(SECTION_KEYS), ...Object.values(READ_STATE_KEYS), "access_writes_allowed", "access_writes_experimental", "access_writes_none", "access_writes_unknown", "access_title", "access_note"] as const) {
         assert.ok(text[key].trim(), `${locale}: ${key}`);
       }

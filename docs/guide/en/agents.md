@@ -127,7 +127,7 @@ A token sees only the tools it may use. Calling another one by name is refused: 
 
 A write call without it is refused (`CONFIRMATION_REQUIRED`). The prompt in the connection guide tells the agent to pass it only after you asked for that exact action.
 
-On a model FengSui was not verified on, the write tools an agent can use are those FengSui implements for that model and you have not turned off (Settings → Device); each one says it was not verified on a real device. A write you turned off answers `DEVICE_WRITE_DISABLED`, and one FengSui does not implement answers `DEVICE_UNVERIFIED_READ_ONLY`. See [Other models and brands](other-routers.md#writes).
+On partially verified and unverified models, agents can use the write tools FengSui implements for that model and you have not turned off under Settings → Device. Unverified writes carry a warning. A write you turned off answers `DEVICE_WRITE_DISABLED`, and one FengSui does not implement answers `DEVICE_UNVERIFIED_READ_ONLY`. See [Other models and brands](other-routers.md#writes).
 
 <a id="testing"></a>
 

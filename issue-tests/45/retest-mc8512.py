@@ -59,6 +59,12 @@ def read_file(path, limit):
 
 
 def at(text):
+    # Reject ambiguous timestamps before fromisoformat can normalize an invalid offset.
+    if not isinstance(text, str) or not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)", text, re.ASCII):
+        raise ValueError()
+    # Use the same millisecond precision as FengSui exports and the standalone Node tool.
+    text = re.sub(r"\.(\d+)", lambda m: "." + (m[1] + "000")[:3], text, count=1)
     date = datetime.datetime.fromisoformat(text.replace("Z", "+00:00"))
     if date.tzinfo is None:
         raise ValueError()
@@ -93,7 +99,10 @@ def compare(after_path, before_path):
         feature = row.get("feature")
         if feature not in checks or feature in READS or row.get("model") != "MC8512":
             continue
-        stamp = at(row["atIso"])
+        try:
+            stamp = at(row.get("atIso"))
+        except (ValueError, OverflowError):
+            continue
         if start < stamp <= end:
             action = row.get("action")
             result = "failed" if row.get("outcome") == "failed" else "unknown"
@@ -106,7 +115,10 @@ def compare(after_path, before_path):
     writes = [row for _, row in sorted(events, key=lambda e: e[0])]
     if before_path:
         # Older versions accepted a search even if the operator list was empty (#45).
-        reliable_scan = version and tuple(map(int, version.split("."))) >= (1, 10, 0)
+        # A write has no version of its own. Both exports must be from versions with the fix.
+        baseline = before.get("fengsuiVersion")
+        reliable_scan = all(isinstance(v, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", v)
+                            and tuple(map(int, v.split("."))) >= (1, 10, 0) for v in (baseline, version))
         for feature, action, result in writes:
             if result == "accepted" and action == "scan_operators" and not reliable_scan:
                 checks[feature] = "untested"
@@ -152,7 +164,7 @@ def decode_part(part, encoded=False):
 
 
 def har(path):
-    entries = obj(json.loads(read_file(path, 64 << 20)).get("log")).get("entries")
+    entries = obj(obj(json.loads(read_file(path, 64 << 20))).get("log")).get("entries")
     if not isinstance(entries, list):
         raise ValueError()
     calls = []

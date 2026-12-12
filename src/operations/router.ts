@@ -29,7 +29,7 @@ export const ROUTER_OPERATIONS = {
       tool: "lock_band",
       title: "Lock 4G and 5G Bands",
       description:
-        "Lock the router to the given 4G (LTE) and/or 5G (NR) bands, e.g. lteBands ['B1', 'B3'] and nrBands ['N78']; 'all' clears the lock for that kind, and a kind you leave out stays as it is. A band this router does not support is refused, with the bands it does, before anything is sent. Locking to bands no nearby cell uses takes the router offline: check get_cpe_telemetry and list_neighbor_cells first; unlock_rf_locks undoes the lock. If someone is signed in to the router's own web page, FengSui steps aside and sends nothing.",
+        "Lock the router to the given 4G (LTE) and/or 5G (NR) bands, e.g. lteBands ['B1', 'B3'] and nrBands ['N78']; 'all' clears the lock for that kind, and a kind you leave out stays as it is. A band this router does not support is refused, with the bands it does, before anything is sent. Locking to bands no nearby cell uses takes the router offline: check get_cpe_telemetry and list_neighbor_cells first; unlock_rf_locks undoes the lock. If the router reports an active admin session, FengSui steps aside and sends nothing.",
       annotations: REPEATABLE,
       properties: {
         lteBands: { ...BAND_SELECTION, description: "4G bands to lock, e.g. ['B1', 'B3'], or 'all' for every 4G band." },
@@ -42,7 +42,7 @@ export const ROUTER_OPERATIONS = {
           return {
             ...tool,
             description:
-              "Lock 4G LTE and/or 5G NR bands, e.g., lteBands=['B1','B3'], nrBands=['N78']; 'all' restores every band of a kind, and a kind you leave out stays as it is. Which bands and which mixes of them this router takes is its own brand's matter: a selection it cannot take is refused, with the reason, before anything is sent. Locking to bands no nearby cell uses drops all connectivity. If someone is signed in to the router's own web page, FengSui steps aside and sends nothing.",
+              "Lock 4G LTE and/or 5G NR bands, e.g., lteBands=['B1','B3'], nrBands=['N78']; 'all' restores every band of a kind, and a kind you leave out stays as it is. Which bands and which mixes of them this router takes is its own brand's matter: a selection it cannot take is refused, with the reason, before anything is sent. Locking to bands no nearby cell uses drops all connectivity. If the router reports an active admin session, FengSui steps aside. Pause FengSui before using the router’s own page.",
             inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, lteBands: { ...BAND_SELECTION, description: "4G LTE bands to lock (e.g. ['B1', 'B3']) or 'all' to restore all LTE bands." } } },
           };
         }
@@ -50,7 +50,8 @@ export const ROUTER_OPERATIONS = {
         const { nrBands: _nr, ...properties } = tool.inputSchema.properties;
         return {
           ...tool,
-          description: `Lock 4G LTE bands only (no NR band on this model), from those the router advertises: ${bands}; or 'all' to unlock. Locking LTE to bands no nearby cell uses drops all connectivity. If someone is signed in to the router's own web page, FengSui steps aside and sends nothing.`,
+          title: "Lock 4G LTE Bands",
+          description: `Lock 4G LTE bands only (no NR band on this model), from those the router advertises: ${bands}; or 'all' to unlock. Locking LTE to bands no nearby cell uses drops all connectivity. If the router reports an active admin session, FengSui steps aside. Pause FengSui before using the router’s own page.`,
           inputSchema: { ...tool.inputSchema, properties: { ...properties, lteBands: { ...BAND_SELECTION, description: `LTE bands to lock (subset of ${bands}) or 'all' to unlock.` } } },
         };
       },
@@ -105,10 +106,15 @@ export const ROUTER_OPERATIONS = {
     // Filed under the band lock; the gate opens it wherever the band lock or the cell lock is open
     actions: ["unlock_rf_locks"],
     permission: "control",
-    rest: { method: "POST", path: "/api/control/unlock", group: "control", example: '{"confirm":true}', summary: { "zh-CN": "解除锁频段和锁小区", en: "Clear band and cell locks" } },
+    rest: { method: "POST", path: "/api/control/unlock", group: "control", example: '{"confirm":true}', summary: { "zh-CN": "解除支持的锁定（通用华为 HiLink 仅解除 LTE 锁频）", en: "Clear supported locks (LTE band lock only on generic Huawei HiLink)" } },
     mcp: {
       tool: "unlock_rf_locks",
       title: "Clear Band and Cell Locks",
+      onUnverified: (tool, context) => context.ownDriver ? tool : {
+        ...tool,
+        title: "Clear the LTE Band Lock",
+        description: "Restore automatic selection of LTE bands only. This undoes lock_band. Any 5G or cell locks are unchanged. The mobile connection may drop briefly while the router reconnects.",
+      },
       description:
         "Remove every 4G and 5G band, channel and cell lock, so the router chooses bands and cells on its own again. It may drop the mobile connection for a moment while it attaches again. Use it to undo lock_band or lock_cell; get_cpe_telemetry shows the locks in force.",
       annotations: REPEATABLE,

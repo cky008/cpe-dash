@@ -115,7 +115,7 @@ describe("router connection test and switch", () => {
       await poll;
       const last = events.at(-1);
       assert.deepEqual([last?.actor.channel, last?.action, last?.outcome], ["web", "unlock_rf_locks", "applied"]);
-      assert.match(last?.detail ?? "", /Cleared all band and cell locks/);
+      assert.match(last?.detail ?? "", /Cleared the locks FengSui supports on this router/);
     } finally {
       await fx.cleanup();
     }

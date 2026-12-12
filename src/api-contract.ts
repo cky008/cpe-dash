@@ -59,7 +59,7 @@ import type {
   TokenFlow,
 } from "./device-profile.ts";
 import type { DeviceFeature, ReadSection, WriteFeature } from "./features.ts";
-import type { DeviceVerification } from "./firmware.ts";
+import type { DeviceVerification, VerifiedFeatureReport } from "./firmware.ts";
 import type { DeviceAccessSnapshot, FeatureWriteAccess, ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteCheck, WriteFeatureState, WriteResultRecord } from "./device-access.ts";
 import type { DisabledWrite, PublicTokenRecord } from "./console-settings.ts";
 import type { AgentTestPlan, AgentTestSetting, AgentTestStatus, AgentTestTokenChoice, AgentTestView } from "./agent-test.ts";
@@ -477,6 +477,8 @@ export interface DeviceProfileResponse {
   ok: true;
   profile: DeviceProfile | null;
   verifiedFirmware: Array<{ model: string; softwareVersion: string }>;
+  /** Hardware evidence by feature, including reports that cover only part of a model. */
+  verifiedFeatureReports: VerifiedFeatureReport[];
   support: DeviceSupportRow | null;
 }
 

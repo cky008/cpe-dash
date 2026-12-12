@@ -246,6 +246,7 @@ export class FengSuiMcpServer {
     if (closed) return { definition: null, refused: closed.feature, disabled: closed.access === "disabled" };
     const experimental = needs.some((need) => need.access === "experimental");
     const model = routerModelForAgents(device.snapshot().model);
+    const scope = device.hasFeatureReports ? "verification is per feature" : "a model FengSui was not verified on";
     // A brand with a driver of its own writes that driver's forms, not the generic ones of an unverified model
     const generic = (op === null ? undefined : mcpBinding(op).onUnverified?.(tool, { lteBands: device.experimentalLteBands, ownDriver: !this.#scheduler.driver.hasVerifiedModel })) ?? tool;
     return {
@@ -253,7 +254,7 @@ export class FengSuiMcpServer {
       disabled: false,
       definition: {
         ...generic,
-        description: `${experimental ? "EXPERIMENTAL" : "VERIFIED BY USERS"} on this router (${model}, a model FengSui was not verified on${experimental ? "; FengSui sends this write once, in the form its interface notes give, and reads every result back" : ""}): ${generic.description} Pass confirm: true only when the user explicitly asked for this exact change.`,
+        description: `${experimental ? "EXPERIMENTAL" : "VERIFIED BY USERS"} on this router (${model}, ${scope}${experimental ? "; FengSui sends this write once, in the form its interface notes give, and reads every result back" : ""}): ${generic.description} Pass confirm: true only when the user explicitly asked for this exact change.`,
       },
     };
   }
@@ -384,7 +385,16 @@ export class FengSuiMcpServer {
     const model = routerModelForAgents(device.snapshot().model);
     const open = WRITE_FEATURES.filter((feature) => !gateRefuses(device.writeAccess(feature)));
     let unverified: string[] = [];
-    if (device.writes === "experimental") {
+    if (device.writes === "experimental" && device.hasFeatureReports) {
+      const verified = open.filter(feature => device.writeState(feature) === "verified");
+      const experimental = open.filter(feature => device.writeState(feature) === "enabled");
+      unverified.push(`Device reports for this router (${model}) confirm individual features. Check the firmware in the report.`);
+      if (verified.length) unverified.push(`Writes verified by users (${verified.join(", ")}).`);
+      if (experimental.length) unverified.push(`Experimental writes (${experimental.join(", ")}) still need confirmation on this model.`);
+      unverified.push(open.length
+        ? "Each write is sent once and read back. The owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change."
+        : "No write is open on it. No tool can change it.");
+    } else if (device.writes === "experimental") {
       unverified =
         open.length === 0
           ? [`This router (${model}) is a model FengSui was not verified on, and no write is open on it (FengSui implements none for it, or its owner turned them off): no tool can change it.`]

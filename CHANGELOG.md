@@ -4,7 +4,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+- Verified devices now include the Huawei H165-383 and ZTE MC8512 with their tested firmware and the features that worked. Settings → Device and `/api/device/profile` distinguish the 8 checks in #71 and 4 in #45 from the protocol verified on the H168-383. Write permissions have not changed.
+
 ### Fixed
+- For Huawei routers using generic HiLink, the console and MCP now make clear that unlocking restores automatic LTE band selection. Other locks remain unchanged.
+- Empty lists of nearby cells or connected devices no longer count as successful device checks. The console keeps the lists available for a later refresh. Cellular tools use the newer roaming permission when the last poll and the settings differ.
+- The retest kits ignore invalid write timestamps. The MC8512 kit accounts for searches made before an upgrade, and the H165-383 Node tool accepts reports saved with a UTF-8 byte order mark.
 - When a ZTE zWRT router returns no nearby cells for one radio, FengSui checks the router’s stored network information for that radio. It also reads operator codes from either pair of fields and restores a missing leading zero in single-digit network codes (#45).
 - On the Huawei H165-383, FengSui waits for the band masks and 5G preference to settle along with the preferred network mode before reporting a mismatch. It sends the change only once (#71).
 - FengSui now reads the longer ZTE G5 list of 5G carriers and leaves unmeasured signal values blank (#45).

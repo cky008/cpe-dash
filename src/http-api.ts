@@ -32,7 +32,7 @@ import type { AccessControlResult } from "./cpe-controls.ts";
 import { ON_DEMAND_REFRESH_MIN_GAP_MS } from "./cpe-monitor.ts";
 import { deviceSupportRow } from "./device-catalog.ts";
 import { deviceProfileOf } from "./device-profile.ts";
-import { VERIFIED_FIRMWARE } from "./firmware.ts";
+import { VERIFIED_FIRMWARE, verifiedFeatureReports } from "./firmware.ts";
 import type { CredentialVerdict } from "./http-auth.ts";
 import { SettingsHttpRoutes } from "./http-settings.ts";
 import type { NotificationHub } from "./notify/hub.ts";
@@ -352,6 +352,7 @@ export class FengSuiApi {
           ok: true,
           profile: probe ? sanitizeDeviceProfile(deviceProfileOf(probe, device.family)) : null,
           verifiedFirmware: VERIFIED_FIRMWARE.map((entry) => ({ ...entry })),
+          verifiedFeatureReports: verifiedFeatureReports(),
           // In the form of the brand's interface the gate goes by (the driver's report, else as the model is on record)
           support: probe || device.model ? deviceSupportRow(device.family, device.model ?? probe?.identity.model ?? null, device.model ? { variant: core.scheduler.device.variant } : {}) : null,
         } satisfies DeviceProfileResponse;

@@ -746,7 +746,8 @@ export type AlertCode =
 
 - **`DeviceProfileResponse`**
   - `profile`：第一次识别之前为 null
-  - `verifiedFirmware`：当前为 [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }]
+  - `verifiedFirmware`：通过协议验证的固件。当前为 [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }]
+  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 8 项（#71）。只说明该报告确认过的功能。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算。
   - `support`：这台路由器在「支持的设备」表里的那一行（src/device-catalog.ts 的 deviceSupportRow，按闸门所用的品牌与型号算出）；
   - `support`：识别之前为 null。控制台「设置 → 设备」只显示这一行，整张表留在文档站
   - `support.model`：表里的型号名；表里没有这个型号时为 null（按品牌的默认情况，从不回显路由器自报的型号）
@@ -770,12 +771,9 @@ export type AlertCode =
   - `endpoints`：每个探测接口一项。supported：有响应；unsupported：100002；restricted：100003（不等于不支持）；
   - `endpoints`：unknown：其他错误码、传输失败、单个请求超时或读不了的响应（过大、中途断开、错误码不是数字）
   - `lteBands`：net-mode-list 通告的 LTE 频段，没有时为 null
-  - `features`：telemetry、neighbors、topology、smsRead、smsWrite、bandLock、cellLock、reboot、reconnect、
-  - `features`：mobileData、securitySwitches、wifi、antenna、accessControl 等每个功能各一项：已验证型号上验证过的为
-  - `features`：{ state: "supported", source: "verified" }；其他型号上，烽燧有通用实现的写操作（bandLock、reboot、
-  - `features`：reconnect、mobileData、smsWrite，阶段 3）在探测找到它回读要读的接口（只写接口则为同一模块）时为
-  - `features`：{ state: "supported", source: "probe" }（依据见 protocol.md 附录 A.11），其余为 { state: "unknown", source: "none" }；
-  - `features`：已验证型号上后来才加的蜂窝设置和状态读数，只有登记在 VERIFIED_FEATURES 里的算验证过，登记在 UNSUPPORTED_FEATURES 里的为 { state: "unsupported", source: "none" }
+  - `features` 按功能列出判断依据。H168-383 已验证的协议功能和任何型号在 `VERIFIED_FEATURES` 中登记的单项功能都返回 `{ state: "supported", source: "verified" }`。实测固件见 `verifiedFeatureReports`。这不代表当前设备刚通过一次复测。
+  - H168-383 后来增加的蜂窝设置和状态读数按单项报告判断。该型号明确不支持的项目返回 `{ state: "unsupported", source: "none" }`。
+  - 其他型号尚无真机确认的功能按探测结果标注 `source: "probe"`（见 protocol.md 附录 A.11），没有依据时为 `{ state: "unknown", source: "none" }`。实际写入权限见 `schedulerStatus.device.features`。
 
 - **派生值**：`verification` 与 `features` 在读取时按 [`src/firmware.ts`](../../src/firmware.ts) 的验证清单计算，升级后新加入清单的固件对已存的识别结果立即生效。
 
@@ -805,8 +803,8 @@ export type AlertCode =
   - `writes.code`：路由器拒绝时的错误码（只保留 4–8 位数字，其他内容记为 null）
   - `writes.reason`：WriteCheck.reason，见 2.11
   - `checks`：每个功能一行（能力登记表 [`src/features.ts`](../../src/features.ts) 的顺序，也就是「支持的设备」表的列序），功能名与读 / 写的划分和 VERIFIED_FEATURES 相同，照着就能写一条登记：
-  - `checks`：读取项看它所在读取项的状态（verified / available 为 works，unavailable 为 failed，其余 untested）；
-  - `checks`：写入项看写入记录里这个功能最近一次（被路由器拒绝为 failed / refused，回读 match 为 works，mismatch 为 failed，其余 untested）
+  - `checks`：读取项为 `verified` 或 `available` 时通常记作 `works`。邻区和终端列表还需要缓存里有数据，空列表或无缓存记作 `untested`。接口不可用时记作 `failed`。状态读数只看最近一次轮询有没有带上。
+  - `checks`：写入项取当前型号该功能的最近一条记录。被路由器拒绝或回读不一致记作 `failed`，回读一致或已接受的无回读操作记作 `works`，其余记作 `untested`。
 
 - **报告兼容性（阶段 2）**：控制台「设置 → 设备」先生成报告并完整显示，用户检查后复制或下载，再点「在 GitHub 报告」，在新标签页打开 `https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device%20report%3A%20<型号>%20·%20<固件>`（[`src/feedback.ts`](../../src/feedback.ts)；表单在 `.github/ISSUE_TEMPLATE/device-report.yml`）。**地址里只有模板与标题**，报告由用户自己粘贴或作为文件附上；烽燧不上传任何东西，也没有对应的后端路由。
 - **第二道防线**：报告生成后再经 [`src/sanitize.ts`](../../src/sanitize.ts) 的 `sanitizeDeviceReport` 过一遍（`GET /api/device/profile` 同样经 `sanitizeDeviceProfile`，因为令牌与智能体也读它）：任何字符串只要像 MAC、IPv6、连续 10 位以上数字（IMEI / IMSI / ICCID / 号码）或 `+` 开头的号码，就替换为 `<redacted>`；白名单以外的字符串连 IPv4 的样子都不能有（白名单里的版本号可以是 `4.4.0.1` 这样的点分形式）。测试用含全部 RFC 占位标识的响应生成报告，逐个断言它们不出现（[`test/device-report.test.ts`](../../test/device-report.test.ts)）。
@@ -831,7 +829,7 @@ export type AlertCode =
   - `family`：连接保存的品牌（「设置 → 路由器」）：huawei 走 HiLink，其余走各自的驱动
   - `model`：闸门所依据的型号：本次运行看到的，否则是上次存下的；从未识别时为 null，不是纯文本时为 "?"
   - `confirmed`：本次运行已看到型号；之前写操作会先在自己的会话里读型号
-  - `writes`：allowed：已验证型号；experimental：其他型号（写入都是实验性写入，哪些可用看 features）；unknown：还没有识别结果
+  - `writes`：`allowed` 为 H168-383 协议路径。`experimental` 为其他型号的逐项开关路径，其中也有真机验证过的写入，具体看 `features`。`unknown` 表示还没有识别结果。
   - `reads`：telemetry、neighbors、topology、settings、accessControl、sms 各一项：已验证型号为 verified；
   - `reads`：其他型号为它实际的应答：available、unavailable（回了 100002 / 100003 或读不懂的内容；code 为错误码，读不懂时为 null）或 unknown（还没读过）
   - `features`：每个写功能（登记表里的写入功能，按表的列序：smsWrite、bandLock、cellLock、reboot、reconnect、mobileData、
@@ -865,17 +863,17 @@ export type AlertCode =
 | `reset_traffic` | `trafficReset` |
 | `send_ussd` | `ussd` |
 
-后十行是蜂窝设置（2.13），在 H168-383 验证之后才加：H168-383 上它们一律是 `not_implemented`（表里留空），在华为上只走未验证型号的通用写入。
+后十行是蜂窝设置（2.13）。H168-383 仅开放真机报告 [#3](https://github.com/cky008/cpe-dash/issues/3) 确认过的网络制式、搜网与选网、数据漫游和清零流量统计。
 
 ### 2.11 实验性写入：默认开启，逐项关闭
 
-未验证的路由器上，烽燧实现了的写入不需要用户先同意：识别出型号之后就可用，用户可以在「设置 → 设备」里 **逐项** 关闭。这些写入统称实验性写入，因为没有人在真机上验证过。其他华为 HiLink 型号是请求格式在参考资料里写得确切的通用写入（`bandLock` 只锁 LTE、`reboot`、`reconnect`、`mobileData`、`smsWrite`；格式、来源与「暂不支持」的理由见 [`protocol.md`](protocol.md) 附录 A.11）；其他品牌是各自驱动实现的写入（目前都是 `bandLock`、`cellLock`、`reboot`）。v1.9.0 之前这些写入默认拒绝、要逐项输入型号同意；旧版本存下的同意记录读入时忽略，不会让任何写入变成关闭。
+H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 使用[通用写入](protocol.md)（附录 A.11，锁频只支持 LTE）。其他品牌使用对应驱动实现的写入，实际清单取自 [router-family.ts](../../src/router-family.ts)。未获真机确认的通用写入须满足对应探测条件。可用写入默认开启，可在「设置 → 设备」逐项关闭。已验证的写入也可关闭。v1.9.0 之前保存的同意记录不会让任何写入变成关闭。
 
 每个写功能在 `schedulerStatus.device.features` 里有一个状态：
 
 | 状态 | 含义 | 闸门 |
 | :--- | :--- | :--- |
-| `verified` | 已验证型号（H168-383），或有人在真机上验证过这个型号的这项写入（`src/firmware.ts` 的 `VERIFIED_FEATURES`，只可能是有通用实现的写入） | 放行 |
+| `verified` | H168-383 已验证的写入，或这个品牌和型号已在 `VERIFIED_FEATURES` 登记的写入，例如 MC8512 的 `networkMode` 和 `dataLimit` | 放行 |
 | `enabled` | 烽燧为这台路由器实现了这项写入（HiLink 型号：识别时的探测也找到了它回读要读的接口，附录 A.11 的「能力判断」），没有被关闭。这是默认状态 | 放行，作为实验性写入发出 |
 | `disabled` | 同上，但用户为这个型号关闭了它（`verified` 的写入在未验证型号上也可以这样关闭） | 拒绝（`409 DEVICE_WRITE_DISABLED`） |
 | `unsupported` | 烽燧为这个品牌实现了它，但这台路由器没有它需要的接口，或者还没有这个型号的识别结果 | 拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY`） |
@@ -898,7 +896,7 @@ export type AlertCode =
   - `writes`：最近的写入结果（最早的在前，最多 20 条），字段同设备报告的 writes，另有 id
   - `agentTest`：一键开始的 AI 智能体测试（v1.8.1，见 2.12）
 
-- 关闭与重新打开都不需要确认词：默认就是开的，开关只表达「我不要这一项」。控制台在开关旁写明「没有在真机上验证过」，每个写操作自己的确认框里也保留这句提醒。
+- 关闭与重新打开都不需要确认词：默认就是开的，开关只表达「我不要这一项」。控制台在开关旁标明各项的验证状态，实验性写入的确认框会提醒该操作还没有在真机上验证过。
 
 **放行之后怎么写**（HiLink 型号：[`src/protocols/hilink/generic-writes.ts`](../../src/protocols/hilink/generic-writes.ts)、[`src/drivers/huawei/sms.ts`](../../src/drivers/huawei/sms.ts)，请求格式见附录 A.11；其他品牌：各自的驱动，`src/drivers/`）：
 
@@ -1102,7 +1100,7 @@ export type AlertCode =
 - **兼容性测试类（3 项，v1.8.0）**：`get_device_report`（只读，任何令牌，始终列出）、`probe_router_endpoints`（只读）、`set_experimental_write`（改的是烽燧自己的开关，不写路由器；强制 `confirm: true`）。后两项只在主人允许智能体测试这台路由器时列出（「设置 → 设备」的开关，或 `MCP_ALLOW_EXPERIMENTAL=true`；控制台里改过的以控制台为准），按名字调用返回 `EXPERIMENTAL_NOT_ALLOWED`。
   - `get_device_report`：返回 `{ ok, report, agentsMayTestExperimental, agentsMayProbeEndpoints }`，`report` 与 `GET /api/console/device-report` 相同（脱敏，只含结构）。
   - `probe_router_endpoints({ paths })`：`paths` 为 1–12 个 `/api/` 加 2–4 段（字母、数字、`-`、`_`）的路径，最长 96 个字符，重复的只读一次，其他返回 `VALIDATION_ERROR`。每次调用在一个低优先级读会话里逐个 `GET`（单个超时 5 s），经 `EphemeralCpeSession.peek()`：应答不能替换会话 Cookie（以免登出漏掉这个会话、占住管理员会话），错误码不计入设备报告的错误码统计。直接拒绝、不发出的路径（`refused`）：`user`、`webserver`、`stk`、`ussd`、`filemanager` 开头的（`session`），`/api/net/plmn-list`（搜网会断网几分钟）、`/api/online-update/check-new-version`、`/api/device/compressed-logs`（不分大小写），最后一个词是 `update` 的，以及任一段（按 `-`、`_` 与驼峰拆词）含有动作词（`reboot`、`reset`、`send`、`delete`、`set`、`scan`、`control`、`start`、`stop`、`run`、`exec` 等，见 [`src/endpoint-discovery.ts`](../../src/endpoint-discovery.ts)）的（`acts`）；全部被拒时不开会话。返回 `{ ok, endpoints: DiscoveredEndpoint[], note }`，每项为 `{ path, known, state, code, format, fields, truncated, refused? }`：`known` 表示烽燧的协议模块已在使用；`state` 与设备报告相同（`supported` / `unsupported` = `100002` / `restricted` = `100003` / `unknown`）或 `refused`；`fields` 只有标签路径、值的形状与出现次数，**不含任何值**。两次调用至少隔 10 s（`PROBE_TOO_SOON`，附 `retryAfterSec`），同一时间只跑一个；调度器跳过会话（真人在线、熔断）时返回 `PROBE_SKIPPED`（附 `schedulerStatus`，以及值相同的旧名 `sessionStatus`）。需要令牌有 `control` 权限（每次调用都占用路由器唯一的管理员会话），只读令牌返回 `TOKEN_NOT_PERMITTED`。每次调用记一条审计 `router.probe`（`detail` 列出路径，被拒的标 `(refused)`）。
-  - `set_experimental_write({ feature, enabled, confirm })`：只在未验证型号上列出。`enabled: false` 关闭一项实验性写入，之后任何入口都被 `DEVICE_WRITE_DISABLED` 拒绝；`enabled: true` 重新打开，但只能打开智能体关掉的写入：主人在控制台关掉的返回 `EXPERIMENTAL_OWNER_SWITCH`，要主人在控制台重新打开（主人关掉智能体已关的写入，这项就算主人的；之前保存的条目都算主人的）。`feature` 取 `bandLock`、`cellLock`、`reboot`、`reconnect`、`mobileData`、`smsWrite`；规则同 `POST /api/console/experimental`（只有烽燧在这台路由器上实现了的写入有开关），另需 `MCP_ALLOW_MUTATIONS`、令牌的 `control` 权限与 `confirm: true`；审计记为 `settings.experimental`。返回 `{ ok, change, features }`，`features` 是每个写功能现在的状态。错误：`EXPERIMENTAL_UNAVAILABLE`（已验证或尚未识别的型号；这项写入在这台路由器上没有开关，附 `state`）、`EXPERIMENTAL_OWNER_SWITCH`、`VALIDATION_ERROR`。工具名沿用 v1.8.0 的名字，含义从「打开」变成了「关闭或恢复」（默认是开的）。
+  - `set_experimental_write({ feature, enabled, confirm })`：在有逐项写入开关的型号上列出。`enabled: false` 关闭一项可用写入，之后任何入口都被 `DEVICE_WRITE_DISABLED` 拒绝；`enabled: true` 重新打开，但只能打开智能体关掉的写入：主人在控制台关掉的返回 `EXPERIMENTAL_OWNER_SWITCH`，要主人在控制台重新打开（主人关掉智能体已关的写入，这项就算主人的；之前保存的条目都算主人的）。`feature` 的候选项来自 `FAMILY_WRITE_FEATURES`，包括 `networkMode`、`dataLimit` 等蜂窝设置。可用项见 `get_device_report` 中的 `access.features`。规则同 `POST /api/console/experimental`（只有烽燧在这台路由器上实现了的写入有开关），另需 `MCP_ALLOW_MUTATIONS`、令牌的 `control` 权限与 `confirm: true`；审计记为 `settings.experimental`。返回 `{ ok, change, features }`，`features` 是每个写功能现在的状态。错误：`EXPERIMENTAL_UNAVAILABLE`（已验证或尚未识别的型号；这项写入在这台路由器上没有开关，附 `state`）、`EXPERIMENTAL_OWNER_SWITCH`、`VALIDATION_ERROR`。工具名沿用 v1.8.0 的名字，含义从「打开」变成了「关闭或恢复」（默认是开的）。
   - 未验证的路由器上锁频段或锁小区之后断网 3 分钟的回退对所有入口都一样，见 2.11。
 - **只读资源 URI（3 项 + 短信 1 项，`mimeType: "application/json"`）**：`fengsui://telemetry/latest`（`GlobalTelemetrySnapshot | null`）、`fengsui://session/status`（`SchedulerStatusSnapshot`）、`fengsui://locks/state`（`PersistedLockState`），以及 `MCP_SMS_ACCESS` 不为 `none` 时的 `fengsui://sms/status`（`SmsStatusSnapshot`）。
 
@@ -1153,7 +1151,7 @@ export interface McpToolErrorPayload {
 }
 ```
 
-**未验证型号（见 2.10、2.11）**：`tools/list` 只列出闸门放行的写路由器的工具：这个工具需要的写功能在这台路由器上都开着（烽燧实现了、没被关闭，或 `VERIFIED_FEATURES` 里验证过的写入）。核心的锁频锁站、开关、重拨、重启，访问控制的三个写工具，短信的 `send_sms`、`mark_sms_read`、`delete_sms` 都按这条规则；`unlock_rf_locks` 在锁频段或锁小区任一项开着时列出。列出的工具以通用形式出现：说明以 `EXPERIMENTAL on this router (<型号>, …)`（用户验证过的为 `VERIFIED BY USERS …`）开头，`inputSchema` 一律要求 `confirm: true`；`lock_band` 只收 LTE 频段（去掉 `nrBands`，说明里列出路由器通告的频段）。`upsert_contact` 只改烽燧自己的通讯录，照常列出。按名字强行调用没列出的写工具，在确认与参数检查之前就返回 `DEVICE_UNVERIFIED_READ_ONLY`（没有实现）或 `DEVICE_WRITE_DISABLED`（被关闭），附 `model` 与对应的 `feature`，调度器也会再拒绝一次（例如型号是在这次写操作自己的会话里才读到的）。`initialize` / `server/discover` 的 `instructions` 末尾追加一句：这台路由器是未验证的型号，列出开着的实验性写入（每次只发一次、写后回读，主人可以逐项关闭），并提醒只在用户明确要求时传 `confirm: true`；一项都没开着时说明没有工具能改动它。读工具按路由器实际提供的读取项筛选：`list_neighbor_cells`（neighbors）、`list_terminal_topology`（topology）、`get_router_settings`（settings）、`get_access_control`（accessControl）与全部短信工具及 `fengsui://sms/status`（sms）在 `device.reads` 为 `unavailable` 时不列出，还没读过时照常列出；不列出的读工具按名字调用时照常执行（相当于主动刷新），确认与 `inputSchema` 检查同样适用。列表只在路由器型号、它提供的读取项或开着的实验性写入变化时改变（`tools/list` 的 `ttlMs` 不变），每次调用都会在服务端重新检查。**H168-383 上工具、资源与说明与改动前逐字相同**，只多了 v1.8.0 起始终列出的 `get_device_report`（[`test/mcp-gate.test.ts`](../../test/mcp-gate.test.ts)）。
+**逐项控制写入的型号（见 2.10、2.11）**：`tools/list` 只列出闸门放行的写路由器的工具：这个工具需要的写功能在这台路由器上都开着（烽燧实现了、具备条件且未被关闭）。核心的锁频锁站、开关、重拨、重启，访问控制的三个写工具，短信的 `send_sms`、`mark_sms_read`、`delete_sms` 都按这条规则；`unlock_rf_locks` 在锁频段或锁小区任一项开着时列出。列出的工具以通用形式出现：说明以 `EXPERIMENTAL on this router (<型号>, …)`（用户验证过的为 `VERIFIED BY USERS …`）开头，`inputSchema` 一律要求 `confirm: true`；其他华为 HiLink 型号的 `lock_band` 只收 LTE 频段（去掉 `nrBands`，说明里列出路由器通告的频段）。`upsert_contact` 只改烽燧自己的通讯录，照常列出。按名字强行调用没列出的写工具，在确认与参数检查之前就返回 `DEVICE_UNVERIFIED_READ_ONLY`（没有实现）或 `DEVICE_WRITE_DISABLED`（被关闭），附 `model` 与对应的 `feature`，调度器也会再拒绝一次（例如型号是在这次写操作自己的会话里才读到的）。`initialize` / `server/discover` 的 `instructions` 会按功能区分真机已验证和仍需确认的写入，只列出开着的写入（每次只发一次、写后回读，主人可以逐项关闭），并提醒只在用户明确要求时传 `confirm: true`；一项都没开着时说明没有工具能改动它。读工具按路由器实际提供的读取项筛选：`list_neighbor_cells`（neighbors）、`list_terminal_topology`（topology）、`get_router_settings`（settings）、`get_access_control`（accessControl）与全部短信工具及 `fengsui://sms/status`（sms）在 `device.reads` 为 `unavailable` 时不列出，还没读过时照常列出；不列出的读工具按名字调用时照常执行（相当于主动刷新），确认与 `inputSchema` 检查同样适用。列表只在路由器型号、它提供的读取项或开着的实验性写入变化时改变（`tools/list` 的 `ttlMs` 不变），每次调用都会在服务端重新检查。H168-383 仍使用已验证的协议路径，`get_device_report` 始终列出（[`test/mcp-gate.test.ts`](../../test/mcp-gate.test.ts)）。
 
 
 ### 4.4 短信工具（`MCP_SMS_ACCESS` 分级 + 提示词注入防护）

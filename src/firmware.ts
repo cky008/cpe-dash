@@ -33,6 +33,23 @@ export interface VerifiedFeature {
   issue: number;
 }
 
+/** Individual device reports for display. A report never changes which protocol or write gate a model uses. */
+export type VerifiedFeatureReport = Omit<VerifiedFeature, "feature" | "access"> & { features: DeviceFeature[] };
+
+export function hasFeatureReports(family: RouterFamily, model: string | null, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): boolean {
+  return list.some(row => row.family === family && row.model === model);
+}
+
+export function verifiedFeatureReports(): VerifiedFeatureReport[] {
+  const reports: VerifiedFeatureReport[] = [];
+  for (const { family, model, softwareVersion, issue, feature } of VERIFIED_FEATURES) {
+    const row = reports.find(r => r.issue === issue && r.family === family && r.model === model && r.softwareVersion === softwareVersion);
+    if (!row) reports.push({ family, model, softwareVersion, issue, features: [feature] });
+    else if (!row.features.includes(feature)) row.features.push(feature);
+  }
+  return reports;
+}
+
 export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   // The cellular settings added after the H168-383 was verified, checked by the owner in person on a real one (2026-11-13)
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "roaming", access: "write", issue: 3 },
@@ -177,12 +194,12 @@ export function deviceVerification(
 }
 
 /**
- * On the verified model: whether its verification covers this feature. It covers what FengSui did then; the
- * cellular settings and the status reads came later, and each is verified by an entry of its own.
+ * The protocol check covers the original features. Other models, cellular settings and status reads
+ * need a report for the individual feature. This does not select a driver's wire protocol.
  */
 export function verificationCovers(family: RouterFamily, model: string, feature: DeviceFeature, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): boolean {
   const later = isStatusReadFeature(feature) || isCellularWriteFeature(feature);
-  return isVerifiedModel(model) && (!later || isVerifiedFeature(family, model, feature, featureAccess(feature), list));
+  return (isVerifiedModel(model) && !later) || isVerifiedFeature(family, model, feature, featureAccess(feature), list);
 }
 
 /** A report, or the protocol, showed the feature not working on this model (`UNSUPPORTED_FEATURES`). */

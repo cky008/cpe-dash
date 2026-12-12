@@ -59,7 +59,7 @@ describe("H165-383 owner's retest script", () => {
   });
   it("accepts a console export or a Markdown report, and only prints known statuses", () => {
     const exported = report(0, [{ ...write(0, "sms_send", "secret"), code: "private" }]);
-    for (const raw of [JSON.stringify(exported), JSON.stringify({ report: exported }), "Report\n```json\n" + JSON.stringify({report: exported}) + "\n```"]) {
+    for (const raw of ["\uFEFF" + JSON.stringify(exported), JSON.stringify(exported), JSON.stringify({ report: exported }), "Report\n```json\n" + JSON.stringify({report: exported}) + "\n```"]) {
       const out = assessReports(readReportText(raw));
       assert.equal(out.actions.sms_send, "unknown");
       assert.doesNotMatch(JSON.stringify(out), /secret|private/);

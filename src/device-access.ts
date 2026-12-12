@@ -1,7 +1,7 @@
 import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
-import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
+import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
 export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
@@ -270,6 +270,12 @@ export class DeviceAccess {
   /** A known model nobody verified: FengSui reads it the tolerant way, and what it writes there is experimental. */
   get unverifiedModel(): boolean {
     return this.writes === "experimental";
+  }
+
+  /** Reports can cover a subset of a router's features without changing the protocol it uses. */
+  get hasFeatureReports(): boolean {
+    const model = this.current?.model;
+    return hasFeatureReports(this.#family, model ?? null, this.#verifiedFeatures);
   }
 
   /**

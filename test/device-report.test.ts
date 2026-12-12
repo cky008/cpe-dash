@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { DeviceProfileResponse, DeviceReportResponse } from "../src/api-contract.ts";
 import { createFengSuiRuntime } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
-import { ApiErrorTally, DEVICE_PROBE_PATHS, type ProbeSession, buildDeviceReport, probeDevice } from "../src/device-profile.ts";
+import { ApiErrorTally, DEVICE_PROBE_PATHS, type ProbeSession, buildDeviceReport, deviceProfileOf, probeDevice } from "../src/device-profile.ts";
 import { DEVICE_FEATURES } from "../src/features.ts";
 import { sanitizeDeviceReport } from "../src/sanitize.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
@@ -250,6 +250,22 @@ describe("device report: the console route", () => {
 });
 
 describe("device report: one line per feature to register from", () => {
+  it("labels the confirmed features on the two report models without certifying a new test (#45, #71)", async () => {
+    const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
+    for (const [family, model, softwareVersion, expected] of [
+      ["zte-zwrt", "MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04", ["telemetry", "simCard", "networkMode", "dataLimit"]],
+      ["huawei", "H165-383", "4.4.0.1(H1600SP1C983)", ["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "operatorSelect", "trafficReset"]],
+      ["huawei", "MC8512", "other", []],
+    ] as const) {
+      const sample = { ...probe, identity: { ...probe.identity, model, softwareVersion } };
+      const profile = deviceProfileOf(sample, family);
+      assert.equal(profile.verification, "unverified-model");
+      assert.deepEqual(DEVICE_FEATURES.filter(f => profile.capabilities.features[f].source === "verified").sort(), [...expected].sort());
+      const report = buildDeviceReport({ probe: sample, apiErrors: new ApiErrorTally().snapshot(), fengsuiVersion: "1.11.4", generatedAtIso: NOW });
+      assert.ok(report.checks.every(check => check.result === "untested"));
+    }
+  });
+
   it("only credits the model in the report after switching between an MC8512 and an H165-383", async () => {
     const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
     const base = { apiErrors: new ApiErrorTally().snapshot(), fengsuiVersion: "1.11.4", generatedAtIso: NOW };

@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        烽燧目前仅在 **H168-383（固件 4.4.0.1）** 上验证过。其他华为型号和其他品牌的路由器上，烽燧实现了的功能直接可用（写操作默认开着，没有在真机上验证过，可以在「设置 → 设备」逐项关闭），这份报告帮我们了解它在你的路由器上的表现。
-        So far FengSui is verified on the **H168-383 (firmware 4.4.0.1)** only. On other Huawei models and routers of other brands, what FengSui implements is available (its writes are on by default, were never checked on a real device, and can be turned off one at a time under Settings → Device); this report tells us how it does on yours.
+        **H168-383**（4.4.0.1）已通过协议验证。[H165-383](https://github.com/cky008/cpe-dash/issues/71) 已验证 8 项功能，[MC8512](https://github.com/cky008/cpe-dash/issues/45) 已验证 4 项。其他可用的写操作默认开着，尚未实测的功能可以在「设置 → 设备」逐项关闭。只补充一项结果也有帮助，请注明固件和烽燧版本。
+        **H168-383** (4.4.0.1) has protocol verification. Reports confirm 8 features on the H165-383 ([#71](https://github.com/cky008/cpe-dash/issues/71)) and 4 on the MC8512 ([#45](https://github.com/cky008/cpe-dash/issues/45)). Available writes are on by default and can be turned off one at a time under Settings → Device. Even one new result helps. Please include the firmware and FengSui version.
 
         **报告怎么来 / Where the report comes from**：控制台「设置 → 设备 → 生成设备报告」，检查后复制，或下载 JSON 文件。 / In the console: Settings → Device → Create device report; check it, then copy it or download the JSON file.
 

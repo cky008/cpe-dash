@@ -127,7 +127,7 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 
 没带就会被拒绝（`CONFIRMATION_REQUIRED`）。接入指南里的提示词会要求智能体只在你明确要求了这一具体操作时才带上它。
 
-在没验证过的型号上，智能体能用的写工具，就是烽燧在这个型号上做好了、你也没关掉的那些（「设置 → 设备」），每个都会标明「没有在真机上验证过」；被关闭的写操作返回 `DEVICE_WRITE_DISABLED`，烽燧没有实现的返回 `DEVICE_UNVERIFIED_READ_ONLY`。见[其他型号与品牌](other-routers.md#writes)。
+在部分验证和未验证的型号上，智能体能用烽燧在该型号上已经实现且没有被你关闭的写工具（「设置 → 设备」）。未经实测的写入会标明「没有在真机上验证过」；被关闭的写操作返回 `DEVICE_WRITE_DISABLED`，烽燧没有实现的返回 `DEVICE_UNVERIFIED_READ_ONLY`。见[其他型号与品牌](other-routers.md#writes)。
 
 <a id="testing"></a>
 

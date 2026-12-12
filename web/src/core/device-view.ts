@@ -1,5 +1,6 @@
 import type {
   DeviceIdentity,
+  DeviceProfileResponse,
   DeviceProfile,
   DeviceReport,
   EndpointProbe,
@@ -74,11 +75,11 @@ export const READ_STATE_KEYS: Readonly<Record<ReadState, SettingsTextKey>> = {
 };
 
 /** Whether FengSui writes to this router; on a model nobody verified, by how many writes are open there. */
-export function writesText(writes: WriteAccess, open: number, t: Text, byReports = false): string {
+export function writesText(writes: WriteAccess, open: number, t: Text, byReports = false, partial = false): string {
   if (writes === "allowed") return t("access_writes_allowed");
   if (writes === "unknown") return t("access_writes_unknown");
   if (open === 0) return t("access_writes_none");
-  return t(byReports ? "access_writes_report_verified" : "access_writes_experimental", { count: open });
+  return t(byReports ? "access_writes_report_verified" : partial ? "access_writes_partial" : "access_writes_experimental", { count: open });
 }
 
 /** What each write is on a model nobody verified, as the experimental writes list names it. */
@@ -164,7 +165,9 @@ const ORIGIN_KEYS: Readonly<Record<ProbeOrigin, SettingsTextKey>> = {
 /** The notice the tab opens with, from the profile's verification (`null`: not identified yet). */
 export function verificationNotice(
   profile: DeviceProfile | null,
-  verified: ReadonlyArray<{ model: string; softwareVersion: string }>
+  verified: ReadonlyArray<{ model: string; softwareVersion: string }>,
+  reports: DeviceProfileResponse["verifiedFeatureReports"] = [],
+  family?: DeviceSupportRow["family"]
 ): { key: SettingsTextKey; params: Record<string, string>; tone: NoticeTone } {
   if (!profile) return { key: "device_none", params: {}, tone: "info" };
   const model = profile.identity.model ?? "?";
@@ -177,8 +180,16 @@ export function verificationNotice(
       return { key: "verification_new_firmware", params: { model, firmware, verified: verifiedLabel }, tone: "pending" };
     case "report-verified":
       return { key: "verification_report_verified", params: { model }, tone: "success" };
-    case "unverified-model":
+    case "unverified-model": {
+      const known = reports.filter(row => row.family === family && row.model === model);
+      const report = known.find(row => row.softwareVersion === firmware) ?? known.at(-1);
+      if (report) return {
+        key: "verification_partial",
+        params: { model, build: report.softwareVersion, count: String(report.features.length), issue: String(report.issue) },
+        tone: "pending",
+      };
       return { key: "verification_unverified_model", params: { model, verified: verifiedLabel }, tone: "pending" };
+    }
     default:
       return { key: "verification_unknown", params: {}, tone: "info" };
   }

@@ -143,7 +143,7 @@ curl -X POST \
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/control/band-lock` | 改动路由器 | 锁频段（`lteBands`、`nrBands`，`"all"` 为全部频段；只给一种制式时另一种不变） | `{"lteBands":["B1","B3"],"confirm":true}` |
 | `POST` | `/api/control/cell-lock` | 改动路由器 | 锁小区；不给 `pci` 时只锁频点 | `{"rat":"NR","band":"N78","arfcn":650000,"pci":211,"confirm":true}` |
-| `POST` | `/api/control/unlock` | 改动路由器 | 解除锁频段和锁小区 | `{"confirm":true}` |
+| `POST` | `/api/control/unlock` | 改动路由器 | 解除支持的锁定（通用华为 HiLink 仅解除 LTE 锁频） | `{"confirm":true}` |
 | `POST` | `/api/control/reboot` | 改动路由器 | 重启路由器 | `{"confirm":true}` |
 | `POST` | `/api/control/reconnect` | 改动路由器 | 重拨移动网络（不重启路由器） | `{"confirm":true}` |
 | `POST` | `/api/control/security` | 改动路由器 | UPnP、DMZ、防火墙（`upnpEnabled`、`dmz`、`firewall`，只给要改的） | `{"upnpEnabled":false,"confirm":true}` |

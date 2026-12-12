@@ -99,6 +99,31 @@ before(() => {
 after(() => restore());
 
 describe("MCP and experimental writes", () => {
+  it("distinguishes confirmed H165-383 tools from writes still awaiting device tests (#71)", async () => {
+    const fx = fixture(createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS, sms: MAILBOX, writes: {} }));
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      const tools = await fx.tools();
+      const instructions = (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
+      const testing = new FengSuiMcpServer({ core: fx.core, allowMutations: true, experimental: { allowed: () => true, change: () => assert.fail("listing cannot change a switch") } });
+      const toggle = testing.getToolDefinitions(false).find(tool => tool.name === "set_experimental_write");
+      assert.equal(tools.find(t => t.name === "lock_band")?.title, "Lock 4G LTE Bands");
+      const unlock = tools.find(t => t.name === "unlock_rf_locks");
+      assert.equal(unlock?.title, "Clear the LTE Band Lock");
+      assert.match(unlock?.description ?? "", /^VERIFIED BY USERS.*LTE bands only/);
+      assert.doesNotMatch(unlock?.description ?? "", /Remove every 4G and 5G|undo lock_band or lock_cell/);
+      assert.ok(toggle);
+      assert.match(toggle.description, /\bverified\b/);
+      assert.doesNotMatch(toggle.title + toggle.description, /Unverified Model|FengSui was not verified on/i);
+      assert.match(instructions, /verified by users[^.]*bandLock/i);
+      assert.match(instructions, /experimental[^.]*reconnect/i);
+      assert.doesNotMatch(instructions, /a model FengSui was not verified on/);
+      assert.match(tools.find(t => t.name === "reboot_cpe")?.description ?? "", /^VERIFIED BY USERS/);
+      assert.match(tools.find(t => t.name === "reconnect_cellular")?.description ?? "", /^EXPERIMENTAL/);
+      for (const tool of tools) assert.doesNotMatch(tool.description, /a model FengSui was not verified on/);
+    } finally { await fx.cleanup(); }
+  });
+
   it("lists by default the tools of every write FengSui implements for the model, and none of the rest", async () => {
     const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: MODEL, endpoints: ENDPOINTS, sms: MAILBOX, writes: {} });
     const fx = fixture(cpe);

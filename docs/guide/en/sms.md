@@ -81,7 +81,7 @@ While someone is logged in to the router's own web page, send, mark as read, and
 
 ## Routers of other brands
 
-FengSui is currently verified on the Huawei H168-383 only. SMS on the brands below is implemented from each brand's interface notes and has not been checked on a real router; see [Supported devices](supported-devices.md) for each model.
+SMS was tested on the Huawei H168-383. On the [Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71), reading messages worked on SP1, but sending failed on both FengSui and the router’s own page. Marking messages read and deleting them were not tested. The [ZTE MC8512 report](https://github.com/cky008/cpe-dash/issues/45) did not test SMS. See [Supported devices](supported-devices.md) for each model.
 
 | Brand | What you can do | What to know |
 | :--- | :--- | :--- |

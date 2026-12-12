@@ -698,7 +698,8 @@ export interface DeviceReportCheck {
 export function deviceReportChecks(
   access: Pick<DeviceReportAccess, "reads"> | null,
   writes: ReadonlyArray<Pick<WriteResultRecord, "feature" | "outcome" | "readback">>,
-  statusReads: Partial<Record<StatusReadFeature, boolean>> = {}
+  statusReads: Partial<Record<StatusReadFeature, boolean>> = {},
+  listData: Partial<Record<"neighbors" | "topology", boolean>> = {}
 ): DeviceReportCheck[] {
   return DEVICE_FEATURES.map((feature): DeviceReportCheck => {
     const record = featureRecord(feature);
@@ -710,7 +711,9 @@ export function deviceReportChecks(
         return { feature, access: "read", result: read ? "works" : "untested", evidence: read ? "available" : null };
       }
       const state = access?.reads[where]?.state ?? null;
-      const result = state === "verified" || state === "available" ? "works" : state === "unavailable" ? "failed" : "untested";
+      // A working endpoint can legitimately return an empty list. That does not verify its data.
+      const hasData = (feature !== "neighbors" && feature !== "topology") || listData[feature] === true;
+      const result = state === "unavailable" ? "failed" : hasData && (state === "verified" || state === "available") ? "works" : "untested";
       return { feature, access: "read", result, evidence: state };
     }
     const latest = writes.filter((write) => write.feature === feature).at(-1);
@@ -743,6 +746,8 @@ export function buildDeviceReport(input: {
   writes?: ReadonlyArray<WriteResultRecord>;
   /** Which status reads the latest poll carried (`statusReadsOf`). */
   statusReads?: Partial<Record<StatusReadFeature, boolean>>;
+  /** Only presence, never the number or contents of cells or hosts. */
+  listData?: Partial<Record<"neighbors" | "topology", boolean>>;
 }): DeviceReport {
   const apiErrors = { sinceIso: input.apiErrors.sinceIso, entries: input.apiErrors.entries.map((e) => ({ ...e })) };
   const base = { reportVersion: DEVICE_REPORT_VERSION, fengsuiVersion: input.fengsuiVersion, generatedAtIso: input.generatedAtIso } as const;
@@ -760,7 +765,7 @@ export function buildDeviceReport(input: {
     .filter(write => model === undefined || (model !== "?" && write.model === model))
     .map(({ id: _id, ...result }) => ({ ...result, endpoints: [...result.endpoints] }));
   // A history export with no identity cannot establish that a feature works on this router.
-  const checks = deviceReportChecks(access, model ? writes : [], input.statusReads);
+  const checks = deviceReportChecks(access, model ? writes : [], input.statusReads, input.listData);
   if (!input.probe) return { ...base, verification: "unknown", identity: null, capabilities: null, endpoints: [], apiErrors, access, writes, checks };
   const profile = deviceProfileOf(input.probe, input.access?.family);
   const observed = new Map(input.probe.observations.map((o) => [o.path, o]));

@@ -24,9 +24,11 @@ describe("MC8512 owner retest", () => {
       await writeFile(after, JSON.stringify({ ...fixture, generatedAtIso: "2026-01-01T11:00:00Z", writes: [
         { ...record, atIso: "2026-01-01T10:00:00Z", feature: "networkMode", action: "set_network_mode" },
         { ...record, atIso: "2026-01-01T11:00:00Z", readback: "mismatch" },
-        { ...record, atIso: "2026-01-01T10:10:00Z" },
+        { ...record, atIso: "2026-01-01T10:10:00.0Z" },
+        { ...record, atIso: "2026-01-01T10:00:00.000001Z", feature: "roaming", action: "set_roaming" },
         { ...record, atIso: "2026-01-01T10:15:00Z", feature: "cellLock", action: "lock_cell", model: "H165-383" },
         { ...record, atIso: "2026-01-01T10:30:00Z", feature: "operatorSelect", action: "scan_operators", readback: "accepted" },
+        { ...record, atIso: "2026-01-01T11:30:00+00:60" }, { ...record, atIso: null },
         { ...record, atIso: "2026-01-01T11:00:01Z" },
       ] }));
       const read = async (...extra: string[]) => JSON.parse((await run("python3", [tool, "--report", after, ...extra])).stdout) as { checks: Record<string, string>; writes: string[][] };
@@ -41,9 +43,16 @@ describe("MC8512 owner retest", () => {
         { ...record, atIso: "2026-01-01T10:35:00Z" },
         { ...record, atIso: "2026-01-01T10:45:00Z", readback: "unknown" },
       ] }));
+      assert.equal((await read("--before", before)).checks["operatorSelect"], "untested", "an old search can survive an upgrade");
+      await writeFile(before, JSON.stringify({ ...fixture, fengsuiVersion: "1.10.0", generatedAtIso: "2026-01-01T10:00:00Z" }));
       const recent = await read("--before", before, "--lang", "zh");
       assert.equal(recent.checks["operatorSelect"], "works");
       assert.equal(recent.checks["bandLock"], "untested");
+      await writeFile(after, "[]");
+      await assert.rejects(run("python3", [tool, "--har", after]), (err: { stderr: string }) => {
+        assert.doesNotMatch(err.stderr, /Traceback|File "/);
+        return true;
+      });
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 

@@ -103,6 +103,8 @@ When an issue's device report shows a feature working on a real router, record i
      [`src/device-catalog.ts`](src/device-catalog.ts) with its form and section if you know them.
    - A report that shows a feature not working on a model goes into `UNSUPPORTED_FEATURES` in the same file, the same
      way, and its cell turns into —.
+   - In Verified devices, name the model, tested firmware and the features that worked. Update the counts in both languages.
+     The console and `verifiedFeatureReports` use the entries directly. A partial report does not belong in `VERIFIED_FIRMWARE`.
    - **When every feature FengSui implements on the model is registered** (each verified, or reported missing on the
      router), the model counts as verified (`isReportVerifiedModel`): the console and the table call it verified, with
      no further check. In the same commit, name it wherever the docs say which routers FengSui is verified on;
@@ -122,6 +124,7 @@ When an issue's device report shows a feature working on a real router, record i
    - 在 `CHANGELOG.md` 的 `[Unreleased]` 下加一行，写上 issue 编号（如 `#41`），不写人名。
    - 运行 `npm run docs:sync`，用 `supportedDevicesSection` 重新生成 `docs/guide/{zh,en}/supported-devices.md` 里 `<!-- devices:begin -->` 与 `<!-- devices:end -->` 之间的表（不一致时 `test/device-catalog.test.ts` 会失败）。清单里没有的型号会按这条登记自动多出一行；知道它的形态和品牌的话，也把它加进 [`src/device-catalog.ts`](src/device-catalog.ts) 的 `DEVICE_CATALOG`。
    - 报告显示某项功能在某个型号上不能用的，照同样的方式登记进同一个文件里的 `UNSUPPORTED_FEATURES`，那一格变成 —。
+   - 在「已验证设备」中写明型号、实测固件和确认过的功能，两种语言的数量一起更新。控制台与 `verifiedFeatureReports` 直接使用登记结果。只确认部分功能的报告不加入 `VERIFIED_FIRMWARE`。
    - **一个型号上烽燧实现的每项功能都登记过**（都验证过，或报告为路由器没有这项功能）时，它就算验证过的型号（`isReportVerifiedModel`）：控制台和表里都称它为验证过的型号，不需要另外核对。同一个提交里，把它写进所有说明「烽燧在哪些路由器上验证过」的地方；`test/verified-features.test.ts` 列出了这些文件，没写全会失败。
 3. **什么时候生效**：文档站上的表在推到 `main` 后随文档站更新；控制台里显示「已验证」（确认框也不再提示「没有在真机上验证过」）要等下一个版本。
 4. **issue 怎么处理**：带着这些登记的版本发布后，在 issue 里留言写明提交和版本，再以「已完成」关闭。`device-report` 标签让关闭的报告仍能当作样例找到；什么都没能登记的报告（比如每项都是 `untested`），留言说明缺了什么，保持打开。

@@ -5,7 +5,9 @@ section: Manage
 order: 19
 ---
 
-**So far FengSui is verified on the H168-383 (firmware 4.4.0.1) only.** Other Huawei HiLink routers connect as well, and so do routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, and OpenWrt routers with a Quectel or Fibocom module, but no one has verified any of them with FengSui on a real device. On those routers, what FengSui implements works straight away, writes included: they are on by default, and you can turn each one off. This page covers how FengSui works on those routers; which brands and models may work, and where each feature stands, is under [Supported devices](supported-devices.md).
+**FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1).** Device reports also confirm 8 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) lists the results and any limits for each model.
+
+FengSui also works with other Huawei HiLink routers, ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link, TP-Link and OpenWrt with Quectel or Fibocom modules. For writes that FengSui implements on a router, they are on by default, and you can turn each one off under Settings → Device.
 
 <a id="brand"></a>
 
@@ -37,7 +39,7 @@ Signal, data usage, connected devices, SMS and whatever else the router provides
 
 What the router reports about itself shows on the matching card too: a mobile router's battery, the SIM card's state, slot and PIN tries left, airplane mode, roaming, and the router's own load and temperatures (which brands report which: the Battery, SIM card and Airplane mode columns of [Supported devices](supported-devices.md), and [the dashboard](dashboard.md#sim)). What the router does not report is not shown; on a router that reports no uptime of its own, Uptime shows "—".
 
-The header shows "Unverified model"; choose it to open Settings → Device.
+On the H165-383 and MC8512, the header shows “Partly verified”. It adds “read-only” when no writes are available. Models without any confirmed features show “Unverified model”. Select the badge to open Settings → Device and see the tested firmware and the results for each feature.
 
 ![The dashboard of a ZTE mobile router: the SIM card's slot, PIN tries left and roaming, and "Unverified model" in the header](../../screenshots/dashboard-zte.webp)
 
@@ -56,7 +58,7 @@ FengSui implements some writes from each brand's interface notes. Where it imple
 - SMS (send, mark as read, delete)
 - Five of the cellular settings: network mode, operator selection, data roaming, clearing the traffic counters, USSD (see [Cellular settings](router-switches.md#cellular-settings))
 
-USSD is available only when the router reports its USSD module enabled. Each write also needs the router to have what it takes: when FengSui identifies the router, it reads the endpoint that the write is read back from, and a write whose endpoint does not answer is marked "not on this router" and is never sent. Cell lock, security switches, Wi-Fi 7, antenna selection and access control are not implemented on these models yet.
+USSD is available only when the router reports its USSD module enabled. For generic writes without a confirming device report, FengSui checks for the required interfaces first. If a check fails, the write is marked “not on this router” and is never sent. Cell lock, security switches, Wi-Fi 7, antenna selection and access control are not implemented on these models yet.
 
 **Other brands:**
 
@@ -86,7 +88,7 @@ A write FengSui does not implement is never sent to the router: the web console,
 - On the Huawei H165-383, firmware `4.4.0.1(H1600SP1C983)` can report that nobody is signed in while you are using the router’s own page. In FengSui, select **Settings → Router → Pause connection** before signing in to the router. Resume the connection after signing out. [Device report #71](https://github.com/cky008/cpe-dash/issues/71).
 - **ZTE zWRT routers (the G5, U60 and U50 series) keep one admin session.** A new login signs out whoever is on the web page, and FengSui signs in to read every 5 seconds, so while FengSui runs you keep being signed out of the router's own page. Before you use that page, pause the connection under Settings → Router ([how](troubleshooting.md#pause)): FengSui then stays off the router for the time you choose. ZTE goform routers refuse a new login while someone is signed in, and FengSui steps aside.
 - **A SIM PIN is sent only when it is safe to.** Only while the router reports more than one attempt left, and once per request. FengSui does not enter a PUK or change the PIN.
-- **You confirm every write.** Each write in the console has a confirmation of its own, which says the write was not verified on a real device. An AI agent's write tools need `confirm: true`, "Let agents change the router" and a token with the permission; see [AI agents](agents.md).
+- **You confirm every write.** The console asks before every write and flags writes that still need a device check. An AI agent's write tools need `confirm: true`, "Let agents change the router" and a token with the permission; see [AI agents](agents.md).
 - **FengSui writes nothing on its own.** Apart from the fallback above, FengSui writes only when you (or an agent you allowed) ask for it; self-healing is off by default.
 
 **If something goes wrong**: set it back or restart the router on its own web page, and use the reset button to restore factory settings if necessary.
@@ -100,7 +102,7 @@ To stop using one of the writes:
 1. Open Settings → Device.
 2. Under Experimental writes, turn that write's switch off.
 
-It takes effect at once, and nobody can make that write afterwards, AI agents and FengSui itself (self-healing's redial, for one) included; the endpoint answers `409 DEVICE_WRITE_DISABLED`. Turn the switch back on to restore it: FengSui asks once first, since that opens the write again on a model nobody verified. Each change is recorded in the audit log.
+It takes effect at once, and nobody can make that write afterwards, AI agents and FengSui itself (self-healing's redial, for one) included; the endpoint answers `409 DEVICE_WRITE_DISABLED`. FengSui asks once before turning the write back on. These switches also apply to verified writes. Each change is recorded in the audit log.
 
 - One switch covers everything filed under the feature: "Send and manage SMS" covers sending, marking read and deleting; "Band lock" covers unlocking too.
 - Taking locks off has no switch of its own: with either the band lock or the cell lock on, you can unlock.
@@ -149,14 +151,14 @@ An AI agent connected to FengSui (Claude Code, Codex and the like) can run the t
    - SMS (ticked in the confirmation; you can untick it): the agents' SMS access set to read and write and their sending to any number (the hourly limit still applies), and the SMS permissions for the token. The agent sends one test SMS to a number you give it (your plan charges for it); once you reply from your phone, it marks the reply read and deletes both. How far it goes depends on the router's SMS interface, and the confirmation says so: a router that cannot send gets no SMS test; on one that cannot delete, the two test messages stay on the router; on one that deletes whole conversations only, give a number this router has no other messages with.
 2. Give the prompt to the agent. If the agent is already running, have it reconnect to FengSui first (in Claude Code: `/mcp`), so it sees the new tools.
 3. The prompt is made for this router: it names its brand, model and firmware, and only the reads it has and the writes open on it. The agent tests every read first, then the writes one at a time, each put back right after; the band and cell locks touch only the band and cell in use. It waits for your yes before a write that takes the internet down (a redial, a reboot, mobile data, airplane mode, the SIM slot, the network mode, the operator, the access point, the antenna), one that cannot be undone (clearing the traffic counters) and one that goes out to the network (USSD, the test SMS). It never tries the SIM PIN or access control. It does not test a write you turned off, and the test does not turn it back on for you.
-   Once the writes are done, it asks you to sign in to the router's own web page and check which network modes it offers and whether it locks 4G and 5G cells and bands, for the report: what the page has and FengSui cannot do tells the developers what to add. FengSui steps aside while you are signed in there; sign out when you are done.
+   Once the writes are done, it asks you to sign in to the router's own web page and check which network modes it offers and whether it locks 4G and 5G cells and bands, for the report: what the page has and FengSui cannot do tells the developers what to add. Pause the connection under Settings → Router before signing in. Sign out of the router’s page before resuming the connection.
 4. On a Huawei router it also uses `probe_router_endpoints` to find the endpoints FengSui does not use yet: only `GET`s, inside FengSui's own session, with results that hold structure and never a value. That tool reads Huawei HiLink endpoints only, so on another brand the agent goes through the device report instead: what failed or was not tested, the read sections the router did not answer, and the router's error codes.
 5. Finally it gives you a desensitized report and the issue link, for you to check and post yourself. The report has a table of results, one row per feature under the names FengSui records verified features by, so that a feature that works can be registered as it is, and a write-up of each one that failed that a developer can fix the driver from.
 6. When the test is done, choose "End test" under Settings → Device: FengSui puts back only what the test turned on and you have not changed since (the agent switches and the token's permissions). The writes stay as they are; if one of them failed, you can turn it off.
 
 While something the test turned on is still on, FengSui reminds you 3 hours after the agent's last test step (`AGENT_TEST_STILL_ON`: in the console's alerts, on Telegram if it is set up, and as a system notification when the console is open in a background browser tab and Browser notifications is turned on in the alerts panel), then once a day. The reminders stop as soon as one of these happens: the test's writes all read back as a match (a write with nothing to read back, such as a USSD code, counts once the router took it); you have seen the reminder in the console's alerts or chosen "Got it" in Telegram; you end the test.
 
-The agent never logs in to the router itself: every request goes through FengSui, which still steps aside when someone logs in to the router's web page. A band or cell lock it makes is covered by the same [3-minute fallback](#safeguards).
+The agent never logs in to the router itself: every request goes through FengSui. It steps aside when the router reports an active admin session. Some firmware cannot reliably detect other sessions. A band or cell lock it makes is covered by the same [3-minute fallback](#safeguards).
 
 <a id="h165-retest"></a>
 

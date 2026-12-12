@@ -181,7 +181,7 @@ describe("the supported devices guide page", () => {
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet/);
     assert.deepEqual(marksOf(en, "soyealink", "B535-333"), marksOf(en, "huawei", "B535-232"), "another maker on the same interface marks the same");
     const notes = en.split('<a id="brand-huawei"></a>')[1]?.split('<a id="brand-brovi"></a>')[0] ?? "";
-    assert.match(notes, /- △ Band lock: locks 4G \(LTE\) bands only; FengSui locks 5G bands on a verified model only \(every model but the H168-383 and H165-383\)\./);
+    assert.match(notes, /- △ Band lock: locks 4G \(LTE\) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui \(every model but the H168-383 and H165-383\)\./);
     assert.match(notes, /- A USB modem connects only in HiLink mode, with its web interface \(E8231, E8372h-153/);
   });
 

@@ -1,4 +1,4 @@
-import { experimentalWrites, reportVerified, unverifiedModel } from "../core/device-access-view.ts";
+import { experimentalWrites, hasReportedFeatures, reportVerified, unverifiedModel } from "../core/device-access-view.ts";
 import { loadAlertsSeen, saveAlertsSeen } from "../core/prefs.ts";
 import { sessionView } from "../core/freshness.ts";
 import { liveStreamPill } from "../core/sse.ts";
@@ -93,7 +93,10 @@ export function mountHeader(ctx: AppContext): void {
     controlsBtn.classList.toggle("sm:inline-flex", noControls);
     if (model === null) return;
     const text = readOnlyBadge.querySelector<HTMLElement>("[data-role=text]");
-    if (text) text.textContent = ctx.t(open.length > 0 ? "dev.unverified_badge" : "dev.no_writes_badge");
+    const partial = hasReportedFeatures(ctx.store.state.scheduler);
+    if (text) text.textContent = ctx.t(partial
+      ? (open.length > 0 ? "dev.partial_badge" : "dev.partial_readonly_badge")
+      : (open.length > 0 ? "dev.unverified_badge" : "dev.no_writes_badge"));
     // A lock only while nothing can be written; else the sign that says "not checked"
     readOnlyBadge.querySelector("use")?.setAttribute("href", open.length > 0 ? "#i-alert" : "#i-lock");
     readOnlyBadge.title = open.length > 0 ? ctx.t("dev.unverified_title", { model, count: open.length }) : ctx.t("dev.no_writes_title", { model });

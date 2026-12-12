@@ -2684,7 +2684,7 @@ describe("the console in a browser", () => {
       // Back on opens the write again on a model nobody verified: asked once, and a "no" leaves it off
       await page.click("#settingsDialog li[data-feature=bandLock] input");
       await page.waitUntil(isOpen("confirmDialog"), "the turn-back-on confirmation");
-      assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Nobody has checked this router \(B535-232\)/);
+      assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Check the status of this write on the B535-232.*FengSui and AI agents can make this write again/);
       await page.click("#confirmCancel");
       await page.waitUntil(`!(${isOpen("confirmDialog")}) && ${row("bandLock", " input")}.checked === false`, "left off");
       assert.equal(other.stack.scheduler.device.writeAccess("bandLock"), "disabled");

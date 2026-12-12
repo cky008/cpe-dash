@@ -199,6 +199,23 @@ describe("experimental gate: by default", () => {
 });
 
 describe("experimental gate: one write left on", () => {
+  it("reports only supported locks and the actual read-back in H165-383 events and audits (#71)", async () => {
+    const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes: {} });
+    const fx = fixture(cpe);
+    try {
+      await fx.core.monitor.identifyDevice();
+      await fx.core.controls.unlockAllLocks();
+      assert.deepEqual(cpe.stats.writes.map(w => w.path), ["/api/net/net-mode"]);
+      const event = fx.applied.at(-1);
+      assert.equal(event?.check?.readback, "match");
+      assert.match(event?.summaryEn ?? "", /locks FengSui supports on this router.*read back: matches/);
+      assert.match(event?.summaryZh ?? "", /烽燧在这台路由器上支持的锁定.*回读一致/);
+      assert.doesNotMatch(event?.summaryEn ?? "", /experimental|every band and cell|full-band/i);
+      assert.doesNotMatch(event?.summaryZh ?? "", /实验性|全部频段|全频段/);
+      assert.equal(fx.audits.at(-1)?.detail, event?.summaryEn);
+    } finally { await fx.cleanup(); }
+  });
+
   it("writes that one, the generic way, and nothing else", async () => {
     const { cpe, fx } = await identified();
     try {

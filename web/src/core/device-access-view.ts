@@ -1,3 +1,4 @@
+import { hasFeatureReports } from "../../../src/firmware.ts";
 import type { ReadSection, SchedulerStatusSnapshot, WriteFeature, WriteFeatureState, WriteResultRecord } from "../../../src/api-contract.ts";
 
 /**
@@ -11,6 +12,19 @@ import type { ReadSection, SchedulerStatusSnapshot, WriteFeature, WriteFeatureSt
 /** The model of a router nobody verified, as the daemon shows it (`?` when it is not plain text); `null` on a verified or unknown one. */
 export function unverifiedModel(scheduler: SchedulerStatusSnapshot | null): string | null {
   return scheduler?.device.writes === "experimental" ? (scheduler.device.model ?? "?") : null;
+}
+
+/** Generic HiLink restores only the LTE band mask, even on a model with a verified band lock. */
+export function unlockTextKeys(scheduler: SchedulerStatusSnapshot | null) {
+  return scheduler?.device.writes === "experimental" && (scheduler.device.family ?? "huawei") === "huawei"
+    ? { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body", done: "ctl.unlock_lte_done" } as const
+    : { label: "ctl.unlock_all", title: "ctl.unlock_title", body: "ctl.unlock_body", done: "ctl.unlock_done" } as const;
+}
+
+/** A partial hardware report changes the wording, never the controls or the model's write permissions. */
+export function hasReportedFeatures(scheduler: SchedulerStatusSnapshot | null): boolean {
+  const device = scheduler?.device;
+  return device?.verification === "unverified-model" && hasFeatureReports(device.family, device.model);
 }
 
 /** Reports settled every feature FengSui does on this model: the console calls it verified, and it is still written as its brand is. */

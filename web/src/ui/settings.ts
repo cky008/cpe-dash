@@ -44,7 +44,7 @@ import {
   tokenFlowText,
   tokenState,
 } from "../core/console-view.ts";
-import { experimentalOffer, experimentalWrites, hasSwitch, readbackTone, reportVerified } from "../core/device-access-view.ts";
+import { experimentalOffer, experimentalWrites, hasReportedFeatures, hasSwitch, readbackTone, reportVerified } from "../core/device-access-view.ts";
 import {
   featureKey,
   READBACK_KEYS,
@@ -575,7 +575,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   const deviceTab = (): HTMLElement => {
     if (device === null) return loading.has("device") ? spinner() : h("div");
     const profile = device.profile;
-    const verdict = verificationNotice(profile, device.verifiedFirmware);
+    const verdict = verificationNotice(profile, device.verifiedFirmware, device.verifiedFeatureReports, device.support?.family);
     let details: HTMLElement | null = null;
     if (profile) {
       const id = profile.identity;
@@ -886,7 +886,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         "div",
         { class: `flex items-center gap-1.5 text-sm ${unverified ? "text-warning" : ""}`, data: { role: "writes" } },
         icon(!unverified ? "unlock" : open.length > 0 ? "alert" : "lock"),
-        writesText(access.writes, open.length, t, reportVerified(ctx.store.state.scheduler))
+        writesText(access.writes, open.length, t, reportVerified(ctx.store.state.scheduler), hasReportedFeatures(ctx.store.state.scheduler))
       ),
       h("ul", { class: "grid grid-cols-1 sm:grid-cols-2 gap-1.5" }, ...reads),
       unverified ? h("p", { class: "text-xs faint" }, t("access_note")) : null
