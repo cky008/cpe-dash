@@ -70,19 +70,19 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "devDependencies": {
     "@tailwindcss/cli": "^4.3.5",
-    "@types/node": "^26.6.11",
+    "@types/node": "^26.6.12",
     "c8": "^12.0.0",
     "daisyui": "^5.8.3",
     "esbuild": "^0.28.2",
-    "oxlint": "1.96.0",
+    "oxlint": "1.97.0",
     "oxlint-tsgolint": "7.0.2009",
-    "tailwindcss": "^4.3.3",
+    "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2"
   },
   "overrides": {
     "test-exclude": {
-      "glob": "^14.0.6",
-      "minimatch": "^11.0.8"
+      "glob": "^15.0.3",
+      "minimatch": "^11.0.12"
     }
   }
 }

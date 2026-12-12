@@ -5,7 +5,7 @@
 # node_modules, no shell scripts, running as the unprivileged `node` user (uid 1000).
 
 # The base image is pinned by digest (a tag can be repointed upstream); Dependabot proposes updates
-FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS build
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS build
 WORKDIR /src
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -18,7 +18,7 @@ COPY LICENSE THIRD_PARTY_NOTICES.md ./
 # The type declarations (.d.ts) are for code importing the package, never for the running daemon
 RUN npm run build && find dist -name '*.d.ts' -delete
 
-FROM node:26-alpine@sha256:6bd9ab43c0ec0190ca7b2d193906cb8b7edf6e7f4afa43ddeccd6452710bffb5 AS runtime
+FROM node:26-alpine@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS runtime
 LABEL org.opencontainers.image.title="cpe-dash (烽燧 FengSui)" \
       org.opencontainers.image.description="Self-hosted 4G / 5G router console: RF telemetry, band/cell locking, SMS centre and MCP server for Huawei, ZTE, TP-Link and more (verified on the Huawei H168-383)" \
       org.opencontainers.image.source="https://github.com/cky008/cpe-dash" \
