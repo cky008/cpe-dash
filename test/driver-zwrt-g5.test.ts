@@ -93,6 +93,33 @@ describe("zte-zwrt on the G5 series", () => {
     const bad = zwrtRouter({ neighborResults: { nr: { cells: ["not a cell"] } } });
     await assert.rejects(bad.client.withSession((s) => s.neighbours()), SectionUnavailableError);
   });
+  it("uses the G5 netinfo neighbor pairs only for a missing or empty radio list (#45)", async () => {
+    const r = zwrtRouter({ neighborResults: { lte: { cells: [{ pci: 211, earfcn: 300, rsrp: -85 }] }, nr: { cells: [] } } });
+    Object.assign(r.netinfo, { lte_neighbor_cell: "142,1850;", nr_neighbor_cell: "bad;142,650000;1008,650000;211,0;" });
+    const rows = await r.client.withSession((s) => s.neighbours());
+    assert.deepEqual(rows?.map((row) => [row.rat, row.pci, row.arfcn, row.rsrpDbm]), [
+      ["LTE", 211, 300, -85], ["NR", 142, 650000, null],
+    ]);
+    assert.equal(methods(r.calls).filter((m) => m === "nwinfo_get_netinfo").length, 1);
+    assert.ok(!methods(r.calls).includes("nwinfo_scan_nbr"));
+
+    const only = zwrtRouter();
+    only.netinfo["nr_neighbor_cell"] = "142,650000,-88;";
+    assert.deepEqual((await only.client.withSession((s) => s.neighbours()))?.map((cell) => [cell.rat, cell.rsrpDbm]), [["NR", null]]);
+    only.netinfo["nr_neighbor_cell"] = "bad";
+    await assert.rejects(only.client.withSession((s) => s.neighbours()), SectionUnavailableError);
+  });
+
+  it("keeps the registered PLMN pair together and preserves the MNC's leading zeros (#45)", () => {
+    const read = (netinfo: Record<string, unknown>) => parseZwrtTelemetry({ info: {}, netinfo, traffic: null, device: null }).plmn;
+    assert.equal(read({ rmcc: 272, rmnc: 1 }), "27201");
+    assert.equal(read({ rmcc: "272", rmnc: "001", mcc: "272", mnc: "02" }), "272001");
+    assert.equal(read({ mcc: "272", mnc: "01" }), "27201");
+    assert.equal(read({ rmcc: "272", mnc: "01" }), null);
+    assert.equal(read({ rmcc: "272", rmnc: "unknown" }), null);
+    assert.equal(read({ rmcc: "000", rmnc: 0 }), null);
+  });
+
   it("leaves LTE untouched on an NR-only request even when all LTE bands are open", async () => {
     const r = zwrtRouter();
     const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);

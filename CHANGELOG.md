@@ -4,6 +4,10 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+- When a ZTE zWRT router returns no nearby cells for one radio, FengSui checks the router’s stored network information for that radio. It also reads operator codes from either pair of fields and restores a missing leading zero in single-digit network codes (#45).
+- On the Huawei H165-383, FengSui waits for the band masks and 5G preference to settle along with the preferred network mode before reporting a mismatch. It sends the change only once (#71).
+
 ## [1.11.4] — 2026-12-12
 
 ### Highlights

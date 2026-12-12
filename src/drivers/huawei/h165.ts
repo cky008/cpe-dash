@@ -62,24 +62,27 @@ export async function h165NetworkMode(session: EphemeralCpeSession, check: Write
     refusal = err;
   }
   // The router can report -1 even as the modem changes networks. Only a settled read can confirm it.
-  const read = (): Promise<string> => session.get(MODE).catch(() => "");
-  let after = refusal ? "" : await read();
-  if (refusal || preferredMode(after) !== mode) {
+  const read = async () => {
+    const after = await session.get(MODE).catch(() => "");
+    const actual = preferredMode(after);
+    const afterOption = getXmlTag(after, "networkOption")?.trim();
+    const afterNetwork = readMask(after, "NetworkBand");
+    const afterLte = readMask(after, "LTEBand");
+    const match = actual === null || !isFiveGOption(afterOption) || afterNetwork === null || afterLte === null
+      ? null
+      : actual === mode && afterOption === option
+        && BigInt("0x" + afterNetwork) === BigInt("0x" + networkBand)
+        && BigInt("0x" + afterLte) === BigInt("0x" + lteBand);
+    return { match, actual, afterOption };
+  };
+  // The mode can arrive before the masks or the 5G preference. Re-read once, never repeat the write.
+  let result = refusal ? null : await read();
+  if (result?.match !== true) {
     await session.waitForRadio(15_000);
-    after = await read();
+    result = await read();
   }
-  const actual = preferredMode(after);
-  const afterOption = getXmlTag(after, "networkOption")?.trim();
-  const afterNetwork = readMask(after, "NetworkBand");
-  const afterLte = readMask(after, "LTEBand");
-  let match: boolean | null = null;
-  if (actual !== null && isFiveGOption(afterOption) && afterNetwork !== null && afterLte !== null) {
-    match = actual === mode && afterOption === option
-      && BigInt("0x" + afterNetwork) === BigInt("0x" + networkBand)
-      && BigInt("0x" + afterLte) === BigInt("0x" + lteBand);
-  }
-  if (refusal && match === false && actual === previous && afterOption === previousOption) throw refusal;
-  settleCheck(check, match);
+  if (refusal && result.match === false && result.actual === previous && result.afterOption === previousOption) throw refusal;
+  settleCheck(check, result.match);
   return { previous: changed ? previous : null, previous5gOption: previousOption };
 }
 

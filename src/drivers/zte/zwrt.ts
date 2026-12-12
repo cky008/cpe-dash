@@ -190,6 +190,14 @@ function dataSwitchOf(call: Record<string, unknown> | null): boolean | null {
   return enable === 1 ? true : enable === 0 ? false : null;
 }
 
+/** G5 firmware can return a numeric MNC. Keep explicit two- and three-digit codes intact. */
+function zwrtPlmn(mcc: unknown, mnc: unknown): string | null {
+  const country = textOf(mcc);
+  const network = textOf(mnc);
+  if (country === "000" || network === null) return null;
+  return plmnOf(country, /^\d$/.test(network) ? "0" + network : network);
+}
+
 /** The netinfo, traffic and device readings of one poll in FengSui's shape. */
 export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netinfo: Record<string, unknown>; traffic: Record<string, unknown> | null; device: Record<string, unknown> | null }): DriverTelemetry {
   const n = (key: string): unknown => parts.netinfo[key];
@@ -246,7 +254,7 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
     softwareVersion: labelOf(parts.info["wa_inner_version"]),
     hardwareVersion: labelOf(parts.info["hardware_version"]),
     operatorName: labelOf(n("network_provider_fullname")) ?? labelOf(n("network_provider")),
-    plmn: plmnOf(n("rmcc"), n("rmnc")),
+    plmn: zwrtPlmn(n("rmcc"), n("rmnc")) ?? zwrtPlmn(n("mcc"), n("mnc")),
     mode,
     status: { roaming: { active: zwrtRoaming(n("simcard_roam")), dataAllowed: null } },
     lte: cellHasData(lte) && mode !== "SA" ? lte : null,
@@ -517,10 +525,15 @@ class ZwrtSession implements DriverSessionHandle {
   async neighbours(): Promise<DriverNeighbour[]> {
     this.#guard();
     let lte = await this.#rpc.cachedNeighbors("LTE", "nwinfo_get_lte_nbr_contents").catch(() => null);
-    const nr = await this.#rpc.cachedNeighbors("NR", "nwinfo_get_nr5g_nbr_contents").catch(() => null);
-    if (lte === null) {
+    let nr = await this.#rpc.cachedNeighbors("NR", "nwinfo_get_nr5g_nbr_contents").catch(() => null);
+    if (!lte?.length || !nr?.length) {
       const net = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo").catch(() => null);
-      lte = zwrtNeighbors("LTE", net?.["lte_neighbor_cell"]);
+      if (!lte?.length) lte = zwrtNeighbors("LTE", net?.["lte_neighbor_cell"]) ?? lte;
+      const pairs = net?.["nr_neighbor_cell"];
+      if (!nr?.length && typeof pairs === "string") {
+        // Only the first two columns of netinfo's NR list are documented.
+        nr = zwrtNeighbors("NR", rowsOf(pairs).map(([pci, arfcn]) => ({ pci, arfcn }))) ?? nr;
+      }
     }
     if (lte === null && nr === null) throw new SectionUnavailableError("The nearby-cell list", null);
     return [...(lte ?? []), ...(nr ?? [])];

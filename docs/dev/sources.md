@@ -1095,3 +1095,11 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 
 - #45 的当日流量在旧报告中为空。MC7500 的接口文档记录了实机上的 `get_wwandst`：`day_rx_bytes` 与 `day_tx_bytes` 合成当日总量，`total_` 是累计，`month_` 是月度；某方向缺失时不把它当零。仍需 B04/B07 复测。
 - #71 报告仅确认 `monitoring/status` 有 `flymode`。[另一款 HiLink 的状态记录](https://github.com/vzakharchenko/huawei-hilink/blob/4387a99639298d2f429b696e49e9df62ed56bff1/README.md)（Apache-2.0）显示已联网时值为 0，未给出 H165 固件开关前后的一对回读。暂不据此增加飞行模式写入或实测登记。[华为关于部分旧型号 5G 下短信的说明](https://consumer.huawei.com/cn/support/content/zh-cn15798975/)给出 LTE 对照的思路，适用清单未含 H165；不能据此认定 #71 的原因是 SA。用同一 SIM、同一接收端，在原厂页和烽燧分别核对收发、必要时比较 LTE。MC8532B 与 MC8512 即使同叫 G5 Pro，固件实现也不能互相当真机证据。
+
+### #45 / #71 复核（2026-12-12）
+
+- [CPEPanel 的邻区显示](https://github.com/academic-cat95/CPEPanel/blob/e5014a9bfd1af13ee41184dae69305a5fe87f7a0/app/src/main/java/com/cpepanel/ui/SignalTab.kt#L124-L143)（MIT，`e5014a9`）补全了第 26 节缺的格式。`nwinfo_get_netinfo` 的 `nr_neighbor_cell` 按分号分行，前两列是 PCI 和 NR-ARFCN，后面的列含义不明。每种网络优先取已有邻区列表，缺失或为空时共用一次网络信息读取，不启动扫描。
+- [zte-cpe-rs 的 G5 TS 字段](https://github.com/1zun4/zte-cpe-rs/blob/120336c80efbb8f4a2e352cc7a76d9319a1dba24/src/g5ts/api/network.rs#L71-L75)（GPL-3.0，`120336c`）将 `rmcc` 和 `rmnc` 读为整数。[中兴面板的运营商显示](https://github.com/papatsonis/zte-advanced-router-panel-ng/blob/a4b80258cb134fd4822fa13c1e6b79e52367051b/zte-advanced-panel-ng.user.js#L4910-L4912)（AGPL-3.0，`a4b8025`）另有 `mcc` 和 `mnc`。烽燧只取完整的一对，单个数字的 MNC 按两位显示，明确给出的三位原样保留。这个读数不用于手动选网。
+- [H165-383 的切换实测](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L471-L514)（Apache-2.0，`797e694`）记录了重新注册期间的延迟。烽燧对首选制式、两个频段掩码和 5G 偏好一起核对。首次读到的值缺失或不一致时沿用同一会话中的 15 秒等待，再读一次。只写一次。部分字段比制式晚更新的情形由模拟测试覆盖，不能据此认定 SP1 固件已经通过复测。
+
+以上只取接口事实。两份报告的实测登记和失败记录都保留。
