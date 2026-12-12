@@ -73,7 +73,7 @@ describe("web core: the router's brand in Settings", () => {
     assert.equal(showsStored(draftOf(null), null), false);
   });
 
-  it("says how detection works, and what FengSui reads and changes on a brand nobody verified, from the brand's facts", () => {
+  it("says how detection works, and what FengSui reads and changes for each brand, from the brand's facts", () => {
     assert.deepEqual(brandNote("auto"), { key: "brand_auto_hint" });
     assert.equal(brandNote("huawei"), null);
     assert.deepEqual(brandNote("pinsu"), { key: "brand_note", reads: ["telemetry"], writes: ["bandLock", "cellLock", "reboot", "networkMode"] });
@@ -90,6 +90,10 @@ describe("web core: the router's brand in Settings", () => {
       assert.ok(!text.includes("{"), locale);
       assert.ok(SETTINGS_TEXT[locale].agent_list_separator.length > 0, "the lists are joined the way the language joins them");
       assert.ok(SETTINGS_TEXT[locale].brand_auto_hint.length > 20);
+      // A brand may include models with device reports, even when other models have none.
+      for (const key of ["brand_note", "ok_result_brand", "fail_unsupported_login_brand", "fail_router_error_brand"] as const) {
+        assert.doesNotMatch(SETTINGS_TEXT[locale][key], /还没有在真机上验证过|has not been verified on a real router/i, key);
+      }
       // The text says how the writes behave today: on by default, never "off by default"
       assert.doesNotMatch(SETTINGS_TEXT[locale].brand_note, /默认关闭|off by default|not available on this brand|还不可用/);
     }

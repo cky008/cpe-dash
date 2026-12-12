@@ -29,7 +29,7 @@ It brings scattered information from the router's own web page onto a single das
 
 ## Supported routers
 
-So far FengSui is verified on the **Huawei 5G CPE Ultra 6 (H168-383, firmware 4.4.0.1)** only. Other Huawei HiLink routers connect as well, and so do routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, and OpenWrt routers with a Quectel or Fibocom module; FengSui tells the brand itself, but none of them was verified on a real device. What FengSui implements for those routers works straight away: you can view the signal, on most brands also SMS and connected devices, and writes such as a band lock or a reboot are on by default, each read back after it is sent; you can turn each one off in the console. The brands and models it may support are listed under [Supported devices](supported-devices.md); which writes are available and how to turn one off is under [Other models and brands](other-routers.md).
+FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). Device reports also confirm 8 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) shows which features have hardware evidence. FengSui detects other Huawei HiLink routers and routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, as well as OpenWrt with Quectel or Fibocom modules. See [Other models and brands](other-routers.md) for available writes and how to turn them off.
 
 ## What it will not do
 

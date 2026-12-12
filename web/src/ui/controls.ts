@@ -6,7 +6,7 @@ import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
 import { type ControlsBlock, controlsBlock } from "../core/controls-block.ts";
-import { experimentalWrites, reportVerified, unconfirmedWrite, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
+import { experimentalWrites, reportVerified, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -164,7 +164,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
   };
 
   /** A lock or an unlock the router took: said here when the live stream, which says it otherwise, is not connected. */
-  const applied = (key: "ctl.lock_done" | "ctl.unlock_done"): void => {
+  const applied = (key: "ctl.lock_done" | "ctl.unlock_done" | "ctl.unlock_lte_done"): void => {
     if (ctx.store.state.sse.state !== "live") ctx.toast(ctx.t(key), "success");
   };
 
@@ -372,20 +372,21 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
   };
 
-  /** Take every lock off, on a model nobody verified (asked first, like every experimental write). */
+  /** Describe the locks this interface can remove before asking for confirmation. */
   const experimentalUnlockButton = (): HTMLButtonElement => {
-    const unlockBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("unlock"), ctx.t("ctl.unlock_all"));
+    const keys = unlockTextKeys(ctx.store.state.scheduler);
+    const unlockBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("unlock"), ctx.t(keys.label));
     unlockBtn.addEventListener("click", () => {
       // A router whose removed cell lock takes effect only later: said before the unlock
       const effect = cellLockEffect(driverFamilyOf(ctx.store.state.scheduler));
       const later = effect === "restart" ? [ctx.t("ctl.unlock_effect_restart")] : effect === "unlock-toggle" ? [ctx.t("ctl.unlock_effect_toggle")] : [];
-      void confirmExperimental(["bandLock", "cellLock"], { title: ctx.t("ctl.unlock_title"), body: [ctx.t("ctl.unlock_body"), ...later], confirmLabel: ctx.t("ctl.unlock_all") }).then((ok) => {
+      void confirmExperimental(["bandLock", "cellLock"], { title: ctx.t(keys.title), body: [ctx.t(keys.body), ...later], confirmLabel: ctx.t(keys.label) }).then((ok) => {
         if (!ok) return;
         runBusy(unlockBtn, async () => {
           try {
             const res = await ctx.api.unlock();
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
-            applied("ctl.unlock_done");
+            applied(keys.done);
             syncSelectionFromLock();
             render();
           } catch (err) {

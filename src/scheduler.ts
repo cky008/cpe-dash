@@ -1314,7 +1314,7 @@ export class MutexSessionScheduler extends EventEmitter {
 
         const resolvedSummary = typeof summary === "function" ? summary(outcome.value) : summary;
         if (resolvedSummary === null) return outcome.value;
-        const suffix = record ? readbackSuffix(record) : { zh: "", en: "" };
+        const suffix = record ? readbackSuffix(record, this.device.actionAccess(actionName) !== "allowed") : { zh: "", en: "" };
         const appliedEvent: ControlAppliedEvent = {
           action: actionName,
           tsIso: resolvedSummary?.lockState?.updatedAtIso ?? new Date().toISOString(),
@@ -1657,18 +1657,19 @@ export function isRefusal(err: unknown): boolean {
   );
 }
 
-/** What a generic write's summary adds: experimental, and how its read-back went. */
-function readbackSuffix(record: WriteResultRecord): { zh: string; en: string } {
+/** The same generic protocol carries both verified and experimental writes. */
+function readbackSuffix(record: WriteResultRecord, experimental: boolean): { zh: string; en: string } {
   const say = (locale: "zh-CN" | "en"): string => {
+    const prefix = experimental ? t(locale, "controls.experimental_prefix") : "";
     const reason = record.reason ? t(locale, readbackReasonKey(record.reason)) : "";
-    if (record.readback === "match") return t(locale, "controls.experimental_match");
-    if (record.readback === "mismatch") return t(locale, "controls.experimental_mismatch", { reason });
-    if (record.readback === "pending") return t(locale, "controls.experimental_pending");
+    if (record.readback === "match") return t(locale, "controls.experimental_match", { prefix });
+    if (record.readback === "mismatch") return t(locale, "controls.experimental_mismatch", { prefix, reason });
+    if (record.readback === "pending") return t(locale, "controls.experimental_pending", { prefix });
     // A write the router took that leaves nothing to read back (a search for networks, an answered USSD code)
-    if (record.readback === "accepted") return t(locale, "controls.experimental_accepted");
+    if (record.readback === "accepted") return t(locale, "controls.experimental_accepted", { prefix });
     // A write that shows nothing either way (a PIN the card refused)
-    if (record.readback === "none") return t(locale, "controls.experimental_none");
-    return t(locale, "controls.experimental_unknown", { reason });
+    if (record.readback === "none") return experimental ? t(locale, "controls.experimental_none") : "";
+    return t(locale, "controls.experimental_unknown", { prefix, reason });
   };
   return { zh: say("zh-CN"), en: say("en") };
 }

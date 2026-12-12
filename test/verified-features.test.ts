@@ -6,7 +6,7 @@ import { DEVICE_FEATURES, isCellularWriteFeature, isStatusReadFeature, FEATURE_C
 import { DeviceAccess } from "../src/device-access.ts";
 import { deviceSupportRow, supportMark, supportedDevicesSection } from "../src/device-catalog.ts";
 import type { SchedulerStatusSnapshot } from "../src/scheduler.ts";
-import { experimentalOffer, experimentalWrites, reportVerified, unconfirmedWrite } from "../web/src/core/device-access-view.ts";
+import { experimentalOffer, experimentalWrites, hasReportedFeatures, reportVerified, unconfirmedWrite } from "../web/src/core/device-access-view.ts";
 import { WRITE_STATE_KEYS, verificationNotice, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 import { UNSUPPORTED_FEATURES, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels } from "../src/firmware.ts";
@@ -29,6 +29,12 @@ const VERIFIED_CLAIMS = [
   "docs/guide/zh/supported-devices.md",
   "docs/guide/en/supported-devices.md",
   "scripts/site-home.ts",
+  "docs/guide/zh/faq.md",
+  "docs/guide/en/faq.md",
+  "docs/guide/zh/sms.md",
+  "docs/guide/en/sms.md",
+  "Dockerfile",
+  "package.json",
   ".github/ISSUE_TEMPLATE/device-report.yml",
 ];
 
@@ -110,6 +116,10 @@ describe("verified features of other models", () => {
     for (const [feature, mark] of Object.entries(marks)) assert.equal(mark, works.includes(feature) ? "✓" : ["battery", "bandLock", "neighbors", "topology"].includes(feature) ? "—" : "?", feature);
     const access = new DeviceAccess({ family: "zte-zwrt" });
     access.see("MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04");
+    const scheduler = { device: access.snapshot() } as SchedulerStatusSnapshot;
+    assert.equal(hasReportedFeatures(scheduler), true);
+    assert.equal(reportVerified(scheduler), false);
+    assert.equal(hasReportedFeatures({ ...scheduler, device: { ...scheduler.device, family: "huawei" } }), false);
     assert.deepEqual((["networkMode", "dataLimit", "operatorSelect", "bandLock"] as const).map((feature) => access.writeState(feature)), ["verified", "verified", "enabled", "enabled"]);
     assert.equal(access.snapshot().verification, "unverified-model", "four features are not the model");
     const row = supportedDevicesSection("zh-CN").split("\n").find((line) => line.startsWith("| G5 Pro (MC8512) |")) ?? "";
@@ -202,8 +212,12 @@ describe("verified features of other models", () => {
     assert.match(en, /Reports confirmed every feature FengSui does on the U60 Pro \(MU5250\), which therefore count as verified too\./);
     assert.match(supportedDevicesSection("zh-CN", all), /U60 Pro \(MU5250\) 上烽燧做的每项功能都有真机报告确认过，也算验证过的型号。/);
     assert.ok(en.split("\n").find((line) => line.startsWith("| U60 Pro (MU5250) |"))?.endsWith("|  |"), "no report link");
-    // Every page that says which routers FengSui is verified on names it (none to name yet)
-    for (const file of VERIFIED_CLAIMS) assert.ok(fs.readFileSync(file, "utf8").includes("H168-383"), `${file}: says which routers FengSui is verified on`);
+    // Firmware and per-feature verification must both be visible on every compatibility page.
+    for (const file of VERIFIED_CLAIMS) {
+      const text = fs.readFileSync(file, "utf8");
+      for (const model of new Set(VERIFIED_FEATURES.map(entry => entry.model))) assert.ok(text.includes(model), `${file}: name ${model} with the scope of its verification`);
+      assert.doesNotMatch(text, /none of them has been verified|nobody has verified it on a real device|仅在.{0,30}H168-383|都没有在真机上验证过/);
+    }
     for (const { model } of reportVerifiedModels()) for (const file of VERIFIED_CLAIMS) assert.ok(fs.readFileSync(file, "utf8").includes(model), `${file}: name ${model} with the verified models`);
   });
 });

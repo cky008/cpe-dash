@@ -173,6 +173,8 @@ describe("the agent test in the Device tab", () => {
         assert.equal(text.includes(locale === "zh" ? "用 probe_router_endpoints 查" : "use probe_router_endpoints to find"), family === "huawei", `${label} ${locale}`);
         assert.ok(text.includes(router.issueUrl) && text.includes(router.model));
       }
+      assert.match(texts.zh, /暂停连接.*登录路由器.*退出.*恢复连接/);
+      assert.match(texts.en, /pause the connection.*sign in to the router.*sign out.*resume the connection/i);
       for (const rule of SAFETY.zh) assert.match(texts.zh, rule, `${label}: ${rule}`);
       for (const rule of SAFETY.en) assert.match(texts.en, rule, `${label}: ${rule}`);
       // The same lines and steps, naming the same tools in the same order, in both languages

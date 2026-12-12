@@ -154,6 +154,7 @@ export type I18nKey =
   | "alerts.firmware_unverified"
   | "alerts.write_readback_mismatch"
   | "alerts.agent_test_still_on"
+  | "controls.experimental_prefix"
   | "controls.experimental_match"
   | "controls.experimental_accepted"
   | "controls.experimental_mismatch"

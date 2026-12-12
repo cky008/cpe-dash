@@ -1054,7 +1054,7 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
       await fx.at(3, "902");
       assert.deepEqual([fx.rollbackArgs, fx.restoreArgs], [[lock.updatedAtIso], [{ lteMask: "4" }]]);
       const rolled = fx.alerts.find((a) => a.code === "LOCK_ROLLED_BACK");
-      assert.match(rolled?.messageEn ?? "", /^The WAN was still down 3 min after a lock on a router FengSui was not verified on, so the band setting from before the lock was written back/);
+      assert.match(rolled?.messageEn ?? "", /^The WAN was still down 3 min after a lock, so the band setting from before the lock was written back/);
       assert.doesNotMatch(`${rolled?.messageEn} ${rolled?.messageZh}`, /agent|智能体/i, "whoever locked: the console, a token, an agent or Telegram");
     } finally {
       await fx.cleanup();
@@ -1097,7 +1097,7 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
       assert.equal(fx.calls.rollback, 0);
       await fx.at(3, "902");
       assert.deepEqual([fx.rollbackArgs, fx.restoreArgs], [[lock.updatedAtIso], [null]]);
-      assert.match(fx.alerts.find((a) => a.code === "LOCK_ROLLED_BACK")?.messageZh ?? "", /未验证的路由器上锁定后 3 分钟 WAN 仍未恢复，已自动解除全部频段与小区锁定/);
+      assert.match(fx.alerts.find((a) => a.code === "LOCK_ROLLED_BACK")?.messageZh ?? "", /锁定后 3 分钟 WAN 仍未恢复，已自动解除烽燧在这台路由器上支持的锁定/);
     } finally {
       await fx.cleanup();
     }

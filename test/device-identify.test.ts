@@ -485,7 +485,13 @@ describe("device identification in the daemon", () => {
     const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "identify_full_token", API_TOKEN_READONLY: "identify_read_token" });
     try {
       const empty = (await (await fx.get("/api/device/profile", "identify_read_token")).json()) as DeviceProfileResponse;
-      assert.deepEqual(empty, { ok: true, profile: null, verifiedFirmware: [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }], support: null });
+      const { verifiedFeatureReports, ...base } = empty;
+      assert.deepEqual(base, { ok: true, profile: null, verifiedFirmware: [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }], support: null });
+      for (const [model, issue, count] of [["H168-383", 3, 4], ["MC8512", 45, 4], ["H165-383", 71, 8]] as const) {
+        const row = verifiedFeatureReports.find(r => r.issue === issue);
+        assert.equal(row?.model, model);
+        assert.equal(new Set(row?.features).size, count);
+      }
 
       await fx.stack.start();
       await fx.waitFor(() => fx.stack.monitor.getDeviceProbe() !== null, "identified after the start");

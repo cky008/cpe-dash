@@ -1,4 +1,5 @@
 import { formatClock, formatCountdown } from "../core/format.ts";
+import { unlockTextKeys } from "../core/device-access-view.ts";
 import { type RebootWatch, lockWatchView, rebootView } from "../core/progress-view.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon } from "./dom.ts";
@@ -33,13 +34,14 @@ export function mountProgress(ctx: AppContext, opts: { refreshStatus(): Promise<
   const undoLabel = h("span");
   undo.append(undoLabel);
   undo.addEventListener("click", () => {
-    void ctx.confirm({ title: ctx.t("ctl.unlock_title"), body: [ctx.t("ctl.unlock_body")], confirmLabel: ctx.t("ctl.unlock_all"), tone: "warning" }).then(async (ok) => {
+    const keys = unlockTextKeys(ctx.store.state.scheduler);
+    void ctx.confirm({ title: ctx.t(keys.title), body: [ctx.t(keys.body)], confirmLabel: ctx.t(keys.label), tone: "warning" }).then(async (ok) => {
       if (!ok) return;
       undo.disabled = true;
       try {
         const res = await ctx.api.unlock();
         ctx.store.update({ lockState: res.lockState }, ["locks"]);
-        ctx.toast(ctx.t("ctl.unlock_done"), "success");
+        ctx.toast(ctx.t(keys.done), "success");
         await opts.refreshStatus();
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");

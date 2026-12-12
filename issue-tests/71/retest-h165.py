@@ -44,9 +44,13 @@ def choice(value, options, missing="not reported"):
 
 
 def timestamp(value):
-    if not isinstance(value, str):
+    # fromisoformat normalizes invalid offsets such as +00:60 on some Python versions.
+    if not isinstance(value, str) or not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)", value, re.ASCII):
         return None
     try:
+        # Use the same millisecond precision as FengSui exports and the standalone Node tool.
+        value = re.sub(r"\.(\d+)", lambda m: "." + (m[1] + "000")[:3], value, count=1)
         dt = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
         return dt.timestamp() if dt.tzinfo else None
     except (ValueError, OverflowError):

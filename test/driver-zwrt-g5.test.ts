@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseZwrtTelemetry, zwrtDecryptField } from "../src/drivers/zte/zwrt.ts";
 import { zwrtScanRows } from "../src/drivers/zte/cellular.ts";
+import { deviceReportOf } from "../src/core.ts";
+import { CellularMcpTools } from "../src/mcp-cellular-tools.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import { cellularOf, daemonOn, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
@@ -108,6 +110,52 @@ describe("zte-zwrt on the G5 series", () => {
     assert.deepEqual((await only.client.withSession((s) => s.neighbours()))?.map((cell) => [cell.rat, cell.rsrpDbm]), [["NR", null]]);
     only.netinfo["nr_neighbor_cell"] = "bad";
     await assert.rejects(only.client.withSession((s) => s.neighbours()), SectionUnavailableError);
+  });
+
+  it("keeps empty lists available without treating them as successful device checks (#45)", async () => {
+    const hosts = { lan: [] as unknown[], wifi: [] as unknown[] };
+    const r = zwrtRouter({ hosts });
+    const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
+    try {
+      await fx.core.monitor.identifyDevice();
+      const results = () => deviceReportOf(fx.core).checks.filter(c => c.feature === "neighbors" || c.feature === "topology").map(c => [c.feature, c.result, c.evidence]);
+      r.netinfo["nr_neighbor_cell"] = "";
+      assert.equal((await fx.core.monitor.refreshNeighbors({ ignoreCooldown: true }))?.totalCount, 0);
+      assert.equal((await fx.core.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts.length, 0);
+      assert.deepEqual(results(), [["neighbors", "untested", "available"], ["topology", "untested", "available"]]);
+      r.netinfo["nr_neighbor_cell"] = "142,650000;";
+      hosts.lan.push({ mac_address: "02:00:5E:10:00:11", hostname: "demo-device" });
+      await fx.core.monitor.refreshNeighbors({ ignoreCooldown: true });
+      await fx.core.monitor.refreshTopology({ ignoreCooldown: true });
+      assert.deepEqual(results(), [["neighbors", "works", "available"], ["topology", "works", "available"]]);
+      delete r.netinfo["nr_neighbor_cell"];
+      await fx.core.monitor.refreshNeighbors({ ignoreCooldown: true });
+      assert.deepEqual(results()[0], ["neighbors", "failed", "unavailable"]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("uses the freshest roaming permission without inferring an active roaming session (#45)", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
+    const r = zwrtRouter();
+    const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
+    try {
+      await fx.core.monitor.identifyDevice();
+      const tools = new CellularMcpTools({ core: fx.core });
+      const poll = await fx.core.monitor.refreshTelemetry({ ignoreCooldown: true });
+      assert.equal(poll?.status?.roaming?.dataAllowed, true);
+      r.state.wwan["roam_enable"] = "0";
+      const current = await tools.execute("get_cellular_settings", { refresh: true });
+      assert.equal((current["cellular"] as { dataRoaming: boolean }).dataRoaming, false);
+      assert.deepEqual(current["roaming"], { active: poll?.status?.roaming?.active ?? null, dataAllowed: false });
+      r.state.wwan["roam_enable"] = "1";
+      // Even if both responses landed in the same millisecond, a background read should use the poll.
+      const next = await fx.core.monitor.refreshTelemetry({ ignoreCooldown: true });
+      assert.deepEqual((await tools.execute("get_cellular_settings", {}))["roaming"], { active: next?.status?.roaming?.active ?? null, dataAllowed: true });
+      t.mock.timers.tick(1000);
+      r.state.wwan["roam_enable"] = "0";
+      await tools.execute("get_cellular_settings", { refresh: true });
+      assert.equal(((await tools.execute("get_cellular_settings", {}))["roaming"] as { dataAllowed: boolean }).dataAllowed, false);
+    } finally { await fx.cleanup(); }
   });
 
   it("keeps the registered PLMN pair together and preserves the MNC's leading zeros (#45)", () => {

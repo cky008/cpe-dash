@@ -11,6 +11,8 @@ describe("README: lock rollback", () => {
     const zh = fs.readFileSync("README.zh-CN.md", "utf8");
     assert.match(en, /once lock rollback is on \(Settings → General → Self-healing, 3 minutes at least; it is off by default\)/);
     assert.match(zh, /开启锁频回滚后（设置 → 常规 → 自愈，最少 3 分钟，默认关闭）/);
+    assert.match(en, /[Rr]ollback needs the router to report (?:its )?WAN status/);
+    assert.match(zh, /回退需要路由器报告联网状态/);
     assert.doesNotMatch(en, /down for 3 minutes is undone automatically/);
     assert.doesNotMatch(zh, /断网 3 分钟，烽燧会自动回退/);
   });

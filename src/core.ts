@@ -84,6 +84,10 @@ export function deviceReportOf(core: FengSuiCore): DeviceReport {
       access: core.scheduler.device.snapshot(),
       writes: core.scheduler.genericWrites,
       statusReads: statusReadsOf(core.monitor.getCachedTelemetry()?.status),
+      listData: {
+        neighbors: (core.monitor.getCachedNeighbors()?.totalCount ?? 0) > 0,
+        topology: (core.monitor.getCachedTopology()?.hosts.length ?? 0) > 0,
+      },
     })
   );
 }

@@ -493,8 +493,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "huawei",
     features: ["bandLock"],
-    zh: "只锁 4G 频段，5G 频段烽燧只在验证过的型号上锁",
-    en: "locks 4G (LTE) bands only; FengSui locks 5G bands on a verified model only",
+    zh: "只锁 4G 频段。华为路由器中，烽燧只在 H168-383 上支持 5G 锁频",
+    en: "locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui",
   },
   {
     family: "huawei",

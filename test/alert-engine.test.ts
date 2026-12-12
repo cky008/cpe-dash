@@ -305,9 +305,9 @@ describe("AlertEngine firmware rule", () => {
       fx.engine.ingestTelemetry(sample({ t: 30_000, model: "H158-381" }));
       fx.engine.ingestTelemetry(sample({ t: 31_000, model: "H158-381", firmware: "1.0.0.9" }));
       assert.deepEqual(fx.codes(), ["FIRMWARE_UNVERIFIED", "FIRMWARE_UNVERIFIED", "MODEL_UNVERIFIED"], "each new build of the verified model, each other model once");
-      assert.match(fx.alerts[2]?.messageEn ?? "", /reports H158-381, a model FengSui was not verified on \(verified: H168-383\)[\s\S]*writes FengSui implements for this model are available by default[\s\S]*sent once and read back[\s\S]*Settings → Device[\s\S]*turns writes off one at a time/);
+      assert.match(fx.alerts[2]?.messageEn ?? "", /reports H158-381[\s\S]*Protocol verification covers H168-383[\s\S]*Settings → Device[\s\S]*writes FengSui implements for this model are available by default[\s\S]*sent once and read back[\s\S]*turn writes off one at a time/);
       assert.doesNotMatch(`${fx.alerts[2]?.messageEn} ${fx.alerts[2]?.messageZh}`, /only reads it|locked by default|只读取它|默认锁定/);
-      assert.match(fx.alerts[2]?.messageZh ?? "", /实现了的写操作默认可用[\s\S]*没有在真机上验证过[\s\S]*逐项关闭/);
+      assert.match(fx.alerts[2]?.messageZh ?? "", /各项实测结果[\s\S]*实现了的写操作默认可用[\s\S]*仍待真机验证[\s\S]*逐项关闭/);
       fx.engine.ingestTelemetry(sample({ t: 35_000 }));
       assert.equal(fx.stateStore.getState().firmwareNotice, null, "verified again: the notice is cleared");
       fx.engine.ingestTelemetry(sample({ t: 40_000, firmware: "" }));

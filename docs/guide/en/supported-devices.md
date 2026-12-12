@@ -1,12 +1,18 @@
 ---
 title: Supported devices
 seoTitle: Supported routers: Huawei, ZTE, TP-Link, D-Link and more
-description: The router FengSui is verified on, what FengSui does on every model the interface notes record, and how a cell turns into ✓.
+description: Verified features by router and firmware, reports for the Huawei H168-383, H165-383 and ZTE MC8512, and support for other models.
 section: Get started
 order: 2
 ---
 
-**So far FengSui is verified on the Huawei H168-383 (firmware 4.4.0.1) only.** Below, by brand, is every model the interface notes record, and what FengSui does on it. On other models, a ✓ marks a feature that someone tested on hardware. See the reports for the [Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71) and the [ZTE G5 Pro](https://github.com/cky008/cpe-dash/issues/45). Supported writes are on by default. You can turn each write off under Settings → Device.
+## Verified devices
+
+- **[Huawei H168-383](https://github.com/cky008/cpe-dash/issues/3)** · Protocol verified on firmware 4.4.0.1. The maintainer’s report also confirms four cellular settings.
+- **[Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71)** · 8 features verified on 4.4.0.1(H1600SP1C983). FengSui supports LTE band locking only on this model. Reading SMS was verified. Sending SMS still needs a retest.
+- **[ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45)** · 4 features verified on BD_FLYMODEMCNMC8512V1.0.0B04. Signal and traffic, SIM status, network mode and the data limit worked. B07 still needs a report.
+
+A ✓ indicates a device check. The Data settings column groups several features under △. Reports confirmed clearing traffic counters on the H165-383 and the data limit on the MC8512. A check on one firmware does not confirm other builds. On the H165-383 and MC8512, you can turn individual writes off under Settings → Device.
 
 You do not need to know which interface your router uses: leave the brand on "Detect automatically" under Settings → Router, and FengSui tells the brand before it signs in. If your model is not listed, try it anyway: models of one brand mostly share an interface, and FengSui works as it does for the brand. How FengSui works on these routers is under [Other models and brands](other-routers.md). Settings → Device in the console shows your router's row of this table.
 
@@ -102,7 +108,7 @@ Notes for this table:
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
 - Build 4.4.0.1(H1600SP1C983) was tested with LTE neighbors and an LTE band lock and unlock. SMS sending failed in both FengSui and the router’s own page. Marking messages read and deleting them were untested. The USSD switch was off and no code was sent (H165-383).
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model but the H168-383 and H165-383).
-- △ Band lock: locks 4G (LTE) bands only; FengSui locks 5G bands on a verified model only (every model but the H168-383 and H165-383).
+- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model but the H168-383 and H165-383).
 - A USB modem connects only in HiLink mode, with its web interface (E8231, E8372h-153, E8372h-320, E8372h-608, E3372, E3372h-153, E3131, E3531 and E5530As-2).
 
 <a id="brand-brovi"></a>
@@ -119,7 +125,7 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
-- △ Band lock: locks 4G (LTE) bands only; FengSui locks 5G bands on a verified model only (every model in this table).
+- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model in this table).
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
@@ -140,7 +146,7 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
-- △ Band lock: locks 4G (LTE) bands only; FengSui locks 5G bands on a verified model only (every model in this table).
+- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model in this table).
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
@@ -162,7 +168,7 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
-- △ Band lock: locks 4G (LTE) bands only; FengSui locks 5G bands on a verified model only (every model in this table).
+- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model in this table).
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).

@@ -29,7 +29,7 @@ export const READ_OPERATIONS = {
       properties: {
         refresh: {
           type: "boolean",
-          description: "true: read the router now, in a short session that steps aside when someone is signed in to its own web page. Omitted or false: the latest 5-second poll (read now when there is none yet).",
+          description: "true: read the router now, in a short session that steps aside if the router reports an active admin session. Omitted or false: the latest 5-second poll (read now when there is none yet).",
         },
       },
       input: flag("refresh"),
@@ -150,7 +150,7 @@ export const READ_OPERATIONS = {
       tool: "get_cpe_session_status",
       title: "Check FengSui's Session With the Router",
       description:
-        "Report how FengSui stands with the router. Use it when a reading comes back empty or a change is refused, to learn why, and before a band or cell lock, to see what FengSui will undo on its own; for the signal use get_cpe_telemetry, for the router's switches get_router_settings. It says whether someone is signed in to the router's own web page (FengSui then steps aside) and how long FengSui's last session held the router's admin seat. It says whether the breaker is open: the router refused the password or locked its login, so FengSui stopped signing in until the owner fixes it. selfHeal says whether a lock is undone when the WAN is still down lockRollback.afterMin minutes later, when an open lock window ends, and how many of the 24-hour WAN redials are spent.",
+        "Report how FengSui stands with the router. Use it when a reading comes back empty or a change is refused, to learn why, and before a band or cell lock, to see what FengSui will undo on its own; for the signal use get_cpe_telemetry, for the router's switches get_router_settings. It says whether the router reported an active admin session (FengSui then steps aside). Some models do not report other sessions. It also says how long FengSui's last session held the router's admin seat. It says whether the breaker is open: the router refused the password or locked its login, so FengSui stopped signing in until the owner fixes it. selfHeal says whether a lock is undone when the WAN is still down lockRollback.afterMin minutes later, when an open lock window ends, and how many of the 24-hour WAN redials are spent.",
       annotations: READ_ONLY,
       properties: { probeLive: { type: "boolean", description: "Also ask the router right now, without a login, whether someone is signed in (Huawei routers only; on another brand the tool answers VALIDATION_ERROR)." } },
       input: flag("probeLive"),

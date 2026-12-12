@@ -3,8 +3,8 @@ import fs from "node:fs";
 import { describe, it } from "node:test";
 
 /**
- * The READMEs and the "other routers" guide pages say FengSui is verified on the H168-383 only so
- * far, and that on other routers the writes it implements are on by default and can be turned off
+ * The READMEs and guide distinguish firmware and per-feature verification. On other routers
+ * the writes FengSui implements are on by default and can be turned off
  * (never that those routers are read-only). The per-model table lives on "Supported devices" alone
  * (test/device-catalog.test.ts), written from the verified list, so no page can drift from it.
  */
@@ -13,7 +13,7 @@ const DOCS = [
   {
     readme: "README.zh-CN.md",
     guide: "docs/guide/zh/other-routers.md",
-    verified: "烽燧目前仅在 H168-383（固件 4.4.0.1）上验证过",
+    verified: "华为 H168-383（固件 4.4.0.1）已通过协议验证",
     writes: "它们默认开着，你可以",
     gone: /写操作默认锁定|只以只读方式工作|逐项打开实验性写入|输入路由器型号/,
     credit: "感谢 [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api)",
@@ -24,7 +24,7 @@ const DOCS = [
   {
     readme: "README.md",
     guide: "docs/guide/en/other-routers.md",
-    verified: "So far FengSui is verified on the H168-383 (firmware 4.4.0.1) only",
+    verified: "FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1)",
     writes: "they are on by default, and you can turn each one off",
     gone: /locked by default|run read-only|What read-only means|type the router model/i,
     credit: "Thanks to [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api)",
@@ -43,7 +43,7 @@ describe("compatibility claims in the READMEs and the guide", () => {
     }
   });
 
-  it("claims the H168-383 only, says the writes FengSui implements are on by default elsewhere, and keeps the credit", () => {
+  it("distinguishes protocol and feature checks, says the writes FengSui implements are on by default elsewhere, and keeps the credit", () => {
     for (const { readme, guide, verified, writes, gone, credit, credits, site } of DOCS) {
       const front = fs.readFileSync(readme, "utf8");
       for (const phrase of [verified, writes, `(${site}docs/acknowledgments/)`]) assert.ok(front.includes(phrase), `${readme}: ${phrase}`);
@@ -52,6 +52,8 @@ describe("compatibility claims in the READMEs and the guide", () => {
       assert.ok(fs.readFileSync(credits, "utf8").includes(credit), `${credits}: ${credit}`);
       for (const file of [readme, guide]) assert.equal(/(感谢|Thanks to) \[[^\]]+\]\(https?:/.test(fs.readFileSync(file, "utf8")), false, `${file}: credits belong on the acknowledgments page`);
       const text = fs.readFileSync(guide, "utf8");
+      assert.ok(text.includes(guide.includes("/zh/") ? "部分功能已验证" : "Partly verified"), guide);
+      assert.doesNotMatch(text, /在没试过的型号上重新放开|opens the write again on a model nobody verified/);
       assert.ok(text.includes("(acknowledgments.md)"), `${guide}: links to the acknowledgments page`);
       for (const phrase of [verified, writes, "DEVICE_UNVERIFIED_READ_ONLY", "DEVICE_WRITE_DISABLED", "WRITE_READBACK_MISMATCH", "DEMO_SCENARIO=unverified", "VERIFIED_FEATURES"]) {
         assert.ok(text.includes(phrase), `${guide}: ${phrase}`);

@@ -172,7 +172,7 @@ export const SMS_OPERATIONS = {
     mcp: {
       tool: "sync_sms",
       title: "Sync SMS From the Router",
-      description: "Read the router's messages into FengSui's encrypted copy now, instead of waiting for the next automatic sync, and return what changed (added, updated, removed). Runs in FengSui's own short session with the router, which steps aside when someone is signed in to the router's own web page. Changes no message on the router.",
+      description: "Read the router's messages into FengSui's encrypted copy now, instead of waiting for the next automatic sync, and return what changed (added, updated, removed). Runs in FengSui's own short session with the router, which steps aside if the router reports an active admin session. Changes no message on the router.",
       annotations: READ_ONLY,
       properties: { mode: { type: "string", enum: ["full", "incremental"], description: "'full' (default) reads every message; 'incremental' only what is new since the last sync." } },
     },

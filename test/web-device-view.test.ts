@@ -56,6 +56,20 @@ const text = (locale: "zh-CN" | "en") => (key: SettingsTextKey, params: Record<s
   SETTINGS_TEXT[locale][key].replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(params, name) ? String(params[name]) : whole));
 
 describe("web core: device view", () => {
+  it("names the tested build and feature count without granting the model full verification", () => {
+    const reports = [{ family: "zte-zwrt" as const, model: "MC8512", softwareVersion: "B04", issue: 45, features: ["telemetry" as const, "simCard" as const] }];
+    const p = profile({ model: "MC8512", softwareVersion: "B07" }, "unverified-model");
+    const result = verificationNotice(p, VERIFIED, reports, "zte-zwrt");
+    assert.equal(result.key, "verification_partial");
+    assert.equal(result.tone, "pending");
+    for (const locale of ["zh-CN", "en"] as const) {
+      const message = text(locale)(result.key, result.params);
+      for (const value of ["MC8512", "B04", "2", "#45"]) assert.ok(message.includes(value), message);
+      assert.ok(!message.includes("B07"), "do not credit a different firmware");
+    }
+    assert.equal(verificationNotice(p, VERIFIED, reports, "huawei").key, "verification_unverified_model");
+    assert.equal(verificationNotice(p, VERIFIED, [], "zte-zwrt").key, "verification_unverified_model");
+  });
   it("opens with the verification state: verified, a new build, an unverified model, or nothing yet", () => {
     assert.deepEqual(verificationNotice(profile(), VERIFIED), { key: "verification_verified", params: { model: "H168-383", firmware: "4.4.0.1(H1006SP19C00)" }, tone: "success" });
     assert.deepEqual(verificationNotice(profile({ softwareVersion: "4.4.0.2(H1006SP20C00)" }, "new-firmware"), VERIFIED), {

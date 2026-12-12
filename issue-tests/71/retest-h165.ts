@@ -22,16 +22,17 @@ const WRITES = [
 ];
 
 export function readReportText(text: string): unknown {
-  const block = /^```json[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/im.exec(text);
+  const source = text.replace(/^\uFEFF/, "");
+  const block = /^```json[ \t]*\r?\n([\s\S]*?)^```[ \t]*\r?$/im.exec(source);
   try {
-    const data: unknown = JSON.parse(block?.[1] ?? text);
+    const data: unknown = JSON.parse(block?.[1] ?? source);
     return record(data).report ?? data;
   } catch { throw new Error("Expected an exported device report (JSON or a Markdown report with a JSON block)."); }
 }
 
 // Device exports use an explicit time zone. Date.parse alone assumes local time and rolls dates like February 30 into March.
 function timestamp(value: unknown): number {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/.test(value)) return NaN;
   const date = value.slice(0, 10);
   const midnight = Date.parse(date + "T00:00:00Z");
   return Number.isFinite(midnight) && new Date(midnight).toISOString().startsWith(date) ? Date.parse(value) : NaN;

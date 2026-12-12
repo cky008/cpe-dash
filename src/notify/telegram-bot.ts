@@ -289,7 +289,7 @@ const TEXT = {
     unknown_command: "未知命令 <code>/{command}</code>，发送 /help 查看用法。",
     sms_disabled: "短信功能未启用（SMS_ENABLED=false）。",
     read_only:
-      "🔒 <b>烽燧不能在这台路由器上改动短信</b>\n\n它是烽燧没有验证过的型号（{model}）：烽燧在这个型号上没有短信写入的实现，或者短信写入已经在控制台「设置 → 设备」关闭。所以不能在这里发短信、标为已读或删除，请在路由器自己的网页上操作；「设置 → 设备」里能看到它是哪一种，也可以报告它的兼容情况。",
+      "🔒 <b>烽燧不能在这台路由器上改动短信</b>\n\n烽燧在 {model} 上没有可用的短信写入接口，或者你已在控制台「设置 → 设备」关闭短信写入。所以不能在这里发短信、标为已读或删除，请在路由器自己的网页上操作；「设置 → 设备」里能看到它是哪一种，也可以报告它的兼容情况。",
     read_only_short: "🔒 烽燧不能在这台路由器（{model}）上改动短信",
     status_no_data: "暂无遥测数据（服务刚启动或正在让位）。",
     status_mode_idle: "空闲",
@@ -484,7 +484,7 @@ const TEXT = {
     unknown_command: "Unknown command <code>/{command}</code>; send /help.",
     sms_disabled: "SMS is disabled (SMS_ENABLED=false).",
     read_only:
-      "🔒 <b>FengSui cannot change SMS on this router</b>\n\nIt is a model FengSui was not verified on ({model}): FengSui has no SMS write for it, or SMS writes are turned off under Settings → Device in the console. So sending, marking read and deleting are not available here; use the router's own web page. Settings → Device shows which of the two it is and can report how the router works.",
+      "🔒 <b>FengSui cannot change SMS on this router</b>\n\nSMS writes are unavailable for the {model} or turned off under Settings → Device. So sending, marking read and deleting are not available here; use the router's own web page. Settings → Device shows which of the two it is and can report how the router works.",
     read_only_short: "🔒 FengSui cannot change SMS on this router ({model})",
     status_no_data: "No telemetry yet (just started or yielding).",
     status_mode_idle: "idle",

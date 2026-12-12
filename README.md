@@ -29,12 +29,12 @@
   <img src="docs/screenshots/dashboard-sujian.webp" alt="The FengSui dashboard" width="100%" />
 </p>
 
-FengSui is a web console that runs on your own NAS or computer and lets you see and manage a 4G / 5G router. Verified on the Huawei H168-383, it also connects to other Huawei models and to ZTE, TP-Link, D-Link and OpenWrt routers, among others. It brings what the router's own web page scatters across many screens onto one dashboard, and adds what that page lacks: history charts, alerts, Telegram notifications, SMS threads and a built-in MCP server for AI agents. Your data stays at home.
+FengSui is a web console that runs on your own NAS or computer and lets you see and manage a 4G / 5G router. Hardware tests cover the Huawei H168-383 and selected features of the Huawei H165-383 and ZTE MC8512. FengSui also connects to TP-Link, D-Link and OpenWrt routers, among others. It brings what the router's own web page scatters across many screens onto one dashboard, and adds what that page lacks: history charts, alerts, Telegram notifications, SMS threads and a built-in MCP server for AI agents. Your data stays at home.
 
 ## What it does
 
 - **Shows your signal**: RSRP, SINR, modulation, transmit power, and the band and bandwidth of every 4G and 5G carrier, refreshed every 5 seconds, with 7 days of history.
-- **Band and cell locks you can undo**: preview a lock before you apply it. Turn on self-healing (Settings → General, or `LOCK_ROLLBACK_AFTER_MIN`) and FengSui takes off a lock that leaves the internet down; on a router model nobody has verified yet, it does so after 3 minutes even with self-healing off.
+- **Band and cell locks you can undo**. Preview the bands or cell before applying a lock. See the rollback conditions under **Writes** below.
 - **SMS** threads, one-click copy for verification codes and contact import. Automatically forward full incoming messages to up to five phone numbers. Messages are stored encrypted on your disk.
 - **Devices and internet access**: see who is connected and how; pause a device's internet access or give it a schedule.
 - **Alerts and Telegram**: get told when the WAN drops, the signal weakens, the router restarts or the SMS box fills up. Read and answer SMS in Telegram.
@@ -74,10 +74,16 @@ You can try the rest in the [live demo](https://cky008.github.io/fengsui-demo/):
 
 ## Compatibility
 
-So far FengSui is verified on the H168-383 (firmware 4.4.0.1) only.
+### Verified devices
 
-- **Other routers**: Other Huawei HiLink routers connect too, and so do routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, and OpenWrt routers with a Quectel or Fibocom module; FengSui tells the brand itself, but none of them has been verified on a real device.
-- **Writes**: On those routers, what FengSui implements works straight away, writes included: they are on by default, and you can turn each one off in the console. Each write is sent once and read back, and once lock rollback is on (Settings → General → Self-healing, 3 minutes at least; it is off by default), a band or cell lock that leaves the internet down is undone automatically.
+- FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). [Report #3](https://github.com/cky008/cpe-dash/issues/3) also confirms four cellular settings.
+- **Huawei H165-383** · [8 features on 4.4.0.1(H1600SP1C983)](https://github.com/cky008/cpe-dash/issues/71). Signal and traffic, LTE neighbors, connected devices, SMS reading, LTE band locking and unlocking, reboot, operator selection and resetting traffic counters. Sending SMS, reconnecting and changing the preferred network mode still need a retest.
+- **ZTE MC8512** · [4 features on BD_FLYMODEMCNMC8512V1.0.0B04](https://github.com/cky008/cpe-dash/issues/45). Signal and traffic, SIM status, network mode and the data limit. Nearby cells, connected devices and band locking still need a retest.
+
+### Other routers and experimental writes
+
+- **Other routers**: Other Huawei HiLink routers connect too, and so do routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, and OpenWrt routers with a Quectel or Fibocom module; FengSui detects the brand automatically. Check the marks for each feature before using it.
+- **Writes**: On those routers, what FengSui implements works straight away, writes included: they are on by default, and you can turn each one off in the console. Each write is sent once and read back. On the H168-383, once lock rollback is on (Settings → General → Self-healing, 3 minutes at least; it is off by default), FengSui undoes locks that leave the internet down. On partially verified and unverified models, it attempts to undo a band or cell lock after three minutes offline even if self-healing is off. Rollback needs the router to report WAN status. Without it, be ready to restore the settings manually.
 - **Help verify more routers**: Device reports from the console help get more routers verified, and you can hand the console's ready-made prompt to an AI agent to run the tests and draft the report.
 - **Details**: Where each brand and model stands is under [Supported devices](https://fengsui.iocky.com/en/docs/supported-devices/), how FengSui works on these routers is under [Other models and brands](https://fengsui.iocky.com/en/docs/other-routers/), and the notes on each brand's models are in the [device reference](docs/dev/device-notes.md); or see it first in the [live demo's other-model mode](https://cky008.github.io/fengsui-demo/?router=other).
 

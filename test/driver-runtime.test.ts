@@ -859,7 +859,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       assert.equal(zwrt.netinfo["nr5g_sa_band_lock"], "78");
       await net.downAfter(lock, 3);
       assert.deepEqual([zwrt.netinfo["lte_band_lock"], zwrt.netinfo["nr5g_sa_band_lock"]], ["", ""], "reset: every band again");
-      assert.match(net.rolledBack(), /every band and cell lock was cleared/);
+      assert.match(net.rolledBack(), /the locks FengSui supports on this router were cleared/);
       assert.equal(fx.core.controls.getPersistedLockState().mode, "unlocked");
     } finally {
       await fx.cleanup();
@@ -876,7 +876,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       const lock = await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
       await net.downAfter(lock, 3);
       assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.modePref], ["1:3:5:7:8:20:28:38:40:41", MODULE_NR_BANDS, "AUTO"], "every band on, as an unlock leaves it");
-      assert.match(net.rolledBack(), /every band and cell lock was cleared/);
+      assert.match(net.rolledBack(), /the locks FengSui supports on this router were cleared/);
 
       // A saved setting with a part that names no band is not half written back either
       const relocked = await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
