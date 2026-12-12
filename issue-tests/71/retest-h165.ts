@@ -29,11 +29,19 @@ export function readReportText(text: string): unknown {
   } catch { throw new Error("Expected an exported device report (JSON or a Markdown report with a JSON block)."); }
 }
 
+// Device exports use an explicit time zone. Date.parse alone assumes local time and rolls dates like February 30 into March.
+function timestamp(value: unknown): number {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return NaN;
+  const date = value.slice(0, 10);
+  const midnight = Date.parse(date + "T00:00:00Z");
+  return Number.isFinite(midnight) && new Date(midnight).toISOString().startsWith(date) ? Date.parse(value) : NaN;
+}
+
 function report(value: unknown) {
   const data = record(value);
   const identity = record(data.identity);
   if (identity.model !== "H165-383") throw new Error("This report must identify the router as H165-383.");
-  const at = typeof data.generatedAtIso === "string" ? Date.parse(data.generatedAtIso) : NaN;
+  const at = timestamp(data.generatedAtIso);
   if (!Number.isFinite(at) || !Array.isArray(data.checks) || !Array.isArray(data.writes)) throw new Error("Incomplete device report.");
   return { data, at, firmware: identity.softwareVersion };
 }
@@ -50,7 +58,7 @@ export function assessReports(latest: unknown, baseline?: unknown) {
     reads[feature] = allowed(check?.result, ["works", "failed", "untested"], "not reported");
   }
   const history = rows(current.data.writes).filter(row => {
-    const time = typeof row.atIso === "string" ? Date.parse(row.atIso) : NaN;
+    const time = timestamp(row.atIso);
     return row.model === "H165-383" && time <= current.at && time > (before?.at ?? -Infinity);
   }).sort((a, b) => Date.parse(String(a.atIso)) - Date.parse(String(b.atIso)));
   function outcome(row: Dict): string {

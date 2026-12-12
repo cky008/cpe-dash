@@ -7,12 +7,46 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 import { promisify } from "node:util";
-import { DEVICE_FEATURES } from "../src/features.ts";
+import { DEVICE_FEATURES, FEATURES } from "../src/features.ts";
 
 const run = promisify(execFile);
 const tool = "issue-tests/45/retest-mc8512.py";
 
 describe("MC8512 owner retest", () => {
+  it("uses only this interval's writes for checks when a baseline is supplied (#45)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mc8512-interval-"));
+    try {
+      const fixture = { identity: { model: "MC8512", softwareVersion: "B04" }, fengsuiVersion: "1.9.6",
+        checks: DEVICE_FEATURES.map(feature => ({ feature, result: "works" })), writes: [] };
+      const before = join(dir, "before.json"), after = join(dir, "after.json");
+      await writeFile(before, JSON.stringify({ ...fixture, generatedAtIso: "2026-01-01T10:00:00Z" }));
+      const record = { model: "MC8512", feature: "bandLock", action: "lock_band", outcome: "applied", readback: "match" };
+      await writeFile(after, JSON.stringify({ ...fixture, generatedAtIso: "2026-01-01T11:00:00Z", writes: [
+        { ...record, atIso: "2026-01-01T10:00:00Z", feature: "networkMode", action: "set_network_mode" },
+        { ...record, atIso: "2026-01-01T11:00:00Z", readback: "mismatch" },
+        { ...record, atIso: "2026-01-01T10:10:00Z" },
+        { ...record, atIso: "2026-01-01T10:15:00Z", feature: "cellLock", action: "lock_cell", model: "H165-383" },
+        { ...record, atIso: "2026-01-01T10:30:00Z", feature: "operatorSelect", action: "scan_operators", readback: "accepted" },
+        { ...record, atIso: "2026-01-01T11:00:01Z" },
+      ] }));
+      const read = async (...extra: string[]) => JSON.parse((await run("python3", [tool, "--report", after, ...extra])).stdout) as { checks: Record<string, string>; writes: string[][] };
+      const compared = await read("--before", before);
+      assert.equal(compared.writes.length, 3);
+      for (const feature of DEVICE_FEATURES) {
+        assert.equal(compared.checks[feature], FEATURES[feature].access === "read" ? "works" : feature === "bandLock" ? "failed" : "untested", feature);
+      }
+      assert.equal((await read()).checks["networkMode"], "works");
+      await writeFile(after, JSON.stringify({ ...fixture, fengsuiVersion: "1.10.0", generatedAtIso: "2026-01-01T11:00:00Z", writes: [
+        { ...record, atIso: "2026-01-01T10:30:00Z", feature: "operatorSelect", action: "scan_operators", readback: "accepted" },
+        { ...record, atIso: "2026-01-01T10:35:00Z" },
+        { ...record, atIso: "2026-01-01T10:45:00Z", readback: "unknown" },
+      ] }));
+      const recent = await read("--before", before, "--lang", "zh");
+      assert.equal(recent.checks["operatorSelect"], "works");
+      assert.equal(recent.checks["bandLock"], "untested");
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it("keeps all feature rows and the order of writes on the same firmware", async () => {
     const dir = await mkdtemp(join(tmpdir(), "mc8512-report-"));
     try {
@@ -65,6 +99,32 @@ describe("MC8512 owner retest", () => {
       await assert.rejects(read());
       assert.equal(redirected, 0);
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); }
+  });
+
+  it("keeps the LTE unlock and mode restore in the MC8512 HAR without revealing cell values (#45)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "mc8512-restore-"));
+    try {
+      const file = join(dir, "restore.har");
+      const rpc = (id: number, method: string, args: object) => ({ id, method: "call", params: ["private", "zte_nwinfo_api", method, args] });
+      const calls = [
+        rpc(1, "nwinfo_lock_lte_cell", { lock_lte_pci: "211", lock_lte_earfcn: "300" }),
+        rpc(2, "nwinfo_lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" }),
+        rpc(3, "nwinfo_reset_band_cell_setting", {}),
+        rpc(4, "nwinfo_set_netselect", { net_select: "WL_AND_5G", unknown: "private" }),
+      ];
+      const replies = calls.map(({ id }) => ({ id, result: [0, {}] })).reverse();
+      await writeFile(file, JSON.stringify({ log: { entries: [{
+        request: { url: "http://cpe.example.com/ubus/", postData: { text: JSON.stringify(calls) } },
+        response: { content: { text: JSON.stringify(replies) } },
+      }] } }));
+      const { stdout } = await run("python3", [tool, "--har", file]);
+      const parsed = JSON.parse(stdout) as { calls: Array<{ method: string; reply: string; clearsLteCell?: boolean }> };
+      assert.deepEqual(parsed.calls.map(c => c.method), calls.map(c => c.params[2]));
+      assert.deepEqual(parsed.calls.map(c => c.clearsLteCell), [false, true, undefined, undefined]);
+      assert.ok(parsed.calls.every(c => c.reply === "ok"));
+      assert.match(stdout, /"net_select"/);
+      assert.doesNotMatch(stdout, /211|300|WL_AND_5G|unknown|private|example\.com/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
   it("pairs batched native reads with their own replies and shares only known fields", async () => {

@@ -12,6 +12,10 @@ Include the firmware and FengSui version. A read-only update can just say which 
 
 只反馈一项就有帮助。请附固件和烽燧版本。只读检查可以只说首选网络制式有哪些选项。如果已测过重拨或切换制式，比较同一固件下操作前后的报告，说明网络是否恢复、原设置是否还原。原厂页面也发不出短信时，跳过发送。请勿公开号码、短信或原始抓包。
 
+Keep the exported dates and time zones intact. Both tools skip writes with missing time zones or invalid dates. They need a valid timestamp on each report to compare the two.
+
+请保留导出文件中的日期和时区。两个脚本都会跳过缺少时区或日期无效的写入记录。比较两份报告时，两份报告本身的导出时间都必须有效。
+
 ## Optional full test
 
 Before `--live`, refresh cellular settings in FengSui or use `get_cellular_settings` with `refresh: true`. The summary flags an empty cache or one older than five minutes. It reports whether the monthly allowance and the data roaming switch were read, keeping the values private.

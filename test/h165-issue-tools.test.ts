@@ -24,6 +24,24 @@ async function outputs(args: string[], token?: string): Promise<string[]> {
 }
 
 describe("the standalone Python and Node tools for issue 71", () => {
+  it("agrees on the baseline boundaries and ignores writes without an unambiguous date (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-dates-"));
+    try {
+      const fixture = { identity: { model: "H165-383", softwareVersion: "test" }, checks: [], writes: [] };
+      const before = join(dir, "before.json"), after = join(dir, "after.json");
+      await writeFile(before, JSON.stringify({ ...fixture, generatedAtIso: "2026-02-28T10:00:00Z" }));
+      const write = { model: "H165-383", feature: "networkMode", action: "set_network_mode", outcome: "applied", readback: "match" };
+      await writeFile(after, JSON.stringify({ ...fixture, generatedAtIso: "2026-03-03T11:00:00Z", writes: [
+        { ...write, atIso: "2026-02-28T11:00:00+01:00" }, { ...write, atIso: "2026-03-01T10:30:00" },
+        { ...write, atIso: "2026-02-30T10:30:00Z" }, { ...write, atIso: "2026-03-03T12:00:00+01:00", readback: "mismatch" },
+      ] }));
+      const [out] = await outputs([after, before]);
+      assert.deepEqual((JSON.parse(out ?? "") as { writeSequence: object }).writeSequence, { networkMode: ["mismatch"] });
+      await writeFile(before, JSON.stringify({ ...fixture, generatedAtIso: "2026-02-28T10:00:00" }));
+      for (const tool of tools) await assert.rejects(exec(tool.command, [...tool.args, after, before]));
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it("agree on all device checks and fresh writes, in either language", async () => {
     const dir = await mkdtemp(join(tmpdir(), "h165-reports-"));
     try {

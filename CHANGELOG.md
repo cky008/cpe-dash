@@ -13,6 +13,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - On the H165-383, cellular settings can now show the router’s monthly allowance. MCP reports the data roaming switch separately from whether the SIM is roaming (#71).
 - ZTE zWRT checks the 5G band as well as the channel and PCI after a cell lock. An unreadable or disappearing cell lock field can no longer confirm an unlock (#45).
 - On Huawei routers using the generic SMS interface, a pending send with an old failure list or conflicting results for the same recipient stays unconfirmed (#71).
+- When you compare two MC8512 reports, the summary counts only writes between the two exports. Both H165-383 tools ignore writes with missing time zones or impossible dates (#45, #71).
+- The MC8512 capture summary now includes the LTE cell unlock request and network mode restore without exposing cell identifiers (#45).
 
 ## [1.11.4] — 2026-12-12
 
