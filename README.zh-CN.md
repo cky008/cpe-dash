@@ -14,6 +14,7 @@
   <a href="https://fengsui.iocky.com/docs/agents/"><img src="https://img.shields.io/badge/MCP-%E5%86%85%E7%BD%AE%E6%9C%8D%E5%8A%A1%E5%99%A8-7C3AED?style=flat-square&logo=modelcontextprotocol&logoColor=white" alt="内置 MCP 服务器，供 AI 智能体使用" /></a>
   <a href="https://glama.ai/mcp/servers/cky008/cpe-dash"><img src="https://glama.ai/mcp/servers/cky008/cpe-dash/badges/score.svg" alt="MCP 服务器的 Glama 评分" /></a>
   <img src="https://img.shields.io/badge/Docker-amd64_|_arm64-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker amd64 和 arm64" />
+  <a href="https://github.com/cky008/cpe-dash/pkgs/container/cpe-dash"><img src="https://img.shields.io/badge/dynamic/regex?url=https://github.com/cky008/cpe-dash/pkgs/container/cpe-dash&search=Total%20downloads%3C%2Fspan%3E%5Cs*%3Ch3%5B%5E%3E%5D*title%3D%22(%5B%5Cd%2C%5D%2B)%22&replace=%241&style=flat-square&label=%E9%95%9C%E5%83%8F%E6%8B%89%E5%8F%96&logo=docker&logoColor=white&color=2496ED" alt="GitHub Container Registry 镜像拉取次数" /></a>
   <img src="https://img.shields.io/badge/%E8%BF%90%E8%A1%8C%E6%97%B6%E4%BE%9D%E8%B5%96-0-black?style=flat-square" alt="零运行时依赖" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF-PolyForm_NC_1.0.0-orange?style=flat-square" alt="PolyForm Noncommercial 1.0.0" /></a>
 </p>

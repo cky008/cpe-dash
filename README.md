@@ -14,6 +14,7 @@
   <a href="https://fengsui.iocky.com/en/docs/agents/"><img src="https://img.shields.io/badge/MCP-built--in_server-7C3AED?style=flat-square&logo=modelcontextprotocol&logoColor=white" alt="Built-in MCP server for AI agents" /></a>
   <a href="https://glama.ai/mcp/servers/cky008/cpe-dash"><img src="https://glama.ai/mcp/servers/cky008/cpe-dash/badges/score.svg" alt="Glama score of the MCP server" /></a>
   <img src="https://img.shields.io/badge/Docker-amd64_|_arm64-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker amd64 and arm64" />
+  <a href="https://github.com/cky008/cpe-dash/pkgs/container/cpe-dash"><img src="https://img.shields.io/badge/dynamic/regex?url=https://github.com/cky008/cpe-dash/pkgs/container/cpe-dash&search=Total%20downloads%3C%2Fspan%3E%5Cs*%3Ch3%5B%5E%3E%5D*title%3D%22(%5B%5Cd%2C%5D%2B)%22&replace=%241&style=flat-square&label=Docker%20pulls&logo=docker&logoColor=white&color=2496ED" alt="Docker pulls on GitHub Container Registry" /></a>
   <img src="https://img.shields.io/badge/runtime_deps-0-black?style=flat-square" alt="No runtime dependencies" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm_NC_1.0.0-orange?style=flat-square" alt="PolyForm Noncommercial 1.0.0" /></a>
 </p>
