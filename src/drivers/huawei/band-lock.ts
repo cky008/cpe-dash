@@ -185,6 +185,8 @@ export interface LockFreqSide {
   mode: number | null;
   /** Each `freq_info`: its band, and the channel and PCI where it names them. */
   entries: Array<{ band: number | null; freq: number | null; pci: number | null }>;
+  /** `all_bands` as the router reports it, trimmed (`null`: the side has no such tag). */
+  allBands: string | null;
 }
 
 /** What `GET /api/net/lock-freq` reports, per side (`null`: the answer has no such side). */
@@ -208,6 +210,7 @@ function lockSide(xml: string, tag: "lte_info" | "nr_info"): LockFreqSide | null
       freq: lockNumber(getXmlTag(info, "freq")),
       pci: lockNumber(getXmlTag(info, "pci")),
     })),
+    allBands: getXmlTag(block, "all_bands")?.trim() ?? null,
   };
 }
 

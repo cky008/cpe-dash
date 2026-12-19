@@ -5,6 +5,7 @@ import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
 import { type BandInput, type RatName, bandsToHexMask, parseBandNumber } from "../../rf-bounds.ts";
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
+import { hexToBands } from "../../band-mask.ts";
 import { ALL_LTE_BANDS, ALL_NR_BANDS } from "../bands.ts";
 import { type LockBandCheck, type LockFreqSide, type LockFreqState, buildNrBandLockXml, buildUnlockAllLocksXml, parseLockFreq } from "./band-lock.ts";
 import { applyCellLock, parseWifi7DbhoJson, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
@@ -97,6 +98,20 @@ function sideBands(side: LockFreqSide | null): number[] | null {
 }
 
 /**
+ * Whether a side's `all_bands` read back names exactly these bands: as the hexadecimal mask FengSui
+ * writes, or as a comma list of band numbers, which other firmware reports (cpe-band-scan on an
+ * H155-381; FengSui cannot tell yet which one a model reads). Left empty or out, it says nothing and
+ * the `freq_info` entries decide.
+ */
+function allBandsAgree(raw: string | null, want: ReadonlyArray<number>): boolean {
+  const text = raw ?? "";
+  if (text === "") return true;
+  const key = [...new Set(want)].sort((a, b) => a - b).join(",");
+  if (/^\d{1,3}(?:,\d{1,3})*$/.test(text) && [...new Set(text.split(",").map(Number))].sort((a, b) => a - b).join(",") === key) return true;
+  return hexToBands(text)?.join(",") === key;
+}
+
+/**
  * The NR bands as a saved setting (`SavedBandSetting.nrMask`): `"all"` when no 5G lock is on, the band
  * mask of a 5G band lock, `null` for a channel or cell lock (no band setting writes it back).
  */
@@ -121,7 +136,7 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
   else {
     const read = sideBands(after.nr);
     const want = [...new Set(nrBands)].sort((a, b) => a - b);
-    settleCheck(check, read !== null && read.join(",") === want.join(","));
+    settleCheck(check, read !== null && read.join(",") === want.join(",") && allBandsAgree(after.nr?.allBands ?? null, want));
   }
   return before;
 }
@@ -149,8 +164,9 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
   } else {
     const entry = side?.entries.length === 1 ? side.entries[0] : undefined;
     const pci = command.pci ?? null;
-    const named = entry !== undefined && entry.band === state.cellLock?.band && entry.freq === command.arfcn && (pci === null || entry.pci === pci);
-    settleCheck(check, side?.mode === (pci === null ? 1 : 2) && named);
+    const band = state.cellLock?.band;
+    const named = entry !== undefined && entry.band === band && entry.freq === command.arfcn && (pci === null || entry.pci === pci);
+    settleCheck(check, side?.mode === (pci === null ? 1 : 2) && named && allBandsAgree(side?.allBands ?? null, band === undefined ? [] : [band]));
   }
   return state;
 }

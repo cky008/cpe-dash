@@ -83,19 +83,19 @@ describe("HiLink shared writes: the bands a lock may name", () => {
     const both = parseLockFreq(
       "<response><lte_info><lock_mode>2</lock_mode><freq_infos><freq_info><band>1</band><freq>300</freq><pci>211</pci></freq_info></freq_infos><all_bands>1</all_bands></lte_info><nr_info><lock_mode>3</lock_mode><freq_infos><freq_info><band>78</band></freq_info><freq_info><band>x</band></freq_info></freq_infos><all_bands>78</all_bands></nr_info></response>"
     );
-    assert.deepEqual(both.lte, { mode: 2, entries: [{ band: 1, freq: 300, pci: 211 }] });
-    assert.deepEqual(both.nr, { mode: 3, entries: [{ band: 78, freq: null, pci: null }, { band: null, freq: null, pci: null }] });
-    assert.deepEqual(parseLockFreq("<response><lte_info><lock_mode></lock_mode><freq_infos></freq_infos></lte_info></response>"), { lte: { mode: null, entries: [] }, nr: null });
+    assert.deepEqual(both.lte, { mode: 2, entries: [{ band: 1, freq: 300, pci: 211 }], allBands: "1" });
+    assert.deepEqual(both.nr, { mode: 3, entries: [{ band: 78, freq: null, pci: null }, { band: null, freq: null, pci: null }], allBands: "78" });
+    assert.deepEqual(parseLockFreq("<response><lte_info><lock_mode></lock_mode><freq_infos></freq_infos></lte_info></response>"), { lte: { mode: null, entries: [], allBands: null }, nr: null });
     assert.deepEqual(parseLockFreq("<response></response>"), { lte: null, nr: null });
   });
 
   it("keeps the 5G setting from before for the rollback: every band, a band lock's mask, nothing after a cell lock", () => {
-    const side = (mode: number, bands: number[]) => ({ mode, entries: bands.map((band) => ({ band, freq: null, pci: null })) });
+    const side = (mode: number, bands: number[]) => ({ mode, entries: bands.map((band) => ({ band, freq: null, pci: null })), allBands: null });
     assert.equal(savedNrMask({ lte: side(0, []), nr: null }), "all");
     assert.equal(savedNrMask({ lte: null, nr: side(0, []) }), "all");
     assert.equal(savedNrMask({ lte: null, nr: side(3, [78, 28]) }), "20000000000008000000");
     assert.equal(savedNrMask({ lte: null, nr: side(2, [78]) }), null);
-    assert.equal(savedNrMask({ lte: null, nr: { mode: 3, entries: [{ band: null, freq: null, pci: null }] } }), null);
+    assert.equal(savedNrMask({ lte: null, nr: { mode: 3, entries: [{ band: null, freq: null, pci: null }], allBands: null } }), null);
   });
 });
 
@@ -171,6 +171,47 @@ describe("HiLink shared writes: locks on net/lock-freq", () => {
     const unknown = newWriteCheck();
     await client.withSession((s) => checkedCellLock(s, unknown, { rat: "LTE", band: 1, arfcn: 300, pci: 211 }, BANDS));
     assert.deepEqual(unknown, { endpoints: ["/api/net/lock-freq"], readback: "unknown", reason: "unreadable" });
+  });
+
+  it("reads all_bands back too: the mask written or the same bands as a list agree, other bands do not", async () => {
+    /** The family router, its lock-freq read-back reporting `allBands` for the 5G side once a write went out. */
+    const reporting = (allBands: string) => {
+      const { cpe, posts } = router();
+      let written = false;
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = init?.method ?? "GET";
+        if (method === "POST" && url.endsWith("/api/net/lock-freq")) written = true;
+        const res = await cpe.fetchImpl(input, init);
+        if (method !== "GET" || !written || !url.endsWith("/api/net/lock-freq")) return res;
+        const text = (await res.text()).replace(/(<nr_info>.*<all_bands>)[^<]*(<\/all_bands>)/, `$1${allBands}$2`);
+        return new Response(text, { headers: res.headers });
+      };
+      return { client: new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl, requestTimeoutMs: 2000 }), posts };
+    };
+    const hexOf78And28 = buildNrBandLockXml([28, 78], BANDS).match(/<nr_info>.*<all_bands>([0-9a-f]+)<\/all_bands>/)?.[1] ?? "";
+    for (const [allBands, readback] of [
+      [hexOf78And28, "match"],
+      [hexOf78And28.toUpperCase(), "match"],
+      ["78,28", "match"],
+      ["", "match"],
+      ["78", "mismatch"],
+      ["4000000", "mismatch"],
+      ["n78", "mismatch"],
+    ] as const) {
+      const { client, posts } = reporting(allBands);
+      const check = newWriteCheck();
+      await client.withSession((s) => checkedNrBandLock(s, check, [78, 28], BANDS));
+      assert.equal(check.readback, readback, `all_bands ${JSON.stringify(allBands)}`);
+      assert.equal(posts().length, 1, "one write either way");
+    }
+    // A cell lock: all_bands names its one band
+    for (const [allBands, readback] of [["78", "match"], ["1", "mismatch"]] as const) {
+      const { client } = reporting(allBands);
+      const check = newWriteCheck();
+      await client.withSession((s) => checkedCellLock(s, check, { rat: "NR", band: 78, arfcn: 650000, pci: 142 }, BANDS));
+      assert.equal(check.readback, readback, `cell lock, all_bands ${allBands}`);
+    }
   });
 
   it("takes every lock on lock-freq off and reads both sides back", async () => {
