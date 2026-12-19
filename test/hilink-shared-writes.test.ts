@@ -404,3 +404,71 @@ describe("HiLink shared writes: the band lock's input on another model", () => {
     assert.deepEqual(validateGenericBandLock({ nrBands: [78] }, null, true), { nr: [78] }, "5G bands alone need no advertised LTE band");
   });
 });
+
+describe("HiLink shared writes: each write sent once, a read-back that fails never fails it", () => {
+  /**
+   * A client on the family mock whose router refuses the POST to `refuse` with `code`, and stops
+   * answering the GET of `unread` once a write went out. Placeholders only.
+   */
+  function faulty(opts: { refuse?: { path: string; code: string }; unread?: string }) {
+    const { cpe, posts } = router();
+    let written = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = init?.method ?? "GET";
+      if (method === "POST" && opts.refuse && url.endsWith(opts.refuse.path)) {
+        // The refusal still counts as a write the router got (`stats.writes`): the mock logs it first
+        await cpe.fetchImpl(input, init);
+        return new Response(`<?xml version="1.0" encoding="UTF-8"?><error><code>${opts.refuse.code}</code><message></message></error>`);
+      }
+      // A write to one of the shared endpoints, not the session's own requests (login, logout)
+      if (method === "POST" && /\/api\/(net|security|wlan|device)\//.test(url)) written = true;
+      if (method === "GET" && written && opts.unread && url.endsWith(opts.unread)) throw new Error("no answer");
+      return await cpe.fetchImpl(input, init);
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl, requestTimeoutMs: 2000 });
+    return { cpe, posts, client };
+  }
+
+  it("sends a refused lock-freq write once: a 5G band lock, a cell lock and the unlock each fail without a second try", async () => {
+    const { client, posts } = faulty({ refuse: { path: "/api/net/lock-freq", code: "100006" } });
+    const band = newWriteCheck();
+    await assert.rejects(client.withSession((s) => checkedNrBandLock(s, band, [78], BANDS)), /100006/);
+    const cell = newWriteCheck();
+    await assert.rejects(client.withSession((s) => checkedCellLock(s, cell, { rat: "NR", band: 78, arfcn: 650000, pci: 142 }, BANDS)), /100006/);
+    const off = newWriteCheck();
+    await assert.rejects(client.withSession((s) => checkedLockFreqUnlock(s, off)), /100006/);
+    assert.deepEqual(posts().map((p) => p.path), ["/api/net/lock-freq", "/api/net/lock-freq", "/api/net/lock-freq"], "one POST per write");
+    // Each check names the endpoint it sent to, and was never settled as a match
+    for (const check of [band, cell, off]) assert.deepEqual([check.endpoints, check.readback], [["/api/net/lock-freq"], "none"]);
+  });
+
+  it("sends a refused switch, Wi-Fi 7 or antenna write once", async () => {
+    for (const [path, run] of [
+      ["/api/security/upnp", (s: EphemeralCpeSession): Promise<unknown> => checkedSecuritySwitches(s, newWriteCheck(), { upnpEnabled: false })],
+      ["/api/wlan/wlandbho", (s: EphemeralCpeSession): Promise<unknown> => checkedWifi7(s, newWriteCheck(), { mloEnable: true })],
+      ["/api/device/antenna_set_type", (s: EphemeralCpeSession): Promise<unknown> => checkedAntennaMode(s, newWriteCheck(), "external")],
+    ] as const) {
+      const { client, posts } = faulty({ refuse: { path, code: "100005" } });
+      await assert.rejects(client.withSession(run), /100005/, path);
+      assert.deepEqual(posts().map((p) => p.path), [path], `${path}: one POST`);
+    }
+  });
+
+  it("records the switches and Wi-Fi 7 as unknown when their read-back does not come, and sends nothing more", async () => {
+    const switches = faulty({ unread: "/api/security/dmz" });
+    const check = newWriteCheck();
+    await switches.client.withSession((s) => checkedSecuritySwitches(s, check, { upnpEnabled: false, dmz: { enabled: false } }));
+    assert.deepEqual(switches.posts().map((p) => p.path), ["/api/security/upnp", "/api/security/dmz"]);
+    // UPnP read back as written, the DMZ not read back: unknown, not a failure and not a match
+    assert.deepEqual(check, { endpoints: ["/api/security/upnp", "/api/security/dmz"], readback: "unknown", reason: "unreadable" });
+    assert.equal(switches.cpe.settings.switches.upnp["UpnpStatus"], "0");
+
+    const wifi = faulty({ unread: "/api/wlan/wlandbho" });
+    const wifiCheck = newWriteCheck();
+    const written = await wifi.client.withSession((s) => checkedWifi7(s, wifiCheck, { mloEnable: true }));
+    assert.equal(written?.mloEnable, true, "the write the router took is reported as written");
+    assert.deepEqual(wifiCheck, { endpoints: ["/api/wlan/wlandbho"], readback: "unknown", reason: "unreadable" });
+    assert.equal(wifi.posts().length, 1);
+  });
+});
