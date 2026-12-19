@@ -30,6 +30,7 @@ import {
   genericSelectOperator,
   genericTrafficReset,
   genericUssd,
+  readLteBands,
   readLteMask,
   readWanRepairBlockerTolerant,
 } from "../../protocols/hilink/generic-writes.ts";
@@ -313,7 +314,10 @@ export class HilinkRouterSession implements RouterSession {
     return await this.#genericUnlock(write, this.#lockRats.length > 0, true);
   }
 
-  /** Take the generic locks off: those on lock-freq (`lockFreq`) and the LTE bands (`lte`), each read back. */
+  /**
+   * Take the generic locks off: those on lock-freq (`lockFreq`) and the LTE bands (`lte`), each read
+   * back. LTE bands left alone stay in the lock state as the router reports them after the unlock.
+   */
   async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean): Promise<PersistedLockState> {
     const parts: WriteCheck[] = [];
     let bands: number[] | "all" = "all";
@@ -327,6 +331,9 @@ export class HilinkRouterSession implements RouterSession {
         const part = newWriteCheck();
         parts.push(part);
         bands = (await genericBandLock(this.#session, part, "all", write.lteBands ?? [])).bands;
+      } else {
+        // A band lock from before a cell lock is still on the router: the state says so, not "unlocked"
+        bands = (await readLteBands(this.#session, write.lteBands ?? []).catch(() => null)) ?? "all";
       }
     } finally {
       mergeWriteChecks(write.check, parts);

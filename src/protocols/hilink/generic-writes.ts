@@ -60,6 +60,12 @@ export async function readLteMask(session: EphemeralCpeSession): Promise<string 
   return lteMask(getXmlTag(await session.get(NET_MODE), "LTEBand"));
 }
 
+/** The LTE bands the router locks now (`"all"`: none locked; `null`: no mask to read). */
+export async function readLteBands(session: EphemeralCpeSession, advertised: ReadonlyArray<number>): Promise<number[] | "all" | null> {
+  const mask = await readLteMask(session);
+  return mask === null ? null : bandsOfMask(mask, advertised);
+}
+
 /** The bands a mask locks: `"all"` for the all-bands mask or one with every advertised band on. */
 function bandsOfMask(mask: string, advertised: ReadonlyArray<number>): number[] | "all" {
   const bands = hexToBands(mask) ?? [];

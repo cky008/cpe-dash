@@ -311,6 +311,22 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("keeps a band lock from before a cell lock in the state when the rollback takes the cell lock off", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      const cell = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso);
+      // Only lock-freq was written: the LTE bands are still locked on the router, and the state says so
+      assert.equal(cpe.stats.writes.at(-1)?.path, "/api/net/lock-freq");
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.lteBands, state.nrBands, state.cellLock], ["band_lock", [1, 3], [], null]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
     const watched: unknown[] = [];
