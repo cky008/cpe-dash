@@ -30,6 +30,7 @@ import {
   genericSelectOperator,
   genericTrafficReset,
   genericUssd,
+  readLteMask,
   readWanRepairBlockerTolerant,
 } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
@@ -229,8 +230,8 @@ export class HilinkRouterSession implements RouterSession {
 
   /**
    * An experimental band lock: the LTE bands (net-mode) and the 5G bands (lock-freq), each read back,
-   * and the band setting from before for the 3-minute rollback: the LTE mask (read by the write, or by
-   * the latest poll when only 5G bands change) and, where 5G
+   * and the band setting from before for the 3-minute rollback: the LTE mask (read by the write, or read
+   * in this session when only 5G bands change, the latest poll's only if that read fails) and, where 5G
    * bands change, the 5G setting, when there is one a band lock can write back (none after a channel or
    * cell lock: the rollback then unlocks). A lock of both is read before either is written (a router
    * whose lock-freq cannot be read writes nothing), and when the router refuses the 5G part after the
@@ -249,7 +250,9 @@ export class HilinkRouterSession implements RouterSession {
     let lteBands: number[] | "all" = "all";
     try {
       if (targets.lte === undefined) {
-        saved = polledLteMask !== null && hexToMask(polledLteMask) !== null ? { lteMask: polledLteMask } : null;
+        const read = await readLteMask(this.#session).catch(() => null);
+        const mask = read ?? polledLteMask;
+        saved = mask !== null && hexToMask(mask) !== null ? { lteMask: mask } : null;
       } else if (targets.nr !== undefined) {
         // Both: the 5G side is read before the LTE bands are written
         await lockFreqBefore(this.#session, "NR");

@@ -287,8 +287,8 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       await fx.core.controls.lockBands({ lteBands: [1], nrBands: "all" });
       const cell = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
       assert.deepEqual(watched, [
-        // Only 5G bands changed: the LTE bands from the latest poll (none yet: nothing to write back, so the rollback unlocks)
-        { mode: "band_lock", saved: null },
+        // Only 5G bands changed: the LTE mask read in the lock's own session, and every 5G band (none locked before)
+        { mode: "band_lock", saved: { lteMask: "200000000800800c5", nrMask: "all" } },
         // The 5G bands from before were a band lock: written back as such
         { mode: "band_lock", saved: { lteMask: "200000000800800c5", nrMask: "20000000000000000000" } },
         { mode: "cell_lock", saved: null },

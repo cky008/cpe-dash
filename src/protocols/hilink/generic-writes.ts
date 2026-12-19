@@ -55,6 +55,11 @@ function lteMask(raw: string | null): string | null {
   return /^[0-9A-Fa-f]{1,32}$/.test(text) ? BigInt(`0x${text}`).toString(16) : null;
 }
 
+/** The LTE mask the router reports now, as A.11 writes it (`null`: none to read). */
+export async function readLteMask(session: EphemeralCpeSession): Promise<string | null> {
+  return lteMask(getXmlTag(await session.get(NET_MODE), "LTEBand"));
+}
+
 /** The bands a mask locks: `"all"` for the all-bands mask or one with every advertised band on. */
 function bandsOfMask(mask: string, advertised: ReadonlyArray<number>): number[] | "all" {
   const bands = hexToBands(mask) ?? [];
