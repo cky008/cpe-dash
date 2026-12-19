@@ -9,7 +9,7 @@ order: 2
 ## 已验证设备
 
 - **[华为 H168-383](https://github.com/cky008/cpe-dash/issues/3)** · 固件 4.4.0.1 已通过协议验证。维护者的报告还确认了 4 项蜂窝设置。
-- **[华为 H165-383](https://github.com/cky008/cpe-dash/issues/71)** · 固件 4.4.0.1(H1600SP1C983) 上烽燧做的每项功能都有真机报告确认，算验证过的型号。这个型号只支持 LTE 锁频。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。
+- **[华为 H165-383](https://github.com/cky008/cpe-dash/issues/71)** · 固件 4.4.0.1(H1600SP1C983) 已验证 14 项，包括短信、LTE 锁频、重拨、移动数据和网络制式。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。5G 锁频、锁小区、路由器开关、Wi-Fi 7、天线和访问控制用的是 H168-383 的请求，还等真机报告。
 - **[中兴 MC8512](https://github.com/cky008/cpe-dash/issues/45)** · 固件 BD_FLYMODEMCNMC8512V1.0.0B04 已验证 4 项，包括信号与流量、SIM 状态、网络制式和流量上限。B07 仍需真机报告。
 
 下表的 ✓ 表示已在真机上验证。「数据设置」合并了多个功能，标为 △ 时也可能有单项实测通过，例如 H165-383 的数据漫游和清零流量统计，以及 MC8512 的流量上限。其他固件仍需单独核对。在 H165-383 和 MC8512 上，可以到「设置 → 设备」逐项关闭写操作。
@@ -21,7 +21,7 @@ order: 2
 <!-- devices:begin -->
 表里的符号：
 
-- **✓ 已验证**：有人在真机上确认过，并已登记进代码（`VERIFIED_FEATURES`）。H168-383 上除了「电池」、「SIM 卡」、「飞行模式」、「网络制式与选网」、「数据设置」、「USSD」这几列（后来加的：读数和其他型号一样按事实标；写入只标在它上面真机核对过、登记过的，其余烽燧在它上面还没有做），全部功能都验证过；它换了别的固件也照常工作，只发一次 `FIRMWARE_UNVERIFIED` 提醒。H165-383 上烽燧做的每项功能都有真机报告确认过，也算验证过的型号。
+- **✓ 已验证**：有人在真机上确认过，并已登记进代码（`VERIFIED_FEATURES`）。H168-383 上除了「电池」、「SIM 卡」、「飞行模式」、「网络制式与选网」、「数据设置」、「USSD」这几列（后来加的：读数和其他型号一样按事实标；写入只标在它上面真机核对过、登记过的，其余烽燧在它上面还没有做），全部功能都验证过；它换了别的固件也照常工作，只发一次 `FIRMWARE_UNVERIFIED` 提醒。
 - **? 等待回报**：烽燧按接口资料实现了，默认开启，还没有人在真机上确认。写入每次只发一次，写后回读核对，可以在「设置 → 设备」逐项关闭。
 - **△ 部分支持或有条件**：条件写在各品牌的表下面。
 - **— 不支持**：路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用。
@@ -41,74 +41,79 @@ order: 2
 | 型号 | 形态 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 实测反馈 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | H168-383 | 室内 CPE | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | △ |  | ✓ | △ | — |  |
-| H165-383 | 室内 CPE | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  | — | △ |  | ✓ | △ | — |  |
-| H158-381 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H158-381) |
-| H155-381 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-381) |
-| H155-382 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-382) |
-| H155-383 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-383) |
-| H153-381 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H153-381) |
-| H138-380 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H138-380) |
-| H122-373 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H122-373) |
-| H112-373 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-373) |
-| H112-372 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-372) |
-| H112-370 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-370) |
-| H352-381 | 室外 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H352-381) |
-| H312-371 | 室外 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H312-371) |
-| N5368X | 室外 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+N5368X) |
-| B818-263 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-263) |
-| B818-260 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-260) |
-| B715s-23c | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B715s-23c) |
-| B628-265 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-265) |
-| B628-350 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-350) |
-| B618s-22d | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-22d) |
-| B618s-65d | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-65d) |
-| B612-233 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612-233) |
-| B612s-25d | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612s-25d) |
-| B535-836 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-836) |
-| B535-232 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-232) |
-| B528s-23a | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B528s-23a) |
-| B525s-23a | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-23a) |
-| B525s-65a | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-65a) |
-| B316-855 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B316-855) |
-| B315s-22 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-22) |
-| B315s-936 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-936) |
-| B311-221 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-221) |
-| B311-521 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-521) |
-| B311As-853 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311As-853) |
-| B311B-853 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311B-853) |
-| B310s-22 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-22) |
-| B310s-927 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-927) |
-| B310As-852 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310As-852) |
-| E5180s-22 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5180s-22) |
-| E5186s-22a | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5186s-22a) |
-| E6888-982 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6888-982) |
-| E6878-370 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-370) |
-| E6878-870 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-870) |
-| E5885Ls-93a | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5885Ls-93a) |
-| E5785-320 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785-320) |
-| E5785Lh-22c | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785Lh-22c) |
-| E5577Cs-321 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5577Cs-321) |
-| E5576-320 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-320) |
-| E5576-855 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-855) |
-| E5573s-320 | 随身路由器 | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5573s-320) |
-| E8231 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8231) |
-| E8372h-153 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-153) |
-| E8372h-320 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-320) |
-| E8372h-608 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-608) |
-| E3372 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372) |
-| E3372h-153 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372h-153) |
-| E3131 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3131) |
-| E3531 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3531) |
-| E5530As-2 | USB 上网卡 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5530As-2) |
+| H165-383 | 室内 CPE | ✓ | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ | △ | △ | — | △ |  | ✓ | △ | — | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H165-383) |
+| H158-381 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H158-381) |
+| H155-381 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-381) |
+| H155-382 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-382) |
+| H155-383 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-383) |
+| H153-381 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H153-381) |
+| H138-380 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H138-380) |
+| H122-373 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H122-373) |
+| H112-373 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-373) |
+| H112-372 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-372) |
+| H112-370 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-370) |
+| H352-381 | 室外 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H352-381) |
+| H312-371 | 室外 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H312-371) |
+| N5368X | 室外 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+N5368X) |
+| B818-263 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-263) |
+| B818-260 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-260) |
+| B715s-23c | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B715s-23c) |
+| B628-265 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-265) |
+| B628-350 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-350) |
+| B618s-22d | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-22d) |
+| B618s-65d | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-65d) |
+| B612-233 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612-233) |
+| B612s-25d | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612s-25d) |
+| B535-836 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-836) |
+| B535-232 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-232) |
+| B528s-23a | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B528s-23a) |
+| B525s-23a | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-23a) |
+| B525s-65a | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-65a) |
+| B316-855 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B316-855) |
+| B315s-22 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-22) |
+| B315s-936 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-936) |
+| B311-221 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-221) |
+| B311-521 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-521) |
+| B311As-853 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311As-853) |
+| B311B-853 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311B-853) |
+| B310s-22 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-22) |
+| B310s-927 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-927) |
+| B310As-852 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310As-852) |
+| E5180s-22 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5180s-22) |
+| E5186s-22a | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5186s-22a) |
+| E6888-982 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6888-982) |
+| E6878-370 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-370) |
+| E6878-870 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-870) |
+| E5885Ls-93a | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5885Ls-93a) |
+| E5785-320 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785-320) |
+| E5785Lh-22c | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785Lh-22c) |
+| E5577Cs-321 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5577Cs-321) |
+| E5576-320 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-320) |
+| E5576-855 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-855) |
+| E5573s-320 | 随身路由器 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5573s-320) |
+| E8231 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8231) |
+| E8372h-153 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-153) |
+| E8372h-320 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-320) |
+| E8372h-608 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-608) |
+| E3372 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372) |
+| E3372h-153 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372h-153) |
+| E3131 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3131) |
+| E3531 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3531) |
+| E5530As-2 | USB 上网卡 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5530As-2) |
 
 这一节的说明：
 
 - — 「电池」：只有随身路由器有电池（H168-383、H165-383、H158-381、H155-381、H155-382、H155-383、H153-381、H138-380、H122-373、H112-373、H112-372、H112-370、H352-381、H312-371、N5368X、B818-263、B818-260、B715s-23c、B628-265、B628-350、B618s-22d、B618s-65d、B612-233、B612s-25d、B535-836、B535-232、B528s-23a、B525s-23a、B525s-65a、B316-855、B315s-22、B315s-936、B311-221、B311-521、B311As-853、B311B-853、B310s-22、B310s-927、B310As-852、E5180s-22、E5186s-22a、E8231、E8372h-153、E8372h-320、E8372h-608、E3372、E3372h-153、E3131、E3531 和 E5530As-2）。
 - △ 「SIM 卡」：只有状态，切换卡槽和 PIN烽燧在这里还没有做（这一节的全部型号）。
 - △ 「数据设置」：只有数据漫游和清零流量统计，接入点（APN）和流量上限烽燧在这里还没有做（这一节的全部型号）。
+- △ 「锁小区」：用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口有答复的型号上提供，4G、5G 按它报告的部分分别提供；也可以只锁频点（除 H168-383 外的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求，只在识别时 UPnP、DMZ 和防火墙的接口都有答复的型号上提供；每个开关连同路由器报告的其他设置一起写回，只改你选的那项（除 H168-383 外的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求（`wlan/wlandbho`），只在识别时这个接口有答复的型号上提供（除 H168-383 外的全部型号）。
+- △ 「路由器开关」：用 H168-383 的编号（自动、内置、外接），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发（除 H168-383 外的全部型号）。
+- △ 「访问控制」：用 H168-383 的请求，只在识别时 Wi-Fi MAC 过滤和设备列表都有答复的型号上提供；设备列表没标出运行烽燧的那台机器时，可能断开设备的改动不发（除 H168-383 外的全部型号）。
 - 实测固件是 4.4.0.1(H1600SP1C983)：附近的基站在 4G 和 5G SA 下都读到了，锁频只测了 4G。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。这个固件关着 USSD（H165-383）。
 - △ 「附近的基站」：烽燧读的是 H168-383 的附近基站接口，路由器没有这个接口时这一项是空的（除 H168-383 和 H165-383 外的全部型号）。
-- △ 「锁频段」：只锁 4G 频段。华为路由器中，烽燧只在 H168-383 上支持 5G 锁频（除 H168-383 和 H165-383 外的全部型号）。
+- △ 「锁频段」：4G 频段从路由器通告的列表里选。5G 锁频用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口报告了 5G 部分的型号上提供（除 H168-383 和 H165-383 外的全部型号）。
 - USB 上网卡要在 HiLink 模式（有网页管理界面）下才能连（E8231、E8372h-153、E8372h-320、E8372h-608、E3372、E3372h-153、E3131、E3531 和 E5530As-2）。
 
 <a id="brand-brovi"></a>
@@ -119,13 +124,18 @@ order: 2
 
 | 型号 | 形态 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 实测反馈 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| H155-380 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-380) |
-| H151-370 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H151-370) |
+| H155-380 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-380) |
+| H151-370 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H151-370) |
 
 这一节的说明：
 
 - △ 「附近的基站」：烽燧读的是 H168-383 的附近基站接口，路由器没有这个接口时这一项是空的（这一节的全部型号）。
-- △ 「锁频段」：只锁 4G 频段。华为路由器中，烽燧只在 H168-383 上支持 5G 锁频（这一节的全部型号）。
+- △ 「锁频段」：4G 频段从路由器通告的列表里选。5G 锁频用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口报告了 5G 部分的型号上提供（这一节的全部型号）。
+- △ 「锁小区」：用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口有答复的型号上提供，4G、5G 按它报告的部分分别提供；也可以只锁频点（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求，只在识别时 UPnP、DMZ 和防火墙的接口都有答复的型号上提供；每个开关连同路由器报告的其他设置一起写回，只改你选的那项（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求（`wlan/wlandbho`），只在识别时这个接口有答复的型号上提供（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的编号（自动、内置、外接），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发（这一节的全部型号）。
+- △ 「访问控制」：用 H168-383 的请求，只在识别时 Wi-Fi MAC 过滤和设备列表都有答复的型号上提供；设备列表没标出运行烽燧的那台机器时，可能断开设备的改动不发（这一节的全部型号）。
 - — 「电池」：只有随身路由器有电池（这一节的全部型号）。
 - △ 「SIM 卡」：只有状态，切换卡槽和 PIN烽燧在这里还没有做（这一节的全部型号）。
 - △ 「数据设置」：只有数据漫游和清零流量统计，接入点（APN）和流量上限烽燧在这里还没有做（这一节的全部型号）。
@@ -138,15 +148,20 @@ order: 2
 
 | 型号 | 形态 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 实测反馈 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| MT5710-CN | 工业网关 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5710-CN) |
-| MH5000-31 | 工业网关 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-31) |
-| MH5000-82M | 工业网关 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-82M) |
-| MT5700M-CN | 模组 | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5700M-CN) |
+| MT5710-CN | 工业网关 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5710-CN) |
+| MH5000-31 | 工业网关 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-31) |
+| MH5000-82M | 工业网关 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-82M) |
+| MT5700M-CN | 模组 | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5700M-CN) |
 
 这一节的说明：
 
 - △ 「附近的基站」：烽燧读的是 H168-383 的附近基站接口，路由器没有这个接口时这一项是空的（这一节的全部型号）。
-- △ 「锁频段」：只锁 4G 频段。华为路由器中，烽燧只在 H168-383 上支持 5G 锁频（这一节的全部型号）。
+- △ 「锁频段」：4G 频段从路由器通告的列表里选。5G 锁频用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口报告了 5G 部分的型号上提供（这一节的全部型号）。
+- △ 「锁小区」：用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口有答复的型号上提供，4G、5G 按它报告的部分分别提供；也可以只锁频点（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求，只在识别时 UPnP、DMZ 和防火墙的接口都有答复的型号上提供；每个开关连同路由器报告的其他设置一起写回，只改你选的那项（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求（`wlan/wlandbho`），只在识别时这个接口有答复的型号上提供（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的编号（自动、内置、外接），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发（这一节的全部型号）。
+- △ 「访问控制」：用 H168-383 的请求，只在识别时 Wi-Fi MAC 过滤和设备列表都有答复的型号上提供；设备列表没标出运行烽燧的那台机器时，可能断开设备的改动不发（这一节的全部型号）。
 - — 「电池」：只有随身路由器有电池（这一节的全部型号）。
 - △ 「SIM 卡」：只有状态，切换卡槽和 PIN烽燧在这里还没有做（这一节的全部型号）。
 - △ 「数据设置」：只有数据漫游和清零流量统计，接入点（APN）和流量上限烽燧在这里还没有做（这一节的全部型号）。
@@ -159,16 +174,21 @@ order: 2
 
 | 型号 | 形态 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 实测反馈 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| B535-333 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-333) |
-| B535-932 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-932) |
-| B628-540 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-540) |
-| SLT869-A51 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SLT869-A51) |
-| SRT873 | 室内 CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT873) |
+| B535-333 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-333) |
+| B535-932 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-932) |
+| B628-540 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-540) |
+| SLT869-A51 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SLT869-A51) |
+| SRT873 | 室内 CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT873) |
 
 这一节的说明：
 
 - △ 「附近的基站」：烽燧读的是 H168-383 的附近基站接口，路由器没有这个接口时这一项是空的（这一节的全部型号）。
-- △ 「锁频段」：只锁 4G 频段。华为路由器中，烽燧只在 H168-383 上支持 5G 锁频（这一节的全部型号）。
+- △ 「锁频段」：4G 频段从路由器通告的列表里选。5G 锁频用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口报告了 5G 部分的型号上提供（这一节的全部型号）。
+- △ 「锁小区」：用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口有答复的型号上提供，4G、5G 按它报告的部分分别提供；也可以只锁频点（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求，只在识别时 UPnP、DMZ 和防火墙的接口都有答复的型号上提供；每个开关连同路由器报告的其他设置一起写回，只改你选的那项（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的请求（`wlan/wlandbho`），只在识别时这个接口有答复的型号上提供（这一节的全部型号）。
+- △ 「路由器开关」：用 H168-383 的编号（自动、内置、外接），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发（这一节的全部型号）。
+- △ 「访问控制」：用 H168-383 的请求，只在识别时 Wi-Fi MAC 过滤和设备列表都有答复的型号上提供；设备列表没标出运行烽燧的那台机器时，可能断开设备的改动不发（这一节的全部型号）。
 - — 「电池」：只有随身路由器有电池（这一节的全部型号）。
 - △ 「SIM 卡」：只有状态，切换卡槽和 PIN烽燧在这里还没有做（这一节的全部型号）。
 - △ 「数据设置」：只有数据漫游和清零流量统计，接入点（APN）和流量上限烽燧在这里还没有做（这一节的全部型号）。

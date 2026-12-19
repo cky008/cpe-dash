@@ -735,7 +735,7 @@ export type AlertCode =
 守护进程识别它连接的是哪台路由器、路由器报告了哪些能力；其他华为型号上哪些通用写入可用，由识别结果决定（见 2.10、2.11）。**对 H168-383 没有任何行为变化**：登录方式、轮询请求与节奏、写操作都不变。
 
 - **何时识别**：守护进程启动后一次（低优先级读会话，排在首轮轮询之后），以及控制台 `POST /api/console/cpe/test` / `POST /api/console/cpe` 的测试会话登录成功后。**不进入 5 秒轮询。** 启动时的识别被跳过（有人登录官方后台、熔断）或失败（连不上）时，等待期间不多发任何请求，之后第一个成功的读会话一结束就以高优先级补做一次，成功为止；连续失败 3 次后停到下次启动或测试连接。
-- **发什么**：同一会话内按顺序发 10 个固定的 GET（清单与理由见 [`protocol.md`](protocol.md) 附录 A.7）；识别出的型号不在验证清单上时，再发实验性写入回读要读的 3 个 GET（`net/net-mode`、`dialup/mobile-dataswitch`、`sms/sms-count`，阶段 3），H168-383 不发。每个最多等 5 秒，不发其他请求；有人登录官方后台时让位跳过，熔断时不登录。
+- **发什么**：同一会话内按顺序发 10 个固定的 GET（清单与理由见 [`protocol.md`](protocol.md) 附录 A.7）；识别出的型号不在验证清单上时，再发实验性写入写前要读、写后回读的 11 个 GET（`net/net-mode`、`dialup/mobile-dataswitch`、`sms/sms-count`，以及沿用 H168-383 请求的锁频锁小区、开关、Wi-Fi 7、天线和访问控制读的 8 个），H168-383 不发。每个最多等 5 秒，整次最多 70 秒（之后的接口不发、记为 `unknown`），不发其他请求；有人登录官方后台时让位跳过，熔断时不登录。
 - **保存**：加密存入 `state.json`。测试连接只在测试的就是当前使用的路由器（地址相同）时更新；保存新连接时采用该次测试的结果；测试其他地址或测试失败都不改动已存的结果。
 
 | 方法与路径 | 调用方 | 响应 |
@@ -747,7 +747,7 @@ export type AlertCode =
 - **`DeviceProfileResponse`**
   - `profile`：第一次识别之前为 null
   - `verifiedFirmware`：通过协议验证的固件。当前为 [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }]
-  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 14 项（#71，两次报告）。只说明该报告确认过的功能。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算；H165-383 上烽燧做的每项功能都已登记，`profile.verification` 为 `report-verified`。
+  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 14 项（#71，两次报告）。只说明该报告确认过的功能。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算。一个型号上烽燧做的每项功能都登记过时，`profile.verification` 为 `report-verified`。H165-383 曾经是这样；之后烽燧在其他 HiLink 型号上加了五项沿用 H168-383 请求的写入，它们还没有报告，所以它现在又是 `unverified-model`。
   - `support`：这台路由器在「支持的设备」表里的那一行（src/device-catalog.ts 的 deviceSupportRow，按闸门所用的品牌与型号算出）；
   - `support`：识别之前为 null。控制台「设置 → 设备」只显示这一行，整张表留在文档站
   - `support.model`：表里的型号名；表里没有这个型号时为 null（按品牌的默认情况，从不回显路由器自报的型号）

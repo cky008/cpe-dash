@@ -6,7 +6,7 @@ import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
 import { type ControlsBlock, controlsBlock } from "../core/controls-block.ts";
-import { experimentalWrites, reportVerified, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
+import { experimentalWrites, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -300,8 +300,9 @@ export function mountControls(ctx: AppContext): { open(): void } {
    * The confirm dialog of a write on a model nobody verified: its own text, then that it was never checked
    * on a real router, unless someone verified it on this model (an unlock: either lock).
    */
-  const confirmExperimental = (features: ReadonlyArray<WriteFeature>, options: Parameters<AppContext["confirm"]>[0]): Promise<boolean> =>
-    ctx.confirm(unconfirmedWrite(ctx.store.state.scheduler, features) ? { ...options, body: [...options.body, ctx.t("ctl.experimental_note")] } : options);
+  // `untested`: part of a write a report verified that the report did not cover (a 5G band lock where only 4G was tested)
+  const confirmExperimental = (features: ReadonlyArray<WriteFeature>, options: Parameters<AppContext["confirm"]>[0], untested = false): Promise<boolean> =>
+    ctx.confirm(untested || unconfirmedWrite(ctx.store.state.scheduler, features) ? { ...options, body: [...options.body, ctx.t("ctl.experimental_note")] } : options);
 
   /**
    * Mobile data off cuts the way back for an owner who reaches FengSui over it, so a word is typed
@@ -318,8 +319,36 @@ export function mountControls(ctx: AppContext): { open(): void } {
   /** On a router that does not say whether it is connected: that nothing undoes a lock that cuts the internet. */
   const blindNote = (): string[] => (reportsConnection(ctx.store.state.telemetry) ? [] : [ctx.t("heal.note_blind")]);
 
-  /** LTE band lock on a model nobody verified: the bands it advertises, no NR band or cell lock. */
-  const experimentalBandSection = (bands: ReadonlyArray<number>): HTMLElement => {
+  /** A band field typed as text (`1, 3, 41`, `n78`, `all`): left empty, that kind stays as the router has it. */
+  const bandField = (rat: "LTE" | "NR", key: "lte" | "nr", placeholder: string): HTMLElement => {
+    const input = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "text", spellcheck: "false", autocomplete: "off", placeholder }, data: { bands: key } });
+    input.value = typedBands[key];
+    // The field's own error line, tied to it, so a screen reader hears why it is marked
+    const error = h("p", { class: "text-xs text-error hidden", attrs: { id: `ctlBandsError-${key}`, "aria-live": "polite" } });
+    input.addEventListener("input", () => {
+      typedBands[key] = input.value;
+      const bad = parseBandText(rat, input.value) === null;
+      input.classList.toggle("input-error", bad);
+      error.textContent = bad ? ctx.t("ctl.bands_invalid", { rat: rat === "LTE" ? "4G" : "5G" }) : "";
+      error.classList.toggle("hidden", !bad);
+      if (bad) {
+        input.setAttribute("aria-invalid", "true");
+        input.setAttribute("aria-describedby", error.id);
+      } else {
+        input.removeAttribute("aria-invalid");
+        input.removeAttribute("aria-describedby");
+      }
+    });
+    return h("label", { class: "block space-y-1" }, h("span", { class: "text-xs font-semibold" }, ctx.t(rat === "LTE" ? "ctl.lte_bands" : "ctl.nr_bands")), input, error);
+  };
+
+  /**
+   * The band lock on another HiLink model: the LTE bands it advertises, and 5G bands typed where its
+   * lock-freq has a 5G part (`nrOpen`). With the band lock off but the cell lock on, only the way back.
+   */
+  const experimentalBandSection = (bands: ReadonlyArray<number>, bandLockOpen: boolean, nrOpen: boolean): HTMLElement => {
+    const current = h("p", { class: "text-xs muted" }, ctx.t("ctl.current", { summary: describeLock(ctx, ctx.store.state.lockState) }));
+    if (!bandLockOpen) return section(withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"), current, h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton()));
     const mask = maskSpan(bands, genericSelected);
     const refreshMask = (): void => {
       paintMask(mask, bands, genericSelected);
@@ -327,16 +356,29 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const applyBtn = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("lock"), ctx.t("ctl.apply_bands"));
     applyBtn.addEventListener("click", () => {
       const lte = selection(bands, genericSelected);
-      if (lte === undefined) {
+      const nr = nrOpen ? parseBandText("NR", typedBands.nr) : undefined;
+      if (nr === null) {
+        ctx.toast(ctx.t("ctl.bands_invalid", { rat: "5G" }), "warning");
+        return;
+      }
+      if (lte === undefined && nr === undefined) {
         ctx.toast(ctx.t("ctl.nothing_selected"), "warning");
         return;
       }
-      const summary = lte === "all" ? ctx.t("ctl.all_bands", { rat: "LTE" }) : lte.map((b) => bandLabel("LTE", b)).join("+");
-      void confirmExperimental(["bandLock"], { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...blindNote()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" }).then((ok) => {
+      const describe = (rat: "LTE" | "NR", value: Array<number> | "all" | undefined): string =>
+        value === undefined ? "" : value === "all" ? ctx.t("ctl.all_bands", { rat }) : value.map((b) => bandLabel(rat, b)).join("+");
+      const summary = [describe("LTE", lte), describe("NR", nr)].filter(Boolean).join(" · ");
+      const body: BandLockRequest = { ...(lte !== undefined ? { lteBands: lte } : {}), ...(nr !== undefined ? { nrBands: nr } : {}) };
+      // No report covers a 5G band lock on another HiLink model yet
+      void confirmExperimental(
+        ["bandLock"],
+        { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...blindNote()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" },
+        nr !== undefined
+      ).then((ok) => {
         if (!ok) return;
         runBusy(applyBtn, async () => {
           try {
-            const res = await ctx.api.bandLock({ lteBands: lte });
+            const res = await ctx.api.bandLock(body);
             ctx.store.update({ lockState: res.lockState }, ["locks"]);
             applied("ctl.lock_done");
           } catch (err) {
@@ -345,7 +387,6 @@ export function mountControls(ctx: AppContext): { open(): void } {
         });
       });
     });
-    const unlockBtn = experimentalUnlockButton();
     const quickAll = (all: boolean): void => {
       genericSelected.clear();
       if (all) for (const b of bands) genericSelected.add(b);
@@ -353,7 +394,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     };
     return section(
       withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"),
-      h("p", { class: "text-xs muted" }, ctx.t("ctl.current", { summary: describeLock(ctx, ctx.store.state.lockState) })),
+      current,
       h(
         "div",
         { class: "flex items-center gap-2 text-xs font-semibold" },
@@ -367,8 +408,9 @@ export function mountControls(ctx: AppContext): { open(): void } {
         )
       ),
       bandGrid("LTE", bands, genericSelected, refreshMask),
-      h("p", { class: "text-[0.6875rem] faint" }, ctx.t("dev.experimental_lte_only")),
-      h("div", { class: "flex gap-2 justify-end" }, unlockBtn, applyBtn)
+      nrOpen ? bandField("NR", "nr", "41, 78") : null,
+      h("p", { class: "text-[0.6875rem] faint" }, ctx.t(nrOpen ? "dev.experimental_nr_typed" : "dev.experimental_lte_only")),
+      h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton(), applyBtn)
     );
   };
 
@@ -406,27 +448,6 @@ export function mountControls(ctx: AppContext): { open(): void } {
   const driverLockSection = (family: DriverFamily, bandLockOpen: boolean): HTMLElement => {
     const current = h("p", { class: "text-xs muted" }, ctx.t("ctl.current", { summary: describeLock(ctx, ctx.store.state.lockState) }));
     if (!bandLockOpen) return section(withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"), current, h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton()));
-    const field = (rat: "LTE" | "NR", key: "lte" | "nr", placeholder: string): HTMLElement => {
-      const input = h("input", { class: "input input-sm rounded-lg w-full num", attrs: { type: "text", spellcheck: "false", autocomplete: "off", placeholder }, data: { bands: key } });
-      input.value = typedBands[key];
-      // The field's own error line, tied to it, so a screen reader hears why it is marked
-      const error = h("p", { class: "text-xs text-error hidden", attrs: { id: `ctlBandsError-${key}`, "aria-live": "polite" } });
-      input.addEventListener("input", () => {
-        typedBands[key] = input.value;
-        const bad = parseBandText(rat, input.value) === null;
-        input.classList.toggle("input-error", bad);
-        error.textContent = bad ? ctx.t("ctl.bands_invalid", { rat: rat === "LTE" ? "4G" : "5G" }) : "";
-        error.classList.toggle("hidden", !bad);
-        if (bad) {
-          input.setAttribute("aria-invalid", "true");
-          input.setAttribute("aria-describedby", error.id);
-        } else {
-          input.removeAttribute("aria-invalid");
-          input.removeAttribute("aria-describedby");
-        }
-      });
-      return h("label", { class: "block space-y-1" }, h("span", { class: "text-xs font-semibold" }, ctx.t(rat === "LTE" ? "ctl.lte_bands" : "ctl.nr_bands")), input, error);
-    };
     const nrShown = locksNrBands(family);
     const applyBtn = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("lock"), ctx.t("ctl.apply_bands"));
     applyBtn.addEventListener("click", () => {
@@ -460,8 +481,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
     return section(
       withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"),
       current,
-      field("LTE", "lte", "1, 3, 41"),
-      nrShown ? field("NR", "nr", "41, 78") : null,
+      bandField("LTE", "lte", "1, 3, 41"),
+      nrShown ? bandField("NR", "nr", "41, 78") : null,
       h("p", { class: "text-[0.6875rem] faint" }, ctx.t("ctl.bands_typed", { example: "1, 3, 41" })),
       h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton(), applyBtn)
     );
@@ -617,6 +638,12 @@ export function mountControls(ctx: AppContext): { open(): void } {
       })
     );
 
+    // Whether antennas are plugged in is the H168-383's to say: another model's answer carries no such state
+    const insertKnown = unverifiedModel(scheduler) === null;
+    // Another model may lack one of the endpoints the settings read takes: say so, not that they are still to be read
+    const settingsGone = noSettings ? unavailableSection(scheduler, "settings") : null;
+    const settingsMissing = (): HTMLElement =>
+      h("p", { class: "text-xs muted" }, settingsGone ? (settingsGone.code ? ctx.t("dev.unavailable_code", { code: settingsGone.code }) : ctx.t("dev.unavailable")) : ctx.t("ctl.settings_waiting"));
     const dmzInput = h("input", { class: "input input-sm rounded-lg num w-36", attrs: { type: "text", inputmode: "decimal", placeholder: "192.168.8.10", "aria-label": ctx.t("ctl.dmz_ip") } });
     dmzInput.value = settings?.dmzIpAddress ?? "";
     dmzInput.disabled = noSettings;
@@ -631,8 +658,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         dmzInput.focus();
         return;
       }
-      void ctx
-        .confirm({
+      void confirmExperimental(["securitySwitches"], {
           title: ctx.t(next ? "ctl.dmz_on_title" : "ctl.dmz_off_title"),
           body: [ctx.t(next ? "ctl.dmz_on_body" : "ctl.dmz_off_body", { ip })],
           confirmLabel: switchAction(ctx, next, ctx.t("ctl.dmz")),
@@ -658,14 +684,13 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const securitySection = section(
       ctx.t("ctl.security"),
       noSettings
-        ? h("p", { class: "text-xs muted" }, ctx.t("ctl.settings_waiting"))
+        ? settingsMissing()
         : h("p", { class: "text-[0.6875rem] faint" }, ctx.t("ctl.settings_captured", { ago: formatAgo(settings.capturedAtMs, ctx.now(), ctx.tr.locale) })),
       readBtn,
       switchRow(
         withHelp(ctx, ctx.t("ctl.upnp"), "upnp"),
         toggle(settings?.upnpEnabled ?? false, noSettings, (next, input) => {
-          void ctx
-            .confirm({
+          void confirmExperimental(["securitySwitches"], {
               title: ctx.t(next ? "ctl.upnp_on_title" : "ctl.upnp_off_title"),
               body: [ctx.t(next ? "ctl.upnp_on_body" : "ctl.upnp_off_body")],
               confirmLabel: switchAction(ctx, next, ctx.t("ctl.upnp")),
@@ -696,8 +721,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           toggle(settings?.firewall[key] ?? false, noSettings, (next, input) => {
             // Switching protection off weakens it; the firewall MAC list can cut devices off (even this host) when on
             const tone = (!next && key !== "wanPortPingSwitch") || (next && key === "macFilterSwitch") ? ("warning" as const) : undefined;
-            void ctx
-              .confirm({
+            void confirmExperimental(["securitySwitches"], {
                 title: ctx.t(next ? conf.onTitle : conf.offTitle),
                 body: [ctx.t(next ? conf.onBody : conf.offBody)],
                 confirmLabel: switchAction(ctx, next, ctx.t(label)),
@@ -725,11 +749,11 @@ export function mountControls(ctx: AppContext): { open(): void } {
 
     const wifiSection = section(
       ctx.t("ctl.wifi7"),
+      settingsGone ? settingsMissing() : null,
       switchRow(
         withHelp(ctx, ctx.t("ctl.mlo"), "mlo"),
         toggle(settings?.wifi7.mloEnable ?? false, noSettings, (next, input) => {
-          void ctx
-            .confirm({
+          void confirmExperimental(["wifi"], {
               title: ctx.t(next ? "ctl.mlo_on_title" : "ctl.mlo_off_title"),
               body: [ctx.t(next ? "ctl.mlo_on_body" : "ctl.mlo_off_body")],
               confirmLabel: switchAction(ctx, next, ctx.t("ctl.mlo")),
@@ -749,8 +773,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       switchRow(
         withHelp(ctx, ctx.t("ctl.dbho"), "dbho"),
         toggle(settings?.wifi7.dbhoEnable ?? false, noSettings, (next, input) => {
-          void ctx
-            .confirm({
+          void confirmExperimental(["wifi"], {
               title: ctx.t(next ? "ctl.dbho_on_title" : "ctl.dbho_off_title"),
               body: [ctx.t(next ? "ctl.dbho_on_body" : "ctl.dbho_off_body")],
               confirmLabel: switchAction(ctx, next, ctx.t("ctl.dbho")),
@@ -771,6 +794,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
 
     const antennaSection = section(
       withHelp(ctx, ctx.t("ctl.antenna"), "antenna"),
+      settingsGone ? settingsMissing() : null,
       h(
         "div",
         { class: "join w-full" },
@@ -779,17 +803,16 @@ export function mountControls(ctx: AppContext): { open(): void } {
           button.disabled = noSettings;
           button.addEventListener("click", () => {
             if (settings?.antenna.mode === mode) return;
-            const a1 = Boolean(settings?.antenna.antenna1Inserted);
-            const a2 = Boolean(settings?.antenna.antenna2Inserted);
+            const a1 = insertKnown && Boolean(settings?.antenna.antenna1Inserted);
+            const a2 = insertKnown && Boolean(settings?.antenna.antenna2Inserted);
             const tone =
-              mode === "external" && !a1 && !a2
+              insertKnown && mode === "external" && !a1 && !a2
                 ? ("warning" as const)
                 : mode === "internal" && (a1 || a2)
                   ? ("warning" as const)
                   : undefined;
             const conf = ANTENNA_CONFIRM[mode];
-            void ctx
-              .confirm({
+            void confirmExperimental(["antenna"], {
                 title: ctx.t(conf.title),
                 body: [ctx.t(conf.body)],
                 confirmLabel: ctx.t(label),
@@ -810,7 +833,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           return button;
         })
       ),
-      settings
+      settings && insertKnown
         ? h(
             "p",
             { class: "text-[0.6875rem] faint" },
@@ -920,10 +943,15 @@ export function mountControls(ctx: AppContext): { open(): void } {
             : h("div", { class: "fs-notice", data: { tone: "pending" } }, icon("alert", "text-warning mt-0.5"), h("span", { class: "text-sm" }, ctx.t("dev.experimental_controls", { model: lockedModel }))),
           h("div", { class: "flex justify-end" }, deviceBtn)
         ),
-        // Another brand's driver locks what is typed; a HiLink model the LTE bands it advertises
+        // Another brand's driver locks what is typed; a HiLink model the LTE bands it advertises, and 5G bands where its lock-freq has a 5G part
         ...(otherBrand !== null && (open.includes("bandLock") || open.includes("cellLock")) ? [driverLockSection(otherBrand, open.includes("bandLock"))] : []),
-        ...(otherBrand === null && open.includes("bandLock") ? [experimentalBandSection(scheduler?.device.lteBands ?? [])] : []),
-        ...(open.includes("antenna") ? [experimentalAntennaSection()] : []),
+        ...(otherBrand === null && (open.includes("bandLock") || open.includes("cellLock"))
+          ? [experimentalBandSection(scheduler?.device.lteBands ?? [], open.includes("bandLock"), (scheduler?.device.lockRats ?? []).includes("NR"))]
+          : []),
+        // A HiLink model with the H168-383's switches gets the H168-383's sections, which read the settings it reports
+        ...(otherBrand === null && open.includes("securitySwitches") ? [securitySection] : []),
+        ...(otherBrand === null && open.includes("wifi") ? [wifiSection] : []),
+        ...(open.includes("antenna") ? [otherBrand === null ? antennaSection : experimentalAntennaSection()] : []),
         ...cellularSection(open),
         ...(open.some((f) => f === "mobileData" || f === "reconnect" || f === "reboot") ? [experimentalSystemSection(open)] : []),
       ];

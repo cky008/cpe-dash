@@ -97,7 +97,8 @@ describe("AI agents testing a model nobody verified", () => {
       assert.match(JSON.stringify(report["report"]), /B535-232/);
       // The report says what each write is on this router: on by default where FengSui implements it
       const access = (report["report"] as { access: { writes: string; features: Record<string, string> } }).access;
-      assert.deepEqual([access.writes, access.features["bandLock"], access.features["cellLock"]], ["experimental", "enabled", "not_implemented"]);
+      // The H168-383's cell lock FengSui offers only where identification found its endpoint: this B535 has none
+      assert.deepEqual([access.writes, access.features["bandLock"], access.features["cellLock"], access.features["simSlot"]], ["experimental", "enabled", "unsupported", "not_implemented"]);
       assert.ok((await fx.tools()).includes("lock_band"), "the write is offered without anyone turning it on");
 
       // Not allowed: not listed, refused by name, nothing changed
@@ -113,13 +114,13 @@ describe("AI agents testing a model nobody verified", () => {
       assert.equal((await fx.call("set_experimental_write", { feature: "bandLock", enabled: false, confirm: true }, ["sms-read"]))["errorCode"], "READ_ONLY_TOKEN");
       assert.equal((await fx.call("set_experimental_write", { feature: "bandLock", enabled: false }))["errorCode"], "CONFIRMATION_REQUIRED");
       assert.equal((await fx.call("set_experimental_write", { feature: "bandLock", enabled: false, model: MODEL, confirm: true }))["errorCode"], "VALIDATION_ERROR", "there is no model to type any more");
-      assert.equal((await fx.call("set_experimental_write", { feature: "wifi", enabled: false, confirm: true }))["errorCode"], "VALIDATION_ERROR", "no brand has a switch for it");
+      assert.equal((await fx.call("set_experimental_write", { feature: "lights", enabled: false, confirm: true }))["errorCode"], "VALIDATION_ERROR", "not a write FengSui has");
       // A switch some brand has, which this router's brand does not implement
-      const antenna = await fx.call("set_experimental_write", { feature: "antenna", enabled: false, confirm: true });
-      assert.deepEqual([antenna["errorCode"], antenna["state"]], ["EXPERIMENTAL_UNAVAILABLE", "not_implemented"]);
-      // A write FengSui has nothing for on this router has no switch
+      const slot = await fx.call("set_experimental_write", { feature: "simSlot", enabled: false, confirm: true });
+      assert.deepEqual([slot["errorCode"], slot["state"]], ["EXPERIMENTAL_UNAVAILABLE", "not_implemented"]);
+      // A write this router lacks what it needs for has no switch either
       const none = await fx.call("set_experimental_write", { feature: "cellLock", enabled: true, confirm: true });
-      assert.deepEqual([none["errorCode"], none["state"]], ["EXPERIMENTAL_UNAVAILABLE", "not_implemented"]);
+      assert.deepEqual([none["errorCode"], none["state"]], ["EXPERIMENTAL_UNAVAILABLE", "unsupported"]);
 
       const off = await fx.call("set_experimental_write", { feature: "bandLock", enabled: false, confirm: true }, ["control"]);
       assert.deepEqual([off["ok"], off["change"], (off["features"] as Record<string, string>)["bandLock"]], [true, `bandLock off for ${MODEL}`, "disabled"]);

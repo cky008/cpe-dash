@@ -9,7 +9,7 @@ order: 2
 ## Verified devices
 
 - **[Huawei H168-383](https://github.com/cky008/cpe-dash/issues/3)** · Protocol verified on firmware 4.4.0.1. The maintainer’s report also confirms four cellular settings.
-- **[Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71)** · Verified by reports on 4.4.0.1(H1600SP1C983): every feature FengSui does on this model worked. Band locking is LTE only here. On the tester’s network, SMS needed the router’s 5G mode set to SA.
+- **[Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71)** · 14 features verified on 4.4.0.1(H1600SP1C983), including SMS, LTE band locking, redial, mobile data and network mode. On the tester’s network, SMS needed the router’s 5G mode set to SA. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control use the H168-383’s requests and still need a report.
 - **[ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45)** · 4 features verified on BD_FLYMODEMCNMC8512V1.0.0B04. Signal and traffic, SIM status, network mode and the data limit worked. B07 still needs a report.
 
 A ✓ indicates a device check. The Data settings column groups several features under △. Reports confirmed data roaming and clearing traffic counters on the H165-383, and the data limit on the MC8512. A check on one firmware does not confirm other builds. On the H165-383 and MC8512, you can turn individual writes off under Settings → Device.
@@ -21,7 +21,7 @@ To see what FengSui looks like on a router nobody verified, open the [live demo'
 <!-- devices:begin -->
 What the marks mean:
 
-- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (`VERIFIED_FEATURES`). Everything is verified on the H168-383 but the Battery, SIM card, Airplane mode, Network mode & operator, Data settings and USSD columns (added later: readings are marked from the facts like any other model, and a write only once it was checked on a real one and recorded; FengSui does not do the others there yet); it also works as usual on another firmware build and warns once with `FIRMWARE_UNVERIFIED`. Reports confirmed every feature FengSui does on the H165-383, which therefore counts as verified too.
+- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (`VERIFIED_FEATURES`). Everything is verified on the H168-383 but the Battery, SIM card, Airplane mode, Network mode & operator, Data settings and USSD columns (added later: readings are marked from the facts like any other model, and a write only once it was checked on a real one and recorded; FengSui does not do the others there yet); it also works as usual on another firmware build and warns once with `FIRMWARE_UNVERIFIED`.
 - **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under Settings → Device.
 - **△ Partly, or with a condition**: the conditions are under each brand's table.
 - **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work.
@@ -41,74 +41,79 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | H168-383 | Indoor CPE | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — | △ |  | ✓ | △ | — |  |
-| H165-383 | Indoor CPE | ✓ | ✓ | ✓ | ✓ | ✓ |  | ✓ | ✓ |  |  | — | △ |  | ✓ | △ | — |  |
-| H158-381 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H158-381) |
-| H155-381 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-381) |
-| H155-382 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-382) |
-| H155-383 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-383) |
-| H153-381 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H153-381) |
-| H138-380 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H138-380) |
-| H122-373 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H122-373) |
-| H112-373 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-373) |
-| H112-372 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-372) |
-| H112-370 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-370) |
-| H352-381 | Outdoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H352-381) |
-| H312-371 | Outdoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H312-371) |
-| N5368X | Outdoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+N5368X) |
-| B818-263 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-263) |
-| B818-260 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-260) |
-| B715s-23c | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B715s-23c) |
-| B628-265 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-265) |
-| B628-350 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-350) |
-| B618s-22d | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-22d) |
-| B618s-65d | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-65d) |
-| B612-233 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612-233) |
-| B612s-25d | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612s-25d) |
-| B535-836 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-836) |
-| B535-232 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-232) |
-| B528s-23a | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B528s-23a) |
-| B525s-23a | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-23a) |
-| B525s-65a | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-65a) |
-| B316-855 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B316-855) |
-| B315s-22 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-22) |
-| B315s-936 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-936) |
-| B311-221 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-221) |
-| B311-521 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-521) |
-| B311As-853 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311As-853) |
-| B311B-853 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311B-853) |
-| B310s-22 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-22) |
-| B310s-927 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-927) |
-| B310As-852 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310As-852) |
-| E5180s-22 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5180s-22) |
-| E5186s-22a | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5186s-22a) |
-| E6888-982 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6888-982) |
-| E6878-370 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-370) |
-| E6878-870 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-870) |
-| E5885Ls-93a | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5885Ls-93a) |
-| E5785-320 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785-320) |
-| E5785Lh-22c | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785Lh-22c) |
-| E5577Cs-321 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5577Cs-321) |
-| E5576-320 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-320) |
-| E5576-855 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-855) |
-| E5573s-320 | Mobile router | ? | △ | ? | ? | △ |  | ? | ? |  |  | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5573s-320) |
-| E8231 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8231) |
-| E8372h-153 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-153) |
-| E8372h-320 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-320) |
-| E8372h-608 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-608) |
-| E3372 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372) |
-| E3372h-153 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372h-153) |
-| E3131 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3131) |
-| E3531 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3531) |
-| E5530As-2 | USB modem | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5530As-2) |
+| H165-383 | Indoor CPE | ✓ | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ | △ | △ | — | △ |  | ✓ | △ | — | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H165-383) |
+| H158-381 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H158-381) |
+| H155-381 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-381) |
+| H155-382 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-382) |
+| H155-383 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-383) |
+| H153-381 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H153-381) |
+| H138-380 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H138-380) |
+| H122-373 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H122-373) |
+| H112-373 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-373) |
+| H112-372 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-372) |
+| H112-370 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H112-370) |
+| H352-381 | Outdoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H352-381) |
+| H312-371 | Outdoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H312-371) |
+| N5368X | Outdoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+N5368X) |
+| B818-263 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-263) |
+| B818-260 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B818-260) |
+| B715s-23c | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B715s-23c) |
+| B628-265 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-265) |
+| B628-350 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-350) |
+| B618s-22d | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-22d) |
+| B618s-65d | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B618s-65d) |
+| B612-233 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612-233) |
+| B612s-25d | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B612s-25d) |
+| B535-836 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-836) |
+| B535-232 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-232) |
+| B528s-23a | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B528s-23a) |
+| B525s-23a | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-23a) |
+| B525s-65a | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B525s-65a) |
+| B316-855 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B316-855) |
+| B315s-22 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-22) |
+| B315s-936 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B315s-936) |
+| B311-221 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-221) |
+| B311-521 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311-521) |
+| B311As-853 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311As-853) |
+| B311B-853 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B311B-853) |
+| B310s-22 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-22) |
+| B310s-927 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310s-927) |
+| B310As-852 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B310As-852) |
+| E5180s-22 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5180s-22) |
+| E5186s-22a | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5186s-22a) |
+| E6888-982 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6888-982) |
+| E6878-370 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-370) |
+| E6878-870 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E6878-870) |
+| E5885Ls-93a | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5885Ls-93a) |
+| E5785-320 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785-320) |
+| E5785Lh-22c | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5785Lh-22c) |
+| E5577Cs-321 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5577Cs-321) |
+| E5576-320 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-320) |
+| E5576-855 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5576-855) |
+| E5573s-320 | Mobile router | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | ? | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5573s-320) |
+| E8231 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8231) |
+| E8372h-153 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-153) |
+| E8372h-320 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-320) |
+| E8372h-608 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E8372h-608) |
+| E3372 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372) |
+| E3372h-153 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3372h-153) |
+| E3131 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3131) |
+| E3531 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E3531) |
+| E5530As-2 | USB modem | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+E5530As-2) |
 
 Notes for this table:
 
 - — Battery: only a mobile router has a battery (H168-383, H165-383, H158-381, H155-381, H155-382, H155-383, H153-381, H138-380, H122-373, H112-373, H112-372, H112-370, H352-381, H312-371, N5368X, B818-263, B818-260, B715s-23c, B628-265, B628-350, B618s-22d, B618s-65d, B612-233, B612s-25d, B535-836, B535-232, B528s-23a, B525s-23a, B525s-65a, B316-855, B315s-22, B315s-936, B311-221, B311-521, B311As-853, B311B-853, B310s-22, B310s-927, B310As-852, E5180s-22, E5186s-22a, E8231, E8372h-153, E8372h-320, E8372h-608, E3372, E3372h-153, E3131, E3531 and E5530As-2).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
+- △ Cell lock: uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too (every model but the H168-383).
+- △ Router switches: uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick (every model but the H168-383).
+- △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model but the H168-383).
+- △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model but the H168-383).
+- △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model but the H168-383).
 - Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. This build has USSD switched off (H165-383).
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model but the H168-383 and H165-383).
-- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model but the H168-383 and H165-383).
+- △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model but the H168-383 and H165-383).
 - A USB modem connects only in HiLink mode, with its web interface (E8231, E8372h-153, E8372h-320, E8372h-608, E3372, E3372h-153, E3131, E3531 and E5530As-2).
 
 <a id="brand-brovi"></a>
@@ -119,13 +124,18 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| H155-380 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-380) |
-| H151-370 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H151-370) |
+| H155-380 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-380) |
+| H151-370 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H151-370) |
 
 Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
-- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model in this table).
+- △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model in this table).
+- △ Cell lock: uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too (every model in this table).
+- △ Router switches: uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick (every model in this table).
+- △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model in this table).
+- △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model in this table).
+- △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model in this table).
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
@@ -138,15 +148,20 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| MT5710-CN | Industrial gateway | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5710-CN) |
-| MH5000-31 | Industrial gateway | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-31) |
-| MH5000-82M | Industrial gateway | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-82M) |
-| MT5700M-CN | Module | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5700M-CN) |
+| MT5710-CN | Industrial gateway | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5710-CN) |
+| MH5000-31 | Industrial gateway | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-31) |
+| MH5000-82M | Industrial gateway | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MH5000-82M) |
+| MT5700M-CN | Module | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MT5700M-CN) |
 
 Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
-- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model in this table).
+- △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model in this table).
+- △ Cell lock: uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too (every model in this table).
+- △ Router switches: uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick (every model in this table).
+- △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model in this table).
+- △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model in this table).
+- △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model in this table).
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
@@ -159,16 +174,21 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| B535-333 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-333) |
-| B535-932 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-932) |
-| B628-540 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-540) |
-| SLT869-A51 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SLT869-A51) |
-| SRT873 | Indoor CPE | ? | △ | ? | ? | △ |  | ? | ? |  |  | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT873) |
+| B535-333 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-333) |
+| B535-932 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B535-932) |
+| B628-540 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+B628-540) |
+| SLT869-A51 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SLT869-A51) |
+| SRT873 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT873) |
 
 Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
-- △ Band lock: locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui (every model in this table).
+- △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model in this table).
+- △ Cell lock: uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too (every model in this table).
+- △ Router switches: uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick (every model in this table).
+- △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model in this table).
+- △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model in this table).
+- △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model in this table).
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).

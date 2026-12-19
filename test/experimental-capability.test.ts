@@ -1,15 +1,16 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { DEVICE_PROBE_PATHS, EXPERIMENTAL_PROBE_PATHS, type ProbeSession, deviceProfileOf, experimentalEvidence, isDeviceProbeResult, probeDevice } from "../src/device-profile.ts";
+import { DEVICE_PROBE_PATHS, EXPERIMENTAL_PROBE_PATHS, PROBE_BUDGET_MS, PROBE_REQUEST_TIMEOUT_MS, type ProbeSession, deviceProfileOf, experimentalEvidence, isDeviceProbeResult, lockFreqRatsOf, probeDevice } from "../src/device-profile.ts";
+import { DEFAULT_SESSION_MAX_HOLD_MS } from "../src/session-errors.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { DEVICE_FEATURES, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES, ROUTER_FAMILIES, ROUTER_FAMILY_FACTS } from "../src/router-family.ts";
 
 /**
- * Multi-model phase 3: what a model nobody verified shows of the writes FengSui could do there once
- * its owner consents. The probe asks three more GETs, only for such a model, and each generic write
- * counts as supported when the probe found the endpoint it reads back, or for a write-only endpoint
- * the module it belongs to. Mocks and placeholders only.
+ * Multi-model phase 3: what a model nobody verified shows of the writes FengSui could do there. The
+ * probe asks more GETs, only for such a model (what the writes read first and read back), and each
+ * generic write counts as supported when the probe found the endpoint it reads back, or for a
+ * write-only endpoint the module it belongs to. Mocks and placeholders only.
  */
 
 const NOW = "2026-11-03T08:00:00.000Z";
@@ -54,6 +55,25 @@ const B535: Readonly<Record<string, string>> = {
   "/api/global/module-switch": "<response><ussd_enabled>1</ussd_enabled><sms_enabled>1</sms_enabled><statistic_enabled>1</statistic_enabled></response>",
 };
 
+/**
+ * A model of the H168-383's web interface (the H165-383 of #71): on top of the B535's, the endpoints
+ * the H168-383's locks, switches and access control read first and read back (placeholders only).
+ */
+const H165: Readonly<Record<string, string>> = {
+  ...B535,
+  "/api/device/information": "<response><DeviceName>H165-383</DeviceName><SoftwareVersion>4.4.0.1(H1600SP1C983)</SoftwareVersion></response>",
+  "/api/net/lock-freq":
+    "<response><lte_info><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands></lte_info><nr_info><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands></nr_info></response>",
+  "/api/security/upnp": "<response><UpnpStatus>1</UpnpStatus></response>",
+  "/api/security/dmz": "<response><DmzStatus>0</DmzStatus><DmzIPAddress></DmzIPAddress></response>",
+  "/api/security/firewall-switch":
+    "<response><FirewallMainSwitch>1</FirewallMainSwitch><FirewallIPFilterSwitch>0</FirewallIPFilterSwitch><FirewallWanPortPingSwitch>1</FirewallWanPortPingSwitch><firewallmacfilterswitch>0</firewallmacfilterswitch><firewallurlfilterswitch>0</firewallurlfilterswitch></response>",
+  "/api/wlan/wlandbho": '{"MloEnable":false,"DbhoEnable":true}',
+  "/api/device/antenna_set_type": "<response><antennasettype>0</antennasettype></response>",
+  "/api/wlan/multi-macfilter-settings-ex": "<response><Ssids><Ssid><Index>0</Index></Ssid></Ssids><wifimacfilterstatus>2</wifimacfilterstatus><enable>0</enable></response>",
+  "/api/system/HostInfo": "[]",
+};
+
 const H168: Readonly<Record<string, string>> = {
   "/api/user/state-login": "<response><State>-1</State><password_type>4</password_type></response>",
   "/api/device/information": "<response><DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1(H1006SP19C00)</SoftwareVersion></response>",
@@ -64,16 +84,32 @@ const without = (bodies: Readonly<Record<string, string>>, ...paths: string[]): 
   Object.fromEntries(Object.entries(bodies).filter(([p]) => !paths.includes(p)));
 
 describe("experimental capability: the probe", () => {
-  it("asks the three GETs of a write's read side only of a model nobody verified, after the fixed list", async () => {
-    assert.deepEqual([...EXPERIMENTAL_PROBE_PATHS], ["/api/net/net-mode", "/api/dialup/mobile-dataswitch", "/api/sms/sms-count"]);
+  it("asks the GETs of a write's read side only of a model nobody verified, after the fixed list", async () => {
+    assert.deepEqual(
+      [...EXPERIMENTAL_PROBE_PATHS],
+      [
+        "/api/net/net-mode",
+        "/api/dialup/mobile-dataswitch",
+        "/api/sms/sms-count",
+        "/api/net/lock-freq",
+        "/api/security/upnp",
+        "/api/security/dmz",
+        "/api/security/firewall-switch",
+        "/api/wlan/wlandbho",
+        "/api/device/antenna_set_type",
+        "/api/wlan/multi-macfilter-settings-ex",
+        "/api/system/HostInfo",
+      ]
+    );
     for (const p of EXPERIMENTAL_PROBE_PATHS) assert.ok(!(DEVICE_PROBE_PATHS as ReadonlyArray<string>).includes(p));
 
     const other = fakeSession(B535);
     const probe = await probeDevice(other, { nowIso: NOW, origin: "startup" });
     assert.deepEqual(other.asked, [...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS]);
+    // The B535 answers the first three; the rest are the H168-383's, which it does not have
     assert.deepEqual(
-      probe.endpoints.slice(-3).map((e) => [e.path, e.state]),
-      EXPERIMENTAL_PROBE_PATHS.map((p) => [p, "supported"])
+      probe.endpoints.slice(-EXPERIMENTAL_PROBE_PATHS.length).map((e) => [e.path, e.state === "supported"]),
+      EXPERIMENTAL_PROBE_PATHS.map((p, i) => [p, i < 3])
     );
     assert.ok(isDeviceProbeResult(JSON.parse(JSON.stringify(probe))), "a stored probe with them reads back");
 
@@ -86,11 +122,45 @@ describe("experimental capability: the probe", () => {
     assert.deepEqual(nameless.asked, [...DEVICE_PROBE_PATHS], "a router that names no model gets nothing more");
   });
 
+  it("stays inside the session budget on a router that leaves unknown endpoints hanging", async () => {
+    // Every GET takes its full timeout: the clock moves by what each one was given
+    let now = 0;
+    const given: Array<[string, number]> = [];
+    const hanging: ProbeSession = {
+      loginScheme: "sha256",
+      eccVerified: false,
+      tokenFlow: "webserver-token",
+      open: true,
+      async get(apiPath: string, _headers?: Record<string, string>, timeoutMs?: number): Promise<string> {
+        given.push([apiPath, timeoutMs ?? -1]);
+        // It names itself and leaves everything else hanging
+        const body = apiPath === "/api/device/information" ? B535[apiPath] : undefined;
+        if (body !== undefined) return body;
+        now += timeoutMs ?? 0;
+        throw new Error("timed out");
+      },
+    };
+    const probe = await probeDevice(hanging, { nowIso: NOW, origin: "startup", clock: () => now });
+    assert.ok(now <= PROBE_BUDGET_MS, `${now} ms`);
+    assert.ok(given.every(([, ms]) => ms > 0 && ms <= PROBE_REQUEST_TIMEOUT_MS), "no GET gets more than its own timeout or what is left");
+    // What was never sent is unknown, and the identification still stands
+    const sent = new Set(given.map(([path]) => path));
+    const unsent = probe.endpoints.filter((e) => !sent.has(e.path));
+    assert.ok(unsent.length > 0 && unsent.every((e) => e.state === "unknown" && e.code === null));
+    assert.deepEqual(probe.endpoints.map((e) => e.path), [...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS], "every endpoint has its line");
+    assert.equal(probe.identity.model, "B535-232");
+    assert.ok(PROBE_BUDGET_MS + 10_000 <= DEFAULT_SESSION_MAX_HOLD_MS, "room for the login and the logout");
+  });
+
   it("keeps their structure but no value: a switch or a count is not allowlisted", async () => {
     const probe = await probeDevice(fakeSession(B535), { nowIso: NOW, origin: "startup" });
-    const observed = probe.observations.filter((o) => (EXPERIMENTAL_PROBE_PATHS as ReadonlyArray<string>).includes(o.path));
-    assert.equal(observed.length, 3);
+    const probe165 = await probeDevice(fakeSession(H165), { nowIso: NOW, origin: "startup" });
+    assert.ok(probe.observations.filter((o) => o.path === "/api/net/lock-freq").every((o) => o.fields.length === 0), "a refused read leaves no structure");
+    const observed = probe165.observations.filter((o) => (EXPERIMENTAL_PROBE_PATHS as ReadonlyArray<string>).includes(o.path) && o.format === "xml");
+    assert.equal(observed.length, 9);
     assert.ok(observed.every((o) => o.fields.length > 0 && o.fields.every((f) => f.value === undefined)));
+    // JSON answers are only classified: no field of the host list or of Wi-Fi 7
+    assert.ok(probe165.observations.filter((o) => o.format === "json").every((o) => o.fields.length === 0));
     assert.deepEqual(observed.find((o) => o.path === "/api/dialup/mobile-dataswitch")?.fields, [{ tag: "dataswitch", shape: "int", count: 1 }]);
   });
 
@@ -109,8 +179,11 @@ describe("experimental capability: evidence per write", () => {
   it("finds every generic write on a router that shows them all", async () => {
     // Huawei's facts give each of its generic writes a sign, and no other write one
     const signed = Object.keys(ROUTER_FAMILY_FACTS.huawei.probe ?? {});
-    assert.deepEqual(signed, ["bandLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd"]);
-    assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes], signed);
+    assert.deepEqual(signed, [
+      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "accessControl",
+      "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
+    ]);
+    assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes].sort(), [...signed].sort());
     // A sign names only endpoints the probe reads; no driver family needs one (their writes open by the facts)
     const probed: ReadonlySet<string> = new Set([...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS]);
     for (const sign of Object.values(ROUTER_FAMILY_FACTS.huawei.probe ?? {})) {
@@ -119,10 +192,16 @@ describe("experimental capability: evidence per write", () => {
     }
     for (const family of ROUTER_FAMILIES.filter((f) => f !== "huawei")) assert.equal(ROUTER_FAMILY_FACTS[family].probe, undefined, family);
     for (const family of ROUTER_FAMILIES) for (const feature of ROUTER_FAMILY_FACTS[family].writes) assert.ok((FAMILY_WRITE_FEATURES as ReadonlyArray<string>).includes(feature) && (WRITE_FEATURES as ReadonlyArray<string>).includes(feature), `${family} ${feature}`);
-    const probe = await probeDevice(fakeSession(B535), { nowIso: NOW, origin: "startup" });
-    assert.deepEqual(experimentalEvidence(probe), { bandLock: true, reboot: true, reconnect: true, mobileData: true, smsWrite: true, networkMode: true, operatorSelect: true, roaming: true, trafficReset: true, ussd: true });
+    const probe = await probeDevice(fakeSession(H165), { nowIso: NOW, origin: "startup" });
+    assert.deepEqual(experimentalEvidence(probe), Object.fromEntries(signed.map((feature) => [feature, true])));
+    assert.deepEqual(lockFreqRatsOf(probe), ["LTE", "NR"]);
+    // The B535 has none of the H168-383's endpoints: only the ten of appendix A.11 and A.12
+    const b535 = experimentalEvidence(await probeDevice(fakeSession(B535), { nowIso: NOW, origin: "startup" }));
+    assert.deepEqual(Object.keys(b535).filter((feature) => b535[feature as keyof typeof b535]).sort(), ["bandLock", "mobileData", "networkMode", "operatorSelect", "reboot", "reconnect", "roaming", "smsWrite", "trafficReset", "ussd"]);
     assert.deepEqual(experimentalEvidence(probe, "openwrt"), {}, "a brand without signs gets no evidence");
-    const { features } = deviceProfileOf(probe).capabilities;
+    // A model no report names (the H165-383 has its own: test/verified-features.test.ts)
+    const unnamed = await probeDevice(fakeSession({ ...H165, "/api/device/information": "<response><DeviceName>H160-383</DeviceName><SoftwareVersion>4.4.0.1(H1600SP1C00)</SoftwareVersion></response>" }), { nowIso: NOW, origin: "startup" });
+    const { features } = deviceProfileOf(unnamed).capabilities;
     for (const feature of DEVICE_FEATURES) {
       const expected = signed.includes(feature) ? { state: "supported", source: "probe" } : { state: "unknown", source: "none" };
       assert.deepEqual(features[feature], expected, feature);
@@ -159,6 +238,31 @@ describe("experimental capability: evidence per write", () => {
     assert.deepEqual([noSwitch.trafficReset, noSwitch.ussd], [false, false]);
     const smsOnly = await evidence({ ...B535, "/api/global/module-switch": "<response><sms_enabled>1</sms_enabled></response>" });
     assert.deepEqual([smsOnly.trafficReset, smsOnly.ussd], [false, false], "a switch list that names neither");
+  });
+
+  it("opens the H168-383's locks, switches and access control only where the probe found what they read (#71)", async () => {
+    const evidence = async (bodies: Readonly<Record<string, string>>) => {
+      const probe = await probeDevice(fakeSession(bodies), { nowIso: NOW, origin: "startup" });
+      return { ...experimentalEvidence(probe), rats: lockFreqRatsOf(probe) };
+    };
+    const lockFreq = (sides: string) => ({ ...H165, "/api/net/lock-freq": `<response>${sides}</response>` });
+    const side = (tag: string) => `<${tag}><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands></${tag}>`;
+    // A cell lock on either side; the 5G band lock needs the 5G one
+    assert.deepEqual(((await evidence(lockFreq(side("lte_info")))).cellLock), true);
+    assert.deepEqual((await evidence(lockFreq(side("lte_info")))).rats, ["LTE"]);
+    assert.deepEqual((await evidence(lockFreq(side("nr_info")))).rats, ["NR"]);
+    const noMode = await evidence(lockFreq("<lte_info><freq_infos></freq_infos></lte_info>"));
+    assert.deepEqual([noMode.cellLock, noMode.rats], [false, []], "a side without lock_mode is no side FengSui writes");
+    const refused = await evidence(without(H165, "/api/net/lock-freq"));
+    assert.deepEqual([refused.cellLock, refused.rats], [false, []], "the H168-383's own answer to this read");
+    // The switches: every one the write reads first, with the settings it writes
+    assert.equal((await evidence(without(H165, "/api/security/dmz"))).securitySwitches, false);
+    assert.equal((await evidence({ ...H165, "/api/security/firewall-switch": "<response><FirewallMainSwitch>1</FirewallMainSwitch></response>" })).securitySwitches, false);
+    assert.equal((await evidence(without(H165, "/api/wlan/wlandbho"))).wifi, false);
+    assert.equal((await evidence({ ...H165, "/api/device/antenna_set_type": "<response><antenna>0</antenna></response>" })).antenna, false);
+    // The access control: the filter with its switches, and the host list that protects the machine running FengSui
+    assert.equal((await evidence(without(H165, "/api/system/HostInfo"))).accessControl, false);
+    assert.equal((await evidence({ ...H165, "/api/wlan/multi-macfilter-settings-ex": "<response><Ssids></Ssids></response>" })).accessControl, false);
   });
 
   it("offers USSD only when the HiLink module switch explicitly enables it (#71)", async () => {

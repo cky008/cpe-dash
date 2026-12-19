@@ -65,6 +65,28 @@ describe("web core: lock forms per router brand", () => {
     assert.equal(!off.ok && off.field, "arfcn", "the channel is checked with or without a PCI");
   });
 
+  it("locks another HiLink model on the sides its lock-freq reported: LTE in the bands it advertises, a channel alone too", () => {
+    const hilink = (lockRats: Array<"LTE" | "NR">, lteBands: number[]): SchedulerStatusSnapshot =>
+      ({ device: { family: "huawei", model: "H165-383", writes: "experimental", lockRats, lteBands } }) as unknown as SchedulerStatusSnapshot;
+    const form = cellLockForm(hilink(["LTE", "NR"], [1, 3]));
+    assert.deepEqual([form.driver, form.pciRequired, form.maxCells("NR")], [true, false, 1]);
+    assert.deepEqual(form.bands("LTE"), [1, 3], "the bands it advertises");
+    assert.ok(form.bands("NR").includes(78), "any 3GPP NR band");
+    assert.deepEqual(form.check({ rat: "NR", band: 78, arfcn: 650000, pci: null }), { ok: true, value: { rat: "NR", band: 78, arfcn: 650000, pci: null } });
+    assert.deepEqual(form.check({ rat: "LTE", band: 1, arfcn: 300, pci: 211 }), { ok: true, value: { rat: "LTE", band: 1, arfcn: 300, pci: 211 } });
+    const notAdvertised = form.check({ rat: "LTE", band: 7, arfcn: 3100, pci: 1 });
+    assert.equal(!notAdvertised.ok && notAdvertised.field, "band");
+    const off = form.check({ rat: "LTE", band: 3, arfcn: 300, pci: 1 });
+    assert.equal(!off.ok && off.field, "arfcn");
+    // Only an LTE part: no NR band; no advertised list: every 3GPP LTE band
+    const lteOnly = cellLockForm(hilink(["LTE"], []));
+    assert.deepEqual(lteOnly.bands("NR"), []);
+    assert.ok(lteOnly.bands("LTE").includes(7));
+    assert.equal(lteOnly.check({ rat: "NR", band: 78, arfcn: 650000, pci: 1 }).ok, false);
+    // No lock-freq evidence (the B535, or a status from before it was sent): the verified router's form
+    assert.equal(cellLockForm(status("huawei")).check, checkCellLockInput);
+  });
+
   it("reads bands typed as text, and says when something is not a band", () => {
     assert.deepEqual(parseBandText("LTE", "1, 3，41"), [1, 3, 41]);
     assert.deepEqual(parseBandText("LTE", "B3 b1 B3"), [1, 3], "sorted, each once");

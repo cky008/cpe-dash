@@ -1,4 +1,4 @@
-import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode } from "./device-profile.ts";
+import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode, lockFreqRatsOf } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
 import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
@@ -86,6 +86,20 @@ export function settleCheck(check: WriteCheck, verdict: boolean | null, reason: 
   check.reason = verdict === true ? null : verdict === false ? reason : unknownReason;
 }
 
+/**
+ * One write made of several requests, each read back on its own (`parts`): the endpoints of all of
+ * them, and the worst read-back: a mismatch if any differs, unknown if any could not be read, a match
+ * only when every part matched.
+ */
+export function mergeWriteChecks(check: WriteCheck, parts: ReadonlyArray<WriteCheck>): void {
+  for (const part of parts) check.endpoints.push(...part.endpoints);
+  const differs = parts.find((part) => part.readback === "mismatch");
+  if (differs) return settleCheck(check, false, differs.reason ?? "differs");
+  const unclear = parts.find((part) => part.readback !== "match");
+  if (unclear) return settleCheck(check, null, "differs", unclear.reason ?? "unreadable");
+  if (parts.length > 0) settleCheck(check, true);
+}
+
 const READBACKS: ReadonlySet<unknown> = new Set<ReadbackOutcome>(["match", "mismatch", "unknown", "pending", "accepted", "none"]);
 const REASONS: ReadonlySet<unknown> = new Set<ReadbackReason>(["differs", "unreadable", "send_failed", "send_unconfirmed", "no_change", "unclear_change", "no_restart", "no_evidence"]);
 const ENDPOINT_PATH = /^(\/api\/[a-z0-9_/-]{1,64}|[a-z0-9_-]+:[A-Za-z0-9_.-][A-Za-z0-9_.+=/-]{0,63})$/;
@@ -132,6 +146,11 @@ export interface DeviceAccessSnapshot {
   features: Record<WriteFeature, WriteFeatureState>;
   /** LTE bands an experimental band lock may use (what `net/net-mode-list` advertised); `null` on a verified model or none. */
   lteBands: number[] | null;
+  /**
+   * The sides of `net/lock-freq` the router reported (a cell lock on those RATs, with NR a 5G band lock
+   * too); `null` on a verified model or before the probe.
+   */
+  lockRats: Array<"LTE" | "NR"> | null;
 }
 
 /** What the identification probe of a model nobody verified showed of the generic writes. */
@@ -139,6 +158,7 @@ interface ProbeCapability {
   model: string;
   evidence: Partial<Record<WriteFeature, boolean>>;
   lteBands: number[] | null;
+  lockRats: Array<"LTE" | "NR">;
 }
 
 interface Sighting {
@@ -295,7 +315,7 @@ export class DeviceAccess {
   /** What the identification probe found (start, catch-up, a console test of this router); a probe naming no model changes nothing. */
   noteProbe(probe: DeviceProbeResult | null | undefined): void {
     if (!probe) return;
-    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands);
+    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe));
     this.noteVariant(probe.identity.model, probe.identity.variant ?? null);
   }
 
@@ -322,10 +342,15 @@ export class DeviceAccess {
    * What a probe of `model` showed of the generic writes, and the LTE bands it advertised (the online
    * demo hands over the identification its seed carries this way); no model, no change.
    */
-  noteEvidence(model: string | null | undefined, evidence: Readonly<Partial<Record<WriteFeature, boolean>>>, lteBands: ReadonlyArray<number> | null): void {
+  noteEvidence(
+    model: string | null | undefined,
+    evidence: Readonly<Partial<Record<WriteFeature, boolean>>>,
+    lteBands: ReadonlyArray<number> | null,
+    lockRats: ReadonlyArray<"LTE" | "NR"> = []
+  ): void {
     const name = sighting(model, null)?.model;
     if (!name) return;
-    this.#capability = { model: name, evidence: { ...evidence }, lteBands: lteBands ? [...lteBands] : null };
+    this.#capability = { model: name, evidence: { ...evidence }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats] };
   }
 
   /**
@@ -389,6 +414,13 @@ export class DeviceAccess {
     return this.#capability.lteBands ? [...this.#capability.lteBands] : null;
   }
 
+  /** The sides of `net/lock-freq` a generic lock may write on the current model (`null`: a verified model, or no probe of it). */
+  get experimentalLockRats(): Array<"LTE" | "NR"> | null {
+    const current = this.current;
+    if (!current || !this.unverifiedModel || this.#capability?.model !== current.model) return null;
+    return [...this.#capability.lockRats];
+  }
+
   /**
    * What a model nobody verified answered for a read section: `null` when it provided it, its error
    * code (or `null` too, with `available: false`) when not. Returns `true` when that changed what is
@@ -448,6 +480,7 @@ export class DeviceAccess {
       reads: Object.fromEntries(READ_SECTIONS.map((section) => [section, this.readState(section)])) as Record<ReadSection, ReadCapability>,
       features: Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, this.writeState(feature)])) as Record<WriteFeature, WriteFeatureState>,
       lteBands: this.experimentalLteBands,
+      lockRats: this.experimentalLockRats,
     };
   }
 }

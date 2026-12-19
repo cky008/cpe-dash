@@ -493,8 +493,38 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "huawei",
     features: ["bandLock"],
-    zh: "只锁 4G 频段。华为路由器中，烽燧只在 H168-383 上支持 5G 锁频",
-    en: "locks 4G (LTE) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui",
+    zh: "4G 频段从路由器通告的列表里选。5G 锁频用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口报告了 5G 部分的型号上提供",
+    en: "4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification",
+  },
+  {
+    family: "huawei",
+    features: ["cellLock"],
+    zh: "用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口有答复的型号上提供，4G、5G 按它报告的部分分别提供；也可以只锁频点",
+    en: "uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too",
+  },
+  {
+    family: "huawei",
+    features: ["securitySwitches"],
+    zh: "用 H168-383 的请求，只在识别时 UPnP、DMZ 和防火墙的接口都有答复的型号上提供；每个开关连同路由器报告的其他设置一起写回，只改你选的那项",
+    en: "uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick",
+  },
+  {
+    family: "huawei",
+    features: ["wifi"],
+    zh: "用 H168-383 的请求（`wlan/wlandbho`），只在识别时这个接口有答复的型号上提供",
+    en: "uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification",
+  },
+  {
+    family: "huawei",
+    features: ["antenna"],
+    zh: "用 H168-383 的编号（自动、内置、外接），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发",
+    en: "uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent",
+  },
+  {
+    family: "huawei",
+    features: ["accessControl"],
+    zh: "用 H168-383 的请求，只在识别时 Wi-Fi MAC 过滤和设备列表都有答复的型号上提供；设备列表没标出运行烽燧的那台机器时，可能断开设备的改动不发",
+    en: "uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui",
   },
   {
     family: "huawei",

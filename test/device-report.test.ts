@@ -254,8 +254,8 @@ describe("device report: one line per feature to register from", () => {
     const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
     for (const [family, model, softwareVersion, verification, expected] of [
       ["zte-zwrt", "MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04", "unverified-model", ["telemetry", "simCard", "networkMode", "dataLimit"]],
-      // Its reports settle every feature FengSui does on it
-      ["huawei", "H165-383", "4.4.0.1(H1600SP1C983)", "report-verified", [
+      // Its reports confirm what it was tested with; the H168-383's locks and switches are newer than its retest
+      ["huawei", "H165-383", "4.4.0.1(H1600SP1C983)", "unverified-model", [
         "telemetry", "neighbors", "topology", "smsRead", "smsWrite", "bandLock", "reboot", "reconnect", "mobileData", "simCard", "networkMode", "operatorSelect", "roaming", "trafficReset",
       ]],
       ["huawei", "MC8512", "other", "unverified-model", []],

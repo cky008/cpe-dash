@@ -212,17 +212,18 @@ describe("experimental switch: what each write is on a router", () => {
     b535.noteProbe(await probeOf("B535-232"));
     assert.equal(b535.generic, true);
     assert.equal(b535.writes, "experimental");
-    // What FengSui implements for the model is on by default; what it does not is not
+    // What FengSui implements for the model is on by default where the probe found what it needs; what it does not is not
     assert.deepEqual(b535.snapshot().features, {
       bandLock: "enabled",
-      cellLock: "not_implemented",
+      // The H168-383's locks and switches: this router has none of their endpoints
+      cellLock: "unsupported",
       reboot: "enabled",
       reconnect: "enabled",
       mobileData: "enabled",
-      securitySwitches: "not_implemented",
-      wifi: "not_implemented",
-      antenna: "not_implemented",
-      accessControl: "not_implemented",
+      securitySwitches: "unsupported",
+      wifi: "unsupported",
+      antenna: "unsupported",
+      accessControl: "unsupported",
       smsWrite: "enabled",
       ...Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, "not_implemented"])),
       // The cellular settings with a generic HiLink write: open where the probe found their module; this
@@ -249,7 +250,7 @@ describe("experimental switch: what each write is on a router", () => {
     assert.equal(b535.writeAccess("bandLock"), "disabled");
     assert.equal(b535.writeState("reboot"), "enabled", "what is off on another model says nothing here");
     assert.equal(b535.writeAccess("reboot"), "experimental");
-    assert.equal(b535.writeState("wifi"), "not_implemented", "a write FengSui has nothing for is not one its owner turned off");
+    assert.equal(b535.writeState("wifi"), "unsupported", "a write the router showed no sign of is not one its owner turned off");
     assert.ok(gateRefuses(b535.writeAccess("bandLock")) && gateRefuses(b535.writeAccess("wifi")) && !gateRefuses(b535.writeAccess("reboot")));
     // Taking a lock off goes with the band lock on a HiLink model (it has no cell lock): off with it
     assert.equal(b535.actionAccess("unlock_rf_locks"), "disabled");
@@ -422,7 +423,7 @@ describe("experimental switch: the console's switch", () => {
       assert.equal(notEnabled.status, 400);
       // A write FengSui has nothing for on this router has no switch, in either direction
       for (const enabled of [true, false]) {
-        const notImplemented = await fx.send("POST", "/api/console/experimental", { cookie: fx.cookie }, { feature: "cellLock", enabled });
+        const notImplemented = await fx.send("POST", "/api/console/experimental", { cookie: fx.cookie }, { feature: "simSlot", enabled });
         assert.equal(notImplemented.status, 409);
         const envelope = (await notImplemented.json()) as ApiErrorEnvelope;
         assert.deepEqual([envelope.errorCode, envelope.state], ["EXPERIMENTAL_UNAVAILABLE", "not_implemented"]);
@@ -458,8 +459,8 @@ describe("experimental switch: the console's switch", () => {
       assert.deepEqual(
         switched.map((e) => [e.outcome, e.channel, e.detail]),
         [
-          ["refused", "web", "cellLock on: not_implemented"],
-          ["refused", "web", "cellLock off: not_implemented"],
+          ["refused", "web", "simSlot on: not_implemented"],
+          ["refused", "web", "simSlot off: not_implemented"],
           ["applied", "web", "bandLock off for B535-232"],
           ["applied", "web", "bandLock off for B535-232 (was off)"],
           ["applied", "web", "bandLock on for B535-232"],

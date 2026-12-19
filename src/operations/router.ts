@@ -35,8 +35,9 @@ export const ROUTER_OPERATIONS = {
         lteBands: { ...BAND_SELECTION, description: "4G bands to lock, e.g. ['B1', 'B3'], or 'all' for every 4G band." },
         nrBands: { ...BAND_SELECTION, description: "5G bands to lock, e.g. ['N78'], or 'all' for every 5G band." },
       },
-      // On a model nobody verified the band lock writes LTE bands only, from those the router advertises;
-      // on a brand with a driver of its own it is that driver's band lock, with the bands and mixes the brand takes
+      // On a HiLink model nobody verified the band lock writes LTE bands from those the router advertises, and
+      // 5G bands where its lock-freq has a 5G part; on a brand with a driver of its own it is that driver's
+      // band lock, with the bands and mixes the brand takes
       onUnverified: (tool, context) => {
         if (context.ownDriver) {
           return {
@@ -47,6 +48,13 @@ export const ROUTER_OPERATIONS = {
           };
         }
         const bands = (context.lteBands ?? []).map((band) => `B${band}`).join(", ") || "none advertised";
+        if (context.lockRats?.includes("NR")) {
+          return {
+            ...tool,
+            description: `Lock 4G LTE bands, from those the router advertises (${bands}), and/or 5G NR bands, e.g. nrBands=['N78']; 'all' restores every band of a kind, and a kind you leave out stays as it is. Locking to bands no nearby cell uses drops all connectivity. If the router reports an active admin session, FengSui steps aside. Pause FengSui before using the router’s own page.`,
+            inputSchema: { ...tool.inputSchema, properties: { ...tool.inputSchema.properties, lteBands: { ...BAND_SELECTION, description: `LTE bands to lock (subset of ${bands}) or 'all' to unlock.` } } },
+          };
+        }
         const { nrBands: _nr, ...properties } = tool.inputSchema.properties;
         return {
           ...tool,
@@ -106,11 +114,18 @@ export const ROUTER_OPERATIONS = {
     // Filed under the band lock; the gate opens it wherever the band lock or the cell lock is open
     actions: ["unlock_rf_locks"],
     permission: "control",
-    rest: { method: "POST", path: "/api/control/unlock", group: "control", example: '{"confirm":true}', summary: { "zh-CN": "解除支持的锁定（通用华为 HiLink 仅解除 LTE 锁频）", en: "Clear supported locks (LTE band lock only on generic Huawei HiLink)" } },
+    rest: {
+      method: "POST",
+      path: "/api/control/unlock",
+      group: "control",
+      example: '{"confirm":true}',
+      summary: { "zh-CN": "解除烽燧在这台路由器上支持的锁定", en: "Clear the locks FengSui supports on this router" },
+    },
     mcp: {
       tool: "unlock_rf_locks",
       title: "Clear Band and Cell Locks",
-      onUnverified: (tool, context) => context.ownDriver ? tool : {
+      // A HiLink model with lock-freq takes off every lock there too, as the H168-383's unlock does
+      onUnverified: (tool, context) => context.ownDriver || (context.lockRats?.length ?? 0) > 0 ? tool : {
         ...tool,
         title: "Clear the LTE Band Lock",
         description: "Restore automatic selection of LTE bands only. This undoes lock_band. Any 5G or cell locks are unchanged. The mobile connection may drop briefly while the router reconnects.",

@@ -126,7 +126,7 @@ describe("verified features of other models", () => {
     assert.match(row, /\| ✓ \|.*\| ✓\/\?\/\? \|.*\| ✓\/\? \|/);
   });
 
-  it("registers exactly the H165-383 results reported in #71, which settle the model", () => {
+  it("registers exactly the H165-383 results reported in #71", () => {
     const model = "H165-383";
     const firmware = "4.4.0.1(H1600SP1C983)";
     // The first report (FengSui 1.9.6), then its retest on 1.11.5, which confirmed what had failed before
@@ -143,14 +143,15 @@ describe("verified features of other models", () => {
     );
     // USSD: the router reports it switched off, as the H168-383 does
     assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.issue === 71), [{ family: "huawei", model, feature: "ussd", issue: 71 }]);
-    // Every feature FengSui does on it is settled: a verified model, still written the generic HiLink way
-    assert.equal(isReportVerifiedModel("huawei", model), true);
-    assert.deepEqual(reportVerifiedModels(), [{ family: "huawei", model }]);
+    // The H168-383's locks, switches and access control came after its retest: they still await one, so the model is not settled
+    assert.equal(isReportVerifiedModel("huawei", model), false);
+    assert.deepEqual(reportVerifiedModels(), []);
     const access = new DeviceAccess({ family: "huawei" });
     access.see(model, firmware);
     for (const feature of writes) assert.equal(access.writeState(feature), "verified", feature);
-    assert.deepEqual([access.snapshot().verification, access.reportVerified, access.generic], ["report-verified", true, true]);
+    assert.deepEqual([access.snapshot().verification, access.reportVerified, access.generic], ["unverified-model", false, true]);
     for (const feature of [...reads, ...writes]) assert.equal(supportMark("huawei", model, feature), "✓", feature);
+    for (const feature of ["cellLock", "securitySwitches", "wifi", "antenna", "accessControl"] as const) assert.notEqual(supportMark("huawei", model, feature), "✓", feature);
     assert.equal(supportMark("huawei", model, "ussd"), "—");
     for (const lang of ["en", "zh-CN"] as const) {
       const row = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("| H165-383 |"));
@@ -161,7 +162,7 @@ describe("verified features of other models", () => {
         (["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "mobileData", "networkMode", "ussd"] as const).map(mark),
         ["✓", "✓", "✓", "✓", "✓", "✓", "✓", "✓", "—"]
       );
-      assert.equal(cells.at(-1), "", "a verified model asks for no report");
+      assert.match(cells.at(-1) ?? "", /issues\/71|issues\/new/, "a model partly verified still asks for a report");
     }
   });
 
@@ -205,7 +206,7 @@ describe("verified features of other models", () => {
     assert.equal(isReportVerifiedModel("zte-zwrt", "MU5250", [], familyFeatures("zte-zwrt").map(({ feature }) => ({ family: "zte-zwrt" as const, model: "MU5250", feature, issue: 42 }))), false);
     assert.equal(isReportVerifiedModel("huawei", "H168-383", []), false, "the verified model is verified another way");
     assert.deepEqual(reportVerifiedModels(all), [{ family: "zte-zwrt", model: "MU5250" }]);
-    assert.deepEqual(reportVerifiedModels(), [{ family: "huawei", model: "H165-383" }], "the H165-383 (#71) only, in the real list");
+    assert.deepEqual(reportVerifiedModels(), [], "none in the real list: the H165-383's newer writes await a retest");
 
     // The gate and the console call it verified, and it is still written the way its brand is
     const access = new DeviceAccess({ family: "zte-zwrt", verifiedFeatures: all });

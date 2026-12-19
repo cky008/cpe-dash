@@ -4,6 +4,7 @@ import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts"
 import { type Fields, oneOf, optionalString, requiredString, stringArray } from "./input/fields.ts";
 import type { AntennaModeName, CellLockCandidate, CellLockCommand, FirewallSwitchState } from "./cpe-domain.ts";
 import { MAX_LOCK_CELLS, parseBandNumber } from "./rf-bounds.ts";
+import { nrBandInfo } from "./rf-math.ts";
 import type { DriverCellLockTarget } from "./drivers/types.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { RouterFamilyFacts } from "./router-family.ts";
@@ -87,36 +88,64 @@ export function readBandSelection(args: Args, key: string): ReadonlyArray<BandIn
   return bands;
 }
 
+/** What an experimental HiLink band lock writes: LTE bands through `net/net-mode`, NR bands through `net/lock-freq`. */
+export interface GenericBandTargets {
+  lte?: number[] | "all";
+  nr?: number[] | "all";
+}
+
 /**
- * The LTE bands of an experimental band lock, checked before any session: LTE only (no NR band, no
- * cell lock: the generic net-mode write has neither) and only bands the router advertises in
- * `net/net-mode-list`, or `"all"` to unlock.
+ * An experimental HiLink band lock, checked before any session: LTE bands only among those the router
+ * advertises in `net/net-mode-list` (or `"all"`), and NR bands (any of the 3GPP table, or `"all"`) only
+ * where the router reported a 5G side of `net/lock-freq` (`nrLock`). At least one of the two.
  */
 export function validateGenericBandLock(
   command: { lteBands?: ReadonlyArray<BandInput> | "all"; nrBands?: ReadonlyArray<BandInput> | "all" },
-  advertised: ReadonlyArray<number> | null
-): number[] | "all" {
-  if (command.nrBands !== undefined) {
-    throw new CpeControlValidationError("On a model FengSui was not verified on, the experimental band lock covers LTE bands only: leave nrBands out");
+  advertised: ReadonlyArray<number> | null,
+  nrLock = false
+): GenericBandTargets {
+  if (command.nrBands !== undefined && !nrLock) {
+    throw new CpeControlValidationError("This router has no 5G band lock FengSui can write (its net/lock-freq reported no 5G part): leave nrBands out");
   }
-  if (command.lteBands === undefined) throw new CpeControlValidationError("Give lteBands (the experimental band lock covers LTE bands only)");
+  if (command.lteBands === undefined && command.nrBands === undefined) {
+    throw new CpeControlValidationError(nrLock ? "Give lteBands and/or nrBands" : "Give lteBands (this router's band lock covers LTE bands only)");
+  }
+  const targets: GenericBandTargets = {};
+  if (command.lteBands !== undefined) targets.lte = genericLteBands(command.lteBands, advertised);
+  if (command.nrBands !== undefined) targets.nr = genericNrBands(command.nrBands);
+  return targets;
+}
+
+function genericLteBands(lteBands: ReadonlyArray<BandInput> | "all", advertised: ReadonlyArray<number> | null): number[] | "all" {
   if (!advertised || advertised.length === 0) {
     throw new CpeControlValidationError("This router advertises no LTE bands (net/net-mode-list), so a band lock could not be checked");
   }
-  if (command.lteBands === "all") return "all";
-  if (command.lteBands.length === 0) throw new CpeControlValidationError("At least one LTE band is required (or pass 'all' to unlock)");
-  let bands: number[];
-  try {
-    bands = [...new Set(command.lteBands.map(parseBandNumber))].sort((a, b) => a - b);
-  } catch (err) {
-    throw new CpeControlValidationError(err instanceof Error ? err.message : String(err));
-  }
+  if (lteBands === "all") return "all";
+  if (lteBands.length === 0) throw new CpeControlValidationError("At least one LTE band is required (or pass 'all' to unlock)");
+  const bands = bandNumbers(lteBands);
   const outside = bands.filter((band) => !advertised.includes(band));
   if (outside.length > 0) {
     const label = (list: ReadonlyArray<number>): string => list.map((band) => `B${band}`).join(", ");
     throw new CpeControlValidationError(`${label(outside)} ${outside.length === 1 ? "is" : "are"} not among the LTE bands this router advertises (${label(advertised)})`);
   }
   return bands;
+}
+
+function genericNrBands(nrBands: ReadonlyArray<BandInput> | "all"): number[] | "all" {
+  if (nrBands === "all") return "all";
+  if (nrBands.length === 0) throw new CpeControlValidationError("At least one 5G NR band is required (or pass 'all' to unlock)");
+  const bands = bandNumbers(nrBands);
+  const unknown = bands.filter((band) => nrBandInfo(band) === undefined);
+  if (unknown.length > 0) throw new CpeControlValidationError(`${unknown.map((band) => `N${band}`).join(", ")} ${unknown.length === 1 ? "is not a 3GPP NR band" : "are not 3GPP NR bands"}`);
+  return bands;
+}
+
+function bandNumbers(input: ReadonlyArray<BandInput>): number[] {
+  try {
+    return [...new Set(input.map(parseBandNumber))].sort((a, b) => a - b);
+  } catch (err) {
+    throw new CpeControlValidationError(err instanceof Error ? err.message : String(err));
+  }
 }
 
 /**

@@ -16,7 +16,8 @@ export function unverifiedModel(scheduler: SchedulerStatusSnapshot | null): stri
 
 /** Generic HiLink restores only the LTE band mask, even on a model with a verified band lock. */
 export function unlockTextKeys(scheduler: SchedulerStatusSnapshot | null) {
-  return scheduler?.device.writes === "experimental" && (scheduler.device.family ?? "huawei") === "huawei"
+  // Another HiLink model unlocks the LTE bands, and everything on its lock-freq where it has one
+  return scheduler?.device.writes === "experimental" && (scheduler.device.family ?? "huawei") === "huawei" && (scheduler.device.lockRats?.length ?? 0) === 0
     ? { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body", done: "ctl.unlock_lte_done" } as const
     : { label: "ctl.unlock_all", title: "ctl.unlock_title", body: "ctl.unlock_body", done: "ctl.unlock_done" } as const;
 }

@@ -8,9 +8,9 @@ Use the latest FengSui release (v1.11.1 or later) on the H165-383. The scripts n
 
 ## Status
 
-The retest on 4.4.0.1(H1600SP1C983) with FengSui 1.11.5 confirmed every feature FengSui does on this model. You need this kit only for another firmware build. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA.
+The retest on 4.4.0.1(H1600SP1C983) with FengSui 1.11.5 confirmed every feature FengSui did on this model at the time. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control came later and still need a report. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA.
 
-烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上的复测确认了烽燧在这个型号上做的每项功能。换了别的固件才需要这套工具。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。
+烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上的复测确认了烽燧当时在这个型号上做的每项功能。5G 锁频、锁小区、路由器开关、Wi-Fi 7、天线和访问控制是之后才加的，还等真机报告。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。
 
 ## One result is enough
 

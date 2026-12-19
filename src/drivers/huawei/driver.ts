@@ -1,7 +1,7 @@
 import type { AccessControlSnapshot, AccessRequestContext, TimeRulesState } from "../../access-control.ts";
 import type { TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "../../access-plan.ts";
 import type { ApnRestore, CellularSettingsSnapshot, DataLimitSetting, LinkChange, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../../cellular.ts";
-import { assertOneCell, validateGenericBandLock } from "../../control-input.ts";
+import { type GenericBandTargets, assertOneCell, validateGenericBandLock } from "../../control-input.ts";
 import {
   type AntennaModeName,
   type BandLockCommand,
@@ -14,7 +14,7 @@ import {
   type SecurityUpdateCommand,
   type TerminalTopologySnapshot,
 } from "../../cpe-domain.ts";
-import { type DeviceAccess, gateRefuses } from "../../device-access.ts";
+import { type DeviceAccess, type WriteCheck, gateRefuses, mergeWriteChecks, newWriteCheck } from "../../device-access.ts";
 import { type WriteFeature, CELLULAR_WRITE_FEATURES } from "../../features.ts";
 import { type DeviceProbeResult, type ProbeOrigin, probeDevice } from "../../device-profile.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
@@ -33,6 +33,7 @@ import {
   readWanRepairBlockerTolerant,
 } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
+import { hexToBands, hexToMask } from "../../band-mask.ts";
 import type {
   BandLockOutcome,
   LinkChangeOutcome,
@@ -41,6 +42,7 @@ import type {
   LockOutcome,
   LoginFreeProbe,
   RollbackRequest,
+  SavedBandSetting,
   SmsListRequest,
   SmsListing,
   SmsSendOutcome,
@@ -77,6 +79,7 @@ import {
   updateSecuritySettings,
   updateWifi7Mlo,
 } from "./requests.ts";
+import { checkedAntennaMode, checkedCellLock, checkedLockFreqUnlock, checkedNrBandLock, checkedSecuritySwitches, checkedWifi7, hilinkLockBands, savedNrMask } from "./shared-writes.ts";
 import { checkSmsNotifications, deleteSmsByIndex, fetchAllMessages, fetchPhoneThread, fetchRecentMessages, genericDeleteSms, genericMarkSmsRead, genericSendSms, markSmsRead, submitSms } from "./sms.ts";
 
 /**
@@ -204,33 +207,99 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   async lockBands(command: BandLockCommand, ctx: LockContext, write: WriteContext): Promise<BandLockOutcome> {
-    // A model nobody verified: LTE only, through net-mode, never the H168-383's lock-freq
-    if (write.generic) {
-      const locked = await genericBandLock(this.#session, write.check, validateGenericBandLock(command, write.lteBands), write.lteBands ?? []);
-      // LTE only: the saved setting has nothing but the LTE mask from before
-      return { state: genericLockState(locked.bands), experimental: true, saved: locked.before === null ? null : { lteMask: locked.before } };
-    }
     // Read inside the queued session: a lock queued before this one may have just changed it
     const previous = ctx.previousLock();
     const telemetry = ctx.cachedTelemetry();
     const routerLteBands = telemetry?.bandConfig.lteBandHex ? telemetry.bandConfig.activeLteBands : null;
     const keep = netModeKeepOf(telemetry?.bandConfig);
+    // A model nobody verified: LTE through net-mode as the notes give it, 5G through the H168-383's lock-freq where the router has it
+    const targets = write.generic ? validateGenericBandLock(command, write.lteBands, this.#lockRats.includes("NR")) : null;
     // 4G only: a 5G band lock would do nothing (the router's own page leaves the 5G part out then)
-    if (keep.networkMode === "03" && Array.isArray(command.nrBands)) {
+    if (keep.networkMode === "03" && Array.isArray(targets ? targets.nr : command.nrBands)) {
       throw new CpeControlValidationError("The router is set to a 4G-only network mode: a 5G band lock would do nothing. Switch the network mode back first; nothing was written");
     }
+    if (targets) return await this.#genericBandLock(targets, previous, telemetry?.bandConfig.lteBandHex ?? null, routerLteBands, write);
     return { state: mergeBandLockState(previous, command, await applyBandLock(this.#session, command, keep), routerLteBands), experimental: false, saved: null };
   }
 
-  /** The verified model's alone: no generic cell lock exists, so this one is never an experimental write. */
+  /** The sides of `net/lock-freq` a model nobody verified reported (none on the verified model, which is written its own way). */
+  get #lockRats(): ReadonlyArray<"LTE" | "NR"> {
+    return this.#ctx.device.experimentalLockRats ?? [];
+  }
+
+  /**
+   * An experimental band lock: the LTE bands (net-mode) and the 5G bands (lock-freq), each read back,
+   * and the band setting from before for the 3-minute rollback: the LTE mask (read by the write, or by
+   * the latest poll when only 5G bands change) and, where 5G bands change, the 5G setting, when there
+   * is one a band lock can write back (none after a channel or cell lock: the rollback then unlocks).
+   */
+  async #genericBandLock(
+    targets: GenericBandTargets,
+    previous: PersistedLockState,
+    polledLteMask: string | null,
+    routerLteBands: ReadonlyArray<number> | null,
+    write: WriteContext
+  ): Promise<BandLockOutcome> {
+    const parts: WriteCheck[] = [];
+    let saved: SavedBandSetting | null = polledLteMask !== null && hexToMask(polledLteMask) !== null ? { lteMask: polledLteMask } : null;
+    let lteBands: number[] | "all" = "all";
+    try {
+      if (targets.lte !== undefined) {
+        const part = newWriteCheck();
+        parts.push(part);
+        const locked = await genericBandLock(this.#session, part, targets.lte, write.lteBands ?? []);
+        saved = locked.before === null ? null : { lteMask: locked.before };
+        lteBands = locked.bands;
+      }
+      if (targets.nr !== undefined) {
+        const part = newWriteCheck();
+        parts.push(part);
+        const before = await checkedNrBandLock(this.#session, part, targets.nr, hilinkLockBands(write.lteBands));
+        // An LTE channel or cell lock before it has no band setting to write back: the rollback then unlocks
+        const nrMask = before.lte !== null && before.lte.mode !== 0 ? null : savedNrMask(before);
+        saved = saved !== null && nrMask !== null ? { ...saved, nrMask } : null;
+      }
+    } finally {
+      // Recorded either way: a write that failed half-way says which requests it sent
+      mergeWriteChecks(write.check, parts);
+    }
+    const applied = genericLockState(lteBands, targets.nr === undefined || targets.nr === "all" ? [] : targets.nr);
+    const state = mergeBandLockState(previous, { lteBands: targets.lte, nrBands: targets.nr }, applied, routerLteBands);
+    return { state, experimental: true, saved };
+  }
+
+  /** The H168-383's lock-freq payload; on another model with the bands it may name there, read back, and watched as an experimental lock. */
   async lockCell(command: CellLockCommand, write: WriteContext): Promise<LockOutcome> {
     assertOneCell(command);
-    verifiedOnly(write, "lock_cell");
-    return { state: await applyCellLock(this.#session, command), experimental: false };
+    if (!write.generic) return { state: await applyCellLock(this.#session, command), experimental: false };
+    return { state: await checkedCellLock(this.#session, write.check, command, hilinkLockBands(write.lteBands)), experimental: true };
   }
 
   async unlockAll(write: WriteContext): Promise<PersistedLockState> {
-    return write.generic ? genericLockState((await genericBandLock(this.#session, write.check, "all", write.lteBands ?? [])).bands) : await unlockAllRfLocks(this.#session, this.#modeKeep());
+    if (!write.generic) return await unlockAllRfLocks(this.#session, this.#modeKeep());
+    // Every lock on it, as the H168-383's unlock: lock-freq first where the router has it, then the LTE bands
+    return await this.#genericUnlock(write, this.#lockRats.length > 0, true);
+  }
+
+  /** Take the generic locks off: those on lock-freq (`lockFreq`) and the LTE bands (`lte`), each read back. */
+  async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean): Promise<PersistedLockState> {
+    const parts: WriteCheck[] = [];
+    let bands: number[] | "all" = "all";
+    try {
+      if (lockFreq) {
+        const part = newWriteCheck();
+        parts.push(part);
+        await checkedLockFreqUnlock(this.#session, part);
+      }
+      if (lte) {
+        const part = newWriteCheck();
+        parts.push(part);
+        bands = (await genericBandLock(this.#session, part, "all", write.lteBands ?? [])).bands;
+      }
+    } finally {
+      mergeWriteChecks(write.check, parts);
+    }
+    return genericLockState(bands);
   }
 
   async rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {
@@ -240,11 +309,41 @@ export class HilinkRouterSession implements RouterSession {
     if (write.generic) {
       const skipped = await readWanRepairBlockerTolerant(this.#session);
       if (skipped) return { outcome: { applied: false, skipped }, restored: false };
-      const locked = await genericBandLock(this.#session, write.check, restore ? { savedMask: restore.lteMask } : "all", write.lteBands ?? []);
-      return { outcome: { applied: true, lockState: genericLockState(locked.bands) }, restored: restore !== undefined };
+      return { outcome: { applied: true, lockState: await this.#genericRollback(request, write) }, restored: restore !== undefined };
     }
     const skipped = await readWanRepairBlocker(this.#session);
     return { outcome: skipped ? { applied: false, skipped } : { applied: true, lockState: await unlockAllRfLocks(this.#session, this.#modeKeep()) }, restored: false };
+  }
+
+  /**
+   * The rollback of an experimental lock: the band setting saved before it written back (the LTE mask,
+   * and the 5G bands where the lock changed them), or without one every lock it may have set taken off:
+   * lock-freq where it locked 5G bands or a cell, the LTE bands where it locked those.
+   */
+  async #genericRollback(request: RollbackRequest, write: WriteContext): Promise<PersistedLockState> {
+    const { restore } = request;
+    const lock = request.currentLock();
+    if (restore === undefined) {
+      const onLockFreq = this.#lockRats.length > 0 && (lock.cellLock !== null || lock.nrBands.length > 0);
+      return await this.#genericUnlock(write, onLockFreq, lock.mode !== "cell_lock");
+    }
+    const parts: WriteCheck[] = [];
+    let lteBands: number[] | "all" = "all";
+    let nrBands: number[] = [];
+    try {
+      const ltePart = newWriteCheck();
+      parts.push(ltePart);
+      lteBands = (await genericBandLock(this.#session, ltePart, { savedMask: restore.lteMask }, write.lteBands ?? [])).bands;
+      if (restore.nrMask !== undefined && this.#lockRats.includes("NR")) {
+        const nrPart = newWriteCheck();
+        parts.push(nrPart);
+        nrBands = restore.nrMask === "all" ? [] : (hexToBands(restore.nrMask) ?? []);
+        await checkedNrBandLock(this.#session, nrPart, nrBands.length > 0 ? nrBands : "all", hilinkLockBands(write.lteBands));
+      }
+    } finally {
+      mergeWriteChecks(write.check, parts);
+    }
+    return genericLockState(lteBands, nrBands);
   }
 
   /** The network mode the latest poll saw, for the H168-383's band lock to write along. */
@@ -281,29 +380,27 @@ export class HilinkRouterSession implements RouterSession {
     return write.generic ? { mobileDataEnabled: await genericMobileData(this.#session, write.check, enabled) } : await updateMobileDataSwitch(this.#session, enabled);
   }
 
+  // The switches and the access control: the H168-383's requests, on another model read back (`shared-writes.ts`)
+
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext): Promise<void> {
-    verifiedOnly(write, "set_security_switches");
-    await updateSecuritySettings(this.#session, command);
+    if (write.generic) await checkedSecuritySwitches(this.#session, write.check, command);
+    else await updateSecuritySettings(this.#session, command);
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
-    verifiedOnly(write, "set_wifi7_mlo");
-    return updateWifi7Mlo(this.#session, input);
+    return write.generic ? checkedWifi7(this.#session, write.check, input) : updateWifi7Mlo(this.#session, input);
   }
 
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }> {
-    verifiedOnly(write, "set_antenna_mode");
-    return updateAntennaMode(this.#session, mode);
+    return write.generic ? checkedAntennaMode(this.#session, write.check, mode) : updateAntennaMode(this.#session, mode);
   }
 
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {
-    verifiedOnly(write, "set_wifi_access");
-    return applyWifiAccessChange(this.#session, change, ctx);
+    return applyWifiAccessChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 
   manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRulesState> {
-    verifiedOnly(write, "manage_time_rule");
-    return applyTimeRuleChange(this.#session, change, ctx);
+    return applyTimeRuleChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 
   // The cellular settings: on a model nobody verified, and on the H168-383 where VERIFIED_FEATURES opened them (the gate decides)
@@ -398,11 +495,17 @@ export const huaweiDriver: RouterDriver = {
   checkBandLock(command, device) {
     // Checked against the router the gate goes by (a write it refuses says so first), and again in the session
     if (!device.generic) prepareBandLockPayloads(command);
-    else if (!gateRefuses(device.writeAccess("bandLock"))) validateGenericBandLock(command, device.experimentalLteBands);
+    else if (!gateRefuses(device.writeAccess("bandLock"))) validateGenericBandLock(command, device.experimentalLteBands, (device.experimentalLockRats ?? []).includes("NR"));
   },
-  checkCellLock(command) {
+  checkCellLock(command, device) {
     assertOneCell(command);
-    prepareCellLockPayload(command);
+    if (!device.generic) return void prepareCellLockPayload(command);
+    if (gateRefuses(device.writeAccess("cellLock"))) return;
+    // Another model: a side of lock-freq it reported, and the bands of the 3GPP tables (LTE: those it advertises)
+    if (!(device.experimentalLockRats ?? []).includes(command.rat)) {
+      throw new CpeControlValidationError(`This router's net/lock-freq reported no ${command.rat === "LTE" ? "4G" : "5G"} part, so it takes no ${command.rat} cell lock from FengSui`);
+    }
+    prepareCellLockPayload(command, hilinkLockBands(device.experimentalLteBands));
   },
   checkSms(prepared, device) {
     // A model nobody verified sends the plaintext way, which takes no emoji (a send the gate refuses says so first)
@@ -417,14 +520,6 @@ export const huaweiDriver: RouterDriver = {
     return checkSmsNotifications(scheduler);
   },
 };
-
-/**
- * A write with no generic implementation never runs on a model nobody verified (the gate keeps it
- * `not_implemented`); should it get here anyway, it stops before sending the H168-383's request.
- */
-export function verifiedOnly(write: WriteContext, action: string): void {
-  if (write.generic) throw new CpeControlValidationError(`${action} has no implementation for a model FengSui was not verified on; nothing was written`);
-}
 
 /** A generic write nobody checked on the verified model (USSD): never there (the gate refuses it before any session). */
 function genericOnly(write: WriteContext, action: string): void {

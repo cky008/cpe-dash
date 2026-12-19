@@ -5,9 +5,11 @@ import { type DriverFamily, ROUTER_FAMILY_FACTS, isDriverFamily } from "../../..
 
 /**
  * What the lock forms offer on the router the daemon watches, decided without the DOM. The verified
- * router's forms list its own bands and may lock a frequency without a PCI; a router of another
- * brand takes any band of the 3GPP tables (its driver checks the rest) and always locks one cell.
- * The daemon runs the same checks on its side: these only say so before anything is sent.
+ * router's forms list its own bands and may lock a frequency without a PCI; another HiLink model
+ * locks on the sides of its `lock-freq` the probe found, in bands of the 3GPP tables (LTE: those it
+ * advertises), a frequency without a PCI too; a router of another brand takes any band of the 3GPP
+ * tables (its driver checks the rest) and always locks one cell. The daemon runs the same checks on
+ * its side: these only say so before anything is sent.
  */
 
 /** The brand whose own driver reads and writes the router (`null`: the HiLink stack, or no status yet). */
@@ -66,6 +68,24 @@ export interface CellLockForm {
 
 export function cellLockForm(scheduler: SchedulerStatusSnapshot | null): CellLockForm {
   const family = driverFamilyOf(scheduler);
+  const lockRats = scheduler?.device.lockRats;
+  if (family === null && lockRats) {
+    // Another HiLink model: the H168-383's lock-freq payload, in the bands this router may name
+    const advertised = scheduler?.device.lteBands ?? [];
+    const bands = (rat: RatName): ReadonlyArray<number> => (!lockRats.includes(rat) ? [] : rat === "LTE" && advertised.length > 0 ? advertised : ALL_BANDS[rat]);
+    return {
+      driver: true,
+      pciRequired: false,
+      maxCells: () => 1,
+      bands,
+      range: channelRange,
+      check: (input) => {
+        const band = typeof input.band === "number" ? input.band : Number.NaN;
+        if (!bands(input.rat).includes(band)) return { ok: false, field: "band", message: `${input.rat} band ${String(input.band)} is not one this router locks`, range: null };
+        return checkDriverCellLock(input, true);
+      },
+    };
+  }
   if (family !== null) {
     // A brand whose notes define a lock on the channel alone may leave the PCI out
     const frequency = ROUTER_FAMILY_FACTS[family].frequencyLock === true;

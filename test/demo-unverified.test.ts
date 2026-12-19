@@ -45,7 +45,7 @@ describe("demo world: an unverified model", () => {
       const login = await fetch(`${demo.baseUrl}/api/auth/login`, { method: "POST", headers: { ...consoleHeaders(""), Cookie: "" }, body: JSON.stringify({ password: TOKEN }) });
       const cookie = `fengsui_sid=${/fengsui_sid=([0-9a-f]{64})/.exec(login.headers.get("set-cookie") ?? "")?.[1] ?? ""}`;
       const features = (await get<SessionStatusResponse>("/api/session/status")).status.device.features;
-      assert.deepEqual([features.bandLock, features.reboot, features.reconnect, features.mobileData, features.smsWrite, features.cellLock], ["enabled", "enabled", "enabled", "enabled", "enabled", "not_implemented"]);
+      assert.deepEqual([features.bandLock, features.reboot, features.reconnect, features.mobileData, features.smsWrite, features.cellLock], ["enabled", "enabled", "enabled", "enabled", "enabled", "unsupported"]);
       const setWrite = (feature: string, enabled: boolean) => fetch(`${demo.baseUrl}/api/console/experimental`, { method: "POST", headers: consoleHeaders(cookie), body: JSON.stringify({ feature, enabled }) });
       assert.equal((await setWrite("reconnect", false)).status, 200);
       const off = await fetch(`${demo.baseUrl}/api/control/reconnect`, { method: "POST", headers, body: JSON.stringify({ confirm: true }) });

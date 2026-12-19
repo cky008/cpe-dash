@@ -1061,10 +1061,10 @@ describe("write gate on a driver family", () => {
     assert.equal(access.skips("sms"), false);
     assert.equal(access.skips("neighbors"), false);
 
-    // Back on a Huawei connection the HiLink rules apply (no generic cell lock)
+    // Back on a Huawei connection the HiLink rules apply (a cell lock only where the probe found lock-freq)
     access.setFamily("huawei");
     assert.equal(access.driverFamily, false);
-    assert.equal(access.writeState("cellLock"), "not_implemented");
+    assert.equal(access.writeState("cellLock"), "unsupported");
     assert.deepEqual(access.readState("sms"), { state: "unknown", code: null });
 
     // A family that documents telemetry only

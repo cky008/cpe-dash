@@ -13,6 +13,7 @@ import {
   planWifiAccessChange,
 } from "../../access-plan.ts";
 import { CpeControlValidationError } from "../../cpe-domain.ts";
+import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import { TIME_RULES, WIFI_FEATURES, WIFI_FILTER_READ, WIFI_FILTER_WRITE, buildTimeRuleRequest, buildWifiMacFilterRequest, parseTimeRules, parseWifiMacFilter } from "../../protocols/hilink/access-control.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
@@ -28,7 +29,10 @@ import { CpeApiError } from "../../session-errors.ts";
  *
  * Every write is read-modify-write inside one session: read the hosts (to know which device runs
  * FengSui and which device sent the request), read the current state, plan the change with
- * src/access-plan.ts, write, and read back to verify the router applied it.
+ * src/access-plan.ts, write, and read back to verify the router applied it. Another HiLink model whose
+ * identification found the same endpoints is written with the same requests, given a `WriteCheck`:
+ * the read-back is recorded there (a mismatch raises the alert of an experimental write) instead of
+ * failing a write the router took. The H168-383's requests are the same either way.
  */
 
 async function optionalGet(session: EphemeralCpeSession, apiPath: string): Promise<string> {
@@ -54,6 +58,20 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
     );
   }
   return accessGuardFromHosts(hosts, ctx.requesterIp);
+}
+
+/**
+ * The read-back after a write: on the H168-383 (no `check`) a failed read fails the write as before;
+ * on another model it is recorded as unknown, and `null` says so.
+ */
+async function readBackOrNull(session: EphemeralCpeSession, apiPath: string, check: WriteCheck | undefined): Promise<string | null> {
+  if (!check) return await session.get(apiPath);
+  try {
+    return await session.get(apiPath);
+  } catch {
+    settleCheck(check, null);
+    return null;
+  }
 }
 
 /** Changes that only let devices back on: unblock, filter off. */
@@ -89,7 +107,8 @@ export async function fetchAccessControl(session: EphemeralCpeSession): Promise<
 export async function applyWifiAccessChange(
   session: EphemeralCpeSession,
   change: WifiAccessChange,
-  ctx: AccessRequestContext
+  ctx: AccessRequestContext,
+  check?: WriteCheck
 ): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {
   const guard = await readGuard(session, ctx, !restoresAccessOnly(change));
   const [exXml, featureXml] = await Promise.all([session.get(WIFI_FILTER_READ), optionalGet(session, WIFI_FEATURES)]);
@@ -103,15 +122,20 @@ export async function applyWifiAccessChange(
   if (!plan.write) return { wifiMacFilter: current.state, plan };
 
   const listPolicy = plan.write.status === "1" || (plan.write.status === "0" && current.state.policy === "allow") ? "allow" : "deny";
+  check?.endpoints.push(WIFI_FILTER_WRITE);
   await session.postXml(WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[listPolicy]));
 
-  const after = parseWifiMacFilter(await session.get(WIFI_FILTER_READ), featureXml).state;
+  const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
+  // Another model's write the router took is not failed by a read-back that did not come
+  if (afterXml === null) return { wifiMacFilter: current.state, plan };
+  const after = parseWifiMacFilter(afterXml, featureXml).state;
   const list = listPolicy === "allow" ? after.allowList : after.denyList;
   const applied =
     after.enabled === plan.expected.enabled &&
     (!after.enabled || after.policy === plan.expected.policy) &&
     list.map((e) => e.macAddress).join(",") === plan.write.entries.map((e) => e.macAddress).join(",");
-  if (!applied) {
+  if (check) settleCheck(check, applied);
+  else if (!applied) {
     throw new Error("The router acknowledged the Wi-Fi MAC filter change but did not apply it (read-back differs)");
   }
   return { wifiMacFilter: after, plan };
@@ -131,7 +155,8 @@ function sameRule(rule: TimeRule, write: TimeRuleWrite): boolean {
 export async function applyTimeRuleChange(
   session: EphemeralCpeSession,
   change: TimeRuleChange,
-  ctx: AccessRequestContext
+  ctx: AccessRequestContext,
+  check?: WriteCheck
 ): Promise<TimeRulesState> {
   const guard = await readGuard(session, ctx, change.kind !== "delete");
   const current = parseTimeRules(await session.get(TIME_RULES));
@@ -142,9 +167,12 @@ export async function applyTimeRuleChange(
   } catch (err) {
     throw asValidationError(err);
   }
+  check?.endpoints.push(TIME_RULES);
   await session.postXml(TIME_RULES, buildTimeRuleRequest(write));
 
-  const after = parseTimeRules(await session.get(TIME_RULES));
+  const afterXml = await readBackOrNull(session, TIME_RULES, check);
+  if (afterXml === null) return current;
+  const after = parseTimeRules(afterXml);
   const known = new Set(current.rules.map((r) => r.id));
   const applied =
     write.action === "delete"
@@ -152,7 +180,8 @@ export async function applyTimeRuleChange(
       : write.action === "update"
         ? after.rules.some((r) => r.id === write.id && sameRule(r, write))
         : after.rules.some((r) => !known.has(r.id) && sameRule(r, write));
-  if (!applied) {
+  if (check) settleCheck(check, applied);
+  else if (!applied) {
     throw new Error(`The router acknowledged the internet time rule ${write.action} but did not apply it (read-back differs)`);
   }
   return after;

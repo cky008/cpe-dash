@@ -248,7 +248,7 @@ export class FengSuiMcpServer {
     const model = routerModelForAgents(device.snapshot().model);
     const scope = device.hasFeatureReports ? "verification is per feature" : "a model FengSui was not verified on";
     // A brand with a driver of its own writes that driver's forms, not the generic ones of an unverified model
-    const generic = (op === null ? undefined : mcpBinding(op).onUnverified?.(tool, { lteBands: device.experimentalLteBands, ownDriver: !this.#scheduler.driver.hasVerifiedModel })) ?? tool;
+    const generic = (op === null ? undefined : mcpBinding(op).onUnverified?.(tool, { lteBands: device.experimentalLteBands, lockRats: device.experimentalLockRats, ownDriver: !this.#scheduler.driver.hasVerifiedModel })) ?? tool;
     return {
       refused: null,
       disabled: false,

@@ -138,6 +138,9 @@ export interface ProbeSign {
   enabledSwitch?: { path: string; tag: string };
 }
 
+/** The H168-383's lock endpoint for 5G bands, channels and cells (protocol notes 4.2). */
+const LOCK_FREQ = "/api/net/lock-freq";
+
 /** `net/net-mode` with the settings a generic band lock or mode change sends back and checks. */
 const NET_MODE_SETTINGS: ProbeAnswer = { path: "/api/net/net-mode", tags: ["NetworkMode", "NetworkBand", "LTEBand"] };
 /** `net/net-mode` or `net/net-mode-list`: the router has the `net` module (`net/reconnect`, `net/register` and `net/plmn-list` are in it). */
@@ -164,14 +167,34 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     defaultUsername: "admin",
     defaultAddress: "192.168.8.1",
     reads: ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard"],
-    // The generic writes of a HiLink model nobody verified; the H168-383 has its own verified set, and none of the cellular settings
-    writes: ["bandLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd"],
+    // The generic writes of a HiLink model nobody verified (the H168-383's own requests for its locks,
+    // switches and access control among them, where the router has their endpoints); the H168-383 has
+    // its own verified set, and none of the cellular settings
+    writes: [
+      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "smsWrite",
+      "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
+    ],
     networkModes: ["auto", "lte", "nr_sa"],
     nrBandLock: true,
     // What each generic write reads back, or for a write-only endpoint the module it belongs to (protocol spec A.11, A.12)
     probe: {
       // `net/net-mode-list` advertises LTE bands, and `net/net-mode` has what the write sends back
       bandLock: { lteBands: true, all: [NET_MODE_SETTINGS] },
+      // `net/lock-freq` answers with a side to lock (the H168-383 refuses this read; the H165-383 answers it, #71)
+      cellLock: { any: [{ path: LOCK_FREQ, tags: ["lte_info.lock_mode"] }, { path: LOCK_FREQ, tags: ["nr_info.lock_mode"] }] },
+      // The three switches the write reads first and writes back whole
+      securitySwitches: {
+        all: [
+          { path: "/api/security/upnp", tags: ["UpnpStatus"] },
+          { path: "/api/security/dmz", tags: ["DmzStatus", "DmzIPAddress"] },
+          { path: "/api/security/firewall-switch", tags: ["FirewallMainSwitch", "FirewallIPFilterSwitch", "FirewallWanPortPingSwitch", "firewallmacfilterswitch", "firewallurlfilterswitch"] },
+        ],
+      },
+      // JSON: the write itself refuses an answer without both switches
+      wifi: { all: [{ path: "/api/wlan/wlandbho" }] },
+      antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
+      // The filter it changes, and the host list that says which device runs FengSui (a change that could cut it off is refused without it)
+      accessControl: { all: [{ path: "/api/wlan/multi-macfilter-settings-ex", tags: ["enable", "wifimacfilterstatus"] }, { path: "/api/system/HostInfo" }] },
       // `device/control` is in the module of `device/information`
       reboot: { all: [{ path: "/api/device/information" }] },
       reconnect: { any: NET_MODULE },

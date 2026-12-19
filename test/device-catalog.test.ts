@@ -173,15 +173,16 @@ describe("the supported devices guide page", () => {
     const filed: Readonly<Record<string, string>> = { battery: "—", simCard: "△", networkMode: "✓", roaming: "△", ussd: "—" };
     assert.deepEqual(rows(en, "huawei")[0], ["H168-383", "Indoor CPE", ...FEATURE_COLUMNS.map((module, i) => (!later[i] ? "✓" : (filed[module.features[0] ?? ""] ?? ""))), ""], "the verified model: verified, and the cellular settings checked on it");
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet \(every model in this table\)/);
-    // Generic reads and writes ?, band lock and nearby cells △ (their conditions under the table), what
-    // FengSui writes on the verified model only stays empty
-    assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?", "△", "", "?", "?", "", "", "—"]);
+    // Generic reads and writes ?; nearby cells, the locks, the switches and access control △: the H168-383's
+    // requests where identification finds their endpoints (the conditions under the table)
+    assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?", "△", "△", "?", "?", "△", "△", "—"]);
     // The cellular settings on a HiLink model: the mode and the operator, roaming and the traffic counters (no APN or limit), USSD
     assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(LEGACY), ["△", "", "?", "△", "?"]);
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet/);
     assert.deepEqual(marksOf(en, "soyealink", "B535-333"), marksOf(en, "huawei", "B535-232"), "another maker on the same interface marks the same");
     const notes = en.split('<a id="brand-huawei"></a>')[1]?.split('<a id="brand-brovi"></a>')[0] ?? "";
-    assert.match(notes, /- △ Band lock: locks 4G \(LTE\) bands only; among Huawei routers, only the H168-383 supports 5G band locking in FengSui \(every model but the H168-383 and H165-383\)\./);
+    assert.match(notes, /- △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request \(`net\/lock-freq`\) and is offered only where that endpoint reports a 5G part at identification \(every model but the H168-383 and H165-383\)\./);
+    assert.match(notes, /- △ Cell lock: uses the H168-383's request \(`net\/lock-freq`\), offered only where that endpoint answers at identification/);
     assert.match(notes, /- A USB modem connects only in HiLink mode, with its web interface \(E8231, E8372h-153/);
   });
 
@@ -391,11 +392,11 @@ describe("the supported devices guide page", () => {
       { family: "huawei", model: "B999-001", softwareVersion: "1.0", feature: "reboot", access: "write", issue: 21 },
     ];
     const zh = supportedDevicesSection("zh-CN", verified);
-    assert.deepEqual(marksOf(zh, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?/✓", "✓", "", "?", "?", "", "", "—"]);
+    assert.deepEqual(marksOf(zh, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?/✓", "✓", "△", "?", "?", "△", "△", "—"]);
     assert.ok(zh.includes("- 一格里有几个符号时，依次对应这一列包含的功能：「短信」是读取 / 发送与管理，「重启与重拨」是重启 / 重拨，「路由器开关」是安全开关 / Wi-Fi 7 / 天线，「SIM 卡」是状态 / 切换卡槽 / PIN，"), zh);
     assert.equal(marksOf(zh, "zte", "U60 Pro (MU5250)")?.[5], "✓");
     assert.equal(marksOf(zh, "zte", "G5TS (MC8520)")?.[5], "△", "only the model reported");
-    assert.deepEqual(rows(supportedDevicesSection("en", verified), "huawei").find((cells) => cells[0] === "B999-001")?.slice(0, 2 + LEGACY), ["B999-001", "", "?", "△", "?", "?", "△", "", "✓/?", "?", "", "", "?"]);
+    assert.deepEqual(rows(supportedDevicesSection("en", verified), "huawei").find((cells) => cells[0] === "B999-001")?.slice(0, 2 + LEGACY), ["B999-001", "", "?", "△", "?", "?", "△", "△", "✓/?", "?", "△", "△", "?"]);
     assert.equal(supportedDevicesSection("en"), supportedDevicesSection("en", VERIFIED_FEATURES), "the table goes by the entries on record");
   });
 });

@@ -94,6 +94,20 @@ export interface FamilyWrites {
    * first recipient as delivered. Default `sent`.
    */
   smsOutcome?: "sent" | "failed" | "never" | "silent" | "partial";
+  /**
+   * The H168-383's lock, router switch, Wi-Fi 7 and antenna endpoints, as another model of the same web
+   * interface answers them (the H165-383 in #71): reads report the state, a write in exactly the
+   * H168-383's form changes it, anything else answers `100005`. UPnP, the DMZ and the firewall take
+   * only the whole setting back, every key the read reported (as the HiLink page writes them).
+   * `lockFreq`: the sides `net/lock-freq` reports (default both). Left out: none of them answers.
+   */
+  shared?: { lockFreq?: "both" | "lte" };
+}
+
+/** A side of `net/lock-freq` in the family mock (`shared`). */
+export interface FamilyLockSide {
+  mode: number;
+  entries: Array<{ band: number; freq?: number; pci?: number }>;
 }
 
 export interface FamilySms {
@@ -174,6 +188,102 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
   let connectionStatus = opts.connectionStatus ?? "901";
   let sending: { phones: string[]; polls: number } | null = null;
   let nextSmsIndex = 50_000;
+  // The H168-383's endpoints on another model (`writes.shared`)
+  const shared = opts.writes?.shared;
+  const lockFreq: { lte: FamilyLockSide; nr: FamilyLockSide | null } = {
+    lte: { mode: 0, entries: [] },
+    nr: shared?.lockFreq === "lte" ? null : { mode: 0, entries: [] },
+  };
+  const switches: Record<"upnp" | "dmz" | "firewall", Record<string, string>> = {
+    upnp: { UpnpStatus: "1" },
+    dmz: { DmzStatus: "0", DmzIPAddress: "192.168.8.100" },
+    // Two settings FengSui never writes, which a write of the whole setting must keep
+    firewall: {
+      FirewallMainSwitch: "1",
+      FirewallIPFilterSwitch: "0",
+      FirewallWanPortPingSwitch: "1",
+      firewallmacfilterswitch: "0",
+      firewallurlfilterswitch: "0",
+      firewallportfilterswitch: "0",
+      FirewallVirtualServiceSwitch: "1",
+    },
+  };
+  const wifi7 = { MloEnable: false, DbhoEnable: true };
+  let antennaSet = "0";
+  const sharedPaths: Readonly<Record<string, "upnp" | "dmz" | "firewall">> = { "/api/security/upnp": "upnp", "/api/security/dmz": "dmz", "/api/security/firewall-switch": "firewall" };
+  const lockSideXml = (tag: string, side: FamilyLockSide): string =>
+    `<${tag}><lock_mode>${side.mode}</lock_mode><freq_infos>${side.entries
+      .map((e) => `<freq_info><band>${e.band}</band>${e.freq === undefined ? "" : `<freq>${e.freq}</freq>`}${e.pci === undefined ? "" : `<pci>${e.pci}</pci>`}</freq_info>`)
+      .join("")}</freq_infos><all_bands>${side.mode === 3 ? side.entries.map((e) => e.band).join(",") : ""}</all_bands></${tag}>`;
+  /** A read of the shared endpoints, or `null` for any other path. */
+  const sharedRead = (p: string): string | null => {
+    if (!shared) return null;
+    if (p === "/api/net/lock-freq") return `<response>${lockSideXml("lte_info", lockFreq.lte)}${lockFreq.nr ? lockSideXml("nr_info", lockFreq.nr) : ""}</response>`;
+    const key = sharedPaths[p];
+    if (key) return `<response>${Object.entries(switches[key]).map(([k, v]) => `<${k}>${v}</${k}>`).join("")}</response>`;
+    if (p === "/api/wlan/wlandbho") return JSON.stringify(wifi7);
+    if (p === "/api/device/antenna_set_type") return `<response><antennasettype>${antennaSet}</antennasettype></response>`;
+    // The antenna each port uses (0 internal, 1 external); auto picks the external one here
+    if (p === "/api/device/antenna_type") {
+      const port = antennaSet === "1" ? "0" : "1";
+      return `<response><antenna1type>${port}</antenna1type><antenna2type>${port}</antenna2type></response>`;
+    }
+    return null;
+  };
+  /** A side of a lock-freq write: what it locks, or `null` for a form the H168-383 never sends. */
+  const lockSideOf = (xml: string | undefined): FamilyLockSide | null => {
+    const m = /^<lock_mode>([0-3])<\/lock_mode><freq_infos>((?:<freq_info>.*?<\/freq_info>)*)<\/freq_infos><all_bands>([0-9A-Fa-f]*)<\/all_bands>$/.exec(xml ?? "");
+    if (!m) return null;
+    const mode = Number(m[1]);
+    const entries: FamilyLockSide["entries"] = [];
+    for (const info of (m[2] ?? "").match(/<freq_info>.*?<\/freq_info>/g) ?? []) {
+      const e = /^<freq_info><band>(\d{1,3})<\/band>(?:<freq>(\d{1,7})<\/freq>(?:<pci>(\d{1,4})<\/pci>)?)?<\/freq_info>$/.exec(info);
+      if (!e) return null;
+      entries.push({ band: Number(e[1]), ...(e[2] === undefined ? {} : { freq: Number(e[2]) }), ...(e[3] === undefined ? {} : { pci: Number(e[3]) }) });
+    }
+    // 0 names nothing, 1 one channel, 2 one cell, 3 at least one band and nothing else
+    const fits =
+      mode === 0 ? entries.length === 0 && m[3] === "" :
+      mode === 3 ? entries.length > 0 && entries.every((e) => e.freq === undefined) :
+      entries.length === 1 && entries[0]?.freq !== undefined && (entries[0].pci !== undefined) === (mode === 2);
+    return fits ? { mode, entries } : null;
+  };
+  /** A write of the shared endpoints: applied, refused with a code, or `undefined` for any other path. */
+  const sharedWrite = (p: string, body: string, ignore: boolean): true | string | undefined => {
+    if (!shared) return undefined;
+    if (p === "/api/net/lock-freq") {
+      const m = /^<request>(?:<lte_info>(.*?)<\/lte_info>)(?:<nr_info>(.*?)<\/nr_info>)?<\/request>$/.exec(body);
+      const lte = lockSideOf(m?.[1]);
+      const nr = m?.[2] === undefined ? undefined : lockSideOf(m[2]);
+      if (!m || !lte || nr === null || (nr !== undefined && !lockFreq.nr)) return "100005";
+      if (!ignore) {
+        lockFreq.lte = lte;
+        if (nr && lockFreq.nr) lockFreq.nr = nr;
+      }
+      return true;
+    }
+    const key = sharedPaths[p];
+    if (key) {
+      const sent = [...body.matchAll(/<([A-Za-z]+)>([^<]*)<\/\1>/g)];
+      const whole = /^<request>(?:<[A-Za-z]+>[^<]*<\/[A-Za-z]+>)+<\/request>$/.test(body) && sent.map((t) => t[1]).join() === Object.keys(switches[key]).join();
+      if (!whole || sent.some((t) => !/^[01]$/.test(t[2] ?? "") && t[1] !== "DmzIPAddress")) return "100005";
+      if (!ignore) for (const t of sent) switches[key][t[1] ?? ""] = t[2] ?? "";
+      return true;
+    }
+    if (p === "/api/wlan/wlandbho") {
+      const m = /^\{"MloEnable":(true|false),"DbhoEnable":(true|false)\}$/.exec(body);
+      if (!m) return "100005";
+      if (!ignore) Object.assign(wifi7, { MloEnable: m[1] === "true", DbhoEnable: m[2] === "true" });
+      return true;
+    }
+    if (p === "/api/device/antenna_set_type") {
+      const m = /^<request><antennasettype>([0-2])<\/antennasettype><\/request>$/.exec(body);
+      if (!m) return "100005";
+      if (!ignore) antennaSet = m[1] ?? "0";
+      return true;
+    }
+    return undefined;
+  };
 
   const stats = {
     /** Generic writes the router acted on (`writes`): `reconnect` and `reboot` count, the rest change state. */
@@ -425,6 +535,8 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       if (p === "/api/device/basic_information") {
         return reply(basicInformation);
       }
+      const sharedAnswer = sharedRead(p);
+      if (sharedAnswer !== null) return reply(sharedAnswer);
       const extra = opts.endpoints?.[p];
       if (typeof extra === "string") return reply(extra);
       if (extra) return xmlError(extra.cpeError);
@@ -443,7 +555,7 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       if (!writes.ignore) change();
       return ok();
     };
-    const custom = writes.modelWrite?.(p, body, netMode);
+    const custom = writes.modelWrite?.(p, body, netMode) ?? sharedWrite(p, body, writes.ignore === true);
     if (custom !== undefined) return custom === true ? ok() : xmlError(custom);
     if (p === "/api/net/net-mode" && twoField) {
       // What the H168-383 took: its page's two fields (00 with networkOption, 03 with LTEBandOption), or
@@ -535,7 +647,7 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
     /** The live plaintext SMS store (`null` without `sms`): push to it to deliver a message. */
     smsStore: sms,
     /** The settings the modelled generic writes change (`writes`). */
-    settings: { netMode, mobileData: (): string => dataSwitch, register, connection, ussdSent: ussd.sent },
+    settings: { netMode, mobileData: (): string => dataSwitch, register, connection, ussdSent: ussd.sent, lockFreq, switches, wifi7, antenna: (): string => antennaSet },
     setConnectionStatus: (code: string): void => {
       connectionStatus = code;
     },

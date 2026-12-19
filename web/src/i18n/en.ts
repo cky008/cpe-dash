@@ -81,6 +81,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "dev.report_verified_controls": "On this router ({model}) every write FengSui implements was confirmed on a real one. Each is still sent once and read back; turn off what you do not want under Settings → Device.",
   "dev.experimental_controls": "Check Settings → Device for each write’s verification status on the {model}. For experimental writes, each is sent once and read back, and a read-back that differs raises an alert. Turn off what you do not want under Settings → Device; if something goes wrong, restore it on the router's own page, or reset the router to factory settings.",
   "dev.experimental_lte_only": "LTE only: the bands this router advertises; no NR band or cell lock on this model.",
+  "dev.experimental_nr_typed": "4G: the bands this router advertises. 5G: type the bands, e.g. 78 or n41, 78; leave it empty to keep the router's 5G setting.",
   "dev.sms_experimental": "SMS writes on this model were never checked on a real router: sending, marking read and deleting use the plaintext endpoints, without emoji, and each is read back afterwards.",
 
   "session.idle": "Router admin page: free",

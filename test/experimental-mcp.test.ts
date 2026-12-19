@@ -101,13 +101,13 @@ before(() => {
 after(() => restore());
 
 describe("MCP and experimental writes", () => {
-  it("marks the H165-383 tools verified by users, and before its retest told them from writes awaiting a test (#71)", async () => {
+  it("marks the H165-383 tools verified by users, and tells them from writes awaiting a test (#71)", async () => {
     const fx = fixture(createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS, sms: MAILBOX, writes: {} }));
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
       const instructions = async (): Promise<string> => (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
       const testing = new FengSuiMcpServer({ core: fx.core, allowMutations: true, experimental: { allowed: () => true, change: () => assert.fail("listing cannot change a switch") } });
-      // The reports settled every feature FengSui does on it: each write tool says it was verified by users
+      // Its reports confirm what it was tested with: each of those write tools says it was verified by users
       let tools = await fx.tools();
       const toggle = testing.getToolDefinitions(false).find(tool => tool.name === "set_experimental_write");
       assert.equal(tools.find(t => t.name === "lock_band")?.title, "Lock 4G LTE Bands");
@@ -118,8 +118,9 @@ describe("MCP and experimental writes", () => {
       assert.ok(toggle);
       assert.match(toggle.description, /\bverified\b/);
       assert.doesNotMatch(toggle.title + toggle.description, /Unverified Model|FengSui was not verified on/i);
+      // This router showed none of the H168-383's lock and switch endpoints: nothing experimental is left to name
       const settled = await instructions();
-      assert.match(settled, /confirm every feature FengSui does on it/);
+      assert.match(settled, /confirm individual features/);
       assert.match(settled, /verified by users[^.]*bandLock[^.]*reconnect/i);
       assert.doesNotMatch(settled, /Experimental writes|a model FengSui was not verified on/);
       for (const name of ["reboot_cpe", "reconnect_cellular", "send_sms"]) assert.match(tools.find(t => t.name === name)?.description ?? "", /^VERIFIED BY USERS/, name);
@@ -139,6 +140,32 @@ describe("MCP and experimental writes", () => {
       assert.match(tools.find(t => t.name === "reboot_cpe")?.description ?? "", /^VERIFIED BY USERS/);
       assert.match(tools.find(t => t.name === "reconnect_cellular")?.description ?? "", /^EXPERIMENTAL/);
     } finally { await fx.cleanup(); }
+  });
+
+  it("lists the H168-383's lock, switch and access tools on an H165-383 that has their endpoints, as experimental writes (#71)", async () => {
+    const endpoints = {
+      ...ENDPOINTS,
+      "/api/wlan/multi-macfilter-settings-ex": "<response><Ssids><Ssid><Index>0</Index></Ssid></Ssids><wifimacfilterstatus>2</wifimacfilterstatus><enable>0</enable></response>",
+      "/api/system/HostInfo": "[]",
+    };
+    const fx = fixture(createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", endpoints, sms: MAILBOX, writes: { shared: {} } }));
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      const tools = await fx.tools();
+      const tool = (name: string) => tools.find((t) => t.name === name);
+      for (const name of ["lock_cell", "set_security_switches", "set_wifi_and_antenna", "set_wifi_mac_filter", "manage_internet_time_rule"]) {
+        assert.match(tool(name)?.description ?? "", /^EXPERIMENTAL on this router/, name);
+      }
+      // Its lock-freq has a 5G part: the band lock takes 5G bands, and the unlock takes every lock off
+      const lock = tool("lock_band");
+      assert.match(lock?.description ?? "", /^VERIFIED BY USERS[\s\S]*5G NR bands/);
+      assert.ok(lock?.inputSchema.properties["nrBands"], "nrBands offered");
+      assert.equal(tool("unlock_rf_locks")?.title, "Clear Band and Cell Locks");
+      const instructions = (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
+      assert.match(instructions, /Experimental writes \([^)]*cellLock[^)]*securitySwitches[^)]*wifi[^)]*antenna[^)]*accessControl[^)]*\)/);
+    } finally {
+      await fx.cleanup();
+    }
   });
 
   it("lists by default the tools of every write FengSui implements for the model, and none of the rest", async () => {

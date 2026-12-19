@@ -24,6 +24,8 @@ describe("console: the router's write and read access", () => {
     const generic = status({ family: "huawei", model: "H165-383", verification: "unverified-model", writes: "experimental" });
     assert.deepEqual(unlockTextKeys(generic), { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body", done: "ctl.unlock_lte_done" });
     assert.equal(unlockTextKeys(other).label, "ctl.unlock_lte");
+    // A HiLink model whose lock-freq answered unlocks everything there too
+    assert.equal(unlockTextKeys(status({ family: "huawei", model: "H165-383", writes: "experimental", lockRats: ["LTE", "NR"] })).label, "ctl.unlock_all");
     assert.equal(unlockTextKeys(status({ family: "zte-zwrt", model: "MC8512", writes: "experimental" })).label, "ctl.unlock_all");
     assert.equal(unlockTextKeys(status({ family: "huawei" })).label, "ctl.unlock_all");
     assert.equal(unverifiedModel(status({ model: null, writes: "experimental" })), "?");
@@ -141,6 +143,10 @@ describe("console: experimental writes on a model nobody verified", () => {
       auto_reconnect_cellular: { "zh-CN": /WAN 自动重拨[\s\S]*自己重拨/, en: /WAN auto-redial[\s\S]*on its own/i },
       set_mobile_data: { "zh-CN": /移动数据/, en: /mobile data/i },
       set_antenna_mode: { "zh-CN": /天线/, en: /antenna/i },
+      set_security_switches: { "zh-CN": /安全开关[\s\S]*UPnP、DMZ 和防火墙/, en: /security switches[\s\S]*UPnP, the DMZ and the firewall/i },
+      set_wifi7_mlo: { "zh-CN": /Wi-Fi 7[\s\S]*MLO/, en: /Wi-Fi 7[\s\S]*MLO/ },
+      set_wifi_access: { "zh-CN": /Wi-Fi MAC 过滤/, en: /Wi-Fi MAC filter/i },
+      manage_time_rule: { "zh-CN": /上网时段/, en: /internet time rules/i },
       sms_send: { "zh-CN": /发送/, en: /sending/i },
       sms_mark_read: { "zh-CN": /标为已读[\s\S]*自动标为已读/, en: /marking read[\s\S]*auto mark-as-read/i },
       sms_delete: { "zh-CN": /删除/, en: /deleting/i },
@@ -173,7 +179,7 @@ describe("console: experimental writes on a model nobody verified", () => {
     }
     const en = (key: keyof (typeof SETTINGS_TEXT)["en"]): string => SETTINGS_TEXT.en[key];
     assert.equal(switchScope("mobileData", en), null, "its name says all it covers");
-    assert.equal(switchScope("accessControl", en), null);
+    assert.match(switchScope("accessControl", en) ?? "", /never cuts off the machine it runs on/, "access control on a model nobody verified keeps the H168-383's protection");
     assert.match(SETTINGS_TEXT.en.exp_scope_reboot, /never a factory reset/, "a reboot never sends Control 2");
     // The switch and the results name the SMS feature as more than sending
     assert.deepEqual([SETTINGS_TEXT["zh-CN"].feature_smsWrite, SETTINGS_TEXT.en.feature_smsWrite], ["发送与管理短信", "Send and manage SMS"]);

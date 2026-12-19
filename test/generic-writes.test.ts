@@ -107,9 +107,9 @@ describe("generic writes: LTE band lock (net/net-mode)", () => {
     assert.deepEqual(check, { endpoints: ["/api/net/net-mode"], readback: "mismatch", reason: "differs" });
   });
 
-  it("allows only bands the router advertises, LTE only, before any session", () => {
-    assert.deepEqual(validateGenericBandLock({ lteBands: ["B3", 1] }, ADVERTISED), [1, 3]);
-    assert.equal(validateGenericBandLock({ lteBands: "all" }, ADVERTISED), "all");
+  it("allows only bands the router advertises, LTE only without a 5G part of lock-freq, before any session", () => {
+    assert.deepEqual(validateGenericBandLock({ lteBands: ["B3", 1] }, ADVERTISED), { lte: [1, 3] });
+    assert.deepEqual(validateGenericBandLock({ lteBands: "all" }, ADVERTISED), { lte: "all" });
     const refused = (command: Parameters<typeof validateGenericBandLock>[0], bands: ReadonlyArray<number> | null = ADVERTISED) =>
       assert.throws(() => validateGenericBandLock(command, bands), CpeControlValidationError);
     refused({ lteBands: [1, 28] }, ADVERTISED);

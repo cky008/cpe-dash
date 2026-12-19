@@ -1,0 +1,406 @@
+import assert from "node:assert/strict";
+import { after, before, describe, it } from "node:test";
+import { type EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
+import { CpeControlValidationError } from "../src/cpe-domain.ts";
+import { mergeWriteChecks, newWriteCheck, settleCheck } from "../src/device-access.ts";
+import { validateGenericBandLock } from "../src/control-input.ts";
+import { H168_383_LOCK_BANDS, buildLteCellLockXml, buildNrBandLockXml, buildNrCellLockXml, buildUnlockAllLocksXml, parseLockFreq } from "../src/drivers/huawei/band-lock.ts";
+import {
+  checkedAntennaMode,
+  checkedCellLock,
+  checkedLockFreqUnlock,
+  checkedNrBandLock,
+  checkedSecuritySwitches,
+  checkedWifi7,
+  hilinkLockBands,
+  savedNrMask,
+} from "../src/drivers/huawei/shared-writes.ts";
+import { applyTimeRuleChange, applyWifiAccessChange } from "../src/drivers/huawei/access-control.ts";
+import { type CpeFamilyOptions, type FamilyWrites, blockNetwork, createCpeFamily } from "./helpers/cpe-family.ts";
+import { createStrictCpe } from "./helpers/strict-cpe.ts";
+
+/**
+ * The H168-383's lock, switch and antenna requests on another model of the same HiLink web interface
+ * (`src/drivers/huawei/shared-writes.ts`): the same payloads, the bands a lock names checked against
+ * the 3GPP tables and the LTE bands the router advertises, every write read first, sent once and read
+ * back in its own session, the switches written back whole. The mock router answers only the
+ * H168-383's forms (`FamilyWrites.shared`). Placeholders only, no network.
+ */
+
+/** B1/B3/B7/B8/B20/B32 and B66 (a band the H168-383 does not have). */
+const ADVERTISED = [1, 3, 7, 8, 20, 32, 66];
+const BANDS = hilinkLockBands(ADVERTISED);
+const strip = (xml: string): string => xml.replace(/^<\?xml[^>]*\?>/, "");
+
+function router(writes: FamilyWrites = { shared: {} }, extra: Partial<CpeFamilyOptions> = {}) {
+  const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", writes, ...extra });
+  const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl, requestTimeoutMs: 2000 });
+  /** One session; the requests it sent between login and logout. */
+  const session = async <T>(fn: (s: EphemeralCpeSession) => Promise<T>): Promise<{ value: T; inside: string[] }> => {
+    const start = cpe.stats.requests.length;
+    const value = await client.withSession(fn);
+    const sent = cpe.stats.requests.slice(start).map((r) => `${r.method} ${r.path}`);
+    const from = sent.findIndex((r) => r === "POST /api/user/login") + 1;
+    const to = sent.lastIndexOf("POST /api/user/logout");
+    return { value: value as T, inside: sent.slice(from, to).filter((r) => r !== "GET /api/webserver/token") };
+  };
+  const posts = (): Array<{ path: string; body: string }> => cpe.stats.writes.map((w) => ({ path: w.path, body: strip(w.body) }));
+  return { cpe, session, posts };
+}
+
+let restore: () => void;
+before(() => {
+  restore = blockNetwork();
+});
+after(() => restore());
+
+describe("HiLink shared writes: the bands a lock may name", () => {
+  it("checks a band against the 3GPP tables and, for LTE, the bands the router advertises", () => {
+    assert.equal(BANDS.lte("B66"), 66);
+    assert.throws(() => BANDS.lte(28), /not among the LTE bands this router advertises/);
+    assert.throws(() => BANDS.lte(200), /not a 3GPP band/);
+    assert.equal(hilinkLockBands(null).lte(28), 28, "with none advertised, any 3GPP band");
+    assert.equal(BANDS.nr("n41"), 41);
+    assert.throws(() => BANDS.nr(200), /not a 3GPP band/);
+    // A channel inside the band's 3GPP downlink range: B66 DL 66436..67335, which the H168-383's list does not have
+    assert.equal(BANDS.arfcn("LTE", 66, 66500), 66500);
+    assert.throws(() => BANDS.arfcn("LTE", 66, 300), /3GPP DL 66436\.\.67335/);
+    assert.throws(() => BANDS.arfcn("NR", 78, 1.5), /Invalid ARFCN/);
+    assert.throws(() => BANDS.arfcn("LTE", 252, 300), /Invalid ARFCN 300 for B252$/);
+    assert.throws(() => H168_383_LOCK_BANDS.lte(66), "the H168-383 keeps its own list");
+  });
+
+  it("builds the H168-383's payloads byte for byte with its own checks, and the same payloads with another router's", () => {
+    const cell = { band: 1, earfcn: 300, pci: 211 };
+    assert.equal(buildLteCellLockXml(cell), buildLteCellLockXml(cell, H168_383_LOCK_BANDS));
+    assert.equal(buildLteCellLockXml(cell, BANDS), buildLteCellLockXml(cell));
+    assert.equal(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 142 }, BANDS), buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 142 }));
+    assert.equal(buildNrBandLockXml([78, 28], BANDS), buildNrBandLockXml([78, 28]));
+    assert.match(buildLteCellLockXml({ band: 66, earfcn: 66500, pci: 211 }, BANDS), /<band>66<\/band><freq>66500<\/freq><pci>211<\/pci>/);
+  });
+
+  it("reads both sides of lock-freq, and an answer with one side or none", () => {
+    const both = parseLockFreq(
+      "<response><lte_info><lock_mode>2</lock_mode><freq_infos><freq_info><band>1</band><freq>300</freq><pci>211</pci></freq_info></freq_infos><all_bands>1</all_bands></lte_info><nr_info><lock_mode>3</lock_mode><freq_infos><freq_info><band>78</band></freq_info><freq_info><band>x</band></freq_info></freq_infos><all_bands>78</all_bands></nr_info></response>"
+    );
+    assert.deepEqual(both.lte, { mode: 2, entries: [{ band: 1, freq: 300, pci: 211 }] });
+    assert.deepEqual(both.nr, { mode: 3, entries: [{ band: 78, freq: null, pci: null }, { band: null, freq: null, pci: null }] });
+    assert.deepEqual(parseLockFreq("<response><lte_info><lock_mode></lock_mode><freq_infos></freq_infos></lte_info></response>"), { lte: { mode: null, entries: [] }, nr: null });
+    assert.deepEqual(parseLockFreq("<response></response>"), { lte: null, nr: null });
+  });
+
+  it("keeps the 5G setting from before for the rollback: every band, a band lock's mask, nothing after a cell lock", () => {
+    const side = (mode: number, bands: number[]) => ({ mode, entries: bands.map((band) => ({ band, freq: null, pci: null })) });
+    assert.equal(savedNrMask({ lte: side(0, []), nr: null }), "all");
+    assert.equal(savedNrMask({ lte: null, nr: side(0, []) }), "all");
+    assert.equal(savedNrMask({ lte: null, nr: side(3, [78, 28]) }), "20000000000008000000");
+    assert.equal(savedNrMask({ lte: null, nr: side(2, [78]) }), null);
+    assert.equal(savedNrMask({ lte: null, nr: { mode: 3, entries: [{ band: null, freq: null, pci: null }] } }), null);
+  });
+});
+
+describe("HiLink shared writes: locks on net/lock-freq", () => {
+  it("locks 5G bands with the H168-383's payload, after reading the lock, and reads it back", async () => {
+    const { cpe, session, posts } = router();
+    const check = newWriteCheck();
+    const { value, inside } = await session((s) => checkedNrBandLock(s, check, [78, 28], BANDS));
+    assert.deepEqual(inside, ["GET /api/net/lock-freq", "POST /api/net/lock-freq", "GET /api/net/lock-freq"]);
+    assert.deepEqual(posts(), [{ path: "/api/net/lock-freq", body: strip(buildNrBandLockXml([78, 28])) }]);
+    assert.deepEqual(check, { endpoints: ["/api/net/lock-freq"], readback: "match", reason: null });
+    assert.equal(savedNrMask(value), "all", "nothing was locked before");
+    assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 3, entries: [{ band: 28 }, { band: 78 }] });
+
+    // Every 5G band again: every lock on lock-freq off, as the H168-383's 5G unlock
+    const off = newWriteCheck();
+    await session((s) => checkedNrBandLock(s, off, "all", BANDS));
+    assert.equal(posts().at(-1)?.body, strip(buildUnlockAllLocksXml()));
+    assert.equal(off.readback, "match");
+  });
+
+  it("writes nothing to a router whose lock-freq has no 5G part, and calls a lock the router ignored a mismatch", async () => {
+    const lteOnly = router({ shared: { lockFreq: "lte" } });
+    await assert.rejects(
+      lteOnly.session((s) => checkedNrBandLock(s, newWriteCheck(), [78], BANDS)),
+      (err) => err instanceof CpeControlValidationError && /no 5G part/.test(err.message)
+    );
+    assert.deepEqual(lteOnly.posts(), []);
+
+    const ignoring = router({ shared: {}, ignore: true });
+    const check = newWriteCheck();
+    await ignoring.session((s) => checkedNrBandLock(s, check, [78], BANDS));
+    assert.deepEqual(check, { endpoints: ["/api/net/lock-freq"], readback: "mismatch", reason: "differs" });
+    assert.equal(ignoring.posts().length, 1, "sent once, never again");
+  });
+
+  it("locks a cell or a channel with the H168-383's payload and reads back exactly that cell", async () => {
+    const { cpe, session, posts } = router();
+    const check = newWriteCheck();
+    const { value: state } = await session((s) => checkedCellLock(s, check, { rat: "LTE", band: "B66", arfcn: 66500, pci: 211 }, BANDS));
+    assert.deepEqual(posts(), [{ path: "/api/net/lock-freq", body: strip(buildLteCellLockXml({ band: 66, earfcn: 66500, pci: 211 }, BANDS)) }]);
+    assert.deepEqual(check, { endpoints: ["/api/net/lock-freq"], readback: "match", reason: null });
+    assert.deepEqual([state.mode, state.cellLock?.band, state.cellLock?.arfcn, state.cellLock?.pci], ["cell_lock", 66, 66500, 211]);
+
+    const channel = newWriteCheck();
+    await session((s) => checkedCellLock(s, channel, { rat: "NR", band: 78, arfcn: 650000 }, BANDS));
+    assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 1, entries: [{ band: 78, freq: 650000 }] });
+    assert.equal(channel.readback, "match");
+    assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the H168-383's 5G payload takes the 4G lock off");
+
+    // Refused before any write: a band it does not advertise, a channel outside the band
+    await assert.rejects(session((s) => checkedCellLock(s, newWriteCheck(), { rat: "LTE", band: 28, arfcn: 9300, pci: 1 }, BANDS)));
+    await assert.rejects(session((s) => checkedCellLock(s, newWriteCheck(), { rat: "LTE", band: 1, arfcn: 1850, pci: 1 }, BANDS)));
+    assert.equal(posts().length, 2);
+  });
+
+  it("calls a cell lock the router ignored a mismatch, and one it cannot read back unknown", async () => {
+    const ignoring = router({ shared: {}, ignore: true });
+    const check = newWriteCheck();
+    await ignoring.session((s) => checkedCellLock(s, check, { rat: "LTE", band: 1, arfcn: 300, pci: 211 }, BANDS));
+    assert.equal(check.readback, "mismatch");
+
+    // The read before answers, the one after does not
+    let reads = 0;
+    const flaky = router({ shared: {} }, {});
+    const original = flaky.cpe.fetchImpl;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/net/lock-freq") && (init?.method ?? "GET") === "GET" && ++reads === 2) throw new Error("no answer");
+      return await original(input, init);
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: flaky.cpe.password, fetchImpl, requestTimeoutMs: 2000 });
+    const unknown = newWriteCheck();
+    await client.withSession((s) => checkedCellLock(s, unknown, { rat: "LTE", band: 1, arfcn: 300, pci: 211 }, BANDS));
+    assert.deepEqual(unknown, { endpoints: ["/api/net/lock-freq"], readback: "unknown", reason: "unreadable" });
+  });
+
+  it("takes every lock on lock-freq off and reads both sides back", async () => {
+    const { cpe, session, posts } = router();
+    await session((s) => checkedCellLock(s, newWriteCheck(), { rat: "LTE", band: 1, arfcn: 300, pci: 211 }, BANDS));
+    const check = newWriteCheck();
+    await session((s) => checkedLockFreqUnlock(s, check));
+    assert.equal(posts().at(-1)?.body, strip(buildUnlockAllLocksXml()));
+    assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode, check.readback], [0, 0, "match"]);
+  });
+});
+
+describe("HiLink shared writes: router switches", () => {
+  it("writes UPnP, the DMZ and the firewall back whole, changing only what was asked, reading all of them first", async () => {
+    const { cpe, session, posts } = router();
+    const check = newWriteCheck();
+    const { inside } = await session((s) =>
+      checkedSecuritySwitches(s, check, { upnpEnabled: false, dmz: { enabled: true, ipAddress: "192.168.8.20" }, firewall: { wanPortPingSwitch: false } })
+    );
+    assert.deepEqual(inside, [
+      "GET /api/security/upnp",
+      "GET /api/security/dmz",
+      "GET /api/security/firewall-switch",
+      "POST /api/security/upnp",
+      "POST /api/security/dmz",
+      "POST /api/security/firewall-switch",
+      "GET /api/security/upnp",
+      "GET /api/security/dmz",
+      "GET /api/security/firewall-switch",
+    ]);
+    assert.deepEqual(posts(), [
+      { path: "/api/security/upnp", body: "<request><UpnpStatus>0</UpnpStatus></request>" },
+      { path: "/api/security/dmz", body: "<request><DmzStatus>1</DmzStatus><DmzIPAddress>192.168.8.20</DmzIPAddress></request>" },
+      {
+        path: "/api/security/firewall-switch",
+        body: "<request><FirewallMainSwitch>1</FirewallMainSwitch><FirewallIPFilterSwitch>0</FirewallIPFilterSwitch><FirewallWanPortPingSwitch>0</FirewallWanPortPingSwitch><firewallmacfilterswitch>0</firewallmacfilterswitch><firewallurlfilterswitch>0</firewallurlfilterswitch><firewallportfilterswitch>0</firewallportfilterswitch><FirewallVirtualServiceSwitch>1</FirewallVirtualServiceSwitch></request>",
+      },
+    ]);
+    assert.deepEqual(check, { endpoints: ["/api/security/upnp", "/api/security/dmz", "/api/security/firewall-switch"], readback: "match", reason: null });
+    assert.equal(cpe.settings.switches.firewall["FirewallVirtualServiceSwitch"], "1", "a setting FengSui does not know kept");
+
+    // The DMZ on keeps the host it had; a router that ignores the write is a mismatch
+    const ignoring = router({ shared: {}, ignore: true });
+    const differs = newWriteCheck();
+    await ignoring.session((s) => checkedSecuritySwitches(s, differs, { dmz: { enabled: true } }));
+    assert.deepEqual(ignoring.posts(), [{ path: "/api/security/dmz", body: "<request><DmzStatus>1</DmzStatus><DmzIPAddress>192.168.8.100</DmzIPAddress></request>" }]);
+    assert.equal(differs.readback, "mismatch");
+  });
+
+  it("writes nothing when a switch's answer lacks a setting or has one it would not write back", async () => {
+    const missing = router({ shared: {} }, { endpoints: {} });
+    // UPnP without its switch: nothing at all is written, not even the DMZ read before it
+    const original = missing.cpe.fetchImpl;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/security/upnp") && (init?.method ?? "GET") === "GET") {
+        const res = await original(input, init);
+        return new Response((await res.text()).replace(/<UpnpStatus>.*<\/UpnpStatus>/, "<UpnpEnable>1</UpnpEnable>"), { headers: res.headers });
+      }
+      if (url.endsWith("/api/security/dmz") && (init?.method ?? "GET") === "GET") {
+        const res = await original(input, init);
+        return new Response((await res.text()).replace("</response>", "<DmzNote>a b</DmzNote></response>"), { headers: res.headers });
+      }
+      return await original(input, init);
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: missing.cpe.password, fetchImpl, requestTimeoutMs: 2000 });
+    await assert.rejects(
+      client.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), { upnpEnabled: true, dmz: { enabled: false } })),
+      (err) => err instanceof CpeControlValidationError && /did not report UpnpStatus/.test(err.message)
+    );
+    await assert.rejects(
+      client.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), { dmz: { enabled: false } })),
+      (err) => err instanceof CpeControlValidationError && /would not write back/.test(err.message)
+    );
+    await assert.rejects(client.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), {})), CpeControlValidationError);
+    assert.deepEqual(missing.posts(), []);
+
+    // A DMZ with no host to point at is refused before any write
+    const { session, posts } = router();
+    const noHost = router();
+    noHost.cpe.settings.switches.dmz["DmzIPAddress"] = "";
+    await assert.rejects(noHost.session((s) => checkedSecuritySwitches(s, newWriteCheck(), { dmz: { enabled: true } })), /Invalid DMZ host/);
+    assert.deepEqual(noHost.posts(), []);
+    await session((s) => checkedSecuritySwitches(s, newWriteCheck(), { dmz: { enabled: false, ipAddress: "" } }));
+    assert.equal(posts()[0]?.body, "<request><DmzStatus>0</DmzStatus><DmzIPAddress></DmzIPAddress></request>");
+  });
+
+  it("writes Wi-Fi 7 with the H168-383's JSON and reads it back", async () => {
+    const { cpe, session, posts } = router();
+    const check = newWriteCheck();
+    const { value } = await session((s) => checkedWifi7(s, check, { mloEnable: true }));
+    assert.deepEqual(value, { mloEnable: true, dbhoEnable: true });
+    assert.deepEqual(posts(), [{ path: "/api/wlan/wlandbho", body: '{"MloEnable":true,"DbhoEnable":true}' }]);
+    assert.deepEqual([check.readback, cpe.settings.wifi7.MloEnable], ["match", true]);
+    await assert.rejects(session((s) => checkedWifi7(s, newWriteCheck(), {})), CpeControlValidationError);
+
+    const ignoring = router({ shared: {}, ignore: true });
+    const differs = newWriteCheck();
+    await ignoring.session((s) => checkedWifi7(s, differs, { dbhoEnable: false }));
+    assert.equal(differs.readback, "mismatch");
+  });
+
+  it("sets the antenna with the H168-383's codes and reads back the setting and the antenna in use", async () => {
+    const { cpe, session, posts } = router();
+    const check = newWriteCheck();
+    const { inside } = await session((s) => checkedAntennaMode(s, check, "internal"));
+    assert.deepEqual(inside, ["GET /api/device/antenna_set_type", "POST /api/device/antenna_set_type", "GET /api/device/antenna_set_type", "GET /api/device/antenna_type"]);
+    assert.deepEqual(posts(), [{ path: "/api/device/antenna_set_type", body: "<request><antennasettype>1</antennasettype></request>" }]);
+    assert.deepEqual([check.readback, cpe.settings.antenna()], ["match", "1"]);
+
+    const auto = newWriteCheck();
+    const { inside: autoInside } = await session((s) => checkedAntennaMode(s, auto, "auto"));
+    assert.deepEqual(autoInside, ["GET /api/device/antenna_set_type", "POST /api/device/antenna_set_type", "GET /api/device/antenna_set_type"], "auto: no antenna to expect");
+    assert.equal(auto.readback, "match");
+
+    await assert.rejects(session((s) => checkedAntennaMode(s, newWriteCheck(), "hybrid")), /no "hybrid" mode/);
+    assert.equal(posts().length, 2);
+
+    // The setting took, but the router still uses its internal antennas: a mismatch
+    const stuck = router();
+    const original = stuck.cpe.fetchImpl;
+    let autoReads = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/device/antenna_type")) return new Response("<response><antenna1type>0</antenna1type><antenna2type>0</antenna2type></response>");
+      // After the auto write (the setting back at 0) its read-back does not come
+      if (url.endsWith("/api/device/antenna_set_type") && (init?.method ?? "GET") === "GET" && stuck.cpe.settings.antenna() === "0" && ++autoReads === 2) throw new Error("no answer");
+      return await original(input, init);
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: stuck.cpe.password, fetchImpl, requestTimeoutMs: 2000 });
+    const differs = newWriteCheck();
+    await client.withSession((s) => checkedAntennaMode(s, differs, "external"));
+    assert.equal(differs.readback, "mismatch");
+    const unread = newWriteCheck();
+    await client.withSession((s) => checkedAntennaMode(s, unread, "auto"));
+    assert.deepEqual([unread.readback, unread.reason], ["unknown", "unreadable"]);
+
+    // A setting that reads as another code (a fourth mode, say) gets nothing
+    const other = router();
+    const otherFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/device/antenna_set_type") && (init?.method ?? "GET") === "GET") return new Response("<response><antennasettype>3</antennasettype></response>");
+      return await other.cpe.fetchImpl(input, init);
+    };
+    const otherClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: other.cpe.password, fetchImpl: otherFetch, requestTimeoutMs: 2000 });
+    await assert.rejects(otherClient.withSession((s) => checkedAntennaMode(s, newWriteCheck(), "auto")), /not one of the three/);
+    assert.deepEqual(other.posts(), []);
+  });
+});
+
+describe("HiLink shared writes: access control and the checks of a write in parts", () => {
+  const ctx = { requesterIp: null };
+  /** The machine running FengSui (`IsLocalDevice`) and a phone. */
+  const HOSTS = JSON.stringify([
+    { MACAddress: "00:00:5E:00:53:01", HostName: "nas", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true },
+    { MACAddress: "00:00:5E:00:53:03", HostName: "phone", IPAddress: "192.168.8.30", Active: true, InterfaceType: "Wireless", Frequency: "5GHz" },
+  ]);
+  const hostList = (path: string, method: string) => (method === "GET" && path === "/api/system/HostInfo" ? { body: HOSTS } : undefined);
+
+  it("records the access control's read-back on another model instead of failing a write the router took", async () => {
+    const cpe = createStrictCpe({
+      // The router takes the block and the rule but keeps neither
+      fault: (path, method) => hostList(path, method) ?? (method === "POST" && (path === "/api/wlan/multi-macfilter-settings" || path === "/api/timerule/timerule") ? { body: "<response>OK</response>" } : undefined),
+    });
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl, requestTimeoutMs: 2000 });
+    const check = newWriteCheck();
+    await client.withSession((s) => applyWifiAccessChange(s, { kind: "block", macAddress: "00:00:5E:00:53:03", name: "phone" }, ctx, check));
+    assert.deepEqual(check, { endpoints: ["/api/wlan/multi-macfilter-settings"], readback: "mismatch", reason: "differs" });
+    const rule = newWriteCheck();
+    await client.withSession((s) =>
+      applyTimeRuleChange(s, { kind: "create", rule: { macAddress: "00:00:5E:00:53:03", name: "phone", weekMask: "1111100", startTime: "07:00", endTime: "21:00" } }, ctx, rule)
+    );
+    assert.deepEqual(rule, { endpoints: ["/api/timerule/timerule"], readback: "mismatch", reason: "differs" });
+
+    // The H168-383 (no check): the same read-back still fails the write, as it always did
+    await assert.rejects(client.withSession((s) => applyWifiAccessChange(s, { kind: "block", macAddress: "00:00:5E:00:53:03", name: "phone" }, ctx)), /read-back differs/);
+  });
+
+  it("calls an access read-back that did not come unknown", async () => {
+    let posted = false;
+    const cpe = createStrictCpe({
+      fault: (path, method) => {
+        if (hostList(path, method)) return hostList(path, method);
+        if (method === "POST" && path === "/api/wlan/multi-macfilter-settings") posted = true;
+        if (method === "POST" && path === "/api/timerule/timerule") posted = true;
+        return posted && method === "GET" && (path === "/api/wlan/multi-macfilter-settings-ex" || path === "/api/timerule/timerule") ? "transport" : undefined;
+      },
+    });
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl, requestTimeoutMs: 2000 });
+    const check = newWriteCheck();
+    const blocked = await client.withSession((s) => applyWifiAccessChange(s, { kind: "block", macAddress: "00:00:5E:00:53:03", name: "phone" }, ctx, check));
+    assert.deepEqual([check.readback, check.reason, blocked?.wifiMacFilter.enabled], ["unknown", "unreadable", false]);
+    posted = false;
+    const rule = newWriteCheck();
+    const rules = await client.withSession((s) =>
+      applyTimeRuleChange(s, { kind: "create", rule: { macAddress: "00:00:5E:00:53:03", name: "phone", weekMask: "1111100", startTime: "07:00", endTime: "21:00" } }, ctx, rule)
+    );
+    assert.deepEqual([rule.readback, rules?.rules.length], ["unknown", 0]);
+  });
+
+  it("joins the checks of a write in parts: every endpoint, and the worst read-back", () => {
+    const part = (readback: "match" | "mismatch" | "unknown", path: string) => {
+      const check = newWriteCheck();
+      check.endpoints.push(path);
+      settleCheck(check, readback === "match" ? true : readback === "mismatch" ? false : null);
+      return check;
+    };
+    const joined = (...parts: ReturnType<typeof part>[]) => {
+      const check = newWriteCheck();
+      mergeWriteChecks(check, parts);
+      return check;
+    };
+    assert.deepEqual(joined(part("match", "/a"), part("match", "/b")), { endpoints: ["/a", "/b"], readback: "match", reason: null });
+    assert.deepEqual(joined(part("unknown", "/a"), part("mismatch", "/b")), { endpoints: ["/a", "/b"], readback: "mismatch", reason: "differs" });
+    assert.deepEqual(joined(part("match", "/a"), part("unknown", "/b")), { endpoints: ["/a", "/b"], readback: "unknown", reason: "unreadable" });
+    assert.deepEqual(joined(part("match", "/a"), newWriteCheck()), { endpoints: ["/a"], readback: "unknown", reason: "unreadable" }, "a part that never got its read-back");
+    assert.deepEqual(joined(), newWriteCheck());
+  });
+});
+
+describe("HiLink shared writes: the band lock's input on another model", () => {
+  it("takes NR bands of the 3GPP table only where lock-freq has a 5G part, and at least one of the two", () => {
+    assert.deepEqual(validateGenericBandLock({ nrBands: ["n78", 41] }, ADVERTISED, true), { nr: [41, 78] });
+    assert.deepEqual(validateGenericBandLock({ lteBands: [3, 1], nrBands: "all" }, ADVERTISED, true), { lte: [1, 3], nr: "all" });
+    assert.throws(() => validateGenericBandLock({ nrBands: [78] }, ADVERTISED, false), /no 5G band lock/);
+    assert.throws(() => validateGenericBandLock({}, ADVERTISED, true), /lteBands and\/or nrBands/);
+    assert.throws(() => validateGenericBandLock({ nrBands: [] }, ADVERTISED, true), /At least one 5G NR band/);
+    assert.throws(() => validateGenericBandLock({ nrBands: [201, 200] }, ADVERTISED, true), /N200, N201 are not 3GPP NR bands/);
+    assert.throws(() => validateGenericBandLock({ nrBands: [200] }, ADVERTISED, true), /N200 is not a 3GPP NR band/);
+    assert.throws(() => validateGenericBandLock({ nrBands: ["x"] }, ADVERTISED, true), CpeControlValidationError);
+    assert.deepEqual(validateGenericBandLock({ nrBands: [78] }, null, true), { nr: [78] }, "5G bands alone need no advertised LTE band");
+  });
+});

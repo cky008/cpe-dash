@@ -1,12 +1,13 @@
 import {
   type BandInput,
+  type RatName,
   bandsToHexMask,
   parseSupportedLteBand,
   parseSupportedNrBand,
   validateArfcnInBand,
   validatePci,
 } from "../../rf-bounds.ts";
-import { buildXmlRequest } from "../../protocols/hilink/xml.ts";
+import { buildXmlRequest, getXmlBlocks, getXmlTag } from "../../protocols/hilink/xml.ts";
 import { ALL_BANDS_64_HEX } from "../../band-mask.ts";
 
 /** The LTE mask the H168-383 takes as "no band lock" (`src/band-mask.ts`). */
@@ -32,6 +33,20 @@ export const LOCK_MODE_UNLOCK = 0;
 export const LOCK_MODE_FREQ = 1;
 export const LOCK_MODE_CELL = 2;
 export const LOCK_MODE_BAND = 3;
+
+/**
+ * How a `lock-freq` payload checks what it names: a band of the router, and a channel in that band's
+ * downlink range. The H168-383's are its own band lists (the verified payloads, byte for byte);
+ * another HiLink model's are the 3GPP tables and the LTE bands it advertises (`hilinkLockBands`).
+ * Each throws on a value it refuses; nothing is sent then.
+ */
+export interface LockBandCheck {
+  lte(band: BandInput): number;
+  nr(band: BandInput): number;
+  arfcn(rat: RatName, band: number, arfcn: number): number;
+}
+
+export const H168_383_LOCK_BANDS: LockBandCheck = { lte: parseSupportedLteBand, nr: parseSupportedNrBand, arfcn: validateArfcnInBand };
 
 export interface LteCellLockParams {
   band: BandInput;
@@ -72,11 +87,11 @@ export function buildLteBandNetModeXml(
 /**
  * Build XML payload for `POST /api/net/lock-freq` (`lock_mode=3`) to lock 5G NR bands on H168-383.
  */
-export function buildNrBandLockXml(nrBands: ReadonlyArray<BandInput>): string {
+export function buildNrBandLockXml(nrBands: ReadonlyArray<BandInput>, check: LockBandCheck = H168_383_LOCK_BANDS): string {
   if (nrBands.length === 0) {
     throw new Error("At least one 5G NR band is required");
   }
-  const uniqueSorted = [...new Set(nrBands.map(parseSupportedNrBand))].sort((a, b) => a - b);
+  const uniqueSorted = [...new Set(nrBands.map((band) => check.nr(band)))].sort((a, b) => a - b);
   return buildXmlRequest({
     lte_info: {
       lock_mode: LOCK_MODE_UNLOCK,
@@ -97,9 +112,9 @@ export function buildNrBandLockXml(nrBands: ReadonlyArray<BandInput>): string {
  * Build XML payload for `POST /api/net/lock-freq` to lock a 4G LTE cell (`lock_mode=2`)
  * or frequency (`lock_mode=1` when `pci` is omitted).
  */
-export function buildLteCellLockXml(params: LteCellLockParams): string {
-  const band = parseSupportedLteBand(params.band);
-  const freq = validateArfcnInBand("LTE", band, params.earfcn);
+export function buildLteCellLockXml(params: LteCellLockParams, check: LockBandCheck = H168_383_LOCK_BANDS): string {
+  const band = check.lte(params.band);
+  const freq = check.arfcn("LTE", band, params.earfcn);
   const hasPci = params.pci !== undefined;
   const freqInfo: Record<string, number> = { band, freq };
   if (hasPci) {
@@ -121,9 +136,9 @@ export function buildLteCellLockXml(params: LteCellLockParams): string {
  * Build XML payload for `POST /api/net/lock-freq` to lock a 5G NR cell (`lock_mode=2`)
  * or NR-ARFCN frequency (`lock_mode=1` when `pci` is omitted).
  */
-export function buildNrCellLockXml(params: NrCellLockParams): string {
-  const band = parseSupportedNrBand(params.band);
-  const freq = validateArfcnInBand("NR", band, params.nrArfcn);
+export function buildNrCellLockXml(params: NrCellLockParams, check: LockBandCheck = H168_383_LOCK_BANDS): string {
+  const band = check.nr(params.band);
+  const freq = check.arfcn("NR", band, params.nrArfcn);
   const hasPci = params.pci !== undefined;
   const freqInfo: Record<string, number> = { band, freq };
   if (hasPci) {
@@ -162,4 +177,44 @@ export function buildUnlockAllLocksXml(): string {
       all_bands: "",
     },
   });
+}
+
+/** One side (`lte_info` or `nr_info`) of a `GET /api/net/lock-freq` answer. */
+export interface LockFreqSide {
+  /** `lock_mode`: 0 none, 1 a channel, 2 a cell, 3 bands (`null`: not a number). */
+  mode: number | null;
+  /** Each `freq_info`: its band, and the channel and PCI where it names them. */
+  entries: Array<{ band: number | null; freq: number | null; pci: number | null }>;
+}
+
+/** What `GET /api/net/lock-freq` reports, per side (`null`: the answer has no such side). */
+export interface LockFreqState {
+  lte: LockFreqSide | null;
+  nr: LockFreqSide | null;
+}
+
+function lockNumber(raw: string | null): number | null {
+  const text = (raw ?? "").trim();
+  return /^\d{1,7}$/.test(text) ? Number(text) : null;
+}
+
+function lockSide(xml: string, tag: "lte_info" | "nr_info"): LockFreqSide | null {
+  const block = getXmlBlocks(xml, tag)[0];
+  if (block === undefined) return null;
+  return {
+    mode: lockNumber(getXmlTag(block, "lock_mode")),
+    entries: getXmlBlocks(block, "freq_info").slice(0, 64).map((info) => ({
+      band: lockNumber(getXmlTag(info, "band")),
+      freq: lockNumber(getXmlTag(info, "freq")),
+      pci: lockNumber(getXmlTag(info, "pci")),
+    })),
+  };
+}
+
+/**
+ * Read a `GET /api/net/lock-freq` answer: the same two sides the lock payloads write. The H168-383
+ * refuses this read (`100003`, section 3.4); other models of the 4.4 web interface answer it (#71).
+ */
+export function parseLockFreq(xml: string): LockFreqState {
+  return { lte: lockSide(xml, "lte_info"), nr: lockSide(xml, "nr_info") };
 }

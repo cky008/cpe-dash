@@ -856,7 +856,7 @@ $$
 - **5G 路由器**：5G CPE Pro 2（H122-373）、5G CPE Pro（H112-372）、5G CPE 6（H165-383）。
 - **不能用**：B2368-22、B593s-22（固件不兼容）。
 
-H168-383 通过了协议验证。其他型号按功能登记真机报告：华为 H165-383（#71）上烽燧做的每项功能都有报告确认（USSD 由路由器关着），算验证过的型号（`isReportVerifiedModel`）；中兴 MC8512（#45）已有 4 项。完整范围见[支持的设备](../guide/zh/supported-devices.md)。没有实测记录的功能仍按接口资料标注。
+H168-383 通过了协议验证。其他型号按功能登记真机报告：华为 H165-383（#71）已有 14 项（USSD 由路由器关着）；中兴 MC8512（#45）已有 4 项。完整范围见[支持的设备](../guide/zh/supported-devices.md)。没有实测记录的功能仍按接口资料标注。
 
 ### A.7 烽燧的识别与能力探测（阶段 0：只记录）
 
@@ -874,12 +874,20 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
   9. `GET /api/net/net-mode-list`
   10. `GET /api/global/module-switch`
 
-  识别出的型号 **不在验证清单上** 时（阶段 3 起），同一会话接着再发 3 个（[`EXPERIMENTAL_PROBE_PATHS`](../../src/device-profile.ts)）：它们是实验性写入回读核对要读的接口（见 A.11），探测结果决定「设置 → 设备」能不能提供对应的实验性开关。H168-383 和认不出型号的路由器不发：
+  识别出的型号 **不在验证清单上** 时（阶段 3 起），同一会话接着再发 11 个（[`EXPERIMENTAL_PROBE_PATHS`](../../src/device-profile.ts)）：它们是实验性写入写前要读、写后回读核对的接口（见 A.11），探测结果决定「设置 → 设备」能不能提供对应的实验性开关。H168-383 和认不出型号的路由器不发：
 
   11. `GET /api/net/net-mode`
   12. `GET /api/dialup/mobile-dataswitch`
   13. `GET /api/sms/sms-count`
-- **四种接口状态**：路由器格式的响应（根元素为 `<response>` 的 XML，或 JSON）为 `supported`；`100002` 为 `unsupported`；`100003` 为 `restricted`（**不等于不支持**）；其他错误码、传输失败、单个请求超时、读不了的响应（过大、中途断开、错误码不是数字）以及不是路由器格式的响应（例如官方网页的 HTML、纯文本；只记格式，不记字段）为 `unknown`。每个请求最多等 5 秒（`PROBE_REQUEST_TIMEOUT_MS`），让不回应陌生接口的路由器最多占用管理员会话 50 秒（未验证型号 65 秒），仍在 90 秒的会话上限之内。会话仍可用时，单个接口出什么错都只记在它自己名下，所以某个接口的异常响应不会让已经登录成功的测试连接失败；会话截止、登出或停机等结束会话的错误才会中止整次探测，不记录任何猜测值。
+  14. `GET /api/net/lock-freq`
+  15. `GET /api/security/upnp`
+  16. `GET /api/security/dmz`
+  17. `GET /api/security/firewall-switch`
+  18. `GET /api/wlan/wlandbho`
+  19. `GET /api/device/antenna_set_type`
+  20. `GET /api/wlan/multi-macfilter-settings-ex`
+  21. `GET /api/system/HostInfo`
+- **四种接口状态**：路由器格式的响应（根元素为 `<response>` 的 XML，或 JSON）为 `supported`；`100002` 为 `unsupported`；`100003` 为 `restricted`（**不等于不支持**）；其他错误码、传输失败、单个请求超时、读不了的响应（过大、中途断开、错误码不是数字）以及不是路由器格式的响应（例如官方网页的 HTML、纯文本；只记格式，不记字段）为 `unknown`。每个请求最多等 5 秒（`PROBE_REQUEST_TIMEOUT_MS`），整次探测最多 70 秒（`PROBE_BUDGET_MS`）：每个请求只给它 5 秒和剩余时间里较短的那个，剩余不到 1 秒时后面的接口不再发送、记为 `unknown`。这样不回应陌生接口的路由器最多占用管理员会话 70 秒，加上登录和注销仍在 90 秒的会话上限之内；正常应答的路由器 21 个请求不到一秒。会话仍可用时，单个接口出什么错都只记在它自己名下，所以某个接口的异常响应不会让已经登录成功的测试连接失败；会话截止、登出或停机等结束会话的错误才会中止整次探测，不记录任何猜测值。
 - **真人避让与熔断**：探测走调度器的普通读会话（`read`），有人登录官方后台时让位跳过，熔断时不登录、不发任何请求；测试连接沿用其「只登录一次、绝不重试」的一次性客户端。
 - **补识别**：启动时的识别被跳过（有人登录官方后台、熔断、另一台守护进程在主导）或失败（连不上）时，识别记为「欠着」：等待期间不多发任何请求；之后第一个成功的读会话一结束，就以高优先级补做一次（排在其他已排队的读之前），成功为止。补识别连续失败 3 次就停下，直到下次启动或控制台测试连接；测试或保存当前路由器的连接也算识别过。
 - **保存**：结果加密存入 `state.json`（`deviceProbe`），重启后仍在。读入时校验结构（`isDeviceProbeResult`），读不懂的结果（例如其他版本写的）按「尚未识别」处理，启动后照常重新识别。测试连接只在测试的就是当前使用的路由器（地址相同）时更新它；保存新连接时采用该次测试的结果。
@@ -1003,15 +1011,18 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 
 **请求头**（**推断**，未在真机验证）：通用写入与烽燧其他明文 `POST` 一样带 `Content-Type: application/x-www-form-urlencoded; charset=UTF-8`（官方网页的做法，阶段 1 的旧式登录也是），请求体是 `<?xml version="1.0" encoding="UTF-8"?><request>…</request>`；参考项目的明文 `POST` 用 `application/xml`（`Session.py` 的 `_post`）。我们推断固件按 XML 解析请求体、不看这个头，两种都接受；如果某个型号只认其中一种，写入会被路由器拒绝，错误码记进「最近写入结果」，不重试。
 
-**暂不支持**（「设置 → 设备」显示为暂不支持，没有开关）：
+**沿用 H168-383 请求的写操作**（[`src/drivers/huawei/shared-writes.ts`](../../src/drivers/huawei/shared-writes.ts)；[#71](https://github.com/cky008/cpe-dash/issues/71) 之后加入，均未在 H168-383 以外的真机上验证）：锁小区、5G 锁频、路由器开关、Wi-Fi 7、天线和访问控制，以前因为参考项目没有写法或写法和 H168-383 不同而不做。H165-383 的两份报告和其他开源项目（见实现依据「华为：其他 HiLink 型号沿用 H168-383 的请求」）表明，同一代 HiLink 网页在这些接口上用的是 H168-383 的写法，所以烽燧照发 H168-383 的请求体（同一个构造函数），只把「这台路由器决定的东西」换掉：频段按 3GPP 表和路由器通告的 LTE 频段检查（不用 H168-383 的频段表），开关按路由器报告的整份设置写回。每项都只在识别时对应接口有答复的型号上提供（见下面的「能力判断」），写前读、只发一次、同一会话回读：
 
-| 功能 | 原因 |
-| :--- | :--- |
-| 锁小区（`cellLock`） | 参考项目没有 `net/lock-freq` |
-| 安全开关（`securitySwitches`） | 参考项目的 `security/firewall-switch` 一次写全部 5 个开关（`api/Security.py` 的 `set_firewall_switch`），UPnP、DMZ 也各自整体写入；烽燧改一个开关要先读出其他开关，而它读路由器设置用的是 H168-383 的 9 个接口（全有或全无），其他型号读不到；参考项目也没有列出这些接口的应答格式。写错防火墙或 DMZ 会把局域网暴露出去 |
-| Wi-Fi 7 MLO（`wifi`） | 参考项目只读 `wlan/wlandbho`，没有写入 |
-| 天线（`antenna`） | 参考项目写 `device/antenna_settings` 的 `antenna_type`（`0` 内置、`1` 外置 1+2、`2` 外置 1、`3` 自动，`enums/device.py`），H168-383 写 `device/antenna_set_type` 的 `antennasettype`（`0` 自动、`1` 内置、`2` 外置，3.7 节）：同样的数字含义不同 |
-| 访问控制（`accessControl`） | 参考项目的 `wlan/multi-macfilter-settings`（`api/WLan.py`）字段与 H168-383 相同，但烽燧不让一次修改切断运行它的主机和发出请求的设备，这要靠 `system/HostInfo` 的 `IsLocalDevice`（H168-383 有，其他型号的终端列表没有，A.10）；上网时段（`timerule/timerule`）参考项目没有 |
+| 功能 | 请求 | 写前读与检查 | 回读 |
+| :--- | :--- | :--- | :--- |
+| 5G 锁频（`bandLock` 的 NR 部分） | `POST /api/net/lock-freq`，H168-383 的 `nr_info`（`lock_mode` 3，逐个 `freq_info/band`，`all_bands` 为十六进制掩码）；解除为两边 `lock_mode` 0 | `GET /api/net/lock-freq` 必须有 `nr_info`；每个频段是 3GPP NR 频段；网络制式为仅 4G（`03`）时拒绝 | `nr_info` 的 `lock_mode` 3 且频段相同（解除：每一边都是 0） |
+| 锁小区、锁频点（`cellLock`） | 同一接口，`lock_mode` 2（频段、频点、PCI）或 1（只有频段和频点），H168-383 的载荷 | 写的那一边（`lte_info` / `nr_info`）必须在应答里；频段同上（LTE 还要在通告的频段里），频点在频段的下行范围内 | 那一边的 `lock_mode` 和唯一一条 `freq_info` 与写入的相同 |
+| 安全开关（`securitySwitches`） | `POST /api/security/upnp`、`/api/security/dmz`、`/api/security/firewall-switch` | 先读这三个接口，任一读不到或有不是普通设置的内容（标签与取值都按白名单）就一个都不写；每个接口把读到的全部设置按原顺序写回，只改要改的开关（华为网页的做法，不会把烽燧不认识的设置清掉）；DMZ 主机必须是 IPv4 | 再读三个接口，每项设置都与写入的相同为一致 |
+| Wi-Fi 7 MLO 与「5 GHz 优先」（`wifi`） | `POST /api/wlan/wlandbho`，H168-383 的 JSON（`MloEnable`、`DbhoEnable`） | `GET` 同一接口 | 两个值与写入的相同 |
+| 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype` 取 H168-383 的编号（`0` 自动、`1` 内置、`2` 外置） | 先读 `antennasettype`：不是 0、1、2 的（例如有的页面的「混合」）不写；「混合」没有记录的编号，烽燧不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上 |
+| 访问控制（`accessControl`） | H168-383 的 Wi-Fi MAC 过滤（`/api/wlan/multi-macfilter-settings`）与上网时段请求（[`access-control.ts`](../../src/drivers/huawei/access-control.ts)） | 和 H168-383 一样，不让一次修改切断运行烽燧的机器和发出请求的设备：设备列表（`system/HostInfo`）没标出这两台时，可能断开设备的改动不发 | 回读的名单或时段与写入的相同；读回失败记为无法核对，不算写入失败 |
+
+锁定之后断网 3 分钟，回退把 5G 锁频写回锁前读到的 5G 频段设置，把锁小区解除，和 LTE 锁频的回退一样。H168-383 不走这里，它的请求逐字节不变（请求序列比对证明）。
 
 **能力判断**（[`experimentalEvidence`](../../src/device-profile.ts)；只看标签名，不看取值）：识别时对未验证型号多读的 3 个 GET（A.7）连同固定清单，决定某项通用写入在这台路由器上可不可用（可用的默认开启，「设置 → 设备」里有它的开关）。写操作本身无法用 `GET` 探测，所以依据是它回读核对要读的接口，只写接口则看同一模块有没有应答：
 
@@ -1022,6 +1033,12 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 | `reconnect` | `net/net-mode` 或 `net/net-mode-list` 有应答（`net/reconnect` 属于这个模块；**推断**） |
 | `mobileData` | `dialup/mobile-dataswitch` 应答带 `dataswitch` |
 | `smsWrite` | `sms/sms-count` 应答带 `LocalUnread` 与 `LocalInbox` |
+| `bandLock` 的 5G 部分 | `net/lock-freq` 应答带 `nr_info/lock_mode`（只影响能不能锁 5G 频段，LTE 锁频照上一行） |
+| `cellLock` | `net/lock-freq` 应答带 `lte_info/lock_mode` 或 `nr_info/lock_mode`；只能锁应答里有的那一边 |
+| `securitySwitches` | `security/upnp` 带 `UpnpStatus`，`security/dmz` 带 `DmzStatus` 与 `DmzIPAddress`，`security/firewall-switch` 带五个开关（`FirewallMainSwitch`、`FirewallIPFilterSwitch`、`FirewallWanPortPingSwitch`、`firewallmacfilterswitch`、`firewallurlfilterswitch`） |
+| `wifi` | `wlan/wlandbho` 有应答（JSON） |
+| `antenna` | `device/antenna_set_type` 带 `antennasettype` |
+| `accessControl` | `wlan/multi-macfilter-settings-ex` 带 `enable` 与 `wifimacfilterstatus`，且 `system/HostInfo` 有应答 |
 
 **回读核对**（每次实验性写入都做；只看标签与计数，结果不含写入的取值，见契约 2.11）：
 

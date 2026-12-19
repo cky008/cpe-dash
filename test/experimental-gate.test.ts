@@ -21,9 +21,9 @@ import { mockConnection } from "./helpers/connection.ts";
 /**
  * On a model nobody verified, the write gate has the writes FengSui implements for the router open
  * by default: such a write goes the generic way (appendix A.11), is read back, recorded without any
- * value and alerted on when the read-back differs. One its owner turned off, and every write FengSui
- * has no implementation of there, is refused before any session; the H168-383 has no switches and
- * writes as it always did. Mocks and placeholders only, no network.
+ * value and alerted on when the read-back differs. One its owner turned off, and every write the
+ * router showed no sign of, is refused before any session; the H168-383 has no switches and writes
+ * as it always did. Mocks and placeholders only, no network.
  */
 
 const MODEL = "B535-232";
@@ -137,9 +137,10 @@ describe("experimental gate: by default", () => {
       const { features, writes } = fx.core.scheduler.getStatus().device;
       assert.equal(writes, "experimental");
       assert.deepEqual([features.bandLock, features.reboot, features.reconnect, features.mobileData, features.smsWrite], ["enabled", "enabled", "enabled", "enabled", "enabled"]);
-      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], Array.from({ length: 5 }, () => "not_implemented"));
+      // The H168-383's locks and switches: implemented for HiLink, but this router has none of their endpoints
+      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], Array.from({ length: 5 }, () => "unsupported"));
       const sent = cpe.stats.requests.length;
-      const unimplemented = WRITES.filter(([action]) => features[CONTROL_FEATURES[action]] === "not_implemented");
+      const unimplemented = WRITES.filter(([action]) => features[CONTROL_FEATURES[action]] === "unsupported");
       assert.equal(unimplemented.length, 6);
       for (const [action, run] of unimplemented) {
         await assert.rejects(run(fx), (err) => refused(action)(err) && !(err instanceof DeviceWriteDisabledError) && (err as DeviceReadOnlyError).errorCode === "DEVICE_UNVERIFIED_READ_ONLY", action);
@@ -161,7 +162,7 @@ describe("experimental gate: by default", () => {
       fx.only();
       const { features } = fx.core.scheduler.getStatus().device;
       assert.deepEqual([features.bandLock, features.reboot, features.reconnect, features.mobileData, features.smsWrite], ["disabled", "disabled", "disabled", "disabled", "disabled"]);
-      assert.equal(features.cellLock, "not_implemented", "turning off a write FengSui has nothing for changes nothing");
+      assert.equal(features.cellLock, "unsupported", "turning off a write the router showed no sign of changes nothing");
       const sent = cpe.stats.requests.length;
       for (const [action, run] of WRITES) {
         const off = features[CONTROL_FEATURES[action]] === "disabled";
@@ -181,17 +182,148 @@ describe("experimental gate: by default", () => {
     }
   });
 
-  it("has a second line: a write with no generic implementation stops before the H168-383's request, should one ever get past the gate", async () => {
+  it("has a second line: a write the router showed no sign of reads first and writes nothing, should one ever get past the gate", async () => {
     const { cpe, fx } = await identified();
     try {
-      // A gate that let every write through on this model (it never does: these stay not_implemented)
+      // A gate that let every write through on this model (it never does: these stay unsupported)
       fx.core.scheduler.device.writeAccess = () => "experimental";
-      const verifiedOnly = WRITES.filter(([action]) => ["cellLock", "securitySwitches", "wifi", "antenna", "accessControl"].includes(CONTROL_FEATURES[action]));
-      assert.equal(verifiedOnly.length, 6);
-      for (const [action, run] of verifiedOnly) {
-        await assert.rejects(run(fx), (err) => err instanceof CpeControlValidationError && /has no implementation for a model FengSui was not verified on/.test(err.message), action);
-      }
+      const shared = WRITES.filter(([action]) => ["cellLock", "securitySwitches", "wifi", "antenna", "accessControl"].includes(CONTROL_FEATURES[action]));
+      assert.equal(shared.length, 6);
+      for (const [action, run] of shared) await assert.rejects(run(fx), (err) => err instanceof CpeControlValidationError || err instanceof CpeApiError, action);
       assert.deepEqual(cpe.stats.writes, [], "the router got no write");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+});
+
+describe("experimental gate: the H168-383's locks and switches on an H165-383 (#71)", () => {
+  /** What the probe reads for the access control: the filter, its size, and the host list naming the machine running FengSui. */
+  const H165_ENDPOINTS: Readonly<Record<string, string>> = {
+    ...ENDPOINTS,
+    "/api/wlan/multi-macfilter-settings-ex":
+      "<response><Ssids><Ssid><wifimacwhitelist></wifimacwhitelist><Index>0</Index><wifimacblacklist></wifimacblacklist></Ssid></Ssids><wifimacfilterstatus>2</wifimacfilterstatus><enable>0</enable></response>",
+    "/api/wlan/wifi-feature-switch": "<response><wifimaxmacfilternum>64</wifimaxmacfilternum></response>",
+    "/api/system/HostInfo": JSON.stringify([{ MACAddress: "00:00:5E:00:53:01", HostName: "nas", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true }]),
+  };
+  async function h165(writes: FamilyWrites = {}) {
+    // The filter write is taken and kept nowhere: the mock's filter answer never changes
+    const cpe = createCpeFamily({
+      login: "sha256",
+      tokenFlow: "token",
+      model: "H165-383",
+      firmware: "4.4.0.1(H1600SP1C983)",
+      endpoints: H165_ENDPOINTS,
+      writes: { shared: {}, modelWrite: (path) => (path === "/api/wlan/multi-macfilter-settings" ? true : undefined), ...writes },
+    });
+    const fx = fixture(cpe);
+    assert.ok(await fx.core.monitor.identifyDevice());
+    return { cpe, fx };
+  }
+  const record = (fx: Fixture) => fx.core.scheduler.genericWrites.map((r) => [r.action, r.feature, r.endpoints.join(" "), r.outcome, r.readback]);
+
+  it("opens them where the probe found their endpoints; each is read first, sent once and read back", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      const { features } = fx.core.scheduler.getStatus().device;
+      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], Array.from({ length: 5 }, () => "enabled"));
+      assert.deepEqual(fx.core.scheduler.getStatus().device.lockRats, ["LTE", "NR"]);
+
+      // A band lock with 5G bands: LTE through net-mode, 5G through lock-freq, one record for both
+      const lock = await fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: ["N78"] });
+      assert.deepEqual([lock.mode, lock.lteBands, lock.nrBands], ["band_lock", [1, 3], [78]]);
+      assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 3, entries: [{ band: 78 }] });
+      // A cell lock, an unlock of every lock, the switches, Wi-Fi 7 and the antenna
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      assert.deepEqual([cell.mode, cell.cellLock?.pci], ["cell_lock", 211]);
+      const unlocked = await fx.core.controls.unlockAllLocks();
+      assert.deepEqual([unlocked.mode, cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], ["unlocked", 0, 0]);
+      await fx.core.controls.setSecuritySwitches({ upnpEnabled: false });
+      await fx.core.controls.setWifi7Settings({ mloEnable: true });
+      await fx.core.controls.setAntennaMode("external");
+      assert.deepEqual([cpe.settings.switches.upnp["UpnpStatus"], cpe.settings.wifi7.MloEnable, cpe.settings.antenna()], ["0", true, "2"]);
+      // The filter write the router took but did not keep: a mismatch to look into, not a failed write
+      await fx.core.controls.setWifiAccess({ kind: "block", macAddress: "00:00:5E:00:53:03", name: "phone" }, { requesterIp: null, confirm: true });
+
+      assert.deepEqual(record(fx), [
+        ["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq", "applied", "match"],
+        ["lock_cell", "cellLock", "/api/net/lock-freq", "applied", "match"],
+        ["unlock_rf_locks", "bandLock", "/api/net/lock-freq /api/net/net-mode", "applied", "match"],
+        ["set_security_switches", "securitySwitches", "/api/security/upnp", "applied", "match"],
+        ["set_wifi7_mlo", "wifi", "/api/wlan/wlandbho", "applied", "match"],
+        ["set_antenna_mode", "antenna", "/api/device/antenna_set_type", "applied", "match"],
+        ["set_wifi_access", "accessControl", "/api/wlan/multi-macfilter-settings", "applied", "mismatch"],
+      ]);
+      assert.ok(fx.alerts.some((a) => /set_wifi_access|Wi-Fi/i.test(JSON.stringify(a))), "the mismatch raises the alert of an experimental write");
+      // Every write sent once: no request was repeated
+      assert.deepEqual(
+        cpe.stats.writes.map((w) => w.path),
+        [
+          "/api/net/net-mode",
+          "/api/net/lock-freq",
+          "/api/net/lock-freq",
+          "/api/net/lock-freq",
+          "/api/net/net-mode",
+          "/api/security/upnp",
+          "/api/wlan/wlandbho",
+          "/api/device/antenna_set_type",
+          "/api/wlan/multi-macfilter-settings",
+        ]
+      );
+      const json = JSON.stringify(fx.core.scheduler.genericWrites);
+      for (const value of ["211", '"300"', "650000", "00:00:5E:00:53:03", "UpnpStatus"]) assert.ok(!json.includes(value), `no payload value: ${value}`);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("hands every lock to the 3-minute watch, and rolls back the bands from before or takes off what it set", async () => {
+    const { cpe, fx } = await h165();
+    const watched: Array<{ mode: string; saved: unknown }> = [];
+    fx.core.controls.onExperimentalLock = ({ lock, saved }) => watched.push({ mode: lock.mode, saved });
+    try {
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      await fx.core.controls.lockBands({ lteBands: [1], nrBands: "all" });
+      const cell = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      assert.deepEqual(watched, [
+        // Only 5G bands changed: the LTE bands from the latest poll (none yet: nothing to write back, so the rollback unlocks)
+        { mode: "band_lock", saved: null },
+        // The 5G bands from before were a band lock: written back as such
+        { mode: "band_lock", saved: { lteMask: "200000000800800c5", nrMask: "20000000000000000000" } },
+        { mode: "cell_lock", saved: null },
+      ]);
+
+      // Still no connection three minutes on. No saved setting: every lock it may have set comes off
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso);
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], [0, 0]);
+      assert.equal(cpe.stats.writes.at(-1)?.path, "/api/net/lock-freq", "a cell lock leaves the LTE bands alone");
+      // A saved setting: the LTE mask and the 5G bands from before
+      await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "200000000800800c5", nrMask: "20000000000000000000" });
+      assert.deepEqual([cpe.settings.netMode.LTEBand, cpe.settings.lockFreq.nr], ["200000000800800c5", { mode: 3, entries: [{ band: 78 }] }]);
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "200000000800800c5", nrMask: "all" });
+      assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 0, entries: [] });
+      assert.ok(fx.core.scheduler.genericWrites.every((r) => r.outcome === "applied" && r.readback === "match"), JSON.stringify(record(fx)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
+    const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
+    try {
+      assert.deepEqual(fx.core.scheduler.getStatus().device.lockRats, ["LTE"]);
+      const sent = cpe.stats.requests.length;
+      await assert.rejects(fx.core.controls.lockBands({ nrBands: [78] }), /no 5G band lock/);
+      await assert.rejects(fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 }), /no 5G part/);
+      await assert.rejects(fx.core.controls.lockCell({ rat: "LTE", band: 28, arfcn: 9300, pci: 1 }), /not among the LTE bands this router advertises/);
+      await assert.rejects(fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 1850, pci: 1 }), /Invalid ARFCN 1850 for B1/);
+      await assert.rejects(fx.core.controls.setAntennaMode("hybrid"), CpeControlValidationError);
+      assert.equal(cpe.stats.requests.length, sent, "not even a login");
+      // B66, which the H168-383 does not have, is this router's
+      await fx.core.controls.lockCell({ rat: "LTE", band: 66, arfcn: 66500, pci: 211 });
+      assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 2, entries: [{ band: 66, freq: 66500, pci: 211 }] });
     } finally {
       await fx.cleanup();
     }

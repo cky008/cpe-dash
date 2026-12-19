@@ -5,7 +5,7 @@ section: Manage
 order: 19
 ---
 
-**FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1).** Device reports confirm every feature FengSui does on the Huawei H165-383 (SP1), so it counts as verified too, and 4 features on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) lists the results and any limits for each model.
+**FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1).** Device reports confirm 14 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) lists the results and any limits for each model.
 
 FengSui also works with other Huawei HiLink routers, ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link, TP-Link and OpenWrt with Quectel or Fibocom modules. For writes that FengSui implements on a router, they are on by default, and you can turn each one off under Settings → Device.
 
@@ -39,7 +39,7 @@ Signal, data usage, connected devices, SMS and whatever else the router provides
 
 What the router reports about itself shows on the matching card too: a mobile router's battery, the SIM card's state, slot and PIN tries left, airplane mode, roaming, and the router's own load and temperatures (which brands report which: the Battery, SIM card and Airplane mode columns of [Supported devices](supported-devices.md), and [the dashboard](dashboard.md#sim)). What the router does not report is not shown; on a router that reports no uptime of its own, Uptime shows "—".
 
-On the MC8512, the header shows “Partly verified”. It adds “read-only” when no writes are available. Models without any confirmed features show “Unverified model”. Select the badge to open Settings → Device and see the tested firmware and the results for each feature. The H165-383 shows no badge: reports confirmed every feature FengSui does on it, and Settings → Device calls it a verified model.
+On the H165-383 and MC8512, the header shows “Partly verified”. It adds “read-only” when no writes are available. Models without any confirmed features show “Unverified model”. Select the badge to open Settings → Device and see the tested firmware and the results for each feature.
 
 ![The dashboard of a ZTE mobile router: the SIM card's slot, PIN tries left and roaming, and "Unverified model" in the header](../../screenshots/dashboard-zte.webp)
 
@@ -164,7 +164,7 @@ The agent never logs in to the router itself: every request goes through FengSui
 
 ## H165-383 retest for issue #71
 
-The retest on firmware 4.4.0.1(H1600SP1C983) confirmed every feature FengSui does on this model, so the kit is only needed for another firmware build. If SMS fails on the router’s own page as well, check the router’s 5G mode: on the tester’s network, SMS worked only with it set to SA. FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable.
+The retest on firmware 4.4.0.1(H1600SP1C983) confirmed every feature FengSui did on this model at the time. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control came later: they use the H168-383’s requests and still need a report. If SMS fails on the router’s own page as well, check the router’s 5G mode: on the tester’s network, SMS worked only with it set to SA. FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable.
 
 If a message is still pending when the check ends, or the router lists a recipient under both success and failure, the result stays unconfirmed. Check the router’s sent folder before trying again.
 

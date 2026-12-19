@@ -43,6 +43,8 @@ import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../../units.ts";
 import {
   DEFAULT_NET_MODE_KEEP,
+  H168_383_LOCK_BANDS,
+  type LockBandCheck,
   NETWORK_MODE_AUTO,
   type NetModeKeep,
   buildLteBandNetModeXml,
@@ -107,7 +109,7 @@ function encodeAntennaCode(mode: AntennaModeName): number {
 }
 
 /** Strictly parse `GET /api/wlan/wlandbho` (`{"MloEnable":bool,"DbhoEnable":bool}`). */
-function parseWifi7DbhoJson(rawJson: string): { mloEnable: boolean; dbhoEnable: boolean } {
+export function parseWifi7DbhoJson(rawJson: string): { mloEnable: boolean; dbhoEnable: boolean } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
@@ -573,7 +575,7 @@ export function prepareBandLockPayloads(command: BandLockCommand, keep: NetModeK
   return { netModeXml, nrXml, appliedLte, appliedNr };
 }
 
-export function prepareCellLockPayload(command: CellLockCommand): {
+export function prepareCellLockPayload(command: CellLockCommand, bands: LockBandCheck = H168_383_LOCK_BANDS): {
   xml: string;
   bandNum: number;
 } {
@@ -586,8 +588,8 @@ export function prepareCellLockPayload(command: CellLockCommand): {
     const bandNum = parseBandNumber(command.band);
     const xml =
       command.rat === "LTE"
-        ? buildLteCellLockXml({ band: bandNum, earfcn: command.arfcn, pci: command.pci })
-        : buildNrCellLockXml({ band: bandNum, nrArfcn: command.arfcn, pci: command.pci });
+        ? buildLteCellLockXml({ band: bandNum, earfcn: command.arfcn, pci: command.pci }, bands)
+        : buildNrCellLockXml({ band: bandNum, nrArfcn: command.arfcn, pci: command.pci }, bands);
     return { xml, bandNum };
   } catch (err) {
     throw new CpeControlValidationError(err instanceof Error ? err.message : String(err));
@@ -661,9 +663,10 @@ export function mergeBandLockState(
  */
 export async function applyCellLock(
   session: EphemeralCpeSession,
-  command: CellLockCommand
+  command: CellLockCommand,
+  bands: LockBandCheck = H168_383_LOCK_BANDS
 ): Promise<PersistedLockState> {
-  const { xml, bandNum } = prepareCellLockPayload(command);
+  const { xml, bandNum } = prepareCellLockPayload(command, bands);
 
   await session.postRaw("/api/net/lock-freq", xml);
 
@@ -743,7 +746,7 @@ export async function readWanRepairBlocker(session: EphemeralCpeSession): Promis
   return null;
 }
 
-function readFirewallSwitches(xml: string): FirewallSwitchState {
+export function readFirewallSwitches(xml: string): FirewallSwitchState {
   const api = "/api/security/firewall-switch";
   return {
     mainSwitch: requireTag(xml, "FirewallMainSwitch", api) === "1",

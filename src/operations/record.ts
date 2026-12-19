@@ -47,6 +47,11 @@ export interface RestBinding {
 export interface UnverifiedContext {
   readonly lteBands: ReadonlyArray<number> | null;
   /**
+   * The sides of `net/lock-freq` a HiLink model nobody verified reported (its cell lock, and with NR
+   * its 5G band lock: the H168-383's requests); `null` or empty where it has none.
+   */
+  readonly lockRats: ReadonlyArray<"LTE" | "NR"> | null;
+  /**
    * The router's brand has a driver of its own and no verified model: its writes are the forms that
    * driver implements, checked against the brand's own bounds, not the generic ones of an unverified
    * model of a brand FengSui was verified on.

@@ -143,7 +143,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/control/band-lock` | Change the router | Lock bands (`lteBands`, `nrBands`, `"all"` for every band; the type you leave out stays as it is) | `{"lteBands":["B1","B3"],"confirm":true}` |
 | `POST` | `/api/control/cell-lock` | Change the router | Lock a cell; without `pci`, lock the channel only | `{"rat":"NR","band":"N78","arfcn":650000,"pci":211,"confirm":true}` |
-| `POST` | `/api/control/unlock` | Change the router | Clear supported locks (LTE band lock only on generic Huawei HiLink) | `{"confirm":true}` |
+| `POST` | `/api/control/unlock` | Change the router | Clear the locks FengSui supports on this router | `{"confirm":true}` |
 | `POST` | `/api/control/reboot` | Change the router | Restart the router | `{"confirm":true}` |
 | `POST` | `/api/control/reconnect` | Change the router | Redial the mobile connection (no restart) | `{"confirm":true}` |
 | `POST` | `/api/control/security` | Change the router | UPnP, DMZ and firewall (`upnpEnabled`, `dmz`, `firewall`; send only what changes) | `{"upnpEnabled":false,"confirm":true}` |

@@ -70,9 +70,19 @@ export function mountNeighbors(ctx: AppContext): void {
   const row = (cell: NeighborCellEntry, serving: boolean, locked: boolean, otherBrand: boolean): HTMLElement => {
     const level = qualityLevel("rsrp", cell.rsrpDbm);
     const band = safeBand(cell.band);
-    // Another brand's driver takes any 3GPP band and always one cell (the dialog checks the channel); the verified router its own bands
+    // Another brand's driver takes any 3GPP band and always one cell (the dialog checks the channel); another HiLink
+    // model the sides of its lock-freq, LTE in the bands it advertises (the dialog checks the channel); the verified router its own bands
+    const device = ctx.store.state.scheduler?.device;
+    const hilinkSides = otherBrand ? null : (device?.lockRats ?? null);
+    const advertised = device?.lteBands ?? [];
     const lockable =
-      band !== null && cell.arfcn !== null && (otherBrand ? cell.pci !== null : checkCellLockInput({ rat: cell.rat, band, arfcn: cell.arfcn, pci: cell.pci }).ok);
+      band !== null &&
+      cell.arfcn !== null &&
+      (otherBrand
+        ? cell.pci !== null
+        : hilinkSides
+          ? hilinkSides.includes(cell.rat) && (cell.rat !== "LTE" || advertised.length === 0 || advertised.includes(band))
+          : checkCellLockInput({ rat: cell.rat, band, arfcn: cell.arfcn, pci: cell.pci }).ok);
     const lockBtn = h(
       "button",
       {

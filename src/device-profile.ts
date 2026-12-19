@@ -33,16 +33,34 @@ export const DEVICE_PROBE_PATHS = [
  * the read side of the writes FengSui does there (the generic ones), i.e. the endpoint such a
  * write reads back. A verified model, and a router that names no model, never get them.
  */
-export const EXPERIMENTAL_PROBE_PATHS = ["/api/net/net-mode", "/api/dialup/mobile-dataswitch", "/api/sms/sms-count"] as const;
+export const EXPERIMENTAL_PROBE_PATHS = [
+  "/api/net/net-mode",
+  "/api/dialup/mobile-dataswitch",
+  "/api/sms/sms-count",
+  // What the H168-383's locks, switches and access control read first and read back (A.11)
+  "/api/net/lock-freq",
+  "/api/security/upnp",
+  "/api/security/dmz",
+  "/api/security/firewall-switch",
+  "/api/wlan/wlandbho",
+  "/api/device/antenna_set_type",
+  "/api/wlan/multi-macfilter-settings-ex",
+  "/api/system/HostInfo",
+] as const;
 
 export type DeviceProbePath = (typeof DEVICE_PROBE_PATHS)[number] | (typeof EXPERIMENTAL_PROBE_PATHS)[number];
 
 /**
- * Each probe GET gives up after this long: a router that leaves an unknown endpoint hanging instead
- * of answering `100002` holds the admin slot for at most 10 × 5 s (13 × 5 s for a model nobody
- * verified), inside the 90 s session budget.
+ * Each probe GET gives up after this long, and the whole probe after `PROBE_BUDGET_MS`: a router that
+ * leaves unknown endpoints hanging instead of answering `100002` holds the admin slot for at most
+ * 70 s, inside the 90 s session budget with room for the login and the logout. Each GET gets the
+ * smaller of its own timeout and what is left; an endpoint the budget leaves no time for is recorded
+ * as unknown without being sent (on a router that answers, the 21 GETs take well under a second).
  */
 export const PROBE_REQUEST_TIMEOUT_MS = 5000;
+export const PROBE_BUDGET_MS = 70_000;
+/** Less time than this left: the GET is not sent. */
+const PROBE_MIN_REQUEST_MS = 1000;
 
 const IDENTITY_PATHS: ReadonlySet<string> = new Set(["/api/device/information", "/api/device/basic_information", "/api/device/basicinformation"]);
 const SWITCH_PATHS: ReadonlySet<string> = new Set([
@@ -404,14 +422,25 @@ export function cpeErrorCode(err: unknown): string | null {
  * cut off) is that endpoint's state, so an odd endpoint never fails a connection test that logged
  * in. Once the session is over (deadline, logout, stop) the probe ends: nothing guessed is stored.
  */
-export async function probeDevice(session: ProbeSession, opts: { nowIso: string; origin: ProbeOrigin }): Promise<DeviceProbeResult> {
+export async function probeDevice(
+  session: ProbeSession,
+  opts: { nowIso: string; origin: ProbeOrigin; /** Milliseconds on a monotonic clock (tests move it). */ clock?: () => number }
+): Promise<DeviceProbeResult> {
   const endpoints: EndpointProbe[] = [];
   const observations: EndpointObservation[] = [];
   const leavesOf = new Map<DeviceProbePath, StructureLeaf[]>();
+  const clock = opts.clock ?? (() => performance.now());
+  const deadline = clock() + PROBE_BUDGET_MS;
   const probe = async (path: DeviceProbePath): Promise<void> => {
+    const left = deadline - clock();
+    if (left < PROBE_MIN_REQUEST_MS) {
+      endpoints.push({ path, state: "unknown", code: null });
+      observations.push({ path, format: null, fields: [], truncated: false });
+      return;
+    }
     let body: string;
     try {
-      body = await session.get(path, {}, PROBE_REQUEST_TIMEOUT_MS);
+      body = await session.get(path, {}, Math.min(PROBE_REQUEST_TIMEOUT_MS, Math.floor(left)));
     } catch (err) {
       if (!session.open) throw err;
       const code = cpeErrorCode(err);
@@ -549,6 +578,16 @@ function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Par
     if (sign) states[feature] = stateOf(sign);
   }
   return states;
+}
+
+/**
+ * The sides of `net/lock-freq` the probe found (`lte_info`, `nr_info` with their `lock_mode`): the
+ * RATs a generic cell lock may name there, and with NR a 5G band lock too.
+ */
+export function lockFreqRatsOf(probe: DeviceProbeResult): Array<"LTE" | "NR"> {
+  if (!probe.endpoints.some((e) => e.path === "/api/net/lock-freq" && e.state === "supported")) return [];
+  const tags = new Set((probe.observations.find((o) => o.path === "/api/net/lock-freq")?.fields ?? []).map((f) => f.tag.toLowerCase()));
+  return (["LTE", "NR"] as const).filter((rat) => tags.has(`${rat === "LTE" ? "lte" : "nr"}_info.lock_mode`));
 }
 
 export function experimentalEvidence(probe: DeviceProbeResult, family: RouterFamily = "huawei"): Partial<Record<WriteFeature, boolean>> {
