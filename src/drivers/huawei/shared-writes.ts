@@ -189,7 +189,9 @@ function settingsOf(xml: string, apiPath: string, needs: ReadonlyArray<string>):
     if (settings[tag] === undefined) throw new CpeControlValidationError(`${apiPath} did not report ${tag}; nothing was written`);
   }
   for (const [key, value] of Object.entries(settings)) {
-    if (!SETTING_KEY.test(key) || !SETTING_VALUE.test(value)) throw new CpeControlValidationError(`${apiPath} reported a setting FengSui would not write back; nothing was written`);
+    // The setting's name (never its value) tells the owner's report which one it was
+    const name = SETTING_KEY.test(key) ? ` (${key})` : "";
+    if (!SETTING_KEY.test(key) || !SETTING_VALUE.test(value)) throw new CpeControlValidationError(`${apiPath} reported a setting FengSui would not write back${name}; nothing was written`);
   }
   return settings;
 }

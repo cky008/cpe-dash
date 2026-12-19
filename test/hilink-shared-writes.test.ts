@@ -284,7 +284,8 @@ describe("HiLink shared writes: router switches", () => {
     );
     await assert.rejects(
       client.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), { dmz: { enabled: false } })),
-      (err) => err instanceof CpeControlValidationError && /would not write back/.test(err.message)
+      // The setting's name, never its value, so an owner can say which one it was
+      (err) => err instanceof CpeControlValidationError && /would not write back \(DmzNote\); nothing was written/.test(err.message) && !err.message.includes("a b")
     );
     await assert.rejects(client.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), {})), CpeControlValidationError);
     assert.deepEqual(missing.posts(), []);
