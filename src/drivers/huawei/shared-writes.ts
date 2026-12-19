@@ -76,7 +76,7 @@ async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqSta
 }
 
 /** The lock read before a write: it must have the side the write names, or nothing is sent. */
-async function lockFreqBefore(session: EphemeralCpeSession, rat: RatName): Promise<LockFreqState> {
+export async function lockFreqBefore(session: EphemeralCpeSession, rat: RatName): Promise<LockFreqState> {
   const state = parseLockFreq(await session.get(LOCK_FREQ));
   if ((rat === "LTE" ? state.lte : state.nr) === null) {
     throw new CpeControlValidationError(`This router's lock-freq answer has no ${rat === "LTE" ? "4G" : "5G"} part, so it takes no such lock from FengSui; nothing was written`);

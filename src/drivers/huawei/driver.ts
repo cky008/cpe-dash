@@ -79,7 +79,7 @@ import {
   updateSecuritySettings,
   updateWifi7Mlo,
 } from "./requests.ts";
-import { checkedAntennaMode, checkedCellLock, checkedLockFreqUnlock, checkedNrBandLock, checkedSecuritySwitches, checkedWifi7, hilinkLockBands, savedNrMask } from "./shared-writes.ts";
+import { checkedAntennaMode, checkedCellLock, checkedLockFreqUnlock, checkedNrBandLock, checkedSecuritySwitches, checkedWifi7, hilinkLockBands, lockFreqBefore, savedNrMask } from "./shared-writes.ts";
 import { checkSmsNotifications, deleteSmsByIndex, fetchAllMessages, fetchPhoneThread, fetchRecentMessages, genericDeleteSms, genericMarkSmsRead, genericSendSms, markSmsRead, submitSms } from "./sms.ts";
 
 /**
@@ -230,8 +230,12 @@ export class HilinkRouterSession implements RouterSession {
   /**
    * An experimental band lock: the LTE bands (net-mode) and the 5G bands (lock-freq), each read back,
    * and the band setting from before for the 3-minute rollback: the LTE mask (read by the write, or by
-   * the latest poll when only 5G bands change) and, where 5G bands change, the 5G setting, when there
-   * is one a band lock can write back (none after a channel or cell lock: the rollback then unlocks).
+   * the latest poll when only 5G bands change) and, where 5G
+   * bands change, the 5G setting, when there is one a band lock can write back (none after a channel or
+   * cell lock: the rollback then unlocks). A lock of both is read before either is written (a router
+   * whose lock-freq cannot be read writes nothing), and when the router refuses the 5G part after the
+   * LTE bands were written, the LTE mask from before is written back at once: a failed lock leaves the
+   * router as it was, not half locked with no rollback watching it.
    */
   async #genericBandLock(
     targets: GenericBandTargets,
@@ -241,20 +245,35 @@ export class HilinkRouterSession implements RouterSession {
     write: WriteContext
   ): Promise<BandLockOutcome> {
     const parts: WriteCheck[] = [];
-    let saved: SavedBandSetting | null = polledLteMask !== null && hexToMask(polledLteMask) !== null ? { lteMask: polledLteMask } : null;
+    let saved: SavedBandSetting | null = null;
     let lteBands: number[] | "all" = "all";
     try {
+      if (targets.lte === undefined) {
+        saved = polledLteMask !== null && hexToMask(polledLteMask) !== null ? { lteMask: polledLteMask } : null;
+      } else if (targets.nr !== undefined) {
+        // Both: the 5G side is read before the LTE bands are written
+        await lockFreqBefore(this.#session, "NR");
+      }
+      // The LTE mask the LTE write replaced, while the 5G part is still to come
+      let lteBefore: string | null = null;
       if (targets.lte !== undefined) {
         const part = newWriteCheck();
         parts.push(part);
         const locked = await genericBandLock(this.#session, part, targets.lte, write.lteBands ?? []);
         saved = locked.before === null ? null : { lteMask: locked.before };
         lteBands = locked.bands;
+        lteBefore = locked.before;
       }
       if (targets.nr !== undefined) {
         const part = newWriteCheck();
         parts.push(part);
-        const before = await checkedNrBandLock(this.#session, part, targets.nr, hilinkLockBands(write.lteBands));
+        let before: Awaited<ReturnType<typeof checkedNrBandLock>>;
+        try {
+          before = await checkedNrBandLock(this.#session, part, targets.nr, hilinkLockBands(write.lteBands));
+        } catch (err) {
+          if (lteBefore !== null) await this.#putLteBack(lteBefore, write, parts);
+          throw err;
+        }
         // An LTE channel or cell lock before it has no band setting to write back: the rollback then unlocks
         const nrMask = before.lte !== null && before.lte.mode !== 0 ? null : savedNrMask(before);
         saved = saved !== null && nrMask !== null ? { ...saved, nrMask } : null;
@@ -266,6 +285,16 @@ export class HilinkRouterSession implements RouterSession {
     const applied = genericLockState(lteBands, targets.nr === undefined || targets.nr === "all" ? [] : targets.nr);
     const state = mergeBandLockState(previous, { lteBands: targets.lte, nrBands: targets.nr }, applied, routerLteBands);
     return { state, experimental: true, saved };
+  }
+
+  /**
+   * Write the LTE mask from before a band lock back, read back, after the router refused the lock's 5G
+   * part. Sent once; a failure here is recorded with the lock and leaves the 5G refusal as the error.
+   */
+  async #putLteBack(mask: string, write: WriteContext, parts: WriteCheck[]): Promise<void> {
+    const part = newWriteCheck();
+    parts.push(part);
+    await genericBandLock(this.#session, part, { savedMask: mask }, write.lteBands ?? []).catch(() => undefined);
   }
 
   /** The H168-383's lock-freq payload; on another model with the bands it may name there, read back, and watched as an experimental lock. */

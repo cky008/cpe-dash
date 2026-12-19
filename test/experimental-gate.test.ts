@@ -206,7 +206,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     "/api/wlan/wifi-feature-switch": "<response><wifimaxmacfilternum>64</wifimaxmacfilternum></response>",
     "/api/system/HostInfo": JSON.stringify([{ MACAddress: "00:00:5E:00:53:01", HostName: "nas", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true }]),
   };
-  async function h165(writes: FamilyWrites = {}) {
+  async function h165(writes: FamilyWrites = {}, wrap: (f: typeof fetch) => typeof fetch = (f) => f) {
     // The filter write is taken and kept nowhere: the mock's filter answer never changes
     const cpe = createCpeFamily({
       login: "sha256",
@@ -216,7 +216,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       endpoints: H165_ENDPOINTS,
       writes: { shared: {}, modelWrite: (path) => (path === "/api/wlan/multi-macfilter-settings" ? true : undefined), ...writes },
     });
-    const fx = fixture(cpe);
+    const fx = fixture({ fetchImpl: wrap(cpe.fetchImpl), password: cpe.password });
     assert.ok(await fx.core.monitor.identifyDevice());
     return { cpe, fx };
   }
@@ -306,6 +306,44 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "200000000800800c5", nrMask: "all" });
       assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 0, entries: [] });
       assert.ok(fx.core.scheduler.genericWrites.every((r) => r.outcome === "applied" && r.readback === "match"), JSON.stringify(record(fx)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
+    const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = (change) => watched.push(change);
+    try {
+      const before = { ...cpe.settings.netMode };
+      const lockBefore = fx.core.controls.getPersistedLockState();
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
+      // The LTE bands, the refused 5G part, then the LTE mask from before: each sent once
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", "/api/net/lock-freq", "/api/net/net-mode"]);
+      assert.equal(BigInt(`0x${cpe.settings.netMode.LTEBand}`), BigInt(`0x${before.LTEBand}`), "the router keeps the LTE bands it had");
+      assert.deepEqual(fx.core.controls.getPersistedLockState(), lockBefore, "no lock recorded");
+      assert.deepEqual(watched, [], "nothing for the rollback to watch");
+      assert.deepEqual(record(fx), [["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq /api/net/net-mode", "failed", "none"]]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("writes nothing when lock-freq cannot be read before a lock of both", async () => {
+    let busy = false;
+    const busyLockFreq = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (busy && (init?.method ?? "GET") === "GET" && url.endsWith("/api/net/lock-freq")) {
+        return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      }
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, busyLockFreq);
+    try {
+      busy = true;
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100004/);
+      assert.deepEqual(cpe.stats.writes, [], "the LTE bands were not written either");
     } finally {
       await fx.cleanup();
     }
