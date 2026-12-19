@@ -1015,14 +1015,14 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 
 | 功能 | 请求 | 写前读与检查 | 回读 |
 | :--- | :--- | :--- | :--- |
-| 5G 锁频（`bandLock` 的 NR 部分） | `POST /api/net/lock-freq`，H168-383 的 `nr_info`（`lock_mode` 3，逐个 `freq_info/band`，`all_bands` 为十六进制掩码）；解除为两边 `lock_mode` 0 | `GET /api/net/lock-freq` 必须有 `nr_info`；每个频段是 3GPP NR 频段；网络制式为仅 4G（`03`）时拒绝 | `nr_info` 的 `lock_mode` 3 且频段相同（解除：每一边都是 0） |
-| 锁小区、锁频点（`cellLock`） | 同一接口，`lock_mode` 2（频段、频点、PCI）或 1（只有频段和频点），H168-383 的载荷 | 写的那一边（`lte_info` / `nr_info`）必须在应答里；频段同上（LTE 还要在通告的频段里），频点在频段的下行范围内 | 那一边的 `lock_mode` 和唯一一条 `freq_info` 与写入的相同 |
-| 安全开关（`securitySwitches`） | `POST /api/security/upnp`、`/api/security/dmz`、`/api/security/firewall-switch` | 先读这三个接口，任一读不到或有不是普通设置的内容（标签与取值都按白名单）就一个都不写；每个接口把读到的全部设置按原顺序写回，只改要改的开关（华为网页的做法，不会把烽燧不认识的设置清掉）；DMZ 主机必须是 IPv4 | 再读三个接口，每项设置都与写入的相同为一致 |
+| 5G 锁频（`bandLock` 的 NR 部分） | `POST /api/net/lock-freq`，H168-383 的 `nr_info`（`lock_mode` 3，逐个 `freq_info/band`，`all_bands` 为十六进制掩码）；解除为两边 `lock_mode` 0 | `GET /api/net/lock-freq` 必须有 `nr_info`；每个频段是 3GPP NR 频段；网络制式为仅 4G（`03`）时拒绝。同时锁 4G 和 5G 频段时先读 `lock-freq` 再写 `net/net-mode`，读不到就一个都不写；5G 那步被路由器拒绝时，立刻把锁前读到的 LTE 掩码写回（只发一次、回读），再报错，不留下只锁了一半、没有回退看着的状态 | `nr_info` 的 `lock_mode` 3 且频段相同；`all_bands` 为空、或与写入的十六进制掩码相同、或是同样频段的十进制逗号列表（另一种写法，见实现依据），其他取值为不一致（解除：每一边都是 0） |
+| 锁小区、锁频点（`cellLock`） | 同一接口，`lock_mode` 2（频段、频点、PCI）或 1（只有频段和频点），H168-383 的载荷 | 写的那一边（`lte_info` / `nr_info`）必须在应答里；频段同上（LTE 还要在通告的频段里），频点在频段的下行范围内 | 那一边的 `lock_mode` 和唯一一条 `freq_info` 与写入的相同，`all_bands` 的核对同上（只有这一个频段） |
+| 安全开关（`securitySwitches`） | `POST /api/security/upnp`、`/api/security/dmz`、`/api/security/firewall-switch` | 先读这三个接口，任一读不到或有不是普通设置的内容（标签与取值都按白名单）就一个都不写，报错里写出是哪个标签（不带取值）；每个接口把读到的全部设置按原顺序写回，只改要改的开关（华为网页的做法，不会把烽燧不认识的设置清掉）；DMZ 主机必须是 IPv4 | 再读三个接口，每项设置都与写入的相同为一致 |
 | Wi-Fi 7 MLO 与「5 GHz 优先」（`wifi`） | `POST /api/wlan/wlandbho`，H168-383 的 JSON（`MloEnable`、`DbhoEnable`） | `GET` 同一接口 | 两个值与写入的相同 |
 | 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype` 取 H168-383 的编号（`0` 自动、`1` 内置、`2` 外置） | 先读 `antennasettype`：不是 0、1、2 的（例如有的页面的「混合」）不写；「混合」没有记录的编号，烽燧不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上 |
 | 访问控制（`accessControl`） | H168-383 的 Wi-Fi MAC 过滤（`/api/wlan/multi-macfilter-settings`）与上网时段请求（[`access-control.ts`](../../src/drivers/huawei/access-control.ts)） | 和 H168-383 一样，不让一次修改切断运行烽燧的机器和发出请求的设备：设备列表（`system/HostInfo`）没标出这两台时，可能断开设备的改动不发 | 回读的名单或时段与写入的相同；读回失败记为无法核对，不算写入失败 |
 
-锁定之后断网 3 分钟，回退把 5G 锁频写回锁前读到的 5G 频段设置，把锁小区解除，和 LTE 锁频的回退一样。H168-383 不走这里，它的请求逐字节不变（请求序列比对证明）。
+锁定之后断网 3 分钟，回退把 5G 锁频写回锁前读到的 5G 频段设置，把锁小区解除，和 LTE 锁频的回退一样。只锁 5G 频段时，回退要写回的 LTE 掩码在锁的那次会话里读（读不到才用最近一次轮询的）；锁小区的回退只解 `lock-freq`，锁定状态里保留路由器上仍在的 LTE 频段锁（回退后读 `net/net-mode`），不记成「全部解锁」。H168-383 不走这里，它的请求逐字节不变（请求序列比对证明）。
 
 **能力判断**（[`experimentalEvidence`](../../src/device-profile.ts)；只看标签名，不看取值）：识别时对未验证型号多读的 3 个 GET（A.7）连同固定清单，决定某项通用写入在这台路由器上可不可用（可用的默认开启，「设置 → 设备」里有它的开关）。写操作本身无法用 `GET` 探测，所以依据是它回读核对要读的接口，只写接口则看同一模块有没有应答：
 
