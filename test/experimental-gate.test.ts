@@ -346,6 +346,22 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("keeps the 5G refusal as the error when putting the LTE bands back is refused too, and sends nothing more", async () => {
+    let netModeWrites = 0;
+    const { cpe, fx } = await h165({
+      errors: { "/api/net/lock-freq": "100005" },
+      // The LTE write goes through; the one putting the bands back is refused
+      modelWrite: (path) => (path === "/api/net/net-mode" && ++netModeWrites === 2 ? "100006" : undefined),
+    });
+    try {
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", "/api/net/lock-freq", "/api/net/net-mode"], "each sent once");
+      assert.deepEqual(record(fx), [["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq /api/net/net-mode", "failed", "none"]]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("writes nothing when lock-freq cannot be read before a lock of both", async () => {
     let busy = false;
     const busyLockFreq = (f: typeof fetch): typeof fetch => async (input, init) => {
