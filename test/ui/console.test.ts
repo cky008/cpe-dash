@@ -3344,6 +3344,63 @@ describe("the console on routers of other brands", () => {
     }
   });
 
+  it("offers another HiLink model the H168-383's switches, Wi-Fi 7, antenna and 5G bands where it found their endpoints, and locks an NR cell", async () => {
+    const drawer = async (): Promise<{ titles: string[]; nrField: boolean }> => {
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+      await page.waitUntil("!document.querySelector('#controlsDialog .loading')", "the drawer's sections");
+      return await page.evaluate<{ titles: string[]; nrField: boolean }>(
+        `({ titles: [...document.querySelectorAll('#controlsDialog section > h4')].map((h) => h.textContent.trim().replace(/\\?$/, "")), nrField: document.querySelector('#controlsDialog input[data-bands="nr"]') !== null })`
+      );
+    };
+    const demo = await brand("hilink-shared");
+    try {
+      assert.deepEqual(demo.stack.scheduler.getStatus().device.lockRats, ["LTE", "NR"]);
+      await signIn(page, demo);
+      const shown = await drawer();
+      for (const title of ["Security", "Wi-Fi 7", "Antenna"]) assert.ok(shown.titles.includes(title), `the ${title} section: ${shown.titles.join(" | ")}`);
+      assert.equal(shown.nrField, true, "the 5G band field");
+      // The switches read the settings this router reports, so they can be used
+      await page.waitUntil(`[...document.querySelectorAll('#controlsDialog section')].find((s) => s.querySelector('h4')?.textContent.trim().startsWith('Security'))?.querySelector('input[type=checkbox]:not([disabled])') !== null`, "a switch to use");
+      await closeDialogs(page);
+
+      // An NR cell, by hand: the dialog offers the 3GPP NR bands and takes a cell on n78
+      await page.waitUntil(`[...document.querySelectorAll('#neighborsCard button')].some((b) => b.textContent.includes('Manual lock'))`, "the manual lock button");
+      await page.evaluate(`[...document.querySelectorAll('#neighborsCard button')].find((b) => b.textContent.includes('Manual lock')).click(); true`);
+      await page.waitUntil(isOpen("cellLockDialog"), "the cell lock dialog");
+      await page.evaluate(
+        `(() => { const [rat, band] = document.querySelectorAll('#cellLockDialog form > div.grid select'); rat.value = 'NR'; rat.dispatchEvent(new Event('change', { bubbles: true })); band.value = '78'; band.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`
+      );
+      await page.evaluate(`(() => { const inputs = document.querySelectorAll('#cellLockDialog form > label input[type=number]'); inputs[0].value = '650000'; inputs[1].value = '142'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await page.waitUntil(`document.querySelector('#cellLockDialog button[type="submit"]').disabled === false`, "the lock allowed");
+      assert.match(await page.evaluate<string>(`document.querySelector('#cellLockDialog [data-role=experimental]')?.textContent ?? ''`), /never checked on a real router of this model/);
+      await page.click('#cellLockDialog button[type="submit"]');
+      await until(() => demo.stack.scheduler.genericWrites.some((w) => w.feature === "cellLock"), "the cell lock write");
+      const write = demo.stack.scheduler.genericWrites.find((w) => w.feature === "cellLock");
+      assert.deepEqual([write?.endpoints, write?.outcome, write?.readback], [["/api/net/lock-freq"], "applied", "match"]);
+      assert.deepEqual(demo.stack.stateStore.getState().lockState.cellLock, { rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      assert.deepEqual(page.exceptions, []);
+      await closeDialogs(page);
+    } finally {
+      page.exceptions.length = 0;
+      await demo.close();
+    }
+
+    // The B535-232 of the live demo found none of those endpoints: no such section, no 5G band field
+    const b535 = await brand("unverified");
+    try {
+      await signIn(page, b535);
+      const shown = await drawer();
+      for (const title of ["Security", "Wi-Fi 7"]) assert.ok(!shown.titles.includes(title), `no ${title} section: ${shown.titles.join(" | ")}`);
+      assert.equal(shown.nrField, false, "no 5G band field");
+      assert.deepEqual(page.exceptions, []);
+      await closeDialogs(page);
+    } finally {
+      page.exceptions.length = 0;
+      await b535.close();
+    }
+  });
+
   it("marks a device whose link the router does not say (a DHCP lease) as such, not as wired", async () => {
     const demo = await brand("openwrt");
     try {

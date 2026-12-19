@@ -5,6 +5,7 @@ import path from "node:path";
 import { type FengSuiRuntimeStack, createFengSuiRuntime, startServeDaemon } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { FIBERHOME_PASSWORD, FIBERHOME_URL, fiberhomeRouter } from "../test/helpers/fiberhome-router.ts";
+import { createCpeFamily } from "../test/helpers/cpe-family.ts";
 import { NRADIO_URL, nradioRouter } from "../test/helpers/nradio-router.ts";
 import { OPENWRT_PASSWORD, openwrtRouter } from "../test/helpers/openwrt-router.ts";
 import { PINSU_PASSWORD, PINSU_URL, pinsuRouter } from "../test/helpers/pinsu-router.ts";
@@ -75,6 +76,38 @@ const BARE_WORLDS = {
   "openwrt-fibocom": () => ({ fetchImpl: openwrtRouter({ brand: "fibocom" }).mock.fetchImpl, connection: { url: "http://192.168.1.1", username: "root", password: OPENWRT_PASSWORD, family: "openwrt" } }),
 } satisfies Record<string, () => { fetchImpl: typeof fetch; connection: BrandWorld["connection"] }>;
 
+/** B1/B3/B7/B8/B20/B32 and B66: the LTE bands the `hilink-shared` router advertises (placeholders). */
+const HILINK_SHARED_LTE_MASK = "200000000800800C5";
+
+/**
+ * `hilink-shared`, for the browser tests only (not a world of the live demo): a HiLink model nobody
+ * verified whose identification finds the H168-383's lock-freq (4G and 5G), switches, Wi-Fi 7, antenna
+ * and Wi-Fi MAC filter, as the H165-383 of #71 does. The driver tests' family mock with those
+ * endpoints (`FamilyWrites.shared`); every identifier is a placeholder.
+ */
+function hilinkSharedRouter(): typeof fetch {
+  const cpe = createCpeFamily({
+    login: "sha256",
+    tokenFlow: "token",
+    password: DEMO_CPE_PASSWORD,
+    model: "H158-381",
+    firmware: "4.0.0.1(H1000SP1C00)",
+    endpoints: {
+      "/api/net/net-mode-list": `<response><LTEBandList><LTEBand><Name>LTE</Name><Value>${HILINK_SHARED_LTE_MASK}</Value></LTEBand></LTEBandList></response>`,
+      "/api/net/net-mode": `<response><NetworkMode>00</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>${HILINK_SHARED_LTE_MASK}</LTEBand></response>`,
+      "/api/monitoring/traffic-statistics": "<response><CurrentConnectTime>3600</CurrentConnectTime></response>",
+      "/api/security/nat": "<response><NATType>1</NATType></response>",
+      "/api/security/bridgemode": "<response><bridgemode>0</bridgemode></response>",
+      "/api/wlan/multi-macfilter-settings-ex":
+        "<response><Ssids><Ssid><wifimacwhitelist></wifimacwhitelist><Index>0</Index><wifimacblacklist></wifimacblacklist></Ssid></Ssids><wifimacfilterstatus>2</wifimacfilterstatus><enable>0</enable></response>",
+      "/api/wlan/wifi-feature-switch": "<response><wifimaxmacfilternum>64</wifimaxmacfilternum></response>",
+      "/api/system/HostInfo": JSON.stringify([{ MACAddress: "02:00:5E:10:00:01", HostName: "nas", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true }]),
+    },
+    writes: { shared: {} },
+  });
+  return cpe.fetchImpl;
+}
+
 /** A router of every brand and form FengSui has a driver for, besides the demo's households. */
 export type BareWorld = keyof typeof BARE_WORLDS;
 
@@ -86,6 +119,7 @@ function brandWorld(scenario: DemoDaemonOptions["scenario"]): BrandWorld | null 
     const bare = BARE_WORLDS[scenario as BareWorld]();
     return { router: bareRouter(bare.fetchImpl), connection: bare.connection };
   }
+  if (scenario === "hilink-shared") return { router: bareRouter(hilinkSharedRouter()), connection: { url: "http://192.168.8.1", username: "admin", password: DEMO_CPE_PASSWORD, family: "huawei" } };
   if (scenario === "zte") return { router: createZteDemoRouter(), connection: { url: ZTE_DEMO_URL, username: "", password: DEMO_CPE_PASSWORD, family: "zte-goform" } };
   if (scenario === "dlink") return { router: createDlinkDemoRouter(), connection: { url: DLINK_DEMO_URL, username: "", password: DEMO_CPE_PASSWORD, family: "dlink" } };
   if (scenario === "nradio") {
@@ -127,7 +161,7 @@ export interface DemoDaemonOptions {
    * a certificate of its own; the others (`BareWorld`): a router of each other brand and form, the
    * driver's mock router as it is.
    */
-  scenario?: "normal" | "yield" | "breaker" | "unverified" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
+  scenario?: "normal" | "yield" | "breaker" | "unverified" | "hilink-shared" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
   /** Settings to override in the daemon's configuration (`MCP_ALLOW_MUTATIONS`, say). */
   env?: Readonly<Record<string, string>>;
   /**
