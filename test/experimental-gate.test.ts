@@ -270,7 +270,8 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
           "/api/wlan/multi-macfilter-settings",
         ]
       );
-      const json = JSON.stringify(fx.core.scheduler.genericWrites);
+      // Every field but the record's own id and time, which are random digits and can hold "211" by chance
+      const json = JSON.stringify(fx.core.scheduler.genericWrites.map((r) => [r.action, r.feature, r.model, r.endpoints, r.outcome, r.code, r.readback, r.reason]));
       for (const value of ["211", '"300"', "650000", "00:00:5E:00:53:03", "UpnpStatus"]) assert.ok(!json.includes(value), `no payload value: ${value}`);
     } finally {
       await fx.cleanup();
