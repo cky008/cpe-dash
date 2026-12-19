@@ -30,7 +30,7 @@
   <img src="docs/screenshots/dashboard-sujian.webp" alt="The FengSui dashboard" width="100%" />
 </p>
 
-FengSui is a web console that runs on your own NAS or computer and lets you see and manage a 4G / 5G router. Hardware tests cover the Huawei H168-383 and selected features of the Huawei H165-383 and ZTE MC8512. FengSui also connects to TP-Link, D-Link and OpenWrt routers, among others. It brings what the router's own web page scatters across many screens onto one dashboard, and adds what that page lacks: history charts, alerts, Telegram notifications, SMS threads and a built-in MCP server for AI agents. Your data stays at home.
+FengSui is a web console that runs on your own NAS or computer and lets you see and manage a 4G / 5G router. Hardware tests cover the Huawei H168-383 and H165-383, and selected features of the ZTE MC8512. FengSui also connects to TP-Link, D-Link and OpenWrt routers, among others. It brings what the router's own web page scatters across many screens onto one dashboard, and adds what that page lacks: history charts, alerts, Telegram notifications, SMS threads and a built-in MCP server for AI agents. Your data stays at home.
 
 ## What it does
 
@@ -78,7 +78,7 @@ You can try the rest in the [live demo](https://cky008.github.io/fengsui-demo/):
 ### Verified devices
 
 - FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). [Report #3](https://github.com/cky008/cpe-dash/issues/3) also confirms four cellular settings.
-- **Huawei H165-383** · [8 features on 4.4.0.1(H1600SP1C983)](https://github.com/cky008/cpe-dash/issues/71). Signal and traffic, LTE neighbors, connected devices, SMS reading, LTE band locking and unlocking, reboot, operator selection and resetting traffic counters. Sending SMS, reconnecting and changing the preferred network mode still need a retest.
+- **Huawei H165-383** · [Every feature FengSui offers, confirmed on 4.4.0.1(H1600SP1C983)](https://github.com/cky008/cpe-dash/issues/71), so it counts as verified. That covers SMS, redial, mobile data, network mode, operator selection, data roaming and the traffic counters. Band locking is LTE only on this model. On the tester’s network, SMS worked only with the router’s 5G mode set to SA.
 - **ZTE MC8512** · [4 features on BD_FLYMODEMCNMC8512V1.0.0B04](https://github.com/cky008/cpe-dash/issues/45). Signal and traffic, SIM status, network mode and the data limit. Nearby cells, connected devices and band locking still need a retest.
 
 ### Other routers and experimental writes

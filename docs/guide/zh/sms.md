@@ -81,7 +81,7 @@ order: 8
 
 ## 其他品牌的路由器
 
-华为 H168-383 已在真机上验证短信功能。[华为 H165-383](https://github.com/cky008/cpe-dash/issues/71) 的 SP1 固件已验证读取短信，发送在烽燧和原厂页面都失败了，标为已读和删除尚未测试。[中兴 MC8512 的报告](https://github.com/cky008/cpe-dash/issues/45) 没有实测短信。各型号情况见[支持的设备](supported-devices.md)。
+华为 H168-383 和[华为 H165-383](https://github.com/cky008/cpe-dash/issues/71)（SP1 固件）都在真机上验证了短信：读取、发送、接收、标为已读和删除都正常。报告人的网络上，H165-383 要把「5G 模式」设为 SA 才能收发短信；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。短信发不出去时，先检查这个设置，再确认套餐包含短信。[中兴 MC8512 的报告](https://github.com/cky008/cpe-dash/issues/45) 没有实测短信。各型号情况见[支持的设备](supported-devices.md)。
 
 | 品牌 | 能做什么 | 要知道的 |
 | :--- | :--- | :--- |

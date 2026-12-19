@@ -487,7 +487,7 @@ describe("device identification in the daemon", () => {
       const empty = (await (await fx.get("/api/device/profile", "identify_read_token")).json()) as DeviceProfileResponse;
       const { verifiedFeatureReports, ...base } = empty;
       assert.deepEqual(base, { ok: true, profile: null, verifiedFirmware: [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }], support: null });
-      for (const [model, issue, count] of [["H168-383", 3, 4], ["MC8512", 45, 4], ["H165-383", 71, 8]] as const) {
+      for (const [model, issue, count] of [["H168-383", 3, 4], ["MC8512", 45, 4], ["H165-383", 71, 14]] as const) {
         const row = verifiedFeatureReports.find(r => r.issue === issue);
         assert.equal(row?.model, model);
         assert.equal(new Set(row?.features).size, count);

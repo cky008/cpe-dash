@@ -36,6 +36,7 @@ import {
 } from "../../protocols/hilink/parsers.ts";
 import { parseSmsCountersOrNull } from "../../protocols/hilink/sms.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
+import { smallIntOf } from "../../protocols/values.ts";
 import { H168_383_LTE_BANDS, hexMaskToBands, parseBandNumber } from "../../rf-bounds.ts";
 import { type RouterStatusSnapshot, type SimState, countValue, emptyRouterStatus, hasRouterStatus, partOrNull, percentValue } from "../../router-status.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
@@ -299,7 +300,7 @@ export async function fetchGlobalTelemetry(
       wanIpv6: rawWanV6,
       wanDnsV6: splitDnsList(getXmlTag(deviceInfoXml, "wan_ipv6_dns_address")),
       connectionStatus: getXmlTag(statusXml, "ConnectionStatus") ?? "",
-      signalIconBars: Number.parseInt(getXmlTag(statusXml, "SignalIcon") ?? "0", 10) || 0,
+      signalIconBars: signalBarsOf(statusXml),
       simStatus: getXmlTag(statusXml, "SimStatus") ?? "",
       imei: rawImei,
       imsi: rawImsi,
@@ -326,6 +327,15 @@ export async function fetchGlobalTelemetry(
     status: hilinkRouterStatus(statusXml, pinXml),
     ...(options.tolerant ? { unavailable } : {}),
   };
+}
+
+/**
+ * The bars `monitoring/status` shows: `SignalIcon`, or where it shows none, `SignalIconNr` (0–5). Some 5G
+ * models report their bars there, and on a 5G SA connection `SignalIcon` stays 0 (#71; protocol appendix A.10).
+ */
+function signalBarsOf(statusXml: string): number {
+  const bars = Number.parseInt(getXmlTag(statusXml, "SignalIcon") ?? "0", 10) || 0;
+  return bars > 0 ? bars : (smallIntOf(getXmlTag(statusXml, "SignalIconNr"), 5) ?? 0);
 }
 
 /** `networkOption` and `LTEBandOption` of a `net-mode` answer, where it reports them (`BandConfigSnapshot`). */

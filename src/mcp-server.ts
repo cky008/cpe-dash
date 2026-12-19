@@ -388,7 +388,9 @@ export class FengSuiMcpServer {
     if (device.writes === "experimental" && device.hasFeatureReports) {
       const verified = open.filter(feature => device.writeState(feature) === "verified");
       const experimental = open.filter(feature => device.writeState(feature) === "enabled");
-      unverified.push(`Device reports for this router (${model}) confirm individual features. Check the firmware in the report.`);
+      unverified.push(device.reportVerified
+        ? `Device reports for this router (${model}) confirm every feature FengSui does on it. Check the firmware in the report.`
+        : `Device reports for this router (${model}) confirm individual features. Check the firmware in the report.`);
       if (verified.length) unverified.push(`Writes verified by users (${verified.join(", ")}).`);
       if (experimental.length) unverified.push(`Experimental writes (${experimental.join(", ")}) still need confirmation on this model.`);
       unverified.push(open.length

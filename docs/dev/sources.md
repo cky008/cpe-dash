@@ -1120,3 +1120,13 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - [旧款 HiLink 的发送状态处理](https://github.com/adron-s/e3372h_my_webroot/blob/6b2c49854fc57b81bd0b60a0efa68cf1e466889f/WebApp/common/js/sms.js#L2265-L2278)（未声明许可证，`6b2c498`）区分等待发送的号码和成功、失败名单。通用路径轮询到期仍在发送时不采信名单，同一收件人出现在两份名单时也不下结论。只模拟回执，无法据此判定 #71 的原厂短信故障原因。
 
 这两轮只核对接口事实，用模拟应答检验异常分支。没有在 MC8512 或 H165-383 上执行写入。
+
+### 华为 H165-383 复测（#71，烽燧 1.11.5）
+
+报告人 2026-12-17 在 `4.4.0.1(H1600SP1C983)` 上用烽燧 1.11.5 复测，附上了新的设备报告。
+
+- **登记**：`checks` 里短信写入、重拨、移动数据、SIM 卡、网络制式和数据漫游都是 `works`，写入记录里最近一次都回读一致，按 `CONTRIBUTING.md` 登记进 `VERIFIED_FEATURES`。第一次报告留下的三项失败记录（短信写入、重拨、网络制式）撤下。`global/module-switch` 的 `ussd_enabled` 是 0，和 H168-383 一样记为路由器没有这项功能。这样烽燧在这个型号上做的每项功能都有了结论，按 `isReportVerifiedModel` 算验证过的型号；写入照旧按华为通用写入和 H165-383 自己的写法发送。
+- **短信**：同一张 SIM 在手机上能收发。路由器原厂页在 5G NSA 和仅 4G 下都收发不了（关掉送达回执、导入 SIM、冷启动、换接入点都试过）。把原厂页的「5G 模式」改成 SA 后马上恢复，烽燧的发送、同步、标为已读和删除都回读一致。报告人推测原因是这台路由器没有 2G/3G 回落、`volte_enabled` 为 0，SA 下短信走 NAS。这只是报告人网络上的情况，烽燧没有据此改短信的写法，只在「支持的设备」里写明。
+- **信号格数**：5G SA 下快照的 `device.signalIconBars` 是 0，NR 的 RSRP 正常。[huawei-lte-api 的 `Monitoring.status`](https://github.com/Salamek/huawei-lte-api/blob/b9c26426a14f31270cba9e31967e4801762a945b/huawei_lte_api/api/Monitoring.py)（LGPL-3.0，`b9c2642`）注明有的路由器把格数放在 `SignalIcon`，有的放在 `SignalIconNr`。烽燧先读 `SignalIcon`，它缺失或为 0 时改读 `SignalIconNr`，只收 0–5。只解析已经读到的应答，不多发请求，H168-383 的请求序列不变。控制台的信号格按 RSRP 自己算，不受影响；变的是 REST 和 MCP 里的这个读数。
+- **TAC 核对**：5G SA 下 `rf.identityVerification.tacDecimalMatchesHex` 是 false，仅 4G 时是 true。这一项只比较 `device/signal` 的 `tac`（十进制）和 `net/cell-info` 的 `lac`（十六进制），供探针诊断用，别处不用。SA 下两个接口报的可能不是同一个区域码；报告里没有原始值（TAC 能定位基站，也不该公开），没有依据，不改。
+- **其他**：`/api/device/ri` 在这台路由器上每轮都回 `100002`（报告的错误计数里 10 分钟 122 次）。它是遥测里的可缺项，回错误码不影响其他读数，这次没有改。原厂页的开发者选项里有 4G / 5G 的频段、频点和 PCI 锁定，报告没有附抓包，烽燧在这个型号上仍只做 LTE 锁频。

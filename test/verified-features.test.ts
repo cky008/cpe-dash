@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { type DeviceProfile } from "../src/device-profile.ts";
-import { DEVICE_FEATURES, isCellularWriteFeature, isStatusReadFeature, FEATURE_COLUMNS } from "../src/features.ts";
+import { DEVICE_FEATURES, type DeviceFeature, isCellularWriteFeature, isStatusReadFeature, FEATURE_COLUMNS } from "../src/features.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { deviceSupportRow, supportMark, supportedDevicesSection } from "../src/device-catalog.ts";
 import type { SchedulerStatusSnapshot } from "../src/scheduler.ts";
@@ -126,30 +126,42 @@ describe("verified features of other models", () => {
     assert.match(row, /\| ✓ \|.*\| ✓\/\?\/\? \|.*\| ✓\/\? \|/);
   });
 
-  it("registers exactly the H165-383 results reported in #71", () => {
+  it("registers exactly the H165-383 results reported in #71, which settle the model", () => {
     const model = "H165-383";
     const firmware = "4.4.0.1(H1600SP1C983)";
-    const reads = ["telemetry", "neighbors", "topology", "smsRead"] as const;
-    const writes = ["bandLock", "reboot", "operatorSelect", "trafficReset"] as const;
-    const failed = ["smsWrite", "reconnect", "networkMode"] as const;
-    const verified = VERIFIED_FEATURES.filter((entry) => entry.issue === 71);
-    assert.deepEqual(verified, [...reads.map((feature) => ({ feature, access: "read" })), ...writes.map((feature) => ({ feature, access: "write" }))]
-      .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71 })));
-    assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.issue === 71), failed.map((feature) => ({ family: "huawei", model, feature, issue: 71 })));
+    // The first report (FengSui 1.9.6), then its retest on 1.11.5, which confirmed what had failed before
+    const reports = [
+      { reads: ["telemetry", "neighbors", "topology", "smsRead"], writes: ["bandLock", "reboot", "operatorSelect", "trafficReset"] },
+      { reads: ["simCard"], writes: ["smsWrite", "reconnect", "mobileData", "networkMode", "roaming"] },
+    ] as const;
+    const reads = reports.flatMap((report) => report.reads);
+    const writes = reports.flatMap((report) => report.writes);
+    assert.deepEqual(
+      VERIFIED_FEATURES.filter((entry) => entry.issue === 71),
+      reports.flatMap((report) => [...report.reads.map((feature) => ({ feature, access: "read" })), ...report.writes.map((feature) => ({ feature, access: "write" }))])
+        .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71 }))
+    );
+    // USSD: the router reports it switched off, as the H168-383 does
+    assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.issue === 71), [{ family: "huawei", model, feature: "ussd", issue: 71 }]);
+    // Every feature FengSui does on it is settled: a verified model, still written the generic HiLink way
+    assert.equal(isReportVerifiedModel("huawei", model), true);
+    assert.deepEqual(reportVerifiedModels(), [{ family: "huawei", model }]);
     const access = new DeviceAccess({ family: "huawei" });
     access.see(model, firmware);
     for (const feature of writes) assert.equal(access.writeState(feature), "verified", feature);
-    assert.equal(access.snapshot().verification, "unverified-model");
+    assert.deepEqual([access.snapshot().verification, access.reportVerified, access.generic], ["report-verified", true, true]);
     for (const feature of [...reads, ...writes]) assert.equal(supportMark("huawei", model, feature), "✓", feature);
-    for (const feature of failed) assert.equal(supportMark("huawei", model, feature), "—", feature);
+    assert.equal(supportMark("huawei", model, "ussd"), "—");
     for (const lang of ["en", "zh-CN"] as const) {
       const row = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("| H165-383 |"));
       assert.ok(row);
       const cells = row.split("|").slice(1, -1).map((cell) => cell.trim());
-      const mark = (feature: typeof reads[number] | typeof writes[number]): string | undefined =>
-        cells[2 + FEATURE_COLUMNS.findIndex((column) => column.features.includes(feature))];
-      assert.deepEqual(reads.map(mark), ["✓", "✓", "✓", "✓/—"]);
-      assert.deepEqual([mark("bandLock"), mark("reboot"), mark("operatorSelect")], ["✓", "✓/—", "—/✓"]);
+      const mark = (feature: DeviceFeature): string | undefined => cells[2 + FEATURE_COLUMNS.findIndex((column) => column.features.includes(feature))];
+      assert.deepEqual(
+        (["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "mobileData", "networkMode", "ussd"] as const).map(mark),
+        ["✓", "✓", "✓", "✓", "✓", "✓", "✓", "✓", "—"]
+      );
+      assert.equal(cells.at(-1), "", "a verified model asks for no report");
     }
   });
 
@@ -193,7 +205,7 @@ describe("verified features of other models", () => {
     assert.equal(isReportVerifiedModel("zte-zwrt", "MU5250", [], familyFeatures("zte-zwrt").map(({ feature }) => ({ family: "zte-zwrt" as const, model: "MU5250", feature, issue: 42 }))), false);
     assert.equal(isReportVerifiedModel("huawei", "H168-383", []), false, "the verified model is verified another way");
     assert.deepEqual(reportVerifiedModels(all), [{ family: "zte-zwrt", model: "MU5250" }]);
-    assert.deepEqual(reportVerifiedModels(), [], "none in the real list yet");
+    assert.deepEqual(reportVerifiedModels(), [{ family: "huawei", model: "H165-383" }], "the H165-383 (#71) only, in the real list");
 
     // The gate and the console call it verified, and it is still written the way its brand is
     const access = new DeviceAccess({ family: "zte-zwrt", verifiedFeatures: all });
@@ -209,7 +221,7 @@ describe("verified features of other models", () => {
     assert.equal(verificationNotice(profile, VERIFIED_FIRMWARE).tone, "success");
     // The table names it with the verified models and leaves its row nothing to report
     const en = supportedDevicesSection("en", all);
-    assert.match(en, /Reports confirmed every feature FengSui does on the U60 Pro \(MU5250\), which therefore count as verified too\./);
+    assert.match(en, /Reports confirmed every feature FengSui does on the U60 Pro \(MU5250\), which therefore counts as verified too\./);
     assert.match(supportedDevicesSection("zh-CN", all), /U60 Pro \(MU5250\) 上烽燧做的每项功能都有真机报告确认过，也算验证过的型号。/);
     assert.ok(en.split("\n").find((line) => line.startsWith("| U60 Pro (MU5250) |"))?.endsWith("|  |"), "no report link");
     // Firmware and per-feature verification must both be visible on every compatibility page.

@@ -17,7 +17,7 @@ import {
 import { DEVICE_FEATURES, STATUS_READ_FEATURES, type StatusReadFeature, isCellularWriteFeature, FEATURE_COLUMNS } from "../src/features.ts";
 import { zteBranch } from "../src/drivers/zte/goform.ts";
 import { DEVICE_REPORT_TEMPLATE, ISSUE_NEW_URL } from "../src/feedback.ts";
-import { VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, UNSUPPORTED_FEATURES, type UnsupportedFeature } from "../src/firmware.ts";
+import { VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, UNSUPPORTED_FEATURES, type UnsupportedFeature, reportVerifiedModels } from "../src/firmware.ts";
 import { DETECTION_ORDER, DRIVER_FAMILIES, type DriverFamily, ROUTER_FAMILY_FACTS, type RouterFamily, isRouterFamily, familyImplements, routerVariant } from "../src/router-family.ts";
 
 /**
@@ -351,7 +351,10 @@ describe("the supported devices guide page", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       const all = rows(supportedDevicesSection(locale));
       assert.equal(all.length, DEVICE_CATALOG.length);
-      for (const cells of all.filter((c) => c[0] !== "H168-383")) {
+      // A model verified by its protocol or by reports asks for none
+      const verified = new Set(["H168-383", ...reportVerifiedModels().map((entry) => entry.model)]);
+      for (const cells of all.filter((c) => verified.has(c[0] ?? ""))) assert.equal(cells.at(-1), "", cells[0]);
+      for (const cells of all.filter((c) => !verified.has(c[0] ?? ""))) {
         const href = /\]\((https:[^)]+)\)$/.exec(cells.at(-1) ?? "")?.[1];
         assert.ok(href, `${cells[0]}: a report link`);
         const url = new URL(href);

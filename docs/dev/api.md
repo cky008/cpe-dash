@@ -747,7 +747,7 @@ export type AlertCode =
 - **`DeviceProfileResponse`**
   - `profile`：第一次识别之前为 null
   - `verifiedFirmware`：通过协议验证的固件。当前为 [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }]
-  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 8 项（#71）。只说明该报告确认过的功能。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算。
+  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 14 项（#71，两次报告）。只说明该报告确认过的功能。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算；H165-383 上烽燧做的每项功能都已登记，`profile.verification` 为 `report-verified`。
   - `support`：这台路由器在「支持的设备」表里的那一行（src/device-catalog.ts 的 deviceSupportRow，按闸门所用的品牌与型号算出）；
   - `support`：识别之前为 null。控制台「设置 → 设备」只显示这一行，整张表留在文档站
   - `support.model`：表里的型号名；表里没有这个型号时为 null（按品牌的默认情况，从不回显路由器自报的型号）

@@ -70,6 +70,13 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "reboot", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "operatorSelect", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "trafficReset", access: "write", issue: 71 },
+  // Its retest on FengSui 1.11.5 (2026-12-17). SMS went out and came in with the router's 5G mode on SA; the router's own page failed on NSA and 4G only too
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "simCard", access: "read", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "smsWrite", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "reconnect", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "mobileData", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "networkMode", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "roaming", access: "write", issue: 71 },
 ];
 
 /**
@@ -107,10 +114,8 @@ export const UNSUPPORTED_FEATURES: ReadonlyArray<UnsupportedFeature> = [
   { family: "zte-zwrt", model: "MC8512", feature: "neighbors", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", feature: "topology", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", feature: "bandLock", issue: 45 },
-  // SMS sending failed in the native UI as well. Marking read and deleting were not exercised.
-  { family: "huawei", model: "H165-383", feature: "smsWrite", issue: 71 },
-  { family: "huawei", model: "H165-383", feature: "reconnect", issue: 71 },
-  { family: "huawei", model: "H165-383", feature: "networkMode", issue: 71 },
+  // The H165-383 reports USSD switched off as well (`ussd_enabled` 0 on 4.4.0.1(H1600SP1C983)); the rest of #71 is verified
+  { family: "huawei", model: "H165-383", feature: "ussd", issue: 71 },
 ];
 
 /**

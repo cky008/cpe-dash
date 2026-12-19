@@ -481,8 +481,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     family: "huawei",
     models: ["H165-383"],
     features: [],
-    zh: "4.4.0.1(H1600SP1C983) 上实测的是 LTE 邻区读取、LTE 锁频与解除锁定。短信发送在烽燧和路由器管理页上都失败了，标为已读和删除未测；USSD 开关关闭，未发送指令",
-    en: "Build 4.4.0.1(H1600SP1C983) was tested with LTE neighbors and an LTE band lock and unlock. SMS sending failed in both FengSui and the router’s own page. Marking messages read and deleting them were untested. The USSD switch was off and no code was sent",
+    zh: "实测固件是 4.4.0.1(H1600SP1C983)：附近的基站在 4G 和 5G SA 下都读到了，锁频只测了 4G。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。这个固件关着 USSD",
+    en: "Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. This build has USSD switched off",
   },
   {
     family: "openwrt",
@@ -1200,7 +1200,7 @@ export function supportedDevicesSection(
     const found = DEVICE_CATALOG.find((e) => e.families.includes(entry.family) && catalogMatches(e, entry.model));
     return found ? displayName(found) : entry.model;
   });
-  const reportSentence = byReports.length === 0 ? "" : en ? ` Reports confirmed every feature FengSui does on the ${joinAll(byReports, true)}, which therefore count as verified too.` : `${joinAll(byReports, false)} 上烽燧做的每项功能都有真机报告确认过，也算验证过的型号。`;
+  const reportSentence = byReports.length === 0 ? "" : en ? ` Reports confirmed every feature FengSui does on the ${joinAll(byReports, true)}, which therefore ${byReports.length === 1 ? "counts" : "count"} as verified too.` : `${joinAll(byReports, false)} 上烽燧做的每项功能都有真机报告确认过，也算验证过的型号。`;
   const switches = FEATURE_COLUMNS.find((module) => module.features.includes("securitySwitches"))?.parts;
   const split = FEATURE_COLUMNS.filter((module) => module.features.length > 1);
   const anyUnsupported = tables.some((table) => table.unsupported);

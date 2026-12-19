@@ -52,8 +52,8 @@ describe("feedback: the compatibility issue", () => {
     assert.match(TEMPLATE, /H168-383/, "says what is verified");
     // On another model the writes FengSui implements are on by default and can be turned off; the form no longer calls such a router read-only
     assert.doesNotMatch(TEMPLATE, /全部锁定|every write is locked|只读方式|read-only|写操作默认锁定|locked by default/i);
-    assert.match(TEMPLATE, /H168-383[^\n]*H165-383[^\n]*8 项[^\n]*MC8512[^\n]*4 项[^\n]*写操作默认开着[^\n]*逐项关闭/);
-    assert.match(TEMPLATE, /H168-383[^\n]*8 features on the H165-383[^\n]*4 on the MC8512[^\n]*writes are on by default[^\n]*turned off one at a time/);
+    assert.match(TEMPLATE, /H168-383[^\n]*H165-383[^\n]*每项功能都有报告确认[^\n]*MC8512[^\n]*4 项[^\n]*写操作默认开着[^\n]*逐项关闭/);
+    assert.match(TEMPLATE, /H168-383[^\n]*every feature FengSui does on the H165-383[^\n]*4 on the MC8512[^\n]*writes are on by default[^\n]*turned off one at a time/);
     assert.match(TEMPLATE, /required: true\n\s*$/, "the privacy check must be ticked");
     assert.doesNotMatch(TEMPLATE, /render:/, "a plain text area, so the downloaded file can be attached");
     // What a maintainer registers from: the report's per-feature lines, and the mark they turn into

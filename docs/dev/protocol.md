@@ -817,7 +817,7 @@ $$
 
 - 重拨 `POST /api/net/reconnect`：参考项目的请求体是 `<ReconnectAction>1</ReconnectAction>`（`api/Net.py`），H168-383 实测是 `<reconnect_action>1</reconnect_action>`（3.7 节）。同名接口的字段名会因型号而异。
 - 锁 LTE 频段 `POST /api/net/net-mode`：参考项目发 `NetworkMode`、`NetworkBand`、`LTEBand`（`api/Net.py`），H168-383 另带 `networkOption`（3.4 节）。H168-383 实测（2026-11-13）：不带 `networkOption` 的写入一律以 `-1` 拒绝，所以通用实现在 `net-mode` 应答带 `networkOption` 时也带上当前制式的那一个字段（A.12.1）。
-- 信号格数：部分型号在 `/api/monitoring/status` 的 `SignalIcon`，部分在 `SignalIconNr`（参考项目 `api/Monitoring.py`）。
+- 信号格数：部分型号在 `/api/monitoring/status` 的 `SignalIcon`，部分在 `SignalIconNr`（参考项目 `api/Monitoring.py`）。#71 的 H165-383 在 5G SA 下 `SignalIcon` 为 0，烽燧这时改读 `SignalIconNr`（A.10）。
 - `GET /api/net/plmn-list`（参考项目 `api/Net.py`）：推断它对应官方网页的手动搜网，可能打断数据连接，**绝不列入任何探测清单**。
 
 ### A.3 令牌与加密写入
@@ -856,7 +856,7 @@ $$
 - **5G 路由器**：5G CPE Pro 2（H122-373）、5G CPE Pro（H112-372）、5G CPE 6（H165-383）。
 - **不能用**：B2368-22、B593s-22（固件不兼容）。
 
-H168-383 通过了协议验证。其他型号按功能登记真机报告，华为 H165-383（#71）已有 8 项、中兴 MC8512（#45）已有 4 项。完整范围见[支持的设备](../guide/zh/supported-devices.md)。没有实测记录的功能仍按接口资料标注。
+H168-383 通过了协议验证。其他型号按功能登记真机报告：华为 H165-383（#71）上烽燧做的每项功能都有报告确认（USSD 由路由器关着），算验证过的型号（`isReportVerifiedModel`）；中兴 MC8512（#45）已有 4 项。完整范围见[支持的设备](../guide/zh/supported-devices.md)。没有实测记录的功能仍按接口资料标注。
 
 ### A.7 烽燧的识别与能力探测（阶段 0：只记录）
 
@@ -971,7 +971,7 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告，华�
 | 读取项 | 已知实现（按顺序尝试） | 来源 | 烽燧的处置 |
 | :--- | :--- | :--- | :--- |
 | 遥测：信号 | `GET /api/device/signal` | 参考项目 `api/Device.py` | LTE-only 型号没有 `nr*` 字段，对应值为 `null`（不是 0）；不认识的字段忽略，单个值读不懂就是 `null` |
-| 遥测：联网状态 | `GET /api/monitoring/status`；信号格数有的型号在 `SignalIcon`、有的在 `SignalIconNr` | 参考项目 `api/Monitoring.py`（`status` 的注释） | 烽燧照旧读 `SignalIcon` |
+| 遥测：联网状态 | `GET /api/monitoring/status`；信号格数有的型号在 `SignalIcon`、有的在 `SignalIconNr` | 参考项目 `api/Monitoring.py`（`status` 的注释） | 烽燧先读 `SignalIcon`；它缺失或为 0 时读 `SignalIconNr`（0–5 之外的值不采用）。#71 报告 H165-383 在 5G SA 下 `SignalIcon` 为 0。只解析已有的应答，不多发请求，H168-383 的请求序列不变 |
 | 遥测：流量 | `GET /api/monitoring/traffic-statistics`、`GET /api/monitoring/month_statistics`、`GET /api/monitoring/start_date` | 参考项目 `api/Monitoring.py` | 回错误码的那一部分列进快照的 `unavailable`（`traffic` / `month`），数值不当真；没有流量统计的型号不写吞吐时序（没有数据，就不画一条假的 0） |
 | 遥测：网络 | `GET /api/net/current-plmn`、`GET /api/net/net-mode`、`GET /api/net/cell-info` | 参考项目 `api/Net.py` | 本来就是可缺项 |
 | 遥测：载波聚合细节 | `GET /api/device/seccellinfo`、`GET /api/device/ri` | 参考项目没有这两个接口（H168-383 实测，3.2 节） | 本来就是可缺项；其他型号多半没有 |
@@ -1048,7 +1048,7 @@ v1.9.0 给烽燧加了一组「蜂窝设置」（[`src/cellular.ts`](../../src/c
 | 清零流量统计（`trafficReset`） | `POST /api/monitoring/clear-traffic`：`<ClearTraffic>1</ClearTraffic>` | 前后各读一次 `monitoring/traffic-statistics` 的 `TotalConnectTime`：变小算一致；没变小只说「看不出」（流量一直在走），不算不一致。H168-383 实测清零后所有流量和时长计数都变小，`month_statistics` 的 `MonthLastClearTime` 不变 |
 | USSD（`ussd`） | `POST /api/ussd/send`：`<content>`（指令）、`<codeType>codeType</codeType>`、`<timeout>`（空）；之后 `GET /api/ussd/status`（`result` ≥ 1 表示还在等）与 `GET /api/ussd/get`（`content` 是应答） | 发送前先 `GET global/module-switch`，`ussd_enabled` 不是 `1` 就不发。`ussd/status` 每秒问一次，最多 30 次，等不到就返回「没有应答」。会话里回复运营商的提问就是再发一次；参考项目没有结束会话的调用，所以「取消」在这里拒绝。指令和应答都不进任何记录 |
 
-H165-383 的首选网络使用普通移动网络页面的写法，与下文 H168-383 的开发者页面分别处理。型号确认后使用 `AccessList` 的 00/03/08，携带当前的两个频段掩码与独立的 5G 偏好；收到 `-1` 后等射频重新注册，在同一会话核对结果。重拨使用 `dialup/dial` 的两个动作，并在会话中断时于注销前补发欠下的连接动作。两项变更仍待 [#71](https://github.com/cky008/cpe-dash/issues/71) 的固件复测。
+H165-383 的首选网络使用普通移动网络页面的写法，与下文 H168-383 的开发者页面分别处理。型号确认后使用 `AccessList` 的 00/03/08，携带当前的两个频段掩码与独立的 5G 偏好；收到 `-1` 后等射频重新注册，在同一会话核对结果。重拨使用 `dialup/dial` 的两个动作，并在会话中断时于注销前补发欠下的连接动作。[#71](https://github.com/cky008/cpe-dash/issues/71) 在 SP1 固件 `4.4.0.1(H1600SP1C983)` 上复测了这两项（烽燧 1.11.5）：自动 → 仅 4G → 自动，回读一致，独立的 5G 偏好保持不变；重拨后网络自动恢复。
 
 #### A.12.1 5G 机型的两字段写法（H168-383 真机核对，2026-11-13）
 

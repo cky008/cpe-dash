@@ -248,7 +248,9 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       );
     }
     if (method === "GET" && p === "/api/monitoring/status") {
-      const status = `<response><ConnectionStatus>${connectionStatus}</ConnectionStatus><SignalIcon>4</SignalIcon><SimStatus>1</SimStatus></response>`;
+      // A test may give the answer's body; the cookie and token handling below stay the family's
+      const given = opts.endpoints?.[p];
+      const status = typeof given === "string" ? given : `<response><ConnectionStatus>${connectionStatus}</ConnectionStatus><SignalIcon>4</SignalIcon><SimStatus>1</SimStatus></response>`;
       // The webserver/token family hands out the cookie here; the SesTokInfo family only in SesTokInfo
       if (headers.get("update-cookie") && opts.tokenFlow === "token") return reply(status, { setSid: newSession(), tokens: "none" });
       return reply(status);

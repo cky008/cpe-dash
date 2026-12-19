@@ -4,6 +4,12 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+- The Huawei H165-383 now counts as verified by device reports (#71). A retest on firmware 4.4.0.1(H1600SP1C983) confirmed sending, marking read and deleting SMS, redial, mobile data, the SIM card status, network mode and data roaming, so every feature FengSui does on this model is confirmed. The router keeps USSD switched off, and band locking stays LTE only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page failed too.
+
+### Fixed
+- On Huawei routers that report no `SignalIcon` bars on a 5G SA connection, the signal bars in the API and MCP now come from `SignalIconNr` (#71). Previously they read 0. FengSui sends no extra request for this.
+
 ## [1.11.5] — 2026-12-12
 
 ### Highlights

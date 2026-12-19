@@ -124,6 +124,24 @@ describe("router status: HiLink (from answers the poll reads anyway)", () => {
     }
   });
 
+  it("takes the signal bars from SignalIconNr where SignalIcon shows none, as on a 5G SA connection (#71)", async () => {
+    for (const [status, bars] of [
+      ["<SignalIcon>0</SignalIcon><SignalIconNr>4</SignalIconNr>", 4],
+      ["<SignalIconNr>5</SignalIconNr>", 5],
+      ["<SignalIcon>3</SignalIcon><SignalIconNr>5</SignalIconNr>", 3],
+      ["<SignalIcon>0</SignalIcon><SignalIconNr>9</SignalIconNr>", 0],
+      ["<SignalIcon>0</SignalIcon><SignalIconNr></SignalIconNr>", 0],
+      ["<SignalIcon>2</SignalIcon>", 2],
+    ] as const) {
+      const cpe = createCpeFamily({ model: "H165-383", login: "sha256", tokenFlow: "token", endpoints: {
+        "/api/monitoring/status": `<response><ConnectionStatus>901</ConnectionStatus>${status}<SimStatus>1</SimStatus></response>`,
+      } });
+      const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl });
+      const snapshot = await client.withSession((session) => fetchGlobalTelemetry(session, { tolerant: true }));
+      assert.equal(snapshot?.device.signalIconBars, bars, status);
+    }
+  });
+
   it("shows no battery on a CPE: empty tags, or a level of 0, say nothing", () => {
     assert.equal(hilinkRouterStatus("<response><ConnectionStatus>901</ConnectionStatus></response>"), null);
     assert.equal(hilinkRouterStatus("<response><BatteryStatus></BatteryStatus><BatteryLevel></BatteryLevel></response>"), null);

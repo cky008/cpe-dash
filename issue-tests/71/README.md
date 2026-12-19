@@ -6,6 +6,12 @@ Use the latest FengSui release (v1.11.1 or later) on the H165-383. The scripts n
 - [Python script](retest-h165.py) · [Node script](retest-h165.ts)
 - [Original device report](https://github.com/cky008/cpe-dash/issues/71)
 
+## Status
+
+The retest on 4.4.0.1(H1600SP1C983) with FengSui 1.11.5 confirmed every feature FengSui does on this model. You need this kit only for another firmware build. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA.
+
+烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上的复测确认了烽燧在这个型号上做的每项功能。换了别的固件才需要这套工具。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。
+
 ## One result is enough
 
 Include the firmware and FengSui version. A read-only update can just say which preferred network modes the router offers. If you already tested a reconnect or a mode change, compare reports saved before and after that one action on the same firmware. Say whether the connection returned and the original settings were restored. If the router’s own SMS page fails, skip further sends. Keep numbers, messages and raw captures private.

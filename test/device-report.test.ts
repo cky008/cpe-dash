@@ -252,14 +252,17 @@ describe("device report: the console route", () => {
 describe("device report: one line per feature to register from", () => {
   it("labels the confirmed features on the two report models without certifying a new test (#45, #71)", async () => {
     const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
-    for (const [family, model, softwareVersion, expected] of [
-      ["zte-zwrt", "MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04", ["telemetry", "simCard", "networkMode", "dataLimit"]],
-      ["huawei", "H165-383", "4.4.0.1(H1600SP1C983)", ["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "operatorSelect", "trafficReset"]],
-      ["huawei", "MC8512", "other", []],
+    for (const [family, model, softwareVersion, verification, expected] of [
+      ["zte-zwrt", "MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04", "unverified-model", ["telemetry", "simCard", "networkMode", "dataLimit"]],
+      // Its reports settle every feature FengSui does on it
+      ["huawei", "H165-383", "4.4.0.1(H1600SP1C983)", "report-verified", [
+        "telemetry", "neighbors", "topology", "smsRead", "smsWrite", "bandLock", "reboot", "reconnect", "mobileData", "simCard", "networkMode", "operatorSelect", "roaming", "trafficReset",
+      ]],
+      ["huawei", "MC8512", "other", "unverified-model", []],
     ] as const) {
       const sample = { ...probe, identity: { ...probe.identity, model, softwareVersion } };
       const profile = deviceProfileOf(sample, family);
-      assert.equal(profile.verification, "unverified-model");
+      assert.equal(profile.verification, verification, model);
       assert.deepEqual(DEVICE_FEATURES.filter(f => profile.capabilities.features[f].source === "verified").sort(), [...expected].sort());
       const report = buildDeviceReport({ probe: sample, apiErrors: new ApiErrorTally().snapshot(), fengsuiVersion: "1.11.4", generatedAtIso: NOW });
       assert.ok(report.checks.every(check => check.result === "untested"));

@@ -3,6 +3,8 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { WRITE_FEATURES, type WriteFeature } from "../src/features.ts";
+import { DeviceAccess } from "../src/device-access.ts";
+import { VERIFIED_FEATURES } from "../src/firmware.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { AccessControlMcpTools } from "../src/mcp-access-tools.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
@@ -99,13 +101,14 @@ before(() => {
 after(() => restore());
 
 describe("MCP and experimental writes", () => {
-  it("distinguishes confirmed H165-383 tools from writes still awaiting device tests (#71)", async () => {
+  it("marks the H165-383 tools verified by users, and before its retest told them from writes awaiting a test (#71)", async () => {
     const fx = fixture(createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS, sms: MAILBOX, writes: {} }));
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
-      const tools = await fx.tools();
-      const instructions = (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
+      const instructions = async (): Promise<string> => (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
       const testing = new FengSuiMcpServer({ core: fx.core, allowMutations: true, experimental: { allowed: () => true, change: () => assert.fail("listing cannot change a switch") } });
+      // The reports settled every feature FengSui does on it: each write tool says it was verified by users
+      let tools = await fx.tools();
       const toggle = testing.getToolDefinitions(false).find(tool => tool.name === "set_experimental_write");
       assert.equal(tools.find(t => t.name === "lock_band")?.title, "Lock 4G LTE Bands");
       const unlock = tools.find(t => t.name === "unlock_rf_locks");
@@ -115,12 +118,26 @@ describe("MCP and experimental writes", () => {
       assert.ok(toggle);
       assert.match(toggle.description, /\bverified\b/);
       assert.doesNotMatch(toggle.title + toggle.description, /Unverified Model|FengSui was not verified on/i);
-      assert.match(instructions, /verified by users[^.]*bandLock/i);
-      assert.match(instructions, /experimental[^.]*reconnect/i);
-      assert.doesNotMatch(instructions, /a model FengSui was not verified on/);
+      const settled = await instructions();
+      assert.match(settled, /confirm every feature FengSui does on it/);
+      assert.match(settled, /verified by users[^.]*bandLock[^.]*reconnect/i);
+      assert.doesNotMatch(settled, /Experimental writes|a model FengSui was not verified on/);
+      for (const name of ["reboot_cpe", "reconnect_cellular", "send_sms"]) assert.match(tools.find(t => t.name === name)?.description ?? "", /^VERIFIED BY USERS/, name);
+      for (const tool of tools) assert.doesNotMatch(tool.description, /a model FengSui was not verified on/);
+
+      // As after the first report only (FengSui 1.9.6): the writes it did not confirm stay experimental
+      const firstReport = VERIFIED_FEATURES.filter(entry => entry.issue !== 71 || ["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "operatorSelect", "trafficReset"].includes(entry.feature));
+      const access = new DeviceAccess({ family: "huawei", verifiedFeatures: firstReport });
+      access.see("H165-383", "4.4.0.1(H1600SP1C983)");
+      access.noteProbe(fx.core.monitor.getDeviceProbe());
+      Object.defineProperty(fx.core.scheduler, "device", { value: access });
+      tools = await fx.tools();
+      const partly = await instructions();
+      assert.match(partly, /confirm individual features/);
+      assert.match(partly, /verified by users[^.]*bandLock/i);
+      assert.match(partly, /experimental[^.]*reconnect/i);
       assert.match(tools.find(t => t.name === "reboot_cpe")?.description ?? "", /^VERIFIED BY USERS/);
       assert.match(tools.find(t => t.name === "reconnect_cellular")?.description ?? "", /^EXPERIMENTAL/);
-      for (const tool of tools) assert.doesNotMatch(tool.description, /a model FengSui was not verified on/);
     } finally { await fx.cleanup(); }
   });
 
