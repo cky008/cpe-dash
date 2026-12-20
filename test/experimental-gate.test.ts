@@ -697,6 +697,26 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("reports a rollback whose LTE write was refused as failed, so it is tried again, after taking lock-freq off", async () => {
+    let refuse = false;
+    const refuseWrite = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (refuse && init?.method === "POST" && url.endsWith("/api/net/net-mode")) return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, refuseWrite);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      refuse = true;
+      await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band"), /100004/);
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0, "lock-freq is off all the same");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("unlocks lock-freq alone where the band lock is closed: no net-mode write", async () => {
     const cpe = createCpeFamily({
       login: "sha256",

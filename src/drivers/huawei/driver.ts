@@ -397,7 +397,7 @@ export class HilinkRouterSession implements RouterSession {
    * Take the generic locks off: those on lock-freq (`lockFreq`) and the LTE bands (`lte`), each read
    * back. LTE bands left alone stay in the lock state as the router reports them after the unlock.
    */
-  async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean): Promise<PersistedLockState> {
+  async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean, rollback = false): Promise<PersistedLockState> {
     const parts: WriteCheck[] = [];
     let bands: number[] | "all" = "all";
     let nrBands: number[] = [];
@@ -461,9 +461,11 @@ export class HilinkRouterSession implements RouterSession {
       if (!netMode || netModeError !== null) {
         // A band lock from before a cell lock (or one the failed write left) is still on the router: the state says so, not "unlocked"
         const held = await readLteBands(this.#session, write.lteBands ?? []).catch(() => null);
-        if (held === null && netModeError !== null) throw netModeError;
+        // A rollback reports it as failed (the LTE band lock may be what cuts the WAN): self-heal tries again
+        if (netModeError !== null && (held === null || rollback)) throw netModeError;
         bands = held === null || (Array.isArray(held) && held.length === 0) ? "all" : held;
-        if (netModePart !== null) settleCheck(netModePart, false);
+        // Every band read back is what the unlock asked for, whatever the refusal said
+        if (netModePart !== null) settleCheck(netModePart, bands === "all");
       }
     } finally {
       mergeWriteChecks(write.check, parts);
@@ -498,7 +500,7 @@ export class HilinkRouterSession implements RouterSession {
       // a kept cell lock reads as a cell lock)
       const cell = request.kind === undefined ? lock.mode === "cell_lock" : request.kind === "cell";
       const onLockFreq = this.#lockRats.length > 0 && (lock.cellLock !== null || lock.nrBands.length > 0);
-      return await this.#genericUnlock(write, onLockFreq, !cell);
+      return await this.#genericUnlock(write, onLockFreq, !cell, true);
     }
     if (this.#lteLockFreq) {
       const lte = lockFreqTargetOf(restore.lteMask);
