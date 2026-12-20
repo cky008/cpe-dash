@@ -665,6 +665,10 @@ export const huaweiDriver: RouterDriver = {
     // A model nobody verified sends the plaintext way, which takes no emoji (a send the gate refuses says so first)
     if (device.generic && !gateRefuses(device.writeAccess("smsWrite"))) validateGenericSmsContent(prepared.content);
   },
+  lteLockOnNetMode(device) {
+    // The H155, H153 and H158 lock 4G bands on lock-freq (where it reported a 4G side); the polls' LTE mask is not the lock
+    return !(device.generic && lteOnLockFreq(device.current?.model) && (device.experimentalLockRats ?? []).includes("LTE"));
+  },
   checkAntennaMode(mode) {
     // The H168-383 was verified with three antenna modes; a fourth is never sent to it
     if (mode === "hybrid") throw new CpeControlValidationError('This router\'s antenna has no "hybrid" mode: choose auto, internal or external');

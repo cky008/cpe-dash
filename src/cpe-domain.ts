@@ -531,7 +531,9 @@ export function verifyLockState(
   lockState: PersistedLockState,
   telemetry: GlobalTelemetrySnapshot | null,
   /** The bands an unlock enables on this model: the H168-383's, or what another model advertises (phase 3). */
-  supportedLteBands: ReadonlyArray<number> = H168_383_LTE_BANDS
+  supportedLteBands: ReadonlyArray<number> = H168_383_LTE_BANDS,
+  /** `false` on a model that keeps its 4G band lock on `lock-freq` (H155, H153, H158): its net-mode LTE mask says nothing of the lock. */
+  lteLockOnNetMode = true
 ): LockVerification {
   if (!telemetry) {
     return { status: "unknown", checkedAtIso: null, routerLteBands: null, issues: [] };
@@ -557,8 +559,8 @@ export function verifyLockState(
     ...rf.nrScc.map((c) => ({ band: bandOrNull(c.band), arfcn: c.arfcn, pci: c.pci })),
   ];
 
-  // Cell locks go through lock-freq and leave the net-mode LTE mask untouched
-  if (lockState.mode !== "cell_lock") {
+  // Cell locks go through lock-freq and leave the net-mode LTE mask untouched (and so does every lock where 4G bands are on lock-freq)
+  if (lockState.mode !== "cell_lock" && lteLockOnNetMode) {
     if (!routerLteBands) {
       undecided = true;
     } else if (lockState.lteBands === "all") {

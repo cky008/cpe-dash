@@ -1,5 +1,5 @@
 import type { CpeControlService } from "./cpe-controls.ts";
-import { type GlobalTelemetrySnapshot, verifyLockState } from "./cpe-domain.ts";
+import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { firmwareFingerprint, inertRouterText, isVerifiedFirmware, isVerifiedModel, verifiedFirmwareLabel, verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
@@ -13,7 +13,7 @@ export interface AlertEngineOptions {
   /** Source of `telemetry` events. */
   monitor: CpeMonitor;
   /** Persisted lock state for the `LOCK_DRIFT` rule (rule disabled when absent). */
-  controls?: Pick<CpeControlService, "getPersistedLockState">;
+  controls?: Pick<CpeControlService, "lockVerificationOf">;
   /** Lock drift must persist this long before `LOCK_DRIFT` (default 2 min). */
   lockDriftAfterMs?: number;
   /** CPE transport failures must persist this long before `CPE_UNREACHABLE` (default 60 s). */
@@ -103,7 +103,7 @@ type Params = Readonly<Record<string, string | number>>;
 export class AlertEngine {
   readonly scheduler: MutexSessionScheduler;
   readonly monitor: CpeMonitor;
-  readonly controls: Pick<CpeControlService, "getPersistedLockState"> | null;
+  readonly controls: Pick<CpeControlService, "lockVerificationOf"> | null;
   readonly lockDriftAfterMs: number;
   readonly unreachableAfterMs: number;
   readonly wanDownAfterMs: number;
@@ -280,7 +280,7 @@ export class AlertEngine {
   /** `LOCK_DRIFT` when the router stops matching the applied lock; settling/unknown keep the state. */
   #evaluateLockDrift(snap: GlobalTelemetrySnapshot, nowMs: number): void {
     if (!this.controls) return;
-    const verification = verifyLockState(this.controls.getPersistedLockState(), snap);
+    const verification = this.controls.lockVerificationOf(snap);
     const active = verification.status === "drift" ? true : verification.status === "consistent" ? false : null;
     const action = this.#lockDrift.update(active, nowMs, this.lockDriftAfterMs);
     if (action === "fire") {

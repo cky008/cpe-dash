@@ -913,6 +913,18 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     }
   });
 
+  it("checks a 4G band lock against the carriers, not against the net-mode mask it leaves alone (no LOCK_DRIFT)", async () => {
+    const { fx } = await h155();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      await fx.core.monitor.refreshTelemetry();
+      const verification = fx.core.controls.getLockVerification();
+      assert.ok(verification.issues.every((issue) => !issue.startsWith("LTE bands on the router")), JSON.stringify(verification.issues));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("keeps the lock state to what lock-freq holds through band and cell locks in any order, and rolls back from it", async () => {
     const { cpe, fx } = await h155();
     const state = () => {

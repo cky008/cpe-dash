@@ -20,6 +20,7 @@ import {
   type AntennaModeName,
   type BandLockCommand,
   type CellLockCommand,
+  type GlobalTelemetrySnapshot,
   CpeControlValidationError,
   type LockVerification,
   type PersistedLockState,
@@ -128,10 +129,16 @@ export class CpeControlService {
 
   /** Reconcile the persisted lock state with the latest cached telemetry (see `verifyLockState`). */
   getLockVerification(): LockVerification {
+    return this.lockVerificationOf(this.monitor.getCachedTelemetry());
+  }
+
+  /** Reconcile the persisted lock state with one telemetry snapshot, the way this router keeps its locks. */
+  lockVerificationOf(telemetry: GlobalTelemetrySnapshot | null): LockVerification {
     // A model nobody verified unlocks to the bands it advertises, not the H168-383's
     const device = this.scheduler.device;
     const bands = device.generic ? (device.experimentalLteBands ?? []) : undefined;
-    return verifyLockState(this.getPersistedLockState(), this.monitor.getCachedTelemetry(), bands);
+    const onNetMode = this.scheduler.driver.lteLockOnNetMode?.(device) ?? true;
+    return verifyLockState(this.getPersistedLockState(), telemetry, bands, onNetMode);
   }
 
   async lockBands(command: BandLockCommand): Promise<PersistedLockState> {
