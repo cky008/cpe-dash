@@ -644,6 +644,47 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("takes a cell lock off in an unlock even when the LTE bands cannot be written", async () => {
+    let busy = false;
+    const busyNetMode = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (busy && url.endsWith("/api/net/net-mode")) return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, busyNetMode);
+    try {
+      await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      busy = true;
+      await assert.rejects(fx.core.controls.unlockAllLocks(), /100004/);
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the cell lock is off all the same");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("unlocks lock-freq alone where the band lock is closed: no net-mode write", async () => {
+    const cpe = createCpeFamily({
+      login: "sha256",
+      tokenFlow: "token",
+      model: "H122-373",
+      firmware: "10.0.0.1(H1220SP1C983)",
+      endpoints: { ...ENDPOINTS, "/api/net/net-mode": '<error><code>100002</code><message></message></error>', "/api/net/net-mode-list": '<error><code>100002</code><message></message></error>' },
+      writes: { shared: {} },
+    });
+    const fx = fixture({ fetchImpl: cpe.fetchImpl, password: cpe.password });
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      const { features } = fx.core.scheduler.getStatus().device;
+      assert.deepEqual([features.bandLock, features.cellLock], ["unsupported", "enabled"]);
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const unlocked = await fx.core.controls.unlockAllLocks();
+      assert.deepEqual([unlocked.cellLock, cpe.settings.lockFreq.nr?.mode], [null, 0]);
+      assert.ok(!cpe.stats.writes.some((w) => w.path === "/api/net/net-mode"));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {

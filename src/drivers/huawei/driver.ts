@@ -401,6 +401,7 @@ export class HilinkRouterSession implements RouterSession {
     const parts: WriteCheck[] = [];
     let bands: number[] | "all" = "all";
     let nrBands: number[] = [];
+    let netModeError: unknown = null;
     try {
       if (this.#lteLockFreq) {
         // Its 4G bands are on lock-freq too: one write; a 4G band lock left alone stays (only a channel or cell
@@ -413,11 +414,19 @@ export class HilinkRouterSession implements RouterSession {
         const targets = { lte: off, ...(lockFreq && this.#lockRats.includes("NR") ? { nr: off } : {}) };
         return lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets);
       }
-      // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not
-      if (lte) {
+      // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not.
+      // Not where the band lock is closed (no net-mode to write, or its owner turned it off); and when that
+      // write fails, lock-freq is still unlocked before the error is reported
+      const netMode = lte && !gateRefuses(this.#ctx.device.writeAccess("bandLock"));
+      if (netMode) {
         const part = newWriteCheck();
         parts.push(part);
-        bands = (await genericBandLock(this.#session, part, "all", write.lteBands ?? [])).bands;
+        try {
+          bands = (await genericBandLock(this.#session, part, "all", write.lteBands ?? [])).bands;
+        } catch (err) {
+          if (!lockFreq) throw err;
+          netModeError = err;
+        }
       }
       if (lockFreq) {
         const part = newWriteCheck();
@@ -438,9 +447,11 @@ export class HilinkRouterSession implements RouterSession {
           }
         }
       }
-      if (!lte) {
+      if (netModeError !== null) throw netModeError;
+      if (!netMode) {
         // A band lock from before a cell lock is still on the router: the state says so, not "unlocked"
-        bands = (await readLteBands(this.#session, write.lteBands ?? []).catch(() => null)) ?? "all";
+        const held = await readLteBands(this.#session, write.lteBands ?? []).catch(() => null);
+        bands = held === null || (Array.isArray(held) && held.length === 0) ? "all" : held;
       }
     } finally {
       mergeWriteChecks(write.check, parts);
