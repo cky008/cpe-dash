@@ -423,7 +423,7 @@ export class HilinkRouterSession implements RouterSession {
         const part = newWriteCheck();
         parts.push(part);
         if (lte) {
-          await checkedLockFreqUnlock(this.#session, part);
+          await checkedLockFreqUnlock(this.#session, part, this.#lockRats);
         } else {
           // A cell lock's rollback takes channel and cell locks off and keeps a band lock on either side; where
           // lock-freq cannot be read or a side would not be written back, it takes every lock-freq lock off instead
@@ -434,7 +434,7 @@ export class HilinkRouterSession implements RouterSession {
             if (!(err instanceof CpeApiError || err instanceof CpeControlValidationError)) throw err;
             const unlockPart = newWriteCheck();
             parts.push(unlockPart);
-            await checkedLockFreqUnlock(this.#session, unlockPart);
+            await checkedLockFreqUnlock(this.#session, unlockPart, this.#lockRats);
           }
         }
       }

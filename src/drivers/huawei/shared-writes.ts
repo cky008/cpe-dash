@@ -171,15 +171,15 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
 
 /**
  * Take every lock on `lock-freq` off (`lock_mode` 0) and read it back: the H168-383's unlock of both sides,
- * or, where the lock read first has one side only, that side alone (such a router refuses a side it lacks).
+ * or, where the lock read first has one side only, that side alone (such a router refuses a side it lacks);
+ * when that read fails, the sides identification found (`reported`), where it found one only.
  */
-export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check: WriteCheck): Promise<void> {
+export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check: WriteCheck, reported: ReadonlyArray<RatName> = []): Promise<void> {
   const before = await lockFreqOrNull(session);
   const off = { lock_mode: 0, freq_infos: "", all_bands: "" };
-  const xml =
-    before !== null && (before.lte === null) !== (before.nr === null)
-      ? buildXmlRequest(before.lte === null ? { nr_info: off } : { lte_info: off })
-      : buildUnlockAllLocksXml();
+  const lte = before === null ? reported.length !== 1 || reported.includes("LTE") : before.lte !== null || before.nr === null;
+  const nr = before === null ? reported.length !== 1 || reported.includes("NR") : before.nr !== null || before.lte === null;
+  const xml = lte && nr ? buildUnlockAllLocksXml() : buildXmlRequest(lte ? { lte_info: off } : { nr_info: off });
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);

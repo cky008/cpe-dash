@@ -622,6 +622,28 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("names only the side identification found when lock-freq cannot be read at all during a cell lock's rollback", async () => {
+    let busy = false;
+    const busyRead = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (busy && (init?.method ?? "GET") === "GET" && url.endsWith("/api/net/lock-freq")) {
+        return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      }
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } }, busyRead);
+    try {
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      busy = true;
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the cell lock is off");
+      assert.doesNotMatch(cpe.stats.writes.at(-1)?.body ?? "", /nr_info/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {
