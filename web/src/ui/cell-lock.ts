@@ -1,7 +1,7 @@
 import { MAX_PCI, type RatName } from "../../../src/rf-bounds.ts";
 import { cellLockEffect, cellLockForm, driverFamilyOf } from "../core/lock-form.ts";
 import { bandLabel } from "../core/rf.ts";
-import { unconfirmedWrite } from "../core/device-access-view.ts";
+import { locksGuarded, unconfirmedWrite } from "../core/device-access-view.ts";
 import { lockRollbackNote } from "../core/self-heal-view.ts";
 import type { AppContext } from "./context.ts";
 import { byId, guardedBackdrop, h, icon, mount } from "./dom.ts";
@@ -39,7 +39,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
   const formError = h("div", { class: "text-sm text-error min-h-5", attrs: { id: "clFormError", "aria-live": "polite" } });
   const submit = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "submit" } }, icon("lock"), ctx.t("cl.confirm"));
   // Whether a lock that cuts the WAN is rolled back on its own, said before it is applied
-  const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry);
+  const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry, locksGuarded(ctx.store.state.scheduler));
 
   // Further candidate cells, on a router that locks several of this RAT at once (the router picks among them)
   const moreRows: Array<{ band: HTMLSelectElement; arfcn: HTMLInputElement; pci: HTMLInputElement; row: HTMLElement }> = [];

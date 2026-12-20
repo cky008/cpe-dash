@@ -6,7 +6,7 @@ import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
 import { type ControlsBlock, controlsBlock } from "../core/controls-block.ts";
-import { experimentalWrites, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
+import { experimentalWrites, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -230,7 +230,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       value === undefined ? "" : value === "all" ? ctx.t("ctl.all_bands", { rat }) : value.map((b) => bandLabel(rat, b)).join("+");
     const summary = [describe("LTE", lte), describe("NR", nr)].filter(Boolean).join(" · ");
     // Whether a lock that cuts the WAN is rolled back on its own, said before it is applied
-    const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry);
+    const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry, locksGuarded(ctx.store.state.scheduler));
     void ctx
       .confirm({ title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...(rollback ? [rollback] : [])], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" })
       .then((ok) => {

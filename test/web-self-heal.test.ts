@@ -39,6 +39,23 @@ describe("web core: WAN self-healing in the controls drawer", () => {
     assert.match(lockRollbackNote(ON, tEn, reading("901")) ?? "", /within 10 minutes/);
   });
 
+  it("on a router whose every lock is watched, says the 3-minute watch writes the earlier setting back, rollback on or off", () => {
+    assert.match(lockRollbackNote(SELF_HEAL_OFF, tEn, null, true) ?? "", /3 minutes[\s\S]*band setting from before the lock[\s\S]*even with lock rollback off/);
+    assert.match(lockRollbackNote(ON, tEn, null, true) ?? "", /10 minutes/, "the owner's longer window is the one that counts");
+    assert.match(lockRollbackNote(SELF_HEAL_OFF, tZh, null, true) ?? "", /3 分钟[\s\S]*锁定前的频段设置[\s\S]*锁频回滚关着也一样/);
+    // A router that does not say whether it is connected: nothing can see the outage, watched or not
+    const blind = { device: { connectionStatus: "" } } as Parameters<typeof reportsConnection>[0];
+    assert.match(lockRollbackNote(SELF_HEAL_OFF, tEn, blind, true) ?? "", /does not undo it/);
+    // The drawer shows that watch with the rollback off, and what it does at the end
+    const guard: SelfHealStatus = {
+      ...SELF_HEAL_OFF,
+      lockRollback: { afterMin: null, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:03:00.000Z", wanUpSinceIso: null, undo: "restore" } },
+    };
+    const [lock] = selfHealRows(guard, tEn, clock);
+    assert.deepEqual([lock?.tone, /by 08:03/.test(lock?.value ?? ""), /band setting from before/.test(lock?.value ?? "")], ["pending", true, true]);
+    assert.doesNotMatch(selfHealRows(guard, tZh, clock)[0]?.value ?? "", /\{\w+\}/);
+  });
+
   it("follows a lock window from the watch to the WAN coming back, and the redial budget", () => {
     assert.deepEqual(selfHealRows(ON, tEn, clock).map((row) => row.tone), ["ok", "ok"]);
     assert.match(selfHealRows(ON, tEn, clock)[0]?.value ?? "", /within 10 min/);
@@ -46,13 +63,13 @@ describe("web core: WAN self-healing in the controls drawer", () => {
 
     const watching: SelfHealStatus = {
       ...ON,
-      lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: null } },
+      lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: null, undo: "unlock" } },
     };
     const [lock] = selfHealRows(watching, tEn, clock);
     assert.deepEqual([lock?.tone, /by 08:10/.test(lock?.value ?? "")], ["pending", true]);
     const confirming: SelfHealStatus = {
       ...ON,
-      lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: "2026-11-08T08:01:00.000Z" } },
+      lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: "2026-11-08T08:01:00.000Z", undo: "unlock" } },
     };
     assert.match(selfHealRows(confirming, tEn, clock)[0]?.value ?? "", /since 08:01/);
 

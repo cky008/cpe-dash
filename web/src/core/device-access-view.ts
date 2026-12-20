@@ -14,6 +14,15 @@ export function unverifiedModel(scheduler: SchedulerStatusSnapshot | null): stri
   return scheduler?.device.writes === "experimental" ? (scheduler.device.model ?? "?") : null;
 }
 
+/**
+ * Every lock on this router is watched and undone if the internet stays down, whatever the rollback
+ * setting says: a model nobody verified, or another brand (each of whose locks is experimental).
+ */
+export function locksGuarded(scheduler: SchedulerStatusSnapshot | null): boolean {
+  if (!scheduler) return false;
+  return scheduler.device.writes === "experimental" || (scheduler.device.family ?? "huawei") !== "huawei";
+}
+
 /** Generic HiLink restores only the LTE band mask, even on a model with a verified band lock. */
 export function unlockTextKeys(scheduler: SchedulerStatusSnapshot | null) {
   // Another HiLink model unlocks the LTE bands, and everything on its lock-freq where it has one

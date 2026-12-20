@@ -35,17 +35,20 @@ describe("lockWatchView", () => {
   });
 
   it("counts down to the deadline while the internet is not back", () => {
-    assert.deepEqual(lockWatchView(status({ lockUpdatedAtIso: "2026-11-29T09:58:00.000Z", deadlineIso: "2026-11-29T10:08:00.500Z", wanUpSinceIso: null }), now), {
+    assert.deepEqual(lockWatchView(status({ lockUpdatedAtIso: "2026-11-29T09:58:00.000Z", deadlineIso: "2026-11-29T10:08:00.500Z", wanUpSinceIso: null, undo: "unlock" }), now), {
       state: "watching",
       atMs: Date.parse("2026-11-29T10:08:00.500Z"),
       secondsLeft: 481,
+      undo: "unlock",
     });
+    // A watch that writes the setting from before the lock back says so
+    assert.equal(lockWatchView(status({ lockUpdatedAtIso: "x", deadlineIso: "2026-11-29T10:03:00.000Z", wanUpSinceIso: null, undo: "restore" }), now)?.undo, "restore");
   });
 
   it("counts down to when the lock is kept once the internet is back, never below zero", () => {
-    const view = lockWatchView(status({ lockUpdatedAtIso: "2026-11-29T09:58:00.000Z", deadlineIso: "2026-11-29T10:08:00.000Z", wanUpSinceIso: "2026-11-29T09:59:30.000Z" }), now);
-    assert.deepEqual(view, { state: "confirming", atMs: Date.parse("2026-11-29T10:01:30.000Z"), secondsLeft: 90 });
-    assert.equal(lockWatchView(status({ lockUpdatedAtIso: "x", deadlineIso: "2026-11-29T09:59:00.000Z", wanUpSinceIso: null }), now)?.secondsLeft, 0);
-    assert.equal(lockWatchView(status({ lockUpdatedAtIso: "x", deadlineIso: "not a time", wanUpSinceIso: null }), now), null);
+    const view = lockWatchView(status({ lockUpdatedAtIso: "2026-11-29T09:58:00.000Z", deadlineIso: "2026-11-29T10:08:00.000Z", wanUpSinceIso: "2026-11-29T09:59:30.000Z", undo: "unlock" }), now);
+    assert.deepEqual(view, { state: "confirming", atMs: Date.parse("2026-11-29T10:01:30.000Z"), secondsLeft: 90, undo: "unlock" });
+    assert.equal(lockWatchView(status({ lockUpdatedAtIso: "x", deadlineIso: "2026-11-29T09:59:00.000Z", wanUpSinceIso: null, undo: "unlock" }), now)?.secondsLeft, 0);
+    assert.equal(lockWatchView(status({ lockUpdatedAtIso: "x", deadlineIso: "not a time", wanUpSinceIso: null, undo: "unlock" }), now), null);
   });
 });

@@ -302,7 +302,11 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     log,
     internetDown: () => wanProbe?.down ?? false,
   });
-  const selfHealStatus = (): SelfHealStatus => (selfHeal.enabled ? selfHeal.status() : SELF_HEAL_OFF);
+  // Off, it says so, unless a lock on a router nobody verified is being watched (that watch runs whatever the settings say)
+  const selfHealStatus = (): SelfHealStatus => {
+    if (selfHeal.enabled) return selfHeal.status();
+    return selfHeal.lockDeadlineMs === null ? SELF_HEAL_OFF : { ...SELF_HEAL_OFF, lockRollback: { afterMin: null, watch: selfHeal.status().lockRollback.watch } };
+  };
 
   // A band or cell lock on a router nobody verified is watched whoever asked for it, and undone if the WAN stays down
   controls.onExperimentalLock = (change) => selfHeal.guardExperimentalLock(change);

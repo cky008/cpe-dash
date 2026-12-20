@@ -1,5 +1,5 @@
 import type { GlobalTelemetrySnapshot } from "../../../src/cpe-domain.ts";
-import type { SelfHealStatus } from "../../../src/self-heal-status.ts";
+import { EXPERIMENT_GUARD_MIN, type SelfHealStatus } from "../../../src/self-heal-status.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 
 type Text = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -22,10 +22,14 @@ export function selfHealRows(status: SelfHealStatus | null, t: Text, clock: (ms:
   const { lockRollback: lock, reconnect } = status;
   const at = (iso: string): string => clock(Date.parse(iso));
 
+  // A watch shows with the rollback off too: on a router nobody verified, every lock is watched
   let lockRow: SelfHealRow;
-  if (lock.afterMin === null) lockRow = { label: t("heal.lock"), value: t("heal.off"), tone: "muted" };
-  else if (lock.watch === null) lockRow = { label: t("heal.lock"), value: t("heal.lock_armed", { min: lock.afterMin }), tone: "ok" };
-  else if (lock.watch.wanUpSinceIso === null) lockRow = { label: t("heal.lock"), value: t("heal.lock_watching", { deadline: at(lock.watch.deadlineIso) }), tone: "pending" };
+  if (lock.watch === null && lock.afterMin === null) lockRow = { label: t("heal.lock"), value: t("heal.off"), tone: "muted" };
+  else if (lock.watch === null) lockRow = { label: t("heal.lock"), value: t("heal.lock_armed", { min: lock.afterMin ?? 0 }), tone: "ok" };
+  else if (lock.watch.wanUpSinceIso === null) {
+    const key = lock.watch.undo === "restore" ? "heal.lock_watching_restore" : "heal.lock_watching";
+    lockRow = { label: t("heal.lock"), value: t(key, { deadline: at(lock.watch.deadlineIso) }), tone: "pending" };
+  }
   else lockRow = { label: t("heal.lock"), value: t("heal.lock_confirming", { since: at(lock.watch.wanUpSinceIso) }), tone: "pending" };
 
   let redialRow: SelfHealRow;
@@ -50,10 +54,12 @@ export function reportsConnection(telemetry: Pick<GlobalTelemetrySnapshot, "devi
 
 /**
  * The line a lock confirmation adds: what happens if the lock cuts the WAN (`null` before the daemon
- * said); on a router that does not say whether it is connected, that nothing undoes it.
+ * said); on a router that does not say whether it is connected, that nothing undoes it. `guarded`: a
+ * router whose every lock is watched whatever the rollback setting (`locksGuarded`).
  */
-export function lockRollbackNote(status: SelfHealStatus | null, t: Text, telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null = null): string | null {
+export function lockRollbackNote(status: SelfHealStatus | null, t: Text, telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null = null, guarded = false): string | null {
   if (!reportsConnection(telemetry)) return t("heal.note_blind");
+  if (guarded) return t("heal.note_guard", { min: Math.max(EXPERIMENT_GUARD_MIN, status?.lockRollback.afterMin ?? 0) });
   if (!status) return null;
   return status.lockRollback.afterMin === null ? t("heal.note_off") : t("heal.note_on", { min: status.lockRollback.afterMin });
 }

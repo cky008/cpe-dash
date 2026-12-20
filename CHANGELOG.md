@@ -10,8 +10,10 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **The Huawei H155, H153 and H158 lock 4G bands through `net/lock-freq`** (#71), as their own web page does, because their `net/net-mode` refuses a band. Band and cell locks, the unlock and the 3-minute rollback send one `lock-freq` request with both sides the router reports and write `all_bands` as a decimal list; a band or cell lock leaves out the side nobody asked about in that mode (the 5G side in 4G only, the 4G side in 5G only), reading the mode in the same session. A 5G cell lock keeps a 4G band lock. This applies only where identification finds a 4G side on `lock-freq`. Every other model, the H165-383 and H168-383 included, is unchanged. Only checked against simulated routers.
 - Reports now confirm 14 features on the Huawei H165-383 (#71). A retest on firmware 4.4.0.1(H1600SP1C983) confirmed sending, marking read and deleting SMS, redial, mobile data, the SIM card status, network mode and data roaming. The router keeps USSD switched off. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page failed too.
 
+
 ### Fixed
 - On Huawei routers that report no `SignalIcon` bars on a 5G SA connection, the signal bars in the API and MCP now come from `SignalIconNr` (#71). Previously they read 0. FengSui sends no extra request for this.
+- **The console shows the 3-minute check after a lock on an unverified router, with self-healing off too.** The check ran, but the session status reported self-healing as off and left it out, so neither the banner nor the self-healing rows showed it. Both now show it, and say whether FengSui will write the earlier band setting back or take the lock off. The lock dialogs on such a router say so before you lock.
 
 ## [1.11.5] — 2026-12-12
 

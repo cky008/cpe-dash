@@ -9,7 +9,8 @@ import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState } from "../src/cpe-domain.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { BrowserSessionYieldedError, CircuitBreakerOpenError, ConnectionChangedError, type ControlAppliedEvent, CpeNotConfiguredError, DeviceNotIdentifiedError, DeviceReadOnlyError, PeerDaemonStandbyError } from "../src/scheduler.ts";
-import { RECONNECT_MAX_PER_DAY, SELF_HEAL_OFF, type SelfHealStatus, WanSelfHeal } from "../src/self-heal.ts";
+import { EXPERIMENT_GUARD_MS, RECONNECT_MAX_PER_DAY, SELF_HEAL_OFF, type SelfHealStatus, WanSelfHeal } from "../src/self-heal.ts";
+import { EXPERIMENT_GUARD_MIN } from "../src/self-heal-status.ts";
 import type { AlertEventRecord } from "../src/state-store.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
@@ -796,6 +797,7 @@ describe("WanSelfHeal status (what it will do next, for the console and agents)"
         lockUpdatedAtIso: new Date(T0).toISOString(),
         deadlineIso: new Date(T0 + 10 * MIN).toISOString(),
         wanUpSinceIso: new Date(T0 + MIN).toISOString(),
+        undo: "unlock",
       });
       await fx.at(3, "901");
       assert.equal(fx.heal.status().lockRollback.watch, null, "proved: no longer watched");
@@ -1019,6 +1021,11 @@ describe("self-heal configuration and wiring", () => {
       const plain = createFengSuiRuntime({ config: off, log: () => undefined });
       assert.equal(plain.selfHeal?.enabled, false, "built (Settings can turn it on), but off");
       assert.deepEqual(await sessionStatus(plain), SELF_HEAL_OFF, "agents see that nothing writes on its own");
+      // A lock on a router nobody verified is watched with self-healing off too, and the status shows that watch
+      const guarded = { mode: "band_lock" as const, updatedAtIso: new Date().toISOString(), lteBands: [3], nrBands: [], cellLock: null };
+      plain.selfHeal?.guardExperimentalLock({ lock: guarded, saved: { lteMask: "4" } });
+      const shown = (await sessionStatus(plain)) as SelfHealStatus;
+      assert.deepEqual([shown.lockRollback.afterMin, shown.lockRollback.watch?.lockUpdatedAtIso, shown.lockRollback.watch?.undo, shown.reconnect], [null, guarded.updatedAtIso, "restore", SELF_HEAL_OFF.reconnect]);
       await plain.close();
 
       const cpe = createStrictCpe();
@@ -1041,6 +1048,34 @@ describe("self-heal configuration and wiring", () => {
 });
 
 describe("WanSelfHeal and a lock on a router nobody verified", () => {
+  it("reports the 3-minute watch with self-healing off, and whether it writes the earlier setting back or takes the lock off", async () => {
+    const fx = fixture({});
+    try {
+      fx.setClock(T0);
+      const lock = bandLock(T0);
+      fx.setLock(lock);
+      assert.equal(fx.heal.enabled, false);
+      fx.heal.guardExperimentalLock({ lock, saved: { lteMask: "4" } });
+      assert.deepEqual(fx.heal.status().lockRollback, {
+        afterMin: null,
+        watch: { lockUpdatedAtIso: lock.updatedAtIso, deadlineIso: new Date(T0 + 3 * MIN).toISOString(), wanUpSinceIso: null, undo: "restore" },
+      });
+      assert.equal(EXPERIMENT_GUARD_MS, EXPERIMENT_GUARD_MIN * MIN, "the console says the same window");
+    } finally {
+      await fx.cleanup();
+    }
+    const cell = fixture({});
+    try {
+      cell.setClock(T0);
+      const lock = bandLock(T0);
+      cell.setLock(lock);
+      cell.heal.guardExperimentalLock({ lock, saved: null, cell: true });
+      assert.equal(cell.heal.status().lockRollback.watch?.undo, "unlock", "nothing to write back: the lock comes off");
+    } finally {
+      await cell.cleanup();
+    }
+  });
+
   it("writes back the band setting from before the lock after 3 minutes down with the rollback off, and keeps watching when the owner changes the rollback", async () => {
     const fx = fixture({});
     try {

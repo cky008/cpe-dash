@@ -15,7 +15,7 @@ import {
   SchedulerStoppedError,
   isRefusal,
 } from "./scheduler.ts";
-import { LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, type SelfHealStatus } from "./self-heal-status.ts";
+import { EXPERIMENT_GUARD_MIN, LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, type SelfHealStatus } from "./self-heal-status.ts";
 import type { PauseBlock } from "./connection-pause.ts";
 import type { AlertEventRecord, SelfHealLockWatchState, SelfHealReconnectState } from "./state-store.ts";
 
@@ -42,7 +42,7 @@ export const ROLLBACK_GIVE_UP_MS = 60 * 60_000;
  * How long the WAN may stay down after a band or cell lock on a router nobody verified before the
  * saved band setting is written back, or the locks are taken off.
  */
-export const EXPERIMENT_GUARD_MS = 3 * 60_000;
+export const EXPERIMENT_GUARD_MS = EXPERIMENT_GUARD_MIN * 60_000;
 /** Wait before trying again after a refusal or failure. */
 export const SELF_HEAL_RETRY_MS = 60_000;
 /** Gaps between redials of one outage: 10, 30, then 60 min. */
@@ -201,7 +201,14 @@ export class WanSelfHeal {
     return {
       lockRollback: {
         afterMin: this.lockRollbackAfterMs > 0 ? Math.round(this.lockRollbackAfterMs / 60_000) : null,
-        watch: watch ? { lockUpdatedAtIso: watch.lockUpdatedAtIso, deadlineIso: iso(watch.deadlineMs), wanUpSinceIso: watch.upSinceMs === null ? null : iso(watch.upSinceMs) } : null,
+        watch: watch
+          ? {
+              lockUpdatedAtIso: watch.lockUpdatedAtIso,
+              deadlineIso: iso(watch.deadlineMs),
+              wanUpSinceIso: watch.upSinceMs === null ? null : iso(watch.upSinceMs),
+              undo: watch.restore === null ? "unlock" : "restore",
+            }
+          : null,
       },
       reconnect: {
         afterMin: redialing ? Math.round(this.reconnectAfterMs / 60_000) : null,

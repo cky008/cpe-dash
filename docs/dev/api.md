@@ -334,8 +334,9 @@ export interface AuthLoginRequest {
   - `selfHeal`：WAN 自愈接下来会做什么（两部分都关闭时 afterMin 为 null）
 - **`SelfHealStatus`**：src/self-heal-status.ts（零依赖，守护进程、控制台与在线演示共用）；不含路由器或设备标识
   - `lockRollback.afterMin`：LOCK_ROLLBACK_AFTER_MIN；null = 关闭
-  - `lockRollback.watch`：正在观察的锁定；null = 没有
-  - `lockRollback.watch.deadlineIso`：到此 WAN 须已恢复并连续在线 2 分钟，否则解除全部锁定
+  - `lockRollback.watch`：正在观察的锁定；null = 没有。未验证的路由器上每次锁定都观察 3 分钟，自愈关着时也会出现
+  - `lockRollback.watch.deadlineIso`：到此 WAN 须已恢复并连续在线 2 分钟，否则撤销这次锁定
+  - `lockRollback.watch.undo`：`restore` = 写回锁定前的频段设置；`unlock` = 解除锁定
   - `reconnect.afterMin`：WAN_AUTO_RECONNECT_AFTER_MIN；null = 关闭
   - `reconnect.redialsLast24h`：近 24 小时到达路由器的重拨次数
   - `reconnect.maxPer24h`：上限（4）

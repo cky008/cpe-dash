@@ -4,6 +4,12 @@
  * show it, with the limits both sides need. Nothing about the router or any device.
  */
 
+/**
+ * On a router nobody verified (and on any other brand), every lock is watched this long whatever
+ * `LOCK_ROLLBACK_AFTER_MIN` says, and undone if the WAN is not back (the longer window of the two counts).
+ */
+export const EXPERIMENT_GUARD_MIN = 3;
+
 /** The WAN must stay up this long after a lock for the lock to be kept. */
 export const LOCK_CONFIRM_MS = 2 * 60_000;
 /** Redials that reached the router within 24 h. */
@@ -13,8 +19,12 @@ export interface SelfHealStatus {
   lockRollback: {
     /** `LOCK_ROLLBACK_AFTER_MIN` (`null`: off). */
     afterMin: number | null;
-    /** The lock whose window is open: by `deadlineIso` the WAN must be back and have stayed up 2 min, or every lock is cleared. */
-    watch: { lockUpdatedAtIso: string; deadlineIso: string; wanUpSinceIso: string | null } | null;
+    /**
+     * The lock whose window is open (also with the rollback off: the watch of a lock on a router nobody
+     * verified). By `deadlineIso` the WAN must be back and have stayed up 2 min, or the lock is undone:
+     * `undo` says how, by writing back the band setting from before it (`restore`) or by taking it off (`unlock`).
+     */
+    watch: { lockUpdatedAtIso: string; deadlineIso: string; wanUpSinceIso: string | null; undo: "restore" | "unlock" } | null;
   };
   reconnect: {
     /** `WAN_AUTO_RECONNECT_AFTER_MIN` (`null`: off). */

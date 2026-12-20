@@ -34,6 +34,8 @@ export interface LockWatchView {
   state: "watching" | "confirming";
   atMs: number;
   secondsLeft: number;
+  /** What happens at the deadline: the band setting from before the lock written back, or the lock taken off. */
+  undo: "restore" | "unlock";
 }
 
 /** The lock self-healing is watching, if one: until when, and how long is left. */
@@ -44,5 +46,5 @@ export function lockWatchView(status: SelfHealStatus | null, nowMs: number): Loc
   const state = Number.isFinite(upSince) ? "confirming" : "watching";
   const atMs = state === "confirming" ? upSince + LOCK_CONFIRM_MS : Date.parse(watch.deadlineIso);
   if (!Number.isFinite(atMs)) return null;
-  return { state, atMs, secondsLeft: Math.max(0, Math.ceil((atMs - nowMs) / 1000)) };
+  return { state, atMs, secondsLeft: Math.max(0, Math.ceil((atMs - nowMs) / 1000)), undo: watch.undo === "restore" ? "restore" : "unlock" };
 }
