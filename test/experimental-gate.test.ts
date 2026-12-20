@@ -550,6 +550,20 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("writes a kept 5G band lock back in its own hexadecimal form, whatever form the router reads it back in", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
+      const body = cpe.stats.writes.at(-1)?.body ?? "";
+      assert.match(body, /<nr_info><lock_mode>3<\/lock_mode>.*<all_bands>20000000000000000000<\/all_bands><\/nr_info>/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {

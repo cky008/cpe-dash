@@ -291,7 +291,12 @@ interface SideTarget {
 }
 
 function bandTarget(target: LockFreqBandTarget, side: LockFreqSide, rat: RatName, check: LockBandCheck): SideTarget {
-  if (target === "cells") return { side: side.mode === 1 || side.mode === 2 ? bandSide("all", check) : sideAsRead(side, rat), banded: false };
+  if (target === "cells") {
+    if (side.mode === 1 || side.mode === 2) return { side: bandSide("all", check), banded: false };
+    // A band lock kept on a model that writes all_bands in hexadecimal goes back in that form: its read form is not known
+    const whole = check.allBands === "decimal" ? null : wholeSideBands(side);
+    return whole ? { side: bandSide(whole, check), banded: true } : { side: sideAsRead(side, rat), banded: false };
+  }
   return { side: bandSide(target === "all" ? "all" : target.map((band) => (rat === "LTE" ? check.lte(band) : check.nr(band))), check), banded: Array.isArray(target) };
 }
 
