@@ -243,23 +243,32 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
   };
   /** A side of a lock-freq write: what it locks, or `null` for a form the H168-383 never sends. */
   const lockSideOf = (xml: string | undefined): FamilyLockSide | null => {
-    const m = /^<lock_mode>([0-3])<\/lock_mode><freq_infos>((?:<freq_info>.*?<\/freq_info>)*)<\/freq_infos><all_bands>([0-9A-Fa-f]*|\d{1,3}(?:,\d{1,3})*)<\/all_bands>$/.exec(xml ?? "");
-    if (!m) return null;
-    const mode = Number(m[1]);
+    // Cut at the tags' positions, not with a repeated lazy group: one regex over every entry can backtrack exponentially
+    const side = xml ?? "";
+    const head = /^<lock_mode>([0-3])<\/lock_mode><freq_infos>/.exec(side);
+    const close = side.lastIndexOf("</freq_infos>");
+    if (!head || close < head[0].length) return null;
+    const tail = /^<\/freq_infos><all_bands>([0-9A-Fa-f]*|\d{1,3}(?:,\d{1,3})*)<\/all_bands>$/.exec(side.slice(close));
+    if (!tail) return null;
+    const mode = Number(head[1]);
+    const allBands = tail[1] ?? "";
     const entries: FamilyLockSide["entries"] = [];
-    for (const info of (m[2] ?? "").match(/<freq_info>.*?<\/freq_info>/g) ?? []) {
-      const e = /^<freq_info><band>(\d{1,3})<\/band>(?:<freq>(\d{1,7})<\/freq>(?:<pci>(\d{1,4})<\/pci>)?)?<\/freq_info>$/.exec(info);
+    const infos = side.slice(head[0].length, close).split("</freq_info>");
+    // Every entry ends with its closing tag: nothing may follow the last one
+    if (infos.pop() !== "") return null;
+    for (const info of infos) {
+      const e = /^<freq_info><band>(\d{1,3})<\/band>(?:<freq>(\d{1,7})<\/freq>(?:<pci>(\d{1,4})<\/pci>)?)?$/.exec(info);
       if (!e) return null;
       entries.push({ band: Number(e[1]), ...(e[2] === undefined ? {} : { freq: Number(e[2]) }), ...(e[3] === undefined ? {} : { pci: Number(e[3]) }) });
     }
     // 0 names nothing, 1 one channel, 2 one cell, 3 at least one band and nothing else
     const fits =
-      mode === 0 ? entries.length === 0 && m[3] === "" :
-      mode === 3 ? entries.length > 0 && entries.every((e) => e.freq === undefined) && namesBands(m[3] ?? "", entries.map((e) => e.band)) :
+      mode === 0 ? entries.length === 0 && allBands === "" :
+      mode === 3 ? entries.length > 0 && entries.every((e) => e.freq === undefined) && namesBands(allBands, entries.map((e) => e.band)) :
       entries.length === 1 && entries[0]?.freq !== undefined && (entries[0].pci !== undefined) === (mode === 2);
     // all_bands kept as written where it is not the entries' own list
     const own = mode === 3 ? entries.map((e) => e.band).join(",") : "";
-    return fits ? { mode, entries, ...(mode === 3 && m[3] !== own && m[3]?.includes(",") ? { allBands: m[3] } : {}) } : null;
+    return fits ? { mode, entries, ...(mode === 3 && allBands !== own && allBands.includes(",") ? { allBands } : {}) } : null;
   };
   /** A write of the shared endpoints: applied, refused with a code, or `undefined` for any other path. */
   const sharedWrite = (p: string, body: string, ignore: boolean): true | string | undefined => {
