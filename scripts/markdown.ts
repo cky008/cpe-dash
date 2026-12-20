@@ -129,7 +129,8 @@ function renderInline(src: string, opts: RenderOptions): InlineResult {
       }
     }
     if (ch === "[") {
-      const m = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(src.slice(i));
+      // Match a complete image label before the plain label, which stops at the alt text's closing bracket.
+      const m = /^\[(!\[[^\]]*\]\([^\s)]+\)|[^\]]+)\]\(([^)\s]+)\)/.exec(src.slice(i));
       if (m) {
         const inner = renderInline(m[1] ?? "", opts);
         const target = safeHref(m[2] ?? "");

@@ -23,6 +23,7 @@
   <a href="https://fengsui.iocky.com/docs/quick-start/"><b>快速开始</b></a> ·
   <a href="https://fengsui.iocky.com/">文档站</a> ·
   <a href="https://cky008.github.io/fengsui-demo/">在线演示</a> ·
+  <a href="https://www.bilibili.com/video/BV1TXUsz9EAV/">视频教程（B 站）</a> ·
   <a href="README.md">English</a>
 </p>
 

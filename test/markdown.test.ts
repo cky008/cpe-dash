@@ -129,6 +129,18 @@ describe("docs Markdown renderer (scripts/markdown.ts)", () => {
     assert.ok(text.includes("The layers"), "the caption is searchable");
   });
 
+  it("links an image using the same URL rules and asset sizing as ordinary links and images", () => {
+    const cover = "![Setup & signal](preview.webp)";
+    const { html, text } = renderMarkdown(`[${cover}](https://example.com/watch)`, {
+      image: (src) => ({ src: "assets/" + src, width: 640, height: 360 }),
+    });
+    assert.equal(html, '<p><a href="https://example.com/watch" rel="noopener" target="_blank"><img src="assets/preview.webp" width="640" height="360" alt="Setup &amp; signal" loading="lazy" decoding="async"></a></p>');
+    assert.equal(text, "Setup & signal");
+    const blocked = renderMarkdown(`[${cover}](javascript:bad)`).html;
+    assert.match(blocked, /<img src="preview\.webp"/);
+    assert.doesNotMatch(blocked, /<a |javascript:/);
+  });
+
   it("keeps stable term anchors and renders [[source](url)] citations", () => {
     const { html, text } = renderMarkdown('<a id="rsrp"></a>\n\n### RSRP 是什么\n\nSignal power [[3GPP TS 36.214](https://www.3gpp.org/DynaReport/36214.htm)].\n\n<a id="Bad Id"></a>');
     assert.ok(html.includes('<a id="rsrp" class="term-anchor"></a>'));

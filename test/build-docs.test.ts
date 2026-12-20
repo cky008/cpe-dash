@@ -40,6 +40,23 @@ describe("documentation site (scripts/build-docs.ts)", () => {
   });
   after(() => removeTempDir(dir));
 
+  it("links each quick start and README to the same walkthrough, with a local cover and chapters timed to that cut", () => {
+    for (const [lang, readme, url, times] of [
+      ["zh", "README.zh-CN.md", "https://www.bilibili.com/video/BV1TXUsz9EAV/", [16, 70, 88, 166]],
+      ["en", "README.md", "https://youtu.be/Mi2CpOVdCOg", [17, 72, 90, 170]],
+    ] as const) {
+      const page = fs.readFileSync(path.join(site, lang === "en" ? "en" : "", "docs", "quick-start", "index.html"), "utf8");
+      assert.ok(fs.readFileSync(readme, "utf8").includes(`href="${url}"`), readme);
+      assert.ok(page.includes(`<a href="${url}" rel="noopener" target="_blank"><img src="`), lang);
+      assert.ok(page.includes(`/assets/screenshots/walkthrough-${lang}.webp"`), lang);
+      assert.doesNotMatch(page, /<iframe|<img [^>]*src="https?:|share_source=|vd_source=/);
+      for (const t of times) {
+        const stamp = [Math.floor(t / 60), t % 60].map((part) => String(part).padStart(2, "0")).join(":");
+        assert.ok(page.includes(`href="${url}?t=${t}" rel="noopener" target="_blank">${stamp} `), `${lang} ${stamp}`);
+      }
+    }
+  });
+
   it("opens the docs menu over the text from the header, which stays in view, and nowhere in the page twice", () => {
     for (const [lang, label] of [["zh", "文档目录"], ["en", "Docs menu"]] as const) {
       const prefix = lang === "en" ? ["en"] : [];
@@ -107,6 +124,8 @@ describe("documentation site (scripts/build-docs.ts)", () => {
       "gitee.com",
       // The overview's note on where the name comes from
       "en.wikipedia.org", "zh.wikipedia.org",
+      // The walkthroughs linked from Quick start
+      "www.bilibili.com", "youtu.be",
     ]);
     let internal = 0;
     for (const file of htmlFiles(site)) {

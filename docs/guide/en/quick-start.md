@@ -6,7 +6,18 @@ section: Get started
 order: 3
 ---
 
-This is the shortest path: a machine that runs Docker, on the same local network as your Huawei router. For Synology Container Manager graphical setup, see [Installation and upgrade](install.md#synology-container-manager).
+This guide uses Docker Compose. If you prefer a graphical setup on a Synology NAS, follow the [Synology Container Manager instructions](install.md#synology-container-manager).
+
+> [![Watch Full Bars, Slow 5G? on YouTube](../../screenshots/walkthrough-en.webp)](https://youtu.be/Mi2CpOVdCOg)
+>
+> **[Watch on YouTube](https://youtu.be/Mi2CpOVdCOg)** · About 4 minutes
+>
+> - [00:17 Install with Docker](https://youtu.be/Mi2CpOVdCOg?t=17)
+> - [01:12 Connect your router](https://youtu.be/Mi2CpOVdCOg?t=72)
+> - [01:30 Read the signal gauges](https://youtu.be/Mi2CpOVdCOg?t=90)
+> - [02:50 Preview band and cell locks](https://youtu.be/Mi2CpOVdCOg?t=170)
+>
+> The video uses FengSui v1.11.6 and a simulated router. Copy the commands below to install the latest release.
 
 ## Prerequisites
 

@@ -23,6 +23,7 @@
   <a href="https://fengsui.iocky.com/en/docs/quick-start/"><b>Quick start</b></a> ·
   <a href="https://fengsui.iocky.com/en/">Documentation</a> ·
   <a href="https://cky008.github.io/fengsui-demo/">Live demo</a> ·
+  <a href="https://youtu.be/Mi2CpOVdCOg">Video walkthrough</a> ·
   <a href="README.zh-CN.md">简体中文</a>
 </p>
 

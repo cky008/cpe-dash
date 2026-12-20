@@ -6,7 +6,18 @@ section: 开始使用
 order: 3
 ---
 
-这是最短的路线：一台能运行 Docker 的机器，和华为路由器在同一个局域网里。群晖用户的图形界面步骤见[安装与升级](install.md#群晖-container-manager)。
+下面用 Docker Compose 安装烽燧。想用群晖的图形界面安装，可以看[群晖 Container Manager](install.md#群晖-container-manager)。
+
+> [![在 B 站观看《5G 满格怎么还卡？》](../../screenshots/walkthrough-zh.webp)](https://www.bilibili.com/video/BV1TXUsz9EAV/)
+>
+> **[在 B 站看演示](https://www.bilibili.com/video/BV1TXUsz9EAV/)** · 约 4 分钟
+>
+> - [00:16 用 Docker 安装](https://www.bilibili.com/video/BV1TXUsz9EAV/?t=16)
+> - [01:10 连接路由器](https://www.bilibili.com/video/BV1TXUsz9EAV/?t=70)
+> - [01:28 读懂信号指标](https://www.bilibili.com/video/BV1TXUsz9EAV/?t=88)
+> - [02:46 预览锁频段和锁小区](https://www.bilibili.com/video/BV1TXUsz9EAV/?t=166)
+>
+> 片中用烽燧 v1.11.6 和模拟路由器演示。安装最新版时，请复制下方的命令。
 
 ## 准备工作
 

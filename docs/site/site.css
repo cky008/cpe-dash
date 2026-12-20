@@ -658,6 +658,48 @@ html:has(.docs-drawer[open]) {
   padding-left: 1rem;
   color: var(--muted);
 }
+/* The guide uses a linked local cover and chapter links, so the player only loads on the video site. */
+.article blockquote:has(> p:first-child > a > img) {
+  display: grid;
+  gap: 0.5rem 1.25rem;
+  padding: 1rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+
+  & > p,
+  & > ul {
+    margin: 0;
+  }
+  & img {
+    border-radius: 10px;
+  }
+  & > p:first-child a {
+    display: block;
+    border-radius: 10px;
+  }
+  & > ul {
+    padding: 0;
+    list-style: none;
+    font-variant-numeric: tabular-nums;
+  }
+  & > p:last-child {
+    grid-column: 1 / -1;
+    font-size: 0.875rem;
+  }
+  @media (min-width: 640px) {
+    grid-template-columns: 42% 1fr;
+    & > p:first-child {
+      grid-row: 1 / 3;
+      align-self: center;
+    }
+    & > p:nth-child(2) {
+      align-self: end;
+    }
+  }
+}
 .article figure img {
   border-radius: 14px;
   border: 1px solid var(--line);
