@@ -423,6 +423,12 @@ const SETTING_VALUE = /^[0-9A-Za-z.:_-]{0,64}$/;
  * before any write.
  */
 function settingsOf(xml: string, apiPath: string, needs: ReadonlyArray<string>): Record<string, string> {
+  // Flat settings only: a nested one, an attribute, an odd or repeated name would be dropped or reshaped by a flat write-back
+  const body = xml.replace(/^\s*<\?xml[^>]*\?>/, "").trim();
+  const inner = /^<response>([\s\S]*)<\/response>$/.exec(body)?.[1];
+  const names: string[] = [];
+  const flat = inner !== undefined && inner.replace(/<([A-Za-z][A-Za-z0-9_]{0,63})(?:>[^<]*<\/\1>|\s*\/>)/g, (_m, name: string) => (names.push(name), "")).trim() === "";
+  if (!flat || new Set(names).size !== names.length) throw new CpeControlValidationError(`${apiPath} reported a setting FengSui would not write back; nothing was written`);
   const settings = xmlToFlatRecord(xml);
   for (const tag of needs) {
     if (settings[tag] === undefined) throw new CpeControlValidationError(`${apiPath} did not report ${tag}; nothing was written`);

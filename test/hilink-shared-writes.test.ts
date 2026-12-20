@@ -290,6 +290,21 @@ describe("HiLink shared writes: router switches", () => {
     await assert.rejects(client.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), {})), CpeControlValidationError);
     assert.deepEqual(missing.posts(), []);
 
+    // A nested setting, an odd tag name or an attribute: a flat write-back would drop or reshape it
+    for (const extra of ["<DmzHostList><Host><Ip>192.168.8.11</Ip></Host></DmzHostList>", "<Dmz.Extra>1</Dmz.Extra>", '<DmzMode kind="a">1</DmzMode>']) {
+      const odd = router();
+      const real = odd.cpe.fetchImpl;
+      const oddFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const res = await real(input, init);
+        if (url.endsWith("/api/security/dmz") && (init?.method ?? "GET") === "GET") return new Response((await res.text()).replace("</response>", `${extra}</response>`), { headers: res.headers });
+        return res;
+      };
+      const oddClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: odd.cpe.password, fetchImpl: oddFetch, requestTimeoutMs: 2000 });
+      await assert.rejects(oddClient.withSession((s) => checkedSecuritySwitches(s, newWriteCheck(), { dmz: { enabled: true } })), /would not write back/, extra);
+      assert.deepEqual(odd.posts(), [], extra);
+    }
+
     // A DMZ with no host to point at is refused before any write
     const { session, posts } = router();
     const noHost = router();
