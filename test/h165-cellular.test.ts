@@ -146,6 +146,15 @@ describe("H165-383 cellular controls (#71)", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("reports the 5G mode the router keeps for the automatic mode while it is in 4G or 5G only", async () => {
+    const fx = router();
+    try {
+      await fx.core.monitor.identifyDevice();
+      Object.assign(fx.mock.settings.netMode, { NetworkMode: "03", networkOption: "1" });
+      assert.deepEqual((await fx.core.controls.readCellular())?.networkMode?.fiveGMode, { current: null, kept: "sa", options: ["sa", "nsa", "sa_nsa"] });
+    } finally { await fx.cleanup(); }
+  });
+
   it("refuses a 5G mode on another HiLink model before anything is written", async () => {
     const mock = createCpeFamily({ model: "H155-381", login: "sha256", tokenFlow: "token", writes: { cellular: {} }, endpoints: {
       [MODE]: "<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand></response>",

@@ -133,12 +133,14 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
       current && options.includes(current) ? current : (options[0] ?? "auto"),
       t("mode")
     );
-    // The 5G mode, on a router that keeps it apart: sent with the mode, in one write
+    // The 5G mode, on a router that keeps it apart: sent with the mode, in one write. Out of the automatic
+    // mode the router keeps one for when it is back: shown, and sent only when it is changed
+    const fiveGNow = fiveG ? (fiveG.current ?? fiveG.kept) : null;
     const fiveGName = (mode: FiveGMode): string => t(FIVE_G_KEYS[mode]);
     const fiveGSelect = fiveG
       ? choice(
           fiveG.options.map((mode) => [mode, fiveGName(mode)] as const),
-          fiveG.current && fiveG.options.includes(fiveG.current) ? fiveG.current : fiveG.options.includes("sa_nsa") ? "sa_nsa" : (fiveG.options[0] ?? "sa_nsa"),
+          fiveGNow && fiveG.options.includes(fiveGNow) ? fiveGNow : fiveG.options.includes("sa_nsa") ? "sa_nsa" : (fiveG.options[0] ?? "sa_nsa"),
           t("fiveg")
         )
       : null;
@@ -153,11 +155,11 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     apply.addEventListener("click", () => {
       const mode = select.value as NetworkMode;
       // The 5G mode is sent only where it changes: that part was never checked on a real router, whatever the mode's state
-      const fiveGMode = fiveGSelect && mode === "auto" && fiveGSelect.value !== fiveG?.current ? (fiveGSelect.value as FiveGMode) : undefined;
+      const fiveGMode = fiveGSelect && mode === "auto" && fiveGSelect.value !== fiveGNow ? (fiveGSelect.value as FiveGMode) : undefined;
       const body = [t("mode_body", { mode: modeName(mode) }), ...(fiveGMode ? [t("fiveg_body", { mode: fiveGName(fiveGMode) }), t("fiveg_unverified")] : []), rollback()];
       write("networkMode", apply, { title: t("mode_title"), body, confirmLabel: t("mode_apply"), tone: "warning" }, () => ctx.api.networkMode(mode, fiveGMode));
     });
-    const now = [current ? t("mode_now", { mode: modeName(current) }) : t("mode_unknown"), ...(fiveG?.current ? [t("fiveg_now", { mode: fiveGName(fiveG.current) })] : [])].join(" · ");
+    const now = [current ? t("mode_now", { mode: modeName(current) }) : t("mode_unknown"), ...(fiveG?.current ? [t("fiveg_now", { mode: fiveGName(fiveG.current) })] : fiveG?.kept ? [t("fiveg_kept", { mode: fiveGName(fiveG.kept) })] : [])].join(" · ");
     return row(withHelp(ctx, t("mode"), "network-mode"), note(now), h("div", { class: "flex flex-wrap gap-2", data: { cellular: "networkMode" } }, select, fiveGSelect, apply));
   };
 

@@ -38,10 +38,11 @@ export const FIVE_G_KEYS = { sa: "fiveg_sa", nsa: "fiveg_nsa", sa_nsa: "fiveg_sa
 export function modeChoices(cellular: CellularSettingsSnapshot | null): {
   current: NetworkMode | null;
   options: NetworkMode[];
-  fiveG: { current: FiveGMode | null; options: FiveGMode[] } | null;
+  fiveG: { current: FiveGMode | null; kept: FiveGMode | null; options: FiveGMode[] } | null;
 } {
   const mode = cellular?.networkMode ?? null;
-  const fiveG = mode?.fiveGMode && mode.fiveGMode.options.length > 0 ? { current: mode.fiveGMode.current, options: [...mode.fiveGMode.options] } : null;
+  const five = mode?.fiveGMode;
+  const fiveG = five && five.options.length > 0 ? { current: five.current, kept: five.kept ?? null, options: [...five.options] } : null;
   return { current: mode?.current ?? null, options: mode ? [...mode.options] : [], fiveG };
 }
 

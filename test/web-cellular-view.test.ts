@@ -24,7 +24,8 @@ describe("console: the cellular settings a router has", () => {
     assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "lte", options: ["auto", "lte"] } })), { current: "lte", options: ["auto", "lte"], fiveG: null });
     // The H165-383's 5G mode, apart from the mode; an empty list offers none
     const fiveGMode = { current: "nsa", options: ["sa", "nsa", "sa_nsa"] } as const;
-    assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "auto", options: ["auto"], fiveGMode: { ...fiveGMode, options: [...fiveGMode.options] } } })).fiveG, { current: "nsa", options: ["sa", "nsa", "sa_nsa"] });
+    assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "auto", options: ["auto"], fiveGMode: { ...fiveGMode, options: [...fiveGMode.options] } } })).fiveG, { current: "nsa", kept: null, options: ["sa", "nsa", "sa_nsa"] });
+    assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "lte", options: ["auto", "lte"], fiveGMode: { current: null, kept: "sa", options: ["sa", "nsa", "sa_nsa"] } } })).fiveG?.kept, "sa");
     assert.equal(modeChoices(snapshot({ networkMode: { current: "auto", options: ["auto"], fiveGMode: { current: null, options: [] } } })).fiveG, null);
     for (const key of [...Object.values(MODE_KEYS), ...Object.values(FIVE_G_KEYS)]) for (const locale of ["zh-CN", "en"] as const) assert.ok(CELLULAR_TEXT[locale][key].length > 0, key);
     assert.deepEqual(Object.keys(CELLULAR_TEXT.en).sort(), Object.keys(CELLULAR_TEXT["zh-CN"]).sort());

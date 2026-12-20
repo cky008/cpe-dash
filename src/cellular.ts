@@ -323,8 +323,12 @@ export interface CellularSettingsSnapshot {
   networkMode: {
     current: NetworkMode | null;
     options: NetworkMode[];
-    /** How 5G attaches, on a router that keeps it apart from the mode (left out: no such setting). */
-    fiveGMode?: { current: FiveGMode | null; options: FiveGMode[] };
+    /**
+     * How 5G attaches, on a router that keeps it apart from the mode (left out: no such setting). `current`
+     * only in the automatic mode, where it applies; in the others `kept`, what the router keeps for when it
+     * is automatic again.
+     */
+    fiveGMode?: { current: FiveGMode | null; kept?: FiveGMode; options: FiveGMode[] };
   } | null;
   /** The slots the router can switch between (fewer than two: nothing to switch). */
   simSlots: SimSlotRef[] | null;

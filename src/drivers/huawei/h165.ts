@@ -41,7 +41,9 @@ export async function h165ReadMode(session: EphemeralCpeSession): Promise<Cellul
   // mode only (4G only keeps a stale option; 5G only is SA), so it is the mode in use only then
   const current = xml ? preferredMode(xml) : null;
   const option = xml ? getXmlTag(xml, "networkOption")?.trim() : undefined;
-  const fiveG = isFiveGOption(option) ? { fiveGMode: { current: current === "auto" ? fiveGModeOf(option) : null, options: [...FIVE_G_MODES] } } : {};
+  const fiveG = isFiveGOption(option)
+    ? { fiveGMode: current === "auto" ? { current: fiveGModeOf(option), options: [...FIVE_G_MODES] } : { current: null, kept: fiveGModeOf(option), options: [...FIVE_G_MODES] } }
+    : {};
   return { current, options, ...fiveG };
 }
 
