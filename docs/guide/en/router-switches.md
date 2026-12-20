@@ -107,6 +107,8 @@ Sets which network generations the router may use: automatic, 5G only, 4G only, 
 
 A Huawei 5G router such as the H168-383 offers the modes of its own web page (developer mode → network mode): SA + NSA ("Automatic"), SA only, NSA only, 4G only, 4G TDD only and 4G FDD only. In 4G only a 5G band lock does nothing, so FengSui refuses it; a 4G band lock keeps the mode you chose.
 
+The H165-383 keeps its 5G mode apart from the network mode: SA only, NSA only, or SA + NSA. FengSui shows it beside the network mode and, as the router's own page does, offers it with "Automatic" only; in 4G only the router keeps a 5G mode for when it is back on Automatic, and the note shows it. It is sent in the same request as the mode and put back with it if the internet stays down for 3 minutes. This part was never checked on a real router yet.
+
 <a id="operator-select"></a>
 
 ### Manual operator selection

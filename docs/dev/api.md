@@ -951,7 +951,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 **读取**
 
 - `GET /api/cellular`：上一次读到的蜂窝设置；`POST /api/cellular/refresh`：马上读一次（一个读会话，只读令牌可用）。应答 `CellularEndpointResponse`：
-  - `cellular.networkMode`：`{ current, options }`，当前制式与这台路由器能设成的制式（`NetworkMode`：`auto`、`nr_sa`、`nr_nsa`、`nr_lte`、`lte`、`lte_tdd`、`lte_fdd`、`lte_wcdma`、`wcdma`、`gsm`；报告 `networkOption` 的华为 5G 机型提供 `nr_sa`、`nr_nsa`、`auto`、`lte`、`lte_tdd`、`lte_fdd` 中它管理页列出的）
+  - `cellular.networkMode`：`{ current, options }`，当前制式与这台路由器能设成的制式（`NetworkMode`：`auto`、`nr_sa`、`nr_nsa`、`nr_lte`、`lte`、`lte_tdd`、`lte_fdd`、`lte_wcdma`、`wcdma`、`gsm`；报告 `networkOption` 的华为 5G 机型提供 `nr_sa`、`nr_nsa`、`auto`、`lte`、`lte_tdd`、`lte_fdd` 中它管理页列出的）。H165-383 另有 `fiveGMode: { current, kept?, options }`（`sa`、`nsa`、`sa_nsa`）：`current` 只在 `auto` 下有值，其他制式下为 `null`，`kept` 是路由器为切回 `auto` 留着的那个
   - `cellular.simSlots`：能切换的卡槽（`{ kind: "physical" | "embedded", index }`）；当前卡槽、PIN 状态与剩余次数、飞行模式、漫游开关随 5 秒轮询在 `telemetry.status` 里
   - `cellular.operator`：`{ selection: "auto" | "manual" | null, plmn }`
   - `cellular.apn`：`{ mode, apn, ipType, auth, hasUsername }`，从不含密码，用户名只说有没有
@@ -962,7 +962,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 
 | 路由 | 请求体 | 应答 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `/api/control/network-mode` | `{ mode }` | `{ networkMode, cellular }` | 只接受 `cellular.networkMode.options` 里的制式 |
+| `/api/control/network-mode` | `{ mode, fiveGMode? }` | `{ networkMode, cellular }` | 只接受 `cellular.networkMode.options` 里的制式；`fiveGMode` 只在列出 `cellular.networkMode.fiveGMode` 的路由器上、配 `mode: "auto"`（或配 `nr_sa` 的 `sa`）时接受，和制式在同一个请求里写入；这部分没有在真机上核对过 |
 | `/api/control/operator-scan` | `{}` | `{ operators: OperatorChoice[] }` | 搜索附近的运营商网络，最长一分钟，期间可能断网；`name` 是运营商广播的文字 |
 | `/api/control/operator` | `{ mode: "auto" }` 或 `{ mode: "manual", plmn, rat? }` | `{ operator, cellular }` | `plmn` 为 5–6 位数字，`rat` 为 `2G` / `3G` / `4G` / `5G` |
 | `/api/control/sim-slot` | `{ kind, index? }` | `{ simSlot, cellular }` | 只接受 `cellular.simSlots` 里的卡槽 |
@@ -1200,7 +1200,7 @@ export interface McpToolErrorPayload {
 | 工具 | 参数 | 功能（2.10） |
 | :--- | :--- | :--- |
 | `get_cellular_settings` | `refresh?: boolean` | 只读：`{ cellular, sim, airplaneMode, roaming }`，后三项取自最近一次轮询的 `status` |
-| `set_network_mode` | `mode`、`confirm: true` | `networkMode` |
+| `set_network_mode` | `mode`、`fiveGMode?`、`confirm: true` | `networkMode` |
 | `scan_operators` | `confirm: true` | `operatorSelect`；结果带 `untrustedDataNotice`（网络名称是运营商广播的文字） |
 | `select_operator` | `mode`、`plmn?`、`rat?`、`confirm: true` | `operatorSelect` |
 | `set_sim_slot` | `kind`、`index?`、`confirm: true` | `simSlot` |
