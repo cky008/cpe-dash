@@ -1,3 +1,4 @@
+import { logMenu } from "../../device-profile.ts";
 import { readSip, readPortForwards, readSecurityRules } from "./security-rules.ts";
 import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
@@ -5,7 +6,7 @@ import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import { type DhcpSettings, type LanResult, type LanSection, type LanSettings, type ReservationChange, planReservation, sameReservations } from "../../lan-settings.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
-import { UPNP_MAPPINGS, parseUpnpMappings, DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
+import { ROUTER_LOG, parseRouterLog, UPNP_MAPPINGS, parseUpnpMappings, DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
 import { SECURITY_FEATURES } from "../../protocols/hilink/network-rules.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
@@ -29,6 +30,11 @@ async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
 
 export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection): Promise<LanSettings | null> {
   switch (section) {
+    case "routerLog": {
+      const flags = logMenu(await optional(session, "/config/global/config.xml"));
+      if (flags?.length !== 1 || flags[0]?.raw.trim() !== "1") return null;
+      return parseRouterLog(await optional(session, ROUTER_LOG));
+    }
     case "upnpMappings": {
       if (getXmlTag(await optional(session, SECURITY_FEATURES), "upnp_portmapping_display") !== "1") return null;
       const status = getXmlTag(await optional(session, "/api/security/upnp"), "UpnpStatus");

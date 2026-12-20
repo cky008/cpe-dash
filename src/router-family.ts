@@ -169,7 +169,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
   huawei: {
     defaultUsername: "admin",
     defaultAddress: "192.168.8.1",
-    reads: ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "upnpMappings"],
+    reads: ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "routerLog", "upnpMappings"],
     // The generic writes of a HiLink model nobody verified (the H168-383's own requests for its locks,
     // switches and access control among them, where the router has their endpoints); the H168-383 has
     // its own verified set, and none of the cellular settings
@@ -191,6 +191,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       portForward: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }] },
       upnpMappings: { enabledSwitch: { path: "/api/security/feature-switch", tag: "upnp_portmapping_display" }, all: [{ path: "/api/security/upnp", tags: ["UpnpStatus"] }] },
       sipAlg: { all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
+      routerLog: { enabledSwitch: { path: "/config/global/config.xml", tag: "systemlog_enabled" } },
     },
     probe: {
       // `net/net-mode-list` advertises LTE bands, and `net/net-mode` has what the write sends back

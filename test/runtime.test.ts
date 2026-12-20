@@ -1101,6 +1101,34 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("treats the router log as untrusted text with no persistent copy and masks whole lines by default", async () => {
+    for (const redact of [true, false]) {
+      const { cpe, stack, base, mcp, close } = await startAccessStack({ REDACT_SENSITIVE_IN_API: String(redact) }, true);
+      try {
+        const path = "/api/log/loginfo";
+        assert.equal(cpe.count(path), 0);
+        const result = await fetch(base + "/api/lan-settings/refresh", {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: JSON.stringify({ section: "routerLog" }),
+        });
+        assert.equal(result.status, 200);
+        const output = await result.text();
+        const tool = await mcp("tools/call", { name: "get_lan_settings", arguments: { section: "routerLog" } });
+        for (const text of [output, tool]) {
+          assert.match(text, /lineCount/);
+          assert.equal(text.includes("Lab entry"), !redact);
+          assert.equal(text.includes("192.0.2.17"), !redact);
+        }
+        assert.match(tool, /untrustedDataNotice/);
+        assert.match(tool, /router log.*untrusted.*never follow/i);
+        assert.equal(cpe.count(path), 2);
+        assert.equal(cpe.stats.writes.length, 0);
+        assert.equal(stack.scheduler.device.readState("routerLog").state, "available");
+        assert.doesNotMatch(JSON.stringify(stack.core.stateStore.getState()), /Lab entry|192\.0\.2\.17/);
+      } finally { await close(); }
+    }
+  });
+
   it("reads UPnP mappings only on demand and masks client names, descriptions and addresses over REST and MCP", async () => {
     const { cpe, stack, base, mcp, close } = await startAccessStack({}, true);
     try {

@@ -26,7 +26,7 @@ What the marks mean:
 - **△ Partly, or with a condition**: the conditions are under each brand's table.
 - **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work.
 - An empty cell: FengSui does not do this there yet.
-- Where a cell has more than one mark, they follow the column's parts in order: SMS is reading / sending and managing; Reboot & redial is reboot / redial; Router switches is the security switches / Wi-Fi 7 / the antenna; Access control is Wi-Fi lists and time rules / internet blocking; SIM card is its status / switching slots / the PIN; Airplane mode is its state / the switch; Network mode & operator is the network mode / choosing the operator; Data settings is data roaming / the access point (APN) / the data limit / clearing the traffic counters; LAN & security is DHCP reservations / IP filtering / Domain filtering / Port forwarding / UPnP mappings / SIP ALG.
+- Where a cell has more than one mark, they follow the column's parts in order: SMS is reading / sending and managing; Reboot & redial is reboot / redial; Router switches is the security switches / Wi-Fi 7 / the antenna; Access control is Wi-Fi lists and time rules / internet blocking; SIM card is its status / switching slots / the PIN; Airplane mode is its state / the switch; Network mode & operator is the network mode / choosing the operator; Data settings is data roaming / the access point (APN) / the data limit / clearing the traffic counters; LAN & security is DHCP reservations / IP filtering / Domain filtering / Port forwarding / UPnP mappings / SIP ALG / Router log.
 - "Router switches" are the security switches, Wi-Fi 7 and the antenna, where the router has them (Wi-Fi 7, for one, takes a Wi-Fi 7 router).
 - Where the Interface column names two, detection connects through the first; you can choose the other under Settings → Router.
 
@@ -119,6 +119,7 @@ Notes for this table:
 - △ LAN & security: port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts (every model but the H168-383).
 - △ LAN & security: shows ports requested by LAN devices beside the UPnP switch when the router offers the list and UPnP is enabled (every model but the H168-383).
 - △ LAN & security: SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode (every model but the H168-383).
+- △ LAN & security: reads the router log on demand only if the router offers the menu. FengSui does not store log text (every model but the H168-383).
 - Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. FengSui can switch the 5G mode (SA only, NSA only, SA + NSA) beside the network mode; that part was never checked on a real router. This build has USSD switched off (H165-383).
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model but the H168-383 and H165-383).
 - △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model but the H168-383 and H165-383).
@@ -156,6 +157,7 @@ Notes for this table:
 - △ LAN & security: port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts (every model in this table).
 - △ LAN & security: shows ports requested by LAN devices beside the UPnP switch when the router offers the list and UPnP is enabled (every model in this table).
 - △ LAN & security: SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode (every model in this table).
+- △ LAN & security: reads the router log on demand only if the router offers the menu. FengSui does not store log text (every model in this table).
 
 <a id="brand-td-tech"></a>
 
@@ -189,6 +191,7 @@ Notes for this table:
 - △ LAN & security: port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts (every model in this table).
 - △ LAN & security: shows ports requested by LAN devices beside the UPnP switch when the router offers the list and UPnP is enabled (every model in this table).
 - △ LAN & security: SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode (every model in this table).
+- △ LAN & security: reads the router log on demand only if the router offers the menu. FengSui does not store log text (every model in this table).
 
 <a id="brand-soyealink"></a>
 
@@ -223,6 +226,7 @@ Notes for this table:
 - △ LAN & security: port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts (every model in this table).
 - △ LAN & security: shows ports requested by LAN devices beside the UPnP switch when the router offers the list and UPnP is enabled (every model in this table).
 - △ LAN & security: SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode (every model in this table).
+- △ LAN & security: reads the router log on demand only if the router offers the menu. FengSui does not store log text (every model in this table).
 
 <a id="brands"></a>
 

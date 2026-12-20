@@ -1,6 +1,6 @@
 import { parseUpnpMappings } from "../src/protocols/hilink/lan-settings.ts";
 import { lanForOutput as maskLan } from "../src/redact.ts";
-import { parseSip } from "../src/protocols/hilink/lan-settings.ts";
+import { parseRouterLog, parseSip } from "../src/protocols/hilink/lan-settings.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { normalizeMac } from "../src/access-state.ts";
@@ -108,5 +108,30 @@ describe("HiLink SIP ALG", () => {
     assert.equal(parse("5060", "2"), null);
     assert.equal(parse("5060", "1", "<SipStatus>0</SipStatus>"), null);
     assert.equal(parse("5060", "1", "<Extra/>"), null);
+  });
+});
+
+describe("HiLink router log", () => {
+  const view = (value: string) => parseRouterLog("<response><DisplayType>1</DisplayType><DisplayLevel>notice</DisplayLevel><LogContent>" + value + "</LogContent></response>");
+  it("decodes one level of entities, preserves text and hides every free-form line at the output boundary", () => {
+    const log = view("Desk&#32;A\\n&lt;strong&gt;&#x41;&lt;/strong&gt;\r\n192.0.2.18&#8238;\n&amp;lt;B&amp;gt;\\n");
+    assert.ok(log);
+    assert.deepEqual(log.lines, ["Desk A", "<strong>A</strong>", "192.0.2.18", "&lt;B&gt;"]);
+    assert.equal(log.truncated, false);
+    assert.equal(maskLan(log, false), log);
+    assert.deepEqual(maskLan(log, true), { section: "routerLog", lines: [], lineCount: 4, truncated: false, redacted: true });
+    assert.equal(log.lines[0], "Desk A");
+    assert.deepEqual(view("")?.lines, []);
+    for (const bad of ["<response/>", "<html>error</html>", "<response><LogContent>one</LogContent><LogContent>two</LogContent></response>"]) {
+      assert.equal(parseRouterLog(bad), null);
+    }
+  });
+  it("bounds the size and number of lines before showing them to a client", () => {
+    const long = view(("Test line " + "x".repeat(2200) + "\\n").repeat(450));
+    assert.ok(long?.truncated);
+    assert.ok(long.lines.length && long.lines.length <= 200);
+    assert.ok(long.lines.join("").length <= 32000);
+    assert.equal(view("x\\n".repeat(201))?.truncated, true);
+    assert.equal(view("x".repeat(1023) + "📶")?.lines[0]?.at(-1), "\ufffd");
   });
 });

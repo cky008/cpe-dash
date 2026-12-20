@@ -10,6 +10,7 @@ export class LanRouter {
   ip = { deny: "", allow: "", mode: 0 };
 
   get(path: string): string | undefined {
+    if (path === "/config/global/config.xml") return "<config><systemlog_enabled>1</systemlog_enabled></config>";
     const data = this.read(path);
     if (data !== undefined) return "<response>" + data + "</response>";
     return undefined;
@@ -21,6 +22,8 @@ export class LanRouter {
       case "/api/security/sip": return "<SipPort>" + this.sip.port + "</SipPort><SipStatus>" + this.sip.enabled + "</SipStatus>";
       case "/api/lan/switch-ipmode": return "<switchmode>2</switchmode><ipmode>3</ipmode>";
       case "/api/cradle/status-info": return "<connectstatus>902</connectstatus>";
+      case "/api/log/loginfo": return "<DisplayType>1</DisplayType><DisplayLevel>notice</DisplayLevel>" +
+        "<LogContent>Lab entry &lt;em&gt;example&lt;/em&gt;\\nStation 192.0.2.17\\n</LogContent>";
       case "/api/security/feature-switch": return this.flags;
       case "/api/ntwk/lan_upnp_portmapping": return "<upnpportmappings><upnpportmapping><internalclient>192.168.8.21</internalclient>" +
         "<protocol>TCP</protocol><externalport>9443</externalport><internalport>443</internalport><portmappingdesc>Lab player</portmappingdesc></upnpportmapping></upnpportmappings>";

@@ -31,8 +31,8 @@ export const DEVICE_PROBE_PATHS = [
 
 /**
  * GETs the probe adds, after the list above, only for a model nobody verified (multi-model phase 3):
- * the read side of the writes FengSui does there (the generic ones), i.e. the endpoint such a
- * write reads back. A verified model, and a router that names no model, never get them.
+ * the read side of generic writes and evidence for LAN panels. Only the menu flag is needed
+ * to offer the log panel. A verified model, and a router that names no model, never get them.
  */
 export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/net/net-mode",
@@ -52,6 +52,7 @@ export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/security/url-filter",
   "/api/security/virtual-servers",
   "/api/security/sip",
+  "/config/global/config.xml",
   "/api/dhcp/settings",
   "/api/dhcp/static-addr-info",
 ] as const;
@@ -339,6 +340,19 @@ export function isResponseDocument(body: string): boolean {
   return /^<response[\s/>]/.test(text);
 }
 
+/** Keep just the system-log menu switch. No router log or other configuration goes in a probe. */
+export function logMenu(body: string): StructureLeaf[] | null {
+  let text = body.trim();
+  if (text.startsWith("<?xml")) {
+    const end = text.indexOf("?>");
+    if (end < 0) return null;
+    text = text.slice(end + 2).trimStart();
+  }
+  if (!/^<config[\s>]/.test(text) || !text.endsWith("</config>")) return null;
+  const { leaves, truncated } = readStructure(text);
+  return truncated ? null : leaves.filter(item => item.path === "systemlog_enabled");
+}
+
 const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
 /** XML entities and Huawei's `xss()` escapes (`&#40;` …) back to characters; anything odd stays as written. */
@@ -385,6 +399,7 @@ function allowedValue(endpoint: DeviceProbePath, tag: string, text: string): str
   const leaf = tag.toLowerCase();
   if (IDENTITY_PATHS.has(endpoint) && IDENTITY_VALUE_TAGS.has(leaf)) return inertText(text);
   const number = text.trim();
+  if (endpoint === "/config/global/config.xml") return leaf === "systemlog_enabled" && /^[01]$/.test(number) ? number : null;
   if (endpoint === "/api/security/feature-switch") return leaf === "upnp_portmapping_display" && /^[01]$/.test(number) ? number : null;
   if (endpoint === "/api/user/state-login") return leaf === "password_type" && /^\d{1,2}$/.test(number) ? number : null;
   return SWITCH_PATHS.has(endpoint) && /^\d{1,2}$/.test(number) ? number : null;
@@ -455,6 +470,13 @@ export async function probeDevice(
       const code = cpeErrorCode(err);
       endpoints.push({ path, state: code === null ? "unknown" : endpointState(code), code });
       observations.push({ path, format: null, fields: [], truncated: false });
+      return;
+    }
+    if (path === "/config/global/config.xml") {
+      const flags = logMenu(body);
+      endpoints.push({ path, state: flags ? "supported" : "unknown", code: null });
+      const fields = observeFields(flags ?? [], (tag, text) => allowedValue(path, tag, text));
+      observations.push({ path, format: flags ? "xml" : null, fields, truncated: false });
       return;
     }
     const structure = readStructure(body);
@@ -624,8 +646,11 @@ export function deviceProfileOf(probe: DeviceProbeResult, family?: RouterFamily)
   const verifiedModel = isVerifiedModel(model);
   const states: Partial<Record<DeviceFeature, EndpointState>> = verifiedModel ? {} : experimentalStates(probe, brand);
   if (!verifiedModel) {
-    const sign = ROUTER_FAMILY_FACTS[brand].lan?.upnpMappings;
-    if (sign) states.upnpMappings = signReader(probe)(sign);
+    const stateOf = signReader(probe);
+    for (const section of ["upnpMappings", "routerLog"] as const) {
+      const sign = ROUTER_FAMILY_FACTS[brand].lan?.[section];
+      if (sign) states[section] = stateOf(sign);
+    }
   }
   const features = {} as Record<DeviceFeature, FeatureCapability>;
   for (const feature of DEVICE_FEATURES) {

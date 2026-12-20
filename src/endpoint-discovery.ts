@@ -127,6 +127,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/global/module-switch",
   "/api/lan/HostInfo",
   "/api/lan/switch-ipmode",
+  "/api/log/loginfo",
   "/api/monitoring/check-notifications",
   "/api/monitoring/clear-traffic",
   "/api/monitoring/month_statistics",

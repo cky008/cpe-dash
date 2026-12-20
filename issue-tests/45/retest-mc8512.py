@@ -14,9 +14,9 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
 FEATURES = ("telemetry neighbors topology smsRead smsWrite bandLock cellLock reboot reconnect mobileData "
-            "securitySwitches wifi antenna accessControl firewallMacFilter dhcpReservation sipAlg upnpMappings portForward domainFilter ipFilter battery simCard simSlot simPin airplaneMode airplaneSwitch "
+            "securitySwitches wifi antenna accessControl firewallMacFilter dhcpReservation routerLog sipAlg upnpMappings portForward domainFilter ipFilter battery simCard simSlot simPin airplaneMode airplaneSwitch "
             "networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
-READS = {"telemetry", "neighbors", "topology", "smsRead", "upnpMappings", "battery", "simCard", "airplaneMode"}
+READS = {"telemetry", "neighbors", "topology", "smsRead", "routerLog", "upnpMappings", "battery", "simCard", "airplaneMode"}
 ACTIONS = set(("lock_band lock_cell unlock_rf_locks reconnect_cellular reboot_cpe set_mobile_data set_network_mode "
                "scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
                "set_roaming set_apn set_data_limit reset_traffic send_ussd sms_send sms_mark_read "

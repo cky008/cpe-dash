@@ -275,6 +275,7 @@ export class SessionBackend implements RouterBackend {
     return await this.#scheduler.read(async session => {
       const result = await session.readLanSettings(section);
       // A switched-off service or an empty list is no evidence about the data in a mapping.
+      if (result?.section === "routerLog") this.#scheduler.noteRead(result.section, { available: true });
       if (result?.section === "upnpMappings" && result.entries.length) this.#scheduler.noteRead(result.section, { available: true });
       return result;
     }, { priority: "normal" });

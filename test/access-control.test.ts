@@ -603,3 +603,20 @@ describe("SIP ALG in one session", () => {
     }
   });
 });
+
+describe("router log requested by the operator", () => {
+  it("rechecks the menu and skips the log on a disabled or ambiguous router", async () => {
+    const path = "/api/log/loginfo";
+    const flag = "<systemlog_enabled>1</systemlog_enabled>";
+    for (const value of ["<systemlog_enabled>0</systemlog_enabled>", flag + flag, "", flag]) {
+      const { run, cpe } = setup(p => p === "/config/global/config.xml" ? { body: "<config>" + value + "</config>" } : undefined, true);
+      const settings = await run(s => fetchLanSettings(s, "routerLog"));
+      if (value === flag) assert.ok(settings?.section === "routerLog" && settings.lines.length && !settings.redacted);
+      else assert.equal(settings, null);
+      assert.equal(cpe.count(path), value === flag ? 1 : 0);
+      assert.equal(cpe.stats.writes.length, 0);
+    }
+    const missing = setup(p => p === path ? { cpeError: "100002" } : undefined, true);
+    assert.equal(await missing.run(s => fetchLanSettings(s, "routerLog")), null);
+  });
+});

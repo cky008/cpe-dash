@@ -65,6 +65,7 @@ export const SECTION_KEYS: Readonly<Record<ReadSection, SettingsTextKey>> = {
   settings: "section_settings",
   accessControl: "section_access",
   sms: "section_sms",
+  routerLog: "feature_routerLog",
   upnpMappings: "feature_upnpMappings",
 };
 

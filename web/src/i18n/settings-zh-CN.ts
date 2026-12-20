@@ -594,6 +594,7 @@ export const zh = {
   feature_telemetry: "信号与流量",
   feature_neighbors: "附近的小区",
   feature_upnpMappings: "UPnP 端口映射",
+  feature_routerLog: "路由器日志",
   feature_topology: "已连接设备",
   feature_smsRead: "读取短信",
   feature_smsWrite: "发送与管理短信",

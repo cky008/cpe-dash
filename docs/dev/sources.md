@@ -1184,3 +1184,7 @@ HiLink 管理页在 `security/feature-switch` 的 `upnp_portmapping_display` 和
 ### SIP ALG
 
 依据 HiLink 管理页 SIP ALG 组件和设置应答。页面把 `SipStatus` 和 `SipPort` 一起发到 `/api/security/sip`，先检查 CLAT、桥接和以太网上行。未取得共用冲突判断的完整实现，只对照了页面可编辑时的模式组合。没有真机写入样本。烽燧只在相关模块明确不存在，或各自状态能确认兼容时提供修改。遇到新模式只显示当前设置，待机主核对。模拟验证含在编辑期间切换上行、保留原端口、回读不符与拒绝写入。
+
+### 路由器日志
+
+HiLink 管理页全局配置的 `systemlog_enabled` 是日志菜单标记。设置读取样本中 `/api/log/loginfo` 的 `LogContent` 是文本，有数字实体和转义换行。只用本地布尔检查核对了菜单标记和解析行数。模拟测试另覆盖空列表、内容过长、控制字符、重复字段和第三方标记。未向路由器写入任何内容。

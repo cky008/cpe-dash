@@ -130,6 +130,7 @@ export function accessControlForOutput(snap: AccessControlSnapshot | null, redac
 /** A LAN panel may include host-chosen labels and private addresses. No raw fields on a masked copy. */
 export function lanForOutput(settings: LanSettings | null, redact: boolean): LanSettings | null {
   if (!settings || !redact) return settings;
+  if (settings.section === "routerLog") return { ...settings, lines: [], redacted: true };
   if (settings.section === "sipAlg") return settings;
   if (settings.section === "upnpMappings") {
     return { ...settings, entries: settings.entries.map(row => ({ ...row, internalClient: maskIpAddress(row.internalClient), description: redactWhole(row.description) })) };

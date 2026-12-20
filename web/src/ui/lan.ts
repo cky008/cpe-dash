@@ -155,6 +155,17 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       case "ipFilter": return ipPanel(panel, data);
       case "domainFilter": return domainPanel(panel, data);
       case "sipAlg": return sip(data);
+      case "routerLog": {
+        const rows = h("div", { class: "space-y-2" }, note(t("lan.logNote")));
+        if (!data.lineCount) rows.append(note(t("lan.logEmpty")));
+        else if (data.redacted || ctx.privacy.isMasked("topology")) rows.append(note(t("lan.logPrivate")));
+        else {
+          rows.append(note(t("lan.logCount", { n: data.lineCount })));
+          if (data.truncated) rows.append(note(t("lan.logLimited")));
+          rows.append(h("pre", { class: "text-xs whitespace-pre-wrap break-all bg-base-200/50 p-3 rounded-xl" }, data.lines.join("\n")));
+        }
+        return rows;
+      }
       case "portForward": return portPanel(panel, data);
     }
   };

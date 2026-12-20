@@ -201,6 +201,7 @@ describe("console: the device report's summary", () => {
           settings: { state: "unknown", code: null },
           accessControl: { state: "unknown", code: null },
           upnpMappings: { state: "unknown", code: null },
+          routerLog: { state: "unknown", code: null },
           sms: { state: "unknown", code: null },
         },
       },

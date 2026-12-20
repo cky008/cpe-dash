@@ -1,6 +1,6 @@
 import { stripDisplayHazards } from "../../text-sanitize.ts";
 import { normalizeMac } from "../../access-state.ts";
-import { type UpnpEntry, type DhcpPool, type Reservation, MAX_RESERVATIONS, isHostIp, ipNumber, onLan } from "../../lan-settings.ts";
+import { type UpnpEntry, type RouterLog, type DhcpPool, type Reservation, MAX_RESERVATIONS, isHostIp, ipNumber, onLan } from "../../lan-settings.ts";
 import { leaf, readTableXml, tableFields } from "./table-xml.ts";
 import { getXmlTag } from "./xml.ts";
 
@@ -77,4 +77,27 @@ export function parseSip(xml: string): { enabled: boolean; port: number } | null
   const port = leaf(fields, "SipPort");
   if ((status !== "0" && status !== "1") || !port || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return null;
   return { enabled: status === "1", port: Number(port) };
+}
+
+export const ROUTER_LOG = "/api/log/loginfo";
+
+/** Only LogContent is displayed. The router can send literal backslash-n or actual line breaks. */
+export function parseRouterLog(xml: string): RouterLog | null {
+  const fields = tableFields(readTableXml(xml), ["DisplayLevel", "DisplayType", "LogContent"]);
+  const content = leaf(fields, "LogContent");
+  if (content === undefined) return null;
+  const lines: string[] = [];
+  let left = 32_000;
+  let truncated = false;
+  const text = stripDisplayHazards(content).replace(/(?:\\r)?\\n|\r\n?/g, "\n");
+  for (const match of text.matchAll(/[^\n]+/g)) {
+    const line = match[0].trim();
+    if (!line) continue;
+    if (lines.length === 200 || left <= 0) { truncated = true; break; }
+    const value = line.slice(0, Math.min(1024, left)).replace(/[\ud800-\udfff]/gu, "\ufffd");
+    truncated ||= value.length < line.length;
+    lines.push(value);
+    left -= value.length;
+  }
+  return { section: "routerLog", lines, lineCount: lines.length, truncated, redacted: false };
 }

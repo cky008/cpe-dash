@@ -13,7 +13,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qsl, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-READS = "telemetry neighbors topology smsRead upnpMappings battery simCard airplaneMode".split()
+READS = "telemetry neighbors topology smsRead routerLog upnpMappings battery simCard airplaneMode".split()
 WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter dhcpReservation sipAlg portForward domainFilter ipFilter "
           "simSlot simPin airplaneSwitch networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
 ACTIONS = ("reconnect_cellular set_network_mode sms_send sms_mark_read sms_delete lock_band lock_cell unlock_rf_locks "
@@ -346,6 +346,7 @@ ZH = {
     "neighbors": "邻区",
     "topology": "已连接设备",
     "smsRead": "短信读取",
+    "routerLog": "路由器日志",
     "upnpMappings": "UPnP 端口映射",
     "battery": "电池",
     "simCard": "SIM 状态",

@@ -629,7 +629,7 @@ export type AlertCode =
 | :--- | :--- | :--- |
 | `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，基础读取 3 个 GET，支持断外网并开启这项功能时另读防火墙名单、容量与开关）+ `guard` |
 | `POST /api/access-control/refresh` | `{}` | 同上，先做一次读取会话 |
-| `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
+| `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。routerLog 只在调用时读取。启用脱敏时 lines 为空，保留行数、截断和脱敏标记。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
 | `POST /api/control/ip-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 整表替换并选用对应模式。每行含 enabled、protocol（both、tcp、udp 或 icmp），按需填 lan、wan、lanPorts、wanPorts 和 macAddress。旧版本、重复、保护冲突、空白名单都拒绝 |
 | `POST /api/control/domain-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 替换并选用一份域名表。每行含 enabled、domain 和可选的 macAddresses。未指定设备时适用全部设备。只有报告支持的模式才能限定设备 |
 | `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, confirm: true }` | 固定地址需要 `ipAddress`。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified` |
@@ -1204,7 +1204,7 @@ export interface McpToolErrorPayload {
 | 工具 | 参数 | 说明 |
 | :--- | :--- | :--- |
 | `get_access_control` | `refresh?: boolean` | `AccessControlSnapshot`（按 `REDACT_SENSITIVE_IN_API` 脱敏）+ `untrustedDataNotice`（设备名来自 DHCP / mDNS） |
-| `get_lan_settings` | `section: "dhcp" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区，设备名是第三方文本。私密模式隐藏名称和完整地址 |
+| `get_lan_settings` | `section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区。设备名和日志均为不可信文本。脱敏时隐藏名称、完整地址和全部日志正文 |
 | `set_ip_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 ipFilter，保留原规则。不得回传脱敏过的地址。提交后检查 verified |
 | `set_domain_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 domainFilter，保留其余条目和适用设备。确认黑名单或白名单、适用范围，再核对 verified |
 | `set_dhcp_reservation` | 参数与 REST 相同，需要 `confirm: true` | 设定或移除一个固定 IP。改前核对设备，改后检查 `verified` |

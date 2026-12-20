@@ -93,6 +93,15 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("reads a simulated router log through the same on-demand operation", async () => {
+    const page = await open("?router=security");
+    const result = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "routerLog" }));
+    const log = result.json["settings"] as { lines: string[]; redacted: boolean };
+    assert.equal(log.redacted, false);
+    assert.ok(log.lines.some(line => line.includes("Lab entry")));
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("changes the SIP ALG port and reads it back in the lab", async () => {
     const page = await open("?router=security");
     const result = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "sipAlg" }));

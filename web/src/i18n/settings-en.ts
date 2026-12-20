@@ -595,6 +595,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   feature_telemetry: "Signal and traffic",
   feature_neighbors: "Nearby cells",
   feature_upnpMappings: "UPnP mappings",
+  feature_routerLog: "Router log",
   feature_topology: "Connected devices",
   feature_smsRead: "Read SMS",
   feature_smsWrite: "Send and manage SMS",

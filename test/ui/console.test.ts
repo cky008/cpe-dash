@@ -511,6 +511,33 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("keeps the router log hidden until revealed and shows it as inert text on a phone", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const path = "/api/log/loginfo";
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=routerLog]')?.disabled === false", "log panel", 4000);
+      assert.equal(cpe.count(path), 0);
+      await page.click("#lanDialog [data-action=routerLog]");
+      const text = () => page.evaluate<string>("document.querySelector('#lanDialog').textContent");
+      await page.waitUntil("document.querySelector('#lanDialog').textContent.includes('5 seconds')", "login note");
+      assert.doesNotMatch(await text(), /Lab entry|192\.0\.2\.17/);
+      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      await page.click(eye);
+      assert.match(await text(), /Lab entry.*<em>/);
+      assert.equal(await page.evaluate<boolean>("!!document.querySelector('#lanDialog em')"), false);
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click(eye);
+      assert.doesNotMatch(await text(), /Lab entry/);
+      assert.equal(cpe.count(path), 1);
+      assert.equal(cpe.count(path, "POST"), 0);
+    } finally { await d.close(); }
+  });
+
   it("shows the read-only UPnP port list at the switch and resolves the LAN device on a phone", async () => {
     const d = await world({ scenario: "security" });
     try {

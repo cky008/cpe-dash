@@ -104,6 +104,7 @@ describe("experimental capability: the probe", () => {
         "/api/security/url-filter",
         "/api/security/virtual-servers",
         "/api/security/sip",
+        "/config/global/config.xml",
         "/api/dhcp/settings",
         "/api/dhcp/static-addr-info",
       ]
@@ -210,6 +211,30 @@ describe("LAN panels", () => {
       assert.equal(device.writeState("ipFilter"), "unsupported");
       assert.equal(device.lanSections.includes("ipFilter"), false);
     }
+  });
+
+  it("uses only the explicit router log menu flag during discovery and never requests the log itself", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    const on = "<systemlog_enabled>1</systemlog_enabled>";
+    for (const [body, enabled] of [
+      ["<?xml version='1.0'?><config>" + on + "<Other>2</Other></config>", true],
+      ["<config><systemlog_enabled>0</systemlog_enabled></config>", false],
+      ["<config>" + on + on + "</config>", false],
+      ["<config><Other>" + on + "</Other></config>", false],
+      ["<html>" + on + "</html>", false],
+      ["<config>" + on, false],
+    ] as const) {
+      const session = fakeSession({ ...B535, "/config/global/config.xml": body });
+      const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
+      device.noteProbe(probe);
+      assert.equal(device.lanSections.includes("routerLog"), enabled);
+      assert.equal(deviceProfileOf(probe).capabilities.features.routerLog.state === "supported", enabled);
+      assert.ok(!session.asked.includes("/api/log/loginfo"));
+      assert.doesNotMatch(JSON.stringify(probe.observations.find(r => r.path === "/config/global/config.xml")), /Other/);
+    }
+    device.see("H168-383", null);
+    assert.ok(!device.lanSections.includes("routerLog"));
   });
 
   it("requires the UPnP display bit and switch without collecting port mappings or unknown flag values during identification", async () => {

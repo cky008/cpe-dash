@@ -76,6 +76,7 @@ describe("device report: desensitization", () => {
         settings: { state: "unavailable" as const, code: null },
         accessControl: { state: "unavailable" as const, code: "100003" },
         upnpMappings: { state: "unknown" as const, code: null },
+        routerLog: { state: "unknown" as const, code: null },
         sms: { state: "unknown" as const, code: null },
       },
     };
@@ -243,7 +244,7 @@ describe("device report: the console route", () => {
       assert.deepEqual(leaks(JSON.stringify(body)), [], "the strict router's WAN addresses stay out");
       // What FengSui does with it: writes and, per read section, a state (later additions need their own checks)
       assert.equal(body.report.access?.writes, "allowed");
-      assert.deepEqual(Object.values(body.report.access?.reads ?? {}).map((read) => read.state), ["verified", "verified", "verified", "verified", "verified", "verified", "unknown"]);
+      assert.deepEqual(Object.values(body.report.access?.reads ?? {}).map((read) => read.state), ["verified", "verified", "verified", "verified", "verified", "verified", "unknown", "unknown"]);
     } finally {
       await stack.close();
       removeTempDir(dir);
@@ -301,6 +302,7 @@ describe("device report: one line per feature to register from", () => {
       settings: { state: "unknown", code: null },
       accessControl: { state: "unknown", code: null },
       upnpMappings: { state: "unknown", code: null },
+      routerLog: { state: "unknown", code: null },
       sms: { state: "unknown", code: null },
     } as const;
     const write = (feature: "bandLock" | "cellLock" | "reboot" | "ussd" | "operatorSelect", outcome: "applied" | "failed", readback: "match" | "mismatch" | "pending" | "accepted" | "none") => ({

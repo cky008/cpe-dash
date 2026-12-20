@@ -117,7 +117,7 @@ describe("read strategies on models nobody verified", () => {
 
           assert.deepEqual(
             fx.reads(),
-            { telemetry: "available", neighbors: "unavailable 100002", topology: "available", settings: "unavailable 100002", accessControl: "unavailable 100002", sms: "available", upnpMappings: "unknown" },
+            { telemetry: "available", neighbors: "unavailable 100002", topology: "available", settings: "unavailable 100002", accessControl: "unavailable 100002", sms: "available", upnpMappings: "unknown", routerLog: "unknown" },
             label
           );
           assert.notEqual(fx.core.scheduler.getStatus().mode, "cpe_unreachable", `${label}: an absent section is no outage`);
@@ -271,7 +271,7 @@ describe("read strategies on models nobody verified", () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
       assert.equal(cpe.count("/api/sms/sms-count", "GET"), asked, "no SMS sync at start on a model without SMS");
       restarted.core.scheduler.noteRouterModel("E5576-320", null);
-      assert.deepEqual(restarted.reads(), { telemetry: "unknown", neighbors: "unknown", topology: "unknown", settings: "unknown", accessControl: "unknown", sms: "unknown", upnpMappings: "unknown" }, "another model: nothing known yet");
+      assert.deepEqual(restarted.reads(), { telemetry: "unknown", neighbors: "unknown", topology: "unknown", settings: "unknown", accessControl: "unknown", sms: "unknown", upnpMappings: "unknown", routerLog: "unknown" }, "another model: nothing known yet");
     } finally {
       await restarted.cleanup();
     }
@@ -351,7 +351,7 @@ describe("read strategies on models nobody verified", () => {
       assert.ok(await fx.core.monitor.refreshTelemetry());
       assert.equal(fx.core.monitor.getCachedTelemetry()?.unavailable, undefined, "no tolerant fields on the verified model");
       await assert.rejects(fx.core.monitor.refreshNeighbors(), (err: unknown) => err instanceof CpeApiError && err.code === "100002");
-      assert.deepEqual(Object.values(fx.reads()), ["verified", "verified", "verified", "verified", "verified", "verified", "unknown"]);
+      assert.deepEqual(Object.values(fx.reads()), ["verified", "verified", "verified", "verified", "verified", "verified", "unknown", "unknown"]);
       const topology = await fx.core.monitor.refreshTopology();
       assert.equal(topology?.source, undefined);
     } finally {
