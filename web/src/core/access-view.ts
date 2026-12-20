@@ -49,6 +49,41 @@ function isWifiHost(host: TerminalHostEntry): boolean {
   return host.medium.startsWith("WIFI");
 }
 
+/**
+ * How a device reaches the router, as far as the Wi-Fi list is concerned. `mesh-wifi`: a Wi-Fi
+ * device the router reports behind one of its LAN ports (`Layer2Interface` `LAN1`…): it is on the
+ * Wi-Fi of a Mesh node plugged in there (an H168-383 HAR, 2026-12-20). Whether the router's Wi-Fi
+ * list reaches such a device depends on the node, and nobody has checked it yet.
+ */
+export type HostLink = "wired" | "wifi" | "mesh-wifi" | "unknown";
+
+export function hostLink(host: TerminalHostEntry): HostLink {
+  if (host.medium.startsWith("LAN")) return "wired";
+  if (!isWifiHost(host)) return "unknown";
+  return /^lan\d*$/i.test(host.layer2Interface) ? "mesh-wifi" : "wifi";
+}
+
+/** The devices "Choose from connected devices" offers for the Wi-Fi list: Wi-Fi devices not on it yet. */
+export function wifiListCandidates(hosts: ReadonlyArray<TerminalHostEntry>, listed: ReadonlyArray<string>): TerminalHostEntry[] {
+  const onList = new Set(listed.map((mac) => normalizeMac(mac) ?? mac));
+  return hosts.filter((x) => {
+    const link = hostLink(x);
+    return (link === "wifi" || link === "mesh-wifi") && !onList.has(normalizeMac(x.macAddress) ?? x.macAddress);
+  });
+}
+
+/**
+ * What to say next to a MAC on (or going onto) the Wi-Fi list: `wired`, the list has no effect on
+ * it; `mesh`, it may not reach it; `null`, nothing (a Wi-Fi device, or a MAC no known device has).
+ */
+export function wifiListNote(hosts: ReadonlyArray<TerminalHostEntry>, mac: string): "wired" | "mesh" | null {
+  const wanted = normalizeMac(mac);
+  if (!wanted) return null;
+  const host = hosts.find((x) => normalizeMac(x.macAddress) === wanted);
+  const link = host ? hostLink(host) : null;
+  return link === "wired" ? "wired" : link === "mesh-wifi" ? "mesh" : null;
+}
+
 /** The guard the planner previews with: the daemon's view of protected devices, Wi-Fi flags from the topology. */
 export function previewGuard(info: AccessGuardInfo | null, hosts: ReadonlyArray<TerminalHostEntry>): AccessGuard {
   const protectedDevices: ProtectedDevice[] = [];

@@ -746,7 +746,9 @@ export function mountControls(ctx: AppContext): { open(): void } {
                   true
                 );
               });
-          })
+          }),
+          // What the firewall MAC list does, and where it is edited (not the Wi-Fi list)
+          key === "macFilterSwitch" ? ctx.t("ctl.fw_mac_hint") : undefined
         );
       }),
       h("div", { class: "fs-notice", data: { tone: "pending" } }, icon("info", "text-warning mt-0.5"), h("span", { class: "text-xs" }, ctx.t("ctl.ddos_note")))

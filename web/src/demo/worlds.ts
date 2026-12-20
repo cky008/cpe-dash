@@ -238,6 +238,9 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     { MACAddress: "02:00:5E:10:00:04", HostName: "phone-wifi7", IPAddress: "192.168.8.44", InterfaceType: "Wireless", Layer2Interface: "SSID7", Frequency: "5GHz_1", EthernetSpeed: 0, rate: 2882, rssi: 31, AddressSource: "DHCP", LeaseTime: 72_302 },
     { MACAddress: "02:00:5E:10:00:05", HostName: "smart-plug", IPAddress: "192.168.8.51", InterfaceType: "Wireless", Layer2Interface: "SSID2", Frequency: "2.4GHz", EthernetSpeed: 0, rate: 72, rssi: 22, AddressSource: "DHCP", LeaseTime: 3_480 },
     { MACAddress: "02:00:5E:10:00:06", HostName: "e-reader", IPAddress: "192.168.8.62", InterfaceType: "Wireless", Layer2Interface: "SSID2", Frequency: "2.4GHz", EthernetSpeed: 0, rate: 144, rssi: 27, AddressSource: "DHCP", LeaseTime: 41_900, Active: false },
+    // A Mesh node on LAN1 and a tablet on its Wi-Fi: wireless, behind the LAN port, no band (as the H168-383 lists them)
+    { MACAddress: "02:00:5E:10:00:07", HostName: "mesh-node", IPAddress: "192.168.8.70", InterfaceType: "Ethernet", Layer2Interface: "LAN1", Frequency: "", EthernetSpeed: 1000, rate: 0, rssi: 0, AddressSource: "DHCP", LeaseTime: 80_400, IsSlave: true },
+    { MACAddress: "02:00:5E:10:00:08", HostName: "tablet-upstairs", IPAddress: "192.168.8.71", InterfaceType: "Wireless", Layer2Interface: "LAN1", Frequency: "", EthernetSpeed: 0, rate: 0, rssi: 26, AddressSource: "DHCP", LeaseTime: 52_100 },
   ];
 
   function hostInfoJson(): string {

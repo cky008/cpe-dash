@@ -70,7 +70,6 @@ const zh = {
   overnight_marker: "（次日）",
   list_joiner: "、",
   conflict_separator: "；",
-  lan_marker: " (LAN)",
   enabled: "启用",
   disabled: "已停用",
   conflict: "与这台设备已有的时段重叠：{list}",
@@ -86,6 +85,12 @@ const zh = {
   blocked: "已断网",
   protected_daemon: "运行烽燧的设备，不能断网",
   protected_self: "你正在使用的设备，不能断网",
+  mesh_marker: "（经 Mesh 子节点）",
+  mesh_note: "它连的是 Mesh 子节点的 Wi-Fi，这份名单能不能拦住它还没确认。",
+  wired_note: "有线设备，这份名单对它不起作用",
+  wired_typed: "「{name}」是有线设备，Wi-Fi 名单拦不住它。要断它的外网，请在路由器管理页「安全 → MAC 地址过滤」里设置。",
+  wired_cell: "有线设备，Wi-Fi 名单管不到",
+  wired_cell_title: "Wi-Fi 名单只管无线设备。要断有线设备的外网，请在路由器管理页「安全 → MAC 地址过滤」里设置。",
 } as const;
 
 export type AccessTextKey = keyof typeof zh;
@@ -171,7 +176,6 @@ const en: Readonly<Record<keyof typeof zh, string>> = {
   overnight_marker: " (+1 day)",
   list_joiner: ", ",
   conflict_separator: "; ",
-  lan_marker: " (LAN)",
   enabled: "Enabled",
   disabled: "Paused",
   conflict: "Overlaps this device's windows: {list}",
@@ -187,6 +191,12 @@ const en: Readonly<Record<keyof typeof zh, string>> = {
   blocked: "Blocked",
   protected_daemon: "Runs FengSui; cannot be blocked",
   protected_self: "This is your device; cannot be blocked",
+  mesh_marker: " (via a Mesh node)",
+  mesh_note: "It is on a Mesh node's Wi-Fi. Whether this list reaches it has not been checked yet.",
+  wired_note: "Wired: this list has no effect on it",
+  wired_typed: "“{name}” is wired, so the Wi-Fi list cannot keep it out. To cut its internet, use the router's own page: Security → MAC address filter.",
+  wired_cell: "Wired: the Wi-Fi list can't block it",
+  wired_cell_title: "The Wi-Fi list only covers wireless devices. To cut a wired device's internet, use the router's own page: Security → MAC address filter.",
 };
 
 const enErrors: Readonly<Record<AccessPlanErrorCode, string>> = {

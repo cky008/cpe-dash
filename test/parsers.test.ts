@@ -350,6 +350,18 @@ describe("Neighbor Cell, Dual-Period Traffic & Terminal Topology Parsers", () =>
     assert.equal(hosts[2]?.medium, "WIFI_2_4G");
     assert.deepEqual(parseHostInfoJson("not-json"), []);
 
+    // The H168-383 lists Wi-Fi 7 multi-link devices as `wifi7-mld`, and a device on a Mesh node's
+    // Wi-Fi as wireless behind the node's LAN port, with no band (HAR, 2026-12-20)
+    const [mld, mesh] = parseHostInfoJson(
+      JSON.stringify([
+        { MACAddress: "02:00:5E:10:00:01", HostName: "phone", Active: true, InterfaceType: "wifi7-mld", Layer2Interface: "SSID5", Frequency: "5GHz", rate: 2882, rssi: 24 },
+        { MACAddress: "02:00:5E:10:00:02", HostName: "tablet", Active: true, InterfaceType: "Wireless", Layer2Interface: "LAN1", Frequency: "", rate: 0, rssi: 26 },
+      ]),
+      { sanitize: false }
+    );
+    assert.deepEqual([mld?.medium, mld?.layer2Interface, mld?.rssi], ["WIFI_5G", "SSID5", 24], "a Wi-Fi 7 device keeps its signal reading");
+    assert.deepEqual([mesh?.medium, mesh?.layer2Interface, mesh?.rssi], ["WIFI_OTHER", "LAN1", 26]);
+
     const rawTopoJson = JSON.stringify([
       {
         Active: true,

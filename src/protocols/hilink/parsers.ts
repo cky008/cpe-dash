@@ -542,7 +542,8 @@ function hostFromRecord(rec: Record<string, unknown>, idx: number, sanitize: boo
     frequency,
     medium,
     negotiatedRateMbps,
-    rssi: interfaceType.toLowerCase() === "wireless" ? rssi : null,
+    // `Wireless`, or `wifi7-mld` for a Wi-Fi 7 multi-link device (H168-383 HAR, 2026-12-20)
+    rssi: medium.startsWith("WIFI") ? rssi : null,
     ipv4Address: sanitize ? sanitizeIpToken(rawIpv4) : rawIpv4,
     ipv6Addresses: ipv6Parts,
     ipv6Active: asBool(rec, "V6Active"),

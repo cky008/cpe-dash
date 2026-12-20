@@ -1144,3 +1144,13 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - **Wi-Fi 7**：PlayFaster 在 H165-383 上记录 `wlan/wlandbho` 的 `DbhoEnable` 是网页的「5 GHz 优先」、`MloEnable` 是「Wi-Fi 频段聚合（MLO）」（[第 528–529 行](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L528-L529)），和 H168-383 的字段一致；它没有测写入。
 - **天线**：huawei-lte-api 只读 `device/antenna_set_type`。[alrescha79-cmd/huawei-manager-mobile 的接口说明](https://github.com/alrescha79-cmd/huawei-manager-mobile/blob/b532b2097e95263bcd22eac3de41bd574c15cce2/docs/API_REFERENCE.md)（MIT，`b532b20`）写 `0` 自动、`1` 内置、`2` 外置，和 H168-383 相同；但同一提交的[代码](https://github.com/alrescha79-cmd/huawei-manager-mobile/blob/b532b2097e95263bcd22eac3de41bd574c15cce2/src/services/modem.service.ts#L498-L575)读写时把 `1` 当外置、`2` 当内置，[cpemanager 的命令行帮助](https://github.com/yuan-666/cpemanager/blob/09f3c5c00d951639b640eec8310e6f0f52738e77/src/cpemanager/cli.py#L84-L94)（未声明许可证，`09f3c5c`）也写「0=自动，1=外置，2=内置，3=混合」。这两处都没有真机记录，H168-383 的编号是唯一实测过的，但别的型号是不是同一套，没有记录能定（#71 的两份报告读得到 `antennasettype`，没有记下取值）。PlayFaster 在 H165-383 上做过对照：`antenna_type` 的 `antenna1type` / `antenna2type` 是正在用的天线，`0` 内置、`1` 外置，自动时都读 1，两者不同就是「混合」；`antenna1insertstatus` / `antenna2insertstatus` 在任何设置下都是 1，不说明有没有插外置天线（[第 600–602 行](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L600-L602)）。所以烽燧只在选内置或外置时核对这两项（路由器不报告这两项时，回读记为「未知」：单看设置分不出编号是哪一套），控制台在其他型号上不显示「是否插入」；「混合」没有记录的编号，不发，读到 0、1、2 以外的设置也不写。
 - **访问控制**：H165-383 的 `system/HostInfo` 是 JSON 数组（PlayFaster [第 297 行](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L297)），和 H168-383 一样。烽燧照旧要求设备列表标出运行烽燧的机器和发出请求的设备，标不出时可能断开设备的改动不发。
+
+## 27. 断外网、两个 MAC 过滤和路由器「安全」菜单（2026-12-20 起）
+
+依据是主人在自己的 H168-383（固件 4.4.0.1）上抓的三份官方管理页 HAR（2026-10-30、10-31、12-20，本地，不公开），以及 HAR 里的页面脚本。下面只记事实，样本里的地址一律换成占位值。
+
+### 已连接设备怎么连的（界面）
+
+- `system/HostInfo` 的 `InterfaceType` 有三种取值：`Ethernet`、`Wireless`，以及 Wi-Fi 7 多链路设备的 `wifi7-mld`。`wifi7-mld` 的设备也有 `rssi`，烽燧以前只在 `Wireless` 上读它，现在凡是 Wi-Fi 设备都读。
+- `Layer2Interface` 是设备挂在路由器的哪个口上：有线设备是 `LAN1`、`LAN2`，Wi-Fi 设备是 `SSID1`、`SSID5`、`SSID7`，也见过裸的 `SSID` 和空字符串（离线设备）。
+- 插在 `LAN1` 上的 HiLink Mesh 子节点自己也发 Wi-Fi。连在它的 Wi-Fi 上的设备，路由器报 `InterfaceType: Wireless`、有 `rssi`，但 `Layer2Interface` 是 `LAN1`、`Frequency` 为空。烽燧把这样的设备当作「经 Mesh 子节点」的 Wi-Fi 设备（`web/src/core/access-view.ts` 的 `hostLink`）。路由器的 Wi-Fi 名单能不能拦住它，要看子节点会不会同步名单，还没有在真机上核对，界面照实说。

@@ -47,9 +47,11 @@ Determines whether the router responds to ping requests (ICMP Echo Requests) fro
 
 <a id="fw-mac"></a>
 
-### MAC filtering (firewall)
+### Firewall MAC filter
 
-This is the MAC address list inside the router firewall. It is different from the Wi-Fi MAC filter in [Devices and internet access](devices.md#mac-filter): it applies to both wired and wireless devices [[Huawei: Setting MAC address filtering on a carrier router (Chinese)](https://consumer.huawei.com/cn/support/content/zh-cn15933072/)].
+This is the MAC address list inside the router firewall. It is different from the Wi-Fi MAC filter in [Devices and internet access](devices.md#mac-filter): it applies to both wired and wireless devices [[Huawei: Setting MAC address filtering on a carrier router (Chinese)](https://consumer.huawei.com/cn/support/content/zh-cn15933072/)]. A device it keeps out stays on your home network but cannot reach the internet.
+
+FengSui only switches it on or off here. For now, edit the list itself on the router's own web page: Security → MAC address filter.
 
 > [!WARNING]
 > If the filter is set to allowlist mode ("allow only"), any device not on the list loses internet access, which may include the machine running FengSui.

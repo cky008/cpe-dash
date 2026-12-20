@@ -507,6 +507,59 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("tells wired devices, Wi-Fi devices and devices on a Mesh node's Wi-Fi apart for the Wi-Fi list", async () => {
+    const d = live();
+    await signIn(page, d);
+    const row = (name: string): string => `[...document.querySelectorAll('#topologyCard tbody tr')].find((tr) => tr.textContent.includes(${literal(name)}))`;
+    await page.waitUntil(`Boolean(${row("tablet-upstairs")}) && ${row("tablet-upstairs")}.querySelector('button') !== null`, "the device list with its actions");
+    // A wired device's action cell says why there is no button; a Wi-Fi device behind the Mesh node keeps its button
+    const wired = await page.evaluate<{ text: string; buttons: number }>(`(() => { const cell = ${row("studio-mac")}.lastElementChild; return { text: cell.textContent, buttons: cell.querySelectorAll('button').length }; })()`);
+    assert.match(wired.text, /Wired: the Wi-Fi list can't block it/);
+    assert.equal(wired.buttons, 0);
+    assert.equal(await page.evaluate<string>(`${row("tablet-upstairs")}.lastElementChild.textContent.trim()`), "Block");
+
+    // The Mesh device's Block asks with the caveat, and a cancel sends nothing
+    const writes = (): number => (d.router.cpe?.stats.writes ?? []).length;
+    const before = writes();
+    await page.evaluate(`${row("tablet-upstairs")}.lastElementChild.querySelector('button').click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /on a Mesh node's Wi-Fi\. Whether this list reaches it has not been checked yet/);
+    await page.click("#confirmCancel");
+    await page.waitUntil(`!${isOpen("confirmDialog")}`, "the confirmation to close");
+
+    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Access control')).click(); true");
+    await page.waitUntil("document.getElementById('accessDialog').open && document.querySelector('#accessDialog select') !== null", "the access control panel");
+    // The picker lists Wi-Fi devices only, the Mesh one marked
+    const options = await page.evaluate<string[]>("[...document.querySelector('#accessDialog select').options].map((o) => o.textContent)");
+    assert.ok(options.includes("tablet-upstairs (via a Mesh node)"), options.join(" | "));
+    assert.ok(options.includes("living-room-tv"), options.join(" | "));
+    for (const name of ["studio-mac", "nas-ds923", "mesh-node"]) assert.ok(!options.some((o) => o.startsWith(name)), `${name} is wired: ${options.join(" | ")}`);
+    assert.ok(!options.some((o) => o.startsWith("smart-plug")), "already on the list");
+
+    // A typed MAC of a wired device is not added: the hint says where to go instead
+    const mac = "document.querySelector('#accessDialog input[aria-label=\"MAC address\"]')";
+    const addButton = "[...document.querySelectorAll('#accessDialog button')].find((b) => b.textContent.trim() === 'Add')";
+    await page.evaluate(`(() => { const input = ${mac}; input.value = '02-00-5e-10-00-02'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    const hint = "document.querySelector('#accessDialog [data-list-note=\"wired\"][role=status]')";
+    await page.waitUntil(`${hint} !== null && !${hint}.hidden`, "the wired-device hint");
+    assert.match(await page.evaluate<string>(`${hint}.textContent`), /“studio-mac” is wired, so the Wi-Fi list cannot keep it out\. .*Security → MAC address filter/);
+    assert.equal(await page.evaluate<boolean>(`${addButton}.disabled`), true);
+    // A Wi-Fi device's MAC clears it again
+    await page.evaluate(`(() => { const input = ${mac}; input.value = '02:00:5E:10:00:03'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    await page.waitUntil(`document.querySelector('#accessDialog [role=status]').hidden`, "the hint to go");
+    assert.equal(await page.evaluate<boolean>(`${addButton}.disabled`), false);
+    await closeDialogs(page);
+    assert.equal(writes(), before, "nothing reached the router");
+
+    // The firewall's own MAC switch says what it is and where its list lives
+    await page.click('[data-action="open-controls"]');
+    await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+    const fw = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('Firewall MAC filter'))";
+    await page.waitUntil(`Boolean(${fw})`, "the firewall MAC switch");
+    assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices may reach the internet.*Security → MAC address filter/);
+    await closeDialogs(page);
+  });
+
   it("gives the small buttons and the term help a finger-sized hit area on a touch screen only", async () => {
     await signIn(page, live(), PHONE);
     // The element a press lands on at the given offset from a target's centre, as the target or not

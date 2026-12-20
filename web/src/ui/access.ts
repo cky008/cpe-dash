@@ -13,7 +13,7 @@ import {
   wifiFilterMode,
 } from "../../../src/access-plan.ts";
 import type { AccessControlChangeResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
-import { QUARTER_TIMES, dayNames, formatWeekMask, isOvernight, previewGuard, rulesByDevice } from "../core/access-view.ts";
+import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { maskValue } from "../core/privacy.ts";
@@ -96,8 +96,10 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
 export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock"): Promise<void> {
   const t = texts(ctx);
   const name = host.displayName || labelFor(ctx, host.macAddress);
+  // Behind a Mesh node the list may not reach it: say so before it is sent
+  const mesh = hostLink(host) === "mesh-wifi" ? [t("mesh_note")] : [];
   await (action === "block"
-    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: host.displayName }, t("block_title", { name }), [t("block_body")], t("block"))
+    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: host.displayName }, t("block_title", { name }), [t("block_body"), ...mesh], t("block"))
     : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: host.displayName }, t("unblock_title", { name }), [t("unblock_body")], t("unblock")));
 }
 
@@ -117,7 +119,12 @@ export const topologyAccess = {
 
   cell(ctx: AppContext, host: TerminalHostEntry): HTMLElement {
     const t = texts(ctx);
-    if (!host.medium.startsWith("WIFI") || !ctx.store.state.accessControl) return h("td", { class: "text-right faint" }, DASH);
+    if (!ctx.store.state.accessControl) return h("td", { class: "text-right faint" }, DASH);
+    // A wired device: say why there is no button (the Wi-Fi list cannot reach it)
+    if (hostLink(host) === "wired") {
+      return h("td", { class: "text-right" }, h("span", { class: "text-[0.6875rem] faint", title: t("wired_cell_title") }, t("wired_cell")), helpMark(ctx, "fw-mac"));
+    }
+    if (!host.medium.startsWith("WIFI")) return h("td", { class: "text-right faint" }, DASH);
     const blocked = topologyAccess.isBlocked(ctx, host);
     const guard = ctx.store.state.accessGuard;
     const mac = normalizeMac(host.macAddress);
@@ -169,6 +176,13 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     return null;
   };
 
+  /** Under a device on (or picked for) the Wi-Fi list: the list has no effect on a wired one, and may not reach one behind a Mesh node. */
+  const listNote = (mac: string): HTMLElement | null => {
+    const note = wifiListNote(hosts(ctx), mac);
+    const t = texts(ctx);
+    return note === null ? null : h("div", { class: `text-[0.6875rem] ${note === "wired" ? "text-warning" : "faint"}`, data: { listNote: note } }, t(note === "wired" ? "wired_note" : "mesh_note"));
+  };
+
   const entryRow = (entry: MacFilterEntry, removable: boolean, listName: string): HTMLElement => {
     const t = texts(ctx);
     const name = labelFor(ctx, entry.macAddress, entry.name);
@@ -181,7 +195,13 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     return h(
       "li",
       { class: "flex items-center gap-2 py-1.5" },
-      h("div", { class: "min-w-0 flex-1" }, h("div", { class: "text-sm truncate" }, name, deviceTag(entry.macAddress)), h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", entry.macAddress, "topology"))),
+      h(
+        "div",
+        { class: "min-w-0 flex-1" },
+        h("div", { class: "text-sm truncate" }, name, deviceTag(entry.macAddress)),
+        h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", entry.macAddress, "topology")),
+        listNote(entry.macAddress)
+      ),
       removable ? remove : null
     );
   };
@@ -236,11 +256,16 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         });
         return h(
           "label",
-          { class: "flex items-center gap-2 py-1 cursor-pointer" },
+          { class: "flex items-start gap-2 py-1 cursor-pointer" },
           box,
-          h("span", { class: `text-sm truncate ${x.active ? "" : "opacity-60"}` }, labelFor(ctx, mac, x.displayName)),
-          deviceTag(mac),
-          locked.has(mac) ? h("span", { class: "text-[0.6875rem] faint" }, t("allow_locked")) : null
+          h(
+            "span",
+            { class: "min-w-0" },
+            h("span", { class: `text-sm truncate ${x.active ? "" : "opacity-60"}` }, labelFor(ctx, mac, x.displayName)),
+            deviceTag(mac),
+            locked.has(mac) ? h("span", { class: "text-[0.6875rem] faint ml-1" }, t("allow_locked")) : null,
+            listNote(mac)
+          )
         );
       });
       const online = h("button", { class: "btn btn-ghost btn-xs rounded-lg", attrs: { type: "button" } }, t("allow_online"));
@@ -275,11 +300,12 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
 
     const addForm = (): HTMLElement | null => {
       if (mode === "off") return null;
+      // Wi-Fi devices only: the list cannot reach a wired one
       const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("add_pick") } }, h("option", { attrs: { value: "" } }, t("add_pick")));
-      for (const x of hosts(ctx)) {
+      for (const x of wifiListCandidates(hosts(ctx), list.map((e) => e.macAddress))) {
         const mac = normalizeMac(x.macAddress);
-        if (!mac || list.some((e) => e.macAddress === mac)) continue;
-        select.appendChild(h("option", { attrs: { value: mac } }, `${labelFor(ctx, mac, x.displayName)}${x.medium.startsWith("WIFI") ? "" : t("lan_marker")}`));
+        if (!mac) continue;
+        select.appendChild(h("option", { attrs: { value: mac } }, `${labelFor(ctx, mac, x.displayName)}${hostLink(x) === "mesh-wifi" ? t("mesh_marker") : ""}`));
       }
       select.addEventListener("change", () => {
         addMac = select.value;
@@ -288,11 +314,24 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       });
       const macInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("mac_placeholder"), "aria-label": t("mac_label"), autocomplete: "off", spellcheck: "false" } });
       macInput.value = addMac;
-      macInput.addEventListener("input", () => (addMac = macInput.value));
+      // A typed MAC of a known wired device is not added: the hint says where that device is handled
+      const hint = h("p", { class: "text-xs", attrs: { role: "status" } });
+      const add = h("button", { class: "btn btn-primary btn-sm rounded-lg gap-1", attrs: { type: "button" } }, icon("plus"), t("add"));
+      const showHint = (): void => {
+        const note = wifiListNote(hosts(ctx), addMac);
+        hint.className = `text-xs ${note === "wired" ? "text-warning" : "faint"}`;
+        hint.dataset["listNote"] = note ?? "";
+        hint.textContent = note === "wired" ? t("wired_typed", { name: labelFor(ctx, addMac) }) : note === "mesh" ? t("mesh_note") : "";
+        hint.hidden = note === null;
+        add.disabled = note === "wired";
+      };
+      macInput.addEventListener("input", () => {
+        addMac = macInput.value;
+        showHint();
+      });
       const nameInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("name_placeholder"), "aria-label": t("name_placeholder"), maxlength: "32" } });
       nameInput.value = addName;
       nameInput.addEventListener("input", () => (addName = nameInput.value));
-      const add = h("button", { class: "btn btn-primary btn-sm rounded-lg gap-1", attrs: { type: "button" } }, icon("plus"), t("add"));
       add.addEventListener("click", () =>
         runBusy(add, async () => {
           const name = addName.trim() || labelFor(ctx, addMac);
@@ -304,7 +343,8 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
           }
         })
       );
-      return h("div", { class: "space-y-2 pt-2" }, h("div", { class: "text-xs muted" }, t("add_title")), select, macInput, h("div", { class: "flex gap-2" }, nameInput, add));
+      showHint();
+      return h("div", { class: "space-y-2 pt-2" }, h("div", { class: "text-xs muted" }, t("add_title")), select, macInput, hint, h("div", { class: "flex gap-2" }, nameInput, add));
     };
 
     return h(

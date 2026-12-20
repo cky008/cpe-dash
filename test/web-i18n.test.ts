@@ -140,8 +140,8 @@ describe("web core: dictionaries", () => {
     const zh = [zhCN, SETTINGS_TEXT["zh-CN"], CELLULAR_TEXT["zh-CN"], ACCESS_TEXT["zh-CN"], APPEARANCE_TEXT["zh-CN"], ACCENT_NAMES["zh-CN"], MCP_GUIDE_TEXT["zh-CN"]];
     const english = [en, SETTINGS_TEXT.en, CELLULAR_TEXT.en, ACCESS_TEXT.en, APPEARANCE_TEXT.en, ACCENT_NAMES.en, MCP_GUIDE_TEXT.en];
     // Quoted on purpose though no label says it: a mode FengSui does not offer, a setting named in a sentence,
-    // and the headings of the report an agent writes or an issue asks for
-    const named = new Set(["仅 5G", "设备上网", "开机要 PIN", "支持的设备", "路由器网页里的选项", "其他发现", "能用的功能", "不能用或有问题的", "Options on the router's page", "Other findings", "What works", "What does not work"]);
+    // a menu of the router's own page, and the headings of the report an agent writes or an issue asks for
+    const named = new Set(["仅 5G", "设备上网", "开机要 PIN", "支持的设备", "路由器网页里的选项", "安全 → MAC 地址过滤", "其他发现", "能用的功能", "不能用或有问题的", "Options on the router's page", "Other findings", "What works", "What does not work"]);
     const misquoted = (dicts: ReadonlyArray<Readonly<Record<string, string>>>, quote: RegExp): string[] => {
       const shown = new Set(dicts.flatMap((dict) => Object.values(dict)).map((text) => text.trim()));
       return dicts.flatMap((dict) =>

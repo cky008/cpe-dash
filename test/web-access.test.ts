@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { TerminalHostEntry, TimeRule } from "../src/api-contract.ts";
-import { QUARTER_TIMES, dayNames, formatWeekMask, isOvernight, previewGuard, rulesByDevice } from "../web/src/core/access-view.ts";
+import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../web/src/core/access-view.ts";
 
 /** RFC 7042 documentation MACs only (AGENTS.md 铁律二). */
 function host(mac: string, over: Partial<TerminalHostEntry> = {}): TerminalHostEntry {
@@ -59,5 +59,47 @@ describe("web core: access-control view helpers", () => {
       onlineWifiMacs: ["00:00:5E:00:53:02"],
     });
     assert.deepEqual(previewGuard(null, []), { protectedDevices: [], onlineWifiMacs: [] });
+  });
+
+  it("tells wired devices, Wi-Fi devices and Wi-Fi devices behind a Mesh node apart", () => {
+    assert.equal(hostLink(host("00:00:5E:00:53:01", { interfaceType: "Ethernet", layer2Interface: "LAN1", frequency: "", medium: "LAN_1000M" })), "wired");
+    assert.equal(hostLink(host("00:00:5E:00:53:02")), "wifi");
+    // Wi-Fi 7 multi-link devices are Wi-Fi devices too
+    assert.equal(hostLink(host("00:00:5E:00:53:03", { interfaceType: "wifi7-mld", layer2Interface: "SSID5" })), "wifi");
+    // A phone on the Mesh node's Wi-Fi: the router reports it as wireless, behind the node's LAN port
+    assert.equal(hostLink(host("00:00:5E:00:53:04", { layer2Interface: "LAN1", frequency: "", medium: "WIFI_OTHER" })), "mesh-wifi");
+    assert.equal(hostLink(host("00:00:5E:00:53:05", { layer2Interface: "lan2", frequency: "", medium: "WIFI_OTHER" })), "mesh-wifi");
+    // A bare "SSID" or no interface at all is still the router's own Wi-Fi
+    assert.equal(hostLink(host("00:00:5E:00:53:06", { layer2Interface: "SSID" })), "wifi");
+    assert.equal(hostLink(host("00:00:5E:00:53:07", { layer2Interface: "" })), "wifi");
+    // A DHCP lease does not say how the device is connected
+    assert.equal(hostLink(host("00:00:5E:00:53:08", { interfaceType: "", layer2Interface: "", medium: "UNKNOWN" })), "unknown");
+  });
+
+  it("offers only Wi-Fi devices for the Wi-Fi list and notes what it cannot do", () => {
+    const hosts = [
+      host("00:00:5E:00:53:01", { interfaceType: "Ethernet", layer2Interface: "LAN1", medium: "LAN_1000M" }),
+      host("00:00:5E:00:53:02"),
+      host("00:00:5E:00:53:03", { layer2Interface: "LAN1", frequency: "", medium: "WIFI_OTHER" }),
+      host("00:00:5E:00:53:04", { interfaceType: "", medium: "UNKNOWN" }),
+      host("00:00:5E:00:53:05", { interfaceType: "wifi7-mld", active: false }),
+    ];
+    assert.deepEqual(
+      wifiListCandidates(hosts, []).map((x) => x.macAddress),
+      ["00:00:5E:00:53:02", "00:00:5E:00:53:03", "00:00:5E:00:53:05"],
+      "wired and unknown devices are left out"
+    );
+    assert.deepEqual(
+      wifiListCandidates(hosts, ["00:00:5e:00:53:02"]).map((x) => x.macAddress),
+      ["00:00:5E:00:53:03", "00:00:5E:00:53:05"],
+      "devices already on the list are left out, whatever the MAC's case"
+    );
+    assert.equal(wifiListNote(hosts, "00:00:5E:00:53:01"), "wired");
+    assert.equal(wifiListNote(hosts, "00-00-5e-00-53-01"), "wired", "a typed MAC in another spelling still matches");
+    assert.equal(wifiListNote(hosts, "00:00:5E:00:53:03"), "mesh");
+    assert.equal(wifiListNote(hosts, "00:00:5E:00:53:02"), null);
+    assert.equal(wifiListNote(hosts, "00:00:5E:00:53:04"), null, "a device of unknown link is not called wired");
+    assert.equal(wifiListNote(hosts, "00:00:5E:00:53:99"), null, "a MAC no device has");
+    assert.equal(wifiListNote(hosts, "not a mac"), null);
   });
 });
