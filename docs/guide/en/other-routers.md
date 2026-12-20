@@ -164,7 +164,7 @@ The agent never logs in to the router itself: every request goes through FengSui
 
 ## H165-383 retest for issue #71
 
-The retest on firmware 4.4.0.1(H1600SP1C983) confirmed every feature FengSui did on this model at the time. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control came later: they use the H168-383’s requests and still need a report. If SMS fails on the router’s own page as well, check the router’s 5G mode: on the tester’s network, SMS worked only with it set to SA. FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable.
+The retest on firmware 4.4.0.1(H1600SP1C983) confirmed every feature FengSui did on this model at the time. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control came later: they use the H168-383’s requests and still need a report. If SMS fails on the router’s own page as well, check the router’s 5G mode: on the tester’s network, SMS worked only with it set to SA, though Huawei says some of its older 5G CPEs cannot do SMS on SA at all. FengSui can switch the 5G mode beside the network mode, with the automatic mode only (never checked on a real router yet). FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable.
 
 If a message is still pending when the check ends, or the router lists a recipient under both success and failure, the result stays unconfirmed. Check the router’s sent folder before trying again.
 
