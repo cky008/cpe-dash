@@ -76,6 +76,8 @@ export interface ExperimentalLockChange {
   saved: SavedBandSetting | null;
   /** A channel or cell lock (left out: a band lock). The rollback goes by it, not by the lock state, which a band lock beside a kept cell lock also reads as a cell lock. */
   cell?: boolean;
+  /** A band request that only takes locks off (every band it names is "all"): it carries an open watch on, and opens none. */
+  widensOnly?: boolean;
 }
 
 /**
@@ -154,9 +156,9 @@ export class CpeControlService {
       }
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
-    // takes a lock off is not (its undo would put that lock back, and the watch of the lock before it stays)
+    // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
     const widensOnly = (command.lteBands === undefined || command.lteBands === "all") && (command.nrBands === undefined || command.nrBands === "all");
-    if (experimental && !widensOnly) this.onExperimentalLock?.({ lock: state, saved });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...(widensOnly ? { widensOnly: true } : {}) });
     return state;
   }
 

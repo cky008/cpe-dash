@@ -67,6 +67,12 @@ interface LockWatch {
   failures: number;
 }
 
+/** The setting from before the first of two band locks, with the 5G bands from the second where the first left them alone. */
+function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): SavedBandSetting {
+  const nrMask = first.nrMask ?? second?.nrMask;
+  return { lteMask: first.lteMask, ...(nrMask === undefined ? {} : { nrMask }) };
+}
+
 /** A cellular setting watched after a change that can cut the WAN, and what it is put back to. */
 interface LinkWatch {
   kind: LinkChangeKind;
@@ -279,7 +285,23 @@ export class WanSelfHeal {
   guardExperimentalLock(change: ExperimentalLockChange): void {
     if (change.lock.mode === "unlocked") return;
     const appliedMs = Date.parse(change.lock.updatedAtIso);
-    this.#arm(change.lock, Number.isFinite(appliedMs) ? appliedMs : this.#now(), EXPERIMENT_GUARD_MS, change.saved, change.cell ? "cell" : "band");
+    const at = Number.isFinite(appliedMs) ? appliedMs : this.#now();
+    const kind = change.cell ? ("cell" as const) : ("band" as const);
+    // A watch still open from an earlier experimental lock: the WAN has not proved that lock, so what the
+    // rollback puts back stays the setting from before it (read right after it, the new one would restore it)
+    const open = this.#lockWatch !== null && this.#lockWatch.minWindowMs > 0 ? this.#lockWatch : null;
+    if (open) {
+      const bothBands = open.kind !== "cell" && kind === "band";
+      const restore = bothBands && open.restore !== null && (change.widensOnly || change.saved !== null) ? mergeSaved(open.restore, change.saved) : null;
+      // Mixed kinds, or nothing saved: every lock comes off ("band"); two cell locks: the cell locks only
+      const merged = bothBands || open.kind !== kind ? ("band" as const) : kind;
+      // The new lock gets its own window and must prove itself (2 min up) like the first
+      const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, restore, kind: merged });
+      return;
+    }
+    if (change.widensOnly) return;
+    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind);
   }
 
   /**
@@ -429,6 +451,8 @@ export class WanSelfHeal {
     if (lock.mode === "unlocked") {
       this.#setWatch(null);
     } else if (this.lockRollbackAfterMs > 0 && (event.action === "lock_band" || event.action === "lock_cell")) {
+      // An experimental lock's watch still open keeps its saved setting: the experimental lock that follows carries it on
+      if (this.#lockWatch !== null && this.#lockWatch.minWindowMs > 0) return;
       const appliedMs = Date.parse(lock.updatedAtIso);
       this.#arm(lock, Number.isFinite(appliedMs) ? appliedMs : this.#now());
     }

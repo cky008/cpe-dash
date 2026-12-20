@@ -467,15 +467,16 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("does not watch a request that only takes a lock off, so the watch of the lock before it stays", async () => {
+  it("marks a request that only takes a lock off, so it opens no watch of its own", async () => {
     const { fx } = await h165();
     const watched: unknown[] = [];
-    fx.core.controls.onExperimentalLock = ({ saved }) => watched.push(saved);
+    fx.core.controls.onExperimentalLock = ({ widensOnly }) => watched.push(widensOnly === true);
     try {
       await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
       const state = await fx.core.controls.lockBands({ lteBands: "all" });
       assert.deepEqual([state.mode, state.lteBands, state.nrBands], ["band_lock", "all", [78]]);
-      assert.equal(watched.length, 1, "only the lock is watched");
+      await fx.core.controls.lockBands({ lteBands: "all", nrBands: [78] });
+      assert.deepEqual(watched, [false, true, false]);
     } finally {
       await fx.cleanup();
     }

@@ -1089,6 +1089,85 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
     }
   });
 
+  it("keeps the setting from before the first lock when a second lock comes inside the watch, and takes everything off when they mix", async () => {
+    const fx = fixture({});
+    try {
+      fx.setClock(T0);
+      const first = bandLock(T0);
+      fx.setLock(first);
+      fx.heal.guardExperimentalLock({ lock: first, saved: { lteMask: "4" } });
+      await fx.at(1, "902");
+      const second = bandLock(T0 + MIN);
+      fx.setLock(second);
+      // Read right after the first lock: writing it back would put the first lock back
+      fx.heal.guardExperimentalLock({ lock: second, saved: { lteMask: "1", nrMask: "all" } });
+      await fx.at(3.5, "902");
+      assert.equal(fx.calls.rollback, 0, "the second lock gets its own 3 minutes");
+      await fx.at(4, "902");
+      assert.deepEqual([fx.rollbackArgs, fx.restoreArgs], [[second.updatedAtIso], [{ lteMask: "4", nrMask: "all" }]]);
+
+      // A band lock, then a cell lock in its watch: nothing saved covers both, so every lock comes off
+      fx.setClock(T0 + 20 * MIN);
+      const band = bandLock(T0 + 20 * MIN);
+      fx.setLock(band);
+      fx.heal.guardExperimentalLock({ lock: band, saved: { lteMask: "4" } });
+      await fx.at(21, "902");
+      const cell: PersistedLockState = { mode: "cell_lock", updatedAtIso: new Date(T0 + 21 * MIN).toISOString(), lteBands: [1], nrBands: [78], cellLock: { rat: "NR", band: 78, arfcn: 650000, pci: 211 } };
+      fx.setLock(cell);
+      fx.heal.guardExperimentalLock({ lock: cell, saved: null, cell: true });
+      await fx.at(24, "902");
+      assert.deepEqual([fx.restoreArgs.at(-1), fx.kindArgs.at(-1)], [null, "band"]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps an experimental lock's saved setting when the owner's own rollback is on and a second lock comes", async () => {
+    const fx = fixture({ lockMin: 10 });
+    try {
+      fx.setClock(T0);
+      const first = bandLock(T0);
+      fx.setLock(first);
+      fx.heal.noteControl({ action: "lock_band", tsIso: first.updatedAtIso, summaryZh: "", summaryEn: "", lockState: first });
+      fx.heal.guardExperimentalLock({ lock: first, saved: { lteMask: "4" } });
+      await fx.at(1, "902");
+      const second = bandLock(T0 + MIN);
+      fx.setLock(second);
+      // The control event comes first, then the experimental lock
+      fx.heal.noteControl({ action: "lock_band", tsIso: second.updatedAtIso, summaryZh: "", summaryEn: "", lockState: second });
+      fx.heal.guardExperimentalLock({ lock: second, saved: { lteMask: "1" } });
+      await fx.at(11, "902");
+      assert.deepEqual([fx.rollbackArgs, fx.restoreArgs], [[second.updatedAtIso], [{ lteMask: "4" }]]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("moves an open watch onto a request that only takes a lock off, with the setting from before the lock", async () => {
+    const fx = fixture({});
+    try {
+      fx.setClock(T0);
+      const lock = bandLock(T0);
+      fx.setLock(lock);
+      fx.heal.guardExperimentalLock({ lock, saved: { lteMask: "4", nrMask: "all" } });
+      await fx.at(0.5, "902");
+      const widened: PersistedLockState = { ...lock, updatedAtIso: new Date(T0 + 30_000).toISOString(), lteBands: "all", nrBands: [78] };
+      fx.setLock(widened);
+      fx.heal.guardExperimentalLock({ lock: widened, saved: { lteMask: "1", nrMask: "all" }, widensOnly: true });
+      await fx.at(3.5, "902");
+      assert.deepEqual([fx.rollbackArgs, fx.restoreArgs], [[widened.updatedAtIso], [{ lteMask: "4", nrMask: "all" }]]);
+
+      // With no watch open, such a request opens none
+      fx.setClock(T0 + 20 * MIN);
+      const alone: PersistedLockState = { ...lock, updatedAtIso: new Date(T0 + 20 * MIN).toISOString(), lteBands: "all", nrBands: [78] };
+      fx.setLock(alone);
+      fx.heal.guardExperimentalLock({ lock: alone, saved: { lteMask: "1" }, widensOnly: true });
+      assert.equal(fx.heal.lockDeadlineMs, null);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("takes a cell lock off after 3 minutes down: there is no setting to write back", async () => {
     const fx = fixture({});
     try {
