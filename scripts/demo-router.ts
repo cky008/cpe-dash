@@ -85,7 +85,7 @@ const HILINK_SHARED_LTE_MASK = "200000000800800C5";
  * and Wi-Fi MAC filter, as the H165-383 of #71 does. The driver tests' family mock with those
  * endpoints (`FamilyWrites.shared`); every identifier is a placeholder.
  */
-function hilinkSharedRouter(): typeof fetch {
+function hilinkSharedRouter(lockFreq: "both" | "lte" = "both"): typeof fetch {
   const cpe = createCpeFamily({
     login: "sha256",
     tokenFlow: "token",
@@ -103,7 +103,7 @@ function hilinkSharedRouter(): typeof fetch {
       "/api/wlan/wifi-feature-switch": "<response><wifimaxmacfilternum>64</wifimaxmacfilternum></response>",
       "/api/system/HostInfo": JSON.stringify([{ MACAddress: "02:00:5E:10:00:01", HostName: "nas", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true }]),
     },
-    writes: { shared: {} },
+    writes: { shared: { lockFreq } },
   });
   return cpe.fetchImpl;
 }
@@ -119,7 +119,10 @@ function brandWorld(scenario: DemoDaemonOptions["scenario"]): BrandWorld | null 
     const bare = BARE_WORLDS[scenario as BareWorld]();
     return { router: bareRouter(bare.fetchImpl), connection: bare.connection };
   }
-  if (scenario === "hilink-shared") return { router: bareRouter(hilinkSharedRouter()), connection: { url: "http://192.168.8.1", username: "admin", password: DEMO_CPE_PASSWORD, family: "huawei" } };
+  // `hilink-shared-lte`: the same router, its lock-freq with a 4G side only
+  if (scenario === "hilink-shared" || scenario === "hilink-shared-lte") {
+    return { router: bareRouter(hilinkSharedRouter(scenario === "hilink-shared" ? "both" : "lte")), connection: { url: "http://192.168.8.1", username: "admin", password: DEMO_CPE_PASSWORD, family: "huawei" } };
+  }
   if (scenario === "zte") return { router: createZteDemoRouter(), connection: { url: ZTE_DEMO_URL, username: "", password: DEMO_CPE_PASSWORD, family: "zte-goform" } };
   if (scenario === "dlink") return { router: createDlinkDemoRouter(), connection: { url: DLINK_DEMO_URL, username: "", password: DEMO_CPE_PASSWORD, family: "dlink" } };
   if (scenario === "nradio") {
@@ -161,7 +164,7 @@ export interface DemoDaemonOptions {
    * a certificate of its own; the others (`BareWorld`): a router of each other brand and form, the
    * driver's mock router as it is.
    */
-  scenario?: "normal" | "yield" | "breaker" | "unverified" | "hilink-shared" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
+  scenario?: "normal" | "yield" | "breaker" | "unverified" | "hilink-shared" | "hilink-shared-lte" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
   /** Settings to override in the daemon's configuration (`MCP_ALLOW_MUTATIONS`, say). */
   env?: Readonly<Record<string, string>>;
   /**

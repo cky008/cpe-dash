@@ -409,7 +409,12 @@ export function mountControls(ctx: AppContext): { open(): void } {
       ),
       bandGrid("LTE", bands, genericSelected, refreshMask),
       nrOpen ? bandField("NR", "nr", "41, 78") : null,
-      h("p", { class: "text-[0.6875rem] faint" }, ctx.t(nrOpen ? "dev.experimental_nr_typed" : "dev.experimental_lte_only")),
+      // A model with a 4G side of lock-freq but no 5G one still locks 4G cells: the note must not say it has none
+      h(
+        "p",
+        { class: "text-[0.6875rem] faint" },
+        ctx.t(nrOpen ? "dev.experimental_nr_typed" : (ctx.store.state.scheduler?.device.lockRats ?? []).includes("LTE") ? "dev.experimental_lte_bands" : "dev.experimental_lte_only")
+      ),
       h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton(), applyBtn)
     );
   };

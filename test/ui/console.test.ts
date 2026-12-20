@@ -3345,12 +3345,12 @@ describe("the console on routers of other brands", () => {
   });
 
   it("offers another HiLink model the H168-383's switches, Wi-Fi 7, antenna and 5G bands where it found their endpoints, and locks an NR cell", async () => {
-    const drawer = async (): Promise<{ titles: string[]; nrField: boolean }> => {
+    const drawer = async (): Promise<{ titles: string[]; nrField: boolean; text: string }> => {
       await page.click('[data-action="open-controls"]');
       await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
       await page.waitUntil("!document.querySelector('#controlsDialog .loading')", "the drawer's sections");
-      return await page.evaluate<{ titles: string[]; nrField: boolean }>(
-        `({ titles: [...document.querySelectorAll('#controlsDialog section > h4')].map((h) => h.textContent.trim().replace(/\\?$/, "")), nrField: document.querySelector('#controlsDialog input[data-bands="nr"]') !== null })`
+      return await page.evaluate<{ titles: string[]; nrField: boolean; text: string }>(
+        `({ titles: [...document.querySelectorAll('#controlsDialog section > h4')].map((h) => h.textContent.trim().replace(/\\?$/, "")), nrField: document.querySelector('#controlsDialog input[data-bands="nr"]') !== null, text: document.getElementById('controlsDialog').textContent })`
       );
     };
     const demo = await brand("hilink-shared");
@@ -3360,6 +3360,7 @@ describe("the console on routers of other brands", () => {
       const shown = await drawer();
       for (const title of ["Security", "Wi-Fi 7", "Antenna"]) assert.ok(shown.titles.includes(title), `the ${title} section: ${shown.titles.join(" | ")}`);
       assert.equal(shown.nrField, true, "the 5G band field");
+      assert.match(shown.text, /5G: type the bands/);
       // The switches read the settings this router reports, so they can be used
       await page.waitUntil(`[...document.querySelectorAll('#controlsDialog section')].find((s) => s.querySelector('h4')?.textContent.trim().startsWith('Security'))?.querySelector('input[type=checkbox]:not([disabled])') !== null`, "a switch to use");
       await closeDialogs(page);
@@ -3384,6 +3385,22 @@ describe("the console on routers of other brands", () => {
     } finally {
       page.exceptions.length = 0;
       await demo.close();
+    }
+
+    // Its lock-freq with a 4G side only: no 5G band field, and the note says 4G cells still lock
+    const lte = await brand("hilink-shared-lte");
+    try {
+      assert.deepEqual(lte.stack.scheduler.getStatus().device.lockRats, ["LTE"]);
+      await signIn(page, lte);
+      const shown = await drawer();
+      assert.equal(shown.nrField, false, "no 5G band field");
+      assert.match(shown.text, /no 5G band lock; lock a 4G cell from Nearby cells/);
+      assert.doesNotMatch(shown.text, /no NR band or cell lock/);
+      assert.deepEqual(page.exceptions, []);
+      await closeDialogs(page);
+    } finally {
+      page.exceptions.length = 0;
+      await lte.close();
     }
 
     // The B535-232 of the live demo found none of those endpoints: no such section, no 5G band field
