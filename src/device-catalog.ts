@@ -524,7 +524,7 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "huawei",
     features: ["antenna"],
-    zh: "用 H168-383 的编号（自动、内置、外接），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发",
+    zh: "用 H168-383 的编号（自动、内置、外置），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发",
     en: "uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent",
   },
   {

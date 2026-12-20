@@ -544,7 +544,7 @@ export const zh = {
   exp_scope_reconnect: "开启了 WAN 自动重拨时，断网后烽燧也用它自己重拨。",
   exp_scope_securitySwitches: "包括 UPnP、DMZ 和防火墙开关。烽燧只改你选的那几项，其余的照路由器报告的原样写回。",
   exp_scope_wifi: "包括「Wi-Fi 7 多链路（MLO）」和「双频优选」。",
-  exp_scope_antenna: "切换路由器用哪组天线。没接外接天线却选了外接，信号会变差。",
+  exp_scope_antenna: "切换路由器用哪组天线。没接外置天线却选了外置，信号会变差。",
   exp_scope_accessControl: "包括 Wi-Fi MAC 过滤（拉黑设备）和上网时段。烽燧不会断开运行它的那台机器，也不会断开你正在用的设备。",
   exp_scope_smsWrite: "包括发送、标为已读和删除。开启了自动标为已读时，烽燧也用它把新短信标为已读。",
   exp_scope_networkMode: "切到当地没有的网络会断网；断网 3 分钟没恢复，烽燧会用它改回原来的制式。",
