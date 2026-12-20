@@ -23,6 +23,13 @@ describe("offline read-back review for one attended change", () => {
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, get(empty), post, get(empty))), { changed: false, restored: true });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, encoded, post, get(added))), { changed: true, restored: false });
   });
+  it("checks restoration of domain rules and their device assignments", () => {
+    const url = "https://router.invalid/api/security/url-filter";
+    const submit = { ...post, request: { url, method: "POST" } };
+    const before = get("<response><urlfilters/></response>", url);
+    const row = get("<response><urlfilters><urlfilter><value>media.example.org</value><status>0</status><devicemacs><devicemac>" + address + "</devicemac></devicemacs></urlfilter></urlfilters></response>", url);
+    assert.deepEqual(reviewSecurityCapture("domain-deny", capture(before, submit, row, submit, before)), { changed: true, restored: true });
+  });
   it("requires a restored IP deny list and will not treat an interrupted check as a restoration", () => {
     const url = "https://router.invalid/api/security/lan-ip-filter";
     const submit = { ...post, request: { url, method: "POST" } };

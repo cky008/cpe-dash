@@ -37,8 +37,8 @@ export interface IpChange {
   mode: ListMode;
   rules: IpRule[];
 }
-export type SecurityChange = IpChange;
-export const SECURITY_ACTIONS = { ipFilter: "set_ip_filter" } as const;
+export type SecurityChange = IpChange | DomainChange;
+export const SECURITY_ACTIONS = { ipFilter: "set_ip_filter", domainFilter: "set_domain_filter" } as const;
 
 export function invalidRule(message: string): never {
   throw new CpeControlValidationError(message);
@@ -151,10 +151,20 @@ function covers(rule: IpRule, ip: string): boolean {
   return ipNumber(start!.replaceAll("*", "0")) <= ipNumber(ip) && ipNumber(ip) <= ipNumber(end!.replaceAll("*", "255"));
 }
 
-export function validateTable<T>(before: FilterTables<T>, change: { revision: string; mode: ListMode; rules: T[] }): boolean {
+/** Rule fields are scalars or ordered lists of scalars. Property order is not a change. */
+export function sameRules<T extends object>(left: T[], right: T[]): boolean {
+  return left.length === right.length && left.every((row, i) => {
+    const other = right[i]!;
+    const keys = [...new Set([...Object.keys(row), ...Object.keys(other)])];
+    return JSON.stringify(row, keys) === JSON.stringify(other, keys);
+  });
+}
+
+export function validateTable<T extends object>(before: FilterTables<T>, change: { revision: string; mode: ListMode; rules: T[] }): boolean {
   if (before.revision !== change.revision) invalidRule("This list changed. Refresh it before editing.");
-  if (!before[change.mode] || change.rules.length > before.limit) invalidRule("Unsupported mode or too many rules");
-  return before.mode !== change.mode || JSON.stringify(before[change.mode]) !== JSON.stringify(change.rules);
+  const rows = before[change.mode];
+  if (!rows || change.rules.length > before.limit) invalidRule("Unsupported mode or too many rules");
+  return before.mode !== change.mode || !sameRules(rows, change.rules);
 }
 
 export function planIpRules(before: IpRules, change: IpChange, protectedHosts: readonly RuleHost[]): boolean {
@@ -183,4 +193,66 @@ export function checkIpAccess(before: IpRules, change: IpChange, protectedHosts:
           r.protocol === "both" && !r.wan && allPorts(r.wanPorts) && allPorts(r.lanPorts)));
     if (!ips.length || unsafe) invalidRule("Keep full access for every protected device");
   }
+}
+
+export interface DomainRule {
+  domain: string;
+  enabled: boolean;
+  /** Empty means all devices. */
+  macAddresses: string[];
+}
+
+export interface DomainRules extends FilterTables<DomainRule> {
+  section: "domainFilter";
+  perDevice: Record<ListMode, boolean>;
+  perRule: number;
+  total: number;
+  fuzzyAllow: boolean;
+}
+
+export interface DomainChange {
+  section: "domainFilter";
+  revision: string;
+  mode: ListMode;
+  rules: DomainRule[];
+}
+
+export function readDomainRule(row: Fields): DomainRule {
+  checkRuleKeys(row, ["domain", "enabled", "macAddresses"]);
+  const raw = requiredString(row, "domain", 253);
+  const domain = raw.toLowerCase();
+  const labels = domain.split(".");
+  if (!/^[\da-zA-Z.-]+$/.test(raw) || labels.length < 2 || /^\d+$/.test(labels.at(-1)!) ||
+      labels.some(label => !label || label.length > 63 || label.startsWith("-") || label.endsWith("-"))) {
+    invalidRule("Enter a domain such as media.example.org without a scheme, port or path");
+  }
+  const targets = row["macAddresses"] === undefined ? [] : row["macAddresses"];
+  if (!Array.isArray(targets) || targets.length > 16) invalidRule("Choose up to 16 devices for a domain");
+  const macAddresses = targets.map((v: unknown) =>
+    (typeof v === "string" && v.length <= 17 && normalizeMac(v)) || invalidRule("Invalid device in a domain rule")).sort();
+  if (new Set(macAddresses).size !== macAddresses.length) invalidRule("Duplicate device in domain rule");
+  return { domain, enabled: ruleStatus(row), macAddresses };
+}
+
+export function readDomainChange(args: Fields): DomainChange {
+  const mode = oneOf(args, "mode", LIST_MODES);
+  const rules = readRules(args["rules"], readDomainRule, r => r.domain);
+  if (mode === "allow" && !rules.some(r => r.enabled)) invalidRule("Keep at least one enabled domain on an allow list");
+  return { section: "domainFilter", mode, rules, revision: readRevision(args) };
+}
+
+export function checkDomainAccess(before: DomainRules, mode: ListMode, rules: DomainRule[], protectedHosts: readonly RuleHost[]): void {
+  if (!protectedHosts.length || (mode === "allow" && !rules.some(r => r.enabled))) invalidRule("Check the domain list before turning it on");
+  let total = 0;
+  for (const { macAddresses, enabled } of rules) {
+    total += macAddresses.length;
+    if (macAddresses.length > (before.perDevice[mode] ? before.perRule : 0) || total > before.total) invalidRule("Check how many devices this list supports");
+    if (enabled && protectedHosts.some(h => macAddresses.includes(h.macAddress))) invalidRule("Do not target protected devices in domain rules");
+  }
+}
+
+export function planDomainRules(before: DomainRules, change: DomainChange, protectedHosts: readonly RuleHost[]): boolean {
+  if (!validateTable(before, change)) return false;
+  checkDomainAccess(before, change.mode, change.rules, protectedHosts);
+  return true;
 }

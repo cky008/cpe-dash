@@ -746,7 +746,7 @@ export const huaweiDriver: RouterDriver = {
   hasVerifiedModel: true,
   writes: (feature) => !HILINK_UNBUILT.has(feature),
   reads(section: SessionlessRead, device: DeviceAccess): boolean {
-    if (section === "dhcp" || section === "ipFilter") return device.lanSections.includes(section);
+    if (section === "dhcp" || section === "ipFilter" || section === "domainFilter") return device.lanSections.includes(section);
     // The cellular settings are read only where one of them is open (on the H168-383: one filed in VERIFIED_FEATURES)
     if (section === "cellular") return CELLULAR_WRITE_FEATURES.some((feature) => !gateRefuses(device.writeAccess(feature)));
     return true;

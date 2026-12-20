@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Added
 - Edit IP block and allow lists under **Connected devices → LAN & security**. The editor checks for changes made while it was open and protects the host and the requesting device when identified. Support for IPv6 and ranges depends on the router.
+- Manage domain lists in **LAN & security**. A list can target individual devices when the router supports it. Confirming switches the list without turning on the firewall.
 - On supported HiLink routers, reserve a connected device’s IPv4 address and view the DHCP pool, lease and DNS. The H168-383 still needs an attended check.
 - On HiLink routers that report the feature, use **Block internet** to manage wired and wireless devices. The firewall list keeps LAN access available. For a wireless device you can also block Wi-Fi in the same confirmation. Each list keeps its own mode. Separate labels show which restrictions apply. Switches, local encrypted labels and history, and separate REST and MCP controls are included. Try it on the fictional HiLink Lab demo. H168-383 support awaits an attended check.
 

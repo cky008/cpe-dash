@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { type DomainRules, checkDomainAccess, planDomainRules, readDomainChange, readDomainRule } from "../src/network-rules.ts";
+import { buildDomainRules, parseDomainRules } from "../src/protocols/hilink/network-rules.ts";
 import { type IpRules, planIpRules, readIpChange, readIpRule } from "../src/network-rules.ts";
 import { buildIpRules, parseIpRules, securityOptions } from "../src/protocols/hilink/network-rules.ts";
 import { jsonToXml } from "../src/protocols/hilink/xml.ts";
@@ -93,5 +95,63 @@ describe("IP access lists", () => {
     const masked = JSON.stringify(lanForOutput(view, true));
     assert.ok(masked.includes(revision), "an opaque version can be passed back");
     for (const value of ["2001:db8:20::1", "2001:db8::1", input.lan, macAddress]) assert.equal(masked.includes(value), false);
+  });
+});
+
+describe("domain access lists", () => {
+  const row = { enabled: true, domain: "media.example.org", macAddresses: [macAddress] };
+  const limits = { perDevice: { allow: true, deny: true }, perRule: 16, total: 64, fuzzyAllow: false };
+  const before: DomainRules = { section: "domainFilter", mode: "deny", active: true, limit: 32, allow: [], deny: [], ...limits, revision };
+  const save = (rules: unknown[], mode = "deny") => readDomainChange({ mode, revision, rules });
+  const reply = (rows = [row], scoped = true, allow = false) => jsonToXml("response", { ...(allow ? { currentmode: 1 } : {}), ...buildDomainRules(rows, scoped) });
+
+  it("only accepts host names and bounded, distinct unicast targets", () => {
+    assert.deepEqual(readDomainRule({ ...row, domain: "Media.Example.ORG" }), row);
+    assert.deepEqual(readDomainRule({ domain: row.domain, enabled: false }).macAddresses, []);
+    for (const domain of ["", "http://example.org", "example.org/path", "example.org:443", "127.0.0.1", "localhost", ".example.org",
+      "xn--.example", "example..org", "-example.org", "a.3", "*.org", "a\n.example.org", "x".repeat(64) + ".org", "例子.测试"]) {
+      assert.throws(() => save([{ ...row, domain }]));
+    }
+    for (const macAddresses of [null, 1, [macAddress, macAddress], ["bad"], Array(17).fill(macAddress), [4]]) assert.throws(() => save([{ ...row, macAddresses }]));
+    assert.throws(() => save([row, { ...row, domain: "MEDIA.example.org" }]));
+    assert.throws(() => save([], "allow"));
+    assert.throws(() => save([{ ...row, enabled: false }], "allow"));
+    assert.throws(() => save([{ ...row, devices: [] }]));
+  });
+
+  it("writes the device container only when that list supports it and tolerates an empty container", () => {
+    const all = { ...row, macAddresses: [] };
+    const disabled = { ...row, domain: "quiet.example.org", enabled: false };
+    const xml = reply([row, disabled]);
+    assert.match(xml, /<value>media.example.org<\/value><status>1<\/status><devicemacs><devicemac>/);
+    assert.deepEqual(parseDomainRules(xml, "deny", true), { mode: "deny", rules: [row, disabled] });
+    assert.deepEqual(parseDomainRules(reply([all], true, true), "allow", true), { mode: "allow", rules: [all] });
+    assert.doesNotMatch(reply([all], false), /devicemacs/);
+    assert.deepEqual(parseDomainRules(reply([all], false), "deny", false)?.rules, [all]);
+    assert.throws(() => buildDomainRules([row], false));
+    assert.deepEqual(parseDomainRules("<response><urlfilters/></response>", "deny", false)?.rules, []);
+    for (const bad of [xml.replace("media.", "https://"), xml.replace("<status>1", "<status>2"), xml.replace("<urlfilter>", "<urlfilter><x/>"),
+      xml.replace("<devicemac>", "<unknown/>"), xml.replace("<devicemac>", "<devicemac><id/>"), xml.replace("<devicemac>", "<devicemac>x")]) {
+      assert.equal(parseDomainRules(bad, "deny", true), null);
+    }
+    assert.equal(parseDomainRules(xml, "deny", false), null);
+  });
+
+  it("applies separate firmware settings per list and checks device counts, protected devices and stale revisions", () => {
+    const features = "<response><url_whitelist_display>1</url_whitelist_display><url_devmac_enable>1</url_devmac_enable></response>";
+    const options = securityOptions(features, "<config><urlfilter><number>24</number><device_number>8</device_number><max_device_number>20</max_device_number></urlfilter></config>");
+    assert.deepEqual(options.domainFilter, { allow: true, limit: 24, perDevice: { allow: false, deny: true }, perRule: 8, total: 20, fuzzyAllow: false });
+    const check = (patch: Partial<DomainRules>, rules = [row], mode = "deny") => planDomainRules({ ...before, ...patch }, save(rules, mode), hosts);
+    assert.equal(check({}), true);
+    assert.equal(check({ deny: [row] }), false);
+    assert.equal(check({}, [{ ...row, macAddresses: [] }], "allow"), true);
+    for (const patch of [{ limit: 0 }, { revision: "" }, { perRule: 0 }, { total: 0 }, { perDevice: { deny: false, allow: true } }]) assert.throws(() => check(patch));
+    const own = { ...row, macAddresses: [hosts[0]!.macAddress] };
+    assert.throws(() => check({}, [own]), /protected/i);
+    assert.equal(check({}, [{ ...own, enabled: false }]), true);
+    assert.throws(() => checkDomainAccess(before, "allow", [], hosts));
+    assert.throws(() => checkDomainAccess(before, "deny", [row], []));
+    const masked = JSON.stringify(lanForOutput({ ...before, deny: [row], allow: [row] }, true));
+    assert.ok(!masked.includes(row.domain) && !masked.includes(macAddress));
   });
 });

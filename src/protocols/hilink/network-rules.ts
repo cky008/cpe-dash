@@ -1,10 +1,11 @@
-import { type IpRule, type ListMode, MAX_RULES, invalidRule, readIpRule } from "../../network-rules.ts";
+import { type DomainRule, readDomainRule, type IpRule, type ListMode, MAX_RULES, invalidRule, readIpRule } from "../../network-rules.ts";
 import { type TableNode, leaf, readTableXml, tableFields } from "./table-xml.ts";
 import { getXmlTag } from "./xml.ts";
 
 export const SECURITY_FEATURES = "/api/security/feature-switch";
 export const SECURITY_CONFIG = "/config/webuicfg/config.xml";
 export const IP_FILTERS = { deny: "/api/security/lan-ip-filter", allow: "/api/security/white-lan-ip-filter" };
+export const DOMAIN_FILTERS = { deny: "/api/security/url-filter", allow: "/api/security/white-url-filter" };
 
 /** A missing opt-in flag hides that option. Ignore unrelated firmware flags, never ambiguous switches. */
 export function securityOptions(xml: string, config: string) {
@@ -23,6 +24,11 @@ export function securityOptions(xml: string, config: string) {
   };
   const options = number("ipflt_anyone_para_enable", 3);
   return {
+    domainFilter: {
+      allow: !!number("url_whitelist_display"), limit: limit("urlfilter"), fuzzyAllow: !!number("url_trustlist_fuzz_match_enable"),
+      perDevice: { deny: !!number("url_devmac_enable"), allow: !!number("url_trustlist_devmac_enable") },
+      perRule: limit("urlfilter", "device_number", 16, 16), total: limit("urlfilter", "max_device_number", 64, 64),
+    },
     ipFilter: {
       allow: !!number("whitelist_display"), ipv6: !!number("ipv6_enable"),
       oneSide: !!(options & 1), ranges: !!(options & 2), limit: limit("lanipfilter"),
@@ -115,5 +121,25 @@ export function buildIpRules(mode: ListMode, rows: IpRule[]) {
       LanIPFilterSrcPreFix: a.prefix, LanIPFilterDestPreFix: b.prefix,
       LanIPFilterPolicy: mode === "deny" ? 1 : 0, LanIPFilterFlag: Number(v6), LanIPFilterLanMacAddress: r.macAddress,
     };
+  }) } };
+}
+
+export function parseDomainRules(xml: string, mode: ListMode, scoped: boolean) {
+  return parseFilterTable(xml, mode, "urlfilters", "urlfilter", node => {
+    const fields = tableFields(node, ["value", "status", "devicemacs"]);
+    const state = leaf(fields, "status");
+    if (!fields || (state !== "0" && state !== "1")) invalidRule("Unexpected domain rule");
+    const devices = fields.get("devicemacs");
+    if (devices && (!scoped || devices.text || devices.children.some(d => d.tag !== "devicemac" || d.children.length))) {
+      invalidRule("Unexpected device list");
+    }
+    return readDomainRule({ enabled: state === "1", domain: leaf(fields, "value"), macAddresses: devices?.children.map(d => d.text) ?? [] });
+  }, row => row.domain);
+}
+
+export function buildDomainRules(rules: DomainRule[], scoped: boolean) {
+  return { urlfilters: { urlfilter: rules.map(row => {
+    if (!scoped && row.macAddresses.length) invalidRule("This domain list cannot target individual devices");
+    return { value: row.domain, status: row.enabled ? "1" : "0", ...(scoped ? { devicemacs: { devicemac: row.macAddresses } } : {}) };
   }) } };
 }

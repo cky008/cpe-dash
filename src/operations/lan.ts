@@ -1,4 +1,4 @@
-import { IP_PROTOCOLS, LIST_MODES, MAX_RULES, readIpChange } from "../network-rules.ts";
+import { IP_PROTOCOLS, LIST_MODES, MAX_RULES, readDomainChange, readIpChange } from "../network-rules.ts";
 import { LAN_SECTIONS, readLanSection, readReservation } from "../lan-settings.ts";
 import type { OperationTable } from "./record.ts";
 
@@ -12,7 +12,7 @@ export const LAN_OPERATIONS = {
     rest: {
       method: "POST", path: "/api/lan-settings/refresh", group: "access",
       example: '{"section":"dhcp"}',
-      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 返回 IP 规则和保存所需的版本", en: "Read one LAN or security panel, including the version needed to save a rule list." },
+      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本", en: "Read one LAN or security panel, including the version needed to save a rule list." },
     },
     mcp: {
       tool: "get_lan_settings", title: "Read LAN Settings",
@@ -41,6 +41,31 @@ export const LAN_OPERATIONS = {
             wan: { type: "string", maxLength: 48, description: "Remote address of the same family. At least one address is required." },
             lanPorts: { type: "string", maxLength: 11, description: "Port or ascending start-end range. Omit for ICMP." },
             wanPorts: { type: "string", maxLength: 11, description: "Remote port or range. Omit for ICMP." }, macAddress: { type: "string", maxLength: 17, description: "Optional device selected for a single LAN IP." },
+          },
+        } },
+      },
+      required: ["revision", "mode", "rules"],
+    },
+  },
+  domainFilter: {
+    access: "write", permission: "access", actions: ["set_domain_filter"], input: readDomainChange,
+    rest: {
+      method: "POST", path: "/api/control/domain-filter", group: "access", needsState: true,
+      example: '{"revision":"<domainFilter.revision>","mode":"deny","rules":[{"enabled":true,"domain":"media.example.org","macAddresses":["02:00:5E:10:00:03"]}],"confirm":true}',
+      summary: { "zh-CN": "替换并选用一份域名过滤表。先读 domainFilter，保留原有条目及其适用设备", en: "Replace and select one domain list. Read domainFilter first and preserve other entries and their devices." },
+    },
+    mcp: {
+      tool: "set_domain_filter", title: "Edit Domain Filters",
+      description: "Replace and select one complete domain list. Read domainFilter first. Ask the owner about mode and device scope. Never send masked data. An empty device list applies to all.",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      properties: {
+        revision: REVISION, mode: MODE,
+        rules: { type: "array", maxItems: MAX_RULES, description: "Every row in this mode, including disabled ones.", items: {
+          type: "object", additionalProperties: false, required: ["enabled", "domain"], properties: {
+            enabled: { type: "boolean", description: "Whether the router should apply this row." },
+            domain: { type: "string", maxLength: 253, description: "A bare domain name such as media.example.org. No URL scheme, path, wildcard or IP address." },
+            macAddresses: { type: "array", maxItems: 16, description: "Only where supported. Omitted or empty applies to all devices.",
+              items: { type: "string", maxLength: 17, description: "One unicast MAC address." } },
           },
         } },
       },

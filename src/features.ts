@@ -109,6 +109,7 @@ export const FEATURES = {
   ussd: { access: "write", column: "ussd", actions: ["send_ussd"], cellular: true , agentTest: true },
   dhcpReservation: { access: "write", column: "lan", part: { zh: "固定 IP", en: "DHCP reservations" }, actions: ["set_dhcp_reservation"], later: true, agentTest: true },
   ipFilter: { access: "write", column: "lan", part: { zh: "IP 地址过滤", en: "IP filtering" }, actions: ["set_ip_filter"], later: true, agentTest: true },
+  domainFilter: { access: "write", column: "lan", part: { zh: "域名过滤", en: "Domain filtering" }, actions: ["set_domain_filter"], later: true, agentTest: true },
 } as const satisfies Readonly<Record<string, FeatureRecord>>;
 
 type Registry = typeof FEATURES;

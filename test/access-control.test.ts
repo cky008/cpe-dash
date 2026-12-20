@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
 import { redactAccessControl } from "../src/redact.ts";
 import { newWriteCheck } from "../src/device-access.ts";
-import { readIpChange } from "../src/network-rules.ts";
+import { readDomainChange, readIpChange } from "../src/network-rules.ts";
 import { applySecurityRules } from "../src/drivers/huawei/security-rules.ts";
 import { applyReservation, fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
 import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
@@ -402,6 +402,55 @@ describe("IP lists in the driver", () => {
       } else {
         assert.equal((await save).verified, false);
         assert.equal(check.readback, fault === "unreadable" ? "unknown" : "mismatch");
+        assert.equal(writes(path).length, 1);
+      }
+    }
+  });
+});
+
+describe("domain lists in the driver", () => {
+  const path = "/api/security/url-filter";
+  const ctx = { requesterIp: "192.168.8.20" };
+  const row = { domain: "media.example.org", enabled: true, macAddresses: [PHONE] };
+  it("reads flags at save time and verifies the selected list without losing a disabled rule or changing switches", async () => {
+    const { cpe, run, writes } = setup(undefined, true);
+    const before = await run(s => fetchLanSettings(s, "domainFilter"));
+    assert.ok(before?.section === "domainFilter" && before.allow && before.perDevice.deny && !before.active);
+    const send = (rules: unknown[], revision: string, mode = "deny") => run(s => applySecurityRules(s, newWriteCheck(), readDomainChange({ revision, mode, rules }), ctx));
+    await assert.rejects(send([{ ...row, macAddresses: [LAPTOP] }], before.revision), /protect/i);
+    assert.equal((await send([], before.revision)).changed, false);
+    const saved = await send([{ ...row, enabled: false }], before.revision);
+    assert.ok(saved.settings?.section === "domainFilter" && saved.verified);
+    const allowed = await send([row], saved.settings.revision, "allow");
+    assert.ok(allowed.settings?.section === "domainFilter" && allowed.settings.mode === "allow" && allowed.verified);
+    assert.equal(allowed.settings.deny[0]?.enabled, false);
+    assert.equal(writes(path).length, 1);
+    assert.equal(writes("/api/security/white-url-filter").length, 1);
+    assert.equal(writes("/api/security/firewall-switch").length, 0);
+    cpe.router.lan.flags = "";
+    await assert.rejects(send([row], allowed.settings.revision), CpeControlValidationError);
+  });
+
+  it("refuses an ambiguous domain GET and never retries a write if its reply differs", async () => {
+    for (const fault of ["bad", "mismatch", "unreadable"]) {
+      let reads = 0;
+      const { run, writes } = setup((p, m) => {
+        if (p !== path || m !== "GET") return;
+        reads++;
+        if (reads === 2 && fault === "bad") return { body: "<response><urlfilters/><unknown/></response>" };
+        if (reads === 3 && fault === "unreadable") return "transport";
+        if (reads === 3) return { body: "<response><urlfilters/></response>" };
+      }, true);
+      const before = await run(s => fetchLanSettings(s, "domainFilter"));
+      assert.ok(before?.section === "domainFilter");
+      const check = newWriteCheck();
+      const save = run(s => applySecurityRules(s, check, readDomainChange({ revision: before.revision, rules: [row], mode: "deny" }), ctx));
+      if (fault === "bad") {
+        await assert.rejects(save, CpeControlValidationError);
+        assert.equal(writes(path).length, 0);
+      } else {
+        assert.equal((await save).verified, false);
+        assert.equal(check.readback, fault === "mismatch" ? "mismatch" : "unknown");
         assert.equal(writes(path).length, 1);
       }
     }

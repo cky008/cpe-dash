@@ -28,6 +28,7 @@ async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
 export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection): Promise<LanSettings | null> {
   switch (section) {
     case "dhcp": return dhcp(session);
+    case "domainFilter":
     case "ipFilter": return readSecurityRules(session, section);
   }
 }

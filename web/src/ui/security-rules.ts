@@ -1,5 +1,6 @@
 import type { LanChangeResponse, WriteFeature } from "../../../src/api-contract.ts";
-import { IP_PROTOCOLS, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
+import { normalizeMac } from "../../../src/access-state.ts";
+import { IP_PROTOCOLS, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
 import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
@@ -36,7 +37,8 @@ interface RuleEditor<T extends { enabled: boolean }> {
   active: boolean | null;
   note: string;
   describe: (row: T) => string;
-  form: (row: T | undefined) => { view: HTMLElement; read: () => T };
+  risk?: (mode: ListMode, rows: T[]) => string;
+  form: (row: T | undefined, mode: ListMode) => { view: HTMLElement; read: () => T };
   prepare: (mode: ListMode, rows: T[]) => () => Promise<LanChangeResponse>;
 }
 
@@ -49,11 +51,11 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEdito
   let mode = opts.mode;
   let rows = opts[mode]!.slice();
   const reset = (next: ListMode) => { mode = next; rows = opts[mode]!.slice(); draw(); };
-  const error = () => ctx.toast(t("lan.invalid"), "error");
+  const error = () => ctx.toast(t(opts.feature === "domainFilter" ? "lan.domainInvalid" : "lan.invalid"), "error");
   const edit = (index: number) => {
     const row = rows[index];
     if (row && ctx.privacy.isMasked("topology")) { ctx.toast(t("lan.revealFirst"), "warning"); return; }
-    const form = opts.form(row);
+    const form = opts.form(row, mode);
     const stage = () => {
       try { rows[index] = form.read(); }
       catch { error(); return; }
@@ -66,7 +68,7 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEdito
     const dirty = JSON.stringify(rows) !== JSON.stringify(opts[mode]);
     const switching = mode !== opts.mode;
     const saveLabel = t(switching ? "lan.saveMode" : "lan.save");
-    const risk = t(mode === "allow" ? "lan.allowRisk" : "lan.denyRisk");
+    const risk = opts.risk?.(mode, rows) ?? t(mode === "allow" ? "lan.allowRisk" : "lan.denyRisk");
     const details = `${rows.length} / ${opts.limit} ${t("lan.count")}`;
     const tab = (m: ListMode) => {
       const b = button(m, label(m), () => reset(m), m === mode ? "btn-neutral" : "btn-ghost");
@@ -163,6 +165,46 @@ export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
       const { revision } = state;
       readIpChange({ revision, mode, rules });
       return () => ctx.api.ipFilter({ mode, rules, revision, confirm: true });
+    },
+  });
+}
+
+export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
+  const { ctx } = panel;
+  const { t } = ctx;
+  const masked = ctx.privacy.isMasked("topology");
+  const devices = new Map<string, string>();
+  for (const host of ctx.store.state.topology?.hosts ?? []) {
+    const mac = normalizeMac(host.macAddress);
+    if (mac) devices.set(mac, host.displayName);
+  }
+  const label = (mac: string) => [devices.get(mac), displayValue("mac", mac, masked)].filter(Boolean).join(" · ");
+  return editor(panel, {
+    ...state, feature: state.section, note: t("lan.domainNote"),
+    risk: (mode, rows) => [t(mode === "allow" ? "lan.domainRisk" : "lan.domainBlock"),
+      mode === "allow" && state.fuzzyAllow && t("lan.fuzzy"), rows.some(r => r.enabled && !r.macAddresses.length) && t("lan.global")].filter(Boolean).join(" "),
+    describe: row => (masked ? "••••" : row.domain) + "\n" + (row.macAddresses.map(label).join("\n") || t("lan.allDevices")),
+    form: (row, mode) => {
+      const domain = textField("domain", row?.domain ?? "", 253);
+      const view = h("div", { class: "space-y-3" }, muted(t("lan.domainNote")), field(t("lan.domain"), domain));
+      const selected = new Set(row?.macAddresses ?? []);
+      if (state.perDevice[mode]) {
+        const choices = h("fieldset", { class: "space-y-1" }, h("legend", { class: "font-medium" }, t("lan.devices")),
+          muted(t("lan.domainAll")), muted(t("lan.limits") + " · " + state.perRule + " / " + state.total));
+        for (const mac of new Set([...selected, ...devices.keys()])) {
+          const check = h("input", { class: "checkbox checkbox-sm", attrs: { type: "checkbox", name: "target" } });
+          check.checked = selected.has(mac);
+          check.addEventListener("change", () => { if (check.checked) selected.add(mac); else selected.delete(mac); });
+          choices.append(h("label", { class: "flex items-center gap-2 py-1 cursor-pointer" }, check, h("span", { class: "text-xs break-all" }, label(mac))));
+        }
+        view.append(choices);
+      } else view.append(muted(t("lan.allDevices")));
+      return { view, read: () => readDomainRule({ enabled: row?.enabled ?? true, domain: domain.value.trim(), macAddresses: [...selected] }) };
+    },
+    prepare: (mode, rules) => {
+      const { revision } = state;
+      readDomainChange({ revision, mode, rules });
+      return () => ctx.api.domainFilter({ mode, rules, revision, confirm: true });
     },
   });
 }

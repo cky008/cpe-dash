@@ -45,6 +45,7 @@ describe("Token permissions", () => {
       ["POST", "/api/session/reset-breaker", "control"],
       ["POST", "/api/control/firewall-device-access", "access"],
       ["POST", "/api/control/ip-filter", "access"],
+      ["POST", "/api/control/domain-filter", "access"],
       ["POST", "/api/control/dhcp-reservation", "access"],
       ["POST", "/api/control/firewall-mac-filter", "access"],
       ["POST", "/api/control/wifi-access", "access"],

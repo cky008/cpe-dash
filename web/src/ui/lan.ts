@@ -7,7 +7,7 @@ import { DASH } from "../core/format.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
 import { revealButton, sensitive } from "./sensitive.ts";
-import { ipPanel } from "./security-rules.ts";
+import { domainPanel, ipPanel } from "./security-rules.ts";
 import { kv, runBusy } from "./widgets.ts";
 
 /** One explicit read per panel. Closing the drawer discards the device's settings. */
@@ -122,7 +122,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       h("div", { class: "flex-1 overflow-y-auto px-5 py-4 space-y-3 text-sm", attrs: { "aria-live": "polite" } },
         sections.length > 1 ? tabs : title(t(`lan.${section}`)),
         state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t("dev.unavailable")) :
-          state.section === "dhcp" ? dhcp(state) : ipPanel(panel, state))),
+          state.section === "dhcp" ? dhcp(state) : state.section === "ipFilter" ? ipPanel(panel, state) : domainPanel(panel, state))),
       modalBackdrop(t("common.close")));
   };
   const privacy = ctx.privacy.onChange(render);

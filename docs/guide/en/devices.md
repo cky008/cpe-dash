@@ -34,6 +34,14 @@ Reserve the device’s address first so that a lease change cannot block the wro
 - Enter an address or pick a connected device. The router decides whether you can use IPv4 ranges, IPv6 prefixes or leave one address blank. Enter a single port or range. ICMP has no ports.
 - Both the firewall and IP filter switches must be on. Saving leaves the switches alone. If someone else changed the list, refresh and check their edits first. The H168-383 still needs an attended check.
 
+## Filter by domain
+
+Open **Connected devices → LAN & security → Domain filters** and enter a domain such as `media.example.org`. Leave out the scheme, port and path. The block list blocks the domains it names. Before selecting the allow list, check that you can still reach any services you use to manage the router. Matching depends on the router.
+
+Where available, select one or more devices. **An empty selection applies the rule to every device.** The two lists may have different device options. Check the mode and scope before saving, then check the result. Both the firewall and its domain filter must be enabled separately.
+
+The write follows the router’s management page and awaits a hardware check.
+
 ## Pause Internet access for a device
 
 Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.

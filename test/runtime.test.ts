@@ -986,6 +986,49 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("keeps scoped domain rules behind the same access permission, redaction and activation checks", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      const path = "/api/security/url-filter";
+      const route = "control/domain-filter";
+      const call = (name: string, args: Record<string, unknown>) => mcp("tools/call", { name, arguments: args });
+      assert.equal(stack.scheduler.device.writeState("domainFilter"), "enabled");
+      const read = await post("lan-settings/refresh", { section: "domainFilter" });
+      const { settings } = await read.json() as { settings: { revision: string } };
+      const rule = { enabled: true, domain: "media.example.org", macAddresses: ["00:00:5E:00:53:03"] };
+      const save = { mode: "deny", revision: settings.revision, rules: [rule], confirm: true };
+      const n = cpe.stats.challengeCalls;
+      assert.equal((await post(route, { ...save, confirm: false })).status, 400);
+      assert.equal((await post(route, { ...save, rules: [{ ...rule, domain: "https://example.org" }] })).status, 400);
+      assert.equal(cpe.stats.challengeCalls, n);
+      const output = await (await post(route, save)).text();
+      assert.match(output, /"verified":true/);
+      assert.doesNotMatch(output, /media.example|00:00:5E:00:53:03/);
+      const revision = (JSON.parse(output) as { settings: { revision: string } }).settings.revision;
+      const view = await call("get_lan_settings", { section: "domainFilter" });
+      assert.doesNotMatch(view, /media.example|00:00:5E:00:53:03/);
+      assert.ok(view.includes(revision));
+      assert.equal(cpe.count(path, "POST"), 1);
+      const activate = () => post("control/security", { firewall: { mainSwitch: true, urlFilterSwitch: true }, confirm: true });
+      cpe.router.lan.domains.mode = 1;
+      assert.equal((await activate()).status, 400);
+      cpe.router.lan.domains.mode = 0;
+      const clear = { mode: "deny", revision, rules: [] };
+      assert.match(await call("set_domain_filter", clear), /CONFIRMATION_REQUIRED/);
+      assert.match(await call("set_domain_filter", { ...clear, confirm: true }), /"verified":true/);
+      assert.equal(cpe.count(path, "POST"), 2);
+      assert.equal((await activate()).status, 200);
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "domainFilter" }]);
+      const sessions = cpe.stats.challengeCalls;
+      assert.equal((await post(route, save)).status, 409);
+      assert.equal(cpe.stats.challengeCalls, sessions);
+    } finally { await close(); }
+  });
+
   it("checks dormant IP rules and explicit opt-outs before any combined switch write", async () => {
     const { cpe, stack, base, close } = await startAccessStack({}, true);
     try {

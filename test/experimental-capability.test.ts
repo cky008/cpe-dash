@@ -101,6 +101,7 @@ describe("experimental capability: the probe", () => {
         "/api/system/HostInfo",
         "/api/security/feature-switch",
         "/api/security/lan-ip-filter",
+        "/api/security/url-filter",
         "/api/dhcp/settings",
         "/api/dhcp/static-addr-info",
       ]
@@ -180,6 +181,7 @@ describe("experimental capability: the probe", () => {
 });
 
 const LAN_ANSWERS = {
+  "/api/security/url-filter": "<response><urlfilters/></response>",
   "/api/security/feature-switch": "<response><ipv6_enable>1</ipv6_enable></response>",
   "/api/security/lan-ip-filter": "<response><IPFilters/></response>",
   "/api/dhcp/settings": "<response><DhcpIPAddress/><DhcpLanNetmask/><DhcpStatus>1</DhcpStatus></response>",
@@ -230,7 +232,7 @@ describe("experimental capability: evidence per write", () => {
     // Huawei's facts give each of its generic writes a sign, and no other write one
     const signed = Object.keys(ROUTER_FAMILY_FACTS.huawei.probe ?? {});
     assert.deepEqual(signed, [
-      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "dhcpReservation", "ipFilter", "firewallMacFilter", "accessControl",
+      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "dhcpReservation", "ipFilter", "domainFilter", "firewallMacFilter", "accessControl",
       "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ]);
     assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes].sort(), [...signed].sort());

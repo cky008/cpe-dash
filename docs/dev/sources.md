@@ -1168,3 +1168,7 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 ### IP 地址过滤
 
 依据是 HiLink 管理页的 IP 过滤表单、IPv4 黑名单的添加、清空和回读。管理页读 `/api/security/feature-switch` 决定白名单、IPv6 和地址输入选项，从 `/config/webuicfg/config.xml` 的 `lanipfilter/number` 读取条数上限。未给上限时取 16，最多 32 条。白名单及模式切换、IPv6、通配符、地址范围的写法来自页面逻辑，仍待逐项实测。清单见[现场核对](access-verification.md)。
+
+### 域名过滤
+
+HiLink 管理页的「域名过滤」读取 `/api/security/url-filter` 和 `/api/security/white-url-filter`。空表和 `currentmode` 有读数依据。**写入只依据管理页的表单和提交逻辑，未核对过真机写入**。模式、限额和设备范围分别取自 `security/feature-switch` 与 `webuicfg/config.xml`。页面选择接口来切换模式，需要专门核对两份名单是否保留。

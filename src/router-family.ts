@@ -176,6 +176,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     writes: [
       "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite", "dhcpReservation",
       "ipFilter",
+      "domainFilter",
       "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ],
     networkModes: ["auto", "lte", "nr_sa"],
@@ -184,6 +185,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     lan: {
       dhcp: { any: [{ path: "/api/dhcp/settings" }, { path: "/api/dhcp/static-addr-info" }] },
       ipFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }] },
+      domainFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }] },
     },
     probe: {
       // `net/net-mode-list` advertises LTE bands, and `net/net-mode` has what the write sends back
@@ -203,6 +205,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
       dhcpReservation: { all: [{ path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask", "DhcpStatus"] }, { path: "/api/dhcp/static-addr-info" }, { path: "/api/system/HostInfo" }] },
       ipFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }, { path: "/api/system/HostInfo" }] },
+      domainFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }, { path: "/api/system/HostInfo" }] },
       firewallMacFilter: { enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },
       accessControl: { all: [{ path: "/api/wlan/multi-macfilter-settings-ex", tags: ["enable", "wifimacfilterstatus"] }, { path: "/api/system/HostInfo" }] },
       // `device/control` is in the module of `device/information`

@@ -553,6 +553,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["domainFilter"],
+    zh: "域名过滤需要安全菜单、域名规则表和设备列表，按设备设置和白名单由路由器决定",
+    en: "domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list",
+  },
+  {
+    family: "huawei",
     features: ["firewallMacFilter"],
     zh: "识别时要读到设备列表，且路由器报告支持防火墙 MAC 过滤。总开关和 MAC 过滤开关都打开后名单才生效",
     en: "requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect",

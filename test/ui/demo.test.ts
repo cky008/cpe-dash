@@ -93,6 +93,17 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("scopes a domain to one device in the lab and reads it back through the normal route", async () => {
+    const page = await open("?router=security");
+    const read = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "domainFilter" }));
+    const settings = read.json["settings"] as { revision: string };
+    const result = await page.evaluate<Answer>(api("POST", "/api/control/domain-filter", {
+      mode: "deny", revision: settings.revision, rules: [{ enabled: false, domain: "media.example.org", macAddresses: ["02:00:5E:10:00:02"] }], confirm: true,
+    }));
+    assert.equal(result.json["verified"], true);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("uses the same versioned IP tables on the offline security router", async () => {
     const page = await open("?router=security");
     const read = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "ipFilter" }));

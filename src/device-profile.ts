@@ -49,6 +49,7 @@ export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/system/HostInfo",
   "/api/security/feature-switch",
   "/api/security/lan-ip-filter",
+  "/api/security/url-filter",
   "/api/dhcp/settings",
   "/api/dhcp/static-addr-info",
 ] as const;

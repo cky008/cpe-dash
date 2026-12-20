@@ -127,6 +127,7 @@ const SWITCH_SCOPE_KEYS: Readonly<Partial<Record<DeviceFeature, SettingsTextKey>
   antenna: "exp_scope_antenna",
   dhcpReservation: "exp_scope_dhcpReservation",
   ipFilter: "exp_scope_ipFilter",
+  domainFilter: "exp_scope_domainFilter",
   firewallMacFilter: "exp_scope_firewallMacFilter",
   accessControl: "exp_scope_accessControl",
   smsWrite: "exp_scope_smsWrite",

@@ -511,6 +511,45 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("edits domain lists by device without expanding a scoped rule to the entire household", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const act = async (id: string) => {
+        await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
+        await page.click(btn(id));
+      };
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      await act("domainFilter");
+      await act("add");
+      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'library.example.org'; true");
+      await page.evaluate("[...document.querySelectorAll('#lanDialog label')].find(l => l.textContent.includes('studio-mac')).querySelector('input').click();true");
+      await act("stage");
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "domain confirmation");
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click("#confirmOk");
+      await until(() => cpe.router.lan.domains.deny.includes("library.example.org"), "submitted domain");
+      assert.ok(cpe.router.lan.domains.deny.includes("<devicemac>"));
+      assert.equal(cpe.router.firewall.urlFilter, 0);
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "domain list verified");
+      await act("allow");
+      await act("add");
+      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'other.example.org'; true");
+      await act("stage");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "allow-list confirmation");
+      await page.click("#confirmCancel");
+      assert.equal(cpe.count("/api/security/white-url-filter", "POST"), 0);
+      assert.equal(cpe.router.lan.domains.mode, 0);
+    } finally { await d.close(); }
+  });
+
   it("edits IP rules on a phone, keeps mode selection local and confirms each replacement", async () => {
     const d = await world({ scenario: "security" });
     try {

@@ -71,6 +71,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
   { tool: "unlock_rf_locks", features: ["bandLock"] },
   { tool: "set_dhcp_reservation", features: ["dhcpReservation"] },
   { tool: "set_ip_filter", features: ["ipFilter"] },
+  { tool: "set_domain_filter", features: ["domainFilter"] },
   { tool: "set_device_firewall_access", features: ["firewallMacFilter"] },
   { tool: "set_firewall_mac_filter", features: ["firewallMacFilter"] },
   { tool: "set_security_switches", features: ["securitySwitches"] },
@@ -103,6 +104,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
 export const AGENT_TEST_ASK_FIRST: ReadonlySet<AgentTestFeature> = new Set<AgentTestFeature>([
   "dhcpReservation",
   "ipFilter",
+  "domainFilter",
   "firewallMacFilter",
   "reconnect",
   "reboot",
