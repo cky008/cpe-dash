@@ -717,7 +717,7 @@ export interface AccessControlEndpointResponse {
 export interface AccessControlChangeResponse {
   ok: true;
   accessControl: AccessControlSnapshot | null;
-  /** `false` when the router already was in the requested state (nothing written). */
+  /** `false` when already there, or a firewall write could not be verified. */
   changed: boolean;
   /** False if the router accepted the request but the read-back could not confirm it. */
   verified?: boolean;
@@ -927,6 +927,11 @@ export interface WifiDeviceAccessRequest {
   name?: string;
   confirm: true;
 }
+
+/** A policy change replaces the entire firewall table. An edit keeps the live policy. */
+export type FirewallMacFilterRequest =
+  | { mode: "deny" | "allow"; entries: MacFilterEntry[]; confirm: true }
+  | { expectedPolicy?: "deny" | "allow"; add?: MacFilterEntry[]; remove?: string[]; confirm: true };
 
 /** `mode` (with optional `entries`) switches the filter; otherwise `add` / `remove` edit the active list. */
 export interface WifiMacFilterRequest {

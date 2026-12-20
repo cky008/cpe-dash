@@ -131,7 +131,7 @@ export interface RouterBackend {
   autoReconnect(summary: (outcome: WanRepairOutcome) => ControlSummary | null): Promise<WanRepairOutcome>;
   setMobileData(enabled: boolean, summary: ControlSummary): Promise<{ mobileDataEnabled: boolean }>;
   /** UPnP, DMZ and the firewall switches (checked before queueing). */
-  setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary): Promise<void>;
+  setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary, ctx: AccessRequestContext): Promise<void>;
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: ControlSummary): Promise<{ mloEnable: boolean; dbhoEnable: boolean }>;
   setAntennaMode(mode: AntennaModeName, summary: ControlSummary): Promise<{ mode: AntennaModeName; rawCode: number }>;
   /**
@@ -336,8 +336,8 @@ export class SessionBackend implements RouterBackend {
     return this.#write("set_mobile_data", (session, write) => session.setMobileData(enabled, write), summary);
   }
 
-  setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary): Promise<void> {
-    return this.#write("set_security_switches", (session, write) => session.setSecuritySwitches(command, write), summary);
+  setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary, ctx: AccessRequestContext): Promise<void> {
+    return this.#write("set_security_switches", (session, write) => session.setSecuritySwitches(command, write, ctx), summary);
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: ControlSummary): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {

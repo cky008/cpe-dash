@@ -30,7 +30,7 @@ import {
  */
 
 /** The router the demo opens on: the H168-383, another Huawei model (`?router=other`), a ZTE one (`?router=zte`) or a D-Link one (`?router=dlink`). */
-export type DemoWorld = "verified" | "other" | "zte" | "dlink";
+export type DemoWorld = "security" | "verified" | "other" | "zte" | "dlink";
 
 const DAY_MS = 86_400_000;
 /** When the first one-time code arrives, then how often another does. */
@@ -61,7 +61,7 @@ function routerOf(world: DemoWorld, opts: DemoWorldOptions): { router: DemoRoute
   if (world === "other") return { router: createUnverifiedDemoRouter(opts), url: "http://192.168.8.1", family: "huawei" };
   if (world === "zte") return { router: createZteDemoRouter(opts), url: ZTE_DEMO_URL, family: "zte-goform" };
   if (world === "dlink") return { router: createDlinkDemoRouter(opts), url: DLINK_DEMO_URL, family: "dlink" };
-  return { router: createDemoRouter(opts), url: "http://192.168.8.1", family: "huawei" };
+  return { router: createDemoRouter({ ...opts, security: world === "security" }), url: "http://192.168.8.1", family: "huawei" };
 }
 
 /** Telegram as the household left it: the owner's chat and a family group linked with /auth (one of .env's chats besides). */

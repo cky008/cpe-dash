@@ -85,7 +85,7 @@ export interface RouterSession {
   reconnect(write: WriteContext): Promise<{ reconnecting: true; requestedAtIso: string }>;
   autoReconnect(write: WriteContext): Promise<WanRepairOutcome>;
   setMobileData(enabled: boolean, write: WriteContext): Promise<{ mobileDataEnabled: boolean }>;
-  setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext): Promise<void>;
+  setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void>;
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }>;
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult>;

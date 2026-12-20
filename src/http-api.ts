@@ -278,7 +278,7 @@ export class FengSuiApi {
         exchange.sendJson(404, { ok: false, errorCode: "NOT_FOUND", message: `Unknown POST endpoint ${pathname}` });
         return;
       }
-      exchange.sendJson(200, await runAsActor(caller.actor, () => runOperation(this.#handlers, op, body, { ...call, confirm: body["confirm"] === true })));
+      exchange.sendJson(200, await runAsActor(caller.actor, () => runOperation(this.#handlers, op, body, { ...call, confirm: body["confirm"] === true }), caller.clientIp));
     } catch (err) {
       const [status, envelope] = this.#refusal(err);
       exchange.sendJson(status, envelope);

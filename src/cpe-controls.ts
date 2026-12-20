@@ -30,7 +30,7 @@ import {
   verifyLockState,
 } from "./cpe-domain.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
-import { currentActor } from "./audit-log.ts";
+import { currentActor, currentRequesterIp } from "./audit-log.ts";
 import { UssdAgentGuard } from "./ussd-agent-guard.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import { type I18nKey, t } from "./i18n.ts";
@@ -247,8 +247,15 @@ export class CpeControlService {
   /** Apply the switches, then re-read the full settings in a second read session (`null` if skipped). */
   async setSecuritySwitches(command: SecurityUpdateCommand): Promise<RouterSettingsSnapshot | null> {
     validateSecurityUpdateCommand(command);
-    await this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"));
-    return await this.monitor.refreshSettings({ ignoreCooldown: true });
+    await this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { requesterIp: currentRequesterIp() });
+    const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });
+    const cached = command.firewall && this.monitor.getCachedAccessControl()?.firewallMacFilter;
+    if (cached) {
+      this.monitor.patchCachedAccessControl({ firewallMacFilter: {
+        ...cached, mainSwitch: settings?.firewall.mainSwitch ?? null, macFilterSwitch: settings?.firewall.macFilterSwitch ?? null,
+      } });
+    }
+    return settings;
   }
 
   async setWifi7Settings(input: {

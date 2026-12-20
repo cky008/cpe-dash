@@ -31,9 +31,13 @@ const UNSAFE_IN_CODE: Readonly<Record<string, string>> = { "<": "\\u003C", ">": 
 /** A string as a JS literal inside a page expression: JSON, plus escapes for what JSON leaves raw (CodeQL js/bad-code-sanitization). */
 const literal = (value: string): string => JSON.stringify(value).replace(/[<>/\u2028\u2029]/g, (c) => UNSAFE_IN_CODE[c] ?? c);
 
-async function world(opts: { scenario?: "unverified"; telegram?: boolean } = {}): Promise<DemoDaemon> {
+async function world(opts: { scenario?: "unverified" | "security"; telegram?: boolean } = {}): Promise<DemoDaemon> {
   const demo = await startDemoDaemon({ port: 0, token: TOKEN, ...opts });
   if (opts.scenario === "unverified") await demo.stack.monitor.identifyDevice();
+  if (opts.scenario === "security") {
+    await until(() => demo.stack.monitor.getDeviceProbe() !== null, "model identification");
+    await demo.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+  }
   // The controls drawer waits for the router's settings; another model may lack some reads
   const reads = [demo.stack.monitor.refreshSettings({ ignoreCooldown: true }), demo.stack.monitor.refreshNeighbors({ ignoreCooldown: true })];
   if (opts.scenario === "unverified") await Promise.allSettled(reads);
@@ -505,6 +509,60 @@ describe("the console in a browser", () => {
     assert.deepEqual(seen.faded, [], "nothing in the row is faded");
     assert.notEqual(seen.name, seen.online, "the name is quieter than an online device's");
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
+  });
+
+  it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const row = (name: string) => "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes(" + literal(name) + "))";
+      const clickRow = async (name: string) => page.evaluate(row(name) + ".lastElementChild.querySelector('button').click(); true");
+      const confirm = async (text: RegExp) => {
+        await page.waitUntil(isOpen("confirmDialog"), "a confirmation");
+        assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), text);
+        await page.click("#confirmOk");
+        await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+      };
+      const panel = "#accessDialog [data-section=firewall]";
+      await page.waitUntil(row("studio-mac") + "?.lastElementChild.textContent.includes('Block internet')", "wired internet control", 4000);
+      assert.equal(await page.evaluate<boolean>(row("nas-ds923") + ".lastElementChild.querySelector('button').disabled"), true);
+      await clickRow("studio-mac");
+      await confirm(/not in effect/i);
+      await until(() => cpe.router.firewallList.rows.length === 1, "one firewall entry");
+      assert.equal(cpe.router.firewall.macFilter, 0, "editing a list never flips the switch");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('studio-mac')", "firewall list");
+      const content = await page.evaluate<string>("document.getElementById('accessDialog').textContent");
+      assert.ok(content.indexOf("Block internet") < content.indexOf("Wi-Fi access list"), content);
+      await page.click(panel + " [data-enable=macFilterSwitch]");
+      await confirm(/firewall/i);
+      await until(() => cpe.router.firewall.macFilter === 1, "enforcement on");
+      await page.waitUntil(row("studio-mac") + ".textContent.includes('Internet blocked')", "firewall badge");
+      await closeDialogs(page);
+      await clickRow("studio-mac");
+      await confirm(/restore/i);
+      await until(() => cpe.router.firewallList.rows.length === 0, "restored");
+      await clickRow("tablet-upstairs");
+      await confirm(/reconnect/i);
+      await until(() => cpe.router.firewallList.rows.length === 1, "wireless firewall entry");
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 3);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);
+      await page.viewport(PHONE);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil("document.querySelector('" + panel + " details') !== null", "local access history");
+      await page.click(panel + " details summary");
+      assert.match(await page.evaluate<string>("document.querySelector('" + panel + " details').textContent"), /studio-mac/);
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click(panel + " [data-policy=allow]");
+      await page.click(panel + " [data-apply=allow]");
+      await confirm(/only|unlisted/i);
+      await until(() => cpe.router.firewallList.policy === "1", "allow mode");
+      await closeDialogs(page);
+      await page.waitUntil(row("studio-mac") + ".lastElementChild.textContent.includes('allow list')", "no block button in allow mode");
+      assert.equal(await page.evaluate<boolean>(row("studio-mac") + ".lastElementChild.querySelector('button') === null"), true);
+    } finally { await d.close(); }
   });
 
   it("tells wired devices, Wi-Fi devices and devices on a Mesh node's Wi-Fi apart for the Wi-Fi list", async () => {

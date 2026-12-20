@@ -6,7 +6,7 @@ section: Use FengSui
 order: 9
 ---
 
-FengSui uses the router's built-in Wi-Fi MAC filtering and parental controls. This is the same list found under Device Management on the router's own web page, so changes made on either side stay in sync.
+FengSui can manage internet access, Wi-Fi access and time rules separately. The options depend on your router.
 
 ![Connected devices and access control](../../screenshots/topology-access.webp)
 
@@ -22,14 +22,15 @@ Turn on "Show offline" to view devices that are currently offline.
 
 ## Pause Internet access for a device
 
-Clicking "Block" next to a Wi-Fi device adds it to the router's Wi-Fi blocklist, disconnecting it immediately. Blocked devices remain in the list; click "Restore" to reconnect them.
+Choose **Block internet** in Connected devices. This adds a wired or wireless device to the firewall deny list. The device can still reach your router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router. **Restore** removes just this restriction. Wi-Fi access and time rules still apply.
 
-A wired device's row has no such button. It says "Wired: the Wi-Fi list can't block it" instead: the Wi-Fi list only decides who may join Wi-Fi, so a device on a cable is not affected.
+Open **Access control → Block internet (firewall MAC filter)** to see the list.
 
-A device on the Wi-Fi of a Mesh node (for example another Huawei router plugged into one of the router's LAN ports) keeps its button, but the confirmation says that whether the list reaches it depends on whether the node takes over the router's list, which we have not checked on a real device yet.
+- Both the firewall and its [MAC filter](router-switches.md#fw-mac) must be on. Editing the list leaves both switches alone.
+- Deny mode blocks active entries. Allow mode lets only active entries through. In allow mode, edit the list in the panel. Switching modes replaces the entire list, so check the selection before confirming.
+- Choose a device or enter its MAC address. The limit is 32 entries. FengSui encrypts local labels and recent changes. The router receives only the addresses and their active flags.
 
-> [!NOTE]
-> You can currently pause only Wi-Fi devices. For wired devices, use the router's own web page: Security → MAC address filter (the [firewall MAC filter](router-switches.md#fw-mac)). The router firmware provides no API for per-device rate limiting, so FengSui does not offer rate limiting either.
+On a router with just the Wi-Fi access list, **Block** disconnects a Wi-Fi device. For wired devices, use Security → MAC address filter on the router's page. The H168-383 is still awaiting an attended check of this feature. A Mesh node may have its own Wi-Fi list. We have yet to check whether it follows the main router's list.
 
 <a id="mac-filter"></a>
 
@@ -62,6 +63,6 @@ This uses the router's parental control feature [[Huawei: Setting parental contr
 Every modification executes within a single login session: "read devices → read current list → plan changes → write → read back to verify". Two devices are never blocked:
 
 - **The machine running FengSui** (the router identifies the device making the request).
-- **The device you are currently using**.
+- **The device you are currently using**, when FengSui can match its address. If you connect through a proxy, select it yourself before switching to an allow list.
 
 If a planned change would disconnect either of them, FengSui refuses the change and explains why.

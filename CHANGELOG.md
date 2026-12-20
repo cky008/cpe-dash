@@ -4,10 +4,13 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Added
+- On HiLink routers that report the feature, use **Block internet** to manage wired and wireless devices. The firewall list keeps LAN access available. Switches, local encrypted labels and history, and separate REST and MCP controls are included. Try it on the fictional HiLink Lab demo. H168-383 support awaits an attended check.
+
 ### Changed
 - **The Wi-Fi list now only offers Wi-Fi devices.** "Choose from connected devices" in Access control lists wireless devices only (Wi-Fi 7 multi-link devices included). A typed MAC that belongs to a known wired device is not added; the panel says the Wi-Fi list cannot keep it out and where its internet can be cut instead. A wired device already on the list is marked "Wired: this list has no effect on it".
 - **Devices on a Mesh node's Wi-Fi are marked.** The H168-383 reports a device on the Wi-Fi of a Mesh node behind one of its LAN ports. FengSui still lists it as a Wi-Fi device, marks it "via a Mesh node", and its Block confirmation says that whether the router's Wi-Fi list reaches it has not been checked yet.
-- In Connected devices, a wired device's action cell now says "Wired: the Wi-Fi list can't block it" instead of showing a dash.
+- On routers with just the Wi-Fi list, a wired device's action cell now says "Wired: the Wi-Fi list can't block it" instead of showing a dash.
 - The firewall switch "MAC filter" is now called **Firewall MAC filter**, with a line saying it decides which wired and wireless devices reach the internet and that its list is edited on the router's own page for now.
 
 ### Fixed

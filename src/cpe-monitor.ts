@@ -329,6 +329,12 @@ export class CpeMonitor extends EventEmitter {
     this.#identifyFailures = 0;
     this.scheduler.noteIdentification(probe);
     this.stateStore.update({ deviceProbe: probe });
+    // The seed sweep ran before identification knew whether to read this list. One catch-up,
+    // including on a firewall-only model that did not answer the initial Wi-Fi read.
+    const state = this.scheduler.device.writeState("firewallMacFilter");
+    if (this.#running && (state === "enabled" || state === "verified") && this.getCachedAccessControl()?.firewallMacFilter === undefined) {
+      void this.refreshAccessControl().catch(() => undefined);
+    }
     await this.stateStore.flushAsync().catch(() => undefined);
   }
 

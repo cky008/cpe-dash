@@ -24,6 +24,8 @@ const NOTICE = {
     toOther: "看看烽燧在其他华为型号上怎么工作 →",
     toZte: "看看一台中兴随身路由器 →",
     toDlink: "看看一台不能锁频的 D-Link 路由器 →",
+    security: "演示模式。HiLink Lab 是虚构的路由器，供你试用安全设置。刷新即复原。",
+    toSecurity: "试用断外网与安全设置 →",
     toVerified: "换回 H168-383",
     devices: "每个型号能做什么",
     link: "关于演示",
@@ -37,6 +39,8 @@ const NOTICE = {
     toOther: "See how FengSui works on other Huawei models →",
     toZte: "See a ZTE mobile router →",
     toDlink: "See a D-Link router, which has no locks →",
+    security: "Demo mode. Try security settings on a fictional HiLink Lab router. Reload to reset.",
+    toSecurity: "Try internet blocking and security settings →",
     toVerified: "Back to the H168-383",
     devices: "What works on each model",
     link: "About the demo",
@@ -45,7 +49,7 @@ const NOTICE = {
 } as const;
 const ABOUT_URL = "https://github.com/cky008/fengsui-demo#readme";
 /** Every world, the H168-383 first (the runtime itself loads later, so the names are written here). */
-const DEMO_WORLDS: ReadonlyArray<DemoWorld> = ["verified", "other", "zte", "dlink"];
+const DEMO_WORLDS: ReadonlyArray<DemoWorld> = ["verified", "other", "zte", "dlink", "security"];
 const WORLD: DemoWorld = ((): DemoWorld => {
   const router = new URLSearchParams(window.location.search).get("router");
   return DEMO_WORLDS.find((world) => world === router) ?? "verified";
@@ -107,9 +111,9 @@ function mountNotice(): void {
   });
   const render = (): void => {
     const copy = document.documentElement.lang === "en" ? NOTICE.en : NOTICE["zh-CN"];
-    const notice: Readonly<Record<DemoWorld, string>> = { verified: copy.text, other: copy.other, zte: copy.zte, dlink: copy.dlink };
+    const notice: Readonly<Record<DemoWorld, string>> = { verified: copy.text, other: copy.other, zte: copy.zte, dlink: copy.dlink, security: copy.security };
     text.textContent = notice[WORLD];
-    const label: Readonly<Record<DemoWorld, string>> = { verified: copy.toVerified, other: copy.toOther, zte: copy.toZte, dlink: copy.toDlink };
+    const label: Readonly<Record<DemoWorld, string>> = { verified: copy.toVerified, other: copy.toOther, zte: copy.toZte, dlink: copy.toDlink, security: copy.toSecurity };
     for (const a of switchers) a.textContent = label[(a.dataset["world"] ?? "verified") as DemoWorld];
     link.textContent = copy.link;
     devices.textContent = copy.devices;

@@ -84,13 +84,21 @@ describe("the live demo in a browser", () => {
   }
 
   it("opens on each demo router with live readings, nothing to sign in to and no script error", async () => {
-    for (const [query, model] of [["", "H168-383"], ["?router=other", "B535-232"], ["?router=zte", "MU5001"], ["?router=dlink", "DWR-961"]] as const) {
+    for (const [query, model] of [["", "H168-383"], ["?router=security", "HiLink Lab"], ["?router=other", "B535-232"], ["?router=zte", "MU5001"], ["?router=dlink", "DWR-961"]] as const) {
       const page = await open(query);
       const profile = await page.evaluate<Answer>(api("GET", "/api/device/profile"));
       assert.equal((profile.json["profile"] as { identity: { model: string } }).identity.model, model, query || "the H168-383");
       assert.match(await page.evaluate<string>("document.body.textContent"), /Demo mode/);
       assert.deepEqual(page.exceptions, [], `${query || "the H168-383"}: no script error`);
     }
+  });
+
+  it("edits a wired device on the security demo without touching Wi-Fi", async () => {
+    const page = await open("?router=security");
+    const result = await page.evaluate<Answer>(api("POST", "/api/control/firewall-device-access", { action: "block", macAddress: "02:00:5E:10:00:02", confirm: true }));
+    assert.equal(result.status, 200);
+    assert.equal(result.json["verified"], true);
+    assert.deepEqual(page.exceptions, []);
   });
 
   it("writes through the daemon's own gate, the radio follows the lock, and the audit log names the web console", async () => {

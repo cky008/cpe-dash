@@ -26,6 +26,7 @@ import type {
   AgentTestResponse,
   AccessControlChangeResponse,
   AccessControlEndpointResponse,
+  FirewallMacFilterRequest,
   AlertsResponse,
   AntennaControlResponse,
   AntennaModeName,
@@ -225,6 +226,8 @@ export function createEndpoints(api: ApiClient) {
 
     accessControl: () => call<AccessControlEndpointResponse>("accessControlView"),
     refreshAccessControl: () => call<AccessControlEndpointResponse>("accessControlRefresh", { body: {}, options: control }),
+    firewallDeviceAccess: (body: WifiDeviceAccessRequest) => call<AccessControlChangeResponse>("firewallDeviceAccess", { body, options: control }),
+    firewallMacFilter: (body: FirewallMacFilterRequest) => call<AccessControlChangeResponse>("firewallMacFilter", { body, options: control }),
     wifiAccess: (body: WifiDeviceAccessRequest) => call<AccessControlChangeResponse>("wifiAccess", { body, options: control }),
     wifiMacFilter: (body: WifiMacFilterRequest) => call<AccessControlChangeResponse>("wifiMacFilter", { body, options: control }),
     timeRule: (body: TimeRuleRequest) => call<AccessControlChangeResponse>("timeRule", { body, options: control }),

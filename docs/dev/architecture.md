@@ -384,16 +384,16 @@ sequenceDiagram
 | :--- | :--- | :--- |
 | 状态 | [`src/access-state.ts`](../../src/access-state.ts) | 零依赖：过滤状态类型、`normalizeMac`、`isDeviceBlocked`（首屏也只需要它） |
 | 规划 | [`src/access-plan.ts`](../../src/access-plan.ts) | 零依赖（仅依赖 access-state）：拉黑 / 恢复 / 模式切换 / 名单编辑的写入规划、上网时段校验与冲突检测、受保护设备规则；守护进程执行、前端预览共用同一份代码 |
-| 协议 | [`src/access-control.ts`](../../src/access-control.ts) | 解析 / 构造报文；每次写入在**一个控制会话**内完成"读 HostInfo → 读当前状态 → 规划 → 写入 → 回读核对" |
-| 调度 | `CpeControlService.setWifiAccess` / `manageTimeRule` | `executeControl` 排队（真人在线 `409`），强制 `confirm: true`，写后更新缓存并推送 SSE `access-control` |
-| 读侧 | `CpeMonitor.refreshAccessControl` | 启动时与每 60 s 随拓扑刷新（3 个 GET，低优先级）；状态加密落盘 |
+| 协议 | `src/protocols/hilink/access-control.ts` 与 `src/drivers/huawei/access-control.ts` | 解析和构造报文。在同一控制会话读设备、读当前状态、规划、写入并回读 |
+| 调度 | `CpeControlService.setFirewallMacFilter` / `setWifiAccess` / `manageTimeRule` | 通过后端动词排队，强制 `confirm: true`，写后更新缓存并推送 SSE `access-control` |
+| 读侧 | `CpeMonitor.refreshAccessControl` | 低优先级，随拓扑刷新。识别后仅在支持且启用了断外网的机型上加读名单、容量与开关 |
 | 适配 | REST（2.7 节）、SSE、MCP（4.5 节） | Bearer / MCP 输出按 `REDACT_SENSITIVE_IN_API` 脱敏；MCP 写工具默认不暴露（`MCP_ALLOW_ACCESS_CONTROL=false`） |
-| 界面 | `web/src/ui/access.ts`（懒加载） | 拓扑行操作列、访问控制抽屉（MAC 过滤、白名单选择器、上网时段编辑器）；首屏只多两个词条与一个钩子，维持 60.0 KiB |
+| 界面 | `web/src/ui/access.ts`（按需加载） | 拓扑行操作、访问控制抽屉、两份名单与时段编辑 |
 
 关键设计选择：
-- **与官方页面一致**：断网用 Wi-Fi MAC 黑名单、只写 `Index 0`，与路由器"设备管理"的"禁止上网"完全相同，官方页面与烽燧看到的是同一份名单。防火墙 MAC 过滤（`/api/security/mac-filter`，可拦有线设备）已记录格式但未接入，需要时可作为后续扩展。
+- **按效果分开两份名单**。具备条件的 HiLink 型号用防火墙 MAC 禁止名单给有线和无线设备断外网，仍可访问局域网。Wi-Fi 名单只管接入，沿用设备管理页的 `Index 0`。旧 Wi-Fi 接口保留原意，不迁移条目。H168-383 待逐项核对，仍只用已验证的 Wi-Fi 名单与时段。
 - **受保护设备在服务端判定**：运行烽燧的主机取自路由器在 HostInfo 中标出的 `IsLocalDevice`（守护进程自己的请求），无需配置 MAC；调用方设备按请求来源 IP 匹配局域网终端。两者都在写会话内用实时数据判定，界面上的禁用按钮只是提示。终端列表无法解析、为空或没有 `IsLocalDevice` 标记时，可能断网的写入一律拒绝（失效关闭），恢复类操作照常执行。
-- **写入可验证**：每次写入后回读，开关、模式与名单必须与规划一致，否则报错，不会把"路由器回了 OK"当作成功。
+- **写入可验证**。按同一会话回读结果核对模式、名单和条目状态。未确认时明确告警，不重发。防火墙名单的备注、操作人和变更时间在本地加密，名称只按不可信文本显示。
 
 ### 8.3 测试与真机验证
 

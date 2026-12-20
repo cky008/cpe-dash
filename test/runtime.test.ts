@@ -869,6 +869,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     assert.ok(bound);
     const base = `http://${bound.host}:${bound.port}`;
     await waitFor(() => stack.monitor.getCachedTopology() !== null && stack.monitor.getCachedAccessControl() !== null, "seed sweep");
+    if (firewall) await waitFor(() => !!stack.monitor.getCachedAccessControl()?.firewallMacFilter, "firewall catch-up after identification");
     await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "seed sweep complete");
     const mcp = async (method: string, params: Record<string, unknown>): Promise<string> =>
       JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })));
@@ -888,6 +889,28 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       await assert.rejects(stack.controls.setFirewallMacFilter({ kind: "mode", mode: "deny", entries: [] }, { requesterIp: null, confirm: true }));
       assert.equal(cpe.stats.challengeCalls, n);
       assert.equal(cpe.count("/api/security/mac-filter"), 0);
+    } finally { await close(); }
+  });
+
+  it("checks a dormant firewall list before a switch can activate it, including a combined request", async () => {
+    const { cpe, stack, base, close } = await startAccessStack({}, true);
+    try {
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      const activate = () => fetch(base + "/api/control/security", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ upnpEnabled: true, firewall: { mainSwitch: true, macFilterSwitch: true }, confirm: true }),
+      });
+      for (const value of ["00:00:5E:00:53:01", "00:00:5E:00:53:02"]) {
+        cpe.router.firewallList.rows = [{ value, status: "1" }];
+        assert.equal((await activate()).status, 400);
+      }
+      cpe.router.firewallList = { policy: "1", rows: [] };
+      assert.equal((await activate()).status, 400);
+      assert.equal(cpe.stats.writes.length, 0);
+      cpe.router.firewallList = { policy: "2", rows: [] };
+      assert.equal((await activate()).status, 200);
+      assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 1);
+      assert.equal(stack.monitor.getCachedAccessControl()?.firewallMacFilter?.macFilterSwitch, true);
     } finally { await close(); }
   });
 

@@ -60,7 +60,7 @@ import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
 import { genericLockState } from "../lock-state.ts";
-import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
+import { checkFirewallActivation, applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
 import type { LockBandCheck, NetModeKeep } from "./band-lock.ts";
 import {
   applyBandLock,
@@ -594,9 +594,13 @@ export class HilinkRouterSession implements RouterSession {
 
   // The switches and the access control: the H168-383's requests, on another model read back (`shared-writes.ts`)
 
-  async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext): Promise<void> {
-    if (write.generic) await checkedSecuritySwitches(this.#session, write.check, command);
-    else await updateSecuritySettings(this.#session, command);
+  async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
+    if (!write.generic) return updateSecuritySettings(this.#session, command);
+    await checkedSecuritySwitches(this.#session, write.check, command, async () => {
+      const access = this.#ctx.device.writeAccess("firewallMacFilter");
+      if (access === "disabled") throw new CpeControlValidationError("Firewall MAC control is disabled. Check it in Settings → Device before activating a list.");
+      if (access === "experimental" || access === "allowed") await checkFirewallActivation(this.#session, ctx);
+    });
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {

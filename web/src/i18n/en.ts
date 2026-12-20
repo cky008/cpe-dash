@@ -481,6 +481,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "ctl.fw_ping_off_title": "Allow WAN ping?",
   "ctl.fw_ping_off_body": "The router answers pings from the internet, so scanners can see it is online.",
   "ctl.fw_mac": "Firewall MAC filter",
+  "ctl.fw_mac_local": "Edit the list for wired and wireless devices under Connected devices → Access control. Both the firewall and its MAC filter must be on.",
   "ctl.fw_mac_hint": "Decides by MAC address which wired and wireless devices may reach the internet; they stay on your home network. For now the list is edited on the router's own page: Security → MAC address filter.",
   "ctl.fw_mac_on_title": "Turn on firewall MAC filter?",
   "ctl.fw_mac_on_body": "Turns on the router's firewall MAC list. With an allow list, every device not on it goes offline, possibly including the machine running FengSui.",

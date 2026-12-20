@@ -52,6 +52,8 @@ export const DEMO_CONTACTS = [
 ] as const;
 
 export interface DemoWorldOptions {
+  /** A fictional, unverified model for features awaiting an attended device check. */
+  security?: boolean;
   /** The household's clock (the page's or the process's). */
   now?: () => number;
   random?: () => number;
@@ -284,6 +286,8 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     cellular: true,
     fault: (p, method, headers) => {
       if (method !== "GET") return undefined;
+      if (opts.security && p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
+      if (opts.security && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
       if (p === "/api/device/signal") return { body: signalXml() };
       if (p === "/api/device/seccellinfo") return { body: secondaryXml() };
       if (p === "/api/device/nbrcellinfo") return { body: neighbourXml() };

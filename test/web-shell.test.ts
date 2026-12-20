@@ -259,6 +259,8 @@ describe("web core: endpoint table", () => {
       ussd: ["POST", "/api/control/ussd", { action: "send", code: "*100#", confirm: true }],
       accessControl: ["GET", "/api/access-control"],
       refreshAccessControl: ["POST", "/api/access-control/refresh", {}],
+      firewallDeviceAccess: ["POST", "/api/control/firewall-device-access", { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true }],
+      firewallMacFilter: ["POST", "/api/control/firewall-mac-filter", { mode: "deny", entries: [], confirm: true }],
       wifiAccess: ["POST", "/api/control/wifi-access", { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true }],
       wifiMacFilter: ["POST", "/api/control/wifi-mac-filter", { mode: "off", confirm: true }],
       timeRule: ["POST", "/api/control/time-rule", { action: "delete", id: "1", confirm: true }],
@@ -357,6 +359,8 @@ describe("web core: endpoint table", () => {
     await ep.ussd({ action: "send", code: "*100#" });
     await ep.accessControl();
     await ep.refreshAccessControl();
+    await ep.firewallDeviceAccess({ action: "block", macAddress: "00:00:5E:00:53:03", confirm: true });
+    await ep.firewallMacFilter({ mode: "deny", entries: [], confirm: true });
     await ep.wifiAccess({ action: "block", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.wifiMacFilter({ mode: "off", confirm: true });
     await ep.timeRule({ action: "delete", id: "1", confirm: true });

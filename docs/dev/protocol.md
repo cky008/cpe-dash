@@ -586,7 +586,11 @@ sequenceDiagram
 | 名单上限 | `GET /api/wlan/wifi-feature-switch` | XML | `<wifimaxmacfilternum>64</wifimaxmacfilternum>`（缺省时路由器页面按 10 处理），`<wifimacfilterextendenable>1` 表示使用 `-ex` 读接口 |
 | 上网时段（家长控制） | `GET` / `POST /api/timerule/timerule` | XML | `<TimeControlRules>` + `<TimeRuleMaxNum>16</TimeRuleMaxNum>`；写入 `<Action>` 为 `create` / `update` / `delete` |
 | 识别请求方 | `GET /api/system/HostInfo` | JSON | 每个终端带 `IsLocalDevice`：路由器标出**发起本次请求的客户端**。对守护进程而言就是运行烽燧的主机 |
-| 防火墙 MAC 过滤（未使用） | `GET` / `POST /api/security/mac-filter` | XML | `<policy>`（1 允许 / 2 禁止）+ 整表替换的 `<macfilters><macfilter><status>1</status><value>MAC</value></macfilter></macfilters>`，上限 `/config/webuicfg/config.xml` 的 `<lanmacfilter><number>32`；拦的是上网而非 Wi-Fi 接入，也对有线设备生效 |
+| 防火墙 MAC 过滤（待真机核对） | `GET` / `POST /api/security/mac-filter` | XML | `<policy>`（1 允许 / 2 禁止）+ 整表替换的 `<macfilters><macfilter><status>1</status><value>MAC</value></macfilter></macfilters>`，上限 `/config/webuicfg/config.xml` 的 `<lanmacfilter><number>32`；拦的是上网而非 Wi-Fi 接入，也对有线设备生效 |
+
+**防火墙 MAC 名单**
+
+识别时 `global/module-switch` 要明确报告 `fw_macfilter_enabled=1`，还要有设备列表。H168-383 仍等[逐项真机核对](access-verification.md)。允许与禁止共用一张表。切换模式时替换整张表，增删条目时保留模式和其余条目的 `status`。空的禁止名单用空 `macfilters`。空的允许名单、未知标签、无效地址和重复条目都不能写入。开关与名单分别确认。总开关和 `firewallmacfilterswitch` 都打开后，设备才能受到限制。建立中的连接何时受影响还要实测。
 
 **Wi-Fi MAC 过滤要点**
 

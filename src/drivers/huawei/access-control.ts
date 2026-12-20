@@ -102,6 +102,18 @@ async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView 
   return table && { ...table, mainSwitch: switchBit(switches, "FirewallMainSwitch"), macFilterSwitch: switchBit(switches, "firewallmacfilterswitch") };
 }
 
+/** Turning on either switch can activate a previously dormant allow/deny list. No POST here. */
+export async function checkFirewallActivation(session: EphemeralCpeSession, ctx: AccessRequestContext): Promise<void> {
+  const guard = await readGuard(session, ctx, true);
+  const table = parseFirewallMacFilter(await optionalGet(session, FIREWALL_FILTER));
+  if (!table) throw new CpeControlValidationError("Could not check the firewall MAC list. Nothing was written.");
+  try {
+    planFirewallChange(table, { kind: "entries" }, guard);
+  } catch {
+    throw new CpeControlValidationError("Turning on this firewall list could cut off a protected device. Check the list first.");
+  }
+}
+
 /** A local note never goes on the wire. Unknown fields or a missing list prevent any POST. */
 export async function applyFirewallChange(
   session: EphemeralCpeSession, change: FirewallChange, ctx: AccessRequestContext, check: WriteCheck

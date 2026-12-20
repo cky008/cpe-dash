@@ -80,7 +80,7 @@ export function mountTopology(ctx: AppContext): void {
         "td",
         null,
         h("span", { class: "fs-badge", data: { kind: medium.kind } }, icon(medium.icon), h("span", { class: "hidden sm:inline" }, ctx.t(medium.key)), h("span", { class: "sm:hidden" }, medium.short)),
-        blocked && access ? access.badge(ctx) : host.active ? null : h("span", { class: "fs-badge ml-1" }, ctx.t("topo.offline"))
+        blocked && access ? access.badge(ctx, host) : host.active ? null : h("span", { class: "fs-badge ml-1" }, ctx.t("topo.offline"))
       ),
       h(
         "td",
@@ -101,8 +101,7 @@ export function mountTopology(ctx: AppContext): void {
 
   const render = (): void => {
     const topology = ctx.store.state.topology;
-    // A model nobody verified: no blocking (FengSui has no access control for it), maybe no device list, maybe Wi-Fi devices only
-    const locked = !canWrite(ctx.store.state.scheduler, "accessControl");
+    const locked = !canWrite(ctx.store.state.scheduler, "accessControl") && !canWrite(ctx.store.state.scheduler, "firewallMacFilter");
     const missing = unavailableSection(ctx.store.state.scheduler, "topology");
     leaseCells = [];
     const refreshBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("refresh"), ctx.t("topo.refresh"));

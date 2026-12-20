@@ -1,0 +1,38 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { describe, it } from "node:test";
+import { reviewSecurityCapture } from "../scripts/check-security-readback.ts";
+
+const address = "02:00:5E:10:00:03";
+const empty = "<response><policy>2</policy><macfilters/></response>";
+const added = empty.replace("<macfilters/>", "<macfilters><macfilter><value>" + address + "</value><status>1</status></macfilter></macfilters>");
+const get = (text: string, url = "https://router.invalid/api/security/mac-filter") => ({
+  request: { url, method: "GET" }, response: { status: 200, content: { text } },
+});
+const post = { ...get("<response>OK</response>"), request: { url: "https://router.invalid/api/security/mac-filter", method: "POST" } };
+const capture = (...entries: unknown[]) => ({ log: { entries } });
+
+describe("offline read-back review for one attended change", () => {
+  it("requires a real difference followed by a full restoration, even if GETs repeat", () => {
+    const encoded = { ...get(added), response: { status: 200, content: { encoding: "base64", text: Buffer.from(added).toString("base64") } } };
+    assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), get(empty), post, encoded, get(added), post, get(empty))), {
+      changed: true, restored: true,
+    });
+    assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, get(empty), post, get(empty))), { changed: false, restored: true });
+    assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, encoded, post, get(added))), { changed: true, restored: false });
+  });
+  it("rejects partial, mixed or interrupted sequences and never prints addresses, labels or input on errors", () => {
+    for (const bad of [capture(), capture(get(empty), post, get(added)), capture(get(empty), post, post, get(empty)),
+      capture(get(empty), post, get(added, "http://other.invalid/api/security/mac-filter"), post, get(empty)),
+      capture(get(empty), post, get("", "https://router.invalid/api/user/logout"), get(added), post, get(empty)),
+      capture(get(empty), post, get(added), post, get("bad data")),
+      capture(get(empty), post, get(added), post, get(empty), post)]) {
+      assert.equal(reviewSecurityCapture("firewall-mac", bad), null);
+    }
+    for (const input of ["Example label " + address, JSON.stringify(capture(get(empty), post, get(added), post, get(added)))]) {
+      const result = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/check-security-readback.ts", "firewall-mac"], { input, encoding: "utf8" });
+      assert.equal(result.status, 1);
+      assert.doesNotMatch(result.stdout + result.stderr, /Example label|02:00:5E|router\.invalid|<response>/);
+    }
+  });
+});
