@@ -3195,6 +3195,12 @@ describe("the console on routers of other brands", () => {
       const row = `document.querySelector('[data-cellular="networkMode"]')`;
       assert.deepEqual(await page.evaluate<string[]>(`[...${row}.querySelectorAll('select[name="fiveGMode"] option')].map((o) => o.value)`), ["sa", "nsa", "sa_nsa"]);
       assert.match(await page.evaluate<string>(`document.querySelector('[data-section="cellular"]').textContent`), /5G mode: SA \+ NSA/);
+      // Offered with the automatic mode only, as the router's own page does
+      const pick = (mode: string) => page.evaluate(`(() => { const select = ${row}.querySelector('select:not([name])'); select.value = '${mode}'; select.dispatchEvent(new Event('change')); return true; })()`);
+      await pick("lte");
+      assert.equal(await page.evaluate<boolean>(`${row}.querySelector('select[name="fiveGMode"]').disabled`), true);
+      await pick("auto");
+      assert.equal(await page.evaluate<boolean>(`${row}.querySelector('select[name="fiveGMode"]').disabled`), false);
       await page.evaluate(`(() => { const select = ${row}.querySelector('select[name="fiveGMode"]'); select.value = 'sa'; select.dispatchEvent(new Event('change')); return true; })()`);
       await page.click('[data-cellular="networkMode"] button');
       await page.waitUntil(isOpen("confirmDialog"), "the mode's confirmation");

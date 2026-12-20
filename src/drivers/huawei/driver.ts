@@ -527,7 +527,16 @@ export class HilinkRouterSession implements RouterSession {
   // The cellular settings: on a model nobody verified, and on the H168-383 where VERIFIED_FEATURES opened them (the gate decides)
 
   async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
-    if (this.#usesH165Controls) return await h165NetworkMode(this.#session, write.check, mode, fiveGMode === undefined ? undefined : FIVE_G_OPTION[fiveGMode]);
+    if (this.#usesH165Controls) {
+      // Its page offers the 5G mode with the automatic mode only (4G only hides it; 5G only is SA)
+      if (fiveGMode !== undefined && mode === "nr_sa" && fiveGMode !== "sa") {
+        throw new CpeControlValidationError("5G only attaches standalone (SA): NSA needs a 4G anchor. Leave fiveGMode out or set it to sa; nothing was written");
+      }
+      if (fiveGMode !== undefined && mode !== "auto" && mode !== "nr_sa") {
+        throw new CpeControlValidationError("The 5G mode is set only with the automatic network mode (in 4G only the router's page hides it); nothing was written");
+      }
+      return await h165NetworkMode(this.#session, write.check, mode, fiveGMode === undefined ? undefined : FIVE_G_OPTION[fiveGMode]);
+    }
     if (fiveGMode !== undefined) throw new CpeControlValidationError("This router has no 5G mode FengSui can set apart from its network mode: leave fiveGMode out");
     const previous = await genericNetworkMode(this.#session, write.check, mode);
     return { previous: previous === mode ? null : previous };

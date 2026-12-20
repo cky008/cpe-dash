@@ -37,10 +37,12 @@ export async function h165ReadMode(session: EphemeralCpeSession): Promise<Cellul
   const xml = await getOrNull(session, MODE);
   const options = offeredModes(await getOrNull(session, MODE_LIST));
   if (!xml && options.length === 0) return null;
-  // The 5G mode, where the router reports one beside the mode: its page offers all three
+  // The 5G mode, where the router reports one beside the mode: its page offers all three, in the automatic
+  // mode only (4G only keeps a stale option; 5G only is SA), so it is the mode in use only then
+  const current = xml ? preferredMode(xml) : null;
   const option = xml ? getXmlTag(xml, "networkOption")?.trim() : undefined;
-  const fiveG = isFiveGOption(option) ? { fiveGMode: { current: fiveGModeOf(option), options: [...FIVE_G_MODES] } } : {};
-  return { current: xml ? preferredMode(xml) : null, options, ...fiveG };
+  const fiveG = isFiveGOption(option) ? { fiveGMode: { current: current === "auto" ? fiveGModeOf(option) : null, options: [...FIVE_G_MODES] } } : {};
+  return { current, options, ...fiveG };
 }
 
 /** Monthly allowance, not a cut-off switch. The router gives the exact byte count separately from its display string. */
@@ -59,15 +61,13 @@ export async function h165ReadLimit(session: EphemeralCpeSession): Promise<Cellu
 /**
  * The ordinary mobile-network page changes the preferred network separately from the 5G preference
  * (`networkOption`: 0 NSA, 1 SA, 2 SA+NSA). `fiveGOption` sets it too (a change asked for, or the one
- * a rollback puts back); left out, it stays as read. 5G only (`nr_sa`) is always SA: NSA needs 4G.
+ * a rollback puts back); left out, it stays as read. 5G only (`nr_sa`) is always written as SA, as the
+ * page does, whatever was asked (a rollback may put back an option the router kept beside it).
  */
 export async function h165NetworkMode(session: EphemeralCpeSession, check: WriteCheck, mode: NetworkMode, fiveGOption?: FiveGOption): Promise<NetworkModeOutcome> {
   const options = offeredModes(await session.get(MODE_LIST));
   const target = PREFERRED.find(item => item.mode === mode);
   if (!target || !options.includes(mode)) throw new CpeControlValidationError(`This router offers no "${mode}" preferred network mode`);
-  if (mode === "nr_sa" && fiveGOption !== undefined && fiveGOption !== "1") {
-    throw new CpeControlValidationError("5G only attaches standalone (SA): NSA needs a 4G anchor. Leave fiveGMode out or set it to sa; nothing was written");
-  }
   const before = await session.get(MODE);
   const networkBand = readMask(before, "NetworkBand");
   const lteBand = readMask(before, "LTEBand");

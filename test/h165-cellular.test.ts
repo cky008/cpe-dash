@@ -119,12 +119,29 @@ describe("H165-383 cellular controls (#71)", () => {
       await fx.core.controls.revertLinkChange(change);
       assert.equal(fx.mock.settings.netMode.networkOption, "0");
       fx.mock.setConnectionStatus("901");
-      await fx.core.controls.setNetworkMode("lte", { confirm: true, fiveGMode: "sa_nsa" });
-      assert.deepEqual([fx.mock.settings.netMode.NetworkMode, fx.mock.settings.netMode.networkOption], ["03", "2"]);
+      // 4G only hides the 5G mode on the router's page, and 5G only is SA: either refuses another before sending
       const sent = fx.mock.stats.writes.length;
+      await assert.rejects(fx.core.controls.setNetworkMode("lte", { confirm: true, fiveGMode: "sa_nsa" }), /only with the automatic network mode/);
       await assert.rejects(fx.core.controls.setNetworkMode("nr_sa", { confirm: true, fiveGMode: "nsa" }), /NSA needs a 4G anchor/);
       assert.equal(fx.mock.stats.writes.length, sent, "nothing was written");
+      await fx.core.controls.setNetworkMode("lte", { confirm: true });
+      // In 4G only the option the router keeps is stale: not reported as the 5G mode in use
+      assert.equal((await fx.core.controls.readCellular())?.networkMode?.fiveGMode?.current, null);
       await fx.core.controls.setNetworkMode("nr_sa", { confirm: true, fiveGMode: "sa" });
+      assert.deepEqual([fx.mock.settings.netMode.NetworkMode, fx.mock.settings.netMode.networkOption], ["08", "1"]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("rolls back to 5G only whatever 5G mode the router reported with it: 5G only is written as SA", async () => {
+    const fx = router();
+    try {
+      await fx.core.monitor.identifyDevice();
+      Object.assign(fx.mock.settings.netMode, { NetworkMode: "08", networkOption: "2" });
+      await fx.core.controls.setNetworkMode("auto", { confirm: true });
+      const change = fx.linkChanges.at(-1)?.change;
+      assert.deepEqual(change, { kind: "network_mode", previous: "nr_sa", previous5gOption: "2" });
+      fx.mock.setConnectionStatus("902");
+      await fx.core.controls.revertLinkChange(change);
       assert.deepEqual([fx.mock.settings.netMode.NetworkMode, fx.mock.settings.netMode.networkOption], ["08", "1"]);
     } finally { await fx.cleanup(); }
   });

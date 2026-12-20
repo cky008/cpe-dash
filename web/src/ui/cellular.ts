@@ -138,16 +138,22 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     const fiveGSelect = fiveG
       ? choice(
           fiveG.options.map((mode) => [mode, fiveGName(mode)] as const),
-          fiveG.current && fiveG.options.includes(fiveG.current) ? fiveG.current : (fiveG.options[0] ?? "sa_nsa"),
+          fiveG.current && fiveG.options.includes(fiveG.current) ? fiveG.current : fiveG.options.includes("sa_nsa") ? "sa_nsa" : (fiveG.options[0] ?? "sa_nsa"),
           t("fiveg")
         )
       : null;
     fiveGSelect?.setAttribute("name", "fiveGMode");
+    // The router's page offers the 5G mode with the automatic mode only (4G only hides it; 5G only is SA)
+    const syncFiveG = (): void => {
+      if (fiveGSelect) fiveGSelect.disabled = select.value !== "auto";
+    };
+    select.addEventListener("change", syncFiveG);
+    syncFiveG();
     const apply = button(t("mode_apply"), "btn-warning");
     apply.addEventListener("click", () => {
       const mode = select.value as NetworkMode;
       // The 5G mode is sent only where it changes: that part was never checked on a real router, whatever the mode's state
-      const fiveGMode = fiveGSelect && fiveGSelect.value !== fiveG?.current ? (fiveGSelect.value as FiveGMode) : undefined;
+      const fiveGMode = fiveGSelect && mode === "auto" && fiveGSelect.value !== fiveG?.current ? (fiveGSelect.value as FiveGMode) : undefined;
       const body = [t("mode_body", { mode: modeName(mode) }), ...(fiveGMode ? [t("fiveg_body", { mode: fiveGName(fiveGMode) }), t("fiveg_unverified")] : []), rollback()];
       write("networkMode", apply, { title: t("mode_title"), body, confirmLabel: t("mode_apply"), tone: "warning" }, () => ctx.api.networkMode(mode, fiveGMode));
     });
