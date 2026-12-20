@@ -248,7 +248,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       assert.deepEqual(record(fx), [
         ["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq", "applied", "match"],
         ["lock_cell", "cellLock", "/api/net/lock-freq", "applied", "match"],
-        ["unlock_rf_locks", "bandLock", "/api/net/lock-freq /api/net/net-mode", "applied", "match"],
+        ["unlock_rf_locks", "bandLock", "/api/net/net-mode /api/net/lock-freq", "applied", "match"],
         ["set_security_switches", "securitySwitches", "/api/security/upnp", "applied", "match"],
         ["set_wifi7_mlo", "wifi", "/api/wlan/wlandbho", "applied", "match"],
         ["set_antenna_mode", "antenna", "/api/device/antenna_set_type", "applied", "match"],
@@ -262,8 +262,8 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
           "/api/net/net-mode",
           "/api/net/lock-freq",
           "/api/net/lock-freq",
-          "/api/net/lock-freq",
           "/api/net/net-mode",
+          "/api/net/lock-freq",
           "/api/security/upnp",
           "/api/wlan/wlandbho",
           "/api/device/antenna_set_type",
@@ -273,6 +273,31 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       // Every field but the record's own id and time, which are random digits and can hold "211" by chance
       const json = JSON.stringify(fx.core.scheduler.genericWrites.map((r) => [r.action, r.feature, r.model, r.endpoints, r.outcome, r.code, r.readback, r.reason]));
       for (const value of ["211", '"300"', "650000", "00:00:5E:00:53:03", "UpnpStatus"]) assert.ok(!json.includes(value), `no payload value: ${value}`);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("unlocks the LTE bands through net-mode first, the request verified on it, even when lock-freq then refuses", async () => {
+    const { cpe, fx } = await h165({ modelWrite: (path) => (path === "/api/wlan/multi-macfilter-settings" ? true : path === "/api/net/lock-freq" ? "-1" : undefined) });
+    try {
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      await assert.rejects(fx.core.controls.unlockAllLocks());
+      assert.equal(cpe.stats.writes.find((w) => w.path === "/api/net/net-mode" && w.body.includes("<LTEBand>7fffffffffffffff</LTEBand>"))?.path, "/api/net/net-mode", "the LTE bands were unlocked");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps the 5G bands a lock of the LTE bands alone left as they were in the state after its rollback", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "200000000800800c5" });
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.nrBands, cpe.settings.lockFreq.nr], ["band_lock", [78], { mode: 3, entries: [{ band: 78 }] }]);
     } finally {
       await fx.cleanup();
     }
@@ -856,6 +881,67 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
       const state = fx.core.controls.getPersistedLockState();
       assert.deepEqual([state.mode, state.lteBands, state.cellLock], ["band_lock", [1, 3], null]);
       assert.ok(cpe.stats.writes.every((w) => w.path === "/api/net/lock-freq"));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps the lock state to what lock-freq holds through band and cell locks in any order, and rolls back from it", async () => {
+    const { cpe, fx } = await h155();
+    const state = () => {
+      const s = fx.core.controls.getPersistedLockState();
+      return [s.mode, s.lteBands, s.nrBands, s.cellLock?.rat ?? null];
+    };
+    try {
+      // A 4G band lock over a 4G cell lock replaces it
+      await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      assert.deepEqual(state(), ["band_lock", [1], [], null]);
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso);
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the rollback takes the 4G band lock off");
+      cpe.setConnectionStatus("901");
+      // A 5G band lock after a 5G cell lock: the 4G bands are lock-freq's, not net-mode's
+      await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(state(), ["band_lock", [1, 3], [78], null]);
+      // A 4G band lock beside a 5G cell lock keeps the cell lock in the state, and its rollback too
+      await fx.core.controls.unlockAllLocks();
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      assert.deepEqual(state(), ["cell_lock", [1], [78], "NR"]);
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "7fffffffffffffff" });
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], [0, 2]);
+      assert.deepEqual(state(), ["cell_lock", "all", [78], "NR"]);
+      assert.ok(fx.core.scheduler.genericWrites.every((r) => r.outcome === "applied" && r.readback === "match"), JSON.stringify(record(fx)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("sends a 4G unlock asked for in 5G only: the page leaves lte_info out there only when nobody asked about it", async () => {
+    const { cpe, fx } = await h155(MODE_08);
+    try {
+      cpe.settings.lockFreq.lte = { mode: 3, entries: [{ band: 1 }] };
+      const unlocked = await fx.core.controls.lockBands({ lteBands: "all" });
+      assert.deepEqual([unlocked.mode, cpe.settings.lockFreq.lte.mode], ["unlocked", 0]);
+      assert.match(cpe.stats.writes.at(-1)?.body ?? "", /<lte_info><lock_mode>0<\/lock_mode>.*<nr_info>/);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("reads back a cell lock's rollback that keeps a 4G lock with secondary-only bands as written", async () => {
+    const { cpe, fx } = await h155();
+    try {
+      cpe.settings.lockFreq.lte = { mode: 3, entries: [{ band: 7 }], allBands: "3,7" };
+      const cell = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso);
+      assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 3, entries: [{ band: 7 }], allBands: "3,7" });
+      assert.deepEqual(record(fx).at(-1)?.slice(2), ["applied", "match"]);
     } finally {
       await fx.cleanup();
     }

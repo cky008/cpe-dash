@@ -107,11 +107,6 @@ function unlocked(state: LockFreqState): boolean {
 }
 
 /** The bands a side locks, in order (`null`: it is no band lock). */
-/** The bands of a side's band lock (`lock_mode` 3), sorted; `null` for any other lock or a band that is not a number. */
-export function sideBandsOf(side: LockFreqSide | null): number[] | null {
-  return sideBands(side);
-}
-
 /**
  * The bands of a side's band lock that a band lock can write back whole: `null` also when its
  * `all_bands` names bands beyond its entries (secondary-carrier-only bands, which cpe-band-scan records
@@ -122,6 +117,7 @@ function wholeSideBands(side: LockFreqSide | null): number[] | null {
   return bands && bands.length > 0 && allBandsAgree(side?.allBands ?? null, bands) ? bands : null;
 }
 
+/** The bands of a side's band lock (`lock_mode` 3), sorted; `null` for any other lock or a band that is not a number. */
 function sideBands(side: LockFreqSide | null): number[] | null {
   if (side?.mode !== 3) return null;
   const bands = side.entries.map((entry) => entry.band);
@@ -251,16 +247,17 @@ async function writeLockFreqSides(
   session: EphemeralCpeSession,
   check: WriteCheck,
   before: LockFreqState,
-  targets: { lte?: SideWrite; nr?: SideWrite },
+  targets: { lte?: SideTarget; nr?: SideTarget },
   opts: { omit?: "lte" | "nr" }
 ): Promise<void> {
-  const lte = opts.omit === "lte" ? undefined : (targets.lte ?? (before.lte ? sideAsRead(before.lte, "LTE") : undefined));
-  const nr = opts.omit === "nr" ? undefined : (targets.nr ?? (before.nr ? sideAsRead(before.nr, "NR") : undefined));
+  // Only a side nobody asked about is left out: an unlock asked for in that mode is still sent
+  const lte = targets.lte?.side ?? (opts.omit === "lte" || !before.lte ? undefined : sideAsRead(before.lte, "LTE"));
+  const nr = targets.nr?.side ?? (opts.omit === "nr" || !before.nr ? undefined : sideAsRead(before.nr, "NR"));
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }));
   const after = await lockFreqOrNull(session);
   if (after === null) settleCheck(check, null);
-  else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, targets.lte !== undefined)) && (nr === undefined || sideWritten(after.nr, nr, targets.nr !== undefined)));
+  else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, targets.lte?.banded === true)) && (nr === undefined || sideWritten(after.nr, nr, targets.nr?.banded === true)));
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */
@@ -274,9 +271,48 @@ async function lockFreqWithSides(session: EphemeralCpeSession, sides: ReadonlyAr
   return before;
 }
 
-function bandTarget(target: LockFreqBandTarget, side: LockFreqSide, rat: RatName, check: LockBandCheck): SideWrite {
-  if (target === "cells") return side.mode === 1 || side.mode === 2 ? bandSide("all", check) : sideAsRead(side, rat);
-  return bandSide(target === "all" ? "all" : target.map((band) => (rat === "LTE" ? check.lte(band) : check.nr(band))), check);
+/** A side to write, and whether it is a band lock to read back by its bands (a side written back as read is read back by its entries). */
+interface SideTarget {
+  side: SideWrite;
+  banded: boolean;
+}
+
+function bandTarget(target: LockFreqBandTarget, side: LockFreqSide, rat: RatName, check: LockBandCheck): SideTarget {
+  if (target === "cells") return { side: side.mode === 1 || side.mode === 2 ? bandSide("all", check) : sideAsRead(side, rat), banded: false };
+  return { side: bandSide(target === "all" ? "all" : target.map((band) => (rat === "LTE" ? check.lte(band) : check.nr(band))), check), banded: Array.isArray(target) };
+}
+
+/** What one side holds: a band lock's bands, a channel or cell lock, or neither. */
+interface SideHeld {
+  bands: number[] | null;
+  cell: { band: number; arfcn: number; pci: number | null } | null;
+}
+
+function sideHeld(side: LockFreqSide | null, target: LockFreqBandTarget | undefined): SideHeld {
+  if (Array.isArray(target)) return { bands: [...new Set(target)].sort((a, b) => a - b), cell: null };
+  if (target === "all" || side === null) return { bands: null, cell: null };
+  const entry = side.entries[0];
+  const cell = (side.mode === 1 || side.mode === 2) && side.entries.length === 1 && entry?.band != null && entry.freq != null ? { band: entry.band, arfcn: entry.freq, pci: side.mode === 2 ? entry.pci : null } : null;
+  if (target === "cells") return { bands: cell === null ? sideBands(side) : null, cell: null };
+  return { bands: sideBands(side), cell };
+}
+
+/**
+ * The lock state after a `lock-freq` write on a model whose 4G bands are on it too: each side as written
+ * (`targets`, or `cell` for a channel or cell lock) or, where the write left it alone, as read before it.
+ */
+export function lockFreqStateAfter(
+  before: LockFreqState,
+  targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget },
+  cell?: { rat: RatName; band: number; arfcn: number; pci: number | null }
+): PersistedLockState {
+  const lte = cell?.rat === "LTE" ? { bands: null, cell } : sideHeld(before.lte, targets.lte);
+  const nr = cell?.rat === "NR" ? { bands: null, cell } : sideHeld(before.nr, targets.nr);
+  const lteBands = lte.bands && lte.bands.length > 0 ? lte.bands : lte.cell ? [lte.cell.band] : "all";
+  const nrBands = nr.bands && nr.bands.length > 0 ? nr.bands : nr.cell ? [nr.cell.band] : [];
+  const held = cell ?? (lte.cell ? { rat: "LTE" as const, ...lte.cell } : nr.cell ? { rat: "NR" as const, ...nr.cell } : null);
+  const mode = held ? "cell_lock" : lteBands === "all" && nrBands.length === 0 ? "unlocked" : "band_lock";
+  return { mode, updatedAtIso: new Date().toISOString(), lteBands, nrBands, cellLock: held };
 }
 
 /**
@@ -331,7 +367,7 @@ export async function checkedLockFreqCell(
   const pci = command.pci === undefined ? undefined : validatePci(rat, command.pci);
   const side: SideWrite = { mode: pci === undefined ? 1 : 2, entries: [{ band, freq, ...(pci === undefined ? {} : { pci }) }], allBands: allBandsText([band], bands) };
   const before = await lockFreqWithSides(session, [rat]);
-  await writeLockFreqSides(session, check, before, rat === "LTE" ? { lte: side } : { nr: side }, opts);
+  await writeLockFreqSides(session, check, before, rat === "LTE" ? { lte: { side, banded: false } } : { nr: { side, banded: false } }, opts);
   return { before, band };
 }
 
@@ -349,14 +385,6 @@ export function savedLockFreqBands(before: LockFreqState, nrChanged: boolean): {
   if (!nrChanged) return { lteMask };
   const nrMask = savedNrMask(before);
   return nrMask === null ? null : { lteMask, nrMask };
-}
-
-/** The LTE bands a `lock-freq` read reports: `"all"` with no LTE lock, the bands of a band lock, else `null`. */
-export async function readLockFreqLteBands(session: EphemeralCpeSession): Promise<number[] | "all" | null> {
-  const lte = (await lockFreqOrNull(session))?.lte ?? null;
-  if (lte?.mode === 0) return "all";
-  const bands = sideBands(lte);
-  return bands && bands.length > 0 ? bands : null;
 }
 
 /** A saved band mask as a `lock-freq` band target: `"all"` for every band or none, else its bands. */
