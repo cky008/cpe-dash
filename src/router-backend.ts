@@ -28,6 +28,7 @@ import {
   type TerminalTopologySnapshot,
 } from "./cpe-domain.ts";
 import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
+import { gateRefuses } from "./device-access.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
 import type { RouterFamily } from "./router-family.ts";
@@ -374,6 +375,12 @@ export class SessionBackend implements RouterBackend {
   }
 
   setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
+    // A 5G mode is checked before queueing (a write the gate refuses says so first), and again in the session
+    const device = this.#scheduler.device;
+    if (fiveGMode !== undefined && this.#driver.writes("networkMode") && !gateRefuses(device.writeAccess("networkMode"))) {
+      if (!this.#driver.checkNetworkMode) throw new CpeControlValidationError("This router has no 5G mode apart from its network mode: leave fiveGMode out");
+      this.#driver.checkNetworkMode(mode, fiveGMode, device);
+    }
     return this.#write("set_network_mode", (session, write) => session.setNetworkMode(mode, write, fiveGMode), summary);
   }
 

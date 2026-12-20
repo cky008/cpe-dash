@@ -120,10 +120,10 @@ describe("H165-383 cellular controls (#71)", () => {
       assert.equal(fx.mock.settings.netMode.networkOption, "0");
       fx.mock.setConnectionStatus("901");
       // 4G only hides the 5G mode on the router's page, and 5G only is SA: either refuses another before sending
-      const sent = fx.mock.stats.writes.length;
+      const sent = fx.mock.stats.requests.length;
       await assert.rejects(fx.core.controls.setNetworkMode("lte", { confirm: true, fiveGMode: "sa_nsa" }), /only with the automatic network mode/);
       await assert.rejects(fx.core.controls.setNetworkMode("nr_sa", { confirm: true, fiveGMode: "nsa" }), /NSA needs a 4G anchor/);
-      assert.equal(fx.mock.stats.writes.length, sent, "nothing was written");
+      assert.equal(fx.mock.stats.requests.length, sent, "refused before any login");
       await fx.core.controls.setNetworkMode("lte", { confirm: true });
       // In 4G only the option the router keeps is stale: not reported as the 5G mode in use
       assert.equal((await fx.core.controls.readCellular())?.networkMode?.fiveGMode?.current, null);
@@ -163,8 +163,9 @@ describe("H165-383 cellular controls (#71)", () => {
     const fx = daemonOn("huawei", mock.fetchImpl, "http://192.168.8.1", mock.password);
     try {
       await fx.core.monitor.identifyDevice();
+      const sent = mock.stats.requests.length;
       await assert.rejects(fx.core.controls.setNetworkMode("auto", { confirm: true, fiveGMode: "sa" }), /no 5G mode FengSui can set/);
-      assert.equal(mock.stats.writes.length, 0);
+      assert.equal(mock.stats.requests.length, sent, "refused before any login");
     } finally { await fx.cleanup(); }
   });
 

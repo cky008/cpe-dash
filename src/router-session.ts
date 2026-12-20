@@ -154,6 +154,8 @@ export interface RouterDriver {
   // Checks a write passes before it is queued (each throws `CpeControlValidationError`); left out: none
   checkBandLock?(command: BandLockCommand, device: DeviceAccess): void;
   checkCellLock?(command: CellLockCommand, device: DeviceAccess): void;
+  /** A 5G mode with a network mode (left out: the brand has none, and any 5G mode is refused before queueing). */
+  checkNetworkMode?(mode: NetworkMode, fiveGMode: FiveGMode, device: DeviceAccess): void;
   checkSms?(prepared: PreparedSmsSubmission, device: DeviceAccess): void;
   checkAntennaMode?(mode: AntennaModeName): void;
   /** Whether this router keeps a 4G band lock in the LTE mask the polls read (left out: it does). */
