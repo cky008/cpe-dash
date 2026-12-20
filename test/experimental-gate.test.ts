@@ -303,6 +303,20 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("keeps a cell lock in the state when the rollback of a later LTE band lock writes only the LTE bands back", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "200000000800800c5" });
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.cellLock?.pci, cpe.settings.lockFreq.lte.mode], ["cell_lock", 211, 2]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("hands every lock to the 3-minute watch, and rolls back the bands from before or takes off what it set", async () => {
     const { cpe, fx } = await h165();
     const watched: Array<{ mode: string; saved: unknown }> = [];
@@ -942,6 +956,21 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
       await fx.core.controls.rollBackLocks(cell.updatedAtIso);
       assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 3, entries: [{ band: 7 }], allBands: "3,7" });
       assert.deepEqual(record(fx).at(-1)?.slice(2), ["applied", "match"]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps a 5G band lock through a 4G cell lock's rollback: only the cell lock comes off", async () => {
+    const { cpe, fx } = await h155();
+    try {
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso);
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr], [0, { mode: 3, entries: [{ band: 78 }] }]);
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.lteBands, state.nrBands], ["band_lock", "all", [78]]);
     } finally {
       await fx.cleanup();
     }

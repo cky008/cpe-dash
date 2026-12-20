@@ -396,7 +396,9 @@ export class HilinkRouterSession implements RouterSession {
         // nothing is left locked for when the mode changes back
         const part = newWriteCheck();
         parts.push(part);
-        const targets = { lte: lte ? ("all" as const) : ("cells" as const), ...(lockFreq && this.#lockRats.includes("NR") ? { nr: "all" as const } : {}) };
+        // A cell lock's rollback (`lte` false) takes the channel or cell lock off and keeps band locks on both sides
+        const off = lte ? ("all" as const) : ("cells" as const);
+        const targets = { lte: off, ...(lockFreq && this.#lockRats.includes("NR") ? { nr: off } : {}) };
         return lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets);
       }
       // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not
@@ -458,8 +460,10 @@ export class HilinkRouterSession implements RouterSession {
     }
     const parts: WriteCheck[] = [];
     let lteBands: number[] | "all" = "all";
-    // The 5G bands a lock of the LTE bands alone left as they were stay in the state
+    // The 5G bands a lock of the LTE bands alone left as they were stay in the state, and so does a cell
+    // lock on lock-freq that it left in place (only net-mode is written back then)
     let nrBands: number[] = restore.nrMask === undefined && lock.mode === "band_lock" ? [...lock.nrBands] : [];
+    const keptCell = restore.nrMask === undefined && lock.mode === "cell_lock" ? lock : null;
     try {
       const ltePart = newWriteCheck();
       parts.push(ltePart);
@@ -473,7 +477,7 @@ export class HilinkRouterSession implements RouterSession {
     } finally {
       mergeWriteChecks(write.check, parts);
     }
-    return genericLockState(lteBands, nrBands);
+    return keptCell ? { ...keptCell, updatedAtIso: new Date().toISOString() } : genericLockState(lteBands, nrBands);
   }
 
   /** The network mode the latest poll saw, for the H168-383's band lock to write along. */
