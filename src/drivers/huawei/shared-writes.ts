@@ -538,7 +538,9 @@ export async function checkedAntennaMode(session: EphemeralCpeSession, check: Wr
   } else {
     const want = mode === "internal" ? "0" : "1";
     const ports = inUse === null ? [] : ["antenna1type", "antenna2type"].map((tag) => getXmlTag(inUse ?? "", tag)?.trim()).filter((value): value is string => value === "0" || value === "1");
-    settleCheck(check, setting === ANTENNA_CODES[mode] && (mode === "auto" || ports.every((port) => port === want)));
+    // Without a port report, internal and external cannot be told apart (sources disagree on the codes): unknown
+    if (setting === ANTENNA_CODES[mode] && mode !== "auto" && ports.length === 0) settleCheck(check, null);
+    else settleCheck(check, setting === ANTENNA_CODES[mode] && (mode === "auto" || ports.every((port) => port === want)));
   }
   return result;
 }

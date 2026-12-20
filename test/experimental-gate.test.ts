@@ -564,6 +564,23 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("calls an internal or external antenna unknown when the router does not say which antenna each port uses", async () => {
+    const noPorts = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/device/antenna_type")) return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100002</code><message></message></error>');
+      return await f(input, init);
+    };
+    const { fx } = await h165({}, noPorts);
+    try {
+      await fx.core.controls.setAntennaMode("internal");
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "unknown");
+      await fx.core.controls.setAntennaMode("auto");
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match", "auto needs no port report");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {
