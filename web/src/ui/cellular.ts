@@ -1,6 +1,6 @@
-import type { ApnView, CellularSettingsSnapshot, NetworkMode, OperatorChoice, SimSlotRef, UssdAnswer } from "../../../src/api-contract.ts";
+import type { ApnView, CellularSettingsSnapshot, FiveGMode, NetworkMode, OperatorChoice, SimSlotRef, UssdAnswer } from "../../../src/api-contract.ts";
 import type { WriteFeature, CellularWriteFeature } from "../../../src/features.ts";
-import { type LimitUnit, MODE_KEYS, alertPercent, apnForm, apnTakesCredentials, apnUsesProfile, isPin, isUssdCode, limitBytes, limitFields, modeChoices, operatorLine, pinOffer, slotChoices } from "../core/cellular-view.ts";
+import { FIVE_G_KEYS, type LimitUnit, MODE_KEYS, alertPercent, apnForm, apnTakesCredentials, apnUsesProfile, isPin, isUssdCode, limitBytes, limitFields, modeChoices, operatorLine, pinOffer, slotChoices } from "../core/cellular-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { driverFamilyOf } from "../core/lock-form.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
@@ -126,19 +126,33 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   };
 
   const modeRow = (): HTMLElement | null => {
-    const { current, options } = modeChoices(cellular);
+    const { current, options, fiveG } = modeChoices(cellular);
     if (options.length === 0) return null;
     const select = choice(
       options.map((mode) => [mode, modeName(mode)] as const),
       current && options.includes(current) ? current : (options[0] ?? "auto"),
       t("mode")
     );
+    // The 5G mode, on a router that keeps it apart: sent with the mode, in one write
+    const fiveGName = (mode: FiveGMode): string => t(FIVE_G_KEYS[mode]);
+    const fiveGSelect = fiveG
+      ? choice(
+          fiveG.options.map((mode) => [mode, fiveGName(mode)] as const),
+          fiveG.current && fiveG.options.includes(fiveG.current) ? fiveG.current : (fiveG.options[0] ?? "sa_nsa"),
+          t("fiveg")
+        )
+      : null;
+    fiveGSelect?.setAttribute("name", "fiveGMode");
     const apply = button(t("mode_apply"), "btn-warning");
     apply.addEventListener("click", () => {
       const mode = select.value as NetworkMode;
-      write("networkMode", apply, { title: t("mode_title"), body: [t("mode_body", { mode: modeName(mode) }), rollback()], confirmLabel: t("mode_apply"), tone: "warning" }, () => ctx.api.networkMode(mode));
+      // The 5G mode is sent only where it changes: that part was never checked on a real router, whatever the mode's state
+      const fiveGMode = fiveGSelect && fiveGSelect.value !== fiveG?.current ? (fiveGSelect.value as FiveGMode) : undefined;
+      const body = [t("mode_body", { mode: modeName(mode) }), ...(fiveGMode ? [t("fiveg_body", { mode: fiveGName(fiveGMode) }), t("fiveg_unverified")] : []), rollback()];
+      write("networkMode", apply, { title: t("mode_title"), body, confirmLabel: t("mode_apply"), tone: "warning" }, () => ctx.api.networkMode(mode, fiveGMode));
     });
-    return row(withHelp(ctx, t("mode"), "network-mode"), note(current ? t("mode_now", { mode: modeName(current) }) : t("mode_unknown")), h("div", { class: "flex gap-2", data: { cellular: "networkMode" } }, select, apply));
+    const now = [current ? t("mode_now", { mode: modeName(current) }) : t("mode_unknown"), ...(fiveG?.current ? [t("fiveg_now", { mode: fiveGName(fiveG.current) })] : [])].join(" · ");
+    return row(withHelp(ctx, t("mode"), "network-mode"), note(now), h("div", { class: "flex flex-wrap gap-2", data: { cellular: "networkMode" } }, select, fiveGSelect, apply));
   };
 
   const operatorRow = (): HTMLElement => {

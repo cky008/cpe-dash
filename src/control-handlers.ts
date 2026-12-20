@@ -77,7 +77,7 @@ export function controlHandlers(controls: CpeControlService): ControlHandlers {
     mobileData: async (enabled) => await controls.setMobileData(enabled),
     reconnect: async () => await controls.reconnectCellular(),
     reboot: async (_input, { confirm }) => await controls.rebootRouter({ confirm }),
-    networkMode: async (mode, { confirm }) => await controls.setNetworkMode(mode, { confirm }),
+    networkMode: async ({ mode, fiveGMode }, { confirm }) => await controls.setNetworkMode(mode, { confirm, ...(fiveGMode ? { fiveGMode } : {}) }),
     operatorScan: async (_input, { confirm }) => ({ operators: await controls.scanOperators({ confirm }) }),
     operatorSelect: async (choice, { confirm }) => await controls.selectOperator(choice, { confirm }),
     simSlot: async (slot, { confirm }) => await controls.setSimSlot(slot, { confirm }),

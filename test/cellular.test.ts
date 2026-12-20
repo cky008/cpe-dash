@@ -10,7 +10,10 @@ import {
   pinAttemptAllowed,
   readApnChoice,
   readDataLimit,
+  FIVE_G_OPTION,
+  fiveGModeOf,
   readNetworkMode,
+  readNetworkModeChange,
   readOperatorSelection,
   readSimPin,
   readSimSlot,
@@ -43,6 +46,16 @@ describe("cellular settings: what may be asked for", () => {
     invalid(() => readNetworkMode(undefined, "networkMode"), /"networkMode" must be one of/);
     // An inherited key is not a mode
     invalid(() => readNetworkMode("constructor"), /must be one of/);
+  });
+
+  it("takes a 5G mode beside the network mode only as sa, nsa or sa_nsa, and maps it to the H165-383's networkOption", () => {
+    assert.deepEqual(readNetworkModeChange({ mode: "auto" }), { mode: "auto" });
+    assert.deepEqual(readNetworkModeChange({ mode: "auto", fiveGMode: "sa" }), { mode: "auto", fiveGMode: "sa" });
+    invalid(() => readNetworkModeChange({ mode: "auto", fiveGMode: "SA" }), /"fiveGMode" must be one of sa, nsa, sa_nsa/);
+    invalid(() => readNetworkModeChange({ mode: "auto", fiveGMode: 1 }), /"fiveGMode" must be one of/);
+    invalid(() => readNetworkModeChange({ fiveGMode: "sa" }), /"mode" must be one of/);
+    assert.deepEqual(FIVE_G_OPTION, { nsa: "0", sa: "1", sa_nsa: "2" });
+    for (const [mode, option] of Object.entries(FIVE_G_OPTION)) assert.equal(fiveGModeOf(option), mode);
   });
 
   it("reads a SIM slot as a kind and a number, the first of its kind by default", () => {

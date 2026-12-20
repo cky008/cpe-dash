@@ -99,6 +99,49 @@ describe("H165-383 cellular controls (#71)", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("sets the 5G mode (SA, NSA, SA+NSA) with the mode in one write, puts it back on rollback, and refuses NSA in 5G only (#71)", async () => {
+    const fx = router();
+    try {
+      await fx.core.monitor.identifyDevice();
+      const view = (await fx.core.controls.readCellular())?.networkMode;
+      assert.deepEqual(view?.fiveGMode, { current: "nsa", options: ["sa", "nsa", "sa_nsa"] });
+      // SA for SMS, still automatic: one write, the band masks kept
+      await fx.core.controls.setNetworkMode("auto", { confirm: true, fiveGMode: "sa" });
+      const writes = fx.mock.stats.writes.filter((w) => w.path === MODE);
+      assert.equal(writes.length, 1);
+      for (const [key, value] of Object.entries({ NetworkMode: "00", NetworkBand: "03", LTEBand: "05", networkOption: "1" })) assert.equal(getXmlTag(writes[0]?.body ?? "", key), value);
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+      const change = fx.linkChanges.at(-1)?.change;
+      assert.deepEqual(change, { kind: "network_mode", previous: "auto", previous5gOption: "0" });
+      assert.deepEqual((await fx.core.controls.readCellular())?.networkMode?.fiveGMode?.current, "sa");
+      // The WAN stays down: the 5G mode from before comes back
+      fx.mock.setConnectionStatus("902");
+      await fx.core.controls.revertLinkChange(change);
+      assert.equal(fx.mock.settings.netMode.networkOption, "0");
+      fx.mock.setConnectionStatus("901");
+      await fx.core.controls.setNetworkMode("lte", { confirm: true, fiveGMode: "sa_nsa" });
+      assert.deepEqual([fx.mock.settings.netMode.NetworkMode, fx.mock.settings.netMode.networkOption], ["03", "2"]);
+      const sent = fx.mock.stats.writes.length;
+      await assert.rejects(fx.core.controls.setNetworkMode("nr_sa", { confirm: true, fiveGMode: "nsa" }), /NSA needs a 4G anchor/);
+      assert.equal(fx.mock.stats.writes.length, sent, "nothing was written");
+      await fx.core.controls.setNetworkMode("nr_sa", { confirm: true, fiveGMode: "sa" });
+      assert.deepEqual([fx.mock.settings.netMode.NetworkMode, fx.mock.settings.netMode.networkOption], ["08", "1"]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("refuses a 5G mode on another HiLink model before anything is written", async () => {
+    const mock = createCpeFamily({ model: "H155-381", login: "sha256", tokenFlow: "token", writes: { cellular: {} }, endpoints: {
+      [MODE]: "<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand></response>",
+      "/api/net/net-mode-list": "<response><AccessList><Access>00</Access><Access>03</Access></AccessList></response>",
+    } });
+    const fx = daemonOn("huawei", mock.fetchImpl, "http://192.168.8.1", mock.password);
+    try {
+      await fx.core.monitor.identifyDevice();
+      await assert.rejects(fx.core.controls.setNetworkMode("auto", { confirm: true, fiveGMode: "sa" }), /no 5G mode FengSui can set/);
+      assert.equal(mock.stats.writes.length, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   it("checks a mode write that returned -1 after registration settles, without repeating the POST", async () => {
     const fx = router((path, method, _body, reply) => path === MODE && method === "POST"
       ? new Response("<error><code>-1</code></error>", { headers: reply.headers }) : reply);

@@ -43,7 +43,7 @@ const CASES: ReadonlyArray<{ op: ControlOperation; input: unknown; method: strin
   { op: "mobileData", input: INPUT, method: "setMobileData", args: [INPUT], result: { from: "setMobileData" } },
   { op: "reconnect", input: undefined, method: "reconnectCellular", args: [], result: { from: "reconnectCellular" } },
   { op: "reboot", input: undefined, method: "rebootRouter", args: [{ confirm: true }], result: { from: "rebootRouter" } },
-  { op: "networkMode", input: INPUT, method: "setNetworkMode", args: [INPUT, { confirm: true }], result: { from: "setNetworkMode" } },
+  { op: "networkMode", input: { mode: "lte" }, method: "setNetworkMode", args: ["lte", { confirm: true }], result: { from: "setNetworkMode" } },
   { op: "operatorScan", input: undefined, method: "scanOperators", args: [{ confirm: true }], result: { operators: { from: "scanOperators" } } },
   { op: "operatorSelect", input: INPUT, method: "selectOperator", args: [INPUT, { confirm: true }], result: { from: "selectOperator" } },
   { op: "simSlot", input: INPUT, method: "setSimSlot", args: [INPUT, { confirm: true }], result: { from: "setSimSlot" } },
@@ -96,7 +96,7 @@ describe("the router's controls, once for every entrance", () => {
     const { controls, calls } = stubControls();
     const tools = toolControlHandlers(() => controls, ["ussd", "networkMode"], { ussd: "operator text" });
     assert.deepEqual(Object.keys(await tools.ussd(INPUT as never, { confirm: true })), ["ok", "untrustedDataNotice", "ussd"]);
-    assert.deepEqual(await tools.networkMode(INPUT as never, {}), { ok: true, from: "setNetworkMode" });
-    assert.deepEqual(calls.at(-1), { method: "setNetworkMode", args: [INPUT, { confirm: false }] });
+    assert.deepEqual(await tools.networkMode({ mode: "auto", fiveGMode: "sa" }, {}), { ok: true, from: "setNetworkMode" });
+    assert.deepEqual(calls.at(-1), { method: "setNetworkMode", args: ["auto", { confirm: false, fiveGMode: "sa" }] });
   });
 });

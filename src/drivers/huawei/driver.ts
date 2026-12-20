@@ -1,6 +1,6 @@
 import type { AccessControlSnapshot, AccessRequestContext, TimeRulesState } from "../../access-control.ts";
 import type { TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "../../access-plan.ts";
-import type { ApnRestore, CellularSettingsSnapshot, DataLimitSetting, LinkChange, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../../cellular.ts";
+import { type ApnRestore, type CellularSettingsSnapshot, type DataLimitSetting, FIVE_G_OPTION, type FiveGMode, type LinkChange, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, type SimSlotRef, type UssdAnswer, type UssdRequest } from "../../cellular.ts";
 import { type GenericBandTargets, assertOneCell, validateGenericBandLock } from "../../control-input.ts";
 import {
   type AntennaModeName,
@@ -526,8 +526,9 @@ export class HilinkRouterSession implements RouterSession {
 
   // The cellular settings: on a model nobody verified, and on the H168-383 where VERIFIED_FEATURES opened them (the gate decides)
 
-  async setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<NetworkModeOutcome> {
-    if (this.#usesH165Controls) return await h165NetworkMode(this.#session, write.check, mode);
+  async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
+    if (this.#usesH165Controls) return await h165NetworkMode(this.#session, write.check, mode, fiveGMode === undefined ? undefined : FIVE_G_OPTION[fiveGMode]);
+    if (fiveGMode !== undefined) throw new CpeControlValidationError("This router has no 5G mode FengSui can set apart from its network mode: leave fiveGMode out");
     const previous = await genericNetworkMode(this.#session, write.check, mode);
     return { previous: previous === mode ? null : previous };
   }

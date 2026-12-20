@@ -21,6 +21,7 @@ import type {
   SimPinOutcome,
   SimSlotRef,
   UssdAnswer,
+  FiveGMode,
 } from "./cellular.ts";
 import type { BehaviourReport } from "./behaviour-settings.ts";
 import type { TokenPermission } from "./console-policy.ts";
@@ -868,6 +869,8 @@ export interface CellLockRequest {
 
 export interface NetworkModeRequest {
   mode: NetworkMode;
+  /** How 5G attaches, only where `GET /api/cellular` lists `networkMode.fiveGMode`; left out, it stays. */
+  fiveGMode?: FiveGMode;
   confirm: true;
 }
 
@@ -903,7 +906,7 @@ export interface DataLimitRequest {
 
 export type UssdSendRequest = { action?: "send" | "reply"; code: string; confirm: true } | { action: "cancel"; confirm: true };
 
-export type { ApnView, CellularSettingsSnapshot, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer };
+export type { ApnView, CellularSettingsSnapshot, DataLimitSetting, FiveGMode, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer };
 
 export interface SecurityControlRequest {
   upnpEnabled?: boolean;

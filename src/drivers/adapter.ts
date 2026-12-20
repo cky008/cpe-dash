@@ -17,6 +17,7 @@ import {
   pinAttemptAllowed,
   sameOperatorSelection,
   sameSimSlot,
+  type FiveGMode,
 } from "../cellular.ts";
 import { type DriverBandLockRequest, readDriverBandLockTarget, readDriverCellLockTarget, readDriverCellLockTargets } from "../control-input.ts";
 import {
@@ -266,7 +267,8 @@ export class DriverRouterSession implements RouterSession {
     return this.#session.cellular;
   }
 
-  async setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<LinkChangeOutcome<NetworkMode>> {
+  async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<LinkChangeOutcome<NetworkMode>> {
+    if (fiveGMode !== undefined) throw new CpeControlValidationError("This router has no 5G mode apart from its network mode: leave fiveGMode out");
     const cellular = this.#cellular("switch the network mode");
     if (!cellular.setNetworkMode) throw noWrite("switch the network mode");
     const before = await cellular.read().catch((): DriverCellularState => ({}));

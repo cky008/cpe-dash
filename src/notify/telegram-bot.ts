@@ -1837,7 +1837,7 @@ export class TelegramBot implements NotificationChannel {
       return await card(this.#tx("op_cancelled"));
     }
     if (action === "nm" || action === "ap") {
-      const mode = action === "nm" ? this.#checked("networkMode", { mode: arg }) : null;
+      const mode = action === "nm" ? (this.#checked("networkMode", { mode: arg })?.mode ?? null) : null;
       const enabled = action === "ap" && (arg === "1" || arg === "0") ? this.#checked("airplaneSwitch", { enabled: arg === "1" }) : null;
       const op: PendingCellularOpBody | null = mode !== null ? { kind: "netmode", mode } : enabled !== null ? { kind: "airplane", enabled } : null;
       await answer();

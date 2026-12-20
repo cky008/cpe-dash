@@ -13,6 +13,7 @@ import type {
   SimSlotRef,
   UssdAnswer,
   UssdRequest,
+  FiveGMode,
 } from "./cellular.ts";
 import type {
   AntennaModeName,
@@ -93,7 +94,8 @@ export interface RouterSession {
   markSmsRead(indices: ReadonlyArray<number>, write: WriteContext): Promise<number>;
   deleteSms(indices: ReadonlyArray<number>, write: WriteContext): Promise<number>;
 
-  setNetworkMode(mode: NetworkMode, write: WriteContext): Promise<NetworkModeOutcome>;
+  /** `fiveGMode`: how 5G attaches, on a router that keeps it apart from the mode (any other refuses it). */
+  setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome>;
   scanOperators(write: WriteContext): Promise<OperatorChoice[]>;
   selectOperator(selection: OperatorSelection, write: WriteContext): Promise<LinkChangeOutcome<OperatorSelection>>;
   setSimSlot(slot: SimSlotRef, write: WriteContext): Promise<LinkChangeOutcome<SimSlotRef>>;

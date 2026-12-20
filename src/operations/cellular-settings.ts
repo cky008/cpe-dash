@@ -1,4 +1,4 @@
-import { APN_AUTH_MODES, APN_IP_TYPES, NETWORK_MODES, OPERATOR_RATS, readApnChoice, readDataLimit, readNetworkMode, readOperatorSelection, readSimPinRequest, readSimSlot, readUssdRequest } from "../cellular.ts";
+import { APN_AUTH_MODES, APN_IP_TYPES, FIVE_G_MODES, NETWORK_MODES, OPERATOR_RATS, readApnChoice, readDataLimit, readNetworkModeChange, readOperatorSelection, readSimPinRequest, readSimSlot, readUssdRequest } from "../cellular.ts";
 import { readSwitch } from "../control-input.ts";
 import type { OperationTable } from "./record.ts";
 
@@ -17,7 +17,7 @@ export const CELLULAR_OPERATIONS = {
     access: "write",
     actions: ["set_network_mode"],
     permission: "control",
-    input: (fields) => readNetworkMode(fields["mode"]),
+    input: (fields) => readNetworkModeChange(fields),
     telegram: { menu: ["netmode"] },
     rest: {
       method: "POST",
@@ -26,16 +26,19 @@ export const CELLULAR_OPERATIONS = {
       example: '{"mode":"auto","confirm":true}',
       needsState: true,
       summary: {
-        "zh-CN": "网络制式：`auto`、`nr_sa`、`nr_nsa`、`nr_lte`、`lte`、`lte_tdd`、`lte_fdd`、`lte_wcdma`、`wcdma`、`gsm` 中路由器提供的（见 `GET /api/cellular`）。断网 3 分钟没恢复，烽燧自动改回",
-        en: "Network mode: one of `auto`, `nr_sa`, `nr_nsa`, `nr_lte`, `lte`, `lte_tdd`, `lte_fdd`, `lte_wcdma`, `wcdma`, `gsm` that the router offers (see `GET /api/cellular`). If the WAN stays down 3 minutes, FengSui puts the earlier mode back",
+        "zh-CN": "网络制式：`auto`、`nr_sa`、`nr_nsa`、`nr_lte`、`lte`、`lte_tdd`、`lte_fdd`、`lte_wcdma`、`wcdma`、`gsm` 中路由器提供的（见 `GET /api/cellular`）；5G 模式单独设置的路由器（H165-383）还可带 `fiveGMode`：`sa`、`nsa`、`sa_nsa`。断网 3 分钟没恢复，烽燧自动改回",
+        en: "Network mode: one of `auto`, `nr_sa`, `nr_nsa`, `nr_lte`, `lte`, `lte_tdd`, `lte_fdd`, `lte_wcdma`, `wcdma`, `gsm` that the router offers (see `GET /api/cellular`); on a router that keeps the 5G mode apart (H165-383), `fiveGMode` too: `sa`, `nsa` or `sa_nsa`. If the WAN stays down 3 minutes, FengSui puts the earlier mode back",
       },
     },
     mcp: {
       tool: "set_network_mode",
       title: "Switch the Network Mode",
-      description: `Set what the router may attach to: auto, nr_sa (5G standalone only), nr_nsa (5G with a 4G anchor), nr_lte (5G or 4G), lte (4G only), lte_tdd (4G TDD only), lte_fdd (4G FDD only), lte_wcdma (4G or 3G), wcdma (3G only) or gsm (2G only). Only a mode get_cellular_settings lists under networkMode.options is taken. A mode the area has no coverage for takes the router offline. ${FALLBACK}`,
+      description: `Set what the router may attach to: auto, nr_sa (5G standalone only), nr_nsa (5G with a 4G anchor), nr_lte (5G or 4G), lte (4G only), lte_tdd (4G TDD only), lte_fdd (4G FDD only), lte_wcdma (4G or 3G), wcdma (3G only) or gsm (2G only). Only a mode get_cellular_settings lists under networkMode.options is taken. A mode the area has no coverage for takes the router offline. Where get_cellular_settings lists networkMode.fiveGMode, fiveGMode also sets how 5G attaches: sa (standalone only), nsa (with a 4G anchor only) or sa_nsa (either). ${FALLBACK}`,
       annotations: REPEATABLE,
-      properties: { mode: { type: "string", enum: [...NETWORK_MODES], description: "The network mode to set; it must be one get_cellular_settings lists under networkMode.options." } },
+      properties: {
+        mode: { type: "string", enum: [...NETWORK_MODES], description: "The network mode to set; it must be one get_cellular_settings lists under networkMode.options." },
+        fiveGMode: { type: "string", enum: [...FIVE_G_MODES], description: "How 5G attaches, only where get_cellular_settings lists networkMode.fiveGMode; left out, it stays as it is. This part was never checked on a real router: ask first." },
+      },
       required: ["mode"],
     },
   },

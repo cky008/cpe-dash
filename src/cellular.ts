@@ -35,6 +35,32 @@ export function readNetworkMode(value: unknown, key = "mode"): NetworkMode {
   return value;
 }
 
+/**
+ * How 5G attaches on a router that keeps it apart from the preferred network mode (the H165-383's
+ * `networkOption`): standalone only (`sa`), next to a 4G anchor only (`nsa`), or either (`sa_nsa`).
+ */
+export const FIVE_G_MODES = ["sa", "nsa", "sa_nsa"] as const;
+
+export type FiveGMode = (typeof FIVE_G_MODES)[number];
+
+export function isFiveGMode(value: unknown): value is FiveGMode {
+  return typeof value === "string" && (FIVE_G_MODES as ReadonlyArray<string>).includes(value);
+}
+
+/** A network mode change: the mode, and the 5G mode where the router keeps one apart. */
+export interface NetworkModeChange {
+  mode: NetworkMode;
+  fiveGMode?: FiveGMode;
+}
+
+export function readNetworkModeChange(fields: Readonly<Record<string, unknown>>): NetworkModeChange {
+  const mode = readNetworkMode(fields["mode"]);
+  const fiveGMode = fields["fiveGMode"];
+  if (fiveGMode === undefined) return { mode };
+  if (!isFiveGMode(fiveGMode)) throw new CpeControlValidationError(`"fiveGMode" must be one of ${FIVE_G_MODES.join(", ")}`);
+  return { mode, fiveGMode };
+}
+
 // ── SIM slot ─────────────────────────────────────────────────────────────────
 
 /** A SIM slot as the router counts it: a card in a tray (`physical`) or one built in (`embedded`, eSIM). */
@@ -294,7 +320,12 @@ export interface CellularSettingsSnapshot {
   capturedAtIso: string;
   capturedAtMs: number;
   /** The mode in use (`current: null`: not read) and the ones this router can be set to. */
-  networkMode: { current: NetworkMode | null; options: NetworkMode[] } | null;
+  networkMode: {
+    current: NetworkMode | null;
+    options: NetworkMode[];
+    /** How 5G attaches, on a router that keeps it apart from the mode (left out: no such setting). */
+    fiveGMode?: { current: FiveGMode | null; options: FiveGMode[] };
+  } | null;
   /** The slots the router can switch between (fewer than two: nothing to switch). */
   simSlots: SimSlotRef[] | null;
   operator: { selection: "auto" | "manual" | null; plmn: string | null } | null;
@@ -311,6 +342,13 @@ export interface CellularSettingsSnapshot {
  * right before (read in the write's own session): what it is put back to if the WAN stays down.
  */
 export type FiveGOption = "0" | "1" | "2";
+
+/** The 5G mode as the H165-383's `networkOption` writes it: 0 NSA, 1 SA, 2 SA+NSA. */
+export const FIVE_G_OPTION: Readonly<Record<FiveGMode, FiveGOption>> = { nsa: "0", sa: "1", sa_nsa: "2" };
+
+export function fiveGModeOf(option: FiveGOption): FiveGMode {
+  return option === "0" ? "nsa" : option === "1" ? "sa" : "sa_nsa";
+}
 
 export function isFiveGOption(value: unknown): value is FiveGOption {
   return value === "0" || value === "1" || value === "2";

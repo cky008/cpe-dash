@@ -13,6 +13,7 @@ import type {
   SimSlotRef,
   UssdAnswer,
   UssdRequest,
+  FiveGMode,
 } from "./cellular.ts";
 import {
   type AntennaModeName,
@@ -158,7 +159,7 @@ export interface RouterBackend {
    * `previous` is the value read right before the write in its session (`null`: none read), what
    * `revertLinkChange` puts back if the WAN stays down.
    */
-  setNetworkMode(mode: NetworkMode, summary: ControlSummary): Promise<NetworkModeOutcome>;
+  setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome>;
   /** Search for the networks in range (up to a minute; the connection may drop meanwhile). Their names are the operators' own text. */
   scanOperators(summary: (found: OperatorChoice[]) => ControlSummary): Promise<OperatorChoice[]>;
   /** Register with one operator's network, or hand the choice back to the router. */
@@ -372,8 +373,8 @@ export class SessionBackend implements RouterBackend {
     return this.#write("sms_delete", (session, write) => session.deleteSms(indices, write), summary);
   }
 
-  setNetworkMode(mode: NetworkMode, summary: ControlSummary): Promise<NetworkModeOutcome> {
-    return this.#write("set_network_mode", (session, write) => session.setNetworkMode(mode, write), summary);
+  setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
+    return this.#write("set_network_mode", (session, write) => session.setNetworkMode(mode, write, fiveGMode), summary);
   }
 
   scanOperators(summary: (found: OperatorChoice[]) => ControlSummary): Promise<OperatorChoice[]> {

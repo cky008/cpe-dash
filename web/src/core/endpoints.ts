@@ -6,6 +6,7 @@ import type {
   CellularSwitchRequest,
   DataLimitControlResponse,
   DataLimitRequest,
+  FiveGMode,
   NetworkMode,
   NetworkModeControlResponse,
   NetworkModeRequest,
@@ -209,7 +210,8 @@ export function createEndpoints(api: ApiClient) {
     // Cellular settings. A search for networks and a registration take the router minutes
     cellular: () => call<CellularEndpointResponse>("cellular"),
     refreshCellular: () => call<CellularEndpointResponse>("cellularRefresh", { body: {}, options: control }),
-    networkMode: (mode: NetworkMode) => call<NetworkModeControlResponse>("networkMode", { body: { mode } satisfies Omit<NetworkModeRequest, "confirm">, options: control }),
+    networkMode: (mode: NetworkMode, fiveGMode?: FiveGMode) =>
+      call<NetworkModeControlResponse>("networkMode", { body: { mode, ...(fiveGMode ? { fiveGMode } : {}) } satisfies Omit<NetworkModeRequest, "confirm">, options: control }),
     operatorScan: () => call<OperatorScanResponse>("operatorScan", { options: slow }),
     operator: (body: Omit<Extract<OperatorRequest, { mode: "auto" }>, "confirm"> | Omit<Extract<OperatorRequest, { mode: "manual" }>, "confirm">) => call<OperatorControlResponse>("operatorSelect", { body, options: slow }),
     simSlot: (slot: SimSlotRef) => call<SimSlotControlResponse>("simSlot", { body: { kind: slot.kind, index: slot.index } satisfies Omit<SimSlotRequest, "confirm">, options: control }),

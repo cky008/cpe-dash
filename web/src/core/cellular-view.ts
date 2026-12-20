@@ -1,4 +1,4 @@
-import { type CellularSettingsSnapshot, type NetworkMode, type OperatorChoice, type SimSlotRef, isApnName, pinAttemptAllowed, sameSimSlot } from "../../../src/cellular.ts";
+import { type CellularSettingsSnapshot, type FiveGMode, type NetworkMode, type OperatorChoice, type SimSlotRef, isApnName, pinAttemptAllowed, sameSimSlot } from "../../../src/cellular.ts";
 import { type DriverFamily } from "../../../src/router-family.ts";
 import { CELLULAR_WRITE_FEATURES, type CellularWriteFeature } from "../../../src/features.ts";
 import type { RouterStatusSnapshot } from "../../../src/router-status.ts";
@@ -28,10 +28,21 @@ export const MODE_KEYS = {
   gsm: "mode_gsm",
 } as const satisfies Record<NetworkMode, string>;
 
-/** The modes to choose from: the router's own list, with the one in use first in line where it names it. */
-export function modeChoices(cellular: CellularSettingsSnapshot | null): { current: NetworkMode | null; options: NetworkMode[] } {
+/** The name key of each 5G mode. */
+export const FIVE_G_KEYS = { sa: "fiveg_sa", nsa: "fiveg_nsa", sa_nsa: "fiveg_sa_nsa" } as const satisfies Record<FiveGMode, string>;
+
+/**
+ * The modes to choose from: the router's own list, with the one in use first in line where it names it;
+ * and the 5G modes, on a router that keeps that setting apart (`null`: none).
+ */
+export function modeChoices(cellular: CellularSettingsSnapshot | null): {
+  current: NetworkMode | null;
+  options: NetworkMode[];
+  fiveG: { current: FiveGMode | null; options: FiveGMode[] } | null;
+} {
   const mode = cellular?.networkMode ?? null;
-  return { current: mode?.current ?? null, options: mode ? [...mode.options] : [] };
+  const fiveG = mode?.fiveGMode && mode.fiveGMode.options.length > 0 ? { current: mode.fiveGMode.current, options: [...mode.fiveGMode.options] } : null;
+  return { current: mode?.current ?? null, options: mode ? [...mode.options] : [], fiveG };
 }
 
 /** The slots to switch between, with the one in use marked (the poll's status knows it sooner than the settings read). */

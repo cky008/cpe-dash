@@ -6,6 +6,7 @@ import { type FengSuiRuntimeStack, createFengSuiRuntime, startServeDaemon } from
 import { loadConfig } from "../src/config.ts";
 import { FIBERHOME_PASSWORD, FIBERHOME_URL, fiberhomeRouter } from "../test/helpers/fiberhome-router.ts";
 import { createCpeFamily } from "../test/helpers/cpe-family.ts";
+import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 import { NRADIO_URL, nradioRouter } from "../test/helpers/nradio-router.ts";
 import { OPENWRT_PASSWORD, openwrtRouter } from "../test/helpers/openwrt-router.ts";
 import { PINSU_PASSWORD, PINSU_URL, pinsuRouter } from "../test/helpers/pinsu-router.ts";
@@ -108,6 +109,38 @@ function hilinkSharedRouter(lockFreq: "both" | "lte" = "both"): typeof fetch {
   return cpe.fetchImpl;
 }
 
+/**
+ * `hilink-h165`, for the browser tests only: an H165-383 as #71 reports it, its preferred network mode
+ * (auto, 4G, 5G) apart from its 5G mode (`networkOption`: 0 NSA, 1 SA, 2 SA+NSA). A mode write must
+ * carry both band masks as read; any other answers -1. Every identifier is a placeholder.
+ */
+function hilinkH165Router(): typeof fetch {
+  const cpe = createCpeFamily({
+    login: "sha256",
+    tokenFlow: "token",
+    password: DEMO_CPE_PASSWORD,
+    model: "H165-383",
+    firmware: "4.4.0.1(H1600SP1C983)",
+    endpoints: {
+      "/api/net/net-mode": "<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand><networkOption>2</networkOption><LTEBandOption>0</LTEBandOption></response>",
+      "/api/net/net-mode-list": "<response><AccessList><Access>00</Access><Access>03</Access><Access>08</Access></AccessList></response>",
+      "/api/monitoring/traffic-statistics": "<response><CurrentConnectTime>3600</CurrentConnectTime></response>",
+    },
+    writes: {
+      cellular: {},
+      modelWrite: (path, xml, settings) => {
+        if (path !== "/api/net/net-mode") return undefined;
+        const mode = getXmlTag(xml, "NetworkMode") ?? "";
+        const option = getXmlTag(xml, "networkOption") ?? "";
+        if (!["00", "03", "08"].includes(mode) || !["0", "1", "2"].includes(option) || getXmlTag(xml, "LTEBand") !== settings["LTEBand"] || getXmlTag(xml, "NetworkBand") !== settings["NetworkBand"]) return "-1";
+        Object.assign(settings, { NetworkMode: mode, networkOption: option });
+        return true;
+      },
+    },
+  });
+  return cpe.fetchImpl;
+}
+
 /** A router of every brand and form FengSui has a driver for, besides the demo's households. */
 export type BareWorld = keyof typeof BARE_WORLDS;
 
@@ -122,6 +155,9 @@ function brandWorld(scenario: DemoDaemonOptions["scenario"]): BrandWorld | null 
   // `hilink-shared-lte`: the same router, its lock-freq with a 4G side only
   if (scenario === "hilink-shared" || scenario === "hilink-shared-lte") {
     return { router: bareRouter(hilinkSharedRouter(scenario === "hilink-shared" ? "both" : "lte")), connection: { url: "http://192.168.8.1", username: "admin", password: DEMO_CPE_PASSWORD, family: "huawei" } };
+  }
+  if (scenario === "hilink-h165") {
+    return { router: bareRouter(hilinkH165Router()), connection: { url: "http://192.168.8.1", username: "admin", password: DEMO_CPE_PASSWORD, family: "huawei" } };
   }
   if (scenario === "zte") return { router: createZteDemoRouter(), connection: { url: ZTE_DEMO_URL, username: "", password: DEMO_CPE_PASSWORD, family: "zte-goform" } };
   if (scenario === "dlink") return { router: createDlinkDemoRouter(), connection: { url: DLINK_DEMO_URL, username: "", password: DEMO_CPE_PASSWORD, family: "dlink" } };
@@ -164,7 +200,7 @@ export interface DemoDaemonOptions {
    * a certificate of its own; the others (`BareWorld`): a router of each other brand and form, the
    * driver's mock router as it is.
    */
-  scenario?: "normal" | "yield" | "breaker" | "unverified" | "hilink-shared" | "hilink-shared-lte" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
+  scenario?: "normal" | "yield" | "breaker" | "unverified" | "hilink-shared" | "hilink-shared-lte" | "hilink-h165" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
   /** Settings to override in the daemon's configuration (`MCP_ALLOW_MUTATIONS`, say). */
   env?: Readonly<Record<string, string>>;
   /**

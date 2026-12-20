@@ -1,4 +1,4 @@
-import { type CellularSettingsSnapshot, type FiveGOption, type NetworkMode, isFiveGOption } from "../../cellular.ts";
+import { type CellularSettingsSnapshot, FIVE_G_MODES, type FiveGOption, type NetworkMode, fiveGModeOf, isFiveGOption } from "../../cellular.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
@@ -36,7 +36,11 @@ function readMask(xml: string, key: "NetworkBand" | "LTEBand"): string | null {
 export async function h165ReadMode(session: EphemeralCpeSession): Promise<CellularSettingsSnapshot["networkMode"]> {
   const xml = await getOrNull(session, MODE);
   const options = offeredModes(await getOrNull(session, MODE_LIST));
-  return xml || options.length ? { current: xml ? preferredMode(xml) : null, options } : null;
+  if (!xml && options.length === 0) return null;
+  // The 5G mode, where the router reports one beside the mode: its page offers all three
+  const option = xml ? getXmlTag(xml, "networkOption")?.trim() : undefined;
+  const fiveG = isFiveGOption(option) ? { fiveGMode: { current: fiveGModeOf(option), options: [...FIVE_G_MODES] } } : {};
+  return { current: xml ? preferredMode(xml) : null, options, ...fiveG };
 }
 
 /** Monthly allowance, not a cut-off switch. The router gives the exact byte count separately from its display string. */
@@ -52,11 +56,18 @@ export async function h165ReadLimit(session: EphemeralCpeSession): Promise<Cellu
   return enabled === null && bytes === null && alertPercent === null ? null : { enabled, bytes, alertPercent };
 }
 
-/** The ordinary mobile-network page changes the preferred network separately from the 5G preference. */
-export async function h165NetworkMode(session: EphemeralCpeSession, check: WriteCheck, mode: NetworkMode, restoreOption?: FiveGOption): Promise<NetworkModeOutcome> {
+/**
+ * The ordinary mobile-network page changes the preferred network separately from the 5G preference
+ * (`networkOption`: 0 NSA, 1 SA, 2 SA+NSA). `fiveGOption` sets it too (a change asked for, or the one
+ * a rollback puts back); left out, it stays as read. 5G only (`nr_sa`) is always SA: NSA needs 4G.
+ */
+export async function h165NetworkMode(session: EphemeralCpeSession, check: WriteCheck, mode: NetworkMode, fiveGOption?: FiveGOption): Promise<NetworkModeOutcome> {
   const options = offeredModes(await session.get(MODE_LIST));
   const target = PREFERRED.find(item => item.mode === mode);
   if (!target || !options.includes(mode)) throw new CpeControlValidationError(`This router offers no "${mode}" preferred network mode`);
+  if (mode === "nr_sa" && fiveGOption !== undefined && fiveGOption !== "1") {
+    throw new CpeControlValidationError("5G only attaches standalone (SA): NSA needs a 4G anchor. Leave fiveGMode out or set it to sa; nothing was written");
+  }
   const before = await session.get(MODE);
   const networkBand = readMask(before, "NetworkBand");
   const lteBand = readMask(before, "LTEBand");
@@ -65,7 +76,7 @@ export async function h165NetworkMode(session: EphemeralCpeSession, check: Write
     throw new CpeAnswerFormatError("The router did not report both band masks and its 5G preference");
   }
   const previous = preferredMode(before);
-  const option = mode === "nr_sa" ? "1" : restoreOption ?? previousOption;
+  const option = mode === "nr_sa" ? "1" : fiveGOption ?? previousOption;
   const changed = previous !== mode || option !== previousOption;
   check.endpoints.push(MODE);
   let refusal: CpeApiError | null = null;

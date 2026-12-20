@@ -158,6 +158,7 @@ describe("REST: the cellular settings", () => {
       const sent = fx.mock.requests.length;
       for (const [route, body] of [
         ["/api/control/network-mode", { mode: "5g", confirm: true }],
+        ["/api/control/network-mode", { mode: "lte", fiveGMode: "5g", confirm: true }],
         ["/api/control/sim-slot", { kind: "nano", confirm: true }],
         ["/api/control/operator", { mode: "manual", plmn: "abc", confirm: true }],
         ["/api/control/apn", { mode: "manual", apn: 'bad"apn', confirm: true }],
@@ -265,6 +266,9 @@ describe("MCP: the cellular settings", () => {
       assert.equal(fx.state.values["net_select"], "Only_LTE");
       const bad = await fx.tool("set_network_mode", { mode: "gsm", confirm: true });
       assert.deepEqual([bad.isError, bad.structuredContent["errorCode"]], [true, "VALIDATION_ERROR"]);
+      // A router with no 5G mode apart from its network mode refuses one, and changes nothing
+      const fiveG = await fx.tool("set_network_mode", { mode: "auto", fiveGMode: "sa", confirm: true });
+      assert.deepEqual([fiveG.isError, fiveG.structuredContent["errorCode"], fx.state.values["net_select"]], [true, "VALIDATION_ERROR", "Only_LTE"]);
       const slot = (await fx.tool("set_sim_slot", { kind: "embedded", confirm: true })).structuredContent;
       assert.deepEqual(slot["simSlot"], { kind: "embedded", index: 1 });
       const roaming = (await fx.tool("set_data_roaming", { enabled: true, confirm: true })).structuredContent;

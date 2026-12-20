@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { CellularSettingsSnapshot } from "../src/cellular.ts";
 import { emptyRouterStatus } from "../src/router-status.ts";
-import { MODE_KEYS, alertPercent, apnForm, apnTakesCredentials, apnUsesProfile, cellularOpen, isPin, isUssdCode, limitBytes, limitFields, modeChoices, operatorLine, pinOffer, slotChoices } from "../web/src/core/cellular-view.ts";
+import { FIVE_G_KEYS, MODE_KEYS, alertPercent, apnForm, apnTakesCredentials, apnUsesProfile, cellularOpen, isPin, isUssdCode, limitBytes, limitFields, modeChoices, operatorLine, pinOffer, slotChoices } from "../web/src/core/cellular-view.ts";
 import { CELLULAR_TEXT } from "../web/src/i18n/cellular.ts";
 
 /**
@@ -20,9 +20,13 @@ describe("console: the cellular settings a router has", () => {
   });
 
   it("offers the router's own modes, and names every mode in both languages", () => {
-    assert.deepEqual(modeChoices(null), { current: null, options: [] });
-    assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "lte", options: ["auto", "lte"] } })), { current: "lte", options: ["auto", "lte"] });
-    for (const key of Object.values(MODE_KEYS)) for (const locale of ["zh-CN", "en"] as const) assert.ok(CELLULAR_TEXT[locale][key].length > 0, key);
+    assert.deepEqual(modeChoices(null), { current: null, options: [], fiveG: null });
+    assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "lte", options: ["auto", "lte"] } })), { current: "lte", options: ["auto", "lte"], fiveG: null });
+    // The H165-383's 5G mode, apart from the mode; an empty list offers none
+    const fiveGMode = { current: "nsa", options: ["sa", "nsa", "sa_nsa"] } as const;
+    assert.deepEqual(modeChoices(snapshot({ networkMode: { current: "auto", options: ["auto"], fiveGMode: { ...fiveGMode, options: [...fiveGMode.options] } } })).fiveG, { current: "nsa", options: ["sa", "nsa", "sa_nsa"] });
+    assert.equal(modeChoices(snapshot({ networkMode: { current: "auto", options: ["auto"], fiveGMode: { current: null, options: [] } } })).fiveG, null);
+    for (const key of [...Object.values(MODE_KEYS), ...Object.values(FIVE_G_KEYS)]) for (const locale of ["zh-CN", "en"] as const) assert.ok(CELLULAR_TEXT[locale][key].length > 0, key);
     assert.deepEqual(Object.keys(CELLULAR_TEXT.en).sort(), Object.keys(CELLULAR_TEXT["zh-CN"]).sort());
   });
 

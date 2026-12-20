@@ -3187,6 +3187,34 @@ describe("the console on routers of other brands", () => {
     }
   });
 
+  it("offers the H165-383's 5G mode beside its network mode, and sends both in one write (#71)", async () => {
+    const demo = await brand("hilink-h165");
+    try {
+      await signIn(page, demo);
+      await openCellular("networkMode");
+      const row = `document.querySelector('[data-cellular="networkMode"]')`;
+      assert.deepEqual(await page.evaluate<string[]>(`[...${row}.querySelectorAll('select[name="fiveGMode"] option')].map((o) => o.value)`), ["sa", "nsa", "sa_nsa"]);
+      assert.match(await page.evaluate<string>(`document.querySelector('[data-section="cellular"]').textContent`), /5G mode: SA \+ NSA/);
+      await page.evaluate(`(() => { const select = ${row}.querySelector('select[name="fiveGMode"]'); select.value = 'sa'; select.dispatchEvent(new Event('change')); return true; })()`);
+      await page.click('[data-cellular="networkMode"] button');
+      await page.waitUntil(isOpen("confirmDialog"), "the mode's confirmation");
+      const text = await page.evaluate<string>(confirmText);
+      assert.match(text, /Switch to “Automatic”/);
+      assert.match(text, /5G mode becomes “SA only \(standalone\)”/);
+      assert.match(text, /never checked on a real router/);
+      await page.click("#confirmOk");
+      await until(() => demo.stack.scheduler.genericWrites.some((w) => w.feature === "networkMode"), "the mode write");
+      const mode = demo.stack.scheduler.genericWrites.find((w) => w.feature === "networkMode");
+      assert.deepEqual([mode?.endpoints, mode?.readback], [["/api/net/net-mode"], "match"]);
+      await page.waitUntil(`document.querySelector('[data-section="cellular"]').textContent.includes('5G mode: SA only')`, "the 5G mode the router reads back");
+      assert.deepEqual(page.exceptions, []);
+      await closeDialogs(page);
+    } finally {
+      page.exceptions.length = 0;
+      await demo.close();
+    }
+  });
+
   it("shows a ZTE router's cellular settings, asks before each write with what it risks, and sends it once", async () => {
     const demo = await brand("zte");
     try {
