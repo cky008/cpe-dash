@@ -55,6 +55,7 @@ import type {
 } from "../../router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../../router-session.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
+import { CpeApiError } from "../../session-errors.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
@@ -420,9 +421,17 @@ export class HilinkRouterSession implements RouterSession {
         if (lte) {
           await checkedLockFreqUnlock(this.#session, part);
         } else {
-          // A cell lock's rollback takes channel and cell locks off and keeps a band lock on either side
+          // A cell lock's rollback takes channel and cell locks off and keeps a band lock on either side; where
+          // lock-freq cannot be read or a side would not be written back, it takes every lock-freq lock off instead
           const targets = { ...(this.#lockRats.includes("LTE") ? { lte: "cells" as const } : {}), ...(this.#lockRats.includes("NR") ? { nr: "cells" as const } : {}) };
-          nrBands = lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets).nrBands;
+          try {
+            nrBands = lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets).nrBands;
+          } catch (err) {
+            if (!(err instanceof CpeApiError || err instanceof CpeControlValidationError)) throw err;
+            const unlockPart = newWriteCheck();
+            parts.push(unlockPart);
+            await checkedLockFreqUnlock(this.#session, unlockPart);
+          }
         }
       }
       if (!lte) {
