@@ -599,6 +599,10 @@ sequenceDiagram
 
 按需核对 `upnp_portmapping_display` 和 `UpnpStatus`，再读 `GET /api/ntwk/lan_upnp_portmapping`。`upnpportmappings/upnpportmapping` 每行只取 `internalclient`、`protocol`、`externalport`、`internalport` 和 `portmappingdesc`。缺列表和空列表分开处理。说明来自局域网客户端，按不可信文本处理。
 
+#### SIP ALG
+
+`GET /api/security/sip` 只接受 `SipStatus`（0 或 1）和 `SipPort`（1–65535）。同会话检查 `global/module-switch`，对未明确禁用的模块依次读 `lan/switch-ipmode`（只确认过 switchmode 2 且 ipmode 3）、`security/bridgemode`（0）、`cradle/status-info`（connectstatus 902）。其他组合只读。确认版本和上网模式未变后整份 POST，同会话回读。关闭保留端口。写法来自管理页，待实机核对。
+
 #### 设备名单和上网时段
 
 
@@ -920,8 +924,9 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
   23. `GET /api/security/lan-ip-filter`
   24. `GET /api/security/url-filter`
   25. `GET /api/security/virtual-servers`
-  26. `GET /api/dhcp/settings`
-  27. `GET /api/dhcp/static-addr-info`
+  26. `GET /api/security/sip`
+  27. `GET /api/dhcp/settings`
+  28. `GET /api/dhcp/static-addr-info`
 - **四种接口状态**：路由器格式的响应（根元素为 `<response>` 的 XML，或 JSON）为 `supported`；`100002` 为 `unsupported`；`100003` 为 `restricted`（**不等于不支持**）；其他错误码、传输失败、单个请求超时、读不了的响应（过大、中途断开、错误码不是数字）以及不是路由器格式的响应（例如官方网页的 HTML、纯文本；只记格式，不记字段）为 `unknown`。每个请求最多等 5 秒（`PROBE_REQUEST_TIMEOUT_MS`），整次探测最多 70 秒（`PROBE_BUDGET_MS`）：每个请求只给它 5 秒和剩余时间里较短的那个，剩余不到 1 秒时后面的接口不再发送、记为 `unknown`。这样不回应陌生接口的路由器最多占用管理员会话 70 秒，加上登录和注销仍在 90 秒的会话上限之内；正常应答的路由器 21 个请求不到一秒。会话仍可用时，单个接口出什么错都只记在它自己名下，所以某个接口的异常响应不会让已经登录成功的测试连接失败；会话截止、登出或停机等结束会话的错误才会中止整次探测，不记录任何猜测值。
 - **真人避让与熔断**：探测走调度器的普通读会话（`read`），有人登录官方后台时让位跳过，熔断时不登录、不发任何请求；测试连接沿用其「只登录一次、绝不重试」的一次性客户端。
 - **补识别**：启动时的识别被跳过（有人登录官方后台、熔断、另一台守护进程在主导）或失败（连不上）时，识别记为「欠着」：等待期间不多发任何请求；之后第一个成功的读会话一结束，就以高优先级补做一次（排在其他已排队的读之前），成功为止。补识别连续失败 3 次就停下，直到下次启动或控制台测试连接；测试或保存当前路由器的连接也算识别过。

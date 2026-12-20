@@ -1,4 +1,4 @@
-import { IP_PROTOCOLS, LIST_MODES, MAX_RULES, readForwardChange, readDomainChange, readIpChange } from "../network-rules.ts";
+import { IP_PROTOCOLS, LIST_MODES, MAX_RULES, readSipChange, readForwardChange, readDomainChange, readIpChange } from "../network-rules.ts";
 import { LAN_SECTIONS, readLanSection, readReservation } from "../lan-settings.ts";
 import type { OperationTable } from "./record.ts";
 
@@ -12,7 +12,7 @@ export const LAN_OPERATIONS = {
     rest: {
       method: "POST", path: "/api/lan-settings/refresh", group: "access",
       example: '{"section":"dhcp"}',
-      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，upnpMappings 只看设备申请的端口", en: "Read one LAN or security panel. upnpMappings lists ports opened by devices. Editable lists return their revision." },
+      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，sipAlg 返回开关、端口和冲突，upnpMappings 只看设备申请的端口", en: "Read one LAN or security panel. upnpMappings lists ports opened by devices. sipAlg shows its switch, port and conflicts. Editable sections return their revision." },
     },
     mcp: {
       tool: "get_lan_settings", title: "Read LAN Settings",
@@ -99,6 +99,25 @@ export const LAN_OPERATIONS = {
         } },
       },
       required: ["revision", "rules"],
+    },
+  },
+  sipAlg: {
+    access: "write", permission: "control", actions: ["set_sip_alg"], input: readSipChange,
+    rest: {
+      method: "POST", path: "/api/control/sip-alg", group: "control", needsState: true,
+      example: '{"revision":"<sipAlg.revision>","enabled":true,"port":5060,"confirm":true}',
+      summary: { "zh-CN": "更改 SIP ALG 开关或端口。先读 sipAlg 检查上网模式，关闭时保留原端口", en: "Change SIP ALG. Read sipAlg first and keep the port unchanged when disabling." },
+    },
+    mcp: {
+      tool: "set_sip_alg", title: "Configure SIP ALG",
+      description: "Read sipAlg, check for conflicts and confirm that calls may drop. Change the SIP helper switch or port. Keep the port unchanged when disabling.",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      properties: {
+        revision: REVISION,
+        enabled: { type: "boolean", description: "Enable SIP ALG." },
+        port: { type: "integer", minimum: 1, maximum: 65535, description: "SIP signalling port." },
+      },
+      required: ["revision", "enabled", "port"],
     },
   },
   dhcpReservation: {

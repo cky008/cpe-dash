@@ -37,8 +37,8 @@ export interface IpChange {
   mode: ListMode;
   rules: IpRule[];
 }
-export type SecurityChange = IpChange | DomainChange | ForwardChange;
-export const SECURITY_ACTIONS = { ipFilter: "set_ip_filter", domainFilter: "set_domain_filter", portForward: "set_port_forwarding" } as const;
+export type SecurityChange = IpChange | DomainChange | ForwardChange | SipChange;
+export const SECURITY_ACTIONS = { ipFilter: "set_ip_filter", domainFilter: "set_domain_filter", portForward: "set_port_forwarding", sipAlg: "set_sip_alg" } as const;
 
 export function invalidRule(message: string): never {
   throw new CpeControlValidationError(message);
@@ -333,4 +333,24 @@ export function planForwards(before: PortForwards, change: ForwardChange): "chec
     if (before.excluded.some(ports => overlap(ports, row.wanPorts))) invalidRule("A WAN port is unavailable on this router");
   }
   return "check";
+}
+
+export interface SipChange {
+  section: "sipAlg";
+  enabled: boolean;
+  port: number;
+  revision: string;
+}
+
+export interface SipSettings extends SipChange {
+  conflict: "ipMode" | "ethernet" | "bridge" | "unknown" | null;
+}
+
+export function readSipChange(args: Fields): SipChange {
+  const enabled = args["enabled"];
+  const port = args["port"];
+  if (typeof enabled !== "boolean" || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+    invalidRule("Check the SIP ALG switch and port");
+  }
+  return { section: "sipAlg", enabled, port, revision: readRevision(args) };
 }

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
 import { redactAccessControl } from "../src/redact.ts";
 import { newWriteCheck } from "../src/device-access.ts";
-import { readDomainChange, readForwardChange, readIpChange } from "../src/network-rules.ts";
+import { readDomainChange, readSipChange, readForwardChange, readIpChange } from "../src/network-rules.ts";
 import { applySecurityRules } from "../src/drivers/huawei/security-rules.ts";
 import { applyReservation, fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
 import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
@@ -525,6 +525,81 @@ describe("on-demand UPnP list", () => {
       const fx = setup(p => p === bad ? { body: "<response/>" } : undefined, true);
       assert.equal(await fx.run(s => fetchLanSettings(s, "upnpMappings")), null);
       assert.equal(fx.cpe.stats.writes.length, 0);
+    }
+  });
+});
+
+describe("SIP ALG in one session", () => {
+  const path = "/api/security/sip";
+  const ctx = { requesterIp: null };
+  it("writes the switch and port together, keeps the port when disabling and checks the echo once", async () => {
+    const { run, writes } = setup(undefined, true);
+    const before = await run(s => fetchLanSettings(s, "sipAlg"));
+    assert.ok(before?.section === "sipAlg" && before.enabled && before.port === 5060 && !before.conflict);
+    const save = (enabled: boolean, port: number, revision = before.revision) =>
+      run(s => applySecurityRules(s, newWriteCheck(), readSipChange({ enabled, port, revision }), ctx));
+    assert.equal((await save(true, 5060)).changed, false);
+    await assert.rejects(save(false, 6000), /port/);
+    const changed = await save(true, 6060);
+    assert.ok(changed.verified && changed.settings?.section === "sipAlg" && changed.settings.port === 6060);
+    await assert.rejects(save(false, 5060), /changed/);
+    const result = await save(false, 6060, changed.settings.revision);
+    assert.ok(result.verified && result.settings?.section === "sipAlg" && !result.settings.enabled);
+    assert.equal(writes(path).length, 2);
+    assert.match(writes(path)[1]!, /<SipStatus>0<\/SipStatus><SipPort>6060<\/SipPort>/);
+  });
+
+  it("blocks incompatible or unreadable uplinks before writing, including changes while the editor is open", async () => {
+    for (const [endpoint, body, conflict] of [
+      ["/api/security/bridgemode", "<bridgemode>1</bridgemode>", "bridge"],
+      ["/api/cradle/status-info", "<connectstatus>901</connectstatus>", "ethernet"],
+      ["/api/lan/switch-ipmode", "<switchmode>2</switchmode><ipmode>1</ipmode>", "ipMode"],
+      ["/api/lan/switch-ipmode", "<switchmode>2</switchmode><ipmode>8</ipmode>", "unknown"],
+      ["/api/cradle/status-info", "<connectstatus/>", "unknown"],
+      ["/api/security/bridgemode", "", "unknown"],
+    ]) {
+      let fault = false;
+      const { run, writes } = setup(p => p === endpoint && fault ?
+        (body ? { body: "<response>" + body + "</response>" } : { cpeError: "100002" }) : undefined, true);
+      const read = () => run(s => fetchLanSettings(s, "sipAlg"));
+      const before = await read();
+      assert.ok(before?.section === "sipAlg");
+      fault = true;
+      const current = await read();
+      assert.ok(current?.section === "sipAlg");
+      assert.equal(current.conflict, conflict);
+      for (const revision of [before.revision, current.revision]) {
+        await assert.rejects(run(s => applySecurityRules(s, newWriteCheck(), readSipChange({ enabled: false, port: 5060, revision }), ctx)));
+      }
+      assert.equal(writes(path).length, 0);
+    }
+  });
+
+  it("leaves unknown fields alone, refuses bad input, and reports unverifiable changes without retrying", async () => {
+    for (const port of [null, 0, "5061", 1.1, 65536, NaN, true]) assert.throws(() => readSipChange({ revision: "f".repeat(64), port, enabled: true }));
+    assert.throws(() => readSipChange({ revision: "f".repeat(64), port: 5060, enabled: 1 }));
+    for (const fault of ["bad", "mismatch", "unreadable", "rejected"]) {
+      let count = 0, posts = 0;
+      const { run, writes } = setup((p, m) => {
+        if (p !== path) return;
+        if (m === "POST") { posts++; return fault === "rejected" ? { cpeError: "100005" } : undefined; }
+        count++;
+        if (count === 2 && fault === "bad") return { body: "<response><SipStatus>1</SipStatus><SipPort>5060</SipPort><More/></response>" };
+        if (count === 3 && fault === "unreadable") return "transport";
+        if (count === 3) return { body: "<response><SipStatus>1</SipStatus><SipPort>5060</SipPort></response>" };
+      }, true);
+      const before = await run(s => fetchLanSettings(s, "sipAlg"));
+      assert.ok(before?.section === "sipAlg");
+      const change = readSipChange({ revision: before.revision, enabled: false, port: before.port });
+      const check = newWriteCheck();
+      const saved = run(s => applySecurityRules(s, check, change, ctx));
+      if (fault === "bad" || fault === "rejected") await assert.rejects(saved);
+      else {
+        assert.equal((await saved).verified, false);
+        assert.equal(check.readback, fault === "mismatch" ? "mismatch" : "unknown");
+      }
+      assert.equal(posts, fault === "bad" ? 0 : 1);
+      assert.equal(writes(path).length, fault === "bad" || fault === "rejected" ? 0 : 1);
     }
   });
 });

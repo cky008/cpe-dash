@@ -534,6 +534,38 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("confirms the SIP ALG port and can disable the helper on a phone", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const act = async (id: string) => {
+        await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
+        await page.click(btn(id));
+      };
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+
+      await act("sipAlg");
+      const port = "#lanDialog input[name=port]";
+      await page.waitUntil("document.querySelector('" + port + "')?.value === '5060'", "SIP settings");
+      await page.evaluate("(() => { const el = document.querySelector('" + port + "'); el.value = '6080'; el.dispatchEvent(new Event('input')); return true; })()");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "change SIP port");
+      assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /6080/);
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled && document.querySelector('" + port + "')?.value === '6080'", "new SIP port");
+      await page.click("#lanDialog input[name=enabled]");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "turn SIP off");
+      await page.click("#confirmOk");
+      await until(() => cpe.count("/api/security/sip", "POST") === 2, "SIP ALG off");
+      assert.equal(await sidewaysOverflow(page), 0);
+    } finally { await d.close(); }
+  });
+
   it("shows a private WAN and reserved ports, starts a new forward disabled and confirms enabling it", async () => {
     const d = await world({ scenario: "security" });
     try {

@@ -79,7 +79,7 @@ export const MCP_TOOLS = {
     "experimentalWrite",
     "probeEndpoints",
   ],
-  access: ["accessControlView", "wifiAccess", "wifiMacFilter", "firewallDeviceAccess", "firewallMacFilter", "timeRule", "lanSettings", "ipFilter", "domainFilter", "portForward", "dhcpReservation"],
+  access: ["accessControlView", "wifiAccess", "wifiMacFilter", "firewallDeviceAccess", "firewallMacFilter", "timeRule", "lanSettings", "ipFilter", "domainFilter", "portForward", "sipAlg", "dhcpReservation"],
   cellular: ["cellular", "networkMode", "operatorScan", "operatorSelect", "simSlot", "simPin", "airplaneSwitch", "roaming", "apn", "dataLimit", "trafficReset", "ussd"],
   sms: ["smsThreads", "smsThread", "smsStatus", "contacts", "smsPreview", "smsSync", "smsSend", "smsMarkRead", "smsDelete", "contactUpsert"],
 } as const satisfies Readonly<Record<string, ReadonlyArray<McpOperation>>>;

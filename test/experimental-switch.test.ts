@@ -199,6 +199,7 @@ describe("experimental switch: what each write is on a router", () => {
     assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => !needsIndividualCheck(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
     assert.equal(h168.writeState("firewallMacFilter"), "not_implemented");
     assert.equal(h168.writeState("dhcpReservation"), "not_implemented");
+    assert.equal(h168.writeState("sipAlg"), "not_implemented");
     assert.equal(h168.writeState("portForward"), "not_implemented");
     assert.equal(h168.writeState("domainFilter"), "not_implemented");
     assert.equal(h168.writeState("ipFilter"), "not_implemented");
@@ -233,6 +234,7 @@ describe("experimental switch: what each write is on a router", () => {
       ipFilter: "unsupported",
       domainFilter: "unsupported",
       portForward: "unsupported",
+      sipAlg: "unsupported",
       firewallMacFilter: "unsupported",
       smsWrite: "enabled",
       ...Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, "not_implemented"])),

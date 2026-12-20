@@ -1029,6 +1029,40 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("updates SIP ALG through REST and MCP only after confirmation and permission", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "false", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      const path = "/api/security/sip";
+      const route = "control/sip-alg";
+      const call = (name: string, args: Record<string, unknown>) => mcp("tools/call", { name, arguments: args });
+      assert.equal(stack.scheduler.device.writeState("sipAlg"), "enabled");
+      const read = await post("lan-settings/refresh", { section: "sipAlg" });
+      const { settings } = await read.json() as { settings: { revision: string } };
+
+      const save = { enabled: true, port: 6000, revision: settings.revision, confirm: true };
+      const n = cpe.stats.challengeCalls;
+      assert.equal((await post(route, { ...save, confirm: false })).status, 400);
+      assert.equal((await post(route, { ...save, port: 0 })).status, 400);
+      assert.equal(cpe.stats.challengeCalls, n);
+      const output = await (await post(route, save)).text();
+      assert.match(output, /"verified":true/);
+      const revision = (JSON.parse(output) as { settings: { revision: string } }).settings.revision;
+      assert.ok((await call("get_lan_settings", { section: "sipAlg" })).includes(revision));
+      const clear = { revision, enabled: false, port: 6000 };
+      assert.match(await call("set_sip_alg", clear), /CONFIRMATION_REQUIRED/);
+      assert.match(await call("set_sip_alg", { ...clear, confirm: true }), /"verified":true/);
+      assert.equal(cpe.count(path, "POST"), 2);
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "sipAlg" }]);
+      const sessions = cpe.stats.challengeCalls;
+      assert.equal((await post(route, save)).status, 409);
+      assert.equal(cpe.stats.challengeCalls, sessions);
+    } finally { await close(); }
+  });
+
   it("edits port forwards through the API and MCP and never sends masked addresses or names to a token", async () => {
     const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "false", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {

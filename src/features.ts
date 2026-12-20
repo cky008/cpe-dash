@@ -112,6 +112,7 @@ export const FEATURES = {
   domainFilter: { access: "write", column: "lan", part: { zh: "域名过滤", en: "Domain filtering" }, actions: ["set_domain_filter"], later: true, agentTest: true },
   portForward: { access: "write", column: "lan", part: { zh: "端口转发", en: "Port forwarding" }, actions: ["set_port_forwarding"], later: true, agentTest: true },
   upnpMappings: { access: "read", column: "lan", part: { zh: "UPnP 端口映射", en: "UPnP mappings" }, read: "upnpMappings", later: true },
+  sipAlg: { access: "write", column: "lan", part: { zh: "SIP ALG", en: "SIP ALG" }, actions: ["set_sip_alg"], later: true, agentTest: true },
 } as const satisfies Readonly<Record<string, FeatureRecord>>;
 
 type Registry = typeof FEATURES;

@@ -1,4 +1,4 @@
-import { readPortForwards, readSecurityRules } from "./security-rules.ts";
+import { readSip, readPortForwards, readSecurityRules } from "./security-rules.ts";
 import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
@@ -37,6 +37,7 @@ export async function fetchLanSettings(session: EphemeralCpeSession, section: La
       const entries = parseUpnpMappings(await optional(session, UPNP_MAPPINGS));
       return entries && { section, enabled: true, entries };
     }
+    case "sipAlg": return readSip(session);
     case "dhcp": return dhcp(session);
     case "portForward": return readPortForwards(session);
     case "domainFilter":

@@ -68,3 +68,13 @@ export function parseUpnpMappings(xml: string): UpnpEntry[] | null {
   }
   return rows;
 }
+
+export const SIP_ALG = "/api/security/sip";
+
+export function parseSip(xml: string): { enabled: boolean; port: number } | null {
+  const fields = tableFields(readTableXml(xml), ["SipStatus", "SipPort"]);
+  const status = leaf(fields, "SipStatus");
+  const port = leaf(fields, "SipPort");
+  if ((status !== "0" && status !== "1") || !port || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return null;
+  return { enabled: status === "1", port: Number(port) };
+}

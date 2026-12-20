@@ -149,6 +149,7 @@ describe("console: experimental writes on a model nobody verified", () => {
       set_ip_filter: { "zh-CN": /IP/, en: /IP/i },
       set_domain_filter: { "zh-CN": /域名/, en: /domain/i },
       set_port_forwarding: { "zh-CN": /端口转发/, en: /port forwarding/i },
+      set_sip_alg: { "zh-CN": /SIP/, en: /SIP/i },
       set_firewall_mac_filter: { "zh-CN": /防火墙 MAC 过滤/, en: /firewall MAC filter/i },
       set_wifi_access: { "zh-CN": /Wi-Fi MAC 过滤/, en: /Wi-Fi MAC filter/i },
       manage_time_rule: { "zh-CN": /上网时段/, en: /internet time rules/i },

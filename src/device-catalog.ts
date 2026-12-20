@@ -571,6 +571,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["sipAlg"],
+    zh: "SIP ALG 需要开关和端口都能读到，桥接、以太网上行和未确认兼容的 IP 模式下只读",
+    en: "SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode",
+  },
+  {
+    family: "huawei",
     features: ["firewallMacFilter"],
     zh: "识别时要读到设备列表，且路由器报告支持防火墙 MAC 过滤。总开关和 MAC 过滤开关都打开后名单才生效",
     en: "requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect",

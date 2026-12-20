@@ -484,6 +484,7 @@ export class DeviceAccess {
       if (this.writeState("ipFilter") === "verified") sections.push("ipFilter");
       if (this.writeState("domainFilter") === "verified") sections.push("domainFilter");
       if (this.writeState("portForward") === "verified") sections.push("portForward");
+      if (this.writeState("sipAlg") === "verified") sections.push("sipAlg");
       if (this.readState("upnpMappings").state === "verified") sections.push("upnpMappings");
       return sections;
     }

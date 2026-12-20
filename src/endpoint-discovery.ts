@@ -106,6 +106,7 @@ const LAST_ACTION_WORDS: ReadonlySet<string> = new Set(["update"]);
  * in step), so a discovery result can say what is new.
  */
 export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
+  "/api/cradle/status-info",
   "/api/device/antenna_set_type",
   "/api/device/antenna_type",
   "/api/device/basic_information",
@@ -125,6 +126,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/dialup/profiles",
   "/api/global/module-switch",
   "/api/lan/HostInfo",
+  "/api/lan/switch-ipmode",
   "/api/monitoring/check-notifications",
   "/api/monitoring/clear-traffic",
   "/api/monitoring/month_statistics",
@@ -152,6 +154,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/security/white-url-filter",
   "/api/security/virtual-servers",
   "/api/ntwk/lan_upnp_portmapping",
+  "/api/security/sip",
   "/api/security/mac-filter",
   "/api/security/nat",
   "/api/security/upnp",

@@ -58,6 +58,10 @@ Find the UPnP switch under **Router controls**. When the router offers the list 
 
 The list is read-only. Refreshing it neither creates nor deletes a mapping. A missing list or a failed read gives no information about open ports.
 
+## Configure SIP calls
+
+Open Connected devices → LAN & security → SIP ALG. Changing address translation or the signalling port can drop calls. Record the original settings and wait until calls finish. Turning the helper off keeps the port. Bridge mode, an Ethernet uplink or an unconfirmed IP mode makes this panel read-only. Check the reported settings and test a call after saving.
+
 ## Pause Internet access for a device
 
 Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.

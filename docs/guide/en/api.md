@@ -165,6 +165,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | `POST` | `/api/session/pause` | Change the router | Pause the connection to the router for `minutes` (1–120): FengSui does not sign in or send it anything until then, and resumes by itself; refused while a change is being made or is still watched | `{"minutes":30,"confirm":true}` |
 | `POST` | `/api/session/resume` | Change the router | End the pause and take the router up again | `{"confirm":true}` |
 | `POST` | `/api/control/port-forwarding` | Change the router | Replace all port forwards. Check reserved ports in portForward and confirm which LAN services to expose. | `{"revision":"<portForward.revision>","rules":[{"name":"Lab","enabled":false,"protocol":"tcp","wanPorts":"9443","lan":"192.0.2.21","lanPorts":"443","remote":"198.51.100.10"}],"confirm":true}` |
+| `POST` | `/api/control/sip-alg` | Change the router | Change SIP ALG. Read sipAlg first and keep the port unchanged when disabling. | `{"revision":"<sipAlg.revision>","enabled":true,"port":5060,"confirm":true}` |
 
 ### Devices' internet access
 
@@ -175,7 +176,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | `POST` | `/api/control/firewall-device-access` | Manage devices' internet access | Block one device by adding it to the deny list or removing it from the allow list. Restore reverses this. | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/firewall-mac-filter` | Manage devices' internet access | Edit the firewall MAC list, or change policy with a complete replacement list | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | Manage devices' internet access | Internet schedules: create, update, delete | `{"action":"delete","id":"1","confirm":true}` |
-| `POST` | `/api/lan-settings/refresh` | Any token | Read one LAN or security panel. upnpMappings lists ports opened by devices. Editable lists return their revision. | `{"section":"dhcp"}` |
+| `POST` | `/api/lan-settings/refresh` | Any token | Read one LAN or security panel. upnpMappings lists ports opened by devices. sipAlg shows its switch, port and conflicts. Editable sections return their revision. | `{"section":"dhcp"}` |
 | `POST` | `/api/control/ip-filter` | Manage devices' internet access | Replace and select one IP list. Read ipFilter, preserve existing rules and reserve device addresses first. | `{"revision":"<ipFilter.revision>","mode":"deny","rules":[{"enabled":true,"protocol":"tcp","lan":"192.0.2.21","wanPorts":"443"}],"confirm":true}` |
 | `POST` | `/api/control/domain-filter` | Manage devices' internet access | Replace and select one domain list. Read domainFilter first and preserve other entries and their devices. | `{"revision":"<domainFilter.revision>","mode":"deny","rules":[{"enabled":true,"domain":"media.example.org","macAddresses":["02:00:5E:10:00:03"]}],"confirm":true}` |
 | `POST` | `/api/control/dhcp-reservation` | Manage devices' internet access | Reserve an IPv4 address for a device or remove its DHCP reservation | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |

@@ -130,6 +130,7 @@ const SWITCH_SCOPE_KEYS: Readonly<Partial<Record<DeviceFeature, SettingsTextKey>
   ipFilter: "exp_scope_ipFilter",
   domainFilter: "exp_scope_domainFilter",
   portForward: "exp_scope_portForward",
+  sipAlg: "exp_scope_sipAlg",
   firewallMacFilter: "exp_scope_firewallMacFilter",
   accessControl: "exp_scope_accessControl",
   smsWrite: "exp_scope_smsWrite",

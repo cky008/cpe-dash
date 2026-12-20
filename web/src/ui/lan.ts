@@ -1,3 +1,4 @@
+import type { SipSettings } from "../../../src/network-rules.ts";
 import type { LanChangeResponse, TerminalHostEntry, WriteFeature } from "../../../src/api-contract.ts";
 import type { DhcpSettings, LanSection, LanSettings, UpnpMappings, ReservationChange } from "../../../src/lan-settings.ts";
 import { normalizeMac } from "../../../src/access-state.ts";
@@ -115,6 +116,37 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     return rows;
   };
 
+  const sip = ({ enabled, port, revision, conflict }: SipSettings) => {
+    const rows = h("div", { class: "space-y-3" }, note(t("lan.sipNote")));
+    const label = t("lan.sipAlg");
+    const status = (on: boolean, value: number) => t(on ? "lan.on" : "lan.offRule") + " · " + value;
+    if (conflict || !canWrite(ctx.store.state.scheduler, "sipAlg")) {
+      rows.append(kv(label, status(enabled, port)));
+      if (conflict) rows.append(note(t("lan.sipConflict") + " " + t(`lan.sip_${conflict}`)));
+      return rows;
+    }
+    const toggle = h("input", { class: "toggle toggle-sm", attrs: { name: "enabled", type: "checkbox", role: "switch" } });
+    toggle.checked = enabled;
+    const field = h("input", { class: "input input-sm w-full", attrs: { name: "port", value: String(port), inputmode: "numeric", maxlength: "5" } });
+    const save = action("save", t("common.save"), async () => {
+      const next = { enabled: toggle.checked, port: toggle.checked ? Number(field.value) : port, revision };
+      await write("sipAlg", label, [status(enabled, port) + " → " + status(next.enabled, next.port), t("lan.sipNote")],
+        () => ctx.api.sipAlg({ ...next, confirm: true }));
+    });
+    const sync = () => {
+      field.disabled = !toggle.checked;
+      if (!toggle.checked) field.value = String(port);
+      save.disabled = !/^[1-9]\d{0,4}$/.test(field.value) || Number(field.value) > 65535 ||
+        (toggle.checked === enabled && Number(field.value) === port);
+    };
+    toggle.addEventListener("change", sync);
+    field.addEventListener("input", sync);
+    sync();
+    rows.append(h("label", { class: "flex items-center gap-2" }, toggle, label),
+      h("label", { class: "block text-xs" }, t("lan.sipPort"), field), save);
+    return rows;
+  };
+
   const contents = (data: LanSettings) => {
     const panel = { ctx, action, write };
     switch (data.section) {
@@ -122,6 +154,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       case "upnpMappings": return mappings(data);
       case "ipFilter": return ipPanel(panel, data);
       case "domainFilter": return domainPanel(panel, data);
+      case "sipAlg": return sip(data);
       case "portForward": return portPanel(panel, data);
     }
   };

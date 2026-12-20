@@ -1,5 +1,6 @@
 import { parseUpnpMappings } from "../src/protocols/hilink/lan-settings.ts";
 import { lanForOutput as maskLan } from "../src/redact.ts";
+import { parseSip } from "../src/protocols/hilink/lan-settings.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { normalizeMac } from "../src/access-state.ts";
@@ -95,5 +96,17 @@ describe("UPnP port mappings", () => {
     const masked = JSON.stringify(maskLan({ section: "upnpMappings", enabled: true, entries: rows }, true));
     assert.doesNotMatch(masked, /Example|192\.0\.2\.21/);
     assert.match(masked, /9443/);
+  });
+});
+
+describe("HiLink SIP ALG", () => {
+  it("requires a complete and unambiguous switch and port regardless of tag order", () => {
+    const parse = (port: string, bit = "0", extra = "") => parseSip("<response><SipPort>" + port + "</SipPort><SipStatus>" + bit + "</SipStatus>" + extra + "</response>");
+    assert.deepEqual(parse("1"), { enabled: false, port: 1 });
+    assert.deepEqual(parse("65535", "1"), { enabled: true, port: 65535 });
+    for (const port of ["", "0", "0123", "65536", "1e2", "<v>2</v>"]) assert.equal(parse(port), null);
+    assert.equal(parse("5060", "2"), null);
+    assert.equal(parse("5060", "1", "<SipStatus>0</SipStatus>"), null);
+    assert.equal(parse("5060", "1", "<Extra/>"), null);
   });
 });

@@ -24,6 +24,15 @@ describe("offline read-back review for one attended change", () => {
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, get(empty), post, get(empty))), { changed: false, restored: true });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, encoded, post, get(added))), { changed: true, restored: false });
   });
+  it("checks both the restored SIP switch and port", () => {
+    const url = "https://router.invalid/api/security/sip";
+    const submit = { ...post, request: { url, method: "POST" } };
+    const before = get("<response><SipStatus>1</SipStatus><SipPort>5060</SipPort></response>", url);
+    const row = get("<response><SipPort>6080</SipPort><SipStatus>1</SipStatus></response>", url);
+    const off = get("<response><SipStatus>0</SipStatus><SipPort>5060</SipPort></response>", url);
+    assert.deepEqual(reviewSecurityCapture("sip", capture(before, submit, row, submit, before)), { changed: true, restored: true });
+    assert.deepEqual(reviewSecurityCapture("sip", capture(before, submit, row, submit, off)), { changed: true, restored: false });
+  });
   it("checks restoration of virtual servers and reserved ports", () => {
     const url = "https://router.invalid/api/security/virtual-servers";
     const submit = { ...post, request: { url, method: "POST" } };

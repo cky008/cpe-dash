@@ -492,6 +492,7 @@ export type AlertCode =
 | `POST /api/control/reboot` | `{ confirm: true }` *(缺失或为 `false` 立即返回 `400 VALIDATION_ERROR`)* | `{ ok: true, rebooting: true, requestedAtIso: string }` |
 | `POST /api/control/reconnect` | `{ confirm: true }` *(快速重拨蜂窝 PDN，无需重启路由器；缺失或为 `false` 返回 `400`)* | `{ ok: true, reconnecting: true, requestedAtIso: string }` |
 | `POST /api/control/port-forwarding` | `{ revision, rules, confirm: true }` | 先读 portForward。每行含 name、enabled、protocol（tcp、udp 或 both）、lan、wanPorts、lanPorts，可选 remote（来源 IPv4，留空允许所有来源）和 macAddress。两侧端口数相同，不能使用保留端口。替换整表，需要 control 权限 |
+| `POST /api/control/sip-alg` | `{ revision, enabled, port, confirm: true }` | 先读 sipAlg。无上网模式冲突时才能改。端口为 1 到 65535 的整数，关闭时保留原值。需要 control 权限 |
 | `POST /api/control/security` | `{ upnpEnabled?: boolean; dmz?: { enabled: boolean; ipAddress?: string }; firewall?: Partial<RouterSettingsSnapshot["firewall"]> }` *(至少提供其一；所有开关严格布尔校验；`dmz.ipAddress` 若提供须为合法 IPv4；`firewall` 仅接受上述 5 个键)* | `{ ok: true, settings: RouterSettingsSnapshot \| null }` |
 | `POST /api/control/wifi7` | `{ mloEnable?: boolean; dbhoEnable?: boolean; confirm: true }` *(至少提供其一；非布尔值返回 `400`)* | `{ ok: true, wifi7: { mloEnable: boolean; dbhoEnable: boolean } }` |
 | `POST /api/control/antenna` | `{ mode: "auto" \| "internal" \| "external"; confirm: true }` | `{ ok: true, antenna: { mode: "auto" \| "internal" \| "external"; rawCode: number } }` |
@@ -628,7 +629,7 @@ export type AlertCode =
 | :--- | :--- | :--- |
 | `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，基础读取 3 个 GET，支持断外网并开启这项功能时另读防火墙名单、容量与开关）+ `guard` |
 | `POST /api/access-control/refresh` | `{}` | 同上，先做一次读取会话 |
-| `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
+| `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
 | `POST /api/control/ip-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 整表替换并选用对应模式。每行含 enabled、protocol（both、tcp、udp 或 icmp），按需填 lan、wan、lanPorts、wanPorts 和 macAddress。旧版本、重复、保护冲突、空白名单都拒绝 |
 | `POST /api/control/domain-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 替换并选用一份域名表。每行含 enabled、domain 和可选的 macAddresses。未指定设备时适用全部设备。只有报告支持的模式才能限定设备 |
 | `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, confirm: true }` | 固定地址需要 `ipAddress`。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified` |
@@ -859,6 +860,7 @@ export type AlertCode =
 | `reboot_cpe` | `reboot` |
 | `reconnect_cellular`、`auto_reconnect_cellular` | `reconnect` |
 | `set_port_forwarding` | `portForward` |
+| `set_sip_alg` | `sipAlg` |
 | `set_security_switches` | `securitySwitches` |
 | `set_wifi7_mlo` | `wifi` |
 | `set_antenna_mode` | `antenna` |
@@ -1109,6 +1111,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `lock_band`：频段规则同 REST（2.4 节）。
   - `lock_cell`：`arfcn` / `pci` 为整数（`pci` LTE `0..503`、NR `0..1007`，MCP 不接受 `null`），频段与 ARFCN 规则同 REST；此外**只能锁定已观测到的小区**：(`rat`, `band`, `arfcn`[, `pci`]) 必须与当前服务小区、载波聚合分量、辅小区或最近一次邻区扫描中的条目一致，否则返回 `CELL_NOT_OBSERVED`（请先调用 `list_neighbor_cells({ scanNow: true })` 并从结果中复制参数）。REST 不受此限制。
   - `set_port_forwarding` 与 REST 使用相同参数，需要 `control` 权限。先用 get_lan_settings 读 portForward。确认开放范围，保存后检查 verified。
+  - `set_sip_alg` 与 REST 使用相同参数，需要 `control` 权限。先读 get_lan_settings 的 sipAlg，核对 conflict 为空，告知机主通话可能中断，保存后检查 verified。
   - `set_security_switches`：`dmzIpAddress` 若提供必须为合法 IPv4 字符串，且必须同时提供 `dmzEnabled`。
   - `set_wifi_and_antenna`：同时提供 Wi-Fi 7 参数与 `antennaMode` 时，两项写入在两个独立的瞬时会话中依次执行。若第二次写入失败（例如真人恰好在两次会话之间登录），第一项写入仍然生效而工具返回错误，请调用 `get_router_settings({ refresh: true })` 核对。
 - **兼容性测试类（3 项，v1.8.0）**：`get_device_report`（只读，任何令牌，始终列出）、`probe_router_endpoints`（只读）、`set_experimental_write`（改的是烽燧自己的开关，不写路由器；强制 `confirm: true`）。后两项只在主人允许智能体测试这台路由器时列出（「设置 → 设备」的开关，或 `MCP_ALLOW_EXPERIMENTAL=true`；控制台里改过的以控制台为准），按名字调用返回 `EXPERIMENTAL_NOT_ALLOWED`。
@@ -1201,7 +1204,7 @@ export interface McpToolErrorPayload {
 | 工具 | 参数 | 说明 |
 | :--- | :--- | :--- |
 | `get_access_control` | `refresh?: boolean` | `AccessControlSnapshot`（按 `REDACT_SENSITIVE_IN_API` 脱敏）+ `untrustedDataNotice`（设备名来自 DHCP / mDNS） |
-| `get_lan_settings` | `section: "dhcp" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区，设备名是第三方文本。私密模式隐藏名称和完整地址 |
+| `get_lan_settings` | `section: "dhcp" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区，设备名是第三方文本。私密模式隐藏名称和完整地址 |
 | `set_ip_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 ipFilter，保留原规则。不得回传脱敏过的地址。提交后检查 verified |
 | `set_domain_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 domainFilter，保留其余条目和适用设备。确认黑名单或白名单、适用范围，再核对 verified |
 | `set_dhcp_reservation` | 参数与 REST 相同，需要 `confirm: true` | 设定或移除一个固定 IP。改前核对设备，改后检查 `verified` |

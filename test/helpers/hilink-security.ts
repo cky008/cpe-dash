@@ -4,6 +4,7 @@ import { getXmlBlocks, getXmlTag } from "../../src/protocols/hilink/xml.ts";
 export class LanRouter {
   flags = "<upnp_portmapping_display>1</upnp_portmapping_display><whitelist_display>1</whitelist_display><ipv6_enable>1</ipv6_enable><ipflt_anyone_para_enable>3</ipflt_anyone_para_enable>" +
     "<url_whitelist_display>1</url_whitelist_display><url_devmac_enable>1</url_devmac_enable><url_trustlist_devmac_enable>1</url_trustlist_devmac_enable>";
+  sip = { enabled: "1", port: "5060" };
   forwards = "";
   domains = { deny: "", allow: "", mode: 0 };
   ip = { deny: "", allow: "", mode: 0 };
@@ -17,6 +18,9 @@ export class LanRouter {
   private read(path: string): string | undefined {
     const { ip } = this;
     switch (path) {
+      case "/api/security/sip": return "<SipPort>" + this.sip.port + "</SipPort><SipStatus>" + this.sip.enabled + "</SipStatus>";
+      case "/api/lan/switch-ipmode": return "<switchmode>2</switchmode><ipmode>3</ipmode>";
+      case "/api/cradle/status-info": return "<connectstatus>902</connectstatus>";
       case "/api/security/feature-switch": return this.flags;
       case "/api/ntwk/lan_upnp_portmapping": return "<upnpportmappings><upnpportmapping><internalclient>192.168.8.21</internalclient>" +
         "<protocol>TCP</protocol><externalport>9443</externalport><internalport>443</internalport><portmappingdesc>Lab player</portmappingdesc></upnpportmapping></upnpportmappings>";
@@ -31,6 +35,13 @@ export class LanRouter {
   }
 
   post(path: string, xml: string): boolean | undefined {
+    if (path === "/api/security/sip") {
+      const enabled = getXmlTag(xml, "SipStatus");
+      const port = getXmlTag(xml, "SipPort");
+      if (!enabled || !/^[01]$/.test(enabled) || !port || !/^[1-9]\d{0,4}$/.test(port) || Number(port) > 65535) return false;
+      this.sip = { enabled, port };
+      return true;
+    }
     if (path === "/api/security/virtual-servers") {
       const next = getXmlBlocks(xml, "Server");
       const check = getXmlTag(xml, "virtual_server_check_upnp");

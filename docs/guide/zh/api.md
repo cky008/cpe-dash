@@ -165,6 +165,7 @@ curl -X POST \
 | `POST` | `/api/session/pause` | 改动路由器 | 暂停连接路由器 `minutes` 分钟（1–120）：这段时间烽燧不登录路由器、不发任何请求，到时间自动恢复；正在改动路由器、或还有改动在看守期内时不能暂停 | `{"minutes":30,"confirm":true}` |
 | `POST` | `/api/session/resume` | 改动路由器 | 结束暂停，恢复连接路由器 | `{"confirm":true}` |
 | `POST` | `/api/control/port-forwarding` | 改动路由器 | 替换虚拟服务器整表。先读 portForward 核对保留端口，确认外网开放范围 | `{"revision":"<portForward.revision>","rules":[{"name":"Lab","enabled":false,"protocol":"tcp","wanPorts":"9443","lan":"192.0.2.21","lanPorts":"443","remote":"198.51.100.10"}],"confirm":true}` |
+| `POST` | `/api/control/sip-alg` | 改动路由器 | 更改 SIP ALG 开关或端口。先读 sipAlg 检查上网模式，关闭时保留原端口 | `{"revision":"<sipAlg.revision>","enabled":true,"port":5060,"confirm":true}` |
 
 ### 设备上网管理
 
@@ -175,7 +176,7 @@ curl -X POST \
 | `POST` | `/api/control/firewall-device-access` | 管理设备上网 | 断外网时加入禁止名单或移出允许名单，恢复时反向操作 | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/firewall-mac-filter` | 管理设备上网 | 增删防火墙 MAC 名单条目，或用整份新名单切换允许、禁止模式 | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | 管理设备上网 | 上网时段：新建、修改、删除（`create`、`update`、`delete`） | `{"action":"delete","id":"1","confirm":true}` |
-| `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，upnpMappings 只看设备申请的端口 | `{"section":"dhcp"}` |
+| `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，sipAlg 返回开关、端口和冲突，upnpMappings 只看设备申请的端口 | `{"section":"dhcp"}` |
 | `POST` | `/api/control/ip-filter` | 管理设备上网 | 替换并选用一份 IP 过滤表。先读 ipFilter，保留原有规则，固定设备地址 | `{"revision":"<ipFilter.revision>","mode":"deny","rules":[{"enabled":true,"protocol":"tcp","lan":"192.0.2.21","wanPorts":"443"}],"confirm":true}` |
 | `POST` | `/api/control/domain-filter` | 管理设备上网 | 替换并选用一份域名过滤表。先读 domainFilter，保留原有条目及其适用设备 | `{"revision":"<domainFilter.revision>","mode":"deny","rules":[{"enabled":true,"domain":"media.example.org","macAddresses":["02:00:5E:10:00:03"]}],"confirm":true}` |
 | `POST` | `/api/control/dhcp-reservation` | 管理设备上网 | 为一台设备固定 IPv4 地址或解除 DHCP 绑定 | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |

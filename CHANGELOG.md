@@ -9,6 +9,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Manage domain lists in **LAN & security**. A list can target individual devices when the router supports it. Confirming switches the list without turning on the firewall.
 - Manage port forwarding on supported HiLink routers. Check reserved ports, see a private WAN warning and review the source and destination before enabling a rule.
 - See UPnP port mappings beside the switch on routers that offer them. FengSui reads the list only when you open it.
+- Edit SIP ALG on compatible HiLink routers after checking the uplink, with a separate confirmation and read-back.
 - On supported HiLink routers, reserve a connected device’s IPv4 address and view the DHCP pool, lease and DNS. The H168-383 still needs an attended check.
 - On HiLink routers that report the feature, use **Block internet** to manage wired and wireless devices. The firewall list keeps LAN access available. For a wireless device you can also block Wi-Fi in the same confirmation. Each list keeps its own mode. Separate labels show which restrictions apply. Switches, local encrypted labels and history, and separate REST and MCP controls are included. Try it on the fictional HiLink Lab demo. H168-383 support awaits an attended check.
 

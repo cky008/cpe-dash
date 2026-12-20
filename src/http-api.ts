@@ -409,6 +409,7 @@ export class FengSuiApi {
       ipFilter: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       domainFilter: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       portForward: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
+      sipAlg: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       dhcpReservation: async (change, call) => lanResultForOutput(await core.controls.setDhcpReservation(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       firewallDeviceAccess: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       firewallMacFilter: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),

@@ -1,14 +1,14 @@
 import { isPrivateOrLanIpv4 } from "../../lan-address.ts";
 import { isIpv4 } from "../../input/fields.ts";
 import { onLan } from "../../lan-settings.ts";
-import { DHCP_POOL, parseDhcpPool } from "../../protocols/hilink/lan-settings.ts";
+import { DHCP_POOL, SIP_ALG, parseSip, parseDhcpPool } from "../../protocols/hilink/lan-settings.ts";
 import { VIRTUAL_SERVERS, buildForwards, parseForwards } from "../../protocols/hilink/port-forwarding.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { LanResult } from "../../lan-settings.ts";
-import { type ForwardChange, type PortForwards, planForwards, sameRules, type DomainRules, type IpRules, type RuleHost, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
+import { type SipSettings, type SipChange, type ForwardChange, type PortForwards, planForwards, sameRules, type DomainRules, type IpRules, type RuleHost, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { DOMAIN_FILTERS, IP_FILTERS, SECURITY_CONFIG, SECURITY_FEATURES, buildDomainRules, buildIpRules, parseDomainRules, parseIpRules, securityOptions } from "../../protocols/hilink/network-rules.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
@@ -84,6 +84,58 @@ async function applyForwards(session: EphemeralCpeSession, check: WriteCheck, ch
   return { settings: after, changed: verified === true, verified: verified === true };
 }
 
+/** The page checks CLAT, bridge and Ethernet. Accept only the observed compatible IP mode
+ * or an explicit indication that the respective module is absent. Never change uplinks here. */
+async function sipConflict(session: EphemeralCpeSession): Promise<SipSettings["conflict"]> {
+  const read = async (path: string) => {
+    try { return await session.get(path); }
+    catch (error) {
+      if (!(error instanceof CpeApiError)) throw error;
+      return "";
+    }
+  };
+  const modules = await read("/api/global/module-switch");
+  if (getXmlTag(modules, "lan_ipmodeswitch_enabled") !== "0") {
+    const xml = await read("/api/lan/switch-ipmode");
+    const mode = getXmlTag(xml, "ipmode");
+    if (getXmlTag(xml, "switchmode") !== "2") return "unknown";
+    if (mode === "1") return "ipMode";
+    if (mode !== "3") return "unknown";
+  }
+  if (getXmlTag(modules, "bridge_enabled") !== "0") {
+    const bridge = getXmlTag(await read("/api/security/bridgemode"), "bridgemode");
+    if (bridge === "1") return "bridge";
+    if (bridge !== "0") return "unknown";
+  }
+  if (getXmlTag(modules, "cradle_enabled") !== "0") {
+    const status = getXmlTag(await read("/api/cradle/status-info"), "connectstatus");
+    if (status === "901") return "ethernet";
+    if (status !== "902") return "unknown";
+  }
+  return null;
+}
+
+export async function readSip(session: EphemeralCpeSession): Promise<SipSettings> {
+  const settings = parseSip(await session.get(SIP_ALG));
+  if (!settings) invalidRule("Cannot read the complete SIP ALG settings");
+  return version({ section: "sipAlg", ...settings, conflict: await sipConflict(session) });
+}
+
+async function applySip(session: EphemeralCpeSession, check: WriteCheck, change: SipChange): Promise<LanResult> {
+  const before = await readSip(session);
+  if (before.conflict) invalidRule("SIP ALG is unavailable for this uplink");
+  if (change.revision !== before.revision) invalidRule("The SIP ALG settings changed. Refresh first.");
+  if (!change.enabled && change.port !== before.port) invalidRule("Keep the current port when disabling SIP ALG");
+  if (before.enabled === change.enabled && before.port === change.port) return { settings: before, changed: false, verified: true };
+  check.endpoints.push(SIP_ALG);
+  await session.postXml(SIP_ALG, { SipStatus: change.enabled ? "1" : "0", SipPort: String(change.port) });
+  let after: SipSettings | null = null;
+  try { after = await readSip(session); } catch { /* do not retry an accepted change */ }
+  const verified = after === null ? null : after.enabled === change.enabled && after.port === change.port;
+  settleCheck(check, verified);
+  return { settings: after, changed: verified === true, verified: verified === true };
+}
+
 type FilterLists = IpRules | DomainRules;
 
 export async function readSecurityRules(session: EphemeralCpeSession, section: FilterLists["section"]): Promise<FilterLists> {
@@ -113,6 +165,7 @@ export async function checkSecurityActivation(session: EphemeralCpeSession, sect
 }
 
 export async function applySecurityRules(session: EphemeralCpeSession, check: WriteCheck, change: SecurityChange, ctx: AccessRequestContext): Promise<LanResult> {
+  if (change.section === "sipAlg") return applySip(session, check, change);
   if (change.section === "portForward") return applyForwards(session, check, change);
   const { section, mode, rules } = change;
   const before = await readSecurityRules(session, section);

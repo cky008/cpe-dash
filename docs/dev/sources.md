@@ -1180,3 +1180,7 @@ HiLink 管理页的「域名过滤」读取 `/api/security/url-filter` 和 `/api
 ### UPnP 自动端口映射
 
 HiLink 管理页在 `security/feature-switch` 的 `upnp_portmapping_display` 和 `security/upnp` 的 `UpnpStatus` 都为 1 时显示映射。只读 `/api/ntwk/lan_upnp_portmapping`。空列表的容器有读数依据，非空条目的字段取自管理页 UPnP 表格，仍需有设备开端口时核对。
+
+### SIP ALG
+
+依据 HiLink 管理页 SIP ALG 组件和设置应答。页面把 `SipStatus` 和 `SipPort` 一起发到 `/api/security/sip`，先检查 CLAT、桥接和以太网上行。未取得共用冲突判断的完整实现，只对照了页面可编辑时的模式组合。没有真机写入样本。烽燧只在相关模块明确不存在，或各自状态能确认兼容时提供修改。遇到新模式只显示当前设置，待机主核对。模拟验证含在编辑期间切换上行、保留原端口、回读不符与拒绝写入。

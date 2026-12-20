@@ -93,6 +93,18 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("changes the SIP ALG port and reads it back in the lab", async () => {
+    const page = await open("?router=security");
+    const result = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "sipAlg" }));
+    const settings = result.json["settings"] as { revision: string };
+    const save = await page.evaluate<Answer>(api("POST", "/api/control/sip-alg", {
+      revision: settings.revision, enabled: true, port: 65535, confirm: true,
+    }));
+    assert.equal(save.json["verified"], true);
+    assert.equal((save.json["settings"] as { port: number }).port, 65535);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("stops showing automatic mappings when UPnP is off in the lab", async () => {
     const page = await open("?router=security");
     const get = () => page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "upnpMappings" }));
