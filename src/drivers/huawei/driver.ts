@@ -427,8 +427,9 @@ export class HilinkRouterSession implements RouterSession {
       }
       // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not.
       // Not where the band lock is closed (no net-mode to write, or its owner turned it off); and when that
-      // write fails, lock-freq is still unlocked, recorded as a mismatch, and the state gives the LTE bands
-      // read after it (the error is reported only when they cannot be read either)
+      // write fails, lock-freq is still unlocked: a manual unlock records it as a mismatch and the state gives
+      // the LTE bands read after it (the error is reported only when they cannot be read); a rollback fails
+      // with the router's own error unless every band reads back
       const netMode = lte && !gateRefuses(this.#ctx.device.writeAccess("bandLock"));
       let netModePart: WriteCheck | null = null;
       if (netMode) {
