@@ -1157,6 +1157,19 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     }
   });
 
+  it("still takes a 4G cell lock off in its rollback when the 5G side reads as nothing it would write back", async () => {
+    const { cpe, fx } = await h155();
+    try {
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      cpe.settings.lockFreq.nr = { mode: 5, entries: [] };
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the cell lock is off");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("keeps the lock state to what lock-freq holds through band and cell locks in any order, and rolls back from it", async () => {
     const { cpe, fx } = await h155();
     const state = () => {

@@ -412,7 +412,16 @@ export class HilinkRouterSession implements RouterSession {
         // A cell lock's rollback (`lte` false) takes the channel or cell lock off and keeps band locks on both sides
         const off = lte ? ("all" as const) : ("cells" as const);
         const targets = { lte: off, ...(lockFreq && this.#lockRats.includes("NR") ? { nr: off } : {}) };
-        return lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets);
+        try {
+          return lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets);
+        } catch (err) {
+          // As on the other models: a cell lock's rollback that cannot keep the band locks takes every lock off
+          if (lte || !(err instanceof CpeApiError || err instanceof CpeControlValidationError)) throw err;
+          const unlockPart = newWriteCheck();
+          parts.push(unlockPart);
+          await checkedLockFreqUnlock(this.#session, unlockPart, this.#lockRats);
+          return genericLockState("all");
+        }
       }
       // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not.
       // Not where the band lock is closed (no net-mode to write, or its owner turned it off); and when that
