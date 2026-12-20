@@ -12,7 +12,7 @@ export const LAN_OPERATIONS = {
     rest: {
       method: "POST", path: "/api/lan-settings/refresh", group: "access",
       example: '{"section":"dhcp"}',
-      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制", en: "Read one LAN or security panel, including the version needed to save a rule list." },
+      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，upnpMappings 只看设备申请的端口", en: "Read one LAN or security panel. upnpMappings lists ports opened by devices. Editable lists return their revision." },
     },
     mcp: {
       tool: "get_lan_settings", title: "Read LAN Settings",

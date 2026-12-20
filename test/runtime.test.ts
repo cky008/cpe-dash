@@ -1067,6 +1067,29 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("reads UPnP mappings only on demand and masks client names, descriptions and addresses over REST and MCP", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({}, true);
+    try {
+      const path = "/api/ntwk/lan_upnp_portmapping";
+      assert.equal(cpe.count(path), 0);
+      const result = await fetch(base + "/api/lan-settings/refresh", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ section: "upnpMappings" }),
+      });
+      assert.equal(result.status, 200);
+      const output = await result.text();
+      const tool = await mcp("tools/call", { name: "get_lan_settings", arguments: { section: "upnpMappings" } });
+      for (const text of [output, tool]) {
+        assert.match(text, /9443/);
+        assert.doesNotMatch(text, /192\.168\.8\.21|Lab player/);
+      }
+      assert.match(tool, /untrustedDataNotice/);
+      assert.equal(cpe.count(path), 2);
+      assert.equal(cpe.stats.writes.length, 0);
+      assert.equal(stack.scheduler.device.readState("upnpMappings").state, "available");
+    } finally { await close(); }
+  });
+
   it("checks dormant IP rules and explicit opt-outs before any combined switch write", async () => {
     const { cpe, stack, base, close } = await startAccessStack({}, true);
     try {

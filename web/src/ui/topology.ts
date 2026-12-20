@@ -46,12 +46,13 @@ export function mountTopology(ctx: AppContext): void {
 
   const lanButton = (host?: TerminalHostEntry): HTMLElement | null => {
     const device = ctx.store.state.scheduler?.device;
-    if (!device?.lanSections?.length || (host && (!host.active || !host.ipv4Address || !device.lanSections.includes("dhcp") || !canWrite(ctx.store.state.scheduler, "dhcpReservation")))) return null;
+    const available = device?.lanSections?.filter(key => key !== "upnpMappings");
+    if (!available?.length || (host && (!host.active || !host.ipv4Address || !available.includes("dhcp") || !canWrite(ctx.store.state.scheduler, "dhcpReservation")))) return null;
     const button = h("button", {
       class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: host ? "reserve-ip" : "lan" },
     }, host ? ctx.t("lan.reserve") : ctx.t("lan.title"));
     button.addEventListener("click", () => runBusy(button, async () => {
-      try { (await import("./lan.ts")).openLan(ctx, host ? "dhcp" : device.lanSections![0]!, host); }
+      try { (await import("./lan.ts")).openLan(ctx, host ? "dhcp" : available[0]!, host); }
       catch (err) { ctx.toast(ctx.describeError(err), "error"); }
     }));
     return button;

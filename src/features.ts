@@ -13,7 +13,7 @@
  */
 
 /** The parts of a router FengSui reads, each in a session of its own (the poll, the sweeps, settings, SMS). */
-export const READ_SECTIONS = ["telemetry", "neighbors", "topology", "settings", "accessControl", "sms"] as const;
+export const READ_SECTIONS = ["telemetry", "neighbors", "topology", "settings", "accessControl", "sms", "upnpMappings"] as const;
 export type ReadSection = (typeof READ_SECTIONS)[number];
 
 /** The columns of the Supported devices table, in its order, as the table and Settings → Device name them. */
@@ -111,6 +111,7 @@ export const FEATURES = {
   ipFilter: { access: "write", column: "lan", part: { zh: "IP 地址过滤", en: "IP filtering" }, actions: ["set_ip_filter"], later: true, agentTest: true },
   domainFilter: { access: "write", column: "lan", part: { zh: "域名过滤", en: "Domain filtering" }, actions: ["set_domain_filter"], later: true, agentTest: true },
   portForward: { access: "write", column: "lan", part: { zh: "端口转发", en: "Port forwarding" }, actions: ["set_port_forwarding"], later: true, agentTest: true },
+  upnpMappings: { access: "read", column: "lan", part: { zh: "UPnP 端口映射", en: "UPnP mappings" }, read: "upnpMappings", later: true },
 } as const satisfies Readonly<Record<string, FeatureRecord>>;
 
 type Registry = typeof FEATURES;

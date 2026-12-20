@@ -506,3 +506,25 @@ describe("port forwarding in a single session", () => {
     }
   });
 });
+
+describe("on-demand UPnP list", () => {
+  const path = "/api/ntwk/lan_upnp_portmapping";
+  it("checks menu visibility and the live switch before reading any ports, and never opens a port", async () => {
+    const { cpe, run } = setup(undefined, true);
+    const open = await run(s => fetchLanSettings(s, "upnpMappings"));
+    assert.ok(open?.section === "upnpMappings" && open.enabled && open.entries[0]?.protocol === "TCP");
+    assert.equal(cpe.count(path), 1);
+    assert.equal(cpe.stats.writes.length, 0);
+    cpe.router.lan.flags = "";
+    assert.equal(await run(s => fetchLanSettings(s, "upnpMappings")), null);
+    assert.equal(cpe.count(path), 1);
+    const off = setup(p => p === "/api/security/upnp" ? { body: "<response><UpnpStatus>0</UpnpStatus></response>" } : undefined, true);
+    assert.deepEqual(await off.run(s => fetchLanSettings(s, "upnpMappings")), { section: "upnpMappings", enabled: false, entries: [] });
+    assert.equal(off.cpe.count(path), 0);
+    for (const bad of ["/api/security/upnp", path]) {
+      const fx = setup(p => p === bad ? { body: "<response/>" } : undefined, true);
+      assert.equal(await fx.run(s => fetchLanSettings(s, "upnpMappings")), null);
+      assert.equal(fx.cpe.stats.writes.length, 0);
+    }
+  });
+});

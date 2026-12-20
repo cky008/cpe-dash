@@ -62,7 +62,7 @@ export type DeviceProbePath = (typeof DEVICE_PROBE_PATHS)[number] | (typeof EXPE
  * leaves unknown endpoints hanging instead of answering `100002` holds the admin slot for at most
  * 70 s, inside the 90 s session budget with room for the login and the logout. Each GET gets the
  * smaller of its own timeout and what is left; an endpoint the budget leaves no time for is recorded
- * as unknown without being sent (on a router that answers, the 21 GETs take well under a second).
+ * as unknown without being sent.
  */
 export const PROBE_REQUEST_TIMEOUT_MS = 5000;
 export const PROBE_BUDGET_MS = 70_000;
@@ -384,6 +384,7 @@ function allowedValue(endpoint: DeviceProbePath, tag: string, text: string): str
   const leaf = tag.toLowerCase();
   if (IDENTITY_PATHS.has(endpoint) && IDENTITY_VALUE_TAGS.has(leaf)) return inertText(text);
   const number = text.trim();
+  if (endpoint === "/api/security/feature-switch") return leaf === "upnp_portmapping_display" && /^[01]$/.test(number) ? number : null;
   if (endpoint === "/api/user/state-login") return leaf === "password_type" && /^\d{1,2}$/.test(number) ? number : null;
   return SWITCH_PATHS.has(endpoint) && /^\d{1,2}$/.test(number) ? number : null;
 }
@@ -621,6 +622,10 @@ export function deviceProfileOf(probe: DeviceProbeResult, family?: RouterFamily)
   const brand = family ?? "huawei";
   const verifiedModel = isVerifiedModel(model);
   const states: Partial<Record<DeviceFeature, EndpointState>> = verifiedModel ? {} : experimentalStates(probe, brand);
+  if (!verifiedModel) {
+    const sign = ROUTER_FAMILY_FACTS[brand].lan?.upnpMappings;
+    if (sign) states.upnpMappings = signReader(probe)(sign);
+  }
   const features = {} as Record<DeviceFeature, FeatureCapability>;
   for (const feature of DEVICE_FEATURES) {
     // What came after the verified model was verified (the status reads, the cellular settings) counts one by one

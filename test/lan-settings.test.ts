@@ -1,3 +1,5 @@
+import { parseUpnpMappings } from "../src/protocols/hilink/lan-settings.ts";
+import { lanForOutput as maskLan } from "../src/redact.ts";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { normalizeMac } from "../src/access-state.ts";
@@ -74,5 +76,24 @@ describe("DHCP settings and reservations", () => {
     for (const ipAddress of ["192.0.2.0", "192.0.2.255", "192.0.2.1", "192.0.3.3"]) assert.throws(() => planReservation([], pool, { ...reserve, ipAddress }, []));
     assert.throws(() => planReservation([], { ...pool, enabled: false }, reserve, []));
     assert.throws(() => plan(Array.from({ length: 32 }, (_, i) => ({ macAddress: normalizeMac("02:00:5E:10:10:" + i.toString(16).padStart(2, "0")) ?? "", ipAddress: "192.0.2." + (i + 50), name: "" }))));
+  });
+});
+
+describe("UPnP port mappings", () => {
+  it("reads just the fields shown on the router, including descriptions as inert text", () => {
+    const row = "<upnpportmapping><internalclient>192.0.2.21</internalclient><protocol>TCP</protocol><externalport>9443</externalport><internalport>443</internalport><portmappingdesc>&lt;b&gt;Example&lt;/b&gt;</portmappingdesc><ignored>123</ignored></upnpportmapping>";
+    const reply = (rows: string) => "<response><upnpportmappings>" + rows + "</upnpportmappings></response>";
+    const rows = parseUpnpMappings(reply(row + row.replace("TCP", "UDP")));
+    assert.ok(rows && rows.length === 2);
+    assert.deepEqual(rows[1], { internalClient: "192.0.2.21", protocol: "UDP", externalPort: 9443, internalPort: 443, description: "<b>Example</b>" });
+    assert.deepEqual(parseUpnpMappings(reply("")), []);
+    assert.deepEqual(parseUpnpMappings("<response><upnpportmappings/></response>"), []);
+    for (const body of ["", "<response/>", reply("<other/>"), reply(row.replace("9443", "0")), reply(row.replace("443</internal", "65536</internal")),
+      reply(row.replace("TCP", "SCTP")), reply(row.replace("192.0.2.21", "bad")), reply(row.replace("<protocol>", "<protocol>TCP</protocol><protocol>"))]) {
+      assert.equal(parseUpnpMappings(body), null);
+    }
+    const masked = JSON.stringify(maskLan({ section: "upnpMappings", enabled: true, entries: rows }, true));
+    assert.doesNotMatch(masked, /Example|192\.0\.2\.21/);
+    assert.match(masked, /9443/);
   });
 });

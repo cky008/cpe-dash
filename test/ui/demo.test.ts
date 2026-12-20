@@ -93,6 +93,17 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("stops showing automatic mappings when UPnP is off in the lab", async () => {
+    const page = await open("?router=security");
+    const get = () => page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "upnpMappings" }));
+    const first = await get();
+    assert.match(JSON.stringify(first.json["settings"]), /9443/);
+    const off = await page.evaluate<Answer>(api("POST", "/api/control/security", { upnpEnabled: false, confirm: true }));
+    assert.equal(off.status, 200);
+    assert.deepEqual((await get()).json["settings"], { section: "upnpMappings", enabled: false, entries: [] });
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("checks ports on the lab router without overriding UPnP conflicts", async () => {
     const page = await open("?router=security");
     const result = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "portForward" }));

@@ -210,6 +210,26 @@ describe("LAN panels", () => {
     }
   });
 
+  it("requires the UPnP display bit and switch without collecting port mappings or unknown flag values during identification", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    for (const [bit, switchPresent] of [["0", true], ["1", true], ["1", false], ["2", true]] as const) {
+      const fake = fakeSession({ ...B535,
+        "/api/security/feature-switch": "<response><upnp_portmapping_display>" + bit + "</upnp_portmapping_display><unrelated>3</unrelated></response>",
+        ...(switchPresent ? { "/api/security/upnp": "<response><UpnpStatus>1</UpnpStatus></response>" } : {}),
+      });
+      const probe = await probeDevice(fake, { nowIso: NOW, origin: "startup" });
+      device.noteProbe(probe);
+      assert.equal(device.lanSections.includes("upnpMappings"), bit === "1" && switchPresent);
+      assert.ok(!fake.asked.includes("/api/ntwk/lan_upnp_portmapping"));
+      const item = probe.observations.find(r => r.path === "/api/security/feature-switch");
+      assert.equal(item?.fields.find(f => f.tag === "unrelated")?.value, undefined);
+    }
+    device.see("H168-383", null);
+    assert.equal(device.readState("upnpMappings").state, "unknown");
+    assert.ok(!device.lanSections.includes("upnpMappings"));
+  });
+
   it("can show a pool alone but needs both DHCP reads and HostInfo to offer a write", async () => {
     const device = new DeviceAccess();
     device.see("B535-232", null);

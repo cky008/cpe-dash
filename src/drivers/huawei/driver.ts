@@ -1,6 +1,6 @@
 import { applySecurityRules, checkSecurityActivation } from "./security-rules.ts";
 import { type SecurityChange } from "../../network-rules.ts";
-import type { LanSection, LanSettings, LanResult, ReservationChange } from "../../lan-settings.ts";
+import { isLanSection, type LanSection, type LanSettings, type LanResult, type ReservationChange } from "../../lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "../../access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "../../access-plan.ts";
 import { type ApnRestore, type CellularSettingsSnapshot, type DataLimitSetting, FIVE_G_OPTION, type FiveGMode, type LinkChange, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, type SimSlotRef, type UssdAnswer, type UssdRequest } from "../../cellular.ts";
@@ -746,7 +746,7 @@ export const huaweiDriver: RouterDriver = {
   hasVerifiedModel: true,
   writes: (feature) => !HILINK_UNBUILT.has(feature),
   reads(section: SessionlessRead, device: DeviceAccess): boolean {
-    if (section === "dhcp" || section === "ipFilter" || section === "domainFilter" || section === "portForward") return device.lanSections.includes(section);
+    if (isLanSection(section)) return device.lanSections.includes(section);
     // The cellular settings are read only where one of them is open (on the H168-383: one filed in VERIFIED_FEATURES)
     if (section === "cellular") return CELLULAR_WRITE_FEATURES.some((feature) => !gateRefuses(device.writeAccess(feature)));
     return true;

@@ -52,6 +52,12 @@ Reserve the server’s address, then open **Connected devices → LAN & security
 
 The H168-383 still needs an attended check.
 
+## See ports opened by devices
+
+Find the UPnP switch under **Router controls**. When the router offers the list and UPnP is on, choose **UPnP mappings** beside the switch. Each entry shows the protocol, WAN port, LAN port and client address. FengSui also shows the connected device’s name when its address matches. Use the eye button to reveal the address and application description.
+
+The list is read-only. Refreshing it neither creates nor deletes a mapping. A missing list or a failed read gives no information about open ports.
+
 ## Pause Internet access for a device
 
 Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.

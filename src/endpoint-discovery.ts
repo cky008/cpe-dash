@@ -151,6 +151,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/security/url-filter",
   "/api/security/white-url-filter",
   "/api/security/virtual-servers",
+  "/api/ntwk/lan_upnp_portmapping",
   "/api/security/mac-filter",
   "/api/security/nat",
   "/api/security/upnp",

@@ -593,6 +593,7 @@ export const zh = {
   features_note: "「已验证」表示这项功能在这个型号上实测过；「未验证」的读数没有人核对过；「未开放」的写操作还没有在它上面核对过，烽燧不会发送。",
   feature_telemetry: "信号与流量",
   feature_neighbors: "附近的小区",
+  feature_upnpMappings: "UPnP 端口映射",
   feature_topology: "已连接设备",
   feature_smsRead: "读取短信",
   feature_smsWrite: "发送与管理短信",

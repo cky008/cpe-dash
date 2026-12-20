@@ -22,7 +22,7 @@ const ROUND = ["bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "a
 const WRITE_STATES = ["verified", "enabled", "disabled", "unsupported", "not_implemented", "unknown"];
 const FIVE_G = ["sa", "nsa", "sa_nsa"];
 // This downloadable file runs on its own. A test compares its allowlist with the capability registry.
-const READS = ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "airplaneMode"];
+const READS = ["telemetry", "neighbors", "topology", "smsRead", "upnpMappings", "battery", "simCard", "airplaneMode"];
 const WRITES = [
   "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "dhcpReservation", "portForward", "domainFilter", "ipFilter",
   "simSlot", "simPin", "airplaneSwitch", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd",
@@ -274,7 +274,7 @@ const ZH: Readonly<Record<string, string>> = {
   lock_band: "锁频段", lock_cell: "锁小区", unlock_rf_locks: "解除锁定", auto_unlock_rf_locks: "自动撤销锁定",
   set_security_switches: "设置安全开关", set_wifi7_mlo: "设置 Wi-Fi 7", set_antenna_mode: "切换天线", set_wifi_access: "Wi-Fi MAC 过滤", manage_time_rule: "上网时段",
   fiveGMode: "5G 模式", fiveGModeKept: "切回自动时的 5G 模式", sa: "仅 SA（独立组网）", nsa: "仅 NSA（4G 锚点）", sa_nsa: "SA + NSA", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
-  telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",
+  telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", upnpMappings: "UPnP 端口映射", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",
   smsWrite: "短信发送与管理", bandLock: "锁频段", cellLock: "锁小区", reboot: "重启", reconnect: "重拨", mobileData: "移动数据",
   securitySwitches: "安全开关", wifi: "Wi-Fi", antenna: "天线", accessControl: "访问控制", firewallMacFilter: "防火墙 MAC 过滤", dhcpReservation: "固定 IP", portForward: "端口转发", domainFilter: "域名过滤", ipFilter: "IP 过滤", simSlot: "切换 SIM 卡槽", simPin: "SIM PIN",
   airplaneSwitch: "飞行模式开关", networkMode: "首选网络制式", operatorSelect: "选择运营商", roaming: "漫游", apn: "接入点",

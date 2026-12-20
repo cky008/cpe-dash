@@ -4,8 +4,26 @@ import { CpeControlValidationError } from "./control-error.ts";
 import { type Fields, ipNumber, isHostIp, isIpv4, oneOf, optionalString, requiredString } from "./input/fields.ts";
 
 /** One panel reads only its own section. Router settings never travel in a URL. */
-export const LAN_SECTIONS = ["dhcp", "ipFilter", "domainFilter", "portForward"] as const;
+export const LAN_SECTIONS = ["dhcp", "ipFilter", "domainFilter", "portForward", "upnpMappings"] as const;
 export type LanSection = (typeof LAN_SECTIONS)[number];
+export function isLanSection(section: string): section is LanSection {
+  return (LAN_SECTIONS as readonly string[]).includes(section);
+}
+
+export interface UpnpEntry {
+  protocol: "TCP" | "UDP";
+  internalClient: string;
+  internalPort: number;
+  externalPort: number;
+  description: string;
+}
+
+export interface UpnpMappings {
+  section: "upnpMappings";
+  enabled: boolean;
+  entries: UpnpEntry[];
+}
+
 export const readLanSection = (args: Fields): LanSection => oneOf(args, "section", LAN_SECTIONS);
 
 export interface DhcpPool {
@@ -30,7 +48,7 @@ export interface DhcpSettings {
   reservations: Reservation[] | null;
 }
 
-export type LanSettings = DhcpSettings | IpRules | DomainRules | PortForwards;
+export type LanSettings = DhcpSettings | IpRules | DomainRules | PortForwards | UpnpMappings;
 export interface LanResult {
   settings: LanSettings | null;
   changed: boolean;

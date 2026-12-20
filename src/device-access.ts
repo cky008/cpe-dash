@@ -1,7 +1,7 @@
 import type { LanSection } from "./lan-settings.ts";
 import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode, lanSectionsOf, lockFreqRatsOf } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
-import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
+import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, needsIndividualCheck, sectionFeature } from "./features.ts";
 import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
@@ -453,6 +453,9 @@ export class DeviceAccess {
     }
     const current = this.current;
     if (!current) return { state: "unknown", code: null };
+    if (feature && needsIndividualCheck(feature) && !this.unverifiedModel && !verificationCovers(this.#family, current.model, feature)) {
+      return { state: "unknown", code: null };
+    }
     if (!this.unverifiedModel) return { state: "verified", code: null };
     const known = this.#reads?.model === current.model ? this.#reads.reads[section] : undefined;
     return known ? { ...known } : { state: "unknown", code: null };
@@ -481,6 +484,7 @@ export class DeviceAccess {
       if (this.writeState("ipFilter") === "verified") sections.push("ipFilter");
       if (this.writeState("domainFilter") === "verified") sections.push("domainFilter");
       if (this.writeState("portForward") === "verified") sections.push("portForward");
+      if (this.readState("upnpMappings").state === "verified") sections.push("upnpMappings");
       return sections;
     }
     const capability = this.#capability;

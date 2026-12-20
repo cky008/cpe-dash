@@ -686,6 +686,13 @@ export function mountControls(ctx: AppContext): { open(): void } {
     });
     dmzToggle.setAttribute("aria-label", ctx.t("ctl.dmz"));
 
+    const upnpList = h("button", {
+      class: "btn btn-sm btn-ghost rounded-lg", attrs: { type: "button" }, data: { action: "upnpMappings" },
+    }, ctx.t("lan.upnpMappings"));
+    upnpList.addEventListener("click", () => runBusy(upnpList, async () => {
+      try { (await import("./lan.ts")).openLan(ctx, "upnpMappings"); }
+      catch (err) { fail(err); }
+    }));
     const securitySection = section(
       ctx.t("ctl.security"),
       noSettings
@@ -717,6 +724,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             });
         })
       ),
+      settings?.upnpEnabled && ctx.store.state.scheduler?.device?.lanSections?.includes("upnpMappings") && upnpList,
       h("div", { class: "flex items-center gap-2 py-1.5 border-b border-dashed border-base-content/10" }, h("span", { class: "text-sm flex-1" }, withHelp(ctx, ctx.t("ctl.dmz"), "dmz")), dmzInput, dmzToggle),
       dmzError.node,
       ...FIREWALL_SWITCHES.map(([key, label, help]) => {

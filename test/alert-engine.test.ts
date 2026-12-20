@@ -326,7 +326,7 @@ describe("AlertEngine on a model reports verified", () => {
     try {
       const base = { family: "huawei", model: "H158-381", softwareVersion: "1.0.0.9" } as const;
       const verified = [
-        ...(["telemetry", "neighbors", "topology", "smsRead"] as const).map((feature) => ({ ...base, feature, access: "read" as const, issue: 51 })),
+        ...ROUTER_FAMILY_FACTS.huawei.reads.map((feature) => ({ ...base, feature, access: "read" as const, issue: 51 })),
         ...ROUTER_FAMILY_FACTS.huawei.writes.map((feature) => ({ ...base, feature, access: "write" as const, issue: 51 })),
       ];
       // The gate the alerts read, with the registered reports of this model

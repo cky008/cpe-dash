@@ -511,6 +511,29 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("shows the read-only UPnP port list at the switch and resolves the LAN device on a phone", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const path = "/api/ntwk/lan_upnp_portmapping";
+      await page.click('[data-action="open-controls"]');
+      const list = "#controlsDialog [data-action=upnpMappings]";
+      await page.waitUntil(`document.querySelector('${list}')?.disabled === false`, "UPnP mappings button", 5000);
+      assert.equal(cpe.count(path), 0);
+      await page.click(list);
+      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9443')", "UPnP mapping");
+      const text = await page.evaluate<string>("document.querySelector('#lanDialog').textContent");
+      assert.match(text, /studio-mac/);
+      assert.match(text, /TCP/);
+      assert.doesNotMatch(text, /192\.168\.8\.21|Lab player/);
+      assert.equal(await sidewaysOverflow(page), 0);
+      assert.equal(cpe.count(path), 1);
+      assert.equal(cpe.count(path, "POST"), 0);
+    } finally { await d.close(); }
+  });
+
   it("shows a private WAN and reserved ports, starts a new forward disabled and confirms enabling it", async () => {
     const d = await world({ scenario: "security" });
     try {

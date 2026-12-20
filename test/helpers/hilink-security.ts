@@ -2,7 +2,7 @@ import { getXmlBlocks, getXmlTag } from "../../src/protocols/hilink/xml.ts";
 
 /** Stateful lab firmware. No writes here are implemented by calling a production planner or parser. */
 export class LanRouter {
-  flags = "<whitelist_display>1</whitelist_display><ipv6_enable>1</ipv6_enable><ipflt_anyone_para_enable>3</ipflt_anyone_para_enable>" +
+  flags = "<upnp_portmapping_display>1</upnp_portmapping_display><whitelist_display>1</whitelist_display><ipv6_enable>1</ipv6_enable><ipflt_anyone_para_enable>3</ipflt_anyone_para_enable>" +
     "<url_whitelist_display>1</url_whitelist_display><url_devmac_enable>1</url_devmac_enable><url_trustlist_devmac_enable>1</url_trustlist_devmac_enable>";
   forwards = "";
   domains = { deny: "", allow: "", mode: 0 };
@@ -18,6 +18,8 @@ export class LanRouter {
     const { ip } = this;
     switch (path) {
       case "/api/security/feature-switch": return this.flags;
+      case "/api/ntwk/lan_upnp_portmapping": return "<upnpportmappings><upnpportmapping><internalclient>192.168.8.21</internalclient>" +
+        "<protocol>TCP</protocol><externalport>9443</externalport><internalport>443</internalport><portmappingdesc>Lab player</portmappingdesc></upnpportmapping></upnpportmappings>";
       case "/api/security/virtual-servers": return "<Servers>" + this.forwards + "</Servers><virtualserverexcludeports><excludeport>" +
         "<virtual_server_special_ports>8123, 8125</virtual_server_special_ports><virtual_server_special_portintervals>9910-9915</virtual_server_special_portintervals>" +
         "</excludeport></virtualserverexcludeports>";

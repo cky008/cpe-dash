@@ -5,8 +5,10 @@ import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import { type DhcpSettings, type LanResult, type LanSection, type LanSettings, type ReservationChange, planReservation, sameReservations } from "../../lan-settings.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
-import { DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
+import { UPNP_MAPPINGS, parseUpnpMappings, DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
+import { SECURITY_FEATURES } from "../../protocols/hilink/network-rules.ts";
+import { getXmlTag } from "../../protocols/hilink/xml.ts";
 import { CpeApiError } from "../../session-errors.ts";
 
 /** A missing section must not take its neighbouring read away. */
@@ -27,6 +29,14 @@ async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
 
 export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection): Promise<LanSettings | null> {
   switch (section) {
+    case "upnpMappings": {
+      if (getXmlTag(await optional(session, SECURITY_FEATURES), "upnp_portmapping_display") !== "1") return null;
+      const status = getXmlTag(await optional(session, "/api/security/upnp"), "UpnpStatus");
+      if (status === "0") return { section, enabled: false, entries: [] };
+      if (status !== "1") return null;
+      const entries = parseUpnpMappings(await optional(session, UPNP_MAPPINGS));
+      return entries && { section, enabled: true, entries };
+    }
     case "dhcp": return dhcp(session);
     case "portForward": return readPortForwards(session);
     case "domainFilter":

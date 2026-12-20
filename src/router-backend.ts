@@ -272,7 +272,12 @@ export class SessionBackend implements RouterBackend {
 
   async readLanSettings(section: LanSection): Promise<LanSettings | null> {
     if (!this.#reads(section)) return null;
-    return await this.#scheduler.read(session => session.readLanSettings(section), { priority: "normal" });
+    return await this.#scheduler.read(async session => {
+      const result = await session.readLanSettings(section);
+      // A switched-off service or an empty list is no evidence about the data in a mapping.
+      if (result?.section === "upnpMappings" && result.entries.length) this.#scheduler.noteRead(result.section, { available: true });
+      return result;
+    }, { priority: "normal" });
   }
 
   async readAccessControl(opts: ReadRequest): Promise<AccessControlSnapshot | null> {

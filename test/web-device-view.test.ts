@@ -200,6 +200,7 @@ describe("console: the device report's summary", () => {
           topology: { state: "unknown", code: null },
           settings: { state: "unknown", code: null },
           accessControl: { state: "unknown", code: null },
+          upnpMappings: { state: "unknown", code: null },
           sms: { state: "unknown", code: null },
         },
       },

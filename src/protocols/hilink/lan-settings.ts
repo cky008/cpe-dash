@@ -1,5 +1,6 @@
+import { stripDisplayHazards } from "../../text-sanitize.ts";
 import { normalizeMac } from "../../access-state.ts";
-import { type DhcpPool, type Reservation, MAX_RESERVATIONS, isHostIp, ipNumber, onLan } from "../../lan-settings.ts";
+import { type UpnpEntry, type DhcpPool, type Reservation, MAX_RESERVATIONS, isHostIp, ipNumber, onLan } from "../../lan-settings.ts";
 import { leaf, readTableXml, tableFields } from "./table-xml.ts";
 import { getXmlTag } from "./xml.ts";
 
@@ -40,4 +41,30 @@ export function parseReservations(xml: string): Reservation[] | null {
 
 export function buildReservations(entries: Reservation[]) {
   return { Hosts: { Host: entries.map((e, index) => ({ index: index + 1, hostname: e.name, HostHw: e.macAddress, HostIp: e.ipAddress })) } };
+}
+
+export const UPNP_MAPPINGS = "/api/ntwk/lan_upnp_portmapping";
+
+/** Read-only. A missing table does not mean that no device has opened a port. */
+export function parseUpnpMappings(xml: string): UpnpEntry[] | null {
+  const values = readTableXml(xml)?.children.filter(c => c.tag === "upnpportmappings");
+  const list = values?.[0];
+  if (!list || values?.length !== 1 || list.text || list.children.length > 512) return null;
+  const rows: UpnpEntry[] = [];
+  const port = (value: string) => /^[1-9]\d{0,4}$/.test(value) && +value < 65536 ? +value : 0;
+  for (const entry of list.children) {
+    if (entry.tag !== "upnpportmapping" || entry.text) return null;
+    const get = (tag: string) => {
+      const match = entry.children.filter(node => node.tag === tag);
+      return match.length === 1 && !match[0]!.children.length ? match[0]!.text : "";
+    };
+    const internalClient = get("internalclient");
+    const protocol = get("protocol").toUpperCase();
+    const externalPort = port(get("externalport"));
+    const internalPort = port(get("internalport"));
+    if (!isHostIp(internalClient) || (protocol !== "TCP" && protocol !== "UDP") || !externalPort || !internalPort) return null;
+    const description = stripDisplayHazards(get("portmappingdesc")).trim().slice(0, 256);
+    rows.push({ internalClient, protocol, externalPort, internalPort, description });
+  }
+  return rows;
 }

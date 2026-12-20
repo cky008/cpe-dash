@@ -55,3 +55,9 @@ node --experimental-strip-types scripts/check-security-readback.ts firewall-mac 
 1. 读虚拟服务器表、不可用端口、WAN IPv4、局域网设置和 UPnP 映射。核对测试设备、预留地址、空闲端口和允许的来源地址。确认没有开放管理页面。
 2. 单独取得同意，向 `/api/security/virtual-servers` 发整份 `Servers/Server` 一次，只添加一条停用规则，带 `virtual_server_check_upnp=1`。回读每行名称、协议、两端端口、来源、目标、设备和状态。冲突时不强制写。
 3. 删除该条，按原表恢复，只发 `Servers`。核对原表、保留端口和 UPnP 映射。离线比较选 `port-forward`。启用及实际外网连入另行授权。
+
+## UPnP 映射（只读）
+
+1. 核对菜单标记和 UPnP 当前开关。不要为了测试开关或创建映射。
+2. 有现存映射时，核对协议、外网端口、设备地址和局域网端口。设备名称按当前在线地址匹配，说明由应用提供。空列表不算有数据的验证。
+3. 检查对外脱敏结果。只读操作无需恢复。

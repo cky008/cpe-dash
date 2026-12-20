@@ -595,6 +595,10 @@ sequenceDiagram
 
 `/api/security/virtual-servers` 的 `Servers/Server` 是整表。字段以 `VirtualServer` 开头，含 `IPName`、`Status`、`RemoteIP`、`WanPort`、`WanEndPort`、`LanPort`、`LanEndPort`、`IPAddress`、`MacAddress` 和 `Protocol`（0 为 TCP/UDP，6 为 TCP，17 为 UDP）。单个端口起止相同。来源地址为空表示所有来源。`virtualserverexcludeports/excludeport` 下的 `virtual_server_special_ports` 和 `virtual_server_special_portintervals` 给出不可用端口和区间。新增和改动先读当前局域网，要求外部端口不与保留范围冲突，提交带 `virtual_server_check_upnp=1`。仅删除原行时省略这个字段。
 
+#### UPnP 端口映射（只读）
+
+按需核对 `upnp_portmapping_display` 和 `UpnpStatus`，再读 `GET /api/ntwk/lan_upnp_portmapping`。`upnpportmappings/upnpportmapping` 每行只取 `internalclient`、`protocol`、`externalport`、`internalport` 和 `portmappingdesc`。缺列表和空列表分开处理。说明来自局域网客户端，按不可信文本处理。
+
 #### 设备名单和上网时段
 
 

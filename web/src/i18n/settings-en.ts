@@ -594,6 +594,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   features_note: "“verified” means the feature was tested on this model; a reading “not verified” was never checked on it; a write “not open” was never checked on it either, and FengSui does not send it.",
   feature_telemetry: "Signal and traffic",
   feature_neighbors: "Nearby cells",
+  feature_upnpMappings: "UPnP mappings",
   feature_topology: "Connected devices",
   feature_smsRead: "Read SMS",
   feature_smsWrite: "Send and manage SMS",

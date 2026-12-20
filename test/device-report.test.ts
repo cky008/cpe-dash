@@ -75,6 +75,7 @@ describe("device report: desensitization", () => {
         topology: { state: "available" as const, code: null },
         settings: { state: "unavailable" as const, code: null },
         accessControl: { state: "unavailable" as const, code: "100003" },
+        upnpMappings: { state: "unknown" as const, code: null },
         sms: { state: "unknown" as const, code: null },
       },
     };
@@ -240,9 +241,9 @@ describe("device report: the console route", () => {
       assert.equal(body.report.endpoints.length, DEVICE_PROBE_PATHS.length);
       assert.ok(body.report.apiErrors.entries.some((e) => e.path === "/api/net/net-mode-list" && e.code === "100002"), "the strict mock's unsupported endpoints are counted");
       assert.deepEqual(leaks(JSON.stringify(body)), [], "the strict router's WAN addresses stay out");
-      // What FengSui does with it: writes and, per read section, a state (a verified model reads them all)
+      // What FengSui does with it: writes and, per read section, a state (later additions need their own checks)
       assert.equal(body.report.access?.writes, "allowed");
-      assert.deepEqual(Object.values(body.report.access?.reads ?? {}).map((read) => read.state), ["verified", "verified", "verified", "verified", "verified", "verified"]);
+      assert.deepEqual(Object.values(body.report.access?.reads ?? {}).map((read) => read.state), ["verified", "verified", "verified", "verified", "verified", "verified", "unknown"]);
     } finally {
       await stack.close();
       removeTempDir(dir);
@@ -299,6 +300,7 @@ describe("device report: one line per feature to register from", () => {
       topology: { state: "unavailable", code: null },
       settings: { state: "unknown", code: null },
       accessControl: { state: "unknown", code: null },
+      upnpMappings: { state: "unknown", code: null },
       sms: { state: "unknown", code: null },
     } as const;
     const write = (feature: "bandLock" | "cellLock" | "reboot" | "ussd" | "operatorSelect", outcome: "applied" | "failed", readback: "match" | "mismatch" | "pending" | "accepted" | "none") => ({
