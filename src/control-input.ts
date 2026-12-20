@@ -307,7 +307,7 @@ function firewallMac(value: string): string {
 export function readFirewallDevice(args: Args): FirewallChange {
   const kind = oneOf(args, "action", ["block", "unblock"] as const);
   const macAddress = firewallMac(readString(args, "macAddress"));
-  return { kind, macAddress, name: optionalString(args, "name", MAX_ACCESS_FIELD_CHARS) ?? "" };
+  return { kind, macAddress, ...expectedMode(args, false), name: optionalString(args, "name", MAX_ACCESS_FIELD_CHARS) ?? "" };
 }
 
 /** REST may attach a local label. MCP uses address strings and resolves names from topology. */
@@ -344,7 +344,7 @@ export function readWifiDeviceAccess(args: Args): WifiAccessChange {
   }
   const macAddress = readString(args, "macAddress");
   const name = readString(args, "name", { optional: true }) ?? "";
-  return action === "block" ? { kind: "block", macAddress, name } : { kind: "unblock", macAddress, name };
+  return { kind: action, macAddress, name, ...expectedMode(args, true) };
 }
 
 /** `{ mode, entries? }` switches the filter; otherwise `{ add?, remove? }` edits the active list. */
@@ -397,8 +397,23 @@ export function readDeviceRef(args: Args): DeviceRef {
 }
 
 /** `set_device_internet_access`: the agent's form of `readWifiDeviceAccess`. */
-export function readWifiAccessTool(args: Args): { action: "block" | "unblock"; device: DeviceRef } {
+function expectedMode(args: Args, wifi: false): { expectedMode?: "allow" | "deny" };
+function expectedMode(args: Args, wifi: true): { expectedMode?: WifiFilterMode };
+function expectedMode(args: Args, wifi: boolean): { expectedMode?: WifiFilterMode } {
+  if (args["expectedMode"] === undefined) return {};
+  return { expectedMode: oneOf(args, "expectedMode", wifi ? ["off", "allow", "deny"] as const : ["allow", "deny"] as const) };
+}
+
+function deviceAction(args: Args) {
   return { action: oneOf(args, "action", ["block", "unblock"] as const), device: readDeviceRef(args) };
+}
+
+export function readWifiAccessTool(args: Args) {
+  return { ...deviceAction(args), ...expectedMode(args, true) };
+}
+
+export function readFirewallAccessTool(args: Args) {
+  return { ...deviceAction(args), ...expectedMode(args, false) };
 }
 
 /** `set_wifi_mac_filter`: the agent's form of `readWifiMacFilterChange`, MAC addresses without names (the tool takes them from the connected devices). */

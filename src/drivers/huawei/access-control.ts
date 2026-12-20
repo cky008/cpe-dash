@@ -10,7 +10,7 @@ import {
   type TimeRuleWrite,
   type WifiAccessChange,
   type WifiFilterPlan,
-  type WifiMacFilterState,
+  type WifiWriteResult,
   normalizeMac,
   planTimeRuleChange,
   planWifiAccessChange,
@@ -170,7 +170,7 @@ export async function applyWifiAccessChange(
   change: WifiAccessChange,
   ctx: AccessRequestContext,
   check?: WriteCheck
-): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {
+): Promise<WifiWriteResult> {
   const guard = await readGuard(session, ctx, !restoresAccessOnly(change));
   const [exXml, featureXml] = await Promise.all([session.get(WIFI_FILTER_READ), optionalGet(session, WIFI_FEATURES)]);
   const current = parseWifiMacFilter(exXml, featureXml);
@@ -180,7 +180,7 @@ export async function applyWifiAccessChange(
   } catch (err) {
     throw asValidationError(err);
   }
-  if (!plan.write) return { wifiMacFilter: current.state, plan };
+  if (!plan.write) return { wifiMacFilter: current.state, plan, verified: true };
 
   const listPolicy = plan.write.status === "1" || (plan.write.status === "0" && current.state.policy === "allow") ? "allow" : "deny";
   check?.endpoints.push(WIFI_FILTER_WRITE);
@@ -188,7 +188,7 @@ export async function applyWifiAccessChange(
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
   // Another model's write the router took is not failed by a read-back that did not come
-  if (afterXml === null) return { wifiMacFilter: current.state, plan };
+  if (afterXml === null) return { wifiMacFilter: current.state, plan, verified: false };
   const after = parseWifiMacFilter(afterXml, featureXml).state;
   const list = listPolicy === "allow" ? after.allowList : after.denyList;
   const applied =
@@ -199,7 +199,7 @@ export async function applyWifiAccessChange(
   else if (!applied) {
     throw new Error("The router acknowledged the Wi-Fi MAC filter change but did not apply it (read-back differs)");
   }
-  return { wifiMacFilter: after, plan };
+  return { wifiMacFilter: after, plan, verified: applied };
 }
 
 function sameRule(rule: TimeRule, write: TimeRuleWrite): boolean {

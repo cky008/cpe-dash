@@ -22,12 +22,16 @@ Turn on "Show offline" to view devices that are currently offline.
 
 ## Pause Internet access for a device
 
-Choose **Block internet** in Connected devices. This adds a wired or wireless device to the firewall deny list. The device can still reach your router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router. **Restore** removes just this restriction. Wi-Fi access and time rules still apply.
+Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.
+
+For a wireless device, you can also check **Also block Wi-Fi**. FengSui updates and checks the firewall first, then Wi-Fi. Each list keeps its own mode. Blocking adds the device to a deny list or removes it from an allow list. The device row shows which list is blocking it, with both labels when both apply. If only one update succeeds, refresh **Access control** to check the other list.
+
+**Restore** restores internet access by default. Choose **Also restore Wi-Fi** to let the device join again, or edit the lists separately in **Access control**. Restoring removes the device from a deny list or adds it back to an allow list. Time rules still apply.
 
 Open **Access control → Block internet (firewall MAC filter)** to see the list.
 
 - Both the firewall and its [MAC filter](router-switches.md#fw-mac) must be on. Editing the list leaves both switches alone.
-- Deny mode blocks active entries. Allow mode lets only active entries through. In allow mode, edit the list in the panel. Switching modes replaces the entire list, so check the selection before confirming.
+- Deny mode blocks active entries. Allow mode lets only active entries through. Switching modes replaces the entire list, so check the selection before confirming.
 - Choose a device or enter its MAC address. The limit is 32 entries. FengSui encrypts local labels and recent changes. The router receives only the addresses and their active flags.
 
 On a router with just the Wi-Fi access list, **Block** disconnects a Wi-Fi device. For wired devices, use Security → MAC address filter on the router's page. The H168-383 is still awaiting an attended check of this feature. A Mesh node may have its own Wi-Fi list. We have yet to check whether it follows the main router's list.

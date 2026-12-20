@@ -242,8 +242,10 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       await fx.core.controls.setWifi7Settings({ mloEnable: true });
       await fx.core.controls.setAntennaMode("external");
       assert.deepEqual([cpe.settings.switches.upnp["UpnpStatus"], cpe.settings.wifi7.MloEnable, cpe.settings.antenna()], ["0", true, "2"]);
-      // The filter write the router took but did not keep: a mismatch to look into, not a failed write
-      await fx.core.controls.setWifiAccess({ kind: "block", macAddress: "00:00:5E:00:53:03", name: "phone" }, { requesterIp: null, confirm: true });
+      // The filter write the router took but did not keep must not be presented as a verified second step.
+      const wifiResult = await fx.core.controls.setWifiAccess({ kind: "block", macAddress: "00:00:5E:00:53:03", name: "phone" }, { requesterIp: null, confirm: true });
+      assert.equal(wifiResult.verified, false);
+      assert.equal(wifiResult.changed, false);
 
       assert.deepEqual(record(fx), [
         ["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq", "applied", "match"],

@@ -627,14 +627,15 @@ export type AlertCode =
 | :--- | :--- | :--- |
 | `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，基础读取 3 个 GET，支持断外网并开启这项功能时另读防火墙名单、容量与开关）+ `guard` |
 | `POST /api/access-control/refresh` | `{}` | 同上，先做一次读取会话 |
-| `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, confirm: true }` | 禁止模式下增删一台设备，保留局域网连接 |
+| `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | 断外网时加入禁止名单或移出允许名单。恢复时反向操作 |
 | `POST /api/control/firewall-mac-filter` | `{ add?: MacFilterEntry[], remove?: string[], expectedPolicy?, confirm: true }`，或 `{ mode: "deny" \| "allow", entries: MacFilterEntry[], confirm: true }` | 增删条目，或用新名单替换旧名单。提供 `expectedPolicy` 时，当前模式不同就停止 |
-| `POST /api/control/wifi-access` | `{ action: "block" \| "unblock", macAddress, name?, confirm: true }` | `AccessControlChangeResponse` |
+| `POST /api/control/wifi-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | `AccessControlChangeResponse` |
 | `POST /api/control/wifi-mac-filter` | `{ mode: "off" \| "deny" \| "allow", entries?: MacFilterEntry[], confirm: true }`，或 `{ add?: MacFilterEntry[], remove?: string[], confirm: true }` 编辑当前生效名单（每个列表最多 256 项，与 MCP 的 `set_wifi_mac_filter` 相同；路由器名单本身的容量另行检查） | `AccessControlChangeResponse` |
 | `POST /api/control/time-rule` | `{ action: "create" \| "update" \| "delete", id?, rule?: TimeRuleInput, confirm: true }` | `AccessControlChangeResponse` |
 
 类型定义以源码为准：[`WifiMacFilterState`](../../src/access-state.ts) · [`TimeRule`](../../src/access-plan.ts) · [`AccessControlSnapshot`](../../src/access-control.ts) · [`AccessControlEndpointResponse`](../../src/api-contract.ts) · [`AccessControlChangeResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
+- 两个单设备操作的 `expectedMode` 可传 `allow` 或 `deny`，Wi-Fi 另可传 `off`。传入时，当前模式与确认时不同，或开启 Wi-Fi 名单会连带拦截其他设备，就拒绝。控制台的「同时禁止连接 Wi-Fi」默认不勾选。勾选后先调用防火墙接口，只有 `verified: true` 才调用 Wi-Fi 接口。两项分别检查权限、执行和核对。第二项失败时保留第一项的结果，提示用户核对。恢复时也要明确勾选才会改 Wi-Fi。
 - **`firewallMacFilter`** 给出模式、条目及启用状态、容量（最多 32 条）、总开关与 MAC 过滤开关。两项都开时才生效。缺字段表示功能未启用，null 表示没读到完整名单。Wi-Fi 名单不受影响。
   - 允许模式只让启用的条目上网，必须包含运行烽燧的主机和能按请求来源识别的设备，无论有线还是无线。禁止模式不能包含这些设备的启用条目。
   - 条目的 `name` 只保存在烽燧本地。`firewallHistory` 记录最近 256 条核对成功的变更，包括名称、操作者、时间和动作。随运行状态加密保存，按脱敏设置隐藏名称、操作者和 MAC 后缀。
@@ -1193,9 +1194,9 @@ export interface McpToolErrorPayload {
 | 工具 | 参数 | 说明 |
 | :--- | :--- | :--- |
 | `get_access_control` | `refresh?: boolean` | `AccessControlSnapshot`（按 `REDACT_SENSITIVE_IN_API` 脱敏）+ `untrustedDataNotice`（设备名来自 DHCP / mDNS） |
-| `set_device_firewall_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`confirm: true` | 在禁止名单中添加或移除一台设备 |
+| `set_device_firewall_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`expectedMode?`、`confirm: true` | 断外网或恢复。按当前模式增删条目，保留名单模式 |
 | `set_firewall_mac_filter` | `add?` / `remove?`（MAC 数组）和 `expectedPolicy?`，或 `mode` 和 `macAddresses`，均需 `confirm: true` | 只编辑条目或单独更换模式和整份名单 |
-| `set_device_internet_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`confirm: true` | 拉黑 / 恢复一台 Wi-Fi 设备；`ipv4Address` 经缓存的拓扑解析（MAC 被脱敏时可用 IPv4 指定） |
+| `set_device_internet_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`expectedMode?`、`confirm: true` | 拉黑 / 恢复一台 Wi-Fi 设备；`ipv4Address` 经缓存的拓扑解析（MAC 被脱敏时可用 IPv4 指定） |
 | `set_wifi_mac_filter` | `mode?`、`macAddresses?`（该模式的完整名单）、`add?` / `remove?`（MAC 数组）、`confirm: true` | 设备名从拓扑补齐 |
 | `manage_internet_time_rule` | `action`、`id?`、`macAddress` 或 `ipv4Address`、`weekMask`、`startTime`、`endTime`、`enabled?`、`confirm: true` | 规则语义为"允许上网时段" |
 

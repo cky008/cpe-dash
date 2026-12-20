@@ -922,6 +922,7 @@ export interface Wifi7ControlRequest {
 }
 
 export interface WifiDeviceAccessRequest {
+  expectedMode?: WifiFilterMode;
   action: "block" | "unblock";
   macAddress: string;
   name?: string;

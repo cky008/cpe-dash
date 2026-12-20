@@ -120,7 +120,35 @@ function firewallImpact(ctx: AppContext, state: FirewallTable): string[] {
   ];
 }
 
-async function runFirewallChange(ctx: AppContext, change: FirewallChange, title: string, label: string, detail?: string): Promise<boolean> {
+/** Offer a second, independent change only if its preview affects this device alone. */
+function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock", body: string[]) {
+  const snapshot = ctx.store.state.accessControl;
+  if (!host.medium.startsWith("WIFI") || !snapshot || snapshot.wifiUnavailable || !canWrite(ctx.store.state.scheduler, "accessControl")) return;
+  const block = action === "block";
+  if (block === wifiBlocked(ctx, host)) return;
+  const t = texts(ctx);
+  const state = snapshot.wifiMacFilter;
+  const expectedMode = wifiFilterMode(state);
+  const args = { macAddress: host.macAddress, name: host.displayName, expectedMode };
+  try {
+    const plan = planWifiAccessChange(state, { kind: action, ...args }, previewGuard(ctx.store.state.accessGuard, hosts(ctx)));
+    if (!plan.write) return;
+  } catch {
+    body.push(t("fw_wifi_separate"));
+    return;
+  }
+  if (hostLink(host) === "mesh-wifi") body.push(t("mesh_note"));
+  const label = expectedMode === "allow" ? t(block ? "fw_also_remove" : "fw_also_add")
+    : t(!block ? "fw_also_restore" : expectedMode === "off" ? "fw_also_enable" : "fw_also_block");
+  let selected = false;
+  return {
+    check: { label, checked: false, onChange: (value: boolean) => { selected = value; } },
+    selected: () => selected,
+    send: () => ctx.api.wifiAccess({ action, ...args, confirm: true }),
+  };
+}
+
+async function runFirewallChange(ctx: AppContext, change: FirewallChange, title: string, label: string, detail?: string, host?: TerminalHostEntry): Promise<boolean> {
   const t = texts(ctx);
   const f = ctx.store.state.accessControl?.firewallMacFilter;
   if (!f || !firewallAvailable(ctx)) return false;
@@ -130,16 +158,27 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
       ctx.toast(t("nothing"), "info");
       return false;
     }
-    const body = [detail ?? t("fw_desc"), ...firewallImpact(ctx, next), t("fw_other")];
+    const body = [detail ?? t("fw_desc"), ...firewallImpact(ctx, next)];
+    const wifi = host && (change.kind === "block" || change.kind === "unblock") ? wifiOption(ctx, host, change.kind, body) : undefined;
+    body.push(t(wifi ? "fw_both" : "fw_other"));
     if (enforcement(ctx) !== "on") body.push(t(enforcement(ctx) === "off" ? "fw_off" : "fw_unknown"));
     if (change.kind !== "unblock") body.push(t("fw_warn"));
     if (unconfirmedWrite(ctx.store.state.scheduler, ["firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
-    if (!await ctx.confirm({ title, body, confirmLabel: label, tone: "warning" })) return false;
+    if (!await ctx.confirm({ title, body, confirmLabel: label, tone: "warning", check: wifi?.check })) return false;
     const res = change.kind === "mode"
       ? await ctx.api.firewallMacFilter({ mode: change.mode, entries: [...change.entries], confirm: true })
       : change.kind === "entries"
         ? await ctx.api.firewallMacFilter({ add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], expectedPolicy: f.policy, confirm: true })
-        : await ctx.api.firewallDeviceAccess({ action: change.kind, macAddress: change.macAddress, name: change.name ?? "", confirm: true });
+        : await ctx.api.firewallDeviceAccess({ action: change.kind, macAddress: change.macAddress, name: change.name ?? "", expectedMode: f.policy, confirm: true });
+    if (wifi?.selected() && res.verified === true) {
+      // Only a confirmed first step authorizes the second. Never undo either list implicitly.
+      if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
+      const second = await wifi.send().catch(() => null);
+      if (second?.accessControl) ctx.store.update({ accessControl: second.accessControl }, ["accessControl"]);
+      const done = second?.verified === true;
+      ctx.toast(t(done ? "fw_dual_done" : "fw_partial"), done ? "success" : "warning");
+      return done;
+    }
     applied(ctx, res);
     return res.verified === true;
   } catch (err) {
@@ -163,15 +202,19 @@ export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEnt
   const t = texts(ctx);
   const name = host.displayName || labelFor(ctx, host.macAddress);
   if (firewallAvailable(ctx)) {
+    const allow = ctx.store.state.accessControl?.firewallMacFilter?.policy === "allow";
+    const title = action === "block" ? t(allow ? "fw_allow_block" : "fw_block_q", { name }) : t(allow ? "fw_allow_restore" : "fw_restore_q", { name });
     await runFirewallChange(ctx, { kind: action, macAddress: host.macAddress, name: host.displayName },
-      t(action === "block" ? "fw_block_q" : "fw_restore_q", { name }), t(action === "block" ? "fw_block" : "unblock"));
+      title, t(action === "block" ? "fw_block" : "unblock"), undefined, host);
     return;
   }
+  const allowWifi = ctx.store.state.accessControl?.wifiMacFilter;
+  const inAllowMode = allowWifi?.enabled && allowWifi.policy === "allow";
   // Behind a Mesh node the list may not reach it: say so before it is sent
   const mesh = hostLink(host) === "mesh-wifi" ? [t("mesh_note")] : [];
   await (action === "block"
-    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: host.displayName }, t("block_title", { name }), [t("block_body"), ...mesh], t("block"))
-    : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: host.displayName }, t("unblock_title", { name }), [t("unblock_body")], t("unblock")));
+    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: host.displayName }, t("block_title", { name }), [t(inAllowMode ? "wifi_remove" : "block_body"), ...mesh], t("block"))
+    : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: host.displayName }, t("unblock_title", { name }), [t(inAllowMode ? "wifi_restore" : "unblock_body")], t("unblock")));
 }
 
 /**
@@ -195,7 +238,7 @@ export const topologyAccess = {
     // A wired device: say why there is no button (the Wi-Fi list cannot reach it)
     const fw = firewallAvailable(ctx);
     const f = ctx.store.state.accessControl.firewallMacFilter;
-    if (fw && (!f || f.policy === "allow")) return h("td", { class: "text-right text-xs faint" }, t(f ? "fw_manage" : "fw_missing"));
+    if (fw && !f) return h("td", { class: "text-right text-xs faint" }, t("fw_missing"));
     if (!fw && hostLink(host) === "wired") {
       return h("td", { class: "text-right" }, h("span", { class: "text-[0.6875rem] faint", title: t("wired_cell_title") }, t("wired_cell")), helpMark(ctx, "fw-mac"));
     }
@@ -208,11 +251,11 @@ export const topologyAccess = {
       "button",
       { class: `btn btn-ghost btn-xs rounded-lg whitespace-nowrap ${blocked ? "text-success" : "text-error"}`, attrs: { type: "button" }, title: reason ?? "" },
       icon(blocked ? "unlock" : "lock"),
-      t(blocked ? fw && enforcement(ctx) !== "on" ? "fw_restore" : "unblock" : fw ? "fw_block" : "block")
+      t(blocked ? fw && f?.policy === "deny" && enforcement(ctx) !== "on" ? "fw_restore" : "unblock" : fw ? "fw_block" : "block")
     );
     button.disabled = reason !== null && !blocked;
     button.addEventListener("click", () => runBusy(button, () => confirmDeviceAccess(ctx, host, blocked ? "unblock" : "block")));
-    return h("td", { class: "text-right" }, button, fw && enforcement(ctx) !== "on" ? h("div", { class: "text-xs text-warning" }, t(enforcement(ctx) === "off" ? "fw_paused" : "fw_unknown")) : null);
+    return h("td", { class: "text-right" }, button, fw && enforcement(ctx) !== "on" ? h("div", { class: "text-xs text-warning" }, blocked ? t("fw_listed") + " · " : null, t(enforcement(ctx) === "off" ? "fw_paused" : "fw_unknown")) : null);
   },
 };
 

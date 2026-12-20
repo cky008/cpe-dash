@@ -62,6 +62,12 @@ describe("access-plan: MAC addresses and filter state", () => {
 });
 
 describe("access-plan: block and unblock a Wi-Fi device", () => {
+  it("declines the optional second step after a Wi-Fi mode change or if it would block additional devices", () => {
+    const change = { kind: "block", macAddress: PHONE, name: "phone", expectedMode: "off" } as const;
+    planError(() => planWifiAccessChange(state({ enabled: true }), change, GUARD), "WRONG_POLICY");
+    planError(() => planWifiAccessChange(state({ denyList: [{ macAddress: TABLET, name: "tablet" }] }), change, GUARD), "WRONG_POLICY");
+    assert.equal(planWifiAccessChange(state(), change, GUARD).write?.status, "2");
+  });
   it("blocks by adding to the blacklist, and warns that switching the filter on also blocks stored entries", () => {
     const plan = planWifiAccessChange(state({ denyList: [{ macAddress: TABLET, name: "tablet" }] }), { kind: "block", macAddress: PHONE, name: "phone" }, GUARD);
     assert.deepEqual(plan.write, {

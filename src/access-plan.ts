@@ -8,7 +8,7 @@
  * A write sends one list together with a status code (0 = off, 1 = write the whitelist and enforce
  * it, 2 = the same for the blacklist).
  */
-import { FIREWALL_CAPACITY, type FirewallTable, firewallDenies, type MacFilterEntry, type WifiFilterMode, type WifiFilterPolicy, type WifiMacFilterState, normalizeMac } from "./access-state.ts";
+import { FIREWALL_CAPACITY, type FirewallTable, firewallDenies, type MacFilterEntry, type WifiFilterMode, type WifiFilterPolicy, type WifiMacFilterState, normalizeMac, wifiFilterMode } from "./access-state.ts";
 
 export { type MacFilterEntry, type WifiFilterMode, type WifiFilterPolicy, type WifiMacFilterState, isDeviceBlocked, normalizeMac, wifiFilterMode } from "./access-state.ts";
 
@@ -26,16 +26,25 @@ export interface AccessGuard {
   onlineWifiMacs: ReadonlyArray<string>;
 }
 
+type DeviceChange<Mode extends WifiFilterMode> =
+  | { kind: "block"; macAddress: string; name: string; expectedMode?: Mode }
+  | { kind: "unblock"; macAddress: string; name?: string; expectedMode?: Mode };
+
 export type WifiAccessChange =
-  | { kind: "block"; macAddress: string; name: string }
-  | { kind: "unblock"; macAddress: string; name?: string }
+  | DeviceChange<WifiFilterMode>
   | { kind: "mode"; mode: WifiFilterMode; entries?: ReadonlyArray<MacFilterEntry> }
   | { kind: "entries"; add?: ReadonlyArray<MacFilterEntry>; remove?: ReadonlyArray<string> };
 
 export type FirewallChange =
-  | Exclude<WifiAccessChange, { kind: "mode" | "entries" }>
+  | DeviceChange<WifiFilterPolicy>
   | (Extract<WifiAccessChange, { kind: "entries" }> & { expectedPolicy?: WifiFilterPolicy })
   | { kind: "mode"; mode: WifiFilterPolicy; entries: ReadonlyArray<MacFilterEntry> };
+
+export interface WifiWriteResult {
+  wifiMacFilter: WifiMacFilterState;
+  plan: WifiFilterPlan;
+  verified: boolean;
+}
 
 export interface WifiFilterWrite {
   /** `WifiMacFilterStatus` of the write: 0 = off (list kept), 1 = whitelist, 2 = blacklist. */
@@ -149,16 +158,21 @@ export function planFirewallChange(state: FirewallTable, change: FirewallChange,
   if (change.kind === "entries" && change.expectedPolicy && policy !== change.expectedPolicy) {
     throw new AccessPlanError("WRONG_POLICY", "The firewall policy changed. Refresh the list before editing it.");
   }
-  if ((change.kind === "block" || change.kind === "unblock") && policy !== "deny") {
-    throw new AccessPlanError("WRONG_POLICY", "Edit the firewall allow list instead");
+  if ((change.kind === "block" || change.kind === "unblock") && change.expectedMode && policy !== change.expectedMode) {
+    throw new AccessPlanError("WRONG_POLICY", "The firewall policy changed. Refresh the list before editing it.");
   }
   const rows = new Map<string, boolean>();
   if (change.kind !== "mode") {
     for (const entry of state.entries) rows.set(requireMac(entry.macAddress), entry.active);
   }
   switch (change.kind) {
-    case "block": rows.set(requireMac(change.macAddress), true); break;
-    case "unblock": rows.delete(requireMac(change.macAddress)); break;
+    case "block":
+    case "unblock": {
+      const mac = requireMac(change.macAddress);
+      if ((change.kind === "block") === (policy === "deny")) rows.set(mac, true);
+      else if (rows.get(mac)) rows.delete(mac);
+      break;
+    }
     case "entries":
       for (const raw of change.remove ?? []) rows.delete(requireMac(raw));
       for (const entry of change.add ?? []) rows.set(requireMac(entry.macAddress), true);
@@ -198,6 +212,12 @@ function blockedBy(state: WifiMacFilterState): Set<string> {
  * router already is in the requested state.
  */
 export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAccessChange, guard: AccessGuard): WifiFilterPlan {
+  if ((change.kind === "block" || change.kind === "unblock") && change.expectedMode) {
+    const offWithOthers = change.kind === "block" && !state.enabled && state.denyList.some(e => e.macAddress !== normalizeMac(change.macAddress));
+    if (wifiFilterMode(state) !== change.expectedMode || offWithOthers) {
+      throw new AccessPlanError("WRONG_POLICY", "Check the Wi-Fi access list before changing this device.");
+    }
+  }
   const deny = (entries: MacFilterEntry[], extra: string[]): WifiFilterPlan => {
     assertCapacity(entries, state);
     assertDenyListSafe(entries, guard);

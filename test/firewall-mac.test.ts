@@ -75,9 +75,22 @@ describe("firewall access planning", () => {
       assert.throws(() => planFirewallChange(allow, { kind: "entries", remove: [macAddress] }, guard), { code: "PROTECTED_DEVICE" });
       assert.throws(() => planFirewallChange({ ...allow, entries: allow.entries.map(e => ({ ...e, active: e.macAddress !== macAddress })) }, { kind: "entries", add: [{ macAddress: target, name }] }, guard), { code: "PROTECTED_DEVICE" });
     }
-    assert.throws(() => planFirewallChange(allow, { kind: "unblock", macAddress: target }, guard), { code: "WRONG_POLICY" });
+    assert.throws(() => planFirewallChange(allow, { kind: "unblock", macAddress: target, expectedMode: "deny" }, guard), { code: "WRONG_POLICY" });
     assert.throws(() => planFirewallChange(empty, { kind: "mode", mode: "allow", entries: [] }, guard), { code: "EMPTY_ALLOW_LIST" });
     assert.deepEqual(planFirewallChange(allow, { kind: "mode", mode: "deny", entries: [] }, guard), empty);
+  });
+  it("removes one device to block in allow mode and adds it back without flipping the policy", () => {
+    const allow = planFirewallChange(empty, { kind: "mode", mode: "allow", entries: [mac, other, target].map(macAddress => ({ macAddress, name })) }, guard);
+    assert.ok(allow);
+    const block = { kind: "block", macAddress: target, expectedMode: "allow", name } as const;
+    const reduced = planFirewallChange(allow, block, guard);
+    assert.ok(reduced);
+    assert.deepEqual(reduced.entries.map(e => e.macAddress), [mac, other]);
+    assert.equal(reduced.policy, "allow");
+    assert.equal(planFirewallChange(reduced, block, guard), null);
+    assert.deepEqual(planFirewallChange(reduced, { kind: "unblock", macAddress: target }, guard), allow);
+    assert.throws(() => planFirewallChange(allow, { ...block, macAddress: mac }, guard), { code: "PROTECTED_DEVICE" });
+    assert.throws(() => planFirewallChange(empty, block, guard), { code: "WRONG_POLICY" });
   });
   it("hard limits the size even if a router claims a larger table", () => {
     const add = Array.from({ length: 33 }, (_, i) => ({ macAddress: "00:00:5E:00:53:" + (i + 5).toString(16).padStart(2, "0"), name }));

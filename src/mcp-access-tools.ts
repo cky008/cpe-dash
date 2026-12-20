@@ -59,18 +59,18 @@ export class AccessControlMcpTools implements McpToolProvider {
         accessControl: accessControlForOutput(snapshot ?? monitor.getCachedAccessControl(), this.#redact()),
       };
     },
-    firewallDeviceAccess: async ({ action, device }, args) => {
+    firewallDeviceAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const target = this.#device(device);
-      return this.#result(await this.#core.controls.setFirewallMacFilter({ kind: action, ...target }, ctx));
+      return this.#result(await this.#core.controls.setFirewallMacFilter({ kind: action, ...target, expectedMode }, ctx));
     },
     firewallMacFilter: async (change, args) => {
       return this.#result(await this.#core.controls.setFirewallMacFilter(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }));
     },
-    wifiAccess: async ({ action, device }, args) => {
+    wifiAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const target = this.#device(device);
-      return this.#result(await this.#core.controls.setWifiAccess(action === "block" ? { kind: "block", ...target } : { kind: "unblock", ...target }, ctx));
+      return this.#result(await this.#core.controls.setWifiAccess({ kind: action, ...target, expectedMode }, ctx));
     },
     wifiMacFilter: async (change, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };

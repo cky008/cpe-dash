@@ -1,5 +1,5 @@
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
-import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "./access-plan.ts";
+import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
 import type {
   ApnChoice,
   ApnRestore,
@@ -140,7 +140,7 @@ export interface RouterBackend {
    * off) and read back.
    */
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult>;
-  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }>;
+  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<WifiWriteResult>;
   /** Create, update or delete an internet time rule for one device. */
   manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<TimeRulesState>;
   /**
@@ -353,7 +353,7 @@ export class SessionBackend implements RouterBackend {
     return this.#write("set_firewall_mac_filter", (session, write) => session.setFirewallMacFilter(change, ctx, write), summary);
   }
 
-  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {
+  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<WifiWriteResult> {
     return this.#write("set_wifi_access", (session, write) => session.setWifiAccess(change, ctx, write), summary);
   }
 

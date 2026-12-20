@@ -1,5 +1,6 @@
 import {
   MAX_MAC_FILTER_ENTRIES,
+  readFirewallAccessTool,
   readFirewallDevice,
   readFirewallTable,
   readTimeRuleChange,
@@ -43,9 +44,9 @@ export const ACCESS_OPERATIONS = {
       tool: "set_device_internet_access",
       title: "Block or Restore a Wi-Fi Device",
       description:
-        "Cut one Wi-Fi device off the network (action 'block', through the router's Wi-Fi MAC blacklist, as the router's own device page does) or let it back on ('unblock'). FengSui refuses to block the machine it runs on. Use it only for a device the user named; get_access_control shows who is blocked.",
+        "Cut one Wi-Fi device off the network (action 'block', add to the deny list or remove from the active allow list) or let it back on ('unblock'). FengSui refuses to block the machine it runs on. Use it only for a device the user named; get_access_control shows who is blocked.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
-      properties: { action: { type: "string", enum: ["block", "unblock"], description: "'block' cuts the device off, 'unblock' lets it back on." }, ...DEVICE_PROPS },
+      properties: { expectedMode: { type: "string", enum: ["allow", "deny", "off"], description: "Stop if the mode changed or enabling the list would block other devices." }, action: { type: "string", enum: ["block", "unblock"], description: "'block' cuts the device off, 'unblock' lets it back on." }, ...DEVICE_PROPS },
       required: ["action"],
       input: readWifiAccessTool,
     },
@@ -84,13 +85,13 @@ export const ACCESS_OPERATIONS = {
     rest: {
       method: "POST", path: "/api/control/firewall-device-access", group: "access",
       example: '{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}',
-      summary: { "zh-CN": "禁止模式下，断开或恢复一台有线或无线设备的外网", en: "Block or restore internet access for one wired or wireless device in deny mode" },
+      summary: { "zh-CN": "断外网时加入禁止名单或移出允许名单，恢复时反向操作", en: "Block one device by adding it to the deny list or removing it from the allow list. Restore reverses this." },
     },
     mcp: {
       tool: "set_device_firewall_access", title: "Block or Restore Internet Access",
-      description: "Edit one device on the firewall deny list. LAN and Wi-Fi stay connected. Requires both firewall switches for enforcement. Check get_access_control first.",
+      description: "Block one device on the firewall by adding it to the deny list or removing it from the allow list. Restore reverses this. LAN and Wi-Fi stay connected. Requires both firewall switches for enforcement. Check get_access_control first.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
-      properties: { action: { type: "string", enum: ["block", "unblock"], description: "Block the device or restore internet access." }, ...DEVICE_PROPS }, required: ["action"], input: readWifiAccessTool,
+      properties: { expectedMode: { type: "string", enum: ["allow", "deny"], description: "Stop if the current mode differs from the one you checked." }, action: { type: "string", enum: ["block", "unblock"], description: "Block the device or restore internet access." }, ...DEVICE_PROPS }, required: ["action"], input: readFirewallAccessTool,
     },
   },
   firewallMacFilter: {

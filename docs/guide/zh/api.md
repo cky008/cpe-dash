@@ -171,7 +171,7 @@ curl -X POST \
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/control/wifi-access` | 管理设备上网 | 断开或恢复一台设备的 Wi-Fi（`block`、`unblock`） | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/wifi-mac-filter` | 管理设备上网 | Wi-Fi 黑白名单：`off`、`deny`、`allow`，或增删名单里的设备 | `{"mode":"off","confirm":true}` |
-| `POST` | `/api/control/firewall-device-access` | 管理设备上网 | 禁止模式下，断开或恢复一台有线或无线设备的外网 | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
+| `POST` | `/api/control/firewall-device-access` | 管理设备上网 | 断外网时加入禁止名单或移出允许名单，恢复时反向操作 | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/firewall-mac-filter` | 管理设备上网 | 增删防火墙 MAC 名单条目，或用整份新名单切换允许、禁止模式 | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | 管理设备上网 | 上网时段：新建、修改、删除（`create`、`update`、`delete`） | `{"action":"delete","id":"1","confirm":true}` |
 

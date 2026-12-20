@@ -63,6 +63,18 @@ describe("an agent's tool reads its arguments through a reader, never as sent", 
     assert.deepEqual(readWifiMacFilterTool({ remove: ["02:00:5E:10:00:01"] }), { kind: "entries", add: [], remove: ["02:00:5E:10:00:01"] });
   });
 
+  it("checks the optional confirmed mode for both device controls on REST and MCP", () => {
+    const args = { action: "block", macAddress: "02:00:5E:10:00:01", expectedMode: "allow" };
+    for (const op of ["firewallDeviceAccess", "wifiAccess"] as const) {
+      const change = operationInput(op, args);
+      assert.ok("expectedMode" in change && change.expectedMode === "allow");
+      assert.equal(toolInput(op, args).expectedMode, "allow");
+      assert.throws(() => toolInput(op, { ...args, expectedMode: "unknown" }));
+    }
+    assert.throws(() => operationInput("firewallDeviceAccess", { ...args, expectedMode: "off" }));
+    assert.equal(toolInput("wifiAccess", { ...args, expectedMode: "off" }).expectedMode, "off");
+  });
+
   it("reads a device by its MAC, else its IPv4, for blocking and for a time rule", () => {
     assert.deepEqual(readWifiAccessTool({ action: "block", macAddress: "02:00:5E:10:00:01", ipv4Address: "192.168.8.20" }), { action: "block", device: { macAddress: "02:00:5E:10:00:01" } });
     assert.deepEqual(readWifiAccessTool({ action: "unblock", macAddress: " ", ipv4Address: " 192.168.8.20 " }), { action: "unblock", device: { ipv4Address: "192.168.8.20" } });

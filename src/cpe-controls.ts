@@ -297,7 +297,8 @@ export class CpeControlService {
     const result = await this.#backend.setWifiAccess(change, ctx, () => wifiAccessSummary(change));
     return {
       accessControl: await this.#foldAccessControl({ wifiMacFilter: result.wifiMacFilter }),
-      changed: result.plan.write !== null,
+      changed: result.verified && result.plan.write !== null,
+      verified: result.verified,
       alsoBlocked: result.plan.alsoBlocked,
     };
   }

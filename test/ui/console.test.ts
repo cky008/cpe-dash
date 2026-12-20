@@ -559,9 +559,97 @@ describe("the console in a browser", () => {
       await page.click(panel + " [data-apply=allow]");
       await confirm(/only|unlisted/i);
       await until(() => cpe.router.firewallList.policy === "1", "allow mode");
+      await page.waitUntil("document.querySelector('" + panel + " [data-policy=allow]')?.getAttribute('aria-pressed') === 'true'", "allow-list read-back in the drawer");
       await closeDialogs(page);
-      await page.waitUntil(row("studio-mac") + ".lastElementChild.textContent.includes('allow list')", "no block button in allow mode");
-      assert.equal(await page.evaluate<boolean>(row("studio-mac") + ".lastElementChild.querySelector('button') === null"), true);
+      await page.waitUntil(row("studio-mac") + ".lastElementChild.querySelector('button') !== null", "can edit one device in allow mode");
+      await clickRow("studio-mac");
+      await page.waitUntil(isOpen("confirmDialog"), "editing a wired device");
+      assert.equal(await page.evaluate<number>("document.querySelector('#confirmCheckRow').offsetHeight"), 0);
+      await confirm(/allow list/i);
+      await until(() => cpe.count("/api/security/mac-filter", "POST") === 5, "one allow-list edit");
+      assert.equal(cpe.router.firewallList.policy, "1");
+    } finally { await d.close(); }
+  });
+
+  it("offers a second Wi-Fi block only on request, labels both causes and lets either one stand", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      cpe.router.firewall.macFilter = 1;
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d, PHONE);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('tablet-upstairs'))";
+      const open = async () => {
+        await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "device button", 5000);
+        await page.evaluate(row + ".lastElementChild.querySelector('button').click(); true");
+        await page.waitUntil(isOpen("confirmDialog"), "one confirmation");
+        assert.ok(await page.evaluate<boolean>("document.querySelector('#confirmCheckRow').offsetHeight > 0"));
+        assert.equal(await page.evaluate<boolean>("document.querySelector('#confirmCheckInput').checked"), false);
+        return page.evaluate<string>("document.querySelector('#confirmDialog').textContent");
+      };
+      assert.match(await open(), /also block Wi-Fi.*|also prevent.*Wi-Fi/i);
+      await page.click("#confirmCheckInput");
+      await page.click("#confirmCancel");
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 0);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);
+      assert.match(await open(), /Mesh/);
+      await page.click("#confirmCheckInput");
+      await page.click("#confirmOk");
+      await page.waitUntil(row + ".textContent.includes('Wi-Fi blocked')", "both lists are shown", 5000);
+      assert.match(await page.evaluate<string>(row + ".textContent"), /Internet blocked by firewall/);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 1);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 1);
+      assert.match(await open(), /also restore Wi-Fi/i);
+      await page.click("#confirmOk");
+      await page.waitUntil("!" + row + ".textContent.includes('Internet blocked by firewall')", "only Wi-Fi remains");
+      assert.match(await page.evaluate<string>(row + ".textContent"), /Wi-Fi blocked/);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 1);
+      assert.equal(await sidewaysOverflow(page), 0);
+    } finally { await d.close(); }
+  });
+
+  it("edits two allow lists in place and tells the owner when Wi-Fi changed during confirmation", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const target = "02:00:5E:10:00:03";
+      cpe.router.firewall.macFilter = 1;
+      cpe.router.firewallList.policy = "1";
+      cpe.router.firewallList.rows = ["02:00:5E:10:00:01", target].map(value => ({ value, status: "1" }));
+      cpe.router.macFilter.status = "1";
+      cpe.router.macFilter.ssids[0]!.allow = [[target, "TV"], ["02:00:5E:10:00:04", "Phone"]];
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('living-room-tv'))";
+      const chooseBoth = async () => {
+        await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "a device action", 5000);
+        await page.evaluate(row + ".lastElementChild.querySelector('button').click(); true");
+        await page.waitUntil(isOpen("confirmDialog"), "edit two lists");
+        const text = await page.evaluate<string>("document.querySelector('#confirmDialog').textContent");
+        assert.match(text, /firewall allow list/i);
+        assert.match(text, /Wi-Fi allow list/i);
+        await page.click("#confirmCheckInput");
+      };
+      await chooseBoth();
+      await page.click("#confirmOk");
+      await page.waitUntil(row + ".textContent.includes('Wi-Fi blocked')", "blocked");
+      assert.equal(cpe.router.firewallList.rows.length, 1);
+      assert.equal(cpe.isWifiBlocked(target), true);
+      assert.equal(cpe.router.macFilter.status, "1");
+      assert.equal(cpe.router.firewallList.policy, "1");
+      await chooseBoth();
+      await page.click("#confirmOk");
+      await page.waitUntil("!" + row + ".textContent.includes('Wi-Fi blocked')", "restored");
+      assert.equal(cpe.isWifiBlocked(target), false);
+      assert.equal(cpe.router.firewallList.rows.length, 2);
+      await chooseBoth();
+      cpe.router.macFilter.status = "2";
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#toasts').textContent.includes('Firewall list updated')", "partial result");
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 2);
+      assert.equal(cpe.router.firewallList.rows.length, 1);
     } finally { await d.close(); }
   });
 

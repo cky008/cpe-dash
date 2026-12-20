@@ -1,5 +1,5 @@
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "../../access-control.ts";
-import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "../../access-plan.ts";
+import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "../../access-plan.ts";
 import { type ApnRestore, type CellularSettingsSnapshot, type DataLimitSetting, FIVE_G_OPTION, type FiveGMode, type LinkChange, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, type SimSlotRef, type UssdAnswer, type UssdRequest } from "../../cellular.ts";
 import { type GenericBandTargets, assertOneCell, validateGenericBandLock } from "../../control-input.ts";
 import {
@@ -615,7 +615,7 @@ export class HilinkRouterSession implements RouterSession {
     return applyFirewallChange(this.#session, change, ctx, write.check);
   }
 
-  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {
+  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult> {
     return applyWifiAccessChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 

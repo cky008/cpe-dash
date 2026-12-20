@@ -1,5 +1,5 @@
 import type { AccessControlSnapshot, FirewallResult, TimeRulesState } from "../access-control.ts";
-import type { WifiFilterPlan, WifiMacFilterState } from "../access-plan.ts";
+import type { WifiWriteResult } from "../access-plan.ts";
 import {
   type ApnChoice,
   type ApnRestore,
@@ -531,7 +531,7 @@ export class DriverRouterSession implements RouterSession {
     return Promise.reject(noWrite("edit the firewall MAC list"));
   }
 
-  setWifiAccess(): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {
+  setWifiAccess(): Promise<WifiWriteResult> {
     return Promise.reject(noWrite("change the Wi-Fi MAC filter"));
   }
 
