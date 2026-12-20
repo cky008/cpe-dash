@@ -467,6 +467,20 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("does not watch a request that only takes a lock off, so the watch of the lock before it stays", async () => {
+    const { fx } = await h165();
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = ({ saved }) => watched.push(saved);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
+      const state = await fx.core.controls.lockBands({ lteBands: "all" });
+      assert.deepEqual([state.mode, state.lteBands, state.nrBands], ["band_lock", "all", [78]]);
+      assert.equal(watched.length, 1, "only the lock is watched");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
     const watched: unknown[] = [];

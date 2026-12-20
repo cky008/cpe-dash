@@ -153,8 +153,10 @@ export class CpeControlService {
         });
       }
     );
-    // A lock on a router nobody verified is watched, and undone if the WAN stays down
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved });
+    // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
+    // takes a lock off is not (its undo would put that lock back, and the watch of the lock before it stays)
+    const widensOnly = (command.lteBands === undefined || command.lteBands === "all") && (command.nrBands === undefined || command.nrBands === "all");
+    if (experimental && !widensOnly) this.onExperimentalLock?.({ lock: state, saved });
     return state;
   }
 
