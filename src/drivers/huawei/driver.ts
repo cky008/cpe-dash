@@ -14,7 +14,7 @@ import {
   type SecurityUpdateCommand,
   type TerminalTopologySnapshot,
 } from "../../cpe-domain.ts";
-import { type DeviceAccess, type WriteCheck, gateRefuses, mergeWriteChecks, newWriteCheck } from "../../device-access.ts";
+import { type DeviceAccess, type WriteCheck, gateRefuses, mergeWriteChecks, newWriteCheck, settleCheck } from "../../device-access.ts";
 import { type WriteFeature, CELLULAR_WRITE_FEATURES } from "../../features.ts";
 import { type DeviceProbeResult, type ProbeOrigin, probeDevice } from "../../device-profile.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
@@ -425,13 +425,15 @@ export class HilinkRouterSession implements RouterSession {
       }
       // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not.
       // Not where the band lock is closed (no net-mode to write, or its owner turned it off); and when that
-      // write fails, lock-freq is still unlocked before the error is reported
+      // write fails, lock-freq is still unlocked, recorded as a mismatch, and the state gives the LTE bands
+      // read after it (the error is reported only when they cannot be read either)
       const netMode = lte && !gateRefuses(this.#ctx.device.writeAccess("bandLock"));
+      let netModePart: WriteCheck | null = null;
       if (netMode) {
-        const part = newWriteCheck();
-        parts.push(part);
+        netModePart = newWriteCheck();
+        parts.push(netModePart);
         try {
-          bands = (await genericBandLock(this.#session, part, "all", write.lteBands ?? [])).bands;
+          bands = (await genericBandLock(this.#session, netModePart, "all", write.lteBands ?? [])).bands;
         } catch (err) {
           if (!lockFreq) throw err;
           netModeError = err;
@@ -456,11 +458,12 @@ export class HilinkRouterSession implements RouterSession {
           }
         }
       }
-      if (netModeError !== null) throw netModeError;
-      if (!netMode) {
-        // A band lock from before a cell lock is still on the router: the state says so, not "unlocked"
+      if (!netMode || netModeError !== null) {
+        // A band lock from before a cell lock (or one the failed write left) is still on the router: the state says so, not "unlocked"
         const held = await readLteBands(this.#session, write.lteBands ?? []).catch(() => null);
+        if (held === null && netModeError !== null) throw netModeError;
         bands = held === null || (Array.isArray(held) && held.length === 0) ? "all" : held;
+        if (netModePart !== null) settleCheck(netModePart, false);
       }
     } finally {
       mergeWriteChecks(write.check, parts);

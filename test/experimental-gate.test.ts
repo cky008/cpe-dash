@@ -670,8 +670,28 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     try {
       await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
       busy = true;
-      await assert.rejects(fx.core.controls.unlockAllLocks(), /100004/);
+      await assert.rejects(fx.core.controls.unlockAllLocks(), /100004/, "neither written nor read: the error is reported");
       assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the cell lock is off all the same");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("records an unlock whose LTE write was refused as a mismatch, with the cell lock off in the state", async () => {
+    let refuse = false;
+    const refuseWrite = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (refuse && init?.method === "POST" && url.endsWith("/api/net/net-mode")) return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, refuseWrite);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      refuse = true;
+      const state = await fx.core.controls.unlockAllLocks();
+      assert.deepEqual([state.mode, state.lteBands, state.cellLock, cpe.settings.lockFreq.lte.mode], ["band_lock", [3], null, 0]);
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "mismatch");
     } finally {
       await fx.cleanup();
     }
