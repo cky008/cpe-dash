@@ -491,6 +491,26 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("takes a 4G cell lock off a router whose lock-freq has no 5G part, naming only the 4G part", async () => {
+    const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
+    try {
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      assert.equal(cpe.settings.lockFreq.lte.mode, 2);
+      const unlocked = await fx.core.controls.unlockAllLocks();
+      assert.deepEqual([unlocked.mode, cpe.settings.lockFreq.lte.mode], ["unlocked", 0]);
+      assert.doesNotMatch(cpe.stats.writes.at(-1)?.body ?? "", /nr_info/);
+      // And the cell lock's rollback the same way
+      const again = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(again.updatedAtIso, undefined, "cell");
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0);
+      assert.ok(cell.updatedAtIso);
+      assert.ok(fx.core.scheduler.genericWrites.every((r) => r.outcome === "applied"), JSON.stringify(fx.core.scheduler.genericWrites.map((r) => [r.action, r.outcome, r.code])));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {
