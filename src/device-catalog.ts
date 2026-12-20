@@ -450,6 +450,12 @@ export interface ModelFact {
 /** The models on record with ZTE's interface in its `reqproc` spelling (the ZXIC 4G firmware). */
 export const ZTE_REQPROC_MODELS: ReadonlyArray<string> = ["ZLT T10D MAX", "ZLT M30S"];
 
+/**
+ * Huawei models whose own page locks 4G bands on `net/lock-freq` (the driver's `lteOnLockFreq`; a test keeps
+ * the two the same).
+ */
+export const HUAWEI_LTE_ON_LOCK_FREQ_MODELS: ReadonlyArray<string> = ["H158-381", "H155-381", "H155-382", "H155-383", "H153-381", "H155-380"];
+
 /** The ZTE goform models that open their developer options before a lock (the driver's branches 2 and 3: `zteBranch`). */
 export const ZTE_DEVELOPER_OPTION_MODELS: ReadonlyArray<string> = ["MC8020", "MC888", "MC888 Pro", "MC888S", "MC888 Ultra", "MC888D", "MC8830", "F50", "F50 Pro", "MF79U"];
 
@@ -498,7 +504,7 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
-    models: ["H158-381", "H155-381", "H155-382", "H155-383", "H153-381", "H155-380"],
+    models: HUAWEI_LTE_ON_LOCK_FREQ_MODELS,
     features: ["bandLock"],
     zh: "4G 频段也走 `net/lock-freq`（这些型号自己的管理页就这样写，`net/net-mode` 不接受频段），频段写成十进制列表；只在模拟应答上验证过",
     en: "the 4G bands go through `net/lock-freq` too (as these models' own page does; their `net/net-mode` takes no bands), with the bands written as a decimal list; checked only against simulated routers",

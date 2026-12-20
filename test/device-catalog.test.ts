@@ -5,6 +5,7 @@ import {
   CATALOG_SECTIONS,
   DEVICE_CATALOG,
   MODEL_FACTS,
+  HUAWEI_LTE_ON_LOCK_FREQ_MODELS,
   ZTE_DEVELOPER_OPTION_MODELS,
   catalogMatches,
   deviceSupportRow,
@@ -16,6 +17,7 @@ import {
 } from "../src/device-catalog.ts";
 import { DEVICE_FEATURES, STATUS_READ_FEATURES, type StatusReadFeature, isCellularWriteFeature, FEATURE_COLUMNS } from "../src/features.ts";
 import { zteBranch } from "../src/drivers/zte/goform.ts";
+import { lteOnLockFreq } from "../src/drivers/huawei/shared-writes.ts";
 import { DEVICE_REPORT_TEMPLATE, ISSUE_NEW_URL } from "../src/feedback.ts";
 import { VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, UNSUPPORTED_FEATURES, type UnsupportedFeature, reportVerifiedModels } from "../src/firmware.ts";
 import { DETECTION_ORDER, DRIVER_FAMILIES, type DriverFamily, ROUTER_FAMILY_FACTS, type RouterFamily, isRouterFamily, familyImplements, routerVariant } from "../src/router-family.ts";
@@ -277,6 +279,10 @@ describe("the supported devices guide page", () => {
       if (typeof fact.variant === "string") assert.ok(ROUTER_FAMILY_FACTS[fact.family].variants?.[fact.variant], `${fact.family}: ${fact.variant}`);
       assert.ok(fact.zh && fact.en);
     }
+    // Huawei: the models the table says lock 4G bands on lock-freq are exactly the ones the driver sends that way
+    const huawei = DEVICE_CATALOG.filter((e) => e.families.includes("huawei")).map((e) => e.model);
+    assert.deepEqual(huawei.filter((name) => lteOnLockFreq(name)).sort(), [...HUAWEI_LTE_ON_LOCK_FREQ_MODELS].sort());
+    assert.ok(MODEL_FACTS.some((fact) => fact.family === "huawei" && fact.models === HUAWEI_LTE_ON_LOCK_FREQ_MODELS && fact.features.includes("bandLock")));
     // ZTE: the goform models that open their developer options are the driver's branches 2 and 3
     for (const name of ZTE_DEVELOPER_OPTION_MODELS.filter((n) => !n.startsWith("F50") && n !== "MF79U")) assert.ok([2, 3].includes(zteBranch({ hardwareVersion: "", modelName: name })), name);
     assert.deepEqual([marksOf(zh, "zte", "MC8020")?.[4], marksOf(zh, "zte", "MC8020")?.[5], marksOf(zh, "zte", "MC801A")?.[4]], ["△", "△", "?"]);
