@@ -4,6 +4,17 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.7] — 2026-12-20
+
+### Highlights
+- **BusyBox security fixes for ARM64** If you run FengSui on ARM64, pull the new image and recreate the container to pick up the three fixes missing from v1.11.6. The amd64 image already included them.
+
+### Container and CI
+- The ARM64 image now includes BusyBox `1.38.0-r13`, and the image scan, container startup and in-place upgrade tests pass again. Alpine published the updated `busybox`, `busybox-binsh` and `ssl_client` packages for aarch64, resolving the v1.11.6 limitation for CVE-2026-38753, CVE-2026-38755 and CVE-2026-124747.
+
+### Documentation
+- The quick start guides and READMEs now link to video walkthroughs on Bilibili and YouTube.
+
 ## [1.11.6] — 2026-12-20
 
 ### Highlights
@@ -1409,7 +1420,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.6...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.7...HEAD
+[1.11.7]: https://github.com/cky008/cpe-dash/compare/v1.11.6...v1.11.7
 [1.11.6]: https://github.com/cky008/cpe-dash/compare/v1.11.5...v1.11.6
 [1.11.5]: https://github.com/cky008/cpe-dash/compare/v1.11.4...v1.11.5
 [1.11.4]: https://github.com/cky008/cpe-dash/compare/v1.11.3...v1.11.4

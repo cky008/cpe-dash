@@ -1,6 +1,6 @@
 {
   "name": "cpe-dash",
-  "version": "1.11.6",
+  "version": "1.11.7",
   "private": true,
   "description": "FengSui (烽燧) — Self-hosted strict TypeScript 5G RF telemetry, 3CA carrier aggregation, neighbor cell scanner, band/cell locking, and MCP agent platform for 4G / 5G routers: Huawei, ZTE, TP-Link and more (protocol verified on Huawei H168-383, 14 features on Huawei H165-383, 4 on ZTE MC8512)",
   "author": "cky008",
