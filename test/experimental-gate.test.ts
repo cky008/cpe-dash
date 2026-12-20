@@ -712,6 +712,31 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       refuse = true;
       await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band"), /100004/);
       assert.equal(cpe.settings.lockFreq.lte.mode, 0, "lock-freq is off all the same");
+      // The state says what is left, and stays the watched lock's, so the next try still goes ahead
+      const left = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([left.mode, left.lteBands, left.cellLock, left.updatedAtIso], ["band_lock", [3], null, cell.updatedAtIso]);
+      await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band"), /100004/, "tried again, not skipped");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("calls a rollback done when its LTE write was refused but every band reads back", async () => {
+    let refuse = false;
+    const refuseWrite = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (refuse && init?.method === "POST" && url.endsWith("/api/net/net-mode")) return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, refuseWrite);
+    try {
+      await fx.core.controls.lockBands({ lteBands: "all" });
+      const cell = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      cpe.setConnectionStatus("902");
+      refuse = true;
+      const outcome = await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band");
+      assert.equal(outcome.applied, true);
+      assert.deepEqual([fx.core.controls.getPersistedLockState().mode, cpe.settings.lockFreq.nr?.mode], ["unlocked", 0]);
     } finally {
       await fx.cleanup();
     }

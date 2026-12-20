@@ -55,6 +55,7 @@ import type {
 } from "../../router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../../router-session.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
+import { PartialRollbackError } from "../../partial-rollback.ts";
 import { CpeApiError } from "../../session-errors.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
@@ -461,8 +462,10 @@ export class HilinkRouterSession implements RouterSession {
       if (!netMode || netModeError !== null) {
         // A band lock from before a cell lock (or one the failed write left) is still on the router: the state says so, not "unlocked"
         const held = await readLteBands(this.#session, write.lteBands ?? []).catch(() => null);
-        // A rollback reports it as failed (the LTE band lock may be what cuts the WAN): self-heal tries again
-        if (netModeError !== null && (held === null || rollback)) throw netModeError;
+        if (netModeError !== null && held === null) throw netModeError;
+        // A rollback with an LTE band lock left reports it as failed (that lock may be what cuts the WAN), with
+        // what is left for the state: self-heal tries again
+        if (netModeError !== null && rollback && held !== "all") throw new PartialRollbackError(netModeError, genericLockState(held ?? "all", nrBands));
         bands = held === null || (Array.isArray(held) && held.length === 0) ? "all" : held;
         // Every band read back is what the unlock asked for, whatever the refusal said
         if (netModePart !== null) settleCheck(netModePart, bands === "all");

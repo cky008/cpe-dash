@@ -16,6 +16,7 @@ import type {
   FiveGMode,
 } from "./cellular.ts";
 import { simSlotLabel } from "./cellular.ts";
+import { PartialRollbackError } from "./partial-rollback.ts";
 import {
   type AntennaModeName,
   type BandLockCommand,
@@ -197,9 +198,18 @@ export class CpeControlService {
    * Broadcasts only when it wrote.
    */
   async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell"): Promise<WanRepairOutcome> {
-    return await this.#backend.rollBackLocks({ lockUpdatedAtIso, restore, ...(kind ? { kind } : {}), currentLock: () => this.getPersistedLockState() }, (outcome, restored) =>
-      outcome.applied && outcome.lockState ? this.#commitLockState(outcome.lockState, summaryOf(restored ? "controls.auto_restore_applied" : "controls.auto_unlock_applied")) : null
-    );
+    try {
+      return await this.#backend.rollBackLocks({ lockUpdatedAtIso, restore, ...(kind ? { kind } : {}), currentLock: () => this.getPersistedLockState() }, (outcome, restored) =>
+        outcome.applied && outcome.lockState ? this.#commitLockState(outcome.lockState, summaryOf(restored ? "controls.auto_restore_applied" : "controls.auto_unlock_applied")) : null
+      );
+    } catch (err) {
+      // Part of the locks came off: the state says what is left, still as the watched lock, so the next try goes ahead
+      if (err instanceof PartialRollbackError && this.getPersistedLockState().updatedAtIso === lockUpdatedAtIso) {
+        this.stateStore.update({ lockState: { ...err.lockState, updatedAtIso: lockUpdatedAtIso } });
+        void this.stateStore.flushAsync().catch(() => undefined);
+      }
+      throw err;
+    }
   }
 
   /** Automatic reconnect (`WAN_AUTO_RECONNECT_AFTER_MIN`), guarded like `rollBackLocks`. Never a reboot. */
