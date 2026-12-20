@@ -239,6 +239,10 @@ export class HilinkRouterSession implements RouterSession {
       throw new CpeControlValidationError("The router is set to a 4G-only network mode: a 5G band lock would do nothing. Switch the network mode back first; nothing was written");
     }
     if (targets && this.#lteLockFreq) return await this.#lockFreqBandLock(targets, write);
+    // The mode now for a 5G band lock, not the latest poll's: before the first poll there is none
+    if (targets && Array.isArray(targets.nr) && (await this.#networkModeNow()) === "03") {
+      throw new CpeControlValidationError("The router is set to a 4G-only network mode: a 5G band lock would do nothing. Switch the network mode back first; nothing was written");
+    }
     if (targets) return await this.#genericBandLock(targets, previous, telemetry?.bandConfig.lteBandHex ?? null, routerLteBands, write);
     return { state: mergeBandLockState(previous, command, await applyBandLock(this.#session, command, keep), routerLteBands), experimental: false, saved: null };
   }

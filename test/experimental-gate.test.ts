@@ -581,6 +581,17 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("reads the network mode in its own session before a 5G band lock: before any poll, 4G only refuses it", async () => {
+    const { cpe, fx } = await h165({}, (f) => f);
+    try {
+      cpe.settings.netMode.NetworkMode = "03";
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /4G-only/);
+      assert.deepEqual(cpe.stats.writes, [], "nothing written");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {
