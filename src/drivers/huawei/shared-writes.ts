@@ -31,7 +31,11 @@ const WLANDBHO = "/api/wlan/wlandbho";
 const ANTENNA_SET = "/api/device/antenna_set_type";
 const ANTENNA_IN_USE = "/api/device/antenna_type";
 
-/** The H168-383's antenna codes (section 3.7), the only ones on record for this endpoint's three modes. */
+/**
+ * The H168-383's antenna codes (section 3.7), the only ones tested on a router. Two other sources number
+ * internal and external the other way round, untested (implementation sources, #71); the read-back of the
+ * antenna in use shows a router that reads them so.
+ */
 const ANTENNA_CODES: Readonly<Record<"auto" | "internal" | "external", string>> = { auto: "0", internal: "1", external: "2" };
 
 /**
