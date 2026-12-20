@@ -70,7 +70,8 @@ interface LockWatch {
 /** The setting from before the first of two band locks, with the 5G bands from the second where the first left them alone. */
 function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): SavedBandSetting {
   const nrMask = first.nrMask ?? second?.nrMask;
-  return { lteMask: first.lteMask, ...(nrMask === undefined ? {} : { nrMask }) };
+  const networkMode = first.networkMode ?? second?.networkMode;
+  return { lteMask: first.lteMask, ...(nrMask === undefined ? {} : { nrMask }), ...(networkMode === undefined ? {} : { networkMode }) };
 }
 
 /** A cellular setting watched after a change that can cut the WAN, and what it is put back to. */
@@ -297,7 +298,7 @@ export class WanSelfHeal {
       const merged = bothBands || open.kind !== kind ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, restore, kind: merged });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged });
       return;
     }
     if (change.widensOnly) return;

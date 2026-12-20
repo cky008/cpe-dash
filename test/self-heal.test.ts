@@ -1143,6 +1143,24 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
     }
   });
 
+  it("keeps the network mode saved with either lock when it carries a watch over", async () => {
+    const fx = fixture({});
+    try {
+      fx.setClock(T0);
+      const first = bandLock(T0);
+      fx.setLock(first);
+      fx.heal.guardExperimentalLock({ lock: first, saved: { lteMask: "5", networkMode: "auto" } });
+      await fx.at(1, "902");
+      const second = bandLock(T0 + MIN);
+      fx.setLock(second);
+      fx.heal.guardExperimentalLock({ lock: second, saved: { lteMask: "4" } });
+      await fx.at(4, "902");
+      assert.deepEqual(fx.restoreArgs, [{ lteMask: "5", networkMode: "auto" }]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("moves an open watch onto a request that only takes a lock off, with the setting from before the lock", async () => {
     const fx = fixture({});
     try {
