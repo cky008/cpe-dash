@@ -3,7 +3,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { build } from "esbuild";
 import { API_ROUTES, CONSOLE_ROUTE_PREFIXES } from "../scripts/api-reference.ts";
-import { OPERATION_ROUTES_PLUGIN, routesModuleSource } from "../scripts/operation-routes.ts";
+import { DEMO_OPERATIONS_PLUGIN, OPERATION_ROUTES_PLUGIN, routesModuleSource } from "../scripts/operation-routes.ts";
 import { REST_ROUTES } from "../src/operations/routes.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
@@ -205,6 +205,29 @@ describe("the console's REST client", () => {
       const rest = restBinding(op);
       assert.deepEqual(REST_ROUTES[op], { method: rest.method, path: rest.path, write: operationRecord(op).access === "write" }, op);
     }
+  });
+
+  it("ships every REST operation and its input checks in the demo, without MCP definitions or API guide text", async () => {
+    const result = await build({ entryPoints: ["src/operations/registry.ts"], bundle: true, minify: true, write: false,
+      format: "esm", platform: "browser", logLevel: "silent", plugins: [DEMO_OPERATIONS_PLUGIN] });
+    const text = result.outputFiles[0]?.text ?? "";
+    const built = await import("data:text/javascript;base64," + Buffer.from(text).toString("base64")) as typeof import("../src/operations/registry.ts");
+    assert.deepEqual(built.REST_OPERATIONS, REST_OPERATIONS);
+    for (const op of REST_OPERATIONS) {
+      const expected = operationRecord(op);
+      const actual = built.operationRecord(op);
+      assert.equal(actual.rest?.method, expected.rest?.method, op);
+      assert.equal(actual.rest?.path, expected.rest?.path, op);
+      assert.equal(actual.access, expected.access, op);
+      assert.equal(actual.permission, expected.permission, op);
+      assert.equal(typeof actual.input, typeof expected.input, op);
+      assert.deepEqual(actual.actions, expected.actions, op);
+      assert.equal(actual.mcp, undefined, op);
+      assert.equal(actual.rest?.summary, undefined, op);
+    }
+    for (const op of MCP_OPERATIONS) assert.ok(!text.includes(toolDefinition(op).description), op);
+    await assert.rejects(built.runOperation({ wifiAccess: () => assert.fail() }, "wifiAccess", {}, {}), /confirm/);
+    assert.throws(() => built.operationInput("wifiAccess", { action: "wrong" }), /action/);
   });
 
   it("is built with the routes and none of the registry's words", async () => {

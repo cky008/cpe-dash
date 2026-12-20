@@ -77,6 +77,12 @@ export function redactAccessControl(snap: AccessControlSnapshot): AccessControlS
   const entry = (e: MacFilterEntry): MacFilterEntry => ({ macAddress: maskMacTail(e.macAddress), name: redactWhole(e.name) });
   return {
     ...snap,
+    ...(snap.firewallMacFilter ? {
+      firewallMacFilter: {
+        ...snap.firewallMacFilter,
+        entries: snap.firewallMacFilter.entries.map(({ macAddress, active }) => ({ macAddress: maskMacTail(macAddress), active })),
+      },
+    } : {}),
     wifiMacFilter: {
       ...snap.wifiMacFilter,
       allowList: snap.wifiMacFilter.allowList.map(entry),

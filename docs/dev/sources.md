@@ -1154,3 +1154,9 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - `system/HostInfo` 的 `InterfaceType` 有三种取值：`Ethernet`、`Wireless`，以及 Wi-Fi 7 多链路设备的 `wifi7-mld`。`wifi7-mld` 的设备也有 `rssi`，烽燧以前只在 `Wireless` 上读它，现在凡是 Wi-Fi 设备都读。
 - `Layer2Interface` 是设备挂在路由器的哪个口上：有线设备是 `LAN1`、`LAN2`，Wi-Fi 设备是 `SSID1`、`SSID5`、`SSID7`，也见过裸的 `SSID` 和空字符串（离线设备）。
 - 插在 `LAN1` 上的 HiLink Mesh 子节点自己也发 Wi-Fi。连在它的 Wi-Fi 上的设备，路由器报 `InterfaceType: Wireless`、有 `rssi`，但 `Layer2Interface` 是 `LAN1`、`Frequency` 为空。烽燧把这样的设备当作「经 Mesh 子节点」的 Wi-Fi 设备（`web/src/core/access-view.ts` 的 `hostLink`）。路由器的 Wi-Fi 名单能不能拦住它，要看子节点会不会同步名单，还没有在真机上核对，界面照实说。
+
+### 防火墙 MAC 名单（2026-12-20）
+
+依据是 H168-383 管理页的模式选项、添加和清空名单时的请求，以及随后重新读取的结果。原始资料只在本机保存。管理页把允许和禁止分别写为 1 和 2。读写都用 `/api/security/mac-filter`。每次提交整份名单，新增条目启用，保留其余条目的状态。清空禁止名单时发送空的 `macfilters`。管理页删除条目时另有一种拼法，烽燧统一使用添加时的 `macfilter`。条数取自 `/config/webuicfg/config.xml` 的 `lanmacfilter/number`，最多 32 条。模拟器核对了请求格式，真机写入仍待逐项确认。
+
+其他 HiLink 型号沿用现有防火墙开关写法。管理页会在提交前去掉 `firewallmainswitchdisplayenable` 和 `firewallwanpingswitchdisplayenable`，烽燧的通用写法会一起发回。下次真机核对请检查回读是否一致，以及管理页的开关是否还在。H168-383 的已验证序列仍只提交原有五个开关。

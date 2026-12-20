@@ -8,7 +8,7 @@
  * A write sends one list together with a status code (0 = off, 1 = write the whitelist and enforce
  * it, 2 = the same for the blacklist).
  */
-import { type MacFilterEntry, type WifiFilterMode, type WifiFilterPolicy, type WifiMacFilterState, normalizeMac } from "./access-state.ts";
+import { FIREWALL_CAPACITY, type FirewallTable, firewallDenies, type MacFilterEntry, type WifiFilterMode, type WifiFilterPolicy, type WifiMacFilterState, normalizeMac } from "./access-state.ts";
 
 export { type MacFilterEntry, type WifiFilterMode, type WifiFilterPolicy, type WifiMacFilterState, isDeviceBlocked, normalizeMac, wifiFilterMode } from "./access-state.ts";
 
@@ -32,6 +32,10 @@ export type WifiAccessChange =
   | { kind: "mode"; mode: WifiFilterMode; entries?: ReadonlyArray<MacFilterEntry> }
   | { kind: "entries"; add?: ReadonlyArray<MacFilterEntry>; remove?: ReadonlyArray<string> };
 
+export type FirewallChange =
+  | Exclude<WifiAccessChange, { kind: "mode" }>
+  | { kind: "mode"; mode: WifiFilterPolicy; entries: ReadonlyArray<MacFilterEntry> };
+
 export interface WifiFilterWrite {
   /** `WifiMacFilterStatus` of the write: 0 = off (list kept), 1 = whitelist, 2 = blacklist. */
   status: "0" | "1" | "2";
@@ -54,6 +58,7 @@ export type AccessPlanErrorCode =
   | "LIST_FULL"
   | "EMPTY_ALLOW_LIST"
   | "FILTER_OFF"
+  | "WRONG_POLICY"
   | "INVALID_DAYS"
   | "NO_DAYS"
   | "INVALID_TIME"
@@ -135,6 +140,46 @@ function assertAllowListSafe(list: ReadonlyArray<MacFilterEntry>, guard: AccessG
     const mac = normalizeMac(device.macAddress);
     if (device.wireless && mac && !list.some((e) => e.macAddress === mac)) throw protectedError(device);
   }
+}
+
+/** The firewall stores one list. Changing policy replaces it, never inverts it in place. */
+export function planFirewallChange(state: FirewallTable, change: FirewallChange, guard: AccessGuard): FirewallTable | null {
+  const policy = change.kind === "mode" ? change.mode : state.policy;
+  if ((change.kind === "block" || change.kind === "unblock") && policy !== "deny") {
+    throw new AccessPlanError("WRONG_POLICY", "Edit the firewall allow list instead");
+  }
+  const rows = new Map<string, boolean>();
+  if (change.kind !== "mode") {
+    for (const entry of state.entries) rows.set(requireMac(entry.macAddress), entry.active);
+  }
+  switch (change.kind) {
+    case "block": rows.set(requireMac(change.macAddress), true); break;
+    case "unblock": rows.delete(requireMac(change.macAddress)); break;
+    case "entries":
+      for (const raw of change.remove ?? []) rows.delete(requireMac(raw));
+      for (const entry of change.add ?? []) rows.set(requireMac(entry.macAddress), true);
+      break;
+    case "mode":
+      for (const entry of change.entries) rows.set(requireMac(entry.macAddress), true);
+      break;
+  }
+  const maxEntries = Math.min(FIREWALL_CAPACITY, state.maxEntries);
+  if (rows.size > maxEntries) throw new AccessPlanError("LIST_FULL", "The firewall MAC list is full");
+  const entries = Array.from(rows, ([macAddress, active]) => ({ macAddress, active }));
+  if (policy === "allow" && !entries.some(e => e.active)) {
+    throw new AccessPlanError("EMPTY_ALLOW_LIST", "An empty firewall allow list would cut off every device");
+  }
+  const planned = { policy, entries, maxEntries };
+  for (const device of guard.protectedDevices) {
+    if (firewallDenies(planned, device.macAddress)) throw protectedError(device);
+  }
+  return sameFirewallTable(state, planned) ? null : planned;
+}
+
+/** Firmware can return the rows in a different order. Disabled rows still occupy a slot. */
+export function sameFirewallTable(a: FirewallTable, b: FirewallTable): boolean {
+  return a.policy === b.policy && a.entries.length === b.entries.length &&
+    a.entries.every(e => b.entries.some(other => other.macAddress === e.macAddress && other.active === e.active));
 }
 
 function blockedBy(state: WifiMacFilterState): Set<string> {

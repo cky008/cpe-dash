@@ -18,6 +18,25 @@ export interface MacFilterEntry {
   name: string;
 }
 
+export interface FirewallEntry {
+  macAddress: string;
+  active: boolean;
+}
+
+export interface FirewallTable {
+  policy: WifiFilterPolicy;
+  entries: FirewallEntry[];
+  maxEntries: number;
+}
+
+export const FIREWALL_CAPACITY = 32;
+
+/** The firewall is independent of Wi-Fi association. Only enabled rows take effect. */
+export function firewallDenies(table: FirewallTable, macAddress: string): boolean {
+  const mac = normalizeMac(macAddress);
+  return mac !== null && table.entries.some(e => e.active && e.macAddress === mac) === (table.policy === "deny");
+}
+
 export interface WifiMacFilterState {
   /** Router-wide switch; while `false` the stored lists block nobody. */
   enabled: boolean;

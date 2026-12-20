@@ -1,5 +1,7 @@
 import type { TimeRulesState } from "../../access-control.ts";
 import { type MacFilterEntry, type TimeRule, type TimeRuleWrite, type WifiFilterWrite, type WifiMacFilterState, normalizeMac } from "../../access-plan.ts";
+import { FIREWALL_CAPACITY, type FirewallTable } from "../../access-state.ts";
+import { readTableXml, tableFields, leaf } from "./table-xml.ts";
 import { huaweiXssDecode } from "./crypto.ts";
 import { PreEscapedXmlText, getXmlBlocks, getXmlTag } from "./xml.ts";
 
@@ -9,6 +11,37 @@ import { PreEscapedXmlText, getXmlBlocks, getXmlTag } from "./xml.ts";
  * time rules (`GET` / `POST /api/timerule/timerule`). Parsing and building only; which of them are
  * read and written, and in which order, is the Huawei driver's (`src/drivers/huawei/access-control.ts`).
  */
+
+export const FIREWALL_FILTER = "/api/security/mac-filter";
+export const UI_CONFIG = "/config/webuicfg/config.xml";
+
+/** Only rewrite a list when the entire reply is understood, including inactive entries. */
+export function parseFirewallMacFilter(xml: string, config = ""): FirewallTable | null {
+  const fields = tableFields(readTableXml(xml), ["policy", "macfilters"]);
+  const policy = leaf(fields, "policy");
+  const list = fields?.get("macfilters");
+  if ((policy !== "1" && policy !== "2") || !list || list.text) return null;
+  const maximum = Number(getXmlTag(getXmlBlocks(config, "lanmacfilter")[0] ?? "", "number"));
+  const maxEntries = Number.isInteger(maximum) && maximum > 0 ? Math.min(maximum, FIREWALL_CAPACITY) : FIREWALL_CAPACITY;
+  if (list.children.length > maxEntries) return null;
+  const entries: FirewallTable["entries"] = [];
+  for (const child of list.children) {
+    if (child.tag !== "macfilter") return null;
+    const row = tableFields(child, ["status", "value"]);
+    const macAddress = normalizeMac(leaf(row, "value") ?? "");
+    const status = leaf(row, "status");
+    if (!macAddress || entries.some(e => e.macAddress === macAddress) || (status !== "1" && status !== "0")) return null;
+    entries.push({ macAddress, active: status === "1" });
+  }
+  return { policy: policy === "1" ? "allow" : "deny", entries, maxEntries };
+}
+
+export function buildFirewallMacFilterRequest(table: FirewallTable): Record<string, unknown> {
+  return {
+    policy: table.policy === "allow" ? 1 : 2,
+    macfilters: { macfilter: table.entries.map(e => ({ status: e.active ? 1 : 0, value: e.macAddress })) },
+  };
+}
 
 export const WIFI_FILTER_READ = "/api/wlan/multi-macfilter-settings-ex";
 export const WIFI_FILTER_WRITE = "/api/wlan/multi-macfilter-settings";

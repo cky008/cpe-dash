@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { type BuildOptions, type Plugin, build } from "esbuild";
-import { OPERATION_ROUTES_PLUGIN } from "./operation-routes.ts";
+import { DEMO_OPERATIONS_PLUGIN, OPERATION_ROUTES_PLUGIN } from "./operation-routes.ts";
 import { injectBrand, readBrandMark } from "./brand.ts";
 import { appIconFiles, webManifest } from "./web-app.ts";
 
@@ -89,7 +89,7 @@ const ESBUILD_COMMON: BuildOptions = {
   charset: "utf8",
   logLevel: "warning",
   // The REST client's routes as a constant: the operation registry's words stay out of the console
-  plugins: DEMO ? [OPERATION_ROUTES_PLUGIN, DEMO_NODE_PLUGIN] : [OPERATION_ROUTES_PLUGIN],
+  plugins: DEMO ? [OPERATION_ROUTES_PLUGIN, DEMO_OPERATIONS_PLUGIN, DEMO_NODE_PLUGIN] : [OPERATION_ROUTES_PLUGIN],
   // The globals the services find in Node (Buffer, process, a Response that keeps Set-Cookie)
   ...(DEMO ? { inject: [path.join(DEMO_NODE, "globals.ts")] } : {}),
 };

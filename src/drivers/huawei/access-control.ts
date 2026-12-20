@@ -1,6 +1,9 @@
-import { type AccessControlSnapshot, type AccessRequestContext, type TimeRulesState, accessGuardFromHosts } from "../../access-control.ts";
+import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, accessGuardFromHosts } from "../../access-control.ts";
 import {
   type AccessGuard,
+  type FirewallChange,
+  planFirewallChange,
+  sameFirewallTable,
   AccessPlanError,
   type TimeRule,
   type TimeRuleChange,
@@ -14,9 +17,10 @@ import {
 } from "../../access-plan.ts";
 import { CpeControlValidationError } from "../../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
-import { TIME_RULES, WIFI_FEATURES, WIFI_FILTER_READ, WIFI_FILTER_WRITE, buildTimeRuleRequest, buildWifiMacFilterRequest, parseTimeRules, parseWifiMacFilter } from "../../protocols/hilink/access-control.ts";
+import { FIREWALL_FILTER, UI_CONFIG, parseFirewallMacFilter, buildFirewallMacFilterRequest, TIME_RULES, WIFI_FEATURES, WIFI_FILTER_READ, WIFI_FILTER_WRITE, buildTimeRuleRequest, buildWifiMacFilterRequest, parseTimeRules, parseWifiMacFilter } from "../../protocols/hilink/access-control.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
+import { getXmlTag } from "../../protocols/hilink/xml.ts";
 import { CpeApiError } from "../../session-errors.ts";
 
 /**
@@ -83,17 +87,61 @@ function asValidationError(err: unknown): unknown {
   return err instanceof AccessPlanError ? new CpeControlValidationError(err.message) : err;
 }
 
+function switchBit(xml: string, key: string): boolean | null {
+  const value = getXmlTag(xml, key);
+  return value === "1" ? true : value === "0" ? false : null;
+}
+
+async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView | null> {
+  const [xml, config, switches] = await Promise.all([
+    optionalGet(session, FIREWALL_FILTER),
+    optionalGet(session, UI_CONFIG),
+    optionalGet(session, "/api/security/firewall-switch"),
+  ]);
+  const table = parseFirewallMacFilter(xml, config);
+  return table && { ...table, mainSwitch: switchBit(switches, "FirewallMainSwitch"), macFilterSwitch: switchBit(switches, "firewallmacfilterswitch") };
+}
+
+/** A local note never goes on the wire. Unknown fields or a missing list prevent any POST. */
+export async function applyFirewallChange(
+  session: EphemeralCpeSession, change: FirewallChange, ctx: AccessRequestContext, check: WriteCheck
+): Promise<FirewallResult> {
+  const guard = await readGuard(session, ctx, change.kind !== "unblock");
+  const before = await readFirewall(session);
+  if (!before) throw new CpeControlValidationError("Could not read the complete firewall MAC list. Nothing was written.");
+  let planned;
+  try {
+    planned = planFirewallChange(before, change, guard);
+  } catch (error) {
+    if (error instanceof AccessPlanError && error.code === "PROTECTED_DEVICE") {
+      throw new CpeControlValidationError("This would cut off a protected device.");
+    }
+    throw asValidationError(error);
+  }
+  if (!planned) return { before, after: before, changed: false, verified: true };
+  check.endpoints.push(FIREWALL_FILTER);
+  await session.postXml(FIREWALL_FILTER, buildFirewallMacFilterRequest(planned));
+  const xml = await readBackOrNull(session, FIREWALL_FILTER, check);
+  const table = xml === null ? null : parseFirewallMacFilter(xml);
+  const after = table && { ...before, ...table, maxEntries: before.maxEntries };
+  const verified = after !== null && sameFirewallTable(planned, after);
+  settleCheck(check, after ? verified : null);
+  return { before, after, changed: verified, verified };
+}
+
 /** Read the Wi-Fi MAC filter and the internet time rules in one session (3 GETs). */
-export async function fetchAccessControl(session: EphemeralCpeSession): Promise<AccessControlSnapshot> {
+export async function fetchAccessControl(session: EphemeralCpeSession, firewall = false): Promise<AccessControlSnapshot> {
   const [exXml, featureXml, timeXml] = await Promise.all([
     session.get(WIFI_FILTER_READ),
     optionalGet(session, WIFI_FEATURES),
     optionalGet(session, TIME_RULES),
   ]);
+  const extra = firewall ? { firewallMacFilter: await readFirewall(session) } : {};
   const nowMs = Date.now();
   return {
     capturedAtIso: new Date(nowMs).toISOString(),
     capturedAtMs: nowMs,
+    ...extra,
     wifiMacFilter: parseWifiMacFilter(exXml, featureXml).state,
     timeRules: parseTimeRules(timeXml),
   };

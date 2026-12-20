@@ -109,6 +109,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
   let nextSmsIndex = 40001;
   let pendingSendPolls = 0;
   const router = {
+    firewallList: { policy: "2", rows: [] as Array<{ status: string; value: string }> },
     firewall: { main: 1, ipFilter: 1, wanPing: 0, macFilter: 0, urlFilter: 0 },
     wifi: { MloEnable: true, DbhoEnable: true },
     dmz: { status: 0, ip: "" },
@@ -357,6 +358,12 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
         return reply("<response><ConnectionStatus>901</ConnectionStatus><SignalIcon>4</SignalIcon><SimStatus>1</SimStatus></response>");
       }
       if (p === "/api/system/HostInfo") return reply(HOST_INFO_JSON);
+      if (p === "/config/webuicfg/config.xml") return reply("<config><lanmacfilter><number>32</number></lanmacfilter></config>");
+      if (p === "/api/security/mac-filter") {
+        const { rows, policy } = router.firewallList;
+        return reply("<response><macfilters>" + rows.map(r => "<macfilter><value>" + r.value + "</value><status>" + r.status + "</status></macfilter>").join("") +
+          "</macfilters><policy>" + policy + "</policy></response>");
+      }
       if (p === "/api/security/firewall-switch") {
         const f = router.firewall;
         return reply(
@@ -385,6 +392,14 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
 
     // POST
     stats.writes.push({ path: p, body: plainBody });
+    if (p === "/api/security/mac-filter") {
+      const policy = getXmlTag(plainBody, "policy");
+      const rows = getXmlBlocks(plainBody, "macfilter").map(row => ({ status: getXmlTag(row, "status") ?? "", value: getXmlTag(row, "value") ?? "" }));
+      if (encType || (policy !== "1" && policy !== "2") || rows.length > 32 || !plainBody.includes("<macfilters>") ||
+          rows.some(r => !/^[01]$/.test(r.status) || !/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(r.value))) return xmlError("100005");
+      router.firewallList = { policy, rows };
+      return reply("<response>OK</response>");
+    }
     if (cellular) {
       const body = plainBody.replace(/^<\?xml[^>]*\?>/, "");
       if (p === "/api/net/net-mode") {

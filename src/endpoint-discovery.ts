@@ -143,6 +143,7 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/security/bridgemode",
   "/api/security/dmz",
   "/api/security/firewall-switch",
+  "/api/security/mac-filter",
   "/api/security/nat",
   "/api/security/upnp",
   "/api/sms/delete-sms",

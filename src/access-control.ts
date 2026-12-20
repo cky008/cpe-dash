@@ -1,3 +1,4 @@
+import type { FirewallTable } from "./access-state.ts";
 import net from "node:net";
 import { type AccessGuard, type ProtectedDevice, type TimeRule, type WifiMacFilterState, normalizeMac } from "./access-plan.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
@@ -16,10 +17,23 @@ export interface TimeRulesState {
   rules: TimeRule[];
 }
 
+export interface FirewallView extends FirewallTable {
+  mainSwitch: boolean | null;
+  macFilterSwitch: boolean | null;
+}
+
+export interface FirewallResult {
+  before: FirewallTable;
+  after: FirewallView | null;
+  changed: boolean;
+  verified: boolean;
+}
+
 export interface AccessControlSnapshot {
   capturedAtIso: string;
   capturedAtMs: number;
   wifiMacFilter: WifiMacFilterState;
+  firewallMacFilter?: FirewallView | null;
   timeRules: TimeRulesState;
 }
 

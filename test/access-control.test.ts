@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
-import { applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
+import { redactAccessControl } from "../src/redact.ts";
+import { newWriteCheck } from "../src/device-access.ts";
+import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
 import { parseTimeRules, parseWifiMacFilter } from "../src/protocols/hilink/access-control.ts";
 import { HuaweiCpeClient, type EphemeralCpeSession } from "../src/protocols/hilink/client.ts";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
@@ -249,5 +251,61 @@ describe("time-rule numbers in control summaries", () => {
     assert.equal(trailingNumber("InternetGatewayDevice.X_FireWall.TimeRule.12"), "12");
     assert.equal(trailingNumber("rule-without-number"), null);
     assert.equal(trailingNumber(`${"1".repeat(5000)}x`), null);
+  });
+});
+
+describe("firewall MAC list on a router offering the feature", () => {
+  const path = "/api/security/mac-filter";
+  const ctx = { requesterIp: "192.168.8.20" };
+  const block = { kind: "block", macAddress: PHONE, name: "Example" } as const;
+
+  it("only requests the list on demand and keeps the firewall switches independent", async () => {
+    const { cpe, run } = setup();
+    assert.equal((await run(s => fetchAccessControl(s))).firewallMacFilter, undefined);
+    assert.ok(!cpe.stats.requests.some(r => r.path === path));
+    const read = await run(s => fetchAccessControl(s, true));
+    assert.deepEqual(read.firewallMacFilter, { policy: "deny", entries: [], maxEntries: 32, mainSwitch: true, macFilterSwitch: false });
+    assert.equal(cpe.stats.writes.length, 0);
+  });
+
+  it("reads, posts once and verifies within the same login, never sending a name or changing another list", async () => {
+    const { cpe, run, writes } = setup();
+    const check = newWriteCheck();
+    const result = await run(s => applyFirewallChange(s, block, ctx, check));
+    assert.deepEqual(check, { endpoints: [path], readback: "match", reason: null });
+    assert.equal(result.changed, true);
+    assert.deepEqual(result.after?.entries, [{ macAddress: PHONE, active: true }]);
+    assert.deepEqual(writes(path), ['<?xml version="1.0" encoding="UTF-8"?><request><policy>2</policy><macfilters><macfilter><status>1</status><value>' + PHONE + "</value></macfilter></macfilters></request>"]);
+    assert.deepEqual(cpe.stats.requests.filter(r => r.path === path).map(r => r.method), ["GET", "POST", "GET"]);
+    assert.equal(cpe.stats.logouts, 1);
+    const snap = await run(s => fetchAccessControl(s, true));
+    assert.ok(!JSON.stringify(redactAccessControl(snap)).includes(PHONE));
+    assert.equal(snap.firewallMacFilter?.entries[0]?.macAddress, PHONE);
+    assert.equal(cpe.router.firewall.macFilter, 0);
+    assert.equal(cpe.isWifiBlocked(PHONE), false);
+    assert.equal((await run(s => applyFirewallChange(s, block, ctx, newWriteCheck()))).changed, false);
+    assert.equal(writes(path).length, 1);
+    await run(s => applyFirewallChange(s, { kind: "unblock", macAddress: PHONE }, ctx, newWriteCheck()));
+    assert.ok(writes(path)[1]?.includes("<macfilters></macfilters>"));
+  });
+
+  it("never overwrites an unknown table or cuts off a protected host", async () => {
+    for (const macAddress of [NAS, LAPTOP, PHONE]) {
+      const { run, writes } = setup(p => p === path && macAddress === PHONE ? { body: "<response><policy>2</policy><unknown/><macfilters/></response>" } : undefined);
+      await assert.rejects(run(s => applyFirewallChange(s, { ...block, macAddress }, ctx, newWriteCheck())), CpeControlValidationError);
+      assert.equal(writes(path).length, 0);
+    }
+  });
+
+  it("marks a mismatch or unreadable reply without a second POST or claiming success", async () => {
+    for (const body of ["", "<response><policy>2</policy><macfilters/></response>"]) {
+      let reads = 0;
+      const { run, writes } = setup((p, m) => p === path && m === "GET" && ++reads === 2 ? body ? { body } : "transport" : undefined);
+      const check = newWriteCheck();
+      const result = await run(s => applyFirewallChange(s, block, ctx, check));
+      assert.equal(result.changed, false);
+      assert.equal(check.readback, body ? "mismatch" : "unknown");
+      assert.equal(writes(path).length, 1);
+    }
   });
 });
