@@ -44,6 +44,17 @@ export interface LockBandCheck {
   lte(band: BandInput): number;
   nr(band: BandInput): number;
   arfcn(rat: RatName, band: number, arfcn: number): number;
+  /**
+   * How `all_bands` names the bands: the H168-383's page writes a hexadecimal band mask (left out);
+   * the 4.x pages of the H155, H153 and H158 write a comma list of band numbers (`decimal`).
+   */
+  allBands?: "decimal";
+}
+
+/** `all_bands` of a lock-freq payload, in the form `check` says the router's own page writes. */
+export function allBandsText(bands: ReadonlyArray<number>, check: Pick<LockBandCheck, "allBands">): string {
+  const sorted = [...new Set(bands)].sort((a, b) => a - b);
+  return check.allBands === "decimal" ? sorted.join(",") : bandsToHexMask(sorted);
 }
 
 export const H168_383_LOCK_BANDS: LockBandCheck = { lte: parseSupportedLteBand, nr: parseSupportedNrBand, arfcn: validateArfcnInBand };
@@ -103,7 +114,7 @@ export function buildNrBandLockXml(nrBands: ReadonlyArray<BandInput>, check: Loc
       freq_infos: {
         freq_info: uniqueSorted.map((band) => ({ band })),
       },
-      all_bands: bandsToHexMask(uniqueSorted),
+      all_bands: allBandsText(uniqueSorted, check),
     },
   });
 }
@@ -127,7 +138,7 @@ export function buildLteCellLockXml(params: LteCellLockParams, check: LockBandCh
       freq_infos: {
         freq_info: freqInfo,
       },
-      all_bands: bandsToHexMask([band]),
+      all_bands: allBandsText([band], check),
     },
   });
 }
@@ -156,7 +167,7 @@ export function buildNrCellLockXml(params: NrCellLockParams, check: LockBandChec
       freq_infos: {
         freq_info: freqInfo,
       },
-      all_bands: bandsToHexMask([band]),
+      all_bands: allBandsText([band], check),
     },
   });
 }

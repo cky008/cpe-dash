@@ -823,3 +823,110 @@ describe("experimental gate: the H168-383", () => {
     }
   });
 });
+
+describe("experimental gate: 4G bands on lock-freq where the model's own page writes them there (H155, H153, H158; #71)", () => {
+  async function h155(netModeXml?: string) {
+    const cpe = createCpeFamily({
+      login: "sha256",
+      tokenFlow: "token",
+      model: "H155-381",
+      firmware: "4.0.0.5(H1550SP1C983)",
+      endpoints: netModeXml ? { ...ENDPOINTS, "/api/net/net-mode": netModeXml } : ENDPOINTS,
+      // Its net-mode answers -1 to a band (the mode part applied): a lock through it would be refused
+      writes: { shared: {}, modelWrite: (p, xml) => (p === "/api/net/net-mode" && xml.includes("<LTEBand>") ? "-1" : undefined) },
+    });
+    const fx = fixture({ fetchImpl: cpe.fetchImpl, password: cpe.password });
+    assert.ok(await fx.core.monitor.identifyDevice());
+    await fx.core.monitor.refreshTelemetry();
+    return { cpe, fx };
+  }
+  const allBandsOf = (body: string | undefined, tag: "lte_info" | "nr_info"): string | null =>
+    new RegExp(`<${tag}>.*?<all_bands>([^<]*)</all_bands></${tag}>`).exec(body ?? "")?.[1] ?? null;
+  const record = (fx: Fixture) => fx.core.scheduler.genericWrites.map((r) => [r.action, r.endpoints.join(" "), r.outcome, r.readback]);
+
+  it("locks, unlocks and rolls back 4G bands in one lock-freq request each, all_bands a decimal list; net-mode is never written", async () => {
+    const { cpe, fx } = await h155();
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = ({ saved }) => watched.push(saved);
+    try {
+      assert.deepEqual(fx.core.scheduler.getStatus().device.lockRats, ["LTE", "NR"]);
+      const lock = await fx.core.controls.lockBands({ lteBands: [3, 1] });
+      assert.deepEqual([lock.mode, lock.lteBands, lock.nrBands], ["band_lock", [1, 3], []]);
+      assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 3, entries: [{ band: 1 }, { band: 3 }] });
+      const first = cpe.stats.writes.at(-1)?.body;
+      assert.equal(allBandsOf(first, "lte_info"), "1,3");
+      // The 5G side nobody asked about is written back as read
+      assert.match(first ?? "", /<nr_info><lock_mode>0<\/lock_mode><freq_infos><\/freq_infos><all_bands><\/all_bands><\/nr_info>/);
+
+      // 5G bands: the 4G lock stays as it was, and the setting from before it is a mask of those bands
+      const both = await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual([both.lteBands, both.nrBands], [[1, 3], [78]]);
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr], [3, { mode: 3, entries: [{ band: 78 }] }]);
+      assert.equal(allBandsOf(cpe.stats.writes.at(-1)?.body, "nr_info"), "78");
+      assert.deepEqual(watched, [{ lteMask: "7fffffffffffffff" }, { lteMask: "5", nrMask: "all" }]);
+
+      // A cell lock names its band in decimal too
+      await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      assert.equal(allBandsOf(cpe.stats.writes.at(-1)?.body, "lte_info"), "3");
+
+      // Still no connection three minutes on: the rollback writes the saved setting back on lock-freq
+      await fx.core.controls.lockBands({ lteBands: [1], nrBands: "all" });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "5", nrMask: "20000000000000000000" });
+      assert.deepEqual([cpe.settings.lockFreq.lte, cpe.settings.lockFreq.nr], [{ mode: 3, entries: [{ band: 1 }, { band: 3 }] }, { mode: 3, entries: [{ band: 78 }] }]);
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso, { lteMask: "7fffffffffffffff", nrMask: "all" });
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], [0, 0]);
+
+      // An LTE-only lock rolled back with no saved setting, and an unlock of every lock: lock-freq alone
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      await fx.core.controls.rollBackLocks(fx.core.controls.getPersistedLockState().updatedAtIso);
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0);
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const unlocked = await fx.core.controls.unlockAllLocks();
+      assert.deepEqual([unlocked.mode, cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], ["unlocked", 0, 0]);
+
+      assert.ok(cpe.stats.writes.every((w) => w.path === "/api/net/lock-freq"), JSON.stringify(cpe.stats.writes.map((w) => w.path)));
+      assert.ok(record(fx).every(([, endpoints, outcome, readback]) => endpoints === "/api/net/lock-freq" && outcome === "applied" && readback === "match"), JSON.stringify(record(fx)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("leaves nr_info out in 4G only, as the router's own page does, and refuses a 5G lock there", async () => {
+    const { cpe, fx } = await h155(`<response><NetworkMode>03</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>200000000800800c5</LTEBand></response>`);
+    try {
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] }), (err: unknown) => err instanceof CpeControlValidationError && /4G-only/.test(err.message));
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      const body = cpe.stats.writes.at(-1)?.body ?? "";
+      assert.ok(body.includes("<lte_info>") && !body.includes("<nr_info>"), body);
+      assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 3, entries: [{ band: 1 }] });
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("leaves lte_info out in 5G only, and refuses a 4G lock there", async () => {
+    const { cpe, fx } = await h155(`<response><NetworkMode>08</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>200000000800800c5</LTEBand></response>`);
+    try {
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1] }), (err: unknown) => err instanceof CpeControlValidationError && /5G-only/.test(err.message));
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      const body = cpe.stats.writes.at(-1)?.body ?? "";
+      assert.ok(body.includes("<nr_info>") && !body.includes("<lte_info>"), body);
+      assert.deepEqual(cpe.stats.writes.length, 1);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("writes all_bands as a hexadecimal mask on the H165-383, as before", async () => {
+    const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes: { shared: {} } });
+    const fx = fixture({ fetchImpl: cpe.fetchImpl, password: cpe.password });
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.equal(allBandsOf(cpe.stats.writes.at(-1)?.body, "nr_info"), "20000000000000000000");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+});

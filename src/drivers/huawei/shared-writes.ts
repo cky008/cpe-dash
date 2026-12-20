@@ -2,12 +2,12 @@ import net from "node:net";
 import { type AntennaModeName, type CellLockCommand, CpeControlValidationError, type PersistedLockState, type SecurityUpdateCommand, validateSecurityUpdateCommand } from "../../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
-import { getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
+import { buildXmlRequest, getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
 import { type BandInput, type RatName, bandsToHexMask, parseBandNumber } from "../../rf-bounds.ts";
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
-import { hexToBands } from "../../band-mask.ts";
+import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../../band-mask.ts";
 import { ALL_LTE_BANDS, ALL_NR_BANDS } from "../bands.ts";
-import { type LockBandCheck, type LockFreqSide, type LockFreqState, buildNrBandLockXml, buildUnlockAllLocksXml, parseLockFreq } from "./band-lock.ts";
+import { type LockBandCheck, type LockFreqSide, type LockFreqState, allBandsText, buildNrBandLockXml, buildUnlockAllLocksXml, parseLockFreq } from "./band-lock.ts";
 import { applyCellLock, parseWifi7DbhoJson, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
 
 /**
@@ -39,12 +39,24 @@ const ANTENNA_IN_USE = "/api/device/antenna_type";
 const ANTENNA_CODES: Readonly<Record<"auto" | "internal" | "external", string>> = { auto: "0", internal: "1", external: "2" };
 
 /**
+ * The HiLink models whose own 4.x web page (`js/lockband.js`) locks 4G bands on `net/lock-freq`, not
+ * `net/net-mode`, and names `all_bands` as a comma list of band numbers: the H155-381 and H155-181,
+ * the H153 and the H158, after Esi-Abolfazl/cpe-band-scan's protocol notes, read from an H155-381's
+ * page (`dabd4fc`). Their `net/net-mode` answers `-1` to a write carrying `LTEBand`. Other models keep
+ * the H168-383's forms (a hexadecimal `all_bands`, LTE bands through `net/net-mode`).
+ */
+export function lteOnLockFreq(model: string | null | undefined): boolean {
+  return /^H15[358]-\d{3}/i.test(model ?? "");
+}
+
+/**
  * The band checks of a lock on another HiLink model: a band of the 3GPP tables, an LTE one among those
  * the router advertises (`net/net-mode-list`; with none advertised, any), and a channel inside the
  * band's downlink range.
  */
-export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null): LockBandCheck {
+export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, allBands?: "decimal"): LockBandCheck {
   return {
+    ...(allBands ? { allBands } : {}),
     lte(input: BandInput): number {
       const band = parseBandNumber(input);
       if (!ALL_LTE_BANDS.includes(band)) throw new Error(`LTE band B${band} is not a 3GPP band`);
@@ -95,6 +107,11 @@ function unlocked(state: LockFreqState): boolean {
 }
 
 /** The bands a side locks, in order (`null`: it is no band lock). */
+/** The bands of a side's band lock (`lock_mode` 3), sorted; `null` for any other lock or a band that is not a number. */
+export function sideBandsOf(side: LockFreqSide | null): number[] | null {
+  return sideBands(side);
+}
+
 function sideBands(side: LockFreqSide | null): number[] | null {
   if (side?.mode !== 3) return null;
   const bands = side.entries.map((entry) => entry.band);
@@ -173,6 +190,111 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
     settleCheck(check, side?.mode === (pci === null ? 1 : 2) && named && allBandsAgree(side?.allBands ?? null, band === undefined ? [] : [band]));
   }
   return state;
+}
+
+/** A side of a `lock-freq` write: its mode, its `freq_info` entries, its `all_bands`. */
+interface SideWrite {
+  mode: number;
+  entries: Array<{ band: number; freq?: number; pci?: number }>;
+  allBands: string;
+}
+
+/** A band lock (`lock_mode` 3, every band an entry) or, for `"all"`, no lock on that side. */
+function bandSide(bands: ReadonlyArray<number> | "all", check: LockBandCheck): SideWrite {
+  if (bands === "all") return { mode: 0, entries: [], allBands: "" };
+  const sorted = [...new Set(bands)].sort((a, b) => a - b);
+  return { mode: 3, entries: sorted.map((band) => ({ band })), allBands: allBandsText(sorted, check) };
+}
+
+/** A side the write leaves as it is, written back as the router reported it (refused when it reads as anything else). */
+function sideAsRead(side: LockFreqSide, rat: RatName): SideWrite {
+  const { mode, entries, allBands } = side;
+  const plain = mode !== null && mode >= 0 && mode <= 3 && entries.every((e) => e.band !== null) && /^[0-9A-Fa-f,]{0,256}$/.test(allBands ?? "");
+  if (!plain) throw new CpeControlValidationError(`This router's lock-freq reported a ${rat === "LTE" ? "4G" : "5G"} lock FengSui would not write back; nothing was written`);
+  return {
+    mode,
+    entries: entries.map((e) => ({ band: e.band ?? 0, ...(e.freq === null ? {} : { freq: e.freq }), ...(e.pci === null ? {} : { pci: e.pci }) })),
+    allBands: allBands ?? "",
+  };
+}
+
+function sideXml(side: SideWrite): Record<string, unknown> {
+  return { lock_mode: side.mode, freq_infos: side.entries.length === 0 ? "" : { freq_info: side.entries.map((e) => ({ ...e })) }, all_bands: side.allBands };
+}
+
+/** Whether a side read back is the one written: a band lock by its bands and `all_bands`, any other by mode and entries. */
+function sideWritten(read: LockFreqSide | null, written: SideWrite, banded: boolean): boolean {
+  if (read === null || read.mode !== written.mode) return false;
+  if (banded && written.mode === 3) {
+    const want = written.entries.map((e) => e.band);
+    return sideBands(read)?.join(",") === want.join(",") && allBandsAgree(read.allBands, want);
+  }
+  const key = (e: { band: number | null; freq?: number | null; pci?: number | null }): string => `${e.band}/${e.freq ?? ""}/${e.pci ?? ""}`;
+  return read.entries.map(key).join(";") === written.entries.map(key).join(";");
+}
+
+/**
+ * A band lock on `lock-freq` alone, as the 4.x page of the H155, H153 and H158 writes one (`lteOnLockFreq`):
+ * one request with both sides, the side named in `targets` locked to those bands (`lock_mode` 3, every band
+ * an entry, `all_bands` the same bands) or unlocked (`"all"`), the other side written back as the router
+ * reported it; `omit` leaves a side out, as the page does in 4G only (`nr_info`) and 5G only (`lte_info`).
+ * Read before, sent once, read back.
+ * Returns the lock read before.
+ */
+export async function checkedLockFreqBands(
+  session: EphemeralCpeSession,
+  check: WriteCheck,
+  targets: { lte?: ReadonlyArray<number> | "all"; nr?: ReadonlyArray<number> | "all" },
+  bands: LockBandCheck,
+  opts: { omit?: "lte" | "nr" } = {}
+): Promise<LockFreqState> {
+  if (targets.lte === undefined && targets.nr === undefined) throw new CpeControlValidationError("Give lteBands and/or nrBands");
+  const lteTarget = targets.lte === undefined || targets.lte === "all" ? targets.lte : targets.lte.map((band) => bands.lte(band));
+  const nrTarget = targets.nr === undefined || targets.nr === "all" ? targets.nr : targets.nr.map((band) => bands.nr(band));
+  const before = parseLockFreq(await session.get(LOCK_FREQ));
+  for (const [rat, target, side] of [["LTE", lteTarget, before.lte], ["NR", nrTarget, before.nr]] as const) {
+    if (target !== undefined && side === null) {
+      throw new CpeControlValidationError(`This router's lock-freq answer has no ${rat === "LTE" ? "4G" : "5G"} part, so it takes no such lock from FengSui; nothing was written`);
+    }
+  }
+  const lte = opts.omit === "lte" ? undefined : lteTarget !== undefined ? bandSide(lteTarget, bands) : before.lte ? sideAsRead(before.lte, "LTE") : undefined;
+  const nr = opts.omit === "nr" ? undefined : nrTarget !== undefined ? bandSide(nrTarget, bands) : before.nr ? sideAsRead(before.nr, "NR") : undefined;
+  check.endpoints.push(LOCK_FREQ);
+  await session.postRaw(LOCK_FREQ, buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }));
+  const after = await lockFreqOrNull(session);
+  if (after === null) settleCheck(check, null);
+  else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, lteTarget !== undefined)) && (nr === undefined || sideWritten(after.nr, nr, nrTarget !== undefined)));
+  return before;
+}
+
+/**
+ * The band setting from before a `lock-freq` band lock (`checkedLockFreqBands`), for the 3-minute rollback:
+ * the LTE side as a band mask (every band when it was unlocked), and the 5G side where the lock changed it.
+ * `null` when a side it would write back was a channel or cell lock: the rollback then unlocks.
+ */
+export function savedLockFreqBands(before: LockFreqState, nrChanged: boolean): { lteMask: string; nrMask?: string } | null {
+  if (before.lte === null) return null;
+  const lte = before.lte.mode === 0 ? ALL_BANDS_64_HEX : sideBands(before.lte);
+  if (lte === null || (Array.isArray(lte) && lte.length === 0)) return null;
+  const lteMask = typeof lte === "string" ? lte : bandsToHexMask(lte);
+  if (!nrChanged) return { lteMask };
+  const nrMask = savedNrMask(before);
+  return nrMask === null ? null : { lteMask, nrMask };
+}
+
+/** The LTE bands a `lock-freq` read reports: `"all"` with no LTE lock, the bands of a band lock, else `null`. */
+export async function readLockFreqLteBands(session: EphemeralCpeSession): Promise<number[] | "all" | null> {
+  const lte = (await lockFreqOrNull(session))?.lte ?? null;
+  if (lte?.mode === 0) return "all";
+  const bands = sideBands(lte);
+  return bands && bands.length > 0 ? bands : null;
+}
+
+/** A saved band mask as a `lock-freq` band target: `"all"` for every band or none, else its bands. */
+export function lockFreqTargetOf(mask: string): number[] | "all" {
+  if (mask === "all" || isAllBands64(mask)) return "all";
+  const bands = hexToBands(mask) ?? [];
+  return bands.length === 0 ? "all" : bands;
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -230,9 +230,16 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
     }
     return null;
   };
+  /** Whether a band lock's `all_bands` names its bands: a hexadecimal mask (the H168-383) or a decimal list (the H155-381's page). */
+  const namesBands = (raw: string, bands: ReadonlyArray<number>): boolean => {
+    const want = [...new Set(bands)].sort((a, b) => a - b).join(",");
+    if (/^\d{1,3}(?:,\d{1,3})*$/.test(raw) && [...new Set(raw.split(",").map(Number))].sort((a, b) => a - b).join(",") === want) return true;
+    const mask = BigInt(`0x${raw || "0"}`);
+    return [...Array(raw.length * 4).keys()].filter((bit) => ((mask >> BigInt(bit)) & 1n) === 1n).map((bit) => bit + 1).join(",") === want;
+  };
   /** A side of a lock-freq write: what it locks, or `null` for a form the H168-383 never sends. */
   const lockSideOf = (xml: string | undefined): FamilyLockSide | null => {
-    const m = /^<lock_mode>([0-3])<\/lock_mode><freq_infos>((?:<freq_info>.*?<\/freq_info>)*)<\/freq_infos><all_bands>([0-9A-Fa-f]*)<\/all_bands>$/.exec(xml ?? "");
+    const m = /^<lock_mode>([0-3])<\/lock_mode><freq_infos>((?:<freq_info>.*?<\/freq_info>)*)<\/freq_infos><all_bands>([0-9A-Fa-f]*|\d{1,3}(?:,\d{1,3})*)<\/all_bands>$/.exec(xml ?? "");
     if (!m) return null;
     const mode = Number(m[1]);
     const entries: FamilyLockSide["entries"] = [];
@@ -244,7 +251,7 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
     // 0 names nothing, 1 one channel, 2 one cell, 3 at least one band and nothing else
     const fits =
       mode === 0 ? entries.length === 0 && m[3] === "" :
-      mode === 3 ? entries.length > 0 && entries.every((e) => e.freq === undefined) :
+      mode === 3 ? entries.length > 0 && entries.every((e) => e.freq === undefined) && namesBands(m[3] ?? "", entries.map((e) => e.band)) :
       entries.length === 1 && entries[0]?.freq !== undefined && (entries[0].pci !== undefined) === (mode === 2);
     return fits ? { mode, entries } : null;
   };
@@ -252,12 +259,13 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
   const sharedWrite = (p: string, body: string, ignore: boolean): true | string | undefined => {
     if (!shared) return undefined;
     if (p === "/api/net/lock-freq") {
-      const m = /^<request>(?:<lte_info>(.*?)<\/lte_info>)(?:<nr_info>(.*?)<\/nr_info>)?<\/request>$/.exec(body);
-      const lte = lockSideOf(m?.[1]);
+      // Either side may be left out (the H155-381's page does in 4G or 5G only), not both
+      const m = /^<request>(?:<lte_info>(.*?)<\/lte_info>)?(?:<nr_info>(.*?)<\/nr_info>)?<\/request>$/.exec(body);
+      const lte = m?.[1] === undefined ? undefined : lockSideOf(m[1]);
       const nr = m?.[2] === undefined ? undefined : lockSideOf(m[2]);
-      if (!m || !lte || nr === null || (nr !== undefined && !lockFreq.nr)) return "100005";
+      if (!m || lte === null || nr === null || (lte === undefined && nr === undefined) || (nr !== undefined && !lockFreq.nr)) return "100005";
       if (!ignore) {
-        lockFreq.lte = lte;
+        if (lte) lockFreq.lte = lte;
         if (nr && lockFreq.nr) lockFreq.nr = nr;
       }
       return true;
