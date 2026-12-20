@@ -559,6 +559,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["portForward"],
+    zh: "端口转发需要虚拟服务器表和局域网地址设置。新增和改动要能读到保留端口，遇到 UPnP 冲突不强制覆盖",
+    en: "port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts",
+  },
+  {
+    family: "huawei",
     features: ["firewallMacFilter"],
     zh: "识别时要读到设备列表，且路由器报告支持防火墙 MAC 过滤。总开关和 MAC 过滤开关都打开后名单才生效",
     en: "requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect",

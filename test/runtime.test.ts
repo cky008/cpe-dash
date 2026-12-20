@@ -1029,6 +1029,44 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("edits port forwards through the API and MCP and never sends masked addresses or names to a token", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "false", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      const path = "/api/security/virtual-servers";
+      const route = "control/port-forwarding";
+      const call = (name: string, args: Record<string, unknown>) => mcp("tools/call", { name, arguments: args });
+      assert.equal(stack.scheduler.device.writeState("portForward"), "enabled");
+      const read = await post("lan-settings/refresh", { section: "portForward" });
+      const { settings } = await read.json() as { settings: { revision: string } };
+      const rule = { enabled: false, name: "Study bridge", protocol: "tcp", lan: "192.168.8.30", remote: "198.51.100.20", macAddress: "00:00:5E:00:53:03", wanPorts: "9443", lanPorts: "443" };
+      const save = { revision: settings.revision, rules: [rule], confirm: true };
+      const n = cpe.stats.challengeCalls;
+      assert.equal((await post(route, { ...save, confirm: false })).status, 400);
+      assert.equal((await post(route, { ...save, rules: [{ ...rule, wanPorts: "0" }] })).status, 400);
+      assert.equal(cpe.stats.challengeCalls, n);
+      assert.equal((await post(route, { ...save, rules: [{ ...rule, lan: "192.168.8.31" }] })).status, 400);
+      const output = await (await post(route, save)).text();
+      assert.match(output, /"verified":true/);
+      const revision = (JSON.parse(output) as { settings: { revision: string } }).settings.revision;
+      const view = await call("get_lan_settings", { section: "portForward" });
+      for (const value of [rule.name, rule.macAddress, rule.lan, rule.remote]) assert.equal((output + view).includes(value), false);
+      assert.ok(view.includes(revision));
+      assert.equal(cpe.count(path, "POST"), 1);
+      const clear = { revision, rules: [] };
+      assert.match(await call("set_port_forwarding", clear), /CONFIRMATION_REQUIRED/);
+      assert.match(await call("set_port_forwarding", { ...clear, confirm: true }), /"verified":true/);
+      assert.equal(cpe.count(path, "POST"), 2);
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "portForward" }]);
+      const sessions = cpe.stats.challengeCalls;
+      assert.equal((await post(route, save)).status, 409);
+      assert.equal(cpe.stats.challengeCalls, sessions);
+    } finally { await close(); }
+  });
+
   it("checks dormant IP rules and explicit opt-outs before any combined switch write", async () => {
     const { cpe, stack, base, close } = await startAccessStack({}, true);
     try {

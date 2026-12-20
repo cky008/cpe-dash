@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { type PortForwards, planForwards, readForwardChange, readForward } from "../src/network-rules.ts";
+import { buildForwards, parseForwards } from "../src/protocols/hilink/port-forwarding.ts";
+import { privateWan } from "../src/drivers/huawei/security-rules.ts";
 import { type DomainRules, checkDomainAccess, planDomainRules, readDomainChange, readDomainRule } from "../src/network-rules.ts";
 import { buildDomainRules, parseDomainRules } from "../src/protocols/hilink/network-rules.ts";
 import { type IpRules, planIpRules, readIpChange, readIpRule } from "../src/network-rules.ts";
@@ -153,5 +156,69 @@ describe("domain access lists", () => {
     assert.throws(() => checkDomainAccess(before, "deny", [row], []));
     const masked = JSON.stringify(lanForOutput({ ...before, deny: [row], allow: [row] }, true));
     assert.ok(!masked.includes(row.domain) && !masked.includes(macAddress));
+  });
+});
+
+describe("port forwarding", () => {
+  const input = { name: "Study & desk", protocol: "tcp", lan: "192.0.2.21", lanPorts: "8080-8082", wanPorts: "8081-8083",
+    remote: "198.51.100.10", macAddress, enabled: true };
+  const entry = readForward(input);
+  const excluded = ["8000", "8700-8800"];
+  const before: PortForwards = { section: "portForward", limit: 32, privateWan: true, revision, rules: [], excluded };
+  const save = (rules: unknown[]) => readForwardChange({ revision, rules });
+  const reply = (rows = [entry]) => jsonToXml("response", { Servers: buildForwards(rows, false).Servers,
+    virtualserverexcludeports: { excludeport: { virtual_server_special_ports: "8000", virtual_server_special_portintervals: "8700-8800" } } });
+
+  it("uses the router's unavailable WAN ports and checks UPnP on additions, edits and enabling, never forcing a conflict", () => {
+    const off = { ...entry, enabled: false };
+    const plan = (patch: Partial<PortForwards>, rows: unknown[]) => planForwards({ ...before, ...patch }, save(rows));
+    assert.equal(plan({}, []), "unchanged");
+    assert.equal(plan({}, [entry]), "check");
+    assert.equal(plan({ rules: [off] }, [entry]), "check");
+    assert.equal(plan({ rules: [entry] }, []), "remove");
+    assert.equal(plan({ rules: [off] }, [entry]), "check");
+    assert.equal(plan({ rules: [entry] }, [off]), "check");
+    assert.equal(plan({ rules: [entry, { ...entry, name: "Other", wanPorts: "8100-8102" }] }, [entry]), "remove");
+    for (const patch of [{ limit: 0 }, { revision: "" }, { excluded: null }]) assert.throws(() => plan(patch, [entry]));
+    for (const wanPorts of ["7999-8001", "8698-8700", "8799-8801", "8751-8753"]) assert.throws(() => plan({}, [{ ...entry, wanPorts }]), /unavailable/i);
+    assert.equal(plan({}, [{ ...entry, lanPorts: "7998-8000" }]), "check");
+    assert.equal(buildForwards([entry], true).virtual_server_check_upnp, 1);
+    assert.equal("virtual_server_check_upnp" in buildForwards([], false), false);
+    assert.equal(jsonToXml("request", buildForwards([], false)), "<request><Servers></Servers></request>");
+  });
+
+  it("reads only complete server tables, keeps explicit empty exclusions distinct and normalizes port ranges", () => {
+    const single = readForward({ ...input, enabled: false, name: "Lab", protocol: "both", lanPorts: "443", wanPorts: "9443", remote: "", macAddress: "" });
+    const text = reply([entry, single]);
+    assert.deepEqual(parseForwards(text), { rules: [entry, single], excluded });
+    assert.deepEqual(parseForwards("<response><Servers/></response>"), { rules: [], excluded: null });
+    assert.deepEqual(parseForwards(reply([]).replace("8000", "8000, 9000"))?.excluded, ["8000", "9000", "8700-8800"]);
+    assert.deepEqual(parseForwards(reply([]).replace("8000", "").replace("8700-8800", ""))?.excluded, []);
+    for (const body of ["", "<response/>", text.replace("8000", "0"), text.replace("8700-8800", "8800-120"),
+      text.replace("<Server>", "<Server><New/>"), text.replace("<Servers>", "<Servers><Row/>"),
+      text.replace("<VirtualServerProtocol>6", "<VirtualServerProtocol>1"), text.replace("<VirtualServerStatus>1", "<VirtualServerStatus>2"),
+      text.replace("<VirtualServerLanEndPort>", "<VirtualServerLanEndPort>1"), text.replace("excludeport>", "excludeport><New/>"),
+      text.replace("VirtualServerRemoteIP", "Other"), reply([entry, entry])]) assert.equal(parseForwards(body), null);
+  });
+
+  it("requires matching ranges, unambiguous addresses, names and nonoverlapping protocols", () => {
+    for (const patch of [{ name: "" }, { name: "test\n" }, { name: "x".repeat(129) }, { protocol: "icmp" }, { lan: "127.0.0.1" },
+      { lan: "" }, { wanPorts: "" }, { lanPorts: "" }, { wanPorts: "443" }, { macAddress: "bad" }, { enabled: 0 }, { remote: "host.invalid" }, { raw: "1" }]) {
+      assert.throws(() => save([{ ...input, ...patch }]));
+    }
+    const second = { ...entry, name: "Other", wanPorts: "8083-8085" };
+    assert.throws(() => save([entry, second]));
+    assert.throws(() => save([entry, { ...second, protocol: "both" }]));
+    assert.equal(save([entry, { ...second, protocol: "udp" }]).rules.length, 2);
+    assert.throws(() => save([entry, { ...entry, wanPorts: "9000-9002" }]));
+    assert.throws(() => save(Array(33).fill(entry)));
+    const masked = JSON.stringify(lanForOutput({ ...before, rules: [entry] }, true));
+    for (const value of [entry.name, entry.macAddress, entry.remote, entry.lan]) assert.equal(masked.includes(value), false);
+  });
+
+  it("warns about private and shared carrier addresses, without treating a missing address as public", () => {
+    for (const wan of ["10.0.0.1", "100.64.0.1", "100.127.255.254", "172.20.1.2", "192.168.10.1"]) assert.equal(privateWan(wan), true);
+    for (const wan of ["100.63.255.255", "100.128.0.1", "172.32.0.1", "198.51.100.21"]) assert.equal(privateWan(wan), false);
+    for (const wan of ["", "invalid", "0.0.0.0"]) assert.equal(privateWan(wan), null);
   });
 });

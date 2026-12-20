@@ -3,6 +3,7 @@
  * file writes, request bodies, headers, cookie inspection or output derived from device values.
  */
 import { pathToFileURL } from "node:url";
+import { VIRTUAL_SERVERS, parseForwards } from "../src/protocols/hilink/port-forwarding.ts";
 import { DOMAIN_FILTERS, IP_FILTERS, parseDomainRules, parseIpRules } from "../src/protocols/hilink/network-rules.ts";
 import { sameReservations } from "../src/lan-settings.ts";
 import { RESERVATIONS, parseReservations } from "../src/protocols/hilink/lan-settings.ts";
@@ -57,6 +58,7 @@ function compare<T>(har: unknown, path: string, parse: (xml: string) => T | null
 
 export function reviewSecurityCapture(item: string, har: unknown) {
   if (item === "domain-deny") return compare(har, DOMAIN_FILTERS.deny, xml => parseDomainRules(xml, "deny", true), (a, b) => JSON.stringify(a) === JSON.stringify(b));
+  if (item === "port-forward") return compare(har, VIRTUAL_SERVERS, parseForwards, (a, b) => JSON.stringify(a) === JSON.stringify(b));
   if (item === "ip-deny") return compare(har, IP_FILTERS.deny, xml => parseIpRules(xml, "deny"), (a, b) => JSON.stringify(a) === JSON.stringify(b));
   if (item === "dhcp") return compare(har, RESERVATIONS, parseReservations, sameReservations);
   if (item === "firewall-mac") return compare(har, FIREWALL_FILTER, parseFirewallMacFilter, sameFirewallTable);

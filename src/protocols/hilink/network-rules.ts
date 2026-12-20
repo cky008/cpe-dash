@@ -24,6 +24,7 @@ export function securityOptions(xml: string, config: string) {
   };
   const options = number("ipflt_anyone_para_enable", 3);
   return {
+    portForward: { limit: limit("virtualserver") },
     domainFilter: {
       allow: !!number("url_whitelist_display"), limit: limit("urlfilter"), fuzzyAllow: !!number("url_trustlist_fuzz_match_enable"),
       perDevice: { deny: !!number("url_devmac_enable"), allow: !!number("url_trustlist_devmac_enable") },

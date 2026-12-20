@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
+import { buildForwards } from "../src/protocols/hilink/port-forwarding.ts";
 import { buildIpRules } from "../src/protocols/hilink/network-rules.ts";
 import { jsonToXml } from "../src/protocols/hilink/xml.ts";
 import { reviewSecurityCapture } from "../scripts/check-security-readback.ts";
@@ -22,6 +23,15 @@ describe("offline read-back review for one attended change", () => {
     });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, get(empty), post, get(empty))), { changed: false, restored: true });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, encoded, post, get(added))), { changed: true, restored: false });
+  });
+  it("checks restoration of virtual servers and reserved ports", () => {
+    const url = "https://router.invalid/api/security/virtual-servers";
+    const submit = { ...post, request: { url, method: "POST" } };
+    const before = get("<response><Servers/></response>", url);
+    const row = get(jsonToXml("response", buildForwards([
+      { enabled: false, name: "Lab", protocol: "tcp", lan: "192.0.2.21", remote: "", lanPorts: "443", wanPorts: "9443", macAddress: "" },
+    ], false)), url);
+    assert.deepEqual(reviewSecurityCapture("port-forward", capture(before, submit, row, submit, before)), { changed: true, restored: true });
   });
   it("checks restoration of domain rules and their device assignments", () => {
     const url = "https://router.invalid/api/security/url-filter";

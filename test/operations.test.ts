@@ -167,7 +167,7 @@ describe("the entries take what they offer from the registry", () => {
       const defined = (ops: ReadonlyArray<McpOperation>) => ops.map(toolDefinition);
       assert.deepEqual(listed(new CoreMcpTools(core)), defined(MCP_TOOLS.core));
       assert.deepEqual(listed(new AccessControlMcpTools({ core, allowWrites: true })), defined(MCP_TOOLS.access));
-      assert.deepEqual(listed(new AccessControlMcpTools({ core, allowWrites: false })), defined(MCP_TOOLS.access.filter((op) => operationRecord(op).access === "read")));
+      assert.deepEqual(listed(new AccessControlMcpTools({ core, allowWrites: false })), defined(MCP_TOOLS.access.filter((op) => operationRecord(op).permission !== "access")));
       assert.deepEqual(listed(new CellularMcpTools({ core })), defined(MCP_TOOLS.cellular));
       assert.deepEqual(listed(new SmsMcpTools({ sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 })), defined(MCP_TOOLS.sms));
       assert.deepEqual(listed(new SmsMcpTools({ sms, access: "read", sendPolicy: "known", sendLimitPerHour: 10 })), defined(MCP_TOOLS.sms.filter((op) => operationRecord(op).access === "read")));

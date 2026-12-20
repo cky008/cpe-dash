@@ -1,6 +1,6 @@
 import type { LanChangeResponse, WriteFeature } from "../../../src/api-contract.ts";
 import { normalizeMac } from "../../../src/access-state.ts";
-import { IP_PROTOCOLS, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
+import { IP_PROTOCOLS, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
 import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
@@ -30,6 +30,9 @@ const button = (id: string, label: string, click: () => void, style = "btn-ghost
 /** Staging an edit is local. Only one explicit confirmation can select a different table. */
 interface RuleEditor<T extends { enabled: boolean }> {
   feature: WriteFeature;
+  heading?: string;
+  removeOnly?: boolean;
+  confirmRows?: boolean;
   limit: number;
   mode: ListMode;
   allow: T[] | null;
@@ -47,11 +50,11 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEdito
   const { t } = ctx;
   const root = h("div", { class: "space-y-3" });
   const editable = canWrite(ctx.store.state.scheduler, opts.feature);
-  const label = (m: ListMode) => t(m === "deny" ? "lan.deny" : "lan.allow");
+  const label = (m: ListMode) => opts.heading ?? t(m === "deny" ? "lan.deny" : "lan.allow");
   let mode = opts.mode;
   let rows = opts[mode]!.slice();
   const reset = (next: ListMode) => { mode = next; rows = opts[mode]!.slice(); draw(); };
-  const error = () => ctx.toast(t(opts.feature === "domainFilter" ? "lan.domainInvalid" : "lan.invalid"), "error");
+  const error = () => ctx.toast(t(opts.feature === "portForward" ? "lan.badForward" : opts.feature === "domainFilter" ? "lan.domainInvalid" : "lan.invalid"), "error");
   const edit = (index: number) => {
     const row = rows[index];
     if (row && ctx.privacy.isMasked("topology")) { ctx.toast(t("lan.revealFirst"), "warning"); return; }
@@ -77,14 +80,15 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEdito
       return b;
     };
     mount(root, muted(opts.note), opts.active === true ? null : h("p", { class: "text-xs text-warning" }, t(opts.active === false ? "lan.inactive" : "lan.unknown")),
-      opts.allow && line(tab("deny"), tab("allow")), muted(t("lan.current") + " · " + label(opts.mode) + " · " + details), muted(risk),
+      opts.allow && line(tab("deny"), tab("allow")), muted((opts.heading ?? t("lan.current") + " · " + label(opts.mode)) + " · " + details), muted(risk),
       switching && muted(t("lan.switchRisk")), !rows.length && muted(t("lan.empty")));
     rows.forEach((row, i) => {
       const toggle = () => { rows[i] = { ...row, enabled: !row.enabled }; draw(); };
       root.append(h("div", { class: "rounded-xl bg-base-200/50 p-3 space-y-2" },
         h("div", { class: "text-xs font-medium" }, t(row.enabled ? "lan.on" : "lan.offRule")),
         h("p", { class: "num text-sm whitespace-pre-wrap break-all" }, opts.describe(row)),
-        editable && line(button("edit", t("lan.edit"), () => edit(i)), button("toggle", t(row.enabled ? "lan.disable" : "lan.enable"), toggle),
+        editable && line(...opts.removeOnly ? [] : [button("edit", t("lan.edit"), () => edit(i)),
+          button("toggle", t(row.enabled ? "lan.disable" : "lan.enable"), toggle)],
           button("remove", t("lan.remove"), () => { rows.splice(i, 1); draw(); }, "btn-ghost text-error"))));
     });
     if (!editable) return;
@@ -93,13 +97,14 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEdito
       try { send = opts.prepare(mode, rows); }
       catch { error(); return; }
       const body = [label(mode) + " · " + details, risk];
+      if (opts.confirmRows) for (const row of rows) body.push(t(row.enabled ? "lan.on" : "lan.offRule") + " · " + opts.describe(row));
       if (switching) body.push(t("lan.switchRisk"));
       if (opts.active === false) body.push(t("lan.inactive"));
       await panel.write(opts.feature, saveLabel, body, send);
     });
     save.disabled = !dirty && !switching;
     const add = button("add", t("lan.add"), () => edit(rows.length), "btn-outline");
-    add.disabled = rows.length >= opts.limit;
+    add.disabled = !!opts.removeOnly || rows.length >= opts.limit;
     const actions = line(add, save);
     if (dirty || switching) {
       root.append(muted(t("lan.pending")));
@@ -207,4 +212,48 @@ export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
       return () => ctx.api.domainFilter({ mode, rules, revision, confirm: true });
     },
   });
+}
+
+export function portPanel(panel: LanPanel, state: PortForwards): HTMLElement {
+  const { ctx } = panel;
+  const { t } = ctx;
+  const reserved = state.excluded ? t("lan.reserved") + " · " + (state.excluded.join(", ") || t("lan.none")) : t("lan.noReserved");
+  const wan = state.privateWan === null ? t("lan.unknownWan") : state.privateWan ? t("lan.privateWan") : "";
+  const masked = ctx.privacy.isMasked("topology");
+  const ip = (value: string) => displayValue("ip", value, masked);
+  const names = { tcp: "TCP", udp: "UDP", both: "TCP/UDP" };
+  const editorView = editor(panel, {
+    feature: state.section, heading: t("lan.portForward"), limit: state.limit, mode: "deny", deny: state.rules, allow: null,
+    active: true, removeOnly: !state.excluded, confirmRows: true, note: reserved, risk: () => t("lan.expose"),
+    describe: row => (masked ? "••••" : row.name) + " · " + names[row.protocol] + "\n" +
+      (row.remote ? ip(row.remote) : t("lan.allSources")) + " · WAN " + row.wanPorts + " → " + ip(row.lan) + " · " + row.lanPorts,
+    form: row => {
+      const name = textField("name", row?.name ?? "", 128);
+      const protocol = select("protocol", Object.values(names), names[row?.protocol ?? "tcp"]);
+      const source = textField("remote", row?.remote ?? "", 15);
+      const lan = textField("lan", row?.lan ?? "", 15);
+      const from = textField("wanPorts", row?.wanPorts ?? "", 11);
+      const to = textField("lanPorts", row?.lanPorts ?? "", 11);
+      let macAddress = row?.macAddress ?? "";
+      let chosen = "";
+      lan.addEventListener("input", () => { chosen = macAddress = lan.placeholder = ""; });
+      const choose = hostChoice(ctx, (address, mac) => {
+        chosen = address;
+        macAddress = mac;
+        lan.value = masked ? "" : address;
+        lan.placeholder = ip(address);
+      }, false);
+      const view = h("div", { class: "space-y-3" }, muted(t("lan.forwardHint")), muted(reserved), field(t("lan.service"), name),
+        field(t("lan.protocol"), protocol), field(t("lan.remote"), source), field(t("lan.wanPorts"), from), choose,
+        field(t("lan.lanIp"), lan), field(t("lan.lanPorts"), to));
+      return { view, read: () => readForward({ name: name.value.trim(), enabled: row?.enabled ?? false, protocol: Object.keys(names)[protocol.selectedIndex],
+        lan: chosen || lan.value.trim(), remote: source.value.trim(), macAddress, wanPorts: from.value.trim(), lanPorts: to.value.trim() }) };
+    },
+    prepare: (_mode, rules) => {
+      const { revision } = state;
+      planForwards(state, readForwardChange({ revision, rules }));
+      return () => ctx.api.portForward({ revision, rules, confirm: true });
+    },
+  });
+  return h("div", { class: "space-y-3" }, wan && h("p", { class: "text-sm text-warning font-medium" }, wan), editorView);
 }

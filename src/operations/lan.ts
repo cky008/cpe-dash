@@ -1,4 +1,4 @@
-import { IP_PROTOCOLS, LIST_MODES, MAX_RULES, readDomainChange, readIpChange } from "../network-rules.ts";
+import { IP_PROTOCOLS, LIST_MODES, MAX_RULES, readForwardChange, readDomainChange, readIpChange } from "../network-rules.ts";
 import { LAN_SECTIONS, readLanSection, readReservation } from "../lan-settings.ts";
 import type { OperationTable } from "./record.ts";
 
@@ -12,7 +12,7 @@ export const LAN_OPERATIONS = {
     rest: {
       method: "POST", path: "/api/lan-settings/refresh", group: "access",
       example: '{"section":"dhcp"}',
-      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本", en: "Read one LAN or security panel, including the version needed to save a rule list." },
+      summary: { "zh-CN": "按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制", en: "Read one LAN or security panel, including the version needed to save a rule list." },
     },
     mcp: {
       tool: "get_lan_settings", title: "Read LAN Settings",
@@ -70,6 +70,35 @@ export const LAN_OPERATIONS = {
         } },
       },
       required: ["revision", "mode", "rules"],
+    },
+  },
+  portForward: {
+    access: "write", permission: "control", actions: ["set_port_forwarding"], input: readForwardChange,
+    rest: {
+      method: "POST", path: "/api/control/port-forwarding", group: "control", needsState: true,
+      example: '{"revision":"<portForward.revision>","rules":[{"name":"Lab","enabled":false,"protocol":"tcp","wanPorts":"9443","lan":"192.0.2.21","lanPorts":"443","remote":"198.51.100.10"}],"confirm":true}',
+      summary: { "zh-CN": "替换虚拟服务器整表。先读 portForward 核对保留端口，确认外网开放范围", en: "Replace all port forwards. Check reserved ports in portForward and confirm which LAN services to expose." },
+    },
+    mcp: {
+      tool: "set_port_forwarding", title: "Edit Port Forwarding",
+      description: "Replace the virtual server table. Read portForward first. Preserve existing rows. Ask the owner about the external source and port, protocol and LAN destination. This may expose private services. Never send masked data.",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      properties: {
+        revision: REVISION,
+        rules: { type: "array", maxItems: MAX_RULES, description: "All forwarding rules, including disabled ones.", items: {
+          type: "object", additionalProperties: false, required: ["name", "enabled", "protocol", "lan", "lanPorts", "wanPorts"], properties: {
+            name: { type: "string", maxLength: 128, description: "Unique rule name." },
+            enabled: { type: "boolean", description: "Enable this rule on the router." },
+            protocol: { type: "string", enum: ["tcp", "udp", "both"], description: "Select TCP, UDP or both." },
+            lan: { type: "string", maxLength: 15, description: "Destination IPv4 on the router's LAN." },
+            remote: { type: "string", maxLength: 15, description: "Optional remote IPv4. Empty allows all sources." },
+            lanPorts: { type: "string", maxLength: 11, description: "Destination port or inclusive start-end range." },
+            wanPorts: { type: "string", maxLength: 11, description: "External port or range of the same size." },
+            macAddress: { type: "string", maxLength: 17, description: "The LAN device selected from connected devices, if any." },
+          },
+        } },
+      },
+      required: ["revision", "rules"],
     },
   },
   dhcpReservation: {

@@ -480,6 +480,7 @@ export class DeviceAccess {
       if (this.writeState("dhcpReservation") === "verified") sections.push("dhcp");
       if (this.writeState("ipFilter") === "verified") sections.push("ipFilter");
       if (this.writeState("domainFilter") === "verified") sections.push("domainFilter");
+      if (this.writeState("portForward") === "verified") sections.push("portForward");
       return sections;
     }
     const capability = this.#capability;

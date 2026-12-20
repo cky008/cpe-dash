@@ -183,6 +183,7 @@ const WRITE_LINES: Readonly<Record<AgentTestFeature, SettingsTextKey>> = {
   dhcpReservation: "agent_prompt_write_dhcpReservation",
   ipFilter: "agent_prompt_write_ipFilter",
   domainFilter: "agent_prompt_write_domainFilter",
+  portForward: "agent_prompt_write_portForward",
   firewallMacFilter: "agent_prompt_write_firewallMacFilter",
   cellLock: "agent_prompt_write_cellLock",
   reboot: "agent_prompt_write_reboot",

@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
 import { redactAccessControl } from "../src/redact.ts";
 import { newWriteCheck } from "../src/device-access.ts";
-import { readDomainChange, readIpChange } from "../src/network-rules.ts";
+import { readDomainChange, readForwardChange, readIpChange } from "../src/network-rules.ts";
 import { applySecurityRules } from "../src/drivers/huawei/security-rules.ts";
 import { applyReservation, fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
 import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
@@ -447,6 +447,56 @@ describe("domain lists in the driver", () => {
       const save = run(s => applySecurityRules(s, check, readDomainChange({ revision: before.revision, rules: [row], mode: "deny" }), ctx));
       if (fault === "bad") {
         await assert.rejects(save, CpeControlValidationError);
+        assert.equal(writes(path).length, 0);
+      } else {
+        assert.equal((await save).verified, false);
+        assert.equal(check.readback, fault === "mismatch" ? "mismatch" : "unknown");
+        assert.equal(writes(path).length, 1);
+      }
+    }
+  });
+});
+
+describe("port forwarding in a single session", () => {
+  const path = "/api/security/virtual-servers";
+  const ctx = { requesterIp: null };
+  const row = { enabled: true, name: "Example", lan: "192.168.8.30", protocol: "tcp", wanPorts: "8043", lanPorts: "443", remote: "198.51.100.24" };
+  it("checks the existing table, LAN and exclusions before one write, and removes without forcing a UPnP override", async () => {
+    const { run, writes } = setup(undefined, true);
+    const before = await run(s => fetchLanSettings(s, "portForward"));
+    assert.ok(before?.section === "portForward" && before.excluded?.length);
+    const submit = (rules: unknown[], revision: string) => run(s => applySecurityRules(s, newWriteCheck(), readForwardChange({ revision, rules }), ctx));
+    for (const lan of ["192.0.2.21", "192.168.8.1", "192.168.8.255"]) {
+      await assert.rejects(submit([{ ...row, lan }], before.revision), CpeControlValidationError);
+    }
+    await assert.rejects(submit([{ ...row, wanPorts: before.excluded[0] }], before.revision));
+    assert.equal((await submit([], before.revision)).changed, false);
+    const saved = await submit([row], before.revision);
+    assert.ok(saved.settings?.section === "portForward" && saved.verified && saved.settings.rules.length === 1);
+    await assert.rejects(submit([], before.revision), /changed/);
+    assert.equal((await submit([], saved.settings.revision)).verified, true);
+    assert.equal(writes(path).length, 2);
+    assert.match(writes(path)[0]!, /<virtual_server_check_upnp>1</);
+    assert.doesNotMatch(writes(path)[1]!, /virtual_server_check_upnp/);
+  });
+  it("does not overwrite unknown settings, retry a conflict or claim success without a matching echo", async () => {
+    for (const fault of ["bad", "mismatch", "unreadable", "conflict", "pool"]) {
+      let reads = 0;
+      const { run, writes } = setup((p, m) => {
+        if (p === "/api/dhcp/settings" && fault === "pool") return { body: "<response/>" };
+        if (p !== path) return;
+        if (m === "POST") return fault === "conflict" ? { cpeError: "100005" } : undefined;
+        reads++;
+        if (reads === 2 && fault === "bad") return { body: "<response><Servers/><unknown/></response>" };
+        if (reads === 3 && fault === "unreadable") return "transport";
+        if (reads === 3) return { body: "<response><Servers/></response>" };
+      }, true);
+      const before = await run(s => fetchLanSettings(s, "portForward"));
+      assert.ok(before?.section === "portForward");
+      const check = newWriteCheck();
+      const save = run(s => applySecurityRules(s, check, readForwardChange({ revision: before.revision, rules: [row] }), ctx));
+      if (fault === "bad" || fault === "pool" || fault === "conflict") {
+        await assert.rejects(save);
         assert.equal(writes(path).length, 0);
       } else {
         assert.equal((await save).verified, false);

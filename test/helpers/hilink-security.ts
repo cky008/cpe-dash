@@ -4,6 +4,7 @@ import { getXmlBlocks, getXmlTag } from "../../src/protocols/hilink/xml.ts";
 export class LanRouter {
   flags = "<whitelist_display>1</whitelist_display><ipv6_enable>1</ipv6_enable><ipflt_anyone_para_enable>3</ipflt_anyone_para_enable>" +
     "<url_whitelist_display>1</url_whitelist_display><url_devmac_enable>1</url_devmac_enable><url_trustlist_devmac_enable>1</url_trustlist_devmac_enable>";
+  forwards = "";
   domains = { deny: "", allow: "", mode: 0 };
   ip = { deny: "", allow: "", mode: 0 };
 
@@ -17,6 +18,9 @@ export class LanRouter {
     const { ip } = this;
     switch (path) {
       case "/api/security/feature-switch": return this.flags;
+      case "/api/security/virtual-servers": return "<Servers>" + this.forwards + "</Servers><virtualserverexcludeports><excludeport>" +
+        "<virtual_server_special_ports>8123, 8125</virtual_server_special_ports><virtual_server_special_portintervals>9910-9915</virtual_server_special_portintervals>" +
+        "</excludeport></virtualserverexcludeports>";
       case "/api/security/url-filter": return "<urlfilters>" + this.domains.deny + "</urlfilters>";
       case "/api/security/white-url-filter": return "<currentmode>" + this.domains.mode + "</currentmode><urlfilters>" + this.domains.allow + "</urlfilters>";
       case "/api/security/lan-ip-filter": return `<IPFilters>${ip.deny}</IPFilters>`;
@@ -25,6 +29,16 @@ export class LanRouter {
   }
 
   post(path: string, xml: string): boolean | undefined {
+    if (path === "/api/security/virtual-servers") {
+      const next = getXmlBlocks(xml, "Server");
+      const check = getXmlTag(xml, "virtual_server_check_upnp");
+      const adding = next.some(row => !this.forwards.includes(row));
+      if ((adding && check !== "1") || check === "0" || next.length > 32 || !xml.includes("<Servers>") ||
+          next.some(row => !getXmlTag(row, "VirtualServerIPName") || !getXmlTag(row, "VirtualServerLanPort") ||
+            !getXmlTag(row, "VirtualServerWanPort") || !/^(?:0|6|17)$/.test(getXmlTag(row, "VirtualServerProtocol") ?? ""))) return false;
+      this.forwards = next.map(row => "<Server>" + row + "</Server>").join("");
+      return true;
+    }
     if (path === "/api/security/url-filter" || path === "/api/security/white-url-filter") {
       const allow = path.includes("white-");
       const rows = getXmlBlocks(xml, "urlfilter");

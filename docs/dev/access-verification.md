@@ -49,3 +49,9 @@ node --experimental-strip-types scripts/check-security-readback.ts firewall-mac 
 2. 向 `/api/security/url-filter` 只提交一次整表，新增一条停用的示例域名。支持指定设备时，选一台非管理设备。核对提交里是否需要 `devicemacs`，回读域名、状态、设备、模式和开关。
 3. 移除这条，按同一接口恢复原表，核对两份名单、所有设备范围和开关。离线比较黑名单用 `domain-deny`。启用条目及全局规则都另行确认。
 4. 单独核对白名单时，先确认所有管理服务仍可访问，向 `white-url-filter` 提交对应完整名单。回读 `currentmode` 和两份名单。恢复时先复原改过的另一表，再向原模式接口写原表。逐项核对，无法安全切回时不要测试。
+
+## 端口转发
+
+1. 读虚拟服务器表、不可用端口、WAN IPv4、局域网设置和 UPnP 映射。核对测试设备、预留地址、空闲端口和允许的来源地址。确认没有开放管理页面。
+2. 单独取得同意，向 `/api/security/virtual-servers` 发整份 `Servers/Server` 一次，只添加一条停用规则，带 `virtual_server_check_upnp=1`。回读每行名称、协议、两端端口、来源、目标、设备和状态。冲突时不强制写。
+3. 删除该条，按原表恢复，只发 `Servers`。核对原表、保留端口和 UPnP 映射。离线比较选 `port-forward`。启用及实际外网连入另行授权。

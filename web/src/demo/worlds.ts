@@ -288,7 +288,7 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     fault: (p, method, headers) => {
       if (method !== "GET") return undefined;
       if (opts.security && p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
-      if (opts.security && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
+      if (opts.security && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion><WanIPAddress>100.64.0.10</WanIPAddress></response>" };
       if (p === "/api/device/signal") return { body: signalXml() };
       if (p === "/api/device/seccellinfo") return { body: secondaryXml() };
       if (p === "/api/device/nbrcellinfo") return { body: neighbourXml() };

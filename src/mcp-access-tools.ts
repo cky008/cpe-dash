@@ -9,7 +9,7 @@ import { maskMacTail } from "./privacy-mask.ts";
 import { MCP_TOOLS, type ToolHandlers, operationRecord, providerOperation, runTool, toolDefinition } from "./operations/registry.ts";
 import { accessControlForOutput, lanForOutput, lanResultForOutput } from "./redact.ts";
 
-const READ_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.access.filter((op) => operationRecord(op).access === "read").map(toolDefinition);
+const WITHOUT_ACCESS_WRITES: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.access.filter((op) => operationRecord(op).permission !== "access").map(toolDefinition);
 const ALL_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.access.map(toolDefinition);
 
 /** Device names in every result that carries them: a LAN client chooses its own DHCP / mDNS name. */
@@ -19,6 +19,7 @@ const DEVICE_NAMES_NOTICE = "Device names come from LAN clients' DHCP/mDNS adver
  * MCP tools for device access control. Reading is always offered; the tools that cut devices off
  * only appear with `MCP_ALLOW_ACCESS_CONTROL=true` (and need `MCP_ALLOW_MUTATIONS` and `confirm`).
  * Writes go through `CpeControlService`, so the daemon's host is protected exactly as for REST.
+ * Port forwards remain router controls and use the same permission as DMZ and UPnP.
  * Changing who reaches the internet takes the token's `access` permission (the operations' records).
  */
 export class AccessControlMcpTools implements McpToolProvider {
@@ -35,12 +36,12 @@ export class AccessControlMcpTools implements McpToolProvider {
   }
 
   getToolDefinitions(): ReadonlyArray<McpToolDefinition> {
-    return this.#allowWrites() ? ALL_TOOLS : READ_TOOLS;
+    return this.#allowWrites() ? ALL_TOOLS : WITHOUT_ACCESS_WRITES;
   }
 
   handles(toolName: string): boolean {
     const op = providerOperation("access", toolName);
-    return op !== null && (operationRecord(op).access === "read" || this.#allowWrites());
+    return op !== null && (operationRecord(op).permission !== "access" || this.#allowWrites());
   }
 
   isAvailable(toolName: string): boolean {
@@ -73,6 +74,10 @@ export class AccessControlMcpTools implements McpToolProvider {
       ...lanResultForOutput(await this.#core.controls.setSecurityRules(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
     }),
     domainFilter: async (change, args) => ({
+      untrustedDataNotice: DEVICE_NAMES_NOTICE,
+      ...lanResultForOutput(await this.#core.controls.setSecurityRules(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
+    }),
+    portForward: async (change, args) => ({
       untrustedDataNotice: DEVICE_NAMES_NOTICE,
       ...lanResultForOutput(await this.#core.controls.setSecurityRules(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
     }),

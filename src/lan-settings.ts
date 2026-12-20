@@ -1,10 +1,10 @@
-import type { DomainRules, IpRules } from "./network-rules.ts";
+import type { DomainRules, IpRules, PortForwards } from "./network-rules.ts";
 import { normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import { type Fields, ipNumber, isHostIp, isIpv4, oneOf, optionalString, requiredString } from "./input/fields.ts";
 
 /** One panel reads only its own section. Router settings never travel in a URL. */
-export const LAN_SECTIONS = ["dhcp", "ipFilter", "domainFilter"] as const;
+export const LAN_SECTIONS = ["dhcp", "ipFilter", "domainFilter", "portForward"] as const;
 export type LanSection = (typeof LAN_SECTIONS)[number];
 export const readLanSection = (args: Fields): LanSection => oneOf(args, "section", LAN_SECTIONS);
 
@@ -30,7 +30,7 @@ export interface DhcpSettings {
   reservations: Reservation[] | null;
 }
 
-export type LanSettings = DhcpSettings | IpRules | DomainRules;
+export type LanSettings = DhcpSettings | IpRules | DomainRules | PortForwards;
 export interface LanResult {
   settings: LanSettings | null;
   changed: boolean;

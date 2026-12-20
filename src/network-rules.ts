@@ -37,8 +37,8 @@ export interface IpChange {
   mode: ListMode;
   rules: IpRule[];
 }
-export type SecurityChange = IpChange | DomainChange;
-export const SECURITY_ACTIONS = { ipFilter: "set_ip_filter", domainFilter: "set_domain_filter" } as const;
+export type SecurityChange = IpChange | DomainChange | ForwardChange;
+export const SECURITY_ACTIONS = { ipFilter: "set_ip_filter", domainFilter: "set_domain_filter", portForward: "set_port_forwarding" } as const;
 
 export function invalidRule(message: string): never {
   throw new CpeControlValidationError(message);
@@ -255,4 +255,82 @@ export function planDomainRules(before: DomainRules, change: DomainChange, prote
   if (!validateTable(before, change)) return false;
   checkDomainAccess(before, change.mode, change.rules, protectedHosts);
   return true;
+}
+
+export interface Forward {
+  name: string;
+  enabled: boolean;
+  protocol: "tcp" | "udp" | "both";
+  wanPorts: string;
+  lanPorts: string;
+  lan: string;
+  remote: string;
+  macAddress: string;
+}
+
+export interface ForwardChange {
+  section: "portForward";
+  revision: string;
+  rules: Forward[];
+}
+
+export interface PortForwards extends ForwardChange {
+  limit: number;
+  /** Absent or unknown is different from a router that explicitly reserves no ports. */
+  excluded: string[] | null;
+  privateWan: boolean | null;
+}
+
+function bounds(ports: string): [number, number] {
+  const [start, end = start] = ports.split("-");
+  return [Number(start), Number(end)];
+}
+
+function overlap(left: string, right: string): boolean {
+  const [a, b] = bounds(left);
+  const [c, d] = bounds(right);
+  return a <= d && c <= b;
+}
+
+export function readForward(row: Fields): Forward {
+  checkRuleKeys(row, ["name", "enabled", "protocol", "lan", "remote", "wanPorts", "lanPorts", "macAddress"]);
+  const name = requiredString(row, "name", 128);
+  if (/[\u0000-\u001f\u007f]/u.test(name)) invalidRule("Invalid forwarding rule name");
+  const protocol = oneOf(row, "protocol", ["both", "tcp", "udp"] as const);
+  const lan = requiredString(row, "lan", 15);
+  const remote = optionalString(row, "remote", 15) ?? "";
+  const mac = optionalString(row, "macAddress", 17);
+  const macAddress = mac ? normalizeMac(mac) : "";
+  if (macAddress === null || !isHostIp(lan) || (remote && !isHostIp(remote))) invalidRule("Check the forwarding addresses");
+  const wanPorts = readPorts(requiredString(row, "wanPorts", 11));
+  const lanPorts = readPorts(requiredString(row, "lanPorts", 11));
+  const [a, b] = bounds(wanPorts);
+  const [c, d] = bounds(lanPorts);
+  if (b - a !== d - c) invalidRule("Forward the same number of ports on each side");
+  return { name, enabled: ruleStatus(row), protocol, lan, remote, wanPorts, lanPorts, macAddress };
+}
+
+export function readForwards(value: unknown): Forward[] {
+  const rules = readRules(value, readForward, r => r.name.toLowerCase());
+  rules.forEach((rule, i) => {
+    if (rules.slice(0, i).some(other => (rule.protocol === "both" || other.protocol === "both" || rule.protocol === other.protocol) &&
+        overlap(rule.wanPorts, other.wanPorts))) invalidRule("WAN ports overlap for this protocol");
+  });
+  return rules;
+}
+
+export function readForwardChange(args: Fields): ForwardChange {
+  return { section: "portForward", rules: readForwards(args["rules"]), revision: readRevision(args) };
+}
+
+export function planForwards(before: PortForwards, change: ForwardChange): "check" | "remove" | "unchanged" {
+  if (before.revision !== change.revision) invalidRule("The forwarding table changed. Refresh first.");
+  if (sameRules(before.rules, change.rules)) return "unchanged";
+  const added = change.rules.filter(next => !before.rules.some(row => sameRules([row], [next])));
+  if (!added.length && before.rules.length > change.rules.length) return "remove";
+  if (change.rules.length > before.limit || !before.excluded) invalidRule("Check the router's forwarding limits and reserved ports");
+  for (const row of added) {
+    if (before.excluded.some(ports => overlap(ports, row.wanPorts))) invalidRule("A WAN port is unavailable on this router");
+  }
+  return "check";
 }

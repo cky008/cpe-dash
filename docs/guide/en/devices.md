@@ -42,6 +42,16 @@ Where available, select one or more devices. **An empty selection applies the ru
 
 The write follows the router’s management page and awaits a hardware check.
 
+## Port forwarding (virtual servers)
+
+Reserve the server’s address, then open **Connected devices → LAN & security → Port forwarding**. A private or shared carrier WAN IPv4 address means this forward alone cannot accept incoming connections from the internet. Even with a public address your carrier or device might restrict inbound traffic.
+
+1. Check the router’s unavailable WAN ports. Give the rule a name and a protocol, then choose the LAN host and ports. Use equal numbers of ports on both sides.
+2. **A blank source allows every source.** Restrict it to the remote address you need where possible. Keep management pages off the public internet.
+3. New rules start disabled. Choose **Enable**, save and check the exposure before confirming. FengSui stops on a UPnP conflict. Check the existing mapping first. Disable or remove a rule and save when you no longer need it.
+
+The H168-383 still needs an attended check.
+
 ## Pause Internet access for a device
 
 Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.

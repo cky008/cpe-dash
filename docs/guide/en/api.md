@@ -164,6 +164,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | `POST` | `/api/session/reset-breaker` | Change the router | Reset a breaker the router's account lock (108007) tripped, and reload `.env`; for a wrong password, correct it under Settings → Router | `{"confirm":true}` |
 | `POST` | `/api/session/pause` | Change the router | Pause the connection to the router for `minutes` (1–120): FengSui does not sign in or send it anything until then, and resumes by itself; refused while a change is being made or is still watched | `{"minutes":30,"confirm":true}` |
 | `POST` | `/api/session/resume` | Change the router | End the pause and take the router up again | `{"confirm":true}` |
+| `POST` | `/api/control/port-forwarding` | Change the router | Replace all port forwards. Check reserved ports in portForward and confirm which LAN services to expose. | `{"revision":"<portForward.revision>","rules":[{"name":"Lab","enabled":false,"protocol":"tcp","wanPorts":"9443","lan":"192.0.2.21","lanPorts":"443","remote":"198.51.100.10"}],"confirm":true}` |
 
 ### Devices' internet access
 

@@ -2,7 +2,7 @@ import type { AgentSmsAccess, BehaviourValues } from "./behaviour-settings.ts";
 import type { SmsAbilities } from "./sms/types.ts";
 import type { TokenPermission } from "./console-policy.ts";
 import type { WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-access.ts";
-import { FEATURES, AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type WriteFeature } from "./features.ts";
+import { AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type WriteFeature } from "./features.ts";
 
 /**
  * Testing the router with an AI agent at one click (Settings → Device, on a model FengSui was not
@@ -72,6 +72,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
   { tool: "set_dhcp_reservation", features: ["dhcpReservation"] },
   { tool: "set_ip_filter", features: ["ipFilter"] },
   { tool: "set_domain_filter", features: ["domainFilter"] },
+  { tool: "set_port_forwarding", features: ["portForward"] },
   { tool: "set_device_firewall_access", features: ["firewallMacFilter"] },
   { tool: "set_firewall_mac_filter", features: ["firewallMacFilter"] },
   { tool: "set_security_switches", features: ["securitySwitches"] },
@@ -105,6 +106,7 @@ export const AGENT_TEST_ASK_FIRST: ReadonlySet<AgentTestFeature> = new Set<Agent
   "dhcpReservation",
   "ipFilter",
   "domainFilter",
+  "portForward",
   "firewallMacFilter",
   "reconnect",
   "reboot",
@@ -264,7 +266,7 @@ export function agentTestPlan(input: {
   const smsOffered = input.smsReadable && device.features.smsWrite === "enabled" && abilities.send;
   if (device.writes !== "experimental" || (covered.length === 0 && !smsOffered)) return noAgentTestPlan();
   const unset = (keys: ReadonlyArray<AgentTestSetting>): AgentTestSetting[] => keys.filter((key) => values[key] !== AGENT_TEST_SETTINGS[key]);
-  const access = covered.some(feature => FEATURES[feature].column === "lan" || feature === "firewallMacFilter");
+  const access = covered.some(feature => feature === "dhcpReservation" || feature === "ipFilter" || feature === "domainFilter" || feature === "firewallMacFilter");
   const needed = agentTestPermissions(smsOffered, access);
   const live = input.tokens.filter((token) => token.expiresAtIso === null || Date.parse(token.expiresAtIso) > input.nowMs);
   const missing = (token: AgentTestTokenInfo): TokenPermission[] => needed.filter((permission) => !token.permissions.includes(permission));

@@ -1,9 +1,14 @@
+import { isPrivateOrLanIpv4 } from "../../lan-address.ts";
+import { isIpv4 } from "../../input/fields.ts";
+import { onLan } from "../../lan-settings.ts";
+import { DHCP_POOL, parseDhcpPool } from "../../protocols/hilink/lan-settings.ts";
+import { VIRTUAL_SERVERS, buildForwards, parseForwards } from "../../protocols/hilink/port-forwarding.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { LanResult } from "../../lan-settings.ts";
-import { type DomainRules, type IpRules, type RuleHost, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
+import { type ForwardChange, type PortForwards, planForwards, sameRules, type DomainRules, type IpRules, type RuleHost, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { DOMAIN_FILTERS, IP_FILTERS, SECURITY_CONFIG, SECURITY_FEATURES, buildDomainRules, buildIpRules, parseDomainRules, parseIpRules, securityOptions } from "../../protocols/hilink/network-rules.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
@@ -41,6 +46,44 @@ async function protectedHosts(session: EphemeralCpeSession, ctx: AccessRequestCo
   })));
 }
 
+export function privateWan(value: string): boolean | null {
+  return isIpv4(value) && value !== "0.0.0.0" ? isPrivateOrLanIpv4(value) : null;
+}
+
+export async function readPortForwards(session: EphemeralCpeSession): Promise<PortForwards> {
+  const limits = await options(session);
+  const table = parseForwards(await session.get(VIRTUAL_SERVERS));
+  if (!table) invalidRule("Could not read the entire forwarding table");
+  let wan = "";
+  try { wan = getXmlTag(await session.get("/api/device/information"), "WanIPAddress") ?? ""; }
+  catch (error) { if (!(error instanceof CpeApiError)) throw error; }
+  return version({ section: "portForward", limit: limits.portForward.limit, ...table, privateWan: privateWan(wan) });
+}
+
+async function applyForwards(session: EphemeralCpeSession, check: WriteCheck, change: ForwardChange): Promise<LanResult> {
+  const before = await readPortForwards(session);
+  const operation = planForwards(before, change);
+  if (operation === "unchanged") return { settings: before, changed: false, verified: true };
+  if (operation === "check") {
+    const pool = parseDhcpPool(await session.get(DHCP_POOL));
+    const edits = change.rules.filter(next => !before.rules.some(row => sameRules([row], [next])));
+    if (!pool || edits.some(row => !onLan(row.lan, pool.gateway, pool.netmask))) invalidRule("Check the destination on this router's LAN");
+    if (edits.some(r => r.macAddress)) {
+      const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
+      if (edits.some(r => r.macAddress && !hosts.some(h => normalizeMac(h.macAddress) === r.macAddress && h.ipv4Address === r.lan))) {
+        invalidRule("The selected device's address changed");
+      }
+    }
+  }
+  check.endpoints.push(VIRTUAL_SERVERS);
+  await session.postXml(VIRTUAL_SERVERS, buildForwards(change.rules, operation === "check"));
+  let after: PortForwards | null = null;
+  try { after = await readPortForwards(session); } catch { /* accepted but not confirmed */ }
+  const verified = after === null ? null : sameRules(after.rules, change.rules);
+  settleCheck(check, verified);
+  return { settings: after, changed: verified === true, verified: verified === true };
+}
+
 type FilterLists = IpRules | DomainRules;
 
 export async function readSecurityRules(session: EphemeralCpeSession, section: FilterLists["section"]): Promise<FilterLists> {
@@ -70,6 +113,7 @@ export async function checkSecurityActivation(session: EphemeralCpeSession, sect
 }
 
 export async function applySecurityRules(session: EphemeralCpeSession, check: WriteCheck, change: SecurityChange, ctx: AccessRequestContext): Promise<LanResult> {
+  if (change.section === "portForward") return applyForwards(session, check, change);
   const { section, mode, rules } = change;
   const before = await readSecurityRules(session, section);
   const hosts = await protectedHosts(session, ctx);

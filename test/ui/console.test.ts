@@ -511,6 +511,45 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("shows a private WAN and reserved ports, starts a new forward disabled and confirms enabling it", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const act = async (id: string) => {
+        await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
+        await page.click(btn(id));
+      };
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      await act("portForward");
+      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9910-9915')", "reserved range");
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /private|carrier/i);
+      await act("add");
+      await page.evaluate(`(() => {
+        for (const [key, val] of Object.entries({ name: "Lab", lan: "192.168.8.21", wanPorts: "8443", lanPorts: "443", remote: "198.51.100.10" }))
+          document.querySelector('#lanDialog input[name=' + key + ']').value = val;
+        return true;
+      })()`);
+      await act("stage");
+      assert.equal(await sidewaysOverflow(page), 0);
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "add forwarding rule");
+      await page.click("#confirmOk");
+      await until(() => cpe.router.lan.forwards.includes("<VirtualServerStatus>0"), "disabled forward");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified table");
+      await act("toggle");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "enable forwarding rule");
+      assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /8443/);
+      await page.click("#confirmOk");
+      await until(() => cpe.router.lan.forwards.includes("<VirtualServerStatus>1"), "enabled forward");
+      assert.equal(cpe.count("/api/security/virtual-servers", "POST"), 2);
+    } finally { await d.close(); }
+  });
+
   it("edits domain lists by device without expanding a scoped rule to the entire household", async () => {
     const d = await world({ scenario: "security" });
     try {

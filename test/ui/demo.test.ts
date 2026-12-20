@@ -93,6 +93,18 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("checks ports on the lab router without overriding UPnP conflicts", async () => {
+    const page = await open("?router=security");
+    const result = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "portForward" }));
+    const settings = result.json["settings"] as { revision: string; privateWan: boolean };
+    assert.equal(settings.privateWan, true);
+    const save = await page.evaluate<Answer>(api("POST", "/api/control/port-forwarding", {
+      revision: settings.revision, rules: [{ enabled: false, name: "Lab", protocol: "tcp", lan: "192.168.8.21", wanPorts: "9443", lanPorts: "443" }], confirm: true,
+    }));
+    assert.equal(save.json["verified"], true);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("scopes a domain to one device in the lab and reads it back through the normal route", async () => {
     const page = await open("?router=security");
     const read = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "domainFilter" }));

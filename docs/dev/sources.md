@@ -1172,3 +1172,7 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 ### 域名过滤
 
 HiLink 管理页的「域名过滤」读取 `/api/security/url-filter` 和 `/api/security/white-url-filter`。空表和 `currentmode` 有读数依据。**写入只依据管理页的表单和提交逻辑，未核对过真机写入**。模式、限额和设备范围分别取自 `security/feature-switch` 与 `webuicfg/config.xml`。页面选择接口来切换模式，需要专门核对两份名单是否保留。
+
+### 虚拟服务器（端口转发）
+
+依据是 HiLink 管理页虚拟服务器的添加、清空、回读和冲突确认表单。`/api/security/virtual-servers` 返回规则和保留端口。管理页添加或编辑时用 `virtual_server_check_upnp=1` 检查冲突，冲突后另行确认才用 0 强制覆盖。烽燧不发 0，也不重试。删除时只发剩下的规则。读 `webuicfg/config.xml` 的 `virtualserver/number` 作为上限。WAN 地址提示沿用烽燧判断私网和共享地址的规则。
