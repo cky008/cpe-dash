@@ -301,8 +301,8 @@ export class HilinkRouterSession implements RouterSession {
    * An experimental band lock: the LTE bands (net-mode) and the 5G bands (lock-freq), each read back,
    * and the band setting from before for the 3-minute rollback: the LTE mask (read by the write, or read
    * in this session when only 5G bands change, the latest poll's only if that read fails) and, where 5G
-   * bands change, the 5G setting (every band when no band lock writes it back: after a 5G channel or cell
-   * lock; after a 4G one there is none, and the rollback unlocks). A lock of both is read before either is written (a router
+   * bands change, the 5G setting (every band when no band lock writes it back, after a 5G channel or cell
+   * lock; a 4G one is taken off by the 5G request itself). A lock of both is read before either is written (a router
    * whose lock-freq cannot be read writes nothing), and when the router refuses the 5G part after the
    * LTE bands were written, the LTE mask from before is written back at once: a failed lock leaves the
    * router as it was, not half locked with no rollback watching it.
@@ -349,9 +349,9 @@ export class HilinkRouterSession implements RouterSession {
           if (lteBefore !== null) await this.#putLteBack(lteBefore, write, parts);
           throw err;
         }
-        // An LTE channel or cell lock before it has no band setting to write back: the rollback then unlocks
-        // (a 5G one goes back to every band, the LTE mask as it was)
-        saved = saved !== null && (before.lte === null || before.lte.mode === 0) ? { ...saved, nrMask: savedNrMask(before) } : null;
+        // The 5G setting from before (every band after a 5G channel or cell lock); a 4G channel or cell lock
+        // before it is gone already (this request unlocks lte_info), so the rollback writes the LTE mask back
+        if (saved !== null) saved = { ...saved, nrMask: savedNrMask(before) };
       }
     } finally {
       // Recorded either way: a write that failed half-way says which requests it sent

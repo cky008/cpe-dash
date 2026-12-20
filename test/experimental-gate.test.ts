@@ -437,6 +437,22 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("rolls a 5G band lock after a 4G cell lock back to the LTE bands it found: the 4G cell lock was gone already", async () => {
+    const { cpe, fx } = await h165();
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = ({ saved }) => watched.push(saved);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const b3 = cpe.settings.netMode.LTEBand ?? "";
+      await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the 5G band lock's request took the 4G cell lock off");
+      assert.deepEqual(watched.at(-1), { lteMask: b3, nrMask: "all" });
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
     const watched: unknown[] = [];
