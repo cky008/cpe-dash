@@ -119,6 +119,9 @@ describe("lockState reconciliation against what the router reports", () => {
     assert.equal(verifyLockState(lock({ mode: "band_lock", nrBands: [78] }), sa).status, "drift");
     // N41 is not LTE band 41: an LTE band lock says nothing about a 5G SA connection
     assert.doesNotMatch(verifyLockState(lock({ mode: "band_lock", lteBands: [1, 3] }), sa).issues.join(" "), /serving LTE carrier/);
+    // Where the 4G bands are on lock-freq (the net-mode mask says nothing) and no LTE carrier serves, nothing decides a 4G band lock
+    assert.equal(verifyLockState(lock({ mode: "band_lock", lteBands: [1, 3] }), sa, undefined, false).status, "unknown");
+    assert.equal(verifyLockState(lock({ mode: "band_lock", lteBands: [1, 3] }), full, undefined, false).status, "consistent", "B1 and B3 serve");
   });
 
   it("reports settling right after a lock and unknown without telemetry", async () => {

@@ -577,6 +577,9 @@ export function verifyLockState(
     }
   }
 
+  // Without the mask, only a serving LTE carrier can decide a 4G band lock
+  if (!lteLockOnNetMode && lockState.mode === "band_lock" && lockState.lteBands !== "all" && lteCarrierBands.length === 0) undecided = true;
+
   if (lockState.mode === "band_lock" && lockState.lteBands !== "all") {
     const allowed = lockState.lteBands;
     for (const band of lteCarrierBands.filter((b) => !allowed.includes(b))) {
