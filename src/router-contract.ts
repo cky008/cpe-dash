@@ -130,6 +130,8 @@ export interface RollbackRequest {
   lockUpdatedAtIso: string;
   /** The band setting to write back instead of clearing every lock. */
   restore?: SavedBandSetting | undefined;
+  /** The kind of lock watched, where the watch knows it (left out: told by the lock state's mode). */
+  kind?: "band" | "cell";
   /** The lock state FengSui holds now (a lock queued before the rollback may have replaced the one it is for). */
   currentLock(): PersistedLockState;
 }

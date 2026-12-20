@@ -976,6 +976,24 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     }
   });
 
+  it("rolls a band lock with no setting to write back off whole, whatever the lock state's mode says", async () => {
+    const { cpe, fx } = await h155();
+    const watched: Array<{ cell?: boolean }> = [];
+    fx.core.controls.onExperimentalLock = (change) => watched.push(change);
+    try {
+      // A 4G cell lock, then a 5G band lock beside it: no setting to write back (the 4G side is a cell lock), and the state reads as a cell lock
+      await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual([lock.mode, watched.map((w) => w.cell === true)], ["cell_lock", [true, false]]);
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band");
+      assert.equal(cpe.settings.lockFreq.nr?.mode, 0, "the 5G band lock the watch was for comes off");
+      assert.equal(fx.core.controls.getPersistedLockState().mode, "unlocked");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("reads the network mode in its own session: before any poll, a 4G lock in 5G only is refused", async () => {
     const { cpe, fx } = await h155(MODE_08, { poll: false });
     try {

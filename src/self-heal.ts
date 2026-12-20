@@ -60,6 +60,8 @@ interface LockWatch {
   minWindowMs: number;
   /** Such a band lock: the band setting from before it, written back instead of clearing every lock (`null`: none). */
   restore: SavedBandSetting | null;
+  /** Such a lock's kind, where known. */
+  kind?: "band" | "cell";
   upSinceMs: number | null;
   retryAtMs: number;
   failures: number;
@@ -253,7 +255,7 @@ export class WanSelfHeal {
     const windowMs = Math.max(this.lockRollbackAfterMs, guardMs);
     if (windowMs <= 0) return;
     const openForMs = record ? windowMs + ROLLBACK_GIVE_UP_MS : windowMs;
-    if (!record?.settled && Number.isFinite(appliedMs) && this.#now() - appliedMs < openForMs) this.#arm(lock, appliedMs, guardMs, guardMs > 0 ? savedSettingOf(record) : null);
+    if (!record?.settled && Number.isFinite(appliedMs) && this.#now() - appliedMs < openForMs) this.#arm(lock, appliedMs, guardMs, guardMs > 0 ? savedSettingOf(record) : null, guardMs > 0 && (record?.kind === "band" || record?.kind === "cell") ? record.kind : undefined);
   }
 
   async stop(): Promise<void> {
@@ -277,7 +279,7 @@ export class WanSelfHeal {
   guardExperimentalLock(change: ExperimentalLockChange): void {
     if (change.lock.mode === "unlocked") return;
     const appliedMs = Date.parse(change.lock.updatedAtIso);
-    this.#arm(change.lock, Number.isFinite(appliedMs) ? appliedMs : this.#now(), EXPERIMENT_GUARD_MS, change.saved);
+    this.#arm(change.lock, Number.isFinite(appliedMs) ? appliedMs : this.#now(), EXPERIMENT_GUARD_MS, change.saved, change.cell ? "cell" : "band");
   }
 
   /**
@@ -485,13 +487,14 @@ export class WanSelfHeal {
     await running;
   }
 
-  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null): void {
+  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell"): void {
     this.#setWatch({
       lockUpdatedAtIso: lock.updatedAtIso,
       armedAtMs: appliedMs,
       deadlineMs: appliedMs + Math.max(this.lockRollbackAfterMs, minWindowMs),
       minWindowMs,
       restore,
+      ...(kind ? { kind } : {}),
       upSinceMs: null,
       retryAtMs: 0,
       failures: 0,
@@ -528,7 +531,7 @@ export class WanSelfHeal {
     const ended = this.#lockWatch;
     this.#lockWatch = next;
     const record: SelfHealLockWatchState | null = next
-      ? { lockUpdatedAtIso: next.lockUpdatedAtIso, settled: false, ...(next.minWindowMs > 0 ? { guard: true, ...savedSettingRecord(next.restore) } : {}) }
+      ? { lockUpdatedAtIso: next.lockUpdatedAtIso, settled: false, ...(next.minWindowMs > 0 ? { guard: true, ...savedSettingRecord(next.restore), ...(next.kind ? { kind: next.kind } : {}) } : {}) }
       : ended
         ? { lockUpdatedAtIso: ended.lockUpdatedAtIso, settled: true }
         : null;
@@ -566,7 +569,7 @@ export class WanSelfHeal {
     let outcome: WanRepairOutcome;
     try {
       const restore = watch.restore ?? undefined;
-      outcome = await runAsActor({ channel: "self-heal" }, () => this.controls.rollBackLocks(watch.lockUpdatedAtIso, restore));
+      outcome = await runAsActor({ channel: "self-heal" }, () => this.controls.rollBackLocks(watch.lockUpdatedAtIso, restore, watch.kind));
     } catch (err) {
       const reason = describe(err);
       this.#noteFailure("lock rollback", reason);
@@ -782,7 +785,8 @@ function sameWatchRecord(stored: SelfHealLockWatchState | null, next: SelfHealLo
     (stored.guard === true) === (next.guard === true) &&
     (stored.restoreLteMask ?? null) === (next.restoreLteMask ?? null) &&
     stored.restoreNrMask === next.restoreNrMask &&
-    stored.restoreNetworkMode === next.restoreNetworkMode
+    stored.restoreNetworkMode === next.restoreNetworkMode &&
+    stored.kind === next.kind
   );
 }
 

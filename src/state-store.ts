@@ -117,6 +117,8 @@ export interface SelfHealLockWatchState {
    */
   restoreNrMask?: string;
   restoreNetworkMode?: string;
+  /** With `guard`: the kind of lock watched (absent in a record before it was kept: told by the lock state). */
+  kind?: "band" | "cell";
 }
 
 /** How many generic write results the state keeps (the device report shows them). */

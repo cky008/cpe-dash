@@ -444,8 +444,12 @@ export class HilinkRouterSession implements RouterSession {
     const { restore } = request;
     const lock = request.currentLock();
     if (restore === undefined) {
+      // A cell lock's rollback takes off channel and cell locks only; a band lock with nothing to write back
+      // takes off every lock it may have set. The watch says which (the state's mode cannot: a band lock beside
+      // a kept cell lock reads as a cell lock)
+      const cell = request.kind === undefined ? lock.mode === "cell_lock" : request.kind === "cell";
       const onLockFreq = this.#lockRats.length > 0 && (lock.cellLock !== null || lock.nrBands.length > 0);
-      return await this.#genericUnlock(write, onLockFreq, lock.mode !== "cell_lock");
+      return await this.#genericUnlock(write, onLockFreq, !cell);
     }
     if (this.#lteLockFreq) {
       const lte = lockFreqTargetOf(restore.lteMask);

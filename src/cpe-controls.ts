@@ -73,6 +73,8 @@ export interface CpeControlServiceOptions {
 export interface ExperimentalLockChange {
   lock: PersistedLockState;
   saved: SavedBandSetting | null;
+  /** A channel or cell lock (left out: a band lock). The rollback goes by it, not by the lock state, which a band lock beside a kept cell lock also reads as a cell lock. */
+  cell?: boolean;
 }
 
 /**
@@ -163,7 +165,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true });
     return state;
   }
 
@@ -183,8 +185,8 @@ export class CpeControlService {
    * nobody verified, `restore` writes back the band setting the router had before it instead.
    * Broadcasts only when it wrote.
    */
-  async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting): Promise<WanRepairOutcome> {
-    return await this.#backend.rollBackLocks({ lockUpdatedAtIso, restore, currentLock: () => this.getPersistedLockState() }, (outcome, restored) =>
+  async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell"): Promise<WanRepairOutcome> {
+    return await this.#backend.rollBackLocks({ lockUpdatedAtIso, restore, ...(kind ? { kind } : {}), currentLock: () => this.getPersistedLockState() }, (outcome, restored) =>
       outcome.applied && outcome.lockState ? this.#commitLockState(outcome.lockState, summaryOf(restored ? "controls.auto_restore_applied" : "controls.auto_unlock_applied")) : null
     );
   }

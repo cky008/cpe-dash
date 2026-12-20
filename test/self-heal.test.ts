@@ -64,14 +64,16 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
   const rollbackArgs: string[] = [];
   /** The saved band setting each rollback was asked to write back instead (`null`: clear every lock). */
   const restoreArgs: Array<SavedBandSetting | null> = [];
+  const kindArgs: Array<"band" | "cell" | undefined> = [];
   const rollbackPlan: Plan = [];
   const reconnectPlan: Plan = [];
   const controls = {
     getPersistedLockState: () => lockState,
-    rollBackLocks: async (expectedLockUpdatedAtIso: string, restore?: SavedBandSetting): Promise<WanRepairOutcome> => {
+    rollBackLocks: async (expectedLockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell"): Promise<WanRepairOutcome> => {
       calls.rollback += 1;
       rollbackArgs.push(expectedLockUpdatedAtIso);
       restoreArgs.push(restore ?? null);
+      kindArgs.push(kind);
       const next = rollbackPlan.shift();
       if (next) return await next();
       lockState = unlocked(clock);
@@ -103,6 +105,7 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
     calls,
     rollbackArgs,
     restoreArgs,
+    kindArgs,
     alerts,
     logs,
     setLock: (next: PersistedLockState) => {
@@ -1240,6 +1243,7 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
         restoreLteMask: "6",
         restoreNrMask: "all",
         restoreNetworkMode: "auto",
+        kind: "band",
       });
       await open.heal.stop();
       await open.core.scheduler.stateStore.flushAsync();
@@ -1249,9 +1253,27 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
       back.heal.start();
       await back.at(3, "902");
       assert.deepEqual(back.restoreArgs, [saved]);
+      assert.deepEqual(back.kindArgs, ["band"], "the kind of lock survives the restart");
     } finally {
       for (const fx of later) await fx.cleanup();
       await open.cleanup();
+    }
+  });
+
+  it("tells the rollback which kind of lock it watched: a cell lock, or a band lock with nothing to write back", async () => {
+    for (const [cell, kind] of [[true, "cell"], [false, "band"]] as const) {
+      const fx = fixture({});
+      try {
+        fx.setClock(T0);
+        const lock = bandLock(T0);
+        fx.setLock(lock);
+        fx.heal.start();
+        fx.heal.guardExperimentalLock({ lock, saved: null, ...(cell ? { cell } : {}) });
+        await fx.at(3, "902");
+        assert.deepEqual([fx.restoreArgs, fx.kindArgs], [[null], [kind]]);
+      } finally {
+        await fx.cleanup();
+      }
     }
   });
 
