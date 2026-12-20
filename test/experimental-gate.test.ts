@@ -327,6 +327,43 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("falls back to what it last saw when the LTE mask cannot be read: the poll's for a 5G-only lock, every band after a rollback", async () => {
+    let busy = false;
+    const busyNetMode = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (busy && (init?.method ?? "GET") === "GET" && url.endsWith("/api/net/net-mode")) {
+        return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      }
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, busyNetMode);
+    const watched: Array<{ mode: string; saved: unknown }> = [];
+    fx.core.controls.onExperimentalLock = ({ lock, saved }) => watched.push({ mode: lock.mode, saved });
+    try {
+      // The poll saw the LTE mask; the lock's own read of it is refused (busy)
+      await fx.core.monitor.refreshTelemetry();
+      const polled = fx.core.monitor.getCachedTelemetry()?.bandConfig.lteBandHex;
+      assert.ok(polled, "the poll read the LTE mask");
+      busy = true;
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(watched, [{ mode: "band_lock", saved: { lteMask: polled, nrMask: "all" } }]);
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/lock-freq"], "the read changes nothing it writes");
+
+      // A cell lock rolled back while the LTE mask cannot be read: the state cannot say which LTE bands stay, so every one
+      busy = false;
+      await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      const cell = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      busy = true;
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso);
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.lteBands, state.cellLock], ["unlocked", "all", null]);
+      assert.equal(cpe.stats.writes.at(-1)?.path, "/api/net/lock-freq");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
     const watched: unknown[] = [];
