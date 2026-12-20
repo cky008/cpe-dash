@@ -139,13 +139,14 @@ function allBandsAgree(raw: string | null, want: ReadonlyArray<number>): boolean
 }
 
 /**
- * The NR bands as a saved setting (`SavedBandSetting.nrMask`): `"all"` when no 5G lock is on, the band
- * mask of a 5G band lock, `null` for a channel or cell lock (no band setting writes it back).
+ * The NR bands as a saved setting (`SavedBandSetting.nrMask`): the band mask of a 5G band lock a band
+ * lock can write back whole, else `"all"`: no 5G lock was on, or a channel or cell lock (or a band lock
+ * naming bands beyond its entries) that no band setting writes back, so the rollback frees 5G and leaves
+ * the 4G bands as it found them.
  */
-export function savedNrMask(before: LockFreqState): string | null {
-  if (before.nr === null || before.nr.mode === 0) return "all";
-  const bands = wholeSideBands(before.nr);
-  return bands ? bandsToHexMask(bands) : null;
+export function savedNrMask(before: LockFreqState): string {
+  const bands = before.nr === null || before.nr.mode === 0 ? null : wholeSideBands(before.nr);
+  return bands ? bandsToHexMask(bands) : "all";
 }
 
 /**
@@ -373,18 +374,16 @@ export async function checkedLockFreqCell(
 
 /**
  * The band setting from before a `lock-freq` band lock (`checkedLockFreqBands`), for the 3-minute rollback:
- * the LTE side as a band mask (every band when it was unlocked), and the 5G side where the lock changed it.
- * `null` when a side it would write back was a channel or cell lock, or named bands beyond its entries in
- * `all_bands`: the rollback then unlocks.
+ * the LTE side as a band mask (every band when it was unlocked), and the 5G side where the lock changed it
+ * (`savedNrMask`: every band when it cannot be written back). `null` when the LTE side was a channel or
+ * cell lock, or named bands beyond its entries in `all_bands`: the rollback then unlocks.
  */
 export function savedLockFreqBands(before: LockFreqState, nrChanged: boolean): { lteMask: string; nrMask?: string } | null {
   if (before.lte === null) return null;
   const lte = before.lte.mode === 0 ? ALL_BANDS_64_HEX : wholeSideBands(before.lte);
   if (lte === null) return null;
   const lteMask = typeof lte === "string" ? lte : bandsToHexMask(lte);
-  if (!nrChanged) return { lteMask };
-  const nrMask = savedNrMask(before);
-  return nrMask === null ? null : { lteMask, nrMask };
+  return nrChanged ? { lteMask, nrMask: savedNrMask(before) } : { lteMask };
 }
 
 /** A saved band mask as a `lock-freq` band target: `"all"` for every band or none, else its bands. */

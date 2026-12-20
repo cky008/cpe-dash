@@ -296,8 +296,8 @@ export class HilinkRouterSession implements RouterSession {
    * An experimental band lock: the LTE bands (net-mode) and the 5G bands (lock-freq), each read back,
    * and the band setting from before for the 3-minute rollback: the LTE mask (read by the write, or read
    * in this session when only 5G bands change, the latest poll's only if that read fails) and, where 5G
-   * bands change, the 5G setting, when there is one a band lock can write back (none after a channel or
-   * cell lock: the rollback then unlocks). A lock of both is read before either is written (a router
+   * bands change, the 5G setting (every band when no band lock writes it back: after a 5G channel or cell
+   * lock; after a 4G one there is none, and the rollback unlocks). A lock of both is read before either is written (a router
    * whose lock-freq cannot be read writes nothing), and when the router refuses the 5G part after the
    * LTE bands were written, the LTE mask from before is written back at once: a failed lock leaves the
    * router as it was, not half locked with no rollback watching it.
@@ -345,8 +345,8 @@ export class HilinkRouterSession implements RouterSession {
           throw err;
         }
         // An LTE channel or cell lock before it has no band setting to write back: the rollback then unlocks
-        const nrMask = before.lte !== null && before.lte.mode !== 0 ? null : savedNrMask(before);
-        saved = saved !== null && nrMask !== null ? { ...saved, nrMask } : null;
+        // (a 5G one goes back to every band, the LTE mask as it was)
+        saved = saved !== null && (before.lte === null || before.lte.mode === 0) ? { ...saved, nrMask: savedNrMask(before) } : null;
       }
     } finally {
       // Recorded either way: a write that failed half-way says which requests it sent

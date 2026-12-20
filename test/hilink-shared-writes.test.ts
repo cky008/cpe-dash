@@ -89,13 +89,13 @@ describe("HiLink shared writes: the bands a lock may name", () => {
     assert.deepEqual(parseLockFreq("<response></response>"), { lte: null, nr: null });
   });
 
-  it("keeps the 5G setting from before for the rollback: every band, a band lock's mask, nothing after a cell lock", () => {
+  it("keeps the 5G setting from before for the rollback: a band lock's mask, else every band (no lock, or a cell lock no band setting writes back)", () => {
     const side = (mode: number, bands: number[]) => ({ mode, entries: bands.map((band) => ({ band, freq: null, pci: null })), allBands: null });
     assert.equal(savedNrMask({ lte: side(0, []), nr: null }), "all");
     assert.equal(savedNrMask({ lte: null, nr: side(0, []) }), "all");
     assert.equal(savedNrMask({ lte: null, nr: side(3, [78, 28]) }), "20000000000008000000");
-    assert.equal(savedNrMask({ lte: null, nr: side(2, [78]) }), null);
-    assert.equal(savedNrMask({ lte: null, nr: { mode: 3, entries: [{ band: null, freq: null, pci: null }], allBands: null } }), null);
+    assert.equal(savedNrMask({ lte: null, nr: side(2, [78]) }), "all");
+    assert.equal(savedNrMask({ lte: null, nr: { mode: 3, entries: [{ band: null, freq: null, pci: null }], allBands: null } }), "all");
   });
 });
 

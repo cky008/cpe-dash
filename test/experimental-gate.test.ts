@@ -416,6 +416,27 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("rolls a 5G band lock after a 5G cell lock back to the LTE bands it found, not to every band", async () => {
+    const { cpe, fx } = await h165();
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = ({ saved }) => watched.push(saved);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const b3 = cpe.settings.netMode.LTEBand ?? "";
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      // The 5G cell lock has no band setting to write back: 5G goes back to every band, the LTE bands stay
+      assert.deepEqual(watched.at(-1), { lteMask: b3, nrMask: "all" });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: b3, nrMask: "all" }, "band");
+      assert.deepEqual([cpe.settings.netMode.LTEBand, cpe.settings.lockFreq.nr?.mode], [b3, 0]);
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.lteBands, state.nrBands], ["band_lock", [3], []]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
     const watched: unknown[] = [];
@@ -920,6 +941,23 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
       await fx.core.monitor.refreshTelemetry();
       const verification = fx.core.controls.getLockVerification();
       assert.ok(verification.issues.every((issue) => !issue.startsWith("LTE bands on the router")), JSON.stringify(verification.issues));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("saves the 4G band lock for the rollback of a 5G band lock after a 5G cell lock, 5G to every band", async () => {
+    const { cpe, fx } = await h155();
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = ({ saved }) => watched.push(saved);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(watched.at(-1), { lteMask: "5", nrMask: "all" });
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "5", nrMask: "all" }, "band");
+      assert.deepEqual([cpe.settings.lockFreq.lte, cpe.settings.lockFreq.nr?.mode], [{ mode: 3, entries: [{ band: 1 }, { band: 3 }] }, 0]);
     } finally {
       await fx.cleanup();
     }
