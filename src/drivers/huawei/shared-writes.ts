@@ -117,11 +117,11 @@ function wholeSideBands(side: LockFreqSide | null): number[] | null {
   return bands && bands.length > 0 && allBandsAgree(side?.allBands ?? null, bands) ? bands : null;
 }
 
-/** The bands of a side's band lock (`lock_mode` 3), sorted; `null` for any other lock or a band that is not a number. */
+/** The bands of a side's band lock (`lock_mode` 3), sorted; `null` for any other lock or a band that is not a band number (1 to 255). */
 function sideBands(side: LockFreqSide | null): number[] | null {
   if (side?.mode !== 3) return null;
   const bands = side.entries.map((entry) => entry.band);
-  return bands.every((band): band is number => band !== null) ? [...new Set(bands)].sort((a, b) => a - b) : null;
+  return bands.every((band): band is number => band !== null && band >= 1 && band <= 255) ? [...new Set(bands)].sort((a, b) => a - b) : null;
 }
 
 /**
