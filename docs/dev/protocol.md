@@ -1020,7 +1020,7 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 | 锁小区、锁频点（`cellLock`） | 同一接口，`lock_mode` 2（频段、频点、PCI）或 1（只有频段和频点），H168-383 的载荷 | 写的那一边（`lte_info` / `nr_info`）必须在应答里；频段同上（LTE 还要在通告的频段里），频点在频段的下行范围内 | 那一边的 `lock_mode` 和唯一一条 `freq_info` 与写入的相同，`all_bands` 的核对同上（只有这一个频段） |
 | 安全开关（`securitySwitches`） | `POST /api/security/upnp`、`/api/security/dmz`、`/api/security/firewall-switch` | 先读这三个接口，任一读不到或有不是普通设置的内容（标签与取值都按白名单）就一个都不写，报错里写出是哪个标签（不带取值）；每个接口把读到的全部设置按原顺序写回，只改要改的开关（华为网页的做法，不会把烽燧不认识的设置清掉）；DMZ 主机必须是 IPv4 | 再读三个接口，每项设置都与写入的相同为一致 |
 | Wi-Fi 7 MLO 与「5 GHz 优先」（`wifi`） | `POST /api/wlan/wlandbho`，H168-383 的 JSON（`MloEnable`、`DbhoEnable`） | `GET` 同一接口 | 两个值与写入的相同 |
-| 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype` 取 H168-383 的编号（`0` 自动、`1` 内置、`2` 外置） | 先读 `antennasettype`：不是 0、1、2 的（例如有的页面的「混合」）不写；「混合」没有记录的编号，烽燧不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上 |
+| 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype` 取 H168-383 的编号（`0` 自动、`1` 内置、`2` 外置） | 先读 `antennasettype`：不是 0、1、2 的（例如有的页面的「混合」）不写；「混合」没有记录的编号，烽燧不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上；不报告时内置、外置记为「未知」（来源对编号的说法相反，单看设置分不出） |
 | 访问控制（`accessControl`） | H168-383 的 Wi-Fi MAC 过滤（`/api/wlan/multi-macfilter-settings`）与上网时段请求（[`access-control.ts`](../../src/drivers/huawei/access-control.ts)） | 和 H168-383 一样，不让一次修改切断运行烽燧的机器和发出请求的设备：设备列表（`system/HostInfo`）没标出这两台时，可能断开设备的改动不发 | 回读的名单或时段与写入的相同；读回失败记为无法核对，不算写入失败 |
 
 `all_bands` 的写法按型号分：H155、H153、H158（型号以 `H155-`、`H153-`、`H158-` 开头）写十进制逗号列表，锁小区时就是那一个频段号；其他型号（H165-383 等）照旧写十六进制掩码。这是两种写法各自有出处的地方，不是猜测：十进制来自 H155-381 的 4.x 管理页（cpe-band-scan），十六进制来自 H168-383 的管理页。
@@ -1114,7 +1114,6 @@ H165-383 的「5G 模式」（`networkOption`：`0` 仅 NSA、`1` 仅 SA、`2` S
 | SIM PIN（`simPin`） | 参考项目的 `pin/operate` 走加密提交（RSA），烽燧的通用写入只有明文；H165-383 的 `pin/status` 现已按报告 #71 实现只读，详见实现依据 |
 | 接入点（`apn`） | `dialup/profiles` 的写入同样走加密提交，读取的应答格式没有记录 |
 | SIM 卡槽、飞行模式开关、流量上限 | 两份资料库和参考项目都没有对应的接口 |
-| 天线（`antenna`） | 见 A.11：同样的数字在不同来源里含义相反（资料库 A 写 `1` 外置、`2` 内置，H168-383 实测 `1` 内置、`2` 外置），不猜 |
 | 5G 独立外置天线开关（`antenna_ext_td_switch`） | 两份资料库给的请求体互相矛盾（`antennasettype` 与 `extantennaswitch`） |
 
 验证：[`test/generic-cellular.test.ts`](../../test/generic-cellular.test.ts)（严格 Mock：请求体不是上表的形式就回 `100005`）。
