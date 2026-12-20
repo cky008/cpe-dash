@@ -111,9 +111,10 @@ Notes for this table:
 - △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model but the H168-383).
 - △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model but the H168-383).
 - △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model but the H168-383).
-- Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. This build has USSD switched off (H165-383).
+- Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. FengSui can switch the 5G mode (SA only, NSA only, SA + NSA) beside the network mode; that part was never checked on a real router. This build has USSD switched off (H165-383).
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model but the H168-383 and H165-383).
 - △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model but the H168-383 and H165-383).
+- △ Band lock: the 4G bands go through `net/lock-freq` too (as these models' own page does; their `net/net-mode` takes no bands), with the bands written as a decimal list; checked only against simulated routers (H158-381, H155-381, H155-382, H155-383 and H153-381).
 - A USB modem connects only in HiLink mode, with its web interface (E8231, E8372h-153, E8372h-320, E8372h-608, E3372, E3372h-153, E3131, E3531 and E5530As-2).
 
 <a id="brand-brovi"></a>
@@ -131,6 +132,7 @@ Notes for this table:
 
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model in this table).
 - △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model in this table).
+- △ Band lock: the 4G bands go through `net/lock-freq` too (as these models' own page does; their `net/net-mode` takes no bands), with the bands written as a decimal list; checked only against simulated routers (H155-380).
 - △ Cell lock: uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too (every model in this table).
 - △ Router switches: uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick (every model in this table).
 - △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model in this table).

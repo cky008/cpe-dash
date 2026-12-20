@@ -481,8 +481,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     family: "huawei",
     models: ["H165-383"],
     features: [],
-    zh: "实测固件是 4.4.0.1(H1600SP1C983)：附近的基站在 4G 和 5G SA 下都读到了，锁频只测了 4G。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。这个固件关着 USSD",
-    en: "Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. This build has USSD switched off",
+    zh: "实测固件是 4.4.0.1(H1600SP1C983)：附近的基站在 4G 和 5G SA 下都读到了，锁频只测了 4G。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。烽燧可以在网络制式旁边切换 5G 模式（仅 SA、仅 NSA、SA + NSA），这部分还没有在真机上验证过。这个固件关着 USSD",
+    en: "Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. FengSui can switch the 5G mode (SA only, NSA only, SA + NSA) beside the network mode; that part was never checked on a real router. This build has USSD switched off",
   },
   {
     family: "openwrt",
@@ -495,6 +495,13 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     features: ["bandLock"],
     zh: "4G 频段从路由器通告的列表里选。5G 锁频用 H168-383 的请求（`net/lock-freq`），只在识别时这个接口报告了 5G 部分的型号上提供",
     en: "4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification",
+  },
+  {
+    family: "huawei",
+    models: ["H158-381", "H155-381", "H155-382", "H155-383", "H153-381", "H155-380"],
+    features: ["bandLock"],
+    zh: "4G 频段也走 `net/lock-freq`（这些型号自己的管理页就这样写，`net/net-mode` 不接受频段），频段写成十进制列表；只在模拟应答上验证过",
+    en: "the 4G bands go through `net/lock-freq` too (as these models' own page does; their `net/net-mode` takes no bands), with the bands written as a decimal list; checked only against simulated routers",
   },
   {
     family: "huawei",
