@@ -3,6 +3,7 @@ import { RECOVERY_COMMANDS, passwordProblem } from "../core/console-view.ts";
 import { versionLabel } from "../core/device-access-view.ts";
 import { createEndpoints } from "../core/endpoints.ts";
 import { lazyLoad } from "../core/feedback.ts";
+import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
 import { prefetchOnIntent } from "../core/prefetch.ts";
@@ -97,12 +98,20 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const authStatus = api.authStatus();
   authStatus.catch(() => undefined); // answered at the end of startApp
   const tr = new Translator<MessageKey>(initialLocale, await DICTIONARIES[initialLocale]());
+  // The first panel request and its words run together. A locale switch waits for this dictionary too.
+  const panels: Partial<Record<Locale, PanelWords>> = {};
+  let panelsRequested = false;
+  const panelWords = async (locale: Locale): Promise<void> => {
+    panelsRequested = true;
+    panels[locale] ??= await (locale === "en" ? import("../i18n/panels-en.ts") : import("../i18n/panels-zh-CN.ts"));
+  };
   const settingsWords: Partial<Record<Locale, SettingsDictionary>> = {};
   let settingsRequested = false;
   const switchLocale = async (locale: Locale): Promise<void> => {
     if (!tr.has(locale)) tr.add(locale, await DICTIONARIES[locale]());
     // Let an open dialog redraw only once both its words and the page's are available.
     if (settingsRequested) settingsWords[locale] ??= await SETTINGS_WORDS[locale]();
+    if (panelsRequested) await panelWords(locale);
     tr.setLocale(locale);
   };
   const store = new Store();
@@ -114,6 +123,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   }, 1000);
 
   const ctx: AppContext = {
+    panel: async module => (await Promise.all([module, panelWords(tr.locale)]))[0],
+    get words() { return panels[tr.locale]!; },
     tr,
     t: (key, params) => tr.t(key, params),
     store,
@@ -147,13 +158,13 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   // upgraded daemon no longer serves to a tab left open) says so, and the next click loads it again
   const lazy = <T>(load: () => Promise<T>): (() => Promise<T>) => lazyLoad(load, () => ctx.toast(tr.t("err.reload_after_update"), "error"));
   const ignore = (): undefined => undefined;
-  const loadAppearance = lazy(() => import("./appearance.ts").then((m) => m.mountAppearance(ctx, switchLocale)));
+  const loadAppearance = lazy(() => ctx.panel(import("./appearance.ts")).then((m) => m.mountAppearance(ctx, switchLocale)));
   const loadAlerts = lazy(() => import("./alerts.ts").then((m) => m.mountAlerts(ctx)));
   const openAlerts = (): void => {
     void loadAlerts().then((panel) => panel.open(), ignore);
   };
-  const loadControls = lazy(() => import("./controls.ts").then((m) => m.mountControls(ctx)));
-  const loadMcpGuide = lazy(() => import("./mcp-guide.ts").then((m) => m.mountMcpGuide(ctx)));
+  const loadControls = lazy(() => ctx.panel(import("./controls.ts")).then((m) => m.mountControls(ctx)));
+  const loadMcpGuide = lazy(() => ctx.panel(import("./mcp-guide.ts")).then((m) => m.mountMcpGuide(ctx)));
   const loadSettingsChunk = () => Promise.all([import("./settings.ts"), SETTINGS_WORDS[tr.locale]()]);
   const loadSettings = lazy(async () => {
     settingsRequested = true;

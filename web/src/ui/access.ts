@@ -21,7 +21,7 @@ import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, preview
 import { DASH } from "../core/format.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { maskValue } from "../core/privacy.ts";
-import { ACCESS_ERRORS, ACCESS_TEXT, type AccessTextKey } from "../i18n/access.ts";
+import type { AccessTextKey } from "../i18n/access.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { sensitive } from "./sensitive.ts";
@@ -38,7 +38,7 @@ import { helpMark } from "./help.ts";
 type T = (key: AccessTextKey, params?: MessageParams) => string;
 
 function texts(ctx: AppContext): T {
-  return (key, params) => interpolate(ctx.tr.template(ACCESS_TEXT[ctx.tr.locale], key, params), params);
+  return (key, params) => interpolate(ctx.tr.template(ctx.words.access, key, params), params);
 }
 
 function hosts(ctx: AppContext): ReadonlyArray<TerminalHostEntry> {
@@ -52,7 +52,7 @@ function labelFor(ctx: AppContext, mac: string, fallback = ""): string {
 }
 
 function describe(ctx: AppContext, err: unknown): string {
-  return err instanceof AccessPlanError ? ACCESS_ERRORS[ctx.tr.locale][err.code] : ctx.describeError(err);
+  return err instanceof AccessPlanError ? ctx.words.accessErrors[err.code] : ctx.describeError(err);
 }
 
 function applied(ctx: AppContext, res: AccessControlChangeResponse): void {

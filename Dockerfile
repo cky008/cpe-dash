@@ -13,7 +13,7 @@ COPY tsconfig.json tsconfig.web.json ./
 COPY src ./src
 COPY web ./web
 COPY locales ./locales
-COPY scripts/build-web.ts scripts/brand.ts scripts/brand-icon.ts scripts/operation-routes.ts scripts/web-app.ts ./scripts/
+COPY scripts/build-web.ts scripts/brand.ts scripts/brand-icon.ts scripts/demo-protocols.ts scripts/operation-routes.ts scripts/web-app.ts ./scripts/
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 # The type declarations (.d.ts) are for code importing the package, never for the running daemon
 RUN npm run build && find dist -name '*.d.ts' -delete

@@ -4,7 +4,7 @@ import { FIVE_G_KEYS, type LimitUnit, MODE_KEYS, alertPercent, apnForm, apnTakes
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { driverFamilyOf } from "../core/lock-form.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
-import { CELLULAR_TEXT, type CellularTextKey } from "../i18n/cellular.ts";
+import type { CellularTextKey } from "../i18n/cellular.ts";
 import type { AppContext, ConfirmOptions } from "./context.ts";
 import { type Child, h, icon } from "./dom.ts";
 import { withHelp } from "./help.ts";
@@ -35,7 +35,7 @@ const choice = <V extends string>(options: ReadonlyArray<readonly [V, string]>, 
 };
 
 export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confirm): { render(open: ReadonlyArray<CellularWriteFeature>): void } {
-  const t = (key: CellularTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(CELLULAR_TEXT[ctx.tr.locale], key, params), params);
+  const t = (key: CellularTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(ctx.words.cellular, key, params), params);
   // What happens if a change cuts the internet: put back after 3 minutes, unless the router does not say whether it is connected
   const rollback = (): string => t(reportsConnection(ctx.store.state.telemetry) ? "rollback" : "rollback_blind");
   let cellular: CellularSettingsSnapshot | null = null;

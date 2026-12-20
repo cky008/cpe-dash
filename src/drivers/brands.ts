@@ -1,3 +1,4 @@
+import { LoginMethodError } from "../session-errors.ts";
 import type { DriverFamily } from "../router-family.ts";
 import { DriverCpeClient, type DriverCpeClientOptions, type DriverProtocol } from "./client.ts";
 
@@ -13,7 +14,12 @@ const brandProtocols = (): Promise<typeof import("./brand-protocols.ts")> => (lo
 
 /** A brand's protocol whose module loads on first use (once; every later call uses the same). */
 function onDemand(family: DriverFamily): DriverProtocol {
-  const protocol = async (): Promise<DriverProtocol> => (await brandProtocols()).BRAND_PROTOCOLS[family];
+  const protocol = async (): Promise<DriverProtocol> => {
+    const driver = (await brandProtocols()).BRAND_PROTOCOLS[family];
+    // The static demo ships only drivers for the routers a visitor can select.
+    if (!driver) throw new LoginMethodError("There is no simulated router for this brand.");
+    return driver;
+  };
   return {
     family,
     detect: async (http) => (await protocol()).detect(http),

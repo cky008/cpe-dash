@@ -4,6 +4,7 @@ import type { MessageParams, Translator } from "../core/i18n.ts";
 import type { KeyValueStorage, Preferences } from "../core/prefs.ts";
 import type { PrivacyState } from "../core/privacy.ts";
 import type { Store } from "../core/store.ts";
+import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 
 export type { ToastTone };
@@ -21,6 +22,9 @@ export interface ConfirmOptions {
 
 /** Services every view receives; views never reach for globals. */
 export interface AppContext {
+  /** Load a panel and its language together before mounting. */
+  panel<T>(module: Promise<T>): Promise<T>;
+  readonly words: PanelWords;
   tr: Translator<MessageKey>;
   /** A function, not a method: views hand it on unbound (`rows(state, ctx.t)`). */
   t: (key: MessageKey, params?: MessageParams) => string;

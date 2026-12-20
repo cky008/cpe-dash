@@ -1,7 +1,7 @@
 import { AGENT_TOKEN_DAYS, agentTokenName } from "../core/console-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { DESKTOP_EXTENSION_URL, agentPrompt, claudeCodeCommand, maskToken, mcpEndpoint, mcpJsonConfig, tokenOrPlaceholder } from "../core/mcp-setup.ts";
-import { MCP_GUIDE_TEXT, type McpGuideTextKey } from "../i18n/mcp-guide.ts";
+import type { McpGuideTextKey } from "../i18n/mcp-guide.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
@@ -20,7 +20,7 @@ interface Snippet {
  */
 export function mountMcpGuide(ctx: AppContext): { open(): void } {
   const dialog = byId<HTMLDialogElement>("mcpDialog");
-  const t = (key: McpGuideTextKey, params?: MessageParams): string => interpolate(MCP_GUIDE_TEXT[ctx.tr.locale][key], params);
+  const t = (key: McpGuideTextKey, params?: MessageParams): string => interpolate(ctx.words.guide[key], params);
   let token = "";
 
   const snippets: Snippet[] = [

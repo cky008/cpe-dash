@@ -17,7 +17,8 @@ import {
   themeScheme,
 } from "../core/prefs.ts";
 import { type ThemeChoice, type ThemeSlot, chooseTheme, currentSlot, selectedTheme, setFollowSystem, switchCustomScheme, themeGroups } from "../core/theme-choice.ts";
-import { ACCENT_NAMES, APPEARANCE_TEXT, type AppearanceTextKey, FAMILY_NAMES, THEME_NAMES } from "../i18n/appearance.ts";
+import type { AppearanceTextKey } from "../i18n/appearance.ts";
+import { ACCENT_NAMES, THEME_NAMES, FAMILY_NAMES } from "../i18n/theme-names.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { applyTheme, systemIsDark } from "./theme.ts";
@@ -42,7 +43,7 @@ type CustomField = (typeof CUSTOM_FIELDS)[number];
 /** The appearance dialog (a lazy chunk); `theme.ts` keeps the page in sync with the preferences. */
 export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) => Promise<void>): { open(): void } {
   const dialog = byId<HTMLDialogElement>("appearanceDialog");
-  const t = (key: AppearanceTextKey, params?: MessageParams): string => interpolate(APPEARANCE_TEXT[ctx.tr.locale][key], params);
+  const t = (key: AppearanceTextKey, params?: MessageParams): string => interpolate(ctx.words.appearance[key], params);
   let slot: ThemeSlot = currentSlot(systemIsDark());
 
   const save = (changes: Partial<Preferences>): void => {

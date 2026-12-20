@@ -1457,6 +1457,8 @@ describe("the console in a browser", () => {
     const english = await loaded();
     assert.match(english, /tab_general:"General"/);
     assert.doesNotMatch(english, /tab_general:"常规"/);
+    assert.match(english, /fw_block:"Block internet"/);
+    assert.doesNotMatch(english, /fw_block:"断外网"/, "inactive panel language stays off the network");
     await closeDialogs(page);
     await page.click('[data-action="toggle-locale"]');
     await page.waitUntil("document.documentElement.lang === 'zh-CN'", "Chinese");
@@ -1465,6 +1467,7 @@ describe("the console in a browser", () => {
     await page.click('#settingsDialog nav button[aria-label="常规"]');
     await page.waitUntil(`document.querySelector('[data-sms-forwarding="general"]')?.textContent.includes("短信转发")`, "translated forwarding");
     assert.match(await loaded(), /tab_general:"常规"/);
+    assert.match(await loaded(), /fw_block:"断外网"/);
     await closeDialogs(page);
   });
 

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { type BuildOptions, type Plugin, build } from "esbuild";
+import { DEMO_PROTOCOLS_PLUGIN } from "./demo-protocols.ts";
 import { DEMO_OPERATIONS_PLUGIN, OPERATION_ROUTES_PLUGIN } from "./operation-routes.ts";
 import { injectBrand, readBrandMark } from "./brand.ts";
 import { appIconFiles, webManifest } from "./web-app.ts";
@@ -38,7 +39,7 @@ const DEMO_CSP =
  * final-7's, when the owner raised the limit to 490, 490.1 KiB with the fixes of the 2026-11 audits under way and
  * about 511 KiB once they are in, so the limit was 520; signing in with linked accounts (GitHub, Cloudflare Access,
  * OpenID Connect) and its settings brought the console to 223.8 KiB and the demo to 522.2 KiB, and the owner let the
- * limits go to 232 and 528; the other brands' drivers loaded on demand: each brand FengSui learns adds its driver here).
+ * limits go to 232 and 528; other brands load on demand, with just the simulated ones in the demo).
  */
 // The zWRT radio, neighbor and APN additions for #45 bring the Linux demo to 528.8 KiB. Writing an SMS on one
 // Telegram card and judging one-time codes by their own wording bring it to 536.9 KiB, and the owner let the limit go
@@ -89,7 +90,7 @@ const ESBUILD_COMMON: BuildOptions = {
   charset: "utf8",
   logLevel: "warning",
   // The REST client's routes as a constant: the operation registry's words stay out of the console
-  plugins: DEMO ? [OPERATION_ROUTES_PLUGIN, DEMO_OPERATIONS_PLUGIN, DEMO_NODE_PLUGIN] : [OPERATION_ROUTES_PLUGIN],
+  plugins: DEMO ? [OPERATION_ROUTES_PLUGIN, DEMO_OPERATIONS_PLUGIN, DEMO_PROTOCOLS_PLUGIN, DEMO_NODE_PLUGIN] : [OPERATION_ROUTES_PLUGIN],
   // The globals the services find in Node (Buffer, process, a Response that keeps Set-Cookie)
   ...(DEMO ? { inject: [path.join(DEMO_NODE, "globals.ts")] } : {}),
 };
@@ -106,7 +107,7 @@ async function bundleBoot(): Promise<string> {
  * The app as ES modules with code splitting: the SMS centre, controls drawer and cell-lock form are
  * separate chunks loaded on first use. Returns the entry URL and every emitted file.
  */
-type ChunkRole = "eager" | "locale" | "settings-locale" | "lazy";
+type ChunkRole = "eager" | "locale" | "settings-locale" | "panels-locale" | "lazy";
 
 /**
  * esbuild keeps a chunk for a shared module even when tree shaking leaves nothing of it in the console (the
@@ -156,9 +157,10 @@ async function bundleApp(): Promise<{ entryUrl: string; preloadUrls: string[]; f
   for (const file of result.outputFiles ?? []) {
     const name = path.basename(file.path);
     const key = path.relative(ROOT, file.path);
-    // One dictionary loads with the page, another in the same language with Settings.
+    // The page, its panels and Settings each load just one language.
     const entry = outputs[key]?.entryPoint;
     const role: ChunkRole = eager.has(key) ? "eager"
+      : /\/i18n\/panels-(?:en|zh-CN)\.ts$/.test(entry ?? "") ? "panels-locale"
       : /\/i18n\/settings-(?:en|zh-CN)\.ts$/.test(entry ?? "") ? "settings-locale"
       : /\/i18n\/(?:en|zh-CN)\.ts$/.test(entry ?? "") ? "locale" : "lazy";
     // A request for nothing: find the module that left it (metafile inputs) and keep its import out
@@ -226,17 +228,19 @@ async function buildOnce(): Promise<void> {
   let firstPaint = report("index.html", html, "eager") + report(path.basename(urls["{{BOOT_JS}}"]), bootJs, "eager") + report(path.basename(urls["{{APP_CSS}}"]), appCss, "eager");
   let largestLocale = 0;
   let largestSettingsLocale = 0;
+  let largestPanelsLocale = 0;
   let lazy = 0;
   for (const file of app.files) {
     const gz = report(file.name, file.text, file.role);
     if (file.role === "eager") firstPaint += gz;
     else if (file.role === "locale") largestLocale = Math.max(largestLocale, gz);
+    else if (file.role === "panels-locale") largestPanelsLocale = Math.max(largestPanelsLocale, gz);
     else if (file.role === "settings-locale") largestSettingsLocale = Math.max(largestSettingsLocale, gz);
     else lazy += gz;
   }
   // Count the larger language at each stage, even if a different one is larger for Settings.
   firstPaint += largestLocale;
-  lazy += largestSettingsLocale;
+  lazy += largestSettingsLocale + largestPanelsLocale;
   const note = firstPaint * 1024 <= GZIP_TARGET_BYTES ? "within" : "above";
   console.log(
     `  first paint ${firstPaint.toFixed(1)} KiB gzip incl. one language (${note} the ${GZIP_TARGET_BYTES / 1024} KiB target) + ${lazy.toFixed(1)} KiB on demand; built in ${Date.now() - started} ms -> ${path.relative(ROOT, OUT)}`

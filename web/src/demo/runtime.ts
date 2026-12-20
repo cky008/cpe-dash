@@ -1,7 +1,7 @@
 import { loadConfig } from "../../../src/config.ts";
 import { ConsoleSettings } from "../../../src/console-settings.ts";
 import { StorageCipher } from "../../../src/encrypted-file.ts";
-import type { RouterFamily } from "../../../src/router-family.ts";
+import type { DemoFamily } from "./brand-protocols.ts";
 import { type FengSuiServices, assembleServices } from "../../../src/services.ts";
 import { DemoTransport } from "./transport.ts";
 import { TICK_MS, backfillHistory } from "./world.ts";
@@ -57,7 +57,7 @@ export interface DemoRuntime {
   stop(): Promise<void>;
 }
 
-function routerOf(world: DemoWorld, opts: DemoWorldOptions): { router: DemoRouter; url: string; family: RouterFamily } {
+function routerOf(world: DemoWorld, opts: DemoWorldOptions): { router: DemoRouter; url: string; family: DemoFamily } {
   if (world === "other") return { router: createUnverifiedDemoRouter(opts), url: "http://192.168.8.1", family: "huawei" };
   if (world === "zte") return { router: createZteDemoRouter(opts), url: ZTE_DEMO_URL, family: "zte-goform" };
   if (world === "dlink") return { router: createDlinkDemoRouter(opts), url: DLINK_DEMO_URL, family: "dlink" };

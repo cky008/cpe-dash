@@ -29,7 +29,7 @@ export function mountTopology(ctx: AppContext): void {
   let showOffline = false;
   let accessPanel: Promise<{ open(): void }> | null = null;
   let access: (typeof import("./access.ts"))["topologyAccess"] | null = null;
-  const accessModule = () => import("./access.ts");
+  const accessModule = () => ctx.panel(import("./access.ts"));
   let agoLabel: HTMLElement | null = null;
   /** Lease cells to tick each second, with their expiry instant. */
   let leaseCells: Array<{ el: HTMLElement; expiresAtMs: number }> = [];
