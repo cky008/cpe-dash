@@ -10,7 +10,9 @@ export class LanRouter {
   ip = { deny: "", allow: "", mode: 0 };
 
   get(path: string): string | undefined {
-    if (path === "/config/global/config.xml") return "<config><systemlog_enabled>1</systemlog_enabled></config>";
+    if (path === "/config/global/config.xml") return "<config><systemlog_enabled>1</systemlog_enabled>" +
+      "<advanceset><security><lanipfilter>lanipfilter</lanipfilter><macfilter>macfilter</macfilter><virtualserver>virtualserver</virtualserver>" +
+      "<sipalgsettings>sipalgsettings</sipalgsettings><upnp>upnp</upnp><urlfilter>urlfilter</urlfilter></security></advanceset></config>";
     const data = this.read(path);
     if (data !== undefined) return "<response>" + data + "</response>";
     return undefined;

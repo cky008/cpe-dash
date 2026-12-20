@@ -1,4 +1,4 @@
-import { logMenu } from "../../device-profile.ts";
+import { globalMenu } from "../../device-profile.ts";
 import { readSip, readPortForwards, readSecurityRules } from "./security-rules.ts";
 import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
@@ -9,7 +9,7 @@ import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { ROUTER_LOG, parseRouterLog, UPNP_MAPPINGS, parseUpnpMappings, DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
 import { SECURITY_FEATURES } from "../../protocols/hilink/network-rules.ts";
-import { getXmlTag } from "../../protocols/hilink/xml.ts";
+import { readTableXml } from "../../protocols/hilink/table-xml.ts";
 import { CpeApiError } from "../../session-errors.ts";
 
 /** A missing section must not take its neighbouring read away. */
@@ -28,16 +28,21 @@ async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
   return { section: "dhcp", pool, reservations };
 }
 
+function singleSwitch(xml: string, key: string): string | undefined {
+  const values = readTableXml(xml)?.children.filter(field => field.tag === key);
+  return values?.length === 1 && !values[0]?.children.length ? values[0]?.text : undefined;
+}
+
 export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection): Promise<LanSettings | null> {
   switch (section) {
     case "routerLog": {
-      const flags = logMenu(await optional(session, "/config/global/config.xml"));
+      const flags = globalMenu(await optional(session, "/config/global/config.xml"))?.filter(item => item.path === "systemlog_enabled");
       if (flags?.length !== 1 || flags[0]?.raw.trim() !== "1") return null;
       return parseRouterLog(await optional(session, ROUTER_LOG));
     }
     case "upnpMappings": {
-      if (getXmlTag(await optional(session, SECURITY_FEATURES), "upnp_portmapping_display") !== "1") return null;
-      const status = getXmlTag(await optional(session, "/api/security/upnp"), "UpnpStatus");
+      if (singleSwitch(await optional(session, SECURITY_FEATURES), "upnp_portmapping_display") !== "1") return null;
+      const status = singleSwitch(await optional(session, "/api/security/upnp"), "UpnpStatus");
       if (status === "0") return { section, enabled: false, entries: [] };
       if (status !== "1") return null;
       const entries = parseUpnpMappings(await optional(session, UPNP_MAPPINGS));

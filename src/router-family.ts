@@ -123,6 +123,9 @@ export function unnamedModel(family: RouterFamily): string | null {
   return ROUTER_FAMILY_FACTS[family].unnamedModel ?? null;
 }
 
+/** Recognised entries in the HiLink security menu, independent of the switches inside each page. */
+export const SECURITY_MENU = ["macfilter", "lanipfilter", "virtualserver", "sipalgsettings", "upnp", "urlfilter"] as const;
+
 /** An endpoint of the identification probe that answered, with these tags in its answer (names only, never values). */
 export interface ProbeAnswer {
   path: string;
@@ -137,6 +140,8 @@ export interface ProbeSign {
   all?: ReadonlyArray<ProbeAnswer>;
   any?: ReadonlyArray<ProbeAnswer>;
   lteBands?: true;
+  /** A known security menu can hide an endpoint that still answers. Older layouts retain their endpoint checks. */
+  menu?: (typeof SECURITY_MENU)[number];
   /** An allowlisted module switch: 1 enables the write, 0 explicitly disables it. */
   enabledSwitch?: { path: string; tag: string };
 }
@@ -186,11 +191,11 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     // What each generic write reads back, or for a write-only endpoint the module it belongs to (protocol spec A.11, A.12)
     lan: {
       dhcp: { any: [{ path: "/api/dhcp/settings" }, { path: "/api/dhcp/static-addr-info" }] },
-      ipFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }] },
-      domainFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }] },
-      portForward: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }] },
-      upnpMappings: { enabledSwitch: { path: "/api/security/feature-switch", tag: "upnp_portmapping_display" }, all: [{ path: "/api/security/upnp", tags: ["UpnpStatus"] }] },
-      sipAlg: { all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
+      ipFilter: { menu: "lanipfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }] },
+      domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }] },
+      portForward: { menu: "virtualserver", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }] },
+      upnpMappings: { menu: "upnp", enabledSwitch: { path: "/api/security/feature-switch", tag: "upnp_portmapping_display" }, all: [{ path: "/api/security/upnp", tags: ["UpnpStatus"] }] },
+      sipAlg: { menu: "sipalgsettings", all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
       routerLog: { enabledSwitch: { path: "/config/global/config.xml", tag: "systemlog_enabled" } },
     },
     probe: {
@@ -210,11 +215,11 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       wifi: { all: [{ path: "/api/wlan/wlandbho" }] },
       antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
       dhcpReservation: { all: [{ path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask", "DhcpStatus"] }, { path: "/api/dhcp/static-addr-info" }, { path: "/api/system/HostInfo" }] },
-      ipFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }, { path: "/api/system/HostInfo" }] },
-      domainFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }, { path: "/api/system/HostInfo" }] },
-      portForward: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }, { path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask"] }] },
-      sipAlg: { all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
-      firewallMacFilter: { enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },
+      ipFilter: { menu: "lanipfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }, { path: "/api/system/HostInfo" }] },
+      domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }, { path: "/api/system/HostInfo" }] },
+      portForward: { menu: "virtualserver", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }, { path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask"] }] },
+      sipAlg: { menu: "sipalgsettings", all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
+      firewallMacFilter: { menu: "macfilter", enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },
       accessControl: { all: [{ path: "/api/wlan/multi-macfilter-settings-ex", tags: ["enable", "wifimacfilterstatus"] }, { path: "/api/system/HostInfo" }] },
       // `device/control` is in the module of `device/information`
       reboot: { all: [{ path: "/api/device/information" }] },

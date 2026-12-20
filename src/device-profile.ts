@@ -1,7 +1,7 @@
 import type { LanSection } from "./lan-settings.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { type DeviceVerification, deviceVerification, isUnsupportedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
-import { type ProbeAnswer, type ProbeSign, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
+import { type ProbeAnswer, type ProbeSign, SECURITY_MENU, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
 import { hexToBands, isAllBands64 } from "./band-mask.ts";
 import { DEVICE_FEATURES, type DeviceFeature, type ReadSection, type StatusReadFeature, WRITE_FEATURES, type WriteFeature, featureRecord } from "./features.ts";
 
@@ -340,8 +340,8 @@ export function isResponseDocument(body: string): boolean {
   return /^<response[\s/>]/.test(text);
 }
 
-/** Keep just the system-log menu switch. No router log or other configuration goes in a probe. */
-export function logMenu(body: string): StructureLeaf[] | null {
+/** Keep only known display bits. No log text, URLs or labels go into the report. */
+export function globalMenu(body: string): StructureLeaf[] | null {
   let text = body.trim();
   if (text.startsWith("<?xml")) {
     const end = text.indexOf("?>");
@@ -350,7 +350,16 @@ export function logMenu(body: string): StructureLeaf[] | null {
   }
   if (!/^<config[\s>]/.test(text) || !text.endsWith("</config>")) return null;
   const { leaves, truncated } = readStructure(text);
-  return truncated ? null : leaves.filter(item => item.path === "systemlog_enabled");
+  if (truncated) return null;
+  const flags = leaves.filter(item => item.path === "systemlog_enabled");
+  for (const tag of SECURITY_MENU) {
+    for (const item of leaves) {
+      if (!("." + item.path).endsWith(".advanceset.security." + tag)) continue;
+      const name = item.raw.trim();
+      flags.push({ path: "security." + tag, raw: name === tag || name === "1" ? "1" : "0" });
+    }
+  }
+  return flags;
 }
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
@@ -399,7 +408,7 @@ function allowedValue(endpoint: DeviceProbePath, tag: string, text: string): str
   const leaf = tag.toLowerCase();
   if (IDENTITY_PATHS.has(endpoint) && IDENTITY_VALUE_TAGS.has(leaf)) return inertText(text);
   const number = text.trim();
-  if (endpoint === "/config/global/config.xml") return leaf === "systemlog_enabled" && /^[01]$/.test(number) ? number : null;
+  if (endpoint === "/config/global/config.xml") return (leaf === "systemlog_enabled" || leaf.startsWith("security.")) && /^[01]$/.test(number) ? number : null;
   if (endpoint === "/api/security/feature-switch") return leaf === "upnp_portmapping_display" && /^[01]$/.test(number) ? number : null;
   if (endpoint === "/api/user/state-login") return leaf === "password_type" && /^\d{1,2}$/.test(number) ? number : null;
   return SWITCH_PATHS.has(endpoint) && /^\d{1,2}$/.test(number) ? number : null;
@@ -473,7 +482,7 @@ export async function probeDevice(
       return;
     }
     if (path === "/config/global/config.xml") {
-      const flags = logMenu(body);
+      const flags = globalMenu(body);
       endpoints.push({ path, state: flags ? "supported" : "unknown", code: null });
       const fields = observeFields(flags ?? [], (tag, text) => allowedValue(path, tag, text));
       observations.push({ path, format: flags ? "xml" : null, fields, truncated: false });
@@ -592,8 +601,13 @@ function signReader(probe: DeviceProbeResult): (sign: ProbeSign) => EndpointStat
     return answered(path) && tags.every((tag) => seen.has(tag.toLowerCase()));
   };
   const holds = (sign: ProbeSign): boolean => (sign.all ?? []).every(has) && (sign.any === undefined || sign.any.some(has)) && (sign.lteBands !== true || (probe.lteBands?.length ?? 0) > 0);
+  const menu = probe.observations.find(o => o.path === "/config/global/config.xml")?.fields.filter(field => field.tag.startsWith("security."));
   return (sign: ProbeSign): EndpointState => {
     if (!holds(sign)) return "unknown";
+    if (sign.menu && menu?.length) {
+      const field = menu.find(item => item.tag === "security." + sign.menu);
+      if (field?.count !== 1 || field.value !== "1") return "unsupported";
+    }
     const flag = sign.enabledSwitch;
     if (!flag) return "supported";
     if (!answered(flag.path)) return "unknown";

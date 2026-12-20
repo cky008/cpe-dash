@@ -213,6 +213,28 @@ describe("LAN panels", () => {
     }
   });
 
+  it("honours a recognised security menu even if an endpoint answers for a hidden feature", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    const security = "/config/global/config.xml";
+    for (const [yes, no] of [["ipFilter", "domainFilter"], ["sipAlg", "portForward"]] as const) {
+      const tag = yes === "ipFilter" ? "lanipfilter" : "sipalgsettings";
+      const menu = "<config><advanceset><security><" + tag + ">" + tag + "</" + tag + ">" +
+        "<urlfilter>0</urlfilter><unknown>Desk</unknown></security></advanceset></config>";
+      const sample = { ...B535, ...LAN_ANSWERS, "/api/system/HostInfo": "[]", [security]: menu };
+      const probe = await probeDevice(fakeSession(sample), { nowIso: NOW, origin: "startup" });
+      device.noteProbe(probe);
+      assert.equal(device.writeState(yes), "enabled");
+      assert.ok(device.lanSections.includes(yes));
+      assert.equal(device.writeState(no), "unsupported");
+      assert.ok(!device.lanSections.includes(no));
+      assert.doesNotMatch(JSON.stringify(probe.observations.find(r => r.path === security)), /Desk|unknown/);
+    }
+    const fallback = fakeSession({ ...B535, ...LAN_ANSWERS, "/api/system/HostInfo": "[]", [security]: "<config><other/></config>" });
+    device.noteProbe(await probeDevice(fallback, { nowIso: NOW, origin: "startup" }));
+    assert.equal(device.writeState("ipFilter"), "enabled", "an unrecognised layout is not evidence that a feature is hidden");
+  });
+
   it("uses only the explicit router log menu flag during discovery and never requests the log itself", async () => {
     const device = new DeviceAccess();
     device.see("B535-232", null);

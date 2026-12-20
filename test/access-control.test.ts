@@ -509,6 +509,14 @@ describe("port forwarding in a single session", () => {
 
 describe("on-demand UPnP list", () => {
   const path = "/api/ntwk/lan_upnp_portmapping";
+  it("does not fetch ports if a live display flag or switch becomes ambiguous", async () => {
+    for (const [endpoint, tag] of [["/api/security/feature-switch", "upnp_portmapping_display"], ["/api/security/upnp", "UpnpStatus"]]) {
+      const body = "<response><" + tag + ">1</" + tag + "><" + tag + ">0</" + tag + "></response>";
+      const { run, cpe } = setup(p => p === endpoint ? { body } : undefined, true);
+      assert.equal(await run(s => fetchLanSettings(s, "upnpMappings")), null);
+      assert.equal(cpe.count(path), 0);
+    }
+  });
   it("checks menu visibility and the live switch before reading any ports, and never opens a port", async () => {
     const { cpe, run } = setup(undefined, true);
     const open = await run(s => fetchLanSettings(s, "upnpMappings"));
