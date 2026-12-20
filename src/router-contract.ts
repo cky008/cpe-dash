@@ -134,6 +134,12 @@ export interface RollbackRequest {
   kind?: "band" | "cell";
   /** The lock state FengSui holds now (a lock queued before the rollback may have replaced the one it is for). */
   currentLock(): PersistedLockState;
+  /**
+   * Told by a rollback that took part of the locks off before the router refused a write: what is left on
+   * the router. The rollback still fails with the router's own error (its code, and that the router
+   * answered, still count) and is tried again; the caller keeps what is left as the watched lock's state.
+   */
+  partlyUndone?(left: PersistedLockState): void;
 }
 
 /**

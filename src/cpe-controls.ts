@@ -16,7 +16,6 @@ import type {
   FiveGMode,
 } from "./cellular.ts";
 import { simSlotLabel } from "./cellular.ts";
-import { partialRollbackOf } from "./partial-rollback.ts";
 import {
   type AntennaModeName,
   type BandLockCommand,
@@ -36,7 +35,7 @@ import { UssdAgentGuard } from "./ussd-agent-guard.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
-import type { ControlSummary, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
+import type { ControlSummary, RollbackRequest, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 
@@ -198,20 +197,32 @@ export class CpeControlService {
    * Broadcasts only when it wrote.
    */
   async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell"): Promise<WanRepairOutcome> {
+    // What a rollback that failed part-way left on the router, as it told us
+    const undone: { left: PersistedLockState | null } = { left: null };
+    const request: RollbackRequest = {
+      lockUpdatedAtIso,
+      restore,
+      ...(kind ? { kind } : {}),
+      currentLock: () => this.getPersistedLockState(),
+      partlyUndone: (state) => {
+        undone.left = state;
+      },
+    };
     try {
-      return await this.#backend.rollBackLocks({ lockUpdatedAtIso, restore, ...(kind ? { kind } : {}), currentLock: () => this.getPersistedLockState() }, (outcome, restored) =>
+      return await this.#backend.rollBackLocks(request, (outcome, restored) =>
         outcome.applied && outcome.lockState ? this.#commitLockState(outcome.lockState, summaryOf(restored ? "controls.auto_restore_applied" : "controls.auto_unlock_applied")) : null
       );
     } catch (err) {
       // Part of the locks came off: the state says what is left, still as the watched lock, so the next try goes ahead
-      const left = partialRollbackOf(err);
-      if (left !== null && this.getPersistedLockState().updatedAtIso === lockUpdatedAtIso) {
-        this.stateStore.update({ lockState: { ...left, updatedAtIso: lockUpdatedAtIso } });
+      const partial = undone.left;
+      if (partial !== null && this.getPersistedLockState().updatedAtIso === lockUpdatedAtIso) {
+        this.stateStore.update({ lockState: { ...partial, updatedAtIso: lockUpdatedAtIso } });
         void this.stateStore.flushAsync().catch(() => undefined);
       }
       throw err;
     }
   }
+
 
   /** Automatic reconnect (`WAN_AUTO_RECONNECT_AFTER_MIN`), guarded like `rollBackLocks`. Never a reboot. */
   async reconnectWan(): Promise<WanRepairOutcome> {
