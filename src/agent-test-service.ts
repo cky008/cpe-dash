@@ -10,7 +10,7 @@ import {
   type AgentTestStillOn,
   agentTestCovered,
   agentTestPassed,
-  agentTestPermissions,
+  selectedTestPermissions,
   agentTestPlan,
   agentTestReminderDueMs,
   agentTestStillOn,
@@ -130,8 +130,7 @@ export class AgentTestService {
     if (request.tokenId !== undefined && request.tokenId !== null) {
       const choice = typeof request.tokenId === "string" ? plan.tokens.find((entry) => entry.id === request.tokenId) : undefined;
       if (!choice) throw new CpeControlValidationError("That token cannot be given what the test needs (it may have it already, have expired or been revoked)");
-      const needed = agentTestPermissions(sms);
-      token = { id: choice.id, name: choice.name, added: choice.missing.filter((permission) => needed.includes(permission)) };
+      token = { id: choice.id, name: choice.name, added: selectedTestPermissions(choice.missing, sms) };
     }
 
     const nowIso = new Date(this.#now()).toISOString();

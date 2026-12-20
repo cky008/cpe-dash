@@ -1,5 +1,5 @@
-import type { AccessControlSnapshot, AccessRequestContext, TimeRulesState } from "../../access-control.ts";
-import type { TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "../../access-plan.ts";
+import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "../../access-control.ts";
+import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "../../access-plan.ts";
 import { type ApnRestore, type CellularSettingsSnapshot, type DataLimitSetting, FIVE_G_OPTION, type FiveGMode, type LinkChange, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, type SimSlotRef, type UssdAnswer, type UssdRequest } from "../../cellular.ts";
 import { type GenericBandTargets, assertOneCell, validateGenericBandLock } from "../../control-input.ts";
 import {
@@ -60,7 +60,7 @@ import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
 import { genericLockState } from "../lock-state.ts";
-import { applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
+import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
 import type { LockBandCheck, NetModeKeep } from "./band-lock.ts";
 import {
   applyBandLock,
@@ -187,7 +187,9 @@ export class HilinkRouterSession implements RouterSession {
 
   /** The Wi-Fi MAC filter and the internet time rules (3 GETs). */
   readAccessControl(): Promise<AccessControlSnapshot> {
-    return fetchAccessControl(this.#session);
+    const device = this.#ctx.device;
+    const access = device.writeAccess("firewallMacFilter");
+    return fetchAccessControl(this.#session, device.confirmed && (access === "allowed" || access === "experimental"));
   }
 
   /**
@@ -603,6 +605,10 @@ export class HilinkRouterSession implements RouterSession {
 
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }> {
     return write.generic ? checkedAntennaMode(this.#session, write.check, mode) : updateAntennaMode(this.#session, mode);
+  }
+
+  setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult> {
+    return applyFirewallChange(this.#session, change, ctx, write.check);
   }
 
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {

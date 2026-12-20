@@ -404,7 +404,7 @@ export class FengSuiHttpServer {
 
     // 1. Streamable HTTP MCP Endpoint (`POST /mcp`)
     if (pathname === "/mcp") {
-      await this.#handleMcpHttp(req, res, method, bucketKey, rawHost, isHttps);
+      await this.#handleMcpHttp(req, res, method, bucketKey, rawHost, isHttps, clientIp);
       return;
     }
 
@@ -792,7 +792,8 @@ export class FengSuiHttpServer {
     method: string,
     bucketKey: string,
     validatedHost: string,
-    isHttps: boolean
+    isHttps: boolean,
+    clientIp: string
   ): Promise<void> {
     if (!this.#config.mcpHttpEnabled) {
       this.#sendJson(res, 404, {
@@ -908,7 +909,7 @@ export class FengSuiHttpServer {
           name: header("mcp-name"),
         },
         { permissions: mcpVerdict.identity.permissions }
-      )
+      ), clientIp
     );
     const rpcResponse = outcome.body;
     if (rpcResponse === null) {

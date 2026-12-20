@@ -1,7 +1,7 @@
 import { TOKEN_PERMISSIONS, type TokenPermission, permissionsForScope } from "./console-policy.ts";
 import type { FengSuiCore } from "./core.ts";
 import { gateRefuses } from "./device-access.ts";
-import { CONTROL_FEATURES, WRITE_FEATURES, type WriteFeature } from "./features.ts";
+import { CONTROL_FEATURES, featureRecord, WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { parseJsonSafeNullProto } from "./json-safe.ts";
 import { type AgentExperimentalOptions, CoreMcpTools } from "./mcp-core-tools.ts";
 import { MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO, decodeMcpHeaderValue, mcpNameOf } from "./mcp-headers.ts";
@@ -240,6 +240,10 @@ export class FengSuiMcpServer {
     const device = this.#scheduler.device;
     const op = toolOperation(tool.name);
     const actions = op === null ? [] : operationActions(op);
+    if (actions.some(action => featureRecord(CONTROL_FEATURES[action]).later)) {
+      const closed = actions.find(action => device.writes !== "experimental" && device.actionAccess(action) !== "allowed");
+      if (closed) return { definition: null, refused: CONTROL_FEATURES[closed], disabled: false };
+    }
     if (actions.length === 0 || device.writes !== "experimental") return { definition: tool, refused: null, disabled: false };
     const needs = actions.map((action) => ({ feature: CONTROL_FEATURES[action] as WriteFeature, access: device.actionAccess(action) }));
     const closed = needs.find((need) => gateRefuses(need.access)) ?? null;

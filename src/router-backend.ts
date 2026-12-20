@@ -1,5 +1,5 @@
-import type { AccessControlSnapshot, AccessRequestContext, TimeRulesState } from "./access-control.ts";
-import type { TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "./access-plan.ts";
+import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
+import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiFilterPlan, WifiMacFilterState } from "./access-plan.ts";
 import type {
   ApnChoice,
   ApnRestore,
@@ -139,6 +139,7 @@ export interface RouterBackend {
    * the router's state inside the session (the daemon's host and the requesting device are never cut
    * off) and read back.
    */
+  setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }>;
   /** Create, update or delete an internet time rule for one device. */
   manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<TimeRulesState>;
@@ -346,6 +347,10 @@ export class SessionBackend implements RouterBackend {
   setAntennaMode(mode: AntennaModeName, summary: ControlSummary): Promise<{ mode: AntennaModeName; rawCode: number }> {
     this.#driver.checkAntennaMode?.(mode);
     return this.#write("set_antenna_mode", (session, write) => session.setAntennaMode(mode, write), summary);
+  }
+
+  setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult> {
+    return this.#write("set_firewall_mac_filter", (session, write) => session.setFirewallMacFilter(change, ctx, write), summary);
   }
 
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {

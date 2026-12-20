@@ -184,7 +184,7 @@ describe("device profile: the probe", () => {
     // What the verified model's verification covers; the status reads and cellular settings came later, and count one by one
     const opened = new Set<string>(["roaming", "networkMode", "operatorSelect", "trafficReset"]);
     for (const feature of DEVICE_FEATURES) {
-      const later = isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
+      const later = feature === "firewallMacFilter" || isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
       const expected = feature === "ussd" ? { state: "unsupported", source: "none" } : later ? { state: "unknown", source: "none" } : { state: "supported", source: "verified" };
       assert.deepEqual(profile.capabilities.features[feature], expected, feature);
     }

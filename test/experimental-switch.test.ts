@@ -7,7 +7,7 @@ import { type FengSuiRuntimeStack, createFengSuiRuntime } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { ConsoleSettings, MAX_DISABLED_WRITES } from "../src/console-settings.ts";
 import { DeviceAccess, gateRefuses } from "../src/device-access.ts";
-import { CONTROL_FEATURES, WRITE_FEATURES, CELLULAR_WRITE_FEATURES, isCellularWriteFeature } from "../src/features.ts";
+import { CONTROL_FEATURES, WRITE_FEATURES, CELLULAR_WRITE_FEATURES, needsIndividualCheck } from "../src/features.ts";
 import { type DeviceProbeResult, type ProbeSession, probeDevice } from "../src/device-profile.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { type FamilySms, createCpeFamily } from "./helpers/cpe-family.ts";
@@ -196,7 +196,8 @@ describe("experimental switch: what each write is on a router", () => {
     h168.noteProbe(await probeOf("H168-383"));
     // Nothing is switched off on a verified model, whatever a list says
     h168.setDisabledWrites([{ model: "H168-383", feature: "reboot" }]);
-    assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => !isCellularWriteFeature(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
+    assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => !needsIndividualCheck(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
+    assert.equal(h168.writeState("firewallMacFilter"), "not_implemented");
     // The cellular settings came after its verification: the ones checked on it (issue #3) only, the rest never go to it
     const checked: ReadonlySet<string> = new Set(["networkMode", "operatorSelect", "roaming", "trafficReset"]);
     assert.deepEqual(new Set(CELLULAR_WRITE_FEATURES.filter((f) => !checked.has(f)).map((f) => h168.writeState(f))), new Set(["not_implemented"]));
@@ -224,6 +225,7 @@ describe("experimental switch: what each write is on a router", () => {
       wifi: "unsupported",
       antenna: "unsupported",
       accessControl: "unsupported",
+      firewallMacFilter: "unsupported",
       smsWrite: "enabled",
       ...Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, "not_implemented"])),
       // The cellular settings with a generic HiLink write: open where the probe found their module; this

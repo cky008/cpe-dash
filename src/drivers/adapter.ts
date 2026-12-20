@@ -1,4 +1,4 @@
-import type { AccessControlSnapshot, TimeRulesState } from "../access-control.ts";
+import type { AccessControlSnapshot, FirewallResult, TimeRulesState } from "../access-control.ts";
 import type { WifiFilterPlan, WifiMacFilterState } from "../access-plan.ts";
 import {
   type ApnChoice,
@@ -525,6 +525,10 @@ export class DriverRouterSession implements RouterSession {
 
   setWifi7(): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
     return Promise.reject(noWrite("change the Wi-Fi 7 settings"));
+  }
+
+  setFirewallMacFilter(): Promise<FirewallResult> {
+    return Promise.reject(noWrite("edit the firewall MAC list"));
   }
 
   setWifiAccess(): Promise<{ wifiMacFilter: WifiMacFilterState; plan: WifiFilterPlan }> {

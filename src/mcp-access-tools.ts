@@ -1,3 +1,4 @@
+import { currentRequesterIp } from "./audit-log.ts";
 import { type TimeRuleChange, type TimeRuleInput, normalizeMac } from "./access-plan.ts";
 import type { DeviceRef, TimeRuleToolChange } from "./control-input.ts";
 import type { FengSuiCore } from "./core.ts";
@@ -58,13 +59,21 @@ export class AccessControlMcpTools implements McpToolProvider {
         accessControl: accessControlForOutput(snapshot ?? monitor.getCachedAccessControl(), this.#redact()),
       };
     },
+    firewallDeviceAccess: async ({ action, device }, args) => {
+      const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
+      const target = this.#device(device);
+      return this.#result(await this.#core.controls.setFirewallMacFilter({ kind: action, ...target }, ctx));
+    },
+    firewallMacFilter: async (change, args) => {
+      return this.#result(await this.#core.controls.setFirewallMacFilter(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }));
+    },
     wifiAccess: async ({ action, device }, args) => {
-      const ctx = { requesterIp: null, confirm: args["confirm"] === true };
+      const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const target = this.#device(device);
       return this.#result(await this.#core.controls.setWifiAccess(action === "block" ? { kind: "block", ...target } : { kind: "unblock", ...target }, ctx));
     },
     wifiMacFilter: async (change, args) => {
-      const ctx = { requesterIp: null, confirm: args["confirm"] === true };
+      const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const named = (macs: ReadonlyArray<string>) => macs.map((macAddress) => ({ macAddress, name: this.#nameOf(macAddress) }));
       if (change.kind === "mode") {
         const { mode, macAddresses } = change;
@@ -73,7 +82,7 @@ export class AccessControlMcpTools implements McpToolProvider {
       return this.#result(await this.#core.controls.setWifiAccess({ kind: "entries", add: named(change.add), remove: change.remove }, ctx));
     },
     timeRule: async (change, args) => {
-      const ctx = { requesterIp: null, confirm: args["confirm"] === true };
+      const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       return this.#result(await this.#core.controls.manageTimeRule(this.#timeRuleChange(change), ctx));
     },
   };
@@ -84,6 +93,7 @@ export class AccessControlMcpTools implements McpToolProvider {
       ok: true,
       untrustedDataNotice: DEVICE_NAMES_NOTICE,
       changed: result.changed,
+      ...(result.verified === undefined ? {} : { verified: result.verified }),
       alsoBlocked: redact ? result.alsoBlocked.map(maskMacTail) : result.alsoBlocked,
       accessControl: accessControlForOutput(result.accessControl, redact),
     };

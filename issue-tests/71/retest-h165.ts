@@ -24,7 +24,7 @@ const FIVE_G = ["sa", "nsa", "sa_nsa"];
 // This downloadable file runs on its own. A test compares its allowlist with the capability registry.
 const READS = ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "airplaneMode"];
 const WRITES = [
-  "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl",
+  "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter",
   "simSlot", "simPin", "airplaneSwitch", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd",
 ];
 
@@ -276,7 +276,7 @@ const ZH: Readonly<Record<string, string>> = {
   fiveGMode: "5G 模式", fiveGModeKept: "切回自动时的 5G 模式", sa: "仅 SA（独立组网）", nsa: "仅 NSA（4G 锚点）", sa_nsa: "SA + NSA", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
   telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",
   smsWrite: "短信发送与管理", bandLock: "锁频段", cellLock: "锁小区", reboot: "重启", reconnect: "重拨", mobileData: "移动数据",
-  securitySwitches: "安全开关", wifi: "Wi-Fi", antenna: "天线", accessControl: "访问控制", simSlot: "切换 SIM 卡槽", simPin: "SIM PIN",
+  securitySwitches: "安全开关", wifi: "Wi-Fi", antenna: "天线", accessControl: "访问控制", firewallMacFilter: "防火墙 MAC 过滤", simSlot: "切换 SIM 卡槽", simPin: "SIM PIN",
   airplaneSwitch: "飞行模式开关", networkMode: "首选网络制式", operatorSelect: "选择运营商", roaming: "漫游", apn: "接入点",
   dataLimit: "流量上限", trafficReset: "清零流量统计", ussd: "USSD",
   reconnect_cellular: "蜂窝重拨", set_network_mode: "设置网络制式", sms_send: "发送短信", sms_mark_read: "标为已读", sms_delete: "删除短信",

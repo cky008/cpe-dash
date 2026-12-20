@@ -1,5 +1,7 @@
 import {
   MAX_MAC_FILTER_ENTRIES,
+  readFirewallDevice,
+  readFirewallTable,
   readTimeRuleChange,
   readTimeRuleTool,
   readWifiAccessTool,
@@ -20,6 +22,8 @@ const DEVICE_PROPS = {
   macAddress: { type: "string", maxLength: 17, description: "The device's MAC address (AA:BB:CC:DD:EE:FF), as list_terminal_topology gives it." },
   ipv4Address: { type: "string", maxLength: 15, description: "Instead of macAddress: the device's LAN IPv4 address, as list_terminal_topology gives it." },
 } as const;
+
+const FIREWALL_MACS = { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 32, description: "Unicast MAC addresses of the devices to include in this edit." } as const;
 
 export const ACCESS_OPERATIONS = {
   wifiAccess: {
@@ -72,6 +76,37 @@ export const ACCESS_OPERATIONS = {
         remove: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to take off the list in use." },
       },
       input: readWifiMacFilterTool,
+    },
+  },
+  firewallDeviceAccess: {
+    access: "write", actions: ["set_firewall_mac_filter"], section: "accessControl", permission: "access",
+    input: readFirewallDevice,
+    rest: {
+      method: "POST", path: "/api/control/firewall-device-access", group: "access",
+      example: '{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}',
+      summary: { "zh-CN": "禁止模式下，断开或恢复一台有线或无线设备的外网", en: "Block or restore internet access for one wired or wireless device in deny mode" },
+    },
+    mcp: {
+      tool: "set_device_firewall_access", title: "Block or Restore Internet Access",
+      description: "Edit one device on the firewall deny list. LAN and Wi-Fi stay connected. Requires both firewall switches for enforcement. Check get_access_control first.",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      properties: { action: { type: "string", enum: ["block", "unblock"], description: "Block the device or restore internet access." }, ...DEVICE_PROPS }, required: ["action"], input: readWifiAccessTool,
+    },
+  },
+  firewallMacFilter: {
+    access: "write", actions: ["set_firewall_mac_filter"], section: "accessControl", permission: "access",
+    input: readFirewallTable,
+    rest: {
+      method: "POST", path: "/api/control/firewall-mac-filter", group: "access",
+      example: '{"remove":["02:00:5E:10:00:01"],"confirm":true}', needsState: true,
+      summary: { "zh-CN": "增删防火墙 MAC 名单条目，或用整份新名单切换允许、禁止模式", en: "Edit the firewall MAC list, or change policy with a complete replacement list" },
+    },
+    mcp: {
+      tool: "set_firewall_mac_filter", title: "Change the Firewall MAC List",
+      description: "Add and remove addresses on the current list, or replace it when choosing a mode. Allow mode blocks every unlisted device. Supply the entire new list, including this device and the host running FengSui. Never change policy without explicit permission.",
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
+      properties: { expectedPolicy: { type: "string", enum: ["allow", "deny"], description: "For list edits, stop if the policy no longer matches the one you checked." }, mode: { type: "string", enum: ["allow", "deny"], description: "Allow only listed devices, or deny listed devices." }, macAddresses: FIREWALL_MACS, add: FIREWALL_MACS, remove: FIREWALL_MACS },
+      input: args => readFirewallTable(args, true),
     },
   },
   timeRule: {

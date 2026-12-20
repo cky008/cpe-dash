@@ -29,16 +29,29 @@ export interface FirewallResult {
   verified: boolean;
 }
 
+/** Local only. A device chooses its own name. Do not copy names into audit summaries. */
+export interface FirewallEvent {
+  macAddress: string;
+  name: string;
+  channel: string;
+  actor: string;
+  atIso: string;
+  policy: FirewallTable["policy"];
+  action: "add" | "remove";
+}
+
 export interface AccessControlSnapshot {
   capturedAtIso: string;
   capturedAtMs: number;
   wifiMacFilter: WifiMacFilterState;
+  wifiUnavailable?: boolean;
   firewallMacFilter?: FirewallView | null;
+  firewallHistory?: FirewallEvent[];
   timeRules: TimeRulesState;
 }
 
 export interface AccessRequestContext {
-  /** Client address of the HTTP request (exact, not the rate-limit bucket); `null` for MCP / internal callers. */
+  /** Client address of the HTTP request (exact, not the rate-limit bucket); `null` for calls without an HTTP peer. */
   requesterIp: string | null;
 }
 

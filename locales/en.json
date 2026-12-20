@@ -68,6 +68,7 @@
     "reboot_confirm_required": "Safety guard: reboot requires explicit confirm: true",
     "reboot_triggered": "Router reboot command dispatched; link will recover in ~45-90s",
     "reconnect_triggered": "Cellular WAN reconnect command dispatched",
+    "firewall_list_updated": "Updated the firewall MAC list",
     "security_updated": "Security switches (UPnP / DMZ / Firewall) updated",
     "wifi7_updated": "Wi-Fi 7 MLO / Dual-Band Handover settings updated",
     "antenna_updated": "Antenna mode switched to: {mode}",
@@ -189,6 +190,8 @@
   },
   "agent_test": {
     "setting_agentExperimental": "Let AI agents test this router",
+    "setting_agentAccessControl": "Let agents manage internet access",
+    "permission_access": "manage internet access",
     "setting_agentWrites": "Let agents change the router",
     "setting_agentSms": "agents' SMS access: read and write",
     "setting_agentSmsSendPolicy": "agents may send SMS to any number",

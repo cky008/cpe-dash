@@ -1,6 +1,6 @@
 import { deviceIssueUrl } from "./feedback.ts";
 import { UNSUPPORTED_FEATURES, type UnsupportedFeature, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isReportVerifiedModel, isVerifiedModel, reportVerifiedModels } from "./firmware.ts";
-import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, featureAccess, isCellularWriteFeature, isStatusReadFeature } from "./features.ts";
+import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, featureAccess, needsIndividualCheck, isStatusReadFeature } from "./features.ts";
 import { DETECTION_ORDER, ROUTER_FAMILY_FACTS, ROUTER_FAMILY_LABELS, type RouterFamily, familyImplements, routerVariant } from "./router-family.ts";
 import type { SupportedLocale } from "./types.ts";
 
@@ -541,6 +541,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["firewallMacFilter"],
+    zh: "识别时要读到设备列表，且路由器报告支持防火墙 MAC 过滤。总开关和 MAC 过滤开关都打开后名单才生效",
+    en: "requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect",
+  },
+  {
+    family: "huawei",
     features: ["neighbors"],
     zh: "烽燧读的是 H168-383 的附近基站接口，路由器没有这个接口时这一项是空的",
     en: "FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty",
@@ -967,13 +973,13 @@ function featureMark(subject: Subject, feature: DeviceFeature, records: Records)
   // later (marked from the facts), and so did the cellular settings: the ones checked on it are filed
   // (✓, or — where it lacks one), the rest it has no write for
   const verifiedModel = subject.names.some((name) => isVerifiedModel(name));
-  if (verifiedModel && !isCellularWriteFeature(feature) && !isStatusReadFeature(feature)) return { mark: "✓", facts: [] };
+  if (verifiedModel && !needsIndividualCheck(feature) && !isStatusReadFeature(feature)) return { mark: "✓", facts: [] };
   const family = subject.family;
   if (family === null) return { mark: "", facts: [] };
   const access = featureAccess(feature);
   if (records.unsupported.some((e) => e.family === family && e.feature === feature && named(subject, e.model))) return { mark: "—", facts: [] };
   if (records.verified.some((e) => e.family === family && e.feature === feature && e.access === access && named(subject, e.model))) return { mark: "✓", facts: [] };
-  if (verifiedModel && isCellularWriteFeature(feature)) return { mark: "", facts: [] };
+  if (verifiedModel && needsIndividualCheck(feature)) return { mark: "", facts: [] };
   const facts = factsFor(subject).filter((fact) => fact.features.includes(feature));
   const absent = facts.filter((fact) => fact.effect === "absent");
   if (absent.length > 0) return { mark: "—", facts: absent };
@@ -1248,7 +1254,7 @@ export function supportedDevicesSection(
   const split = FEATURE_COLUMNS.filter((module) => module.features.length > 1);
   const anyUnsupported = tables.some((table) => table.unsupported);
   // The columns of the status reads and the cellular settings, which the verified model's verification does not cover
-  const later = FEATURE_COLUMNS.filter((module) => module.features.every((feature) => isStatusReadFeature(feature) || isCellularWriteFeature(feature)));
+  const later = FEATURE_COLUMNS.filter((module) => module.features.every((feature) => isStatusReadFeature(feature) || needsIndividualCheck(feature)));
   const laterZh = later.map((module) => `「${module.zh}」`).join("、");
   const laterEn = joinAll(later.map((module) => module.en), true);
   const legend = en

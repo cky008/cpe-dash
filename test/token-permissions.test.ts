@@ -43,6 +43,8 @@ describe("Token permissions", () => {
       ["POST", "/api/control/band-lock", "control"],
       ["POST", "/api/control/reboot", "control"],
       ["POST", "/api/session/reset-breaker", "control"],
+      ["POST", "/api/control/firewall-device-access", "access"],
+      ["POST", "/api/control/firewall-mac-filter", "access"],
       ["POST", "/api/control/wifi-access", "access"],
       ["POST", "/api/control/wifi-mac-filter", "access"],
       ["DELETE", "/api/control/time-rule/3", "access"],

@@ -405,6 +405,8 @@ export class FengSuiApi {
       resumeConnection: () => ({ ok: true, pause: core.scheduler.resumeConnection(), status: core.scheduler.getStatus() }) satisfies PauseConnectionResponse,
 
       // Devices' internet access
+      firewallDeviceAccess: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
+      firewallMacFilter: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       wifiAccess: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       wifiMacFilter: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       timeRule: async (change, call) => this.#accessChange(await core.controls.manageTimeRule(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
@@ -416,6 +418,7 @@ export class FengSuiApi {
       ok: true,
       accessControl: accessControlForOutput(result.accessControl, redact),
       changed: result.changed,
+      ...(result.verified === undefined ? {} : { verified: result.verified }),
       alsoBlocked: redact ? result.alsoBlocked.map(maskMacTail) : result.alsoBlocked,
     };
   }

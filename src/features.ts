@@ -39,6 +39,8 @@ const COLUMNS = [
 export type FeatureColumnId = (typeof COLUMNS)[number]["id"];
 
 interface FeatureRecordBase {
+  /** Requires its own verification, even on a previously verified model. */
+  later?: true;
   /** The Supported devices table's column it is marked in. */
   column: FeatureColumnId;
   /** How the notes under the table name it, in a column of several features. */
@@ -89,7 +91,8 @@ export const FEATURES = {
   securitySwitches: { access: "write", column: "switches", part: { zh: "安全开关", en: "the security switches" }, actions: ["set_security_switches"] , agentTest: true },
   wifi: { access: "write", column: "switches", part: { zh: "Wi-Fi 7", en: "Wi-Fi 7" }, actions: ["set_wifi7_mlo"] , agentTest: true },
   antenna: { access: "write", column: "switches", part: { zh: "天线", en: "the antenna" }, actions: ["set_antenna_mode"] , agentTest: true },
-  accessControl: { access: "write", column: "access", actions: ["set_wifi_access", "manage_time_rule"] },
+  accessControl: { access: "write", column: "access", part: { zh: "Wi-Fi 名单和上网时段", en: "Wi-Fi lists and time rules" }, actions: ["set_wifi_access", "manage_time_rule"] },
+  firewallMacFilter: { access: "write", column: "access", part: { zh: "断外网", en: "internet blocking" }, actions: ["set_firewall_mac_filter"], later: true, agentTest: true },
   battery: { access: "read", column: "battery", read: "status" },
   simCard: { access: "read", column: "sim", part: { zh: "状态", en: "its status" }, read: "status" },
   simSlot: { access: "write", column: "sim", part: { zh: "切换卡槽", en: "switching slots" }, actions: ["set_sim_slot", "auto_restore_sim_slot"], cellular: true , agentTest: true },
@@ -161,6 +164,10 @@ export function isWriteFeature(value: unknown): value is WriteFeature {
 
 export function isStatusReadFeature(feature: string): feature is StatusReadFeature {
   return (STATUS_READ_FEATURES as ReadonlyArray<string>).includes(feature);
+}
+
+export function needsIndividualCheck(feature: DeviceFeature): boolean {
+  return featureRecord(feature).later === true || isCellularWriteFeature(feature);
 }
 
 export function isCellularWriteFeature(feature: string): feature is CellularWriteFeature {

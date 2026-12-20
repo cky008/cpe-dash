@@ -171,6 +171,8 @@ The Permission column names what a token needs beyond reading. A request that ch
 | :--- | :--- | :--- | :--- | :--- |
 | `POST` | `/api/control/wifi-access` | Manage devices' internet access | Block or unblock one device's Wi-Fi (`block`, `unblock`) | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/wifi-mac-filter` | Manage devices' internet access | The Wi-Fi MAC filter: `off`, `deny`, `allow`, or add and remove entries | `{"mode":"off","confirm":true}` |
+| `POST` | `/api/control/firewall-device-access` | Manage devices' internet access | Block or restore internet access for one wired or wireless device in deny mode | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
+| `POST` | `/api/control/firewall-mac-filter` | Manage devices' internet access | Edit the firewall MAC list, or change policy with a complete replacement list | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | Manage devices' internet access | Internet schedules: create, update, delete | `{"action":"delete","id":"1","confirm":true}` |
 
 ### SMS

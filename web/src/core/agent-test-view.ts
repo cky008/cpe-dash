@@ -1,4 +1,4 @@
-import { AGENT_TEST_ASK_FIRST, AGENT_TEST_READ_TOOLS, AGENT_TEST_WRITE_TOOLS, agentTestPermissions } from "../../../src/agent-test.ts";
+import { AGENT_TEST_ASK_FIRST, AGENT_TEST_READ_TOOLS, AGENT_TEST_WRITE_TOOLS, selectedTestPermissions } from "../../../src/agent-test.ts";
 import type { AgentTestPlan, AgentTestSetting, AgentTestView } from "../../../src/api-contract.ts";
 import type { TokenPermission } from "../../../src/console-policy.ts";
 import type { WriteFeatureState } from "../../../src/device-access.ts";
@@ -22,6 +22,7 @@ type Text = (key: SettingsTextKey, params?: Record<string, string | number>) => 
 const SETTING_KEYS: Readonly<Record<AgentTestSetting, SettingsTextKey>> = {
   agentExperimental: "agent_exp",
   agentWrites: "agent_writes",
+  agentAccessControl: "agent_access",
   agentSms: "agent_item_sms_access",
   agentSmsSendPolicy: "agent_item_send_any",
 };
@@ -40,8 +41,7 @@ export function defaultAgentToken(plan: AgentTestPlan): string {
 
 /** What the chosen token would be given (`""` or a token the plan does not offer: nothing). */
 export function tokenGets(plan: AgentTestPlan, tokenId: string, sms: boolean): TokenPermission[] {
-  const needed = agentTestPermissions(sms);
-  return plan.tokens.find((token) => token.id === tokenId)?.missing.filter((permission) => needed.includes(permission)) ?? [];
+  return selectedTestPermissions(plan.tokens.find((token) => token.id === tokenId)?.missing ?? [], sms);
 }
 
 /** Copying the prompt sets something first (and so asks): a setting, or what the chosen token needs. */
@@ -180,6 +180,7 @@ export function agentPromptPlan(router: AgentPromptRouter): AgentPromptPlan {
 const WRITE_LINES: Readonly<Record<AgentTestFeature, SettingsTextKey>> = {
   smsWrite: "agent_prompt_write_smsWrite",
   bandLock: "agent_prompt_write_bandLock",
+  firewallMacFilter: "agent_prompt_write_firewallMacFilter",
   cellLock: "agent_prompt_write_cellLock",
   reboot: "agent_prompt_write_reboot",
   reconnect: "agent_prompt_write_reconnect",

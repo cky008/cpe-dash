@@ -135,6 +135,9 @@ export class CpeMonitor extends EventEmitter {
       this.#identifyPending = true;
       this.#identifyFailures = 0;
     });
+    for (const event of ["connection:changed", "device:changed"]) {
+      this.scheduler.on(event, () => this.stateStore.update({ latestAccessControl: null }));
+    }
     // A write (applied, refused or failed) or another router can change what is reported: the next refresh asked for reads it
     for (const event of ["control:audit", "connection:changed"]) {
       this.scheduler.on(event, () => {
@@ -436,7 +439,11 @@ export class CpeMonitor extends EventEmitter {
       (p) => {
         this.#inflightAccessControl = p;
       },
-      () => this.#backend.readAccessControl({ ignoreCooldown: opts.ignoreCooldown }),
+      async () => {
+        const snap = await this.#backend.readAccessControl({ ignoreCooldown: opts.ignoreCooldown });
+        const history = this.getCachedAccessControl()?.firewallHistory;
+        return snap && history ? { ...snap, firewallHistory: history } : snap;
+      },
       (snap) => {
         this.stateStore.update({ latestAccessControl: snap });
         this.#safeEmit("access-control", snap);
@@ -487,7 +494,7 @@ export class CpeMonitor extends EventEmitter {
     this.#cellular = { ...this.#cellular, snapshot: { ...cached, dataRoaming, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() } };
   }
 
-  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "timeRules">>): boolean {
+  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): boolean {
     const current = this.stateStore.getState().latestAccessControl;
     if (!current) return false;
     const nowMs = Date.now();

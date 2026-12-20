@@ -156,16 +156,17 @@ describe("device profile: the token route", () => {
       assert.deepEqual([(await profileOf())?.identity.model, (await profileOf())?.identity.softwareVersion], ["H168-383", "4.4.0.1(H1006SP19C00)"], "a clean profile is served as it is");
       // The router's row of Supported devices: the verified model
       const row = (await responseOf()).support;
-      // The verified model's one note: it has no battery
+      // Access control has a new feature outside the model's original verification.
       assert.deepEqual(
         [row?.family, row?.model, row?.section, row?.notes?.map((n) => n.en)],
-        ["huawei", "H168-383", "huawei", ["Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]]
+        ["huawei", "H168-383", "huawei", ["Access control: Wi-Fi lists and time rules only; FengSui does not do internet blocking here yet", "Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]]
       );
       // Everything ✓ but what came later: no battery on a CPE (—); the SIM card and airplane mode readings not
       // checked on it yet; of the cellular settings the ones checked in person (issue #3): the mode and the
       // operator ✓, roaming and the counters △ (no APN or limit), USSD switched off —
       assert.deepEqual(row?.modules.map((m) => m.mark).slice(-6), ["—", "△", "", "✓", "△", "—"]);
-      assert.ok(row?.modules.slice(0, -6).every((m) => m.mark === "✓"));
+      assert.equal(row?.modules.at(-7)?.mark, "△");
+      assert.ok(row?.modules.slice(0, -7).every((m) => m.mark === "✓"));
 
       // A router whose allowlisted identity fields carry identifiers: the allowlist alone would let them through
       const odd = structuredClone(probe);

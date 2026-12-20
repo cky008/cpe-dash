@@ -5,7 +5,7 @@ import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../src/cpe-domain.ts";
 import { type WriteResultRecord, isWriteResultRecord } from "../src/device-access.ts";
-import { CONTROL_FEATURES, type ControlAction, WRITE_FEATURES, type WriteFeature, CELLULAR_WRITE_FEATURES, isCellularWriteFeature } from "../src/features.ts";
+import { CONTROL_FEATURES, type ControlAction, WRITE_FEATURES, type WriteFeature, CELLULAR_WRITE_FEATURES, needsIndividualCheck } from "../src/features.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { type ControlAppliedEvent, type ControlAuditEvent, DeviceReadOnlyError, DeviceWriteDisabledError } from "../src/scheduler.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
@@ -1184,7 +1184,8 @@ describe("experimental gate: the H168-383", () => {
       fx.core.scheduler.device.setDisabledWrites(WRITE_FEATURES.map((feature) => ({ model: "H168-383", feature })));
       // Verified: every write it had when it was verified. The cellular settings came later: the ones checked on it (issue #3) only
       const { features } = fx.core.scheduler.getStatus().device;
-      assert.deepEqual(new Set(WRITE_FEATURES.filter((feature) => !isCellularWriteFeature(feature)).map((feature) => features[feature])), new Set(["verified"]));
+      assert.equal(features.firewallMacFilter, "not_implemented");
+      assert.deepEqual(new Set(WRITE_FEATURES.filter((feature) => !needsIndividualCheck(feature)).map((feature) => features[feature])), new Set(["verified"]));
       assert.deepEqual(
         Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, features[feature]])),
         Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, ["networkMode", "operatorSelect", "roaming", "trafficReset"].includes(feature) ? "verified" : "not_implemented"]))

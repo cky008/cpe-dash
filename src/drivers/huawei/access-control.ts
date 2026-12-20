@@ -132,7 +132,7 @@ export async function applyFirewallChange(
 /** Read the Wi-Fi MAC filter and the internet time rules in one session (3 GETs). */
 export async function fetchAccessControl(session: EphemeralCpeSession, firewall = false): Promise<AccessControlSnapshot> {
   const [exXml, featureXml, timeXml] = await Promise.all([
-    session.get(WIFI_FILTER_READ),
+    firewall ? optionalGet(session, WIFI_FILTER_READ) : session.get(WIFI_FILTER_READ),
     optionalGet(session, WIFI_FEATURES),
     optionalGet(session, TIME_RULES),
   ]);
@@ -142,6 +142,7 @@ export async function fetchAccessControl(session: EphemeralCpeSession, firewall 
     capturedAtIso: new Date(nowMs).toISOString(),
     capturedAtMs: nowMs,
     ...extra,
+    ...(exXml ? {} : { wifiUnavailable: true }),
     wifiMacFilter: parseWifiMacFilter(exXml, featureXml).state,
     timeRules: parseTimeRules(timeXml),
   };

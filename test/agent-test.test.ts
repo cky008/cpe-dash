@@ -95,6 +95,14 @@ describe("the agent test's rules", () => {
       nowMs: NOW,
     });
 
+  it("requests the access permission and switch only when firewall testing is available", () => {
+    const active = plan({ states: { firewallMacFilter: "enabled" }, tokens: [token("demo", { permissions: ["control"] })] });
+    assert.ok(active.settings.includes("agentAccessControl"));
+    assert.deepEqual(active.tokens[0]?.missing, ["access"]);
+    assert.ok(AGENT_TEST_ASK_FIRST.has("firewallMacFilter"));
+    assert.equal(plan({ states: { firewallMacFilter: "disabled" } }).available, false);
+  });
+
   it("offers the test only on a model nobody verified that has a covered write open, SMS apart, and never turns a write on", () => {
     const writable = { bandLock: "enabled", reboot: "enabled", reconnect: "disabled", mobileData: "enabled", smsWrite: "enabled" } as const;
     for (const writes of ["allowed", "unknown"] as const) assert.equal(plan({ states: writable, writes }).available, false, writes);
@@ -225,7 +233,7 @@ describe("the agent test's rules", () => {
       ["a before of another setting", { ...record(), settings: [{ key: "agentSms", before: true }] }],
       ["a token without a name", { ...record(), tokens: [{ id: "t1", added: ["control"] }] }],
       ["a token given nothing", { ...record(), tokens: [{ id: "t1", name: "agent", added: [] }] }],
-      ["a permission the test never gives", { ...record(), tokens: [{ id: "t1", name: "agent", added: ["access"] }] }],
+      ["an unknown permission", { ...record(), tokens: [{ id: "t1", name: "agent", added: ["unknown"] }] }],
       ["a bad alert id", { ...record(), reminderAlertId: 7 }],
       ["a bad read time", { ...record(), acknowledgedAtIso: "soon" }],
     ];

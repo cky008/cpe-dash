@@ -23,6 +23,7 @@ import { AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type Writ
 export const AGENT_TEST_SETTINGS = {
   agentExperimental: true,
   agentWrites: true,
+  agentAccessControl: true,
   agentSms: "full",
   agentSmsSendPolicy: "any",
 } as const satisfies Partial<BehaviourValues>;
@@ -68,6 +69,8 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
   { tool: "lock_band", features: ["bandLock"] },
   { tool: "lock_cell", features: ["cellLock"] },
   { tool: "unlock_rf_locks", features: ["bandLock"] },
+  { tool: "set_device_firewall_access", features: ["firewallMacFilter"] },
+  { tool: "set_firewall_mac_filter", features: ["firewallMacFilter"] },
   { tool: "set_security_switches", features: ["securitySwitches"] },
   { tool: "set_wifi_and_antenna", features: ["wifi", "antenna"] },
   { tool: "reconnect_cellular", features: ["reconnect"] },
@@ -96,6 +99,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
  * code, a test SMS).
  */
 export const AGENT_TEST_ASK_FIRST: ReadonlySet<AgentTestFeature> = new Set<AgentTestFeature>([
+  "firewallMacFilter",
   "reconnect",
   "reboot",
   "mobileData",
@@ -122,7 +126,7 @@ export const AGENT_TEST_TOOLS: ReadonlySet<string> = new Set([
 
 /** A console setting the test set, and the console's value before (`null`: it followed `.env`). */
 export type AgentTestSettingChange =
-  | { key: "agentExperimental" | "agentWrites"; before: boolean | null }
+  | { key: "agentExperimental" | "agentWrites" | "agentAccessControl"; before: boolean | null }
   | { key: "agentSms"; before: AgentSmsAccess | null }
   | { key: "agentSmsSendPolicy"; before: "known" | "any" | null };
 
@@ -211,9 +215,14 @@ export function noAgentTestPlan(): AgentTestPlan {
   return { available: false, settings: [], sms: { available: false, settings: [], sendLimitPerHour: 0, markRead: "router", delete: "message" }, tokens: [], suggestedTokenId: null, tokenNeeded: false };
 }
 
+/** Never expand the proposed grant when the owner leaves SMS out of the test. */
+export function selectedTestPermissions(missing: ReadonlyArray<TokenPermission>, sms: boolean): TokenPermission[] {
+  return missing.filter(permission => sms || !SMS_PERMISSIONS.includes(permission));
+}
+
 /** The token permissions the test needs, with or without SMS. */
-export function agentTestPermissions(sms: boolean): TokenPermission[] {
-  return [...BASE_PERMISSIONS, ...(sms ? SMS_PERMISSIONS : [])];
+function agentTestPermissions(sms: boolean, access: boolean): TokenPermission[] {
+  return [...BASE_PERMISSIONS, ...(access ? ["access" as const] : []), ...(sms ? SMS_PERMISSIONS : [])];
 }
 
 /** A token as the plan needs it: what it may do, whether it still works, and its last MCP call (ms). */
@@ -249,7 +258,8 @@ export function agentTestPlan(input: {
   const smsOffered = input.smsReadable && device.features.smsWrite === "enabled" && abilities.send;
   if (device.writes !== "experimental" || (covered.length === 0 && !smsOffered)) return noAgentTestPlan();
   const unset = (keys: ReadonlyArray<AgentTestSetting>): AgentTestSetting[] => keys.filter((key) => values[key] !== AGENT_TEST_SETTINGS[key]);
-  const needed = agentTestPermissions(smsOffered);
+  const access = covered.includes("firewallMacFilter");
+  const needed = agentTestPermissions(smsOffered, access);
   const live = input.tokens.filter((token) => token.expiresAtIso === null || Date.parse(token.expiresAtIso) > input.nowMs);
   const missing = (token: AgentTestTokenInfo): TokenPermission[] => needed.filter((permission) => !token.permissions.includes(permission));
   let agent: AgentTestTokenInfo | null = null;
@@ -262,7 +272,7 @@ export function agentTestPlan(input: {
   else if (agent === null && candidates.length === 1) suggested = candidates[0]?.id ?? null;
   return {
     available: true,
-    settings: unset(BASE_SETTINGS),
+    settings: unset(access ? [...BASE_SETTINGS, "agentAccessControl"] : BASE_SETTINGS),
     sms: {
       available: smsOffered,
       settings: smsOffered ? unset(SMS_SETTINGS) : [],
@@ -355,10 +365,11 @@ export function agentTestView(record: AgentTestRecord, on: AgentTestStillOn, pas
   };
 }
 
-const PERMISSIONS: ReadonlySet<unknown> = new Set<unknown>([...BASE_PERMISSIONS, ...SMS_PERMISSIONS]);
+const PERMISSIONS: ReadonlySet<unknown> = new Set<unknown>([...BASE_PERMISSIONS, "access", ...SMS_PERMISSIONS]);
 const BEFORE: Readonly<Record<AgentTestSetting, ReadonlySet<unknown>>> = {
   agentExperimental: new Set([true, false, null]),
   agentWrites: new Set([true, false, null]),
+  agentAccessControl: new Set([true, false, null]),
   agentSms: new Set(["none", "read", "full", null]),
   agentSmsSendPolicy: new Set(["known", "any", null]),
 };

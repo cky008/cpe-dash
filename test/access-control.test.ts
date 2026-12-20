@@ -259,6 +259,13 @@ describe("firewall MAC list on a router offering the feature", () => {
   const ctx = { requesterIp: "192.168.8.20" };
   const block = { kind: "block", macAddress: PHONE, name: "Example" } as const;
 
+  it("can still read the firewall if the router has no Wi-Fi MAC list", async () => {
+    const { run } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ? { body: "<error><code>100002</code></error>" } : undefined);
+    const read = await run(s => fetchAccessControl(s, true));
+    assert.equal(read.firewallMacFilter?.policy, "deny");
+    assert.equal(read.wifiUnavailable, true);
+  });
+
   it("only requests the list on demand and keeps the firewall switches independent", async () => {
     const { cpe, run } = setup();
     assert.equal((await run(s => fetchAccessControl(s))).firewallMacFilter, undefined);

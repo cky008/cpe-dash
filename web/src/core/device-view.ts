@@ -125,6 +125,7 @@ const SWITCH_SCOPE_KEYS: Readonly<Partial<Record<DeviceFeature, SettingsTextKey>
   securitySwitches: "exp_scope_securitySwitches",
   wifi: "exp_scope_wifi",
   antenna: "exp_scope_antenna",
+  firewallMacFilter: "exp_scope_firewallMacFilter",
   accessControl: "exp_scope_accessControl",
   smsWrite: "exp_scope_smsWrite",
   networkMode: "exp_scope_networkMode",

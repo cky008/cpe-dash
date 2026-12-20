@@ -719,6 +719,8 @@ export interface AccessControlChangeResponse {
   accessControl: AccessControlSnapshot | null;
   /** `false` when the router already was in the requested state (nothing written). */
   changed: boolean;
+  /** False if the router accepted the request but the read-back could not confirm it. */
+  verified?: boolean;
   /** Other devices the change cut off (stored blacklist entries, Wi-Fi devices left off a whitelist). */
   alsoBlocked: string[];
 }

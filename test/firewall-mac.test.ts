@@ -48,6 +48,9 @@ const target = "00:00:5E:00:53:03";
 const empty: FirewallTable = { policy: "deny", entries: [], maxEntries: 32 };
 const name = "Example";
 describe("firewall access planning", () => {
+  it("stops a list edit if another administrator changed policy during confirmation", () => {
+    assert.throws(() => planFirewallChange(empty, { kind: "entries", expectedPolicy: "allow", add: [{ macAddress: target, name }] }, guard), { code: "WRONG_POLICY" });
+  });
   it("edits only the requested rows and recognizes an idempotent change", () => {
     const before = { ...empty, entries: [{ macAddress: target, active: false }] };
     assert.equal(firewallDenies(before, target), false);

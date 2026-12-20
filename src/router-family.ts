@@ -171,7 +171,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     // switches and access control among them, where the router has their endpoints); the H168-383 has
     // its own verified set, and none of the cellular settings
     writes: [
-      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "smsWrite",
+      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite",
       "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ],
     networkModes: ["auto", "lte", "nr_sa"],
@@ -194,6 +194,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       wifi: { all: [{ path: "/api/wlan/wlandbho" }] },
       antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
       // The filter it changes, and the host list that says which device runs FengSui (a change that could cut it off is refused without it)
+      firewallMacFilter: { enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },
       accessControl: { all: [{ path: "/api/wlan/multi-macfilter-settings-ex", tags: ["enable", "wifimacfilterstatus"] }, { path: "/api/system/HostInfo" }] },
       // `device/control` is in the module of `device/information`
       reboot: { all: [{ path: "/api/device/information" }] },

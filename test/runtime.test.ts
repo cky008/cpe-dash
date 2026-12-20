@@ -854,8 +854,14 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     { MACAddress: "00:00:5E:00:53:03", HostName: "phone", IPAddress: "192.168.8.30", Active: true, InterfaceType: "Wireless", Frequency: "5GHz", rate: 866 },
   ]);
 
-  async function startAccessStack(extraEnv: Record<string, string> = {}) {
-    const cpe = createStrictCpe({ fault: (p, method) => (method === "GET" && p === "/api/system/HostInfo" ? { body: ACCESS_HOSTS } : undefined) });
+  async function startAccessStack(extraEnv: Record<string, string> = {}, firewall = false) {
+    const cpe = createStrictCpe({ fault: (p, method) => {
+      if (method !== "GET") return undefined;
+      if (p === "/api/system/HostInfo") return { body: ACCESS_HOSTS };
+      if (firewall && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
+      if (firewall && p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
+      return undefined;
+    } });
     const dir = tempDir("fengsui-access-");
     const envPath = writeEnv(dir, { ...privacyEnv(dir, cpe.password, true), ...extraEnv });
     const stack = createFengSuiRuntime({ config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: cpe.fetchImpl, log: () => undefined });
@@ -863,14 +869,93 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     assert.ok(bound);
     const base = `http://${bound.host}:${bound.port}`;
     await waitFor(() => stack.monitor.getCachedTopology() !== null && stack.monitor.getCachedAccessControl() !== null, "seed sweep");
+    await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "seed sweep complete");
     const mcp = async (method: string, params: Record<string, unknown>): Promise<string> =>
       JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })));
     const close = async (): Promise<void> => {
       await stack.close();
       removeTempDir(dir);
     };
-    return { cpe, stack, base, mcp, close };
+    return { cpe, stack, base, mcp, close, dir };
   }
+
+  it("gates new MAC writes on explicit evidence and keeps the H168-383 request sequence unchanged", async () => {
+    const { cpe, stack, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    try {
+      assert.equal(stack.scheduler.device.writeState("firewallMacFilter"), "not_implemented");
+      assert.doesNotMatch(await mcp("tools/list", {}), /set_firewall_mac_filter|set_device_firewall_access/);
+      const n = cpe.stats.challengeCalls;
+      await assert.rejects(stack.controls.setFirewallMacFilter({ kind: "mode", mode: "deny", entries: [] }, { requesterIp: null, confirm: true }));
+      assert.equal(cpe.stats.challengeCalls, n);
+      assert.equal(cpe.count("/api/security/mac-filter"), 0);
+    } finally { await close(); }
+  });
+
+  it("protects the requesting device over HTTP MCP even when a tool supplies its address", async () => {
+    const { cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      const response = await fetch(base + "/mcp", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "set_device_firewall_access", arguments: { action: "block", macAddress: "00:00:5E:00:53:02", confirm: true } } }),
+      });
+      assert.match(await response.text(), /protected device/);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 0);
+    } finally { await close(); }
+  });
+
+  it("changes a firewall list via REST and MCP with independent permissions, encrypted labels and masked copies", async () => {
+    const { cpe, stack, base, mcp, close, dir } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(stack.scheduler.device.writeState("firewallMacFilter"), "enabled");
+      assert.match(await mcp("tools/list", {}), /set_device_firewall_access/);
+      const target = "00:00:5E:00:53:03";
+      const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/control/firewall-" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "no pending reads");
+      const n = cpe.stats.challengeCalls;
+      assert.equal((await post("device-access", { action: "block", macAddress: target })).status, 400);
+      assert.equal(cpe.stats.challengeCalls, n, "missing confirm");
+      for (const bad of [{ mode: "allow" }, { mode: "off" }, { mode: "deny", add: [] }, { add: [{ macAddress: "oops" }] }, { remove: Array(33).fill(target) }]) {
+        assert.equal((await post("mac-filter", { ...bad, confirm: true })).status, 400);
+        assert.equal(cpe.stats.challengeCalls, n, JSON.stringify(bad));
+      }
+      assert.equal(cpe.stats.challengeCalls, n);
+      assert.equal((await post("device-access", { action: "block", macAddress: "00:00:5E:00:53:02", confirm: true })).status, 400);
+      const reply = await post("device-access", { action: "block", macAddress: target, name: "Study tablet", confirm: true });
+      assert.equal(reply.status, 200);
+      const copy = await reply.text();
+      assert.match(copy, /"changed":true/);
+      assert.doesNotMatch(copy, /Study tablet|00:00:5E:00:53:03/);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 1);
+      assert.equal(cpe.router.firewall.macFilter, 0);
+      assert.equal(cpe.isWifiBlocked(target), false);
+      const fresh = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(fresh?.firewallHistory?.[0]?.name, "Study tablet");
+      assert.equal(fresh?.firewallHistory?.[0]?.channel, "token");
+      assert.equal(fresh?.firewallHistory?.[0]?.action, "add");
+      const filePath = path.join(dir, "data", "state.json");
+      assert.doesNotMatch(fs.readFileSync(filePath, "utf8"), /Study tablet|00:00:5E:00:53:03/);
+      const stored = new EncryptedStateStore({ filePath, encryptionKey: "runtime_data_key_v1" });
+      assert.equal(stored.load().latestAccessControl?.firewallHistory?.[0]?.name, "Study tablet");
+      const call = (name: string, args: Record<string, unknown>) => mcp("tools/call", { name, arguments: args });
+      assert.match(await call("set_device_firewall_access", { action: "unblock", ipv4Address: "192.168.8.30" }), /CONFIRMATION_REQUIRED/);
+      assert.match(await call("set_device_firewall_access", { action: "unblock", ipv4Address: "192.168.8.30", confirm: true }), /"changed":true/);
+      assert.deepEqual(cpe.router.firewallList.rows, []);
+      assert.equal(stack.monitor.getCachedAccessControl()?.firewallHistory?.[0]?.action, "remove");
+      assert.match(await call("set_firewall_mac_filter", { add: [target], confirm: true }), /"changed":true/);
+      assert.doesNotMatch(await call("get_access_control", {}), /Study tablet|00:00:5E:00:53:03/);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 3);
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "firewallMacFilter" }]);
+      const sessions = cpe.stats.challengeCalls;
+      assert.equal((await post("device-access", { action: "unblock", macAddress: target, confirm: true })).status, 409);
+      assert.match(await call("set_firewall_mac_filter", { remove: [target], confirm: true }), /DEVICE_WRITE_DISABLED/);
+      assert.equal(cpe.stats.challengeCalls, sessions);
+    } finally { await close(); }
+  });
 
   it("blocks, restores and schedules devices over REST with confirmation, never cutting off the daemon's host or the caller", async () => {
     const { cpe, base, mcp, close } = await startAccessStack();

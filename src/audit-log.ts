@@ -33,15 +33,20 @@ export interface AuditEntry {
   detail: string | null;
 }
 
-const actors = new AsyncLocalStorage<AuditActor>();
+const actors = new AsyncLocalStorage<{ actor: AuditActor; requesterIp: string | null }>();
 
 /** Run `fn` (and everything it awaits) on behalf of `actor`. */
-export function runAsActor<T>(actor: AuditActor, fn: () => T): T {
-  return actors.run(actor, fn);
+export function runAsActor<T>(actor: AuditActor, fn: () => T, requesterIp: string | null = null): T {
+  return actors.run({ actor, requesterIp }, fn);
 }
 
 export function currentActor(): AuditActor {
-  return actors.getStore() ?? { channel: "system" };
+  return actors.getStore()?.actor ?? { channel: "system" };
+}
+
+/** A guard for the request only. Never put this in the actor or its audit record. */
+export function currentRequesterIp(): string | null {
+  return actors.getStore()?.requesterIp ?? null;
 }
 
 export class AuditLog {

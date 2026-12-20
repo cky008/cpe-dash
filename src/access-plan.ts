@@ -33,7 +33,8 @@ export type WifiAccessChange =
   | { kind: "entries"; add?: ReadonlyArray<MacFilterEntry>; remove?: ReadonlyArray<string> };
 
 export type FirewallChange =
-  | Exclude<WifiAccessChange, { kind: "mode" }>
+  | Exclude<WifiAccessChange, { kind: "mode" | "entries" }>
+  | (Extract<WifiAccessChange, { kind: "entries" }> & { expectedPolicy?: WifiFilterPolicy })
   | { kind: "mode"; mode: WifiFilterPolicy; entries: ReadonlyArray<MacFilterEntry> };
 
 export interface WifiFilterWrite {
@@ -145,6 +146,9 @@ function assertAllowListSafe(list: ReadonlyArray<MacFilterEntry>, guard: AccessG
 /** The firewall stores one list. Changing policy replaces it, never inverts it in place. */
 export function planFirewallChange(state: FirewallTable, change: FirewallChange, guard: AccessGuard): FirewallTable | null {
   const policy = change.kind === "mode" ? change.mode : state.policy;
+  if (change.kind === "entries" && change.expectedPolicy && policy !== change.expectedPolicy) {
+    throw new AccessPlanError("WRONG_POLICY", "The firewall policy changed. Refresh the list before editing it.");
+  }
   if ((change.kind === "block" || change.kind === "unblock") && policy !== "deny") {
     throw new AccessPlanError("WRONG_POLICY", "Edit the firewall allow list instead");
   }

@@ -1,6 +1,6 @@
 import type { DeviceFeature } from "./features.ts";
 import { type RouterFamily, familyFeatures, routerVariant } from "./router-family.ts";
-import { featureAccess, isCellularWriteFeature, isStatusReadFeature } from "./features.ts";
+import { featureAccess, needsIndividualCheck, isStatusReadFeature } from "./features.ts";
 import type { SupportedLocale } from "./types.ts";
 
 /**
@@ -203,7 +203,7 @@ export function deviceVerification(
  * need a report for the individual feature. This does not select a driver's wire protocol.
  */
 export function verificationCovers(family: RouterFamily, model: string, feature: DeviceFeature, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): boolean {
-  const later = isStatusReadFeature(feature) || isCellularWriteFeature(feature);
+  const later = isStatusReadFeature(feature) || needsIndividualCheck(feature);
   return (isVerifiedModel(model) && !later) || isVerifiedFeature(family, model, feature, featureAccess(feature), list);
 }
 

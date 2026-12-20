@@ -1,3 +1,5 @@
+import { FIREWALL_CAPACITY, normalizeMac } from "./access-state.ts";
+import type { FirewallChange } from "./access-plan.ts";
 import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange, WifiFilterMode } from "./access-plan.ts";
 import type { BandInput } from "./rf-bounds.ts";
 import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
@@ -294,6 +296,44 @@ export function readMacFilterEntries(args: Args, key: string): MacFilterEntry[] 
     const entry = readRecord(item, `${key}[${i}]`);
     return { macAddress: readString(entry, "macAddress"), name: readString(entry, "name", { optional: true }) ?? "" };
   });
+}
+
+function firewallMac(value: string): string {
+  const mac = normalizeMac(value);
+  if (!mac) throw new CpeControlValidationError("Enter a unicast MAC address");
+  return mac;
+}
+
+export function readFirewallDevice(args: Args): FirewallChange {
+  const kind = oneOf(args, "action", ["block", "unblock"] as const);
+  const macAddress = firewallMac(readString(args, "macAddress"));
+  return { kind, macAddress, name: optionalString(args, "name", MAX_ACCESS_FIELD_CHARS) ?? "" };
+}
+
+/** REST may attach a local label. MCP uses address strings and resolves names from topology. */
+export function readFirewallTable(args: Args, tool = false): FirewallChange {
+  const macs = (key: string) => (stringArray(args, key, { maxItems: FIREWALL_CAPACITY }) ?? []).map(firewallMac);
+  const rows = (key: string) => {
+    const list = tool ? macs(key).map(macAddress => ({ macAddress, name: "" })) : readMacFilterEntries(args, key) ?? [];
+    if (list.length > FIREWALL_CAPACITY) throw new CpeControlValidationError("Up to 32 firewall MAC addresses");
+    return list.map(e => ({ ...e, macAddress: firewallMac(e.macAddress) }));
+  };
+  if (args["mode"] !== undefined) {
+    const mode = oneOf(args, "mode", ["allow", "deny"] as const);
+    if (args["expectedPolicy"] !== undefined || args["add"] !== undefined || args["remove"] !== undefined || args[tool ? "entries" : "macAddresses"] !== undefined) {
+      throw new CpeControlValidationError("Supply the complete list for a mode change");
+    }
+    const entries = rows(tool ? "macAddresses" : "entries");
+    if (mode === "allow" && !entries.length) throw new CpeControlValidationError("The firewall allow list cannot be empty");
+    return { kind: "mode", mode, entries };
+  }
+  const add = rows("add");
+  const remove = macs("remove");
+  if (!(add.length + remove.length) || args["entries"] !== undefined || args["macAddresses"] !== undefined || add.some(e => remove.includes(e.macAddress))) {
+    throw new CpeControlValidationError("Specify separate firewall addresses to add or remove");
+  }
+  const expectedPolicy = args["expectedPolicy"] === undefined ? undefined : oneOf(args, "expectedPolicy", ["allow", "deny"] as const);
+  return { kind: "entries", add, remove, expectedPolicy };
 }
 
 /** One Wi-Fi access change from `{ action: "block" | "unblock", macAddress, name? }`. */

@@ -1,5 +1,5 @@
-import type { AccessControlSnapshot, AccessRequestContext } from "./access-control.ts";
-import type { TimeRuleChange, WifiAccessChange } from "./access-plan.ts";
+import type { AccessControlSnapshot, AccessRequestContext, FirewallEvent } from "./access-control.ts";
+import { type FirewallChange, type TimeRuleChange, type WifiAccessChange, cleanDeviceName, normalizeMac } from "./access-plan.ts";
 import type {
   ApnChoice,
   CellularSettingsSnapshot,
@@ -44,6 +44,8 @@ export interface AccessControlResult {
   accessControl: AccessControlSnapshot | null;
   /** `false` when the router already was in the requested state and nothing was written. */
   changed: boolean;
+  /** False if the router accepted the request but the read-back could not confirm it. */
+  verified?: boolean;
   /** MACs of other devices this change cut off (stored blacklist entries, devices left off a whitelist). */
   alsoBlocked: string[];
 }
@@ -293,6 +295,39 @@ export class CpeControlService {
     };
   }
 
+  /** Remember only verified differences. A name and the actor stay in encrypted local state. */
+  async setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
+    requireAccessConfirmation(ctx.confirm);
+    const actor = currentActor();
+    const result = await this.#backend.setFirewallMacFilter(change, ctx, outcome =>
+      outcome.changed ? summaryOf("controls.firewall_list_updated") : null);
+    const { before, after, changed, verified } = result;
+    const history = this.monitor.getCachedAccessControl()?.firewallHistory ?? [];
+    const events: FirewallEvent[] = [];
+    if (changed && after) {
+      const names = change.kind === "mode" ? change.entries : change.kind === "entries" ? change.add ?? [] : [change];
+      const atIso = new Date().toISOString();
+      const record = (macAddress: string, action: FirewallEvent["action"]): void => {
+        const note = names.find(e => normalizeMac(e.macAddress) === macAddress)?.name;
+        const previous = history.find(e => e.macAddress === macAddress)?.name;
+        const host = this.monitor.getCachedTopology()?.hosts.find(h => normalizeMac(h.macAddress) === macAddress);
+        const name = cleanDeviceName(note || previous || host?.displayName || "");
+        events.push({ macAddress, name, channel: actor.channel, actor: cleanDeviceName(actor.label ?? ""), atIso, action,
+          policy: action === "add" ? after.policy : before.policy });
+      };
+      for (const e of before.entries) {
+        if (before.policy !== after.policy || !after.entries.some(a => a.macAddress === e.macAddress)) record(e.macAddress, "remove");
+      }
+      for (const e of after.entries) {
+        if (before.policy !== after.policy || !before.entries.some(b => b.macAddress === e.macAddress && b.active === e.active)) record(e.macAddress, "add");
+      }
+    }
+    const patch = { firewallMacFilter: after, firewallHistory: [...events, ...history].slice(0, 256) };
+    const accessControl = await this.#foldAccessControl(patch);
+    if (events.length) await this.stateStore.flushAsync();
+    return { accessControl, changed, verified, alsoBlocked: [] };
+  }
+
   /** Create, update or delete an internet time rule ("allowed online window") for one device. */
   async manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
     requireAccessConfirmation(ctx.confirm);
@@ -407,9 +442,14 @@ export class CpeControlService {
     return await this.#backend.sendUssd(request, summaryOf(request.kind === "cancel" ? "controls.ussd_cancelled" : "controls.ussd_sent"));
   }
 
-  async #foldAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "timeRules">>): Promise<AccessControlSnapshot | null> {
+  async #foldAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): Promise<AccessControlSnapshot | null> {
     if (this.monitor.patchCachedAccessControl(patch)) return this.monitor.getCachedAccessControl();
-    return await this.monitor.refreshAccessControl({ ignoreCooldown: true });
+    const refreshed = await this.monitor.refreshAccessControl({ ignoreCooldown: true });
+    if (patch.firewallHistory && refreshed) {
+      this.monitor.patchCachedAccessControl({ firewallHistory: patch.firewallHistory });
+      return this.monitor.getCachedAccessControl();
+    }
+    return refreshed;
   }
 
   /** Persist the applied lock state before `control:applied` is broadcast with it. */
