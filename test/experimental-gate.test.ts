@@ -317,6 +317,19 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("records the LTE bands net-mode holds, by the bands it advertises, when a 5G band lock follows a cell lock", async () => {
+    const { fx } = await h165();
+    try {
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      await fx.core.monitor.refreshTelemetry();
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      // net-mode holds every band the router advertises (B66 among them): no LTE lock
+      assert.deepEqual([lock.mode, lock.lteBands, lock.nrBands], ["band_lock", "all", [78]]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("hands every lock to the 3-minute watch, and rolls back the bands from before or takes off what it set", async () => {
     const { cpe, fx } = await h165();
     const watched: Array<{ mode: string; saved: unknown }> = [];

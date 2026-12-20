@@ -67,7 +67,7 @@ export async function readLteBands(session: EphemeralCpeSession, advertised: Rea
 }
 
 /** The bands a mask locks: `"all"` for the all-bands mask or one with every advertised band on. */
-function bandsOfMask(mask: string, advertised: ReadonlyArray<number>): number[] | "all" {
+export function bandsOfMask(mask: string, advertised: ReadonlyArray<number>): number[] | "all" {
   const bands = hexToBands(mask) ?? [];
   return isAllBands64(mask) || (advertised.length > 0 && advertised.every((band) => bands.includes(band))) ? "all" : bands;
 }

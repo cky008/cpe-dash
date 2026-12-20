@@ -32,6 +32,7 @@ import {
   genericUssd,
   readLteBands,
   readLteMask,
+  bandsOfMask,
   readWanRepairBlockerTolerant,
 } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
@@ -311,11 +312,14 @@ export class HilinkRouterSession implements RouterSession {
     const parts: WriteCheck[] = [];
     let saved: SavedBandSetting | null = null;
     let lteBands: number[] | "all" = "all";
+    // The LTE bands net-mode holds, read in this session, by the bands the router advertises
+    let lteHeld: number[] | "all" | null = null;
     try {
       if (targets.lte === undefined) {
         const read = await readLteMask(this.#session).catch(() => null);
         const mask = read ?? polledLteMask;
         saved = mask !== null && hexToMask(mask) !== null ? { lteMask: mask } : null;
+        lteHeld = read === null ? null : bandsOfMask(read, write.lteBands ?? []);
       } else if (targets.nr !== undefined) {
         // Both: the 5G side is read before the LTE bands are written
         await lockFreqBefore(this.#session, "NR");
@@ -349,7 +353,9 @@ export class HilinkRouterSession implements RouterSession {
       mergeWriteChecks(write.check, parts);
     }
     const applied = genericLockState(lteBands, targets.nr === undefined || targets.nr === "all" ? [] : targets.nr);
-    const state = mergeBandLockState(previous, { lteBands: targets.lte, nrBands: targets.nr }, applied, routerLteBands);
+    const merged = mergeBandLockState(previous, { lteBands: targets.lte, nrBands: targets.nr }, applied, routerLteBands);
+    // After a cell lock the merge takes the LTE bands from the H168-383's band list; this model's are the read's
+    const state = previous.mode === "cell_lock" && targets.nr !== undefined && lteHeld !== null ? { ...merged, lteBands: lteHeld, mode: lteHeld === "all" && merged.nrBands.length === 0 ? ("unlocked" as const) : ("band_lock" as const) } : merged;
     return { state, experimental: true, saved };
   }
 
