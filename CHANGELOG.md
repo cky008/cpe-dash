@@ -4,6 +4,11 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.11.6] — 2026-12-20
+
+### Highlights
+- **Huawei H165-383 and other HiLink routers** 5G band lock, 4G and 5G cell lock, UPnP, DMZ and the firewall, Wi-Fi 7, the antenna and access control now work on other Huawei routers where identification finds them, and the H165-383 can switch its 5G mode. Each is on by default and can be turned off under Settings → Device. The [H165-383 retest kit](https://github.com/cky008/cpe-dash/tree/v1.11.6/issue-tests/71) walks you and your agent through them one at a time. Even one result helps [#71](https://github.com/cky008/cpe-dash/issues/71).
+
 ### Added
 - **Other Huawei routers get the H168-383's locks, switches and access control** (#71). Where identification finds the endpoints, FengSui now offers 5G band locking and LTE / 5G cell locking (`net/lock-freq`), UPnP, DMZ and the firewall, Wi-Fi 7 multi-link and dual-band steering, the antenna setting (auto, internal or external) and access control (Wi-Fi MAC filter and time rules). It sends the H168-383's own requests, checks bands against the 3GPP tables and the LTE bands the router advertises, reads before writing where a setting has to be written back whole, and reads back in the same session. Like every write on an unverified model, each is on by default and can be turned off under Settings → Device; a lock that cuts the internet for 3 minutes is undone. If the router refuses the 5G part of a lock of both 4G and 5G bands, FengSui puts the 4G bands back right away. A cell lock's undo takes off only channel and cell locks and keeps band locks; a router whose `lock-freq` has one side is sent only that side. The H168-383's requests are unchanged. The H165-383 shows all of these; its earlier report did not cover them, so it is partly verified again until someone tests them.
 - **The Huawei H165-383's 5G mode can be switched** (#71). Beside the network mode, the console, REST (`fiveGMode`) and MCP now set how 5G attaches: SA only, NSA only, or SA + NSA. It goes in the same single write as the mode and is read back; if the internet stays down for 3 minutes, the earlier 5G mode comes back with the mode. As on the router's own page, it is offered with the automatic mode only: 4G only refuses it, and 5G only always uses SA. Other routers refuse a 5G mode. The network mode switch was checked on the H165-383; the 5G mode part was not, and its confirmation says so.
@@ -15,6 +20,10 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 ### Fixed
 - On Huawei routers that report no `SignalIcon` bars on a 5G SA connection, the signal bars in the API and MCP now come from `SignalIconNr` (#71). Previously they read 0. FengSui sends no extra request for this.
 - **The console shows the 3-minute check after a lock on an unverified router, with self-healing off too.** The check ran, but the session status reported self-healing as off and left it out, so neither the banner nor the self-healing rows showed it. Both now show it, and say whether FengSui will write the earlier band setting back or take the lock off. The lock dialogs on such a router say so before you lock.
+
+### Known limitations
+- The amd64 image has the fixed BusyBox, but the arm64 image still has 1.38.0-r9 with three high-severity CVEs, because Alpine's ARM build server has been offline since 15 December ([aports#18647](https://gitlab.alpinelinux.org/alpine/aports/-/work_items/18647)). Scanners report CVE-2026-38753, CVE-2026-38755 and CVE-2026-124747. The first release after Alpine publishes the fix for arm64 will carry it.
+- None of the new Huawei writes has been tried on a real router other than the H168-383. The H155, H153 and H158 4G band lock was checked only against simulated routers.
 
 ## [1.11.5] — 2026-12-12
 
@@ -1400,7 +1409,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.5...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.6...HEAD
+[1.11.6]: https://github.com/cky008/cpe-dash/compare/v1.11.5...v1.11.6
 [1.11.5]: https://github.com/cky008/cpe-dash/compare/v1.11.4...v1.11.5
 [1.11.4]: https://github.com/cky008/cpe-dash/compare/v1.11.3...v1.11.4
 [1.11.3]: https://github.com/cky008/cpe-dash/compare/v1.11.2...v1.11.3
