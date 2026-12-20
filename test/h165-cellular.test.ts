@@ -155,6 +155,16 @@ describe("H165-383 cellular controls (#71)", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("sets a 5G mode while the model waits to be confirmed again, as after a pause or a visit to the router's page", async () => {
+    const fx = router();
+    try {
+      await fx.core.monitor.identifyDevice();
+      fx.core.scheduler.device.forget();
+      await fx.core.controls.setNetworkMode("auto", { confirm: true, fiveGMode: "sa" });
+      assert.equal(fx.mock.settings.netMode.networkOption, "1");
+    } finally { await fx.cleanup(); }
+  });
+
   it("refuses a 5G mode on another HiLink model before anything is written", async () => {
     const mock = createCpeFamily({ model: "H155-381", login: "sha256", tokenFlow: "token", writes: { cellular: {} }, endpoints: {
       [MODE]: "<response><NetworkMode>00</NetworkMode><NetworkBand>03</NetworkBand><LTEBand>05</LTEBand></response>",

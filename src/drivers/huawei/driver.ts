@@ -715,8 +715,9 @@ export const huaweiDriver: RouterDriver = {
     return !(device.generic && lteOnLockFreq(device.current?.model) && (device.experimentalLockRats ?? []).includes("LTE"));
   },
   checkNetworkMode(mode, fiveGMode, device) {
-    if (gateRefuses(device.writeAccess("networkMode"))) return;
-    checkFiveGMode(device.confirmed && device.current?.model === "H165-383", mode, fiveGMode);
+    // By the model last identified, confirmed or waiting to be (the session confirms it and checks again); none yet: the session decides
+    if (gateRefuses(device.writeAccess("networkMode")) || !device.current) return;
+    checkFiveGMode(device.current.model === "H165-383", mode, fiveGMode);
   },
   checkAntennaMode(mode) {
     // The H168-383 was verified with three antenna modes; a fourth is never sent to it
