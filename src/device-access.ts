@@ -1,4 +1,5 @@
-import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode, lockFreqRatsOf } from "./device-profile.ts";
+import type { LanSection } from "./lan-settings.ts";
+import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode, lanSectionsOf, lockFreqRatsOf } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
 import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
@@ -151,12 +152,14 @@ export interface DeviceAccessSnapshot {
    * too); `null` on a verified model or before the probe.
    */
   lockRats: Array<"LTE" | "NR"> | null;
+  lanSections?: LanSection[];
 }
 
 /** What the identification probe of a model nobody verified showed of the generic writes. */
 interface ProbeCapability {
   model: string;
   evidence: Partial<Record<WriteFeature, boolean>>;
+  lan: LanSection[];
   lteBands: number[] | null;
   lockRats: Array<"LTE" | "NR">;
 }
@@ -315,7 +318,7 @@ export class DeviceAccess {
   /** What the identification probe found (start, catch-up, a console test of this router); a probe naming no model changes nothing. */
   noteProbe(probe: DeviceProbeResult | null | undefined): void {
     if (!probe) return;
-    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe));
+    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe), lanSectionsOf(probe, this.#family));
     this.noteVariant(probe.identity.model, probe.identity.variant ?? null);
   }
 
@@ -346,11 +349,12 @@ export class DeviceAccess {
     model: string | null | undefined,
     evidence: Readonly<Partial<Record<WriteFeature, boolean>>>,
     lteBands: ReadonlyArray<number> | null,
-    lockRats: ReadonlyArray<"LTE" | "NR"> = []
+    lockRats: ReadonlyArray<"LTE" | "NR"> = [],
+    lan: readonly LanSection[] = []
   ): void {
     const name = sighting(model, null)?.model;
     if (!name) return;
-    this.#capability = { model: name, evidence: { ...evidence }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats] };
+    this.#capability = { model: name, lan: [...lan], evidence: { ...evidence }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats] };
   }
 
   /**
@@ -469,6 +473,13 @@ export class DeviceAccess {
     this.#reads = isReadRecord(record) ? { model: record.model, reads: { ...record.reads } } : null;
   }
 
+  get lanSections(): LanSection[] {
+    if (!this.confirmed || this.driverFamily) return [];
+    if (!this.generic) return this.writeState("dhcpReservation") === "verified" ? ["dhcp"] : [];
+    const capability = this.#capability;
+    return capability && capability.model === this.current?.model ? [...capability.lan] : [];
+  }
+
   snapshot(): DeviceAccessSnapshot {
     const current = this.current;
     return {
@@ -481,6 +492,7 @@ export class DeviceAccess {
       features: Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, this.writeState(feature)])) as Record<WriteFeature, WriteFeatureState>,
       lteBands: this.experimentalLteBands,
       lockRats: this.experimentalLockRats,
+      ...(this.lanSections.length ? { lanSections: this.lanSections } : {}),
     };
   }
 }

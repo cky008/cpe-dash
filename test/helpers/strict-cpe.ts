@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul, huaweiXssDecode } from "../../src/protocols/hilink/crypto.ts";
-import { getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../src/protocols/hilink/xml.ts";
+import { jsonToXml, getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../src/protocols/hilink/xml.ts";
 
 /**
  * Strict H168-383 router model for contract tests. Unlike the feature mocks it enforces the rules
@@ -37,6 +37,7 @@ export interface StrictCpeOptions {
    * POST is accepted and changes nothing, as before.
    */
   cellular?: boolean;
+  lan?: boolean;
 }
 
 interface AdminSession {
@@ -109,6 +110,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
   let nextSmsIndex = 40001;
   let pendingSendPolls = 0;
   const router = {
+    reservations: [] as Array<{ hostname: string; HostHw: string; HostIp: string }>,
     firewallList: { policy: "2", rows: [] as Array<{ status: string; value: string }> },
     firewall: { main: 1, ipFilter: 1, wanPing: 0, macFilter: 0, urlFilter: 0 },
     wifi: { MloEnable: true, DbhoEnable: true },
@@ -359,6 +361,13 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
       }
       if (p === "/api/system/HostInfo") return reply(HOST_INFO_JSON);
       if (p === "/config/webuicfg/config.xml") return reply("<config><lanmacfilter><number>32</number></lanmacfilter></config>");
+      if (opts.lan && p === "/api/dhcp/settings") return reply(jsonToXml("response", {
+        DhcpIPAddress: "192.168.8.1", DhcpLanNetmask: "255.255.255.0", DhcpStatus: "1",
+        DhcpStartIPAddress: "192.168.8.10", DhcpEndIPAddress: "192.168.8.200", DhcpLeaseTime: 86400, PrimaryDns: "192.0.2.53", SecondaryDns: "",
+      }));
+      if (opts.lan && p === "/api/dhcp/static-addr-info") return reply(jsonToXml("response", {
+        Hosts: { Host: router.reservations.map((r, i) => ({ ID: i + 1, HostIndex: 1, HostEnabled: 1, ...r })) },
+      }));
       if (p === "/api/security/mac-filter") {
         const { rows, policy } = router.firewallList;
         return reply("<response><macfilters>" + rows.map(r => "<macfilter><value>" + r.value + "</value><status>" + r.status + "</status></macfilter>").join("") +
@@ -392,6 +401,15 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
 
     // POST
     stats.writes.push({ path: p, body: plainBody });
+    if (opts.lan && p === "/api/dhcp/static-addr-info") {
+      const blocks = getXmlBlocks(plainBody, "Host");
+      if (encType || blocks.length > 32 || !plainBody.includes("<Hosts>") ||
+          blocks.some((r, i) => getXmlTag(r, "index") !== String(i + 1) || !getXmlTag(r, "HostHw") || !getXmlTag(r, "HostIp"))) return xmlError("100005");
+      router.reservations = blocks.map(r => ({
+        hostname: huaweiXssDecode(getXmlTag(r, "hostname") ?? ""), HostHw: getXmlTag(r, "HostHw") ?? "", HostIp: getXmlTag(r, "HostIp") ?? "",
+      }));
+      return reply("<response>OK</response>");
+    }
     if (p === "/api/security/mac-filter") {
       const policy = getXmlTag(plainBody, "policy");
       const rows = getXmlBlocks(plainBody, "macfilter").map(row => ({ status: getXmlTag(row, "status") ?? "", value: getXmlTag(row, "value") ?? "" }));

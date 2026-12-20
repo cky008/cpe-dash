@@ -31,11 +31,12 @@ export function readTableXml(xml: string): TableNode | null {
     if (!parent || start < 0) return null;
     const end = input.indexOf(">", start + 1);
     if (end < 0 || end - start > 80) return null;
-    const text = input.slice(cursor, start).trim();
+    const value = input.slice(cursor, start);
+    const text = value.trim();
     const raw = input.slice(start + 1, end);
     if (raw.startsWith("/")) {
       if (parent === doc || raw.slice(1) !== parent.tag || (text && parent.children.length)) return null;
-      parent.text = huaweiXssDecode(text);
+      parent.text = huaweiXssDecode(text ? value : "");
       stack.pop();
     } else {
       const empty = raw.endsWith("/");

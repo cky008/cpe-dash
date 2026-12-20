@@ -14,13 +14,13 @@ from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
 FEATURES = ("telemetry neighbors topology smsRead smsWrite bandLock cellLock reboot reconnect mobileData "
-            "securitySwitches wifi antenna accessControl firewallMacFilter battery simCard simSlot simPin airplaneMode airplaneSwitch "
+            "securitySwitches wifi antenna accessControl firewallMacFilter dhcpReservation battery simCard simSlot simPin airplaneMode airplaneSwitch "
             "networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
 READS = {"telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "airplaneMode"}
 ACTIONS = set(("lock_band lock_cell unlock_rf_locks reconnect_cellular reboot_cpe set_mobile_data set_network_mode "
                "scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
                "set_roaming set_apn set_data_limit reset_traffic send_ussd sms_send sms_mark_read "
-               "sms_delete set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule set_firewall_mac_filter auto_unlock_rf_locks auto_reconnect_cellular auto_restore_apn auto_restore_operator auto_restore_sim_slot auto_restore_network_mode").split())
+               "sms_delete set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule set_firewall_mac_filter set_dhcp_reservation auto_unlock_rf_locks auto_reconnect_cellular auto_restore_apn auto_restore_operator auto_restore_sim_slot auto_restore_network_mode").split())
 READBACKS = {"match", "mismatch", "accepted", "pending", "none", "unknown"}
 RPC = {
     "zte_nwinfo_api": ("nwinfo_get_netinfo nwinfo_get_lte_nbr_contents nwinfo_get_nr5g_nbr_contents "

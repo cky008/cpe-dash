@@ -174,6 +174,8 @@ The Permission column names what a token needs beyond reading. A request that ch
 | `POST` | `/api/control/firewall-device-access` | Manage devices' internet access | Block one device by adding it to the deny list or removing it from the allow list. Restore reverses this. | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/firewall-mac-filter` | Manage devices' internet access | Edit the firewall MAC list, or change policy with a complete replacement list | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | Manage devices' internet access | Internet schedules: create, update, delete | `{"action":"delete","id":"1","confirm":true}` |
+| `POST` | `/api/lan-settings/refresh` | Any token | Read LAN settings on demand. dhcp returns the pool, lease, DNS and reservations. | `{"section":"dhcp"}` |
+| `POST` | `/api/control/dhcp-reservation` | Manage devices' internet access | Reserve an IPv4 address for a device or remove its DHCP reservation | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |
 
 ### SMS
 

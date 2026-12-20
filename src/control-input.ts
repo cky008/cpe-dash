@@ -3,7 +3,7 @@ import type { FirewallChange } from "./access-plan.ts";
 import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange, WifiFilterMode } from "./access-plan.ts";
 import type { BandInput } from "./rf-bounds.ts";
 import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
-import { type Fields, oneOf, optionalString, requiredString, stringArray } from "./input/fields.ts";
+import { type Fields, isIpv4, oneOf, optionalString, requiredString, stringArray } from "./input/fields.ts";
 import type { AntennaModeName, CellLockCandidate, CellLockCommand, FirewallSwitchState } from "./cpe-domain.ts";
 import { MAX_LOCK_CELLS, parseBandNumber } from "./rf-bounds.ts";
 import { nrBandInfo } from "./rf-math.ts";
@@ -23,8 +23,6 @@ type Args = Fields;
 
 const TIME_SERIES_PRESETS: ReadonlyArray<TimeSeriesPreset> = ["1h", "6h", "12h", "24h", "custom"];
 const ANTENNA_MODES: ReadonlyArray<AntennaModeName> = ["auto", "internal", "external", "hybrid"];
-/** Dotted-quad IPv4 without leading zeros (what `net.isIP(...) === 4` accepts). */
-const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 const FIREWALL_KEYS: ReadonlySet<string> = new Set<keyof FirewallSwitchState>([
   "mainSwitch",
   "ipFilterSwitch",
@@ -33,9 +31,7 @@ const FIREWALL_KEYS: ReadonlySet<string> = new Set<keyof FirewallSwitchState>([
   "urlFilterSwitch",
 ]);
 
-export function isIpv4(value: string): boolean {
-  return IPV4.test(value);
-}
+export { isIpv4 };
 
 export function readOptionalBoolean(args: Args, key: string): boolean | undefined {
   const value = args[key];

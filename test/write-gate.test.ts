@@ -97,6 +97,7 @@ const WRITES: ReadonlyArray<[ControlAction, (fx: Fixture) => Promise<unknown>]> 
   ["set_wifi7_mlo", (fx) => fx.core.controls.setWifi7Settings({ mloEnable: false })],
   ["set_antenna_mode", (fx) => fx.core.controls.setAntennaMode("auto")],
   ["set_mobile_data", (fx) => fx.core.controls.setMobileData(false)],
+  ["set_dhcp_reservation", (fx) => fx.core.controls.setDhcpReservation({ action: "remove", macAddress: "02:00:5E:10:00:03" }, { requesterIp: null, confirm: true })],
   ["set_firewall_mac_filter", (fx) => fx.core.controls.setFirewallMacFilter({ kind: "block", macAddress: "02:00:5E:10:00:03", name: "phone" }, { requesterIp: null, confirm: true })],
   ["set_wifi_access", (fx) => fx.core.controls.setWifiAccess({ kind: "block", macAddress: "02:00:5E:10:00:03", name: "phone" }, { requesterIp: null, confirm: true })],
   [
@@ -458,6 +459,7 @@ describe("write gate over REST: every control and SMS write route answers 409 wh
         ["/api/control/antenna", { mode: "auto" }],
         ["/api/control/mobile-data", { enabled: false }],
         ["/api/control/firewall-device-access", { action: "block", macAddress: "02:00:5E:10:00:03", confirm: true }],
+        ["/api/control/dhcp-reservation", { action: "remove", macAddress: "02:00:5E:10:00:03", confirm: true }],
         ["/api/control/firewall-mac-filter", { mode: "deny", entries: [], confirm: true }],
         ["/api/control/wifi-access", { action: "block", macAddress: "02:00:5E:10:00:03", confirm: true }],
         ["/api/control/wifi-mac-filter", { mode: "off", confirm: true }],

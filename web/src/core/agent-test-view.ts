@@ -180,6 +180,7 @@ export function agentPromptPlan(router: AgentPromptRouter): AgentPromptPlan {
 const WRITE_LINES: Readonly<Record<AgentTestFeature, SettingsTextKey>> = {
   smsWrite: "agent_prompt_write_smsWrite",
   bandLock: "agent_prompt_write_bandLock",
+  dhcpReservation: "agent_prompt_write_dhcpReservation",
   firewallMacFilter: "agent_prompt_write_firewallMacFilter",
   cellLock: "agent_prompt_write_cellLock",
   reboot: "agent_prompt_write_reboot",

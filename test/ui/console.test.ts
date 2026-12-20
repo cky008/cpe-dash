@@ -511,6 +511,35 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("reserves the address of a connected device, shows its lease and releases it after confirmation", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
+      await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control", 4000);
+      await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
+      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('DNS')", "DHCP details");
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /24 h|86400/);
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click("#lanDialog [data-action=reserve]");
+      await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
+      await page.click("#confirmCancel");
+      assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 0);
+      await page.click("#lanDialog [data-action=reserve]");
+      await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation again");
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=release]') !== null", "reservation saved");
+      assert.equal(cpe.router.reservations.length, 1);
+      await page.click("#lanDialog [data-action=release]");
+      await page.waitUntil(isOpen("confirmDialog"), "confirm removal");
+      await page.click("#confirmOk");
+      await until(() => cpe.router.reservations.length === 0, "reservation removed");
+      assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 2);
+    } finally { await d.close(); }
+  });
+
   it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
     const d = await world({ scenario: "security" });
     try {

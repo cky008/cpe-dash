@@ -259,6 +259,8 @@ describe("web core: endpoint table", () => {
       ussd: ["POST", "/api/control/ussd", { action: "send", code: "*100#", confirm: true }],
       accessControl: ["GET", "/api/access-control"],
       refreshAccessControl: ["POST", "/api/access-control/refresh", {}],
+      lanSettings: ["POST", "/api/lan-settings/refresh", { section: "dhcp" }],
+      dhcpReservation: ["POST", "/api/control/dhcp-reservation", { action: "remove", macAddress: "00:00:5E:00:53:03", confirm: true }],
       firewallDeviceAccess: ["POST", "/api/control/firewall-device-access", { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true }],
       firewallMacFilter: ["POST", "/api/control/firewall-mac-filter", { mode: "deny", entries: [], confirm: true }],
       wifiAccess: ["POST", "/api/control/wifi-access", { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true }],
@@ -359,6 +361,8 @@ describe("web core: endpoint table", () => {
     await ep.ussd({ action: "send", code: "*100#" });
     await ep.accessControl();
     await ep.refreshAccessControl();
+    await ep.lanSettings("dhcp");
+    await ep.dhcpReservation({ action: "remove", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.firewallDeviceAccess({ action: "block", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.firewallMacFilter({ mode: "deny", entries: [], confirm: true });
     await ep.wifiAccess({ action: "block", macAddress: "00:00:5E:00:53:03", confirm: true });

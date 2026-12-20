@@ -170,8 +170,8 @@ describe("the supported devices guide page", () => {
     // has no battery); of the writes, the ones checked on it in person are filed (issue #3: the mode and
     // the operator ✓, roaming and the counters but no APN or limit △, USSD switched off —), the rest is
     // not done on it; everything else is verified
-    const later = FEATURE_COLUMNS.map((module) => module.features.includes("firewallMacFilter") || module.features.every((feature) => STATUS_READ_FEATURES.includes(feature as StatusReadFeature) || isCellularWriteFeature(feature)));
-    assert.deepEqual(later.filter(Boolean).length, 7);
+    const later = FEATURE_COLUMNS.map((module) => module.features.includes("firewallMacFilter") || module.features.includes("dhcpReservation") || module.features.every((feature) => STATUS_READ_FEATURES.includes(feature as StatusReadFeature) || isCellularWriteFeature(feature)));
+    assert.deepEqual(later.filter(Boolean).length, 8);
     const filed: Readonly<Record<string, string>> = { accessControl: "△", battery: "—", simCard: "△", networkMode: "✓", roaming: "△", ussd: "—" };
     assert.deepEqual(rows(en, "huawei")[0], ["H168-383", "Indoor CPE", ...FEATURE_COLUMNS.map((module, i) => (!later[i] ? "✓" : (filed[module.features[0] ?? ""] ?? ""))), ""], "the verified model: verified, and the cellular settings checked on it");
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet \(every model in this table\)/);
@@ -179,7 +179,7 @@ describe("the supported devices guide page", () => {
     // requests where identification finds their endpoints (the conditions under the table)
     assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?", "△", "△", "?", "?", "△", "△", "—"]);
     // The cellular settings on a HiLink model: the mode and the operator, roaming and the traffic counters (no APN or limit), USSD
-    assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(LEGACY), ["△", "", "?", "△", "?"]);
+    assert.deepEqual(marksOf(en, "huawei", "B535-232")?.slice(LEGACY), ["△", "", "?", "△", "?", "△"]);
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet/);
     assert.deepEqual(marksOf(en, "soyealink", "B535-333"), marksOf(en, "huawei", "B535-232"), "another maker on the same interface marks the same");
     const notes = en.split('<a id="brand-huawei"></a>')[1]?.split('<a id="brand-brovi"></a>')[0] ?? "";
@@ -318,7 +318,7 @@ describe("the supported devices guide page", () => {
   it("marks a model speaking another form of its brand's interface by what that form has, and gives it that form's facts alone", () => {
     const en = supportedDevicesSection("en");
     // The Pro series: signal (△: the key on record), SMS read ? and marking read △; what its notes lack stays empty
-    assert.deepEqual(marksOf(en, "fiberhome", "LG6851F"), ["△", "", "", "?/△", "", "", "", "", "", "", "", "", "", "", "", ""]);
+    assert.deepEqual(marksOf(en, "fiberhome", "LG6851F"), ["△", "", "", "?/△", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
     assert.deepEqual(marksOf(en, "fiberhome", "LG6121F")?.slice(0, LEGACY), ["?", "?", "", "△", "?", "?", "△", "", "", "", ""]);
     const pro = ROUTER_FAMILY_FACTS.fiberhome.variants?.["pro"];
     assert.ok(pro);
@@ -334,7 +334,7 @@ describe("the supported devices guide page", () => {
     assert.ok(row.notes.some((n) => n.en.startsWith("FiberHome's Pro series")));
     assert.ok(!row.notes.some((n) => n.en.includes("whole conversation")));
     // The row of the router in use follows the form its driver reported, listed or not
-    assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "", "", "", "", "", "", "", "", "", "", "", ""]);
+    assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
     assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: null }).modules[4]?.mark, "?", "its driver found the family's own form");
     assert.equal(deviceSupportRow("fiberhome", "LG6121F", { variant: "elsewhere" }).modules[4]?.mark, "?", "a form the family does not have");
   });

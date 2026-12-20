@@ -69,6 +69,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
   { tool: "lock_band", features: ["bandLock"] },
   { tool: "lock_cell", features: ["cellLock"] },
   { tool: "unlock_rf_locks", features: ["bandLock"] },
+  { tool: "set_dhcp_reservation", features: ["dhcpReservation"] },
   { tool: "set_device_firewall_access", features: ["firewallMacFilter"] },
   { tool: "set_firewall_mac_filter", features: ["firewallMacFilter"] },
   { tool: "set_security_switches", features: ["securitySwitches"] },
@@ -99,6 +100,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
  * code, a test SMS).
  */
 export const AGENT_TEST_ASK_FIRST: ReadonlySet<AgentTestFeature> = new Set<AgentTestFeature>([
+  "dhcpReservation",
   "firewallMacFilter",
   "reconnect",
   "reboot",
@@ -258,7 +260,7 @@ export function agentTestPlan(input: {
   const smsOffered = input.smsReadable && device.features.smsWrite === "enabled" && abilities.send;
   if (device.writes !== "experimental" || (covered.length === 0 && !smsOffered)) return noAgentTestPlan();
   const unset = (keys: ReadonlyArray<AgentTestSetting>): AgentTestSetting[] => keys.filter((key) => values[key] !== AGENT_TEST_SETTINGS[key]);
-  const access = covered.includes("firewallMacFilter");
+  const access = covered.some(feature => feature === "firewallMacFilter" || feature === "dhcpReservation");
   const needed = agentTestPermissions(smsOffered, access);
   const live = input.tokens.filter((token) => token.expiresAtIso === null || Date.parse(token.expiresAtIso) > input.nowMs);
   const missing = (token: AgentTestTokenInfo): TokenPermission[] => needed.filter((permission) => !token.permissions.includes(permission));

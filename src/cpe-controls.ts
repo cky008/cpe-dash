@@ -1,3 +1,4 @@
+import type { LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallEvent } from "./access-control.ts";
 import { type FirewallChange, type TimeRuleChange, type WifiAccessChange, cleanDeviceName, normalizeMac } from "./access-plan.ts";
 import type {
@@ -301,6 +302,11 @@ export class CpeControlService {
       verified: result.verified,
       alsoBlocked: result.plan.alsoBlocked,
     };
+  }
+
+  setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {
+    requireAccessConfirmation(ctx.confirm);
+    return this.#backend.setDhcpReservation(change, ctx, result => result.changed ? summaryOf("controls.dhcp_updated") : null);
   }
 
   /** Remember only verified differences. A name and the actor stay in encrypted local state. */

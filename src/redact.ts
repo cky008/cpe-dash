@@ -1,3 +1,4 @@
+import type { LanResult, LanSettings } from "./lan-settings.ts";
 import { isIP } from "node:net";
 import type { AccessControlSnapshot } from "./access-control.ts";
 import type { MacFilterEntry } from "./access-plan.ts";
@@ -124,4 +125,19 @@ export function auditForOutput(entries: AuditEntry[], redact: boolean): AuditEnt
 /** See {@link telemetryForOutput}. */
 export function accessControlForOutput(snap: AccessControlSnapshot | null, redact: boolean): AccessControlSnapshot | null {
   return snap && redact ? redactAccessControl(snap) : snap;
+}
+
+/** A LAN panel may include host-chosen labels and private addresses. No raw fields on a masked copy. */
+export function lanForOutput(settings: LanSettings | null, redact: boolean): LanSettings | null {
+  if (!settings || !redact) return settings;
+  const { pool, reservations } = settings;
+  return { section: "dhcp", pool: pool && {
+    ...pool, gateway: maskIpAddress(pool.gateway), start: maskIpAddress(pool.start), end: maskIpAddress(pool.end), dns: pool.dns.map(maskIpAddress),
+  }, reservations: reservations?.map(r => ({
+    macAddress: maskMacTail(r.macAddress), ipAddress: maskIpAddress(r.ipAddress), name: redactWhole(r.name),
+  })) ?? null };
+}
+
+export function lanResultForOutput(result: LanResult, redact: boolean) {
+  return { ok: true, ...result, settings: lanForOutput(result.settings, redact) };
 }

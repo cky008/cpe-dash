@@ -284,6 +284,7 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     password: DEMO_CPE_PASSWORD,
     // The cellular settings checked on the real H168-383 (issue #3), answered as it did
     cellular: true,
+    lan: opts.security === true,
     fault: (p, method, headers) => {
       if (method !== "GET") return undefined;
       if (opts.security && p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };

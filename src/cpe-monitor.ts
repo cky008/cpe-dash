@@ -1,3 +1,4 @@
+import type { LanSection, LanSettings } from "./lan-settings.ts";
 import { EventEmitter } from "node:events";
 import type { AccessControlSnapshot } from "./access-control.ts";
 import type { CellularSettingsSnapshot } from "./cellular.ts";
@@ -435,6 +436,11 @@ export class CpeMonitor extends EventEmitter {
         this.#safeEmit("settings", snap);
       }
     );
+  }
+
+  /** On demand only. In particular, never persist a read of router logs. */
+  readLanSettings(section: LanSection): Promise<LanSettings | null> {
+    return this.#backend.readLanSettings(section);
   }
 
   /** Coalesced read of the Wi-Fi MAC filter and the internet time rules (low priority). */

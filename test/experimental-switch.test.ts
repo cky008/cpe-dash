@@ -198,6 +198,7 @@ describe("experimental switch: what each write is on a router", () => {
     h168.setDisabledWrites([{ model: "H168-383", feature: "reboot" }]);
     assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => !needsIndividualCheck(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
     assert.equal(h168.writeState("firewallMacFilter"), "not_implemented");
+    assert.equal(h168.writeState("dhcpReservation"), "not_implemented");
     // The cellular settings came after its verification: the ones checked on it (issue #3) only, the rest never go to it
     const checked: ReadonlySet<string> = new Set(["networkMode", "operatorSelect", "roaming", "trafficReset"]);
     assert.deepEqual(new Set(CELLULAR_WRITE_FEATURES.filter((f) => !checked.has(f)).map((f) => h168.writeState(f))), new Set(["not_implemented"]));
@@ -225,6 +226,7 @@ describe("experimental switch: what each write is on a router", () => {
       wifi: "unsupported",
       antenna: "unsupported",
       accessControl: "unsupported",
+      dhcpReservation: "unsupported",
       firewallMacFilter: "unsupported",
       smsWrite: "enabled",
       ...Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, "not_implemented"])),

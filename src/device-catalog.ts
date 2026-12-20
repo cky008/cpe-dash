@@ -541,6 +541,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["dhcpReservation"],
+    zh: "固定 IP 需要路由器同时提供 DHCP 设置、绑定表和设备列表",
+    en: "reserving an address requires DHCP settings, a reservation table and the connected device list",
+  },
+  {
+    family: "huawei",
     features: ["firewallMacFilter"],
     zh: "识别时要读到设备列表，且路由器报告支持防火墙 MAC 过滤。总开关和 MAC 过滤开关都打开后名单才生效",
     en: "requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect",
@@ -1254,7 +1260,7 @@ export function supportedDevicesSection(
   const split = FEATURE_COLUMNS.filter((module) => module.features.length > 1);
   const anyUnsupported = tables.some((table) => table.unsupported);
   // The columns of the status reads and the cellular settings, which the verified model's verification does not cover
-  const later = FEATURE_COLUMNS.filter((module) => module.features.every((feature) => isStatusReadFeature(feature) || needsIndividualCheck(feature)));
+  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => isStatusReadFeature(feature) || needsIndividualCheck(feature)));
   const laterZh = later.map((module) => `「${module.zh}」`).join("、");
   const laterEn = joinAll(later.map((module) => module.en), true);
   const legend = en

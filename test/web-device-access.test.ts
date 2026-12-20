@@ -145,6 +145,7 @@ describe("console: experimental writes on a model nobody verified", () => {
       set_antenna_mode: { "zh-CN": /天线/, en: /antenna/i },
       set_security_switches: { "zh-CN": /安全开关[\s\S]*UPnP、DMZ 和防火墙/, en: /security switches[\s\S]*UPnP, the DMZ and the firewall/i },
       set_wifi7_mlo: { "zh-CN": /Wi-Fi 7[\s\S]*MLO/, en: /Wi-Fi 7[\s\S]*MLO/ },
+      set_dhcp_reservation: { "zh-CN": /固定 IP/, en: /DHCP/i },
       set_firewall_mac_filter: { "zh-CN": /防火墙 MAC 过滤/, en: /firewall MAC filter/i },
       set_wifi_access: { "zh-CN": /Wi-Fi MAC 过滤/, en: /Wi-Fi MAC filter/i },
       manage_time_rule: { "zh-CN": /上网时段/, en: /internet time rules/i },

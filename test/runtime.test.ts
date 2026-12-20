@@ -855,7 +855,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   ]);
 
   async function startAccessStack(extraEnv: Record<string, string> = {}, firewall = false) {
-    const cpe = createStrictCpe({ fault: (p, method) => {
+    const cpe = createStrictCpe({ lan: firewall, fault: (p, method) => {
       if (method !== "GET") return undefined;
       if (p === "/api/system/HostInfo") return { body: ACCESS_HOSTS };
       if (firewall && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
@@ -888,7 +888,59 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       const n = cpe.stats.challengeCalls;
       await assert.rejects(stack.controls.setFirewallMacFilter({ kind: "mode", mode: "deny", entries: [] }, { requesterIp: null, confirm: true }));
       assert.equal(cpe.stats.challengeCalls, n);
+      assert.equal(stack.scheduler.device.writeState("dhcpReservation"), "not_implemented");
+      assert.equal(await stack.monitor.readLanSettings("dhcp"), null);
+      assert.equal(cpe.count("/api/dhcp/settings"), 0);
+      assert.equal(cpe.count("/api/dhcp/static-addr-info"), 0);
       assert.equal(cpe.count("/api/security/mac-filter"), 0);
+    } finally { await close(); }
+  });
+
+  it("reads DHCP on demand, reserves one address once, reports a verified result and removes it over MCP", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      const macAddress = "00:00:5E:00:53:03";
+      const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      const reserve = { action: "reserve", macAddress, ipAddress: "192.168.8.30", name: "Study & desk", confirm: true };
+      const path = "/api/dhcp/static-addr-info";
+      const route = "control/dhcp-reservation";
+      assert.equal(stack.scheduler.device.writeState("dhcpReservation"), "enabled");
+      assert.match(await mcp("tools/list", {}), /get_lan_settings.*set_dhcp_reservation/s);
+      const pool = await post("lan-settings/refresh", { section: "dhcp" });
+      assert.equal(pool.status, 200);
+      assert.match(await pool.text(), /"leaseSeconds":86400/);
+      const sessions = cpe.stats.challengeCalls;
+      for (const invalid of [{ ...reserve, confirm: false }, { ...reserve, ipAddress: "bad" }, { ...reserve, macAddress: "bad" }]) {
+        assert.equal((await post(route, invalid)).status, 400);
+      }
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      const result = await post(route, reserve);
+      assert.equal(result.status, 200);
+      const output = await result.text();
+      assert.match(output, /"verified":true/);
+      assert.doesNotMatch(output, /Study|00:00:5E:00:53:03|192\.168\.8\.30/);
+      assert.equal(cpe.stats.challengeCalls, sessions + 1);
+      assert.equal(cpe.count(path, "POST"), 1);
+      assert.equal(stack.scheduler.genericWrites.at(-1)?.readback, "match");
+      assert.match(await (await post(route, reserve)).text(), /"changed":false/);
+      assert.equal((await post(route, { ...reserve, macAddress: "00:00:5E:00:53:04" })).status, 400, "collision");
+      assert.equal((await post(route, { ...reserve, macAddress: "00:00:5E:00:53:01", ipAddress: "192.168.8.70" })).status, 400, "daemon address");
+      assert.equal(cpe.count(path, "POST"), 1);
+      const call = (name: string, args: Record<string, unknown>) => mcp("tools/call", { name, arguments: args });
+      const view = await call("get_lan_settings", { section: "dhcp" });
+      assert.match(view, /untrustedDataNotice/);
+      assert.doesNotMatch(view, /Study|00:00:5E:00:53:03|192\.168\.8\.30/);
+      assert.match(await call("set_dhcp_reservation", { action: "remove", macAddress }), /CONFIRMATION_REQUIRED/);
+      assert.match(await call("set_dhcp_reservation", { action: "remove", macAddress, confirm: true }), /"verified":true/);
+      assert.equal(cpe.count(path, "POST"), 2);
+      assert.deepEqual(cpe.router.reservations, []);
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "dhcpReservation" }]);
+      const n = cpe.stats.challengeCalls;
+      assert.equal((await post(route, reserve)).status, 409);
+      assert.equal(cpe.stats.challengeCalls, n);
     } finally { await close(); }
   });
 

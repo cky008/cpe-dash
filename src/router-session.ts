@@ -1,3 +1,4 @@
+import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
 import type {
@@ -74,6 +75,7 @@ export interface RouterSession {
   readAccessControl(): Promise<AccessControlSnapshot>;
   listSms(request: SmsListRequest): Promise<SmsListing>;
   /** `null`: the router reports none of them. */
+  readLanSettings(section: LanSection): Promise<LanSettings | null>;
   readCellular(): Promise<CellularSettingsSnapshot | null>;
 
   lockBands(command: BandLockCommand, ctx: LockContext, write: WriteContext): Promise<BandLockOutcome>;
@@ -88,6 +90,7 @@ export interface RouterSession {
   setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void>;
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }>;
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }>;
+  setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult>;
   manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRulesState>;
@@ -133,7 +136,7 @@ export interface RouterSessionContext {
 }
 
 /** The reads that may need no session at all on a brand (nothing to ask its router). */
-export type SessionlessRead = "topology" | "settings" | "accessControl" | "sms" | "cellular" | "endpoints";
+export type SessionlessRead = LanSection | "topology" | "settings" | "accessControl" | "sms" | "cellular" | "endpoints";
 
 /**
  * A router brand, before any session: what its interface has, what is checked before a write is

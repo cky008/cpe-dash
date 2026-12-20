@@ -117,6 +117,8 @@ export const FENGSUI_ROUTER_ENDPOINTS: ReadonlySet<string> = new Set([
   "/api/device/ri",
   "/api/device/seccellinfo",
   "/api/device/signal",
+  "/api/dhcp/settings",
+  "/api/dhcp/static-addr-info",
   "/api/dialup/connection",
   "/api/dialup/dial",
   "/api/dialup/mobile-dataswitch",

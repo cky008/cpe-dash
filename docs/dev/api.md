@@ -33,7 +33,7 @@
    - **四项权限**（v1.8.0 起；`src/console-policy.ts` 的 `TOKEN_PERMISSIONS`，每个请求要哪一项由操作登记决定：[`src/operations/registry.ts`](../../src/operations/registry.ts) 的 `permissionForRoute` 给登记了的路由用它记录里的权限，其他路径按所在的前缀，下面的规则就是这样来的）：每个令牌都能调用 `/api/sms/*` 以外的全部 `GET`、`/api/events` SSE，以及只触发读取会话的 `POST /api/telemetry/refresh`、`/api/neighbors/scan`、`/api/topology/refresh`、`/api/settings/refresh`、`/api/access-control/refresh`。其余请求要令牌带有对应的权限：
      - `sms-read`（读短信和验证码）允许读取短信、通讯录和最近删除，调用 `POST /api/sms/preview`、`/api/sms/sync`。没有它的令牌在 SSE 上也收不到短信事件（`sms:*`、`contacts:updated`）。转发设置只允许控制台访问。
      - `control`（改动路由器）：`/api/control/*`（下一项的三个除外）与 `POST /api/session/reset-breaker`；
-     - `access`（管理设备上网）：`POST /api/control/firewall-device-access`、`/api/control/firewall-mac-filter`、`/api/control/wifi-access`、`/api/control/wifi-mac-filter`、`/api/control/time-rule`；
+     - `access`（管理设备上网）：`POST /api/control/dhcp-reservation`、`/api/control/firewall-device-access`、`/api/control/firewall-mac-filter`、`/api/control/wifi-access`、`/api/control/wifi-mac-filter`、`/api/control/time-rule`；
      - `sms-write` 允许发送、标为已读、删除、恢复短信和修改通讯录。彻底删除和更改转发只能从控制台操作。
      - 不属于以上任何一项的改动要四项都有（`all`）。
    - **缺权限时**：令牌除 `sms-read` 外什么权限都没有（不能做任何改动），而请求要的不是 `sms-read` 时，返回 `403 READ_ONLY_TOKEN`；其余情况返回 `403 TOKEN_NOT_PERMITTED`，附 `permission`（缺的那一项）。旧的两种范围仍然认：`read` 等于 `["sms-read"]`，`full` 等于全部四项（见 2.8 节）。在 `/mcp` 上，令牌只看得到自己能用的工具，直接调用别的工具同样返回 `READ_ONLY_TOKEN` 或 `TOKEN_NOT_PERMITTED`（见 4.3 节）。撤销令牌时，用它打开的 SSE 连接立即断开；有期限的令牌到期时，这些连接同样断开（与控制台会话到期一致）。
@@ -627,6 +627,8 @@ export type AlertCode =
 | :--- | :--- | :--- |
 | `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，基础读取 3 个 GET，支持断外网并开启这项功能时另读防火墙名单、容量与开关）+ `guard` |
 | `POST /api/access-control/refresh` | `{}` | 同上，先做一次读取会话 |
+| `POST /api/lan-settings/refresh` | `{ section: "dhcp" }` | 只读。返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
+| `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, confirm: true }` | 固定地址需要 `ipAddress`。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified` |
 | `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | 断外网时加入禁止名单或移出允许名单。恢复时反向操作 |
 | `POST /api/control/firewall-mac-filter` | `{ add?: MacFilterEntry[], remove?: string[], expectedPolicy?, confirm: true }`，或 `{ mode: "deny" \| "allow", entries: MacFilterEntry[], confirm: true }` | 增删条目，或用新名单替换旧名单。提供 `expectedPolicy` 时，当前模式不同就停止 |
 | `POST /api/control/wifi-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | `AccessControlChangeResponse` |
@@ -742,7 +744,7 @@ export type AlertCode =
 守护进程识别它连接的是哪台路由器、路由器报告了哪些能力；其他华为型号上哪些通用写入可用，由识别结果决定（见 2.10、2.11）。**对 H168-383 没有任何行为变化**：登录方式、轮询请求与节奏、写操作都不变。
 
 - **何时识别**：守护进程启动后一次（低优先级读会话，排在首轮轮询之后），以及控制台 `POST /api/console/cpe/test` / `POST /api/console/cpe` 的测试会话登录成功后。**不进入 5 秒轮询。** 启动时的识别被跳过（有人登录官方后台、熔断）或失败（连不上）时，等待期间不多发任何请求，之后第一个成功的读会话一结束就以高优先级补做一次，成功为止；连续失败 3 次后停到下次启动或测试连接。
-- **发什么**：同一会话内按顺序发 10 个固定的 GET（清单与理由见 [`protocol.md`](protocol.md) 附录 A.7）；识别出的型号不在验证清单上时，再发实验性写入写前要读、写后回读的 11 个 GET（`net/net-mode`、`dialup/mobile-dataswitch`、`sms/sms-count`，以及沿用 H168-383 请求的锁频锁小区、开关、Wi-Fi 7、天线和访问控制读的 8 个），H168-383 不发。每个最多等 5 秒，整次最多 70 秒（之后的接口不发、记为 `unknown`），不发其他请求；有人登录官方后台时让位跳过，熔断时不登录。
+- **发什么**：同一会话内按顺序发 10 个固定的 GET（清单与理由见 [`protocol.md`](protocol.md) 附录 A.7）；识别出的型号不在验证清单上时，再按 [探测清单](../../src/device-profile.ts) 读取实验性写入需要的设置（包括 DHCP，见协议附录 A.7），H168-383 不发。每个最多等 5 秒，整次最多 70 秒（之后的接口不发、记为 `unknown`），不发其他请求；有人登录官方后台时让位跳过，熔断时不登录。
 - **保存**：加密存入 `state.json`。测试连接只在测试的就是当前使用的路由器（地址相同）时更新；保存新连接时采用该次测试的结果；测试其他地址或测试失败都不改动已存的结果。
 
 | 方法与路径 | 调用方 | 响应 |
@@ -1189,11 +1191,13 @@ export interface McpToolErrorPayload {
 | `MCP_ALLOW_ACCESS_CONTROL` | 暴露的工具 |
 | :--- | :--- |
 | `false`（默认） | `get_access_control`（只读） |
-| `true` | 上述 1 项 + `set_device_firewall_access`、`set_firewall_mac_filter`、`set_device_internet_access`、`set_wifi_mac_filter`、`manage_internet_time_rule`（同时受 `MCP_ALLOW_MUTATIONS` 约束，并强制 `confirm: true`） |
+| `true` | 上述读取 + `set_dhcp_reservation`、`set_device_firewall_access`、`set_firewall_mac_filter`、`set_device_internet_access`、`set_wifi_mac_filter`、`manage_internet_time_rule`（同时受 `MCP_ALLOW_MUTATIONS` 约束，并强制 `confirm: true`） |
 
 | 工具 | 参数 | 说明 |
 | :--- | :--- | :--- |
 | `get_access_control` | `refresh?: boolean` | `AccessControlSnapshot`（按 `REDACT_SENSITIVE_IN_API` 脱敏）+ `untrustedDataNotice`（设备名来自 DHCP / mDNS） |
+| `get_lan_settings` | `section: "dhcp"` | 按需读取一个分区，设备名是第三方文本。私密模式隐藏名称和完整地址 |
+| `set_dhcp_reservation` | 参数与 REST 相同，需要 `confirm: true` | 设定或移除一个固定 IP。改前核对设备，改后检查 `verified` |
 | `set_device_firewall_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`expectedMode?`、`confirm: true` | 断外网或恢复。按当前模式增删条目，保留名单模式 |
 | `set_firewall_mac_filter` | `add?` / `remove?`（MAC 数组）和 `expectedPolicy?`，或 `mode` 和 `macAddresses`，均需 `confirm: true` | 只编辑条目或单独更换模式和整份名单 |
 | `set_device_internet_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`expectedMode?`、`confirm: true` | 拉黑 / 恢复一台 Wi-Fi 设备；`ipv4Address` 经缓存的拓扑解析（MAC 被脱敏时可用 IPv4 指定） |

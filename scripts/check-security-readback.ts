@@ -3,6 +3,8 @@
  * file writes, request bodies, headers, cookie inspection or output derived from device values.
  */
 import { pathToFileURL } from "node:url";
+import { sameReservations } from "../src/lan-settings.ts";
+import { RESERVATIONS, parseReservations } from "../src/protocols/hilink/lan-settings.ts";
 import { sameFirewallTable } from "../src/access-plan.ts";
 import { FIREWALL_FILTER, parseFirewallMacFilter } from "../src/protocols/hilink/access-control.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
@@ -53,6 +55,7 @@ function compare<T>(har: unknown, path: string, parse: (xml: string) => T | null
 }
 
 export function reviewSecurityCapture(item: string, har: unknown) {
+  if (item === "dhcp") return compare(har, RESERVATIONS, parseReservations, sameReservations);
   if (item === "firewall-mac") return compare(har, FIREWALL_FILTER, parseFirewallMacFilter, sameFirewallTable);
   return null;
 }

@@ -3,6 +3,7 @@ import { CpeControlValidationError } from "../control-error.ts";
 import { CONTROL_FEATURES, type ControlAction, type WriteFeature } from "../features.ts";
 import type { JsonSchemaProperty } from "../mcp-schema.ts";
 import type { McpToolDefinition } from "../mcp-tool-provider.ts";
+import { LAN_OPERATIONS } from "./lan.ts";
 import { ACCESS_OPERATIONS } from "./access.ts";
 import { CELLULAR_OPERATIONS } from "./cellular-settings.ts";
 import { DAEMON_OPERATIONS } from "./daemon.ts";
@@ -28,6 +29,7 @@ export const OPERATIONS = {
   ...CELLULAR_OPERATIONS,
   ...DAEMON_OPERATIONS,
   ...ACCESS_OPERATIONS,
+  ...LAN_OPERATIONS,
   ...SMS_OPERATIONS,
 };
 
@@ -77,7 +79,7 @@ export const MCP_TOOLS = {
     "experimentalWrite",
     "probeEndpoints",
   ],
-  access: ["accessControlView", "wifiAccess", "wifiMacFilter", "firewallDeviceAccess", "firewallMacFilter", "timeRule"],
+  access: ["accessControlView", "wifiAccess", "wifiMacFilter", "firewallDeviceAccess", "firewallMacFilter", "timeRule", "lanSettings", "dhcpReservation"],
   cellular: ["cellular", "networkMode", "operatorScan", "operatorSelect", "simSlot", "simPin", "airplaneSwitch", "roaming", "apn", "dataLimit", "trafficReset", "ussd"],
   sms: ["smsThreads", "smsThread", "smsStatus", "contacts", "smsPreview", "smsSync", "smsSend", "smsMarkRead", "smsDelete", "contactUpsert"],
 } as const satisfies Readonly<Record<string, ReadonlyArray<McpOperation>>>;

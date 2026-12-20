@@ -1,3 +1,4 @@
+import type { LanSection } from "./lan-settings.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
 import { type DeviceVerification, deviceVerification, isUnsupportedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { type ProbeAnswer, type ProbeSign, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
@@ -46,6 +47,8 @@ export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/device/antenna_set_type",
   "/api/wlan/multi-macfilter-settings-ex",
   "/api/system/HostInfo",
+  "/api/dhcp/settings",
+  "/api/dhcp/static-addr-info",
 ] as const;
 
 export type DeviceProbePath = (typeof DEVICE_PROBE_PATHS)[number] | (typeof EXPERIMENTAL_PROBE_PATHS)[number];
@@ -554,14 +557,14 @@ export function isDeviceProbeResult(value: unknown): value is DeviceProbeResult 
  * signs (`ROUTER_FAMILY_FACTS[family].probe`: HiLink's generic writes; a brand without signs gets none):
  * the endpoints and tags that must have answered, and any module switch that must be on.
  */
-function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Partial<Record<WriteFeature, EndpointState>> {
+function signReader(probe: DeviceProbeResult): (sign: ProbeSign) => EndpointState {
   const answered = (path: string): boolean => probe.endpoints.some((e) => e.path === path && e.state === "supported");
   const has = ({ path, tags = [] }: ProbeAnswer): boolean => {
     const seen = new Set((probe.observations.find((o) => o.path === path)?.fields ?? []).map((f) => f.tag.toLowerCase()));
     return answered(path) && tags.every((tag) => seen.has(tag.toLowerCase()));
   };
   const holds = (sign: ProbeSign): boolean => (sign.all ?? []).every(has) && (sign.any === undefined || sign.any.some(has)) && (sign.lteBands !== true || (probe.lteBands?.length ?? 0) > 0);
-  const stateOf = (sign: ProbeSign): EndpointState => {
+  return (sign: ProbeSign): EndpointState => {
     if (!holds(sign)) return "unknown";
     const flag = sign.enabledSwitch;
     if (!flag) return "supported";
@@ -572,6 +575,16 @@ function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Par
     if (field.value === "0") return "unsupported";
     return field.value === "1" ? "supported" : "unknown";
   };
+}
+
+export function lanSectionsOf(probe: DeviceProbeResult, family: RouterFamily): LanSection[] {
+  const stateOf = signReader(probe);
+  const signs = ROUTER_FAMILY_FACTS[family].lan ?? {};
+  return (Object.keys(signs) as LanSection[]).filter(section => stateOf(signs[section]!) === "supported");
+}
+
+function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Partial<Record<WriteFeature, EndpointState>> {
+  const stateOf = signReader(probe);
   const states: Partial<Record<WriteFeature, EndpointState>> = {};
   for (const feature of WRITE_FEATURES) {
     const sign = ROUTER_FAMILY_FACTS[family].probe?.[feature];

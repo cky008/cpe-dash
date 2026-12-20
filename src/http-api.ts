@@ -39,7 +39,7 @@ import type { NotificationHub } from "./notify/hub.ts";
 import { type ApiOperation, type OperationHandlers, apiOperation, runOperation } from "./operations/registry.ts";
 import { maskMacTail } from "./privacy-mask.ts";
 import { refusalOf, restEnvelopeOf } from "./refusal.ts";
-import { accessControlForOutput, auditForOutput, telemetryForOutput, topologyForOutput } from "./redact.ts";
+import { lanForOutput, lanResultForOutput, accessControlForOutput, auditForOutput, telemetryForOutput, topologyForOutput } from "./redact.ts";
 import { sanitizeDeviceProfile } from "./sanitize.ts";
 import { CpeNotConfiguredError } from "./scheduler.ts";
 import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
@@ -405,6 +405,8 @@ export class FengSuiApi {
       resumeConnection: () => ({ ok: true, pause: core.scheduler.resumeConnection(), status: core.scheduler.getStatus() }) satisfies PauseConnectionResponse,
 
       // Devices' internet access
+      lanSettings: async (section, call) => ({ ok: true, settings: lanForOutput(await core.monitor.readLanSettings(section), call.redact) }),
+      dhcpReservation: async (change, call) => lanResultForOutput(await core.controls.setDhcpReservation(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       firewallDeviceAccess: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       firewallMacFilter: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       wifiAccess: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),

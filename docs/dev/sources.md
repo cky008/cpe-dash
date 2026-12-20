@@ -1160,3 +1160,7 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 依据是 H168-383 管理页的模式选项、添加和清空名单时的请求，以及随后重新读取的结果。原始资料只在本机保存。管理页把允许和禁止分别写为 1 和 2。读写都用 `/api/security/mac-filter`。每次提交整份名单，新增条目启用，保留其余条目的状态。清空禁止名单时发送空的 `macfilters`。管理页删除条目时另有一种拼法，烽燧统一使用添加时的 `macfilter`。条数取自 `/config/webuicfg/config.xml` 的 `lanmacfilter/number`，最多 32 条。模拟器核对了请求格式，真机写入仍待逐项确认。
 
 其他 HiLink 型号沿用现有防火墙开关写法。管理页会在提交前去掉 `firewallmainswitchdisplayenable` 和 `firewallwanpingswitchdisplayenable`，烽燧的通用写法会一起发回。下次真机核对请检查回读是否一致，以及管理页的开关是否还在。H168-383 的已验证序列仍只提交原有五个开关。
+
+### DHCP 地址池和固定地址
+
+依据是 HiLink 管理页的 DHCP 表单、静态绑定的添加与移除请求，以及各自的回读。地址池、租期和 DNS 来自 `/api/dhcp/settings`。管理页通过 `/api/dhcp/static-addr-info` 读取绑定表，提交时按顺序重新编号，用 `index`、`hostname`、`HostHw`、`HostIp` 组成整表。表单上限 32 条。响应里的 `ID`、`HostIndex` 和 `HostEnabled` 不在写入字段中。烽燧遇到停用项会保留原表并拒绝改动。依据只说明报文格式，烽燧的请求仍待[逐项核对](access-verification.md)。

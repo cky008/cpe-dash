@@ -44,6 +44,19 @@ export function mountTopology(ctx: AppContext): void {
       }
     });
 
+  const lanButton = (host?: TerminalHostEntry): HTMLElement | null => {
+    const device = ctx.store.state.scheduler?.device;
+    if (!device?.lanSections?.length || (host && (!host.active || !host.ipv4Address || !device.lanSections.includes("dhcp") || !canWrite(ctx.store.state.scheduler, "dhcpReservation")))) return null;
+    const button = h("button", {
+      class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: host ? "reserve-ip" : "lan" },
+    }, host ? ctx.t("lan.reserve") : ctx.t("lan.dhcp"));
+    button.addEventListener("click", () => runBusy(button, async () => {
+      try { (await import("./lan.ts")).openLan(ctx, "dhcp", host); }
+      catch (err) { ctx.toast(ctx.describeError(err), "error"); }
+    }));
+    return button;
+  };
+
   const hostRow = (host: TerminalHostEntry, capturedAtMs: number, locked: boolean): HTMLElement => {
     const medium = MEDIUM[host.medium];
     const blocked = access?.isBlocked(ctx, host) ?? false;
@@ -72,7 +85,8 @@ export function mountTopology(ctx: AppContext): void {
             h("div", { class: "font-medium truncate" }, host.displayName || ctx.t("topo.unnamed")),
             h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", host.macAddress, "topology")),
             // Phones hide the address column; the IPv4 stays visible under the name
-            h("div", { class: "text-[0.6875rem] faint sm:hidden" }, sensitive(ctx, "ip", host.ipv4Address, "topology"))
+            h("div", { class: "text-[0.6875rem] faint sm:hidden" }, sensitive(ctx, "ip", host.ipv4Address, "topology")),
+            lanButton(host)
           )
         )
       ),
@@ -167,7 +181,7 @@ export function mountTopology(ctx: AppContext): void {
 
     mount(
       root,
-      cardHead(ctx.t("topo.title"), agoLabel, h("label", { class: "inline-flex items-center gap-1.5 text-xs muted cursor-pointer" }, offlineToggle, ctx.t("topo.show_offline")), locked ? null : accessBtn, refreshBtn),
+      cardHead(ctx.t("topo.title"), agoLabel, h("label", { class: "inline-flex items-center gap-1.5 text-xs muted cursor-pointer" }, offlineToggle, ctx.t("topo.show_offline")), lanButton(), locked ? null : accessBtn, refreshBtn),
       h("div", { class: "fs-card-body pt-1" }, body)
     );
     tick();

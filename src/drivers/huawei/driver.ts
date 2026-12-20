@@ -1,3 +1,4 @@
+import type { LanSection, LanSettings, LanResult, ReservationChange } from "../../lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "../../access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "../../access-plan.ts";
 import { type ApnRestore, type CellularSettingsSnapshot, type DataLimitSetting, FIVE_G_OPTION, type FiveGMode, type LinkChange, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, type SimSlotRef, type UssdAnswer, type UssdRequest } from "../../cellular.ts";
@@ -60,6 +61,7 @@ import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
 import { genericLockState } from "../lock-state.ts";
+import { applyReservation, fetchLanSettings } from "./lan-settings.ts";
 import { checkFirewallActivation, applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
 import type { LockBandCheck, NetModeKeep } from "./band-lock.ts";
 import {
@@ -183,6 +185,15 @@ export class HilinkRouterSession implements RouterSession {
 
   readSettings(): Promise<RouterSettingsSnapshot> {
     return fetchRouterSettings(this.#session);
+  }
+
+  readLanSettings(section: LanSection): Promise<LanSettings | null> {
+    if (!huaweiDriver.reads(section, this.#ctx.device)) return Promise.resolve(null);
+    return fetchLanSettings(this.#session, section);
+  }
+
+  setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
+    return applyReservation(this.#session, write.check, change, ctx);
   }
 
   /** The Wi-Fi MAC filter and the internet time rules (3 GETs). */
@@ -722,6 +733,7 @@ export const huaweiDriver: RouterDriver = {
   hasVerifiedModel: true,
   writes: (feature) => !HILINK_UNBUILT.has(feature),
   reads(section: SessionlessRead, device: DeviceAccess): boolean {
+    if (section === "dhcp") return device.lanSections.includes(section);
     // The cellular settings are read only where one of them is open (on the H168-383: one filed in VERIFIED_FEATURES)
     if (section === "cellular") return CELLULAR_WRITE_FEATURES.some((feature) => !gateRefuses(device.writeAccess(feature)));
     return true;

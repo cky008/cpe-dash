@@ -93,6 +93,17 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("reserves a connected device in the lab and reads it back through the normal DHCP route", async () => {
+    const page = await open("?router=security");
+    const macAddress = "02:00:5E:10:00:02";
+    const result = await page.evaluate<Answer>(api("POST", "/api/control/dhcp-reservation", { action: "reserve", macAddress, ipAddress: "192.168.8.21", confirm: true }));
+    assert.equal(result.json["verified"], true);
+    const read = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "dhcp" }));
+    const settings = read.json["settings"] as { reservations: { macAddress: string }[] };
+    assert.equal(settings.reservations[0]?.macAddress, macAddress);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("edits a wired device on the security demo without touching Wi-Fi", async () => {
     const page = await open("?router=security");
     const result = await page.evaluate<Answer>(api("POST", "/api/control/firewall-device-access", { action: "block", macAddress: "02:00:5E:10:00:02", confirm: true }));

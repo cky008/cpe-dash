@@ -1,0 +1,63 @@
+import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
+import { normalizeMac } from "../../access-state.ts";
+import { CpeControlValidationError } from "../../control-error.ts";
+import { type WriteCheck, settleCheck } from "../../device-access.ts";
+import { type DhcpSettings, type LanResult, type LanSection, type LanSettings, type ReservationChange, planReservation, sameReservations } from "../../lan-settings.ts";
+import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
+import { DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
+import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
+import { CpeApiError } from "../../session-errors.ts";
+
+/** A missing section must not take its neighbouring read away. */
+async function optional(session: EphemeralCpeSession, path: string): Promise<string> {
+  try {
+    return await session.get(path);
+  } catch (error) {
+    if (error instanceof CpeApiError) return "";
+    throw error;
+  }
+}
+
+async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
+  const pool = parseDhcpPool(await optional(session, DHCP_POOL));
+  const reservations = parseReservations(await optional(session, RESERVATIONS));
+  return { section: "dhcp", pool, reservations };
+}
+
+export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection): Promise<LanSettings | null> {
+  switch (section) {
+    case "dhcp": return dhcp(session);
+  }
+}
+
+/** Record only the path and the result. Uncertain read-back must never trigger a second POST. */
+async function replaceTable<T>(
+  session: EphemeralCpeSession, check: WriteCheck, path: string, request: Record<string, unknown>,
+  parse: (xml: string) => T | null, matches: (actual: T) => boolean, view: (actual: T) => LanSettings,
+): Promise<LanResult> {
+  check.endpoints.push(path);
+  await session.postXml(path, request);
+  let after: T | null = null;
+  try { after = parse(await session.get(path)); } catch { /* the command was already accepted */ }
+  const verified = after === null ? null : matches(after);
+  settleCheck(check, verified);
+  return { settings: after === null ? null : view(after), changed: verified === true, verified: verified === true };
+}
+
+export async function applyReservation(session: EphemeralCpeSession, check: WriteCheck, change: ReservationChange, ctx: AccessRequestContext): Promise<LanResult> {
+  const before = await dhcp(session);
+  if (!before.pool || !before.reservations) throw new CpeControlValidationError("Could not read the complete DHCP configuration");
+  const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
+  if (change.action === "reserve") {
+    const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
+    if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) throw new CpeControlValidationError("The host list does not identify the machine running FengSui");
+    const protectedDevice = guard.protectedDevices.some(d => d.macAddress === change.macAddress);
+    if (protectedDevice && !hosts.some(h => normalizeMac(h.macAddress) === change.macAddress && h.ipv4Address === change.ipAddress)) {
+      throw new CpeControlValidationError("Cannot change a protected device's address");
+    }
+  }
+  const next = planReservation(before.reservations, before.pool, change, hosts);
+  if (!next) return { settings: before, changed: false, verified: true };
+  return replaceTable(session, check, RESERVATIONS, buildReservations(next), parseReservations,
+    actual => sameReservations(next, actual), reservations => ({ ...before, reservations }));
+}

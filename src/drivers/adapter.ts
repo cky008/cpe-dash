@@ -1,3 +1,4 @@
+import type { LanSection, LanSettings, LanResult } from "../lan-settings.ts";
 import type { AccessControlSnapshot, FirewallResult, TimeRulesState } from "../access-control.ts";
 import type { WifiWriteResult } from "../access-plan.ts";
 import {
@@ -155,6 +156,14 @@ export class DriverRouterSession implements RouterSession {
 
   readSettings(): Promise<RouterSettingsSnapshot> {
     return Promise.reject(new SectionUnavailableError("The router settings", null));
+  }
+
+  readLanSettings(_section: LanSection): Promise<LanSettings | null> {
+    return Promise.resolve(null);
+  }
+
+  setDhcpReservation(): Promise<LanResult> {
+    throw noWrite("reserve a DHCP address");
   }
 
   readAccessControl(): Promise<AccessControlSnapshot> {
@@ -548,7 +557,7 @@ export function driverFamilyDriver(family: DriverFamily): RouterDriver {
     hasVerifiedModel: false,
     writes: (feature: WriteFeature) => familyWritesAnywhere(family, feature),
     reads(section: SessionlessRead, _device: DeviceAccess): boolean {
-      if (section === "settings" || section === "accessControl" || section === "endpoints") return false;
+      if (section === "dhcp" || section === "settings" || section === "accessControl" || section === "endpoints") return false;
       // A family whose notes define no device list, SMS interface or cellular setting gets no request for it
       if (section === "topology") return facts.reads.includes("topology");
       if (section === "sms") return facts.reads.includes("smsRead");

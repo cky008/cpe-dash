@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
 import { redactAccessControl } from "../src/redact.ts";
 import { newWriteCheck } from "../src/device-access.ts";
+import { applyReservation, fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
 import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
 import { parseTimeRules, parseWifiMacFilter } from "../src/protocols/hilink/access-control.ts";
 import { HuaweiCpeClient, type EphemeralCpeSession } from "../src/protocols/hilink/client.ts";
@@ -23,8 +24,9 @@ const HOSTS = JSON.stringify([
   { MACAddress: TABLET, HostName: "tablet", IPAddress: "192.168.8.40", Active: true, InterfaceType: "Wireless", Frequency: "2.4GHz", rate: 72 },
 ]);
 
-function setup(extraFault?: (path: string, method: string) => StrictFault | undefined) {
+function setup(extraFault?: (path: string, method: string) => StrictFault | undefined, lan = false) {
   const cpe = createStrictCpe({
+    lan,
     fault: (p, method) => extraFault?.(p, method) ?? (method === "GET" && p === "/api/system/HostInfo" ? { body: HOSTS } : undefined),
   });
   const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl });
@@ -312,6 +314,41 @@ describe("firewall MAC list on a router offering the feature", () => {
       const result = await run(s => applyFirewallChange(s, block, ctx, check));
       assert.equal(result.changed, false);
       assert.equal(check.readback, body ? "mismatch" : "unknown");
+      assert.equal(writes(path).length, 1);
+    }
+  });
+});
+
+describe("LAN settings in the driver", () => {
+  const path = "/api/dhcp/static-addr-info";
+  const ctx = { requesterIp: "192.168.8.20" };
+  const change = { action: "reserve", macAddress: PHONE, ipAddress: "192.168.8.30" } as const;
+
+  it("shows a partial read and refuses to replace an unreadable reservation list or move a protected device", async () => {
+    const partial = setup(p => p === path ? { cpeError: "100002" } : undefined, true);
+    const read = await partial.run(s => fetchLanSettings(s, "dhcp"));
+    assert.ok(read?.section === "dhcp" && read.pool?.leaseSeconds === 86400 && read.reservations === null);
+    await assert.rejects(partial.run(s => applyReservation(s, newWriteCheck(), change, ctx)), CpeControlValidationError);
+    assert.equal(partial.writes(path).length, 0);
+    const { run, writes } = setup(undefined, true);
+    for (const macAddress of [NAS, LAPTOP]) {
+      await assert.rejects(run(s => applyReservation(s, newWriteCheck(), { ...change, macAddress, ipAddress: "192.168.8.98" }, ctx)), CpeControlValidationError);
+    }
+    const missing = setup(p => p === "/api/system/HostInfo" ? { body: "[]" } : undefined, true);
+    await assert.rejects(missing.run(s => applyReservation(s, newWriteCheck(), change, ctx)), CpeControlValidationError);
+    assert.equal(writes(path).length + missing.writes(path).length, 0);
+  });
+
+  it("issues one DHCP write, checks every row, and never retries a mismatch or unreadable reply", async () => {
+    for (const fault of ["none", "mismatch", "unreadable"]) {
+      let reads = 0;
+      const { run, writes } = setup((p, m) => p === path && m === "GET" && ++reads === 2 && fault !== "none"
+        ? fault === "mismatch" ? { body: "<response><Hosts/></response>" } : "transport" : undefined, true);
+      const check = newWriteCheck();
+      const result = await run(s => applyReservation(s, check, change, ctx));
+      assert.equal(result.verified, fault === "none");
+      assert.equal(check.readback, fault === "none" ? "match" : fault === "mismatch" ? "mismatch" : "unknown");
+      if (result.verified) assert.equal((await run(s => applyReservation(s, newWriteCheck(), change, ctx))).changed, false);
       assert.equal(writes(path).length, 1);
     }
   });

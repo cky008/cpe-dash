@@ -21,6 +21,14 @@ describe("offline read-back review for one attended change", () => {
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, get(empty), post, get(empty))), { changed: false, restored: true });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, encoded, post, get(added))), { changed: true, restored: false });
   });
+  it("compares enabled reservations by MAC, IP and label across a change and restoration", () => {
+    const url = "https://router.invalid/api/dhcp/static-addr-info";
+    const submit = { ...post, request: { url, method: "POST" } };
+    const before = get("<response><Hosts/></response>", url);
+    const row = get("<response><Hosts><Host><HostEnabled>1</HostEnabled><HostHw>" + address + "</HostHw><HostIp>192.0.2.16</HostIp><hostname/></Host></Hosts></response>", url);
+    assert.deepEqual(reviewSecurityCapture("dhcp", capture(before, submit, row, submit, before)), { changed: true, restored: true });
+    assert.equal(reviewSecurityCapture("dhcp", capture(before, submit, row, submit, get("<response/>", url))), null);
+  });
   it("rejects partial, mixed or interrupted sequences and never prints addresses, labels or input on errors", () => {
     for (const bad of [capture(), capture(get(empty), post, get(added)), capture(get(empty), post, post, get(empty)),
       capture(get(empty), post, get(added, "http://other.invalid/api/security/mac-filter"), post, get(empty)),

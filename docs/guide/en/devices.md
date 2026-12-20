@@ -20,6 +20,12 @@ The **Connected devices** card at the bottom of the Dashboard lists all devices 
 
 Turn on "Show offline" to view devices that are currently offline.
 
+## Reserve an IP address
+
+In **Connected devices**, choose **Reserve IP** under a device name. Check the device and its current IPv4 address before confirming. The router then reserves that address for this device. The device may need to renew its lease or reconnect. To undo the change, open **DHCP** at the top of the card and choose **Remove reservation**. The panel also shows the address pool, lease time and DNS servers.
+
+This option is available on some HiLink routers. Changes require a complete reservation table and device list. The H168-383 still needs an attended check.
+
 ## Pause Internet access for a device
 
 Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.

@@ -4,6 +4,7 @@
  * (`satisfies`), and the web dashboard imports the same declarations, so a field renamed on one side
  * fails to compile on the other. Type-only module: it emits nothing at runtime.
  */
+import type { LanSettings, LanResult } from "./lan-settings.ts";
 import type { OidcEndpointKind, SignInProblem } from "./sign-in.ts";
 import type { AccessControlSnapshot, TimeRulesState } from "./access-control.ts";
 import type { MacFilterEntry, TimeRule, TimeRuleInput, WifiFilterMode, WifiFilterPolicy, WifiMacFilterState } from "./access-plan.ts";
@@ -920,6 +921,13 @@ export interface Wifi7ControlRequest {
   mloEnable?: boolean;
   dbhoEnable?: boolean;
 }
+
+export interface LanSettingsResponse {
+  ok: true;
+  settings: LanSettings | null;
+}
+
+export type LanChangeResponse = LanResult & { ok: true };
 
 export interface WifiDeviceAccessRequest {
   expectedMode?: WifiFilterMode;

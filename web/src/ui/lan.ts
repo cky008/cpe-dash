@@ -1,0 +1,115 @@
+import type { LanChangeResponse, TerminalHostEntry, WriteFeature } from "../../../src/api-contract.ts";
+import type { DhcpSettings, LanSection, LanSettings, ReservationChange } from "../../../src/lan-settings.ts";
+import { normalizeMac } from "../../../src/access-state.ts";
+import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
+import { displayValue } from "../core/privacy.ts";
+import { DASH } from "../core/format.ts";
+import type { AppContext } from "./context.ts";
+import { h, icon, modalBackdrop, mount } from "./dom.ts";
+import { revealButton, sensitive } from "./sensitive.ts";
+import { kv, runBusy } from "./widgets.ts";
+
+/** One explicit read per panel. Closing the drawer discards the device's settings. */
+export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHostEntry): void {
+  if (document.getElementById("lanDialog")) return;
+  const dialog = h("dialog", { class: "modal modal-end", attrs: { id: "lanDialog", "aria-labelledby": "lanTitle" } });
+  const t = ctx.t;
+  let state: LanSettings | null | undefined;
+  let error = "";
+  let busy = false;
+  const ip = (value: string) => sensitive(ctx, "ip", value, "topology");
+  const note = (text: string) => h("p", { class: "text-xs muted" }, text);
+  const title = (text: string) => h("h4", { class: "text-sm font-bold" }, text);
+  const action = (id: string, label: string, send: () => Promise<void>, style = "btn-primary") => {
+    const button = h("button", { class: "btn btn-sm rounded-lg shrink-0 " + style, attrs: { type: "button" }, data: { action: id } }, label);
+    button.addEventListener("click", () => runBusy(button, async () => {
+      if (busy) return;
+      busy = true;
+      try { await send(); }
+      catch (err) { ctx.toast(ctx.describeError(err), "error"); }
+      finally { busy = false; }
+    }));
+    return button;
+  };
+
+  const read = async () => {
+    state = undefined;
+    error = "";
+    render();
+    try { state = (await ctx.api.lanSettings(section)).settings; }
+    catch (err) { error = ctx.describeError(err); state = null; }
+    render();
+  };
+
+  const write = async (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => {
+    if (unconfirmedWrite(ctx.store.state.scheduler, [feature])) body.push(t("ctl.experimental_note"));
+    if (!await ctx.confirm({ title: label, body, confirmLabel: label, tone: "warning" })) return;
+    const result = await send();
+    ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
+    state = result.settings;
+    render();
+  };
+
+  const dhcp = ({ pool, reservations }: DhcpSettings) => {
+    const editable = pool && reservations && canWrite(ctx.store.state.scheduler, "dhcpReservation");
+    const rows = h("div", { class: "space-y-2" });
+    if (pool) {
+      const lease = pool.leaseSeconds;
+      rows.append(kv(t("lan.gateway"), ip(pool.gateway)), kv(t("lan.pool"), h("span", null, ip(pool.start), " – ", ip(pool.end))),
+        kv(t("lan.lease"), lease === null ? DASH : lease % 3600 === 0 ? String(lease / 3600) + " h" : String(lease) + " s"),
+        kv("DNS", pool.dns.length ? h("span", null, ...pool.dns.map(dns => h("span", { class: "block" }, ip(dns)))) : DASH));
+      if (!pool.enabled) rows.append(note(t("lan.off")));
+    }
+    const change = (input: ReservationChange, address: string, name: string, replacing = false) => {
+      const reserve = input.action === "reserve";
+      const label = t(reserve ? "lan.reserve" : "lan.release");
+      return action(reserve ? "reserve" : "release", label, () => {
+        const mask = ctx.privacy.isMasked("topology");
+        const body = [name || t("topo.unnamed"), displayValue("mac", input.macAddress, mask), displayValue("ip", address, mask)];
+        if (replacing) body.push(t("lan.old"));
+        body.push(t("lan.renew"));
+        return write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({ ...input, confirm: true }));
+      }, reserve ? "btn-primary" : "btn-ghost text-error");
+    };
+    const macAddress = host && normalizeMac(host.macAddress);
+    const old = reservations?.find(e => e.macAddress === macAddress);
+    if (host && macAddress && editable && pool.enabled && old?.ipAddress !== host.ipv4Address) {
+      const ipAddress = host.ipv4Address;
+      rows.append(h("div", { class: "flex items-center gap-2 py-2" },
+        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "truncate font-medium" }, host.displayName || t("topo.unnamed")), ip(ipAddress)),
+        change({ action: "reserve", macAddress, ipAddress, expectedIp: old?.ipAddress ?? "" }, ipAddress, host.displayName, !!old)));
+    }
+    rows.append(title(t("lan.reservations")));
+    if (!pool || !reservations) rows.append(note(t("lan.read")));
+    if (!reservations?.length && reservations) rows.append(note(t("lan.empty")));
+    for (const r of reservations ?? []) {
+      const name = r.name || ctx.store.state.topology?.hosts.find(h => normalizeMac(h.macAddress) === r.macAddress)?.displayName || "";
+      rows.append(h("div", { class: "flex items-center gap-2 py-2" },
+        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "font-medium truncate" }, name || t("topo.unnamed")),
+          ip(r.ipAddress), h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", r.macAddress, "topology"))),
+        editable ? change({ action: "remove", macAddress: r.macAddress, expectedIp: r.ipAddress }, r.ipAddress, name) : null));
+    }
+    return rows;
+  };
+
+  const render = () => {
+    if (!dialog.open) return;
+    const refresh = action("refresh", t("topo.refresh"), read, "btn-ghost");
+    refresh.disabled = state === undefined;
+    mount(dialog, h("div", { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },
+      h("div", { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },
+        h("h3", { class: "text-lg font-bold serif mr-auto", attrs: { id: "lanTitle" } }, t("lan.title")),
+        revealButton(ctx, "topology"), refresh,
+        h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": t("common.close") } }, icon("x")))),
+      h("div", { class: "flex-1 overflow-y-auto px-5 py-4 space-y-3 text-sm", attrs: { "aria-live": "polite" } },
+        title(t("lan.dhcp")),
+        state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : state ? dhcp(state) : note(error || t("dev.unavailable")))),
+      modalBackdrop(t("common.close")));
+  };
+  const privacy = ctx.privacy.onChange(render);
+  const language = ctx.tr.onChange(render);
+  dialog.addEventListener("close", () => { privacy(); language(); dialog.remove(); }, { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+  void read();
+}

@@ -7,7 +7,7 @@ import { CpeControlValidationError } from "./cpe-domain.ts";
 import type { McpToolDefinition, McpToolProvider } from "./mcp-tool-provider.ts";
 import { maskMacTail } from "./privacy-mask.ts";
 import { MCP_TOOLS, type ToolHandlers, operationRecord, providerOperation, runTool, toolDefinition } from "./operations/registry.ts";
-import { accessControlForOutput } from "./redact.ts";
+import { accessControlForOutput, lanForOutput, lanResultForOutput } from "./redact.ts";
 
 const READ_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.access.filter((op) => operationRecord(op).access === "read").map(toolDefinition);
 const ALL_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.access.map(toolDefinition);
@@ -43,6 +43,12 @@ export class AccessControlMcpTools implements McpToolProvider {
     return op !== null && (operationRecord(op).access === "read" || this.#allowWrites());
   }
 
+  isAvailable(toolName: string): boolean {
+    if (providerOperation("access", toolName) !== "lanSettings") return true;
+    const { scheduler } = this.#core;
+    return scheduler.device.lanSections.some(section => scheduler.driver.reads(section, scheduler.device));
+  }
+
   async execute(toolName: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
     const op = providerOperation("access", toolName);
     if (op === null) throw new CpeControlValidationError(`Unknown access-control tool "${toolName}"`);
@@ -59,6 +65,13 @@ export class AccessControlMcpTools implements McpToolProvider {
         accessControl: accessControlForOutput(snapshot ?? monitor.getCachedAccessControl(), this.#redact()),
       };
     },
+    lanSettings: async section => ({
+      ok: true, untrustedDataNotice: DEVICE_NAMES_NOTICE, settings: lanForOutput(await this.#core.monitor.readLanSettings(section), this.#redact()),
+    }),
+    dhcpReservation: async (change, args) => ({
+      untrustedDataNotice: DEVICE_NAMES_NOTICE,
+      ...lanResultForOutput(await this.#core.controls.setDhcpReservation(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
+    }),
     firewallDeviceAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const target = this.#device(device);

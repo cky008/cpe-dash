@@ -76,3 +76,10 @@ export function numberLimit(fields: Fields, key: string, opts: { fallback: numbe
   if (typeof value !== "number" || !Number.isFinite(value)) throw invalid(`Field "${key}" must be a number`);
   return Math.min(opts.max, Math.max(1, Math.trunc(value)));
 }
+
+/** Dotted-quad IPv4 without leading zeros (what `net.isIP(...) === 4` accepts). */
+const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+export function isIpv4(value: string): boolean {
+  return IPV4.test(value);
+}

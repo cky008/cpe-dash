@@ -28,7 +28,7 @@ export const OPERATION_ROUTES_PLUGIN: Plugin = {
 export const DEMO_OPERATIONS_PLUGIN: Plugin = {
   name: "demo-rest-only",
   setup(build) {
-    build.onLoad({ filter: /[\\/]src[\\/]operations[\\/](access|cellular-settings|daemon|reads|router|sms)\.ts$/ }, ({ path }) => {
+    build.onLoad({ filter: /[\\/]src[\\/]operations[\\/](access|cellular-settings|daemon|lan|reads|router|sms)\.ts$/ }, ({ path }) => {
       const contents = readFileSync(path, "utf8")
         .replace(/^(    mcp: )(?=\{)/gm, "$1undefined && ")
         .replace(/((?:^      |, )summary: )(?=\{)/gm, "$1undefined && ")

@@ -1,3 +1,4 @@
+import type { LanSection } from "./lan-settings.ts";
 /**
  * The router families FengSui can talk to, chosen with the router connection (Settings → Router).
  * `huawei` is the HiLink stack (the H168-383 is the verified model); every other family has its own
@@ -99,6 +100,8 @@ export interface RouterFamilyFacts {
    * facts alone (every driver family's). A write users verified on the model needs no such sign.
    */
   probe?: Readonly<Partial<Record<WriteFeature, ProbeSign>>>;
+  /** Which panels to offer after identification. Partial reads can be useful on their own. */
+  lan?: Readonly<Partial<Record<LanSection, ProbeSign>>>;
   /**
    * The family's interface names no model where FengSui reads (Pinsu's `mgdb` keys hold none): every
    * router of the family goes by this name instead, so that the write gate, the device report and
@@ -171,12 +174,13 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     // switches and access control among them, where the router has their endpoints); the H168-383 has
     // its own verified set, and none of the cellular settings
     writes: [
-      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite",
+      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite", "dhcpReservation",
       "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ],
     networkModes: ["auto", "lte", "nr_sa"],
     nrBandLock: true,
     // What each generic write reads back, or for a write-only endpoint the module it belongs to (protocol spec A.11, A.12)
+    lan: { dhcp: { any: [{ path: "/api/dhcp/settings" }, { path: "/api/dhcp/static-addr-info" }] } },
     probe: {
       // `net/net-mode-list` advertises LTE bands, and `net/net-mode` has what the write sends back
       bandLock: { lteBands: true, all: [NET_MODE_SETTINGS] },
@@ -193,7 +197,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       // JSON: the write itself refuses an answer without both switches
       wifi: { all: [{ path: "/api/wlan/wlandbho" }] },
       antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
-      // The filter it changes, and the host list that says which device runs FengSui (a change that could cut it off is refused without it)
+      dhcpReservation: { all: [{ path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask", "DhcpStatus"] }, { path: "/api/dhcp/static-addr-info" }, { path: "/api/system/HostInfo" }] },
       firewallMacFilter: { enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },
       accessControl: { all: [{ path: "/api/wlan/multi-macfilter-settings-ex", tags: ["enable", "wifimacfilterstatus"] }, { path: "/api/system/HostInfo" }] },
       // `device/control` is in the module of `device/information`

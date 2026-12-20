@@ -68,6 +68,7 @@ export type I18nKey =
   | "controls.auto_unlock_applied"
   | "controls.auto_restore_applied"
   | "controls.auto_reconnect_applied"
+  | "controls.dhcp_updated"
   | "controls.firewall_list_updated"
   | "controls.security_updated"
   | "controls.wifi7_updated"

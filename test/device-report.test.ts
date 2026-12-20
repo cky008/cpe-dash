@@ -164,9 +164,9 @@ describe("device profile: the token route", () => {
       // Everything ✓ but what came later: no battery on a CPE (—); the SIM card and airplane mode readings not
       // checked on it yet; of the cellular settings the ones checked in person (issue #3): the mode and the
       // operator ✓, roaming and the counters △ (no APN or limit), USSD switched off —
-      assert.deepEqual(row?.modules.map((m) => m.mark).slice(-6), ["—", "△", "", "✓", "△", "—"]);
-      assert.equal(row?.modules.at(-7)?.mark, "△");
-      assert.ok(row?.modules.slice(0, -7).every((m) => m.mark === "✓"));
+      assert.deepEqual(row?.modules.map((m) => m.mark).slice(-7), ["—", "△", "", "✓", "△", "—", ""]);
+      assert.equal(row?.modules.at(-8)?.mark, "△");
+      assert.ok(row?.modules.slice(0, -8).every((m) => m.mark === "✓"));
 
       // A router whose allowlisted identity fields carry identifiers: the allowlist alone would let them through
       const odd = structuredClone(probe);

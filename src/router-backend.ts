@@ -1,3 +1,4 @@
+import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
 import type {
@@ -77,6 +78,7 @@ export interface RouterBackend {
   readNeighbors(opts: ReadRequest): Promise<NeighborScanSnapshot | null>;
   readTopology(opts: ReadRequest): Promise<TerminalTopologySnapshot | null>;
   readSettings(opts: ReadRequest): Promise<RouterSettingsSnapshot | null>;
+  readLanSettings(section: LanSection): Promise<LanSettings | null>;
   readAccessControl(opts: ReadRequest): Promise<AccessControlSnapshot | null>;
   /**
    * The messages the router stores. The SMS counts ride on `readTelemetry`; this is the session a
@@ -139,6 +141,7 @@ export interface RouterBackend {
    * the router's state inside the session (the daemon's host and the requesting device are never cut
    * off) and read back.
    */
+  setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<WifiWriteResult>;
   /** Create, update or delete an internet time rule for one device. */
@@ -265,6 +268,11 @@ export class SessionBackend implements RouterBackend {
     return await scheduler.read((session) => scheduler.readSection("settings", () => session.readSettings()), { priority: "normal", ignoreCooldown: opts.ignoreCooldown });
   }
 
+  async readLanSettings(section: LanSection): Promise<LanSettings | null> {
+    if (!this.#reads(section)) return null;
+    return await this.#scheduler.read(session => session.readLanSettings(section), { priority: "normal" });
+  }
+
   async readAccessControl(opts: ReadRequest): Promise<AccessControlSnapshot | null> {
     if (!this.#reads("accessControl")) return null;
     const scheduler = this.#scheduler;
@@ -347,6 +355,10 @@ export class SessionBackend implements RouterBackend {
   setAntennaMode(mode: AntennaModeName, summary: ControlSummary): Promise<{ mode: AntennaModeName; rawCode: number }> {
     this.#driver.checkAntennaMode?.(mode);
     return this.#write("set_antenna_mode", (session, write) => session.setAntennaMode(mode, write), summary);
+  }
+
+  setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult> {
+    return this.#write("set_dhcp_reservation", (session, write) => session.setDhcpReservation(change, ctx, write), summary);
   }
 
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult> {

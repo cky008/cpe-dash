@@ -34,6 +34,7 @@ const COLUMNS = [
   { id: "network", zh: "网络制式与选网", en: "Network mode & operator" },
   { id: "data", zh: "数据设置", en: "Data settings" },
   { id: "ussd", zh: "USSD", en: "USSD" },
+  { id: "lan", zh: "局域网与安全", en: "LAN & security" },
 ] as const;
 
 export type FeatureColumnId = (typeof COLUMNS)[number]["id"];
@@ -106,6 +107,7 @@ export const FEATURES = {
   dataLimit: { access: "write", column: "data", part: { zh: "流量上限", en: "the data limit" }, actions: ["set_data_limit"], cellular: true , agentTest: true },
   trafficReset: { access: "write", column: "data", part: { zh: "清零流量统计", en: "clearing the traffic counters" }, actions: ["reset_traffic"], cellular: true , agentTest: true },
   ussd: { access: "write", column: "ussd", actions: ["send_ussd"], cellular: true , agentTest: true },
+  dhcpReservation: { access: "write", column: "lan", actions: ["set_dhcp_reservation"], later: true, agentTest: true },
 } as const satisfies Readonly<Record<string, FeatureRecord>>;
 
 type Registry = typeof FEATURES;

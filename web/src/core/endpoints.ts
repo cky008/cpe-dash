@@ -1,3 +1,4 @@
+import type { LanSection, ReservationChange } from "../../../src/lan-settings.ts";
 import type {
   AirplaneModeControlResponse,
   ApnControlResponse,
@@ -24,6 +25,8 @@ import type {
   UssdSendRequest,
   AgentTestRequest,
   AgentTestResponse,
+  LanSettingsResponse,
+  LanChangeResponse,
   AccessControlChangeResponse,
   AccessControlEndpointResponse,
   FirewallMacFilterRequest,
@@ -226,6 +229,8 @@ export function createEndpoints(api: ApiClient) {
 
     accessControl: () => call<AccessControlEndpointResponse>("accessControlView"),
     refreshAccessControl: () => call<AccessControlEndpointResponse>("accessControlRefresh", { body: {}, options: control }),
+    lanSettings: (section: LanSection) => call<LanSettingsResponse>("lanSettings", { body: { section }, options: control }),
+    dhcpReservation: (body: ReservationChange & { confirm: true }) => call<LanChangeResponse>("dhcpReservation", { body, options: control }),
     firewallDeviceAccess: (body: WifiDeviceAccessRequest & { expectedMode?: "allow" | "deny" }) => call<AccessControlChangeResponse>("firewallDeviceAccess", { body, options: control }),
     firewallMacFilter: (body: FirewallMacFilterRequest) => call<AccessControlChangeResponse>("firewallMacFilter", { body, options: control }),
     wifiAccess: (body: WifiDeviceAccessRequest) => call<AccessControlChangeResponse>("wifiAccess", { body, options: control }),

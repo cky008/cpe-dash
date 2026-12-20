@@ -99,6 +99,8 @@ describe("experimental capability: the probe", () => {
         "/api/device/antenna_set_type",
         "/api/wlan/multi-macfilter-settings-ex",
         "/api/system/HostInfo",
+        "/api/dhcp/settings",
+        "/api/dhcp/static-addr-info",
       ]
     );
     for (const p of EXPERIMENTAL_PROBE_PATHS) assert.ok(!(DEVICE_PROBE_PATHS as ReadonlyArray<string>).includes(p));
@@ -175,12 +177,37 @@ describe("experimental capability: the probe", () => {
   });
 });
 
+const LAN_ANSWERS = {
+  "/api/dhcp/settings": "<response><DhcpIPAddress/><DhcpLanNetmask/><DhcpStatus>1</DhcpStatus></response>",
+  "/api/dhcp/static-addr-info": "<response><Hosts/></response>",
+};
+
+describe("LAN panels", () => {
+  it("can show a pool alone but needs both DHCP reads and HostInfo to offer a write", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    for (const [hasPool, hasTable, hasHosts] of [[true, true, true], [true, false, true], [false, true, true], [false, false, true], [true, true, false]]) {
+      const probe = await probeDevice(fakeSession({
+        ...B535,
+        ...(hasPool ? { "/api/dhcp/settings": LAN_ANSWERS["/api/dhcp/settings"] } : {}),
+        ...(hasTable ? { "/api/dhcp/static-addr-info": LAN_ANSWERS["/api/dhcp/static-addr-info"] } : {}),
+        ...(hasHosts ? { "/api/system/HostInfo": "[]" } : {}),
+      }), { nowIso: NOW, origin: "startup" });
+      device.noteProbe(probe);
+      assert.equal(device.snapshot().lanSections?.includes("dhcp") ?? false, hasPool || hasTable);
+      assert.equal(device.writeState("dhcpReservation"), hasPool && hasTable && hasHosts ? "enabled" : "unsupported");
+    }
+    device.see("H168-383", null);
+    assert.deepEqual(device.snapshot().lanSections ?? [], []);
+  });
+});
+
 describe("experimental capability: evidence per write", () => {
   it("finds every generic write on a router that shows them all", async () => {
     // Huawei's facts give each of its generic writes a sign, and no other write one
     const signed = Object.keys(ROUTER_FAMILY_FACTS.huawei.probe ?? {});
     assert.deepEqual(signed, [
-      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "firewallMacFilter", "accessControl",
+      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "dhcpReservation", "firewallMacFilter", "accessControl",
       "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ]);
     assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes].sort(), [...signed].sort());
@@ -192,7 +219,7 @@ describe("experimental capability: evidence per write", () => {
     }
     for (const family of ROUTER_FAMILIES.filter((f) => f !== "huawei")) assert.equal(ROUTER_FAMILY_FACTS[family].probe, undefined, family);
     for (const family of ROUTER_FAMILIES) for (const feature of ROUTER_FAMILY_FACTS[family].writes) assert.ok((FAMILY_WRITE_FEATURES as ReadonlyArray<string>).includes(feature) && (WRITE_FEATURES as ReadonlyArray<string>).includes(feature), `${family} ${feature}`);
-    const all = { ...H165, "/api/global/module-switch": (H165["/api/global/module-switch"] ?? "").replace("</response>", "<fw_macfilter_enabled>1</fw_macfilter_enabled></response>") };
+    const all = { ...H165, ...LAN_ANSWERS, "/api/global/module-switch": (H165["/api/global/module-switch"] ?? "").replace("</response>", "<fw_macfilter_enabled>1</fw_macfilter_enabled></response>") };
     const probe = await probeDevice(fakeSession(all), { nowIso: NOW, origin: "startup" });
     assert.deepEqual(experimentalEvidence(probe), Object.fromEntries(signed.map((feature) => [feature, true])));
     assert.deepEqual(lockFreqRatsOf(probe), ["LTE", "NR"]);
