@@ -1,3 +1,5 @@
+import { applySecurityRules, checkSecurityActivation } from "./security-rules.ts";
+import { type SecurityChange } from "../../network-rules.ts";
 import type { LanSection, LanSettings, LanResult, ReservationChange } from "../../lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "../../access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "../../access-plan.ts";
@@ -190,6 +192,10 @@ export class HilinkRouterSession implements RouterSession {
   readLanSettings(section: LanSection): Promise<LanSettings | null> {
     if (!huaweiDriver.reads(section, this.#ctx.device)) return Promise.resolve(null);
     return fetchLanSettings(this.#session, section);
+  }
+
+  setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
+    return applySecurityRules(this.#session, write.check, change, ctx);
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
@@ -607,7 +613,14 @@ export class HilinkRouterSession implements RouterSession {
 
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
     if (!write.generic) return updateSecuritySettings(this.#session, command);
-    await checkedSecuritySwitches(this.#session, write.check, command, async () => {
+    await checkedSecuritySwitches(this.#session, write.check, command, async section => {
+      if (section !== "firewallMacFilter") {
+        if (this.#ctx.device.lanSections.includes(section)) {
+          if (this.#ctx.device.writeAccess(section) === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
+          await checkSecurityActivation(this.#session, section, ctx);
+        }
+        return;
+      }
       const access = this.#ctx.device.writeAccess("firewallMacFilter");
       if (access === "disabled") throw new CpeControlValidationError("Firewall MAC control is disabled. Check it in Settings → Device before activating a list.");
       if (access === "experimental" || access === "allowed") await checkFirewallActivation(this.#session, ctx);
@@ -733,7 +746,7 @@ export const huaweiDriver: RouterDriver = {
   hasVerifiedModel: true,
   writes: (feature) => !HILINK_UNBUILT.has(feature),
   reads(section: SessionlessRead, device: DeviceAccess): boolean {
-    if (section === "dhcp") return device.lanSections.includes(section);
+    if (section === "dhcp" || section === "ipFilter") return device.lanSections.includes(section);
     // The cellular settings are read only where one of them is open (on the H168-383: one filed in VERIFIED_FEATURES)
     if (section === "cellular") return CELLULAR_WRITE_FEATURES.some((feature) => !gateRefuses(device.writeAccess(feature)));
     return true;

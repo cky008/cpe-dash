@@ -93,6 +93,17 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("uses the same versioned IP tables on the offline security router", async () => {
+    const page = await open("?router=security");
+    const read = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "ipFilter" }));
+    const settings = read.json["settings"] as { revision: string };
+    const result = await page.evaluate<Answer>(api("POST", "/api/control/ip-filter", {
+      mode: "deny", revision: settings.revision, rules: [{ enabled: false, protocol: "tcp", lan: "192.0.2.21", wanPorts: "443" }], confirm: true,
+    }));
+    assert.equal(result.json["verified"], true);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("reserves a connected device in the lab and reads it back through the normal DHCP route", async () => {
     const page = await open("?router=security");
     const macAddress = "02:00:5E:10:00:02";

@@ -547,6 +547,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["ipFilter"],
+    zh: "IP 过滤需要安全菜单、IP 规则表和设备列表，白名单、IPv6 和地址范围按路由器报告提供",
+    en: "IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options",
+  },
+  {
+    family: "huawei",
     features: ["firewallMacFilter"],
     zh: "识别时要读到设备列表，且路由器报告支持防火墙 MAC 过滤。总开关和 MAC 过滤开关都打开后名单才生效",
     en: "requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect",

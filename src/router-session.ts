@@ -1,3 +1,4 @@
+import { type SecurityChange } from "./network-rules.ts";
 import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
@@ -90,6 +91,7 @@ export interface RouterSession {
   setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void>;
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }>;
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }>;
+  setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult>;

@@ -47,6 +47,8 @@ export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/device/antenna_set_type",
   "/api/wlan/multi-macfilter-settings-ex",
   "/api/system/HostInfo",
+  "/api/security/feature-switch",
+  "/api/security/lan-ip-filter",
   "/api/dhcp/settings",
   "/api/dhcp/static-addr-info",
 ] as const;

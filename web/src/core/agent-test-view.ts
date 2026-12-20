@@ -181,6 +181,7 @@ const WRITE_LINES: Readonly<Record<AgentTestFeature, SettingsTextKey>> = {
   smsWrite: "agent_prompt_write_smsWrite",
   bandLock: "agent_prompt_write_bandLock",
   dhcpReservation: "agent_prompt_write_dhcpReservation",
+  ipFilter: "agent_prompt_write_ipFilter",
   firewallMacFilter: "agent_prompt_write_firewallMacFilter",
   cellLock: "agent_prompt_write_cellLock",
   reboot: "agent_prompt_write_reboot",

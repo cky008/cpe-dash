@@ -22,9 +22,17 @@ Turn on "Show offline" to view devices that are currently offline.
 
 ## Reserve an IP address
 
-In **Connected devices**, choose **Reserve IP** under a device name. Check the device and its current IPv4 address before confirming. The router then reserves that address for this device. The device may need to renew its lease or reconnect. To undo the change, open **DHCP** at the top of the card and choose **Remove reservation**. The panel also shows the address pool, lease time and DNS servers.
+In **Connected devices**, choose **Reserve IP** under a device name. Check the device and its current IPv4 address before confirming. The router then reserves that address for this device. The device may need to renew its lease or reconnect. To undo the change, open **LAN & security → DHCP** at the top of the card and choose **Remove reservation**. The panel also shows the address pool, lease time and DNS servers.
 
 This option is available on some HiLink routers. Changes require a complete reservation table and device list. The H168-383 still needs an attended check.
+
+## Filter by IP address
+
+Reserve the device’s address first so that a lease change cannot block the wrong device. In **Connected devices → LAN & security → IP filters**, select the block or allow list. Viewing a list does not activate it. To apply your edits, choose **Save rules** or **Save and switch mode**, then confirm. Leaving the panel or refreshing discards unsaved edits. Use the eye button to reveal addresses before editing.
+
+- The block list stops matching traffic. The allow list lets only matching traffic through. Before switching, allow all ports and destinations for the FengSui host and the device making the request. Cover every address they use, including IPv6 where available. Keep the current mode if you cannot ensure access.
+- Enter an address or pick a connected device. The router decides whether you can use IPv4 ranges, IPv6 prefixes or leave one address blank. Enter a single port or range. ICMP has no ports.
+- Both the firewall and IP filter switches must be on. Saving leaves the switches alone. If someone else changed the list, refresh and check their edits first. The H168-383 still needs an attended check.
 
 ## Pause Internet access for a device
 

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { describe, it } from "node:test";
+import { buildIpRules } from "../src/protocols/hilink/network-rules.ts";
+import { jsonToXml } from "../src/protocols/hilink/xml.ts";
 import { reviewSecurityCapture } from "../scripts/check-security-readback.ts";
 
 const address = "02:00:5E:10:00:03";
@@ -20,6 +22,16 @@ describe("offline read-back review for one attended change", () => {
     });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, get(empty), post, get(empty))), { changed: false, restored: true });
     assert.deepEqual(reviewSecurityCapture("firewall-mac", capture(get(empty), post, encoded, post, get(added))), { changed: true, restored: false });
+  });
+  it("requires a restored IP deny list and will not treat an interrupted check as a restoration", () => {
+    const url = "https://router.invalid/api/security/lan-ip-filter";
+    const submit = { ...post, request: { url, method: "POST" } };
+    const before = get("<response><IPFilters/></response>", url);
+    const row = get(jsonToXml("response", buildIpRules("deny", [
+      { enabled: false, protocol: "tcp", lan: "192.0.2.21", wan: "", lanPorts: "", wanPorts: "443", macAddress: "" },
+    ])), url);
+    assert.deepEqual(reviewSecurityCapture("ip-deny", capture(before, submit, row, submit, before)), { changed: true, restored: true });
+    assert.equal(reviewSecurityCapture("ip-deny", capture(before, submit, row)), null);
   });
   it("compares enabled reservations by MAC, IP and label across a change and restoration", () => {
     const url = "https://router.invalid/api/dhcp/static-addr-info";

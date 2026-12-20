@@ -1,3 +1,4 @@
+import { type SecurityChange } from "./network-rules.ts";
 import type { LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallEvent } from "./access-control.ts";
 import { type FirewallChange, type TimeRuleChange, type WifiAccessChange, cleanDeviceName, normalizeMac } from "./access-plan.ts";
@@ -302,6 +303,11 @@ export class CpeControlService {
       verified: result.verified,
       alsoBlocked: result.plan.alsoBlocked,
     };
+  }
+
+  setSecurityRules(change: SecurityChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {
+    requireAccessConfirmation(ctx.confirm);
+    return this.#backend.setSecurityRules(change, ctx, result => result.changed ? summaryOf("controls.security_rules_updated") : null);
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {

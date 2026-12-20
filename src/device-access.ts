@@ -475,7 +475,12 @@ export class DeviceAccess {
 
   get lanSections(): LanSection[] {
     if (!this.confirmed || this.driverFamily) return [];
-    if (!this.generic) return this.writeState("dhcpReservation") === "verified" ? ["dhcp"] : [];
+    if (!this.generic) {
+      const sections: LanSection[] = [];
+      if (this.writeState("dhcpReservation") === "verified") sections.push("dhcp");
+      if (this.writeState("ipFilter") === "verified") sections.push("ipFilter");
+      return sections;
+    }
     const capability = this.#capability;
     return capability && capability.model === this.current?.model ? [...capability.lan] : [];
   }

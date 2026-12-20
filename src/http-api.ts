@@ -406,6 +406,7 @@ export class FengSuiApi {
 
       // Devices' internet access
       lanSettings: async (section, call) => ({ ok: true, settings: lanForOutput(await core.monitor.readLanSettings(section), call.redact) }),
+      ipFilter: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       dhcpReservation: async (change, call) => lanResultForOutput(await core.controls.setDhcpReservation(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       firewallDeviceAccess: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       firewallMacFilter: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),

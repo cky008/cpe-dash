@@ -1,3 +1,4 @@
+import { SECURITY_ACTIONS, type SecurityChange } from "./network-rules.ts";
 import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
@@ -141,6 +142,7 @@ export interface RouterBackend {
    * the router's state inside the session (the daemon's host and the requesting device are never cut
    * off) and read back.
    */
+  setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<WifiWriteResult>;
@@ -355,6 +357,10 @@ export class SessionBackend implements RouterBackend {
   setAntennaMode(mode: AntennaModeName, summary: ControlSummary): Promise<{ mode: AntennaModeName; rawCode: number }> {
     this.#driver.checkAntennaMode?.(mode);
     return this.#write("set_antenna_mode", (session, write) => session.setAntennaMode(mode, write), summary);
+  }
+
+  setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult> {
+    return this.#write(SECURITY_ACTIONS[change.section], (session, write) => session.setSecurityRules(change, ctx, write), summary);
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult> {

@@ -1,3 +1,4 @@
+import type { IpChange } from "../../../src/network-rules.ts";
 import type { LanSection, ReservationChange } from "../../../src/lan-settings.ts";
 import type {
   AirplaneModeControlResponse,
@@ -230,6 +231,7 @@ export function createEndpoints(api: ApiClient) {
     accessControl: () => call<AccessControlEndpointResponse>("accessControlView"),
     refreshAccessControl: () => call<AccessControlEndpointResponse>("accessControlRefresh", { body: {}, options: control }),
     lanSettings: (section: LanSection) => call<LanSettingsResponse>("lanSettings", { body: { section }, options: control }),
+    ipFilter: (body: Omit<IpChange, "section"> & { confirm: true }) => call<LanChangeResponse>("ipFilter", { body, options: control }),
     dhcpReservation: (body: ReservationChange & { confirm: true }) => call<LanChangeResponse>("dhcpReservation", { body, options: control }),
     firewallDeviceAccess: (body: WifiDeviceAccessRequest & { expectedMode?: "allow" | "deny" }) => call<AccessControlChangeResponse>("firewallDeviceAccess", { body, options: control }),
     firewallMacFilter: (body: FirewallMacFilterRequest) => call<AccessControlChangeResponse>("firewallMacFilter", { body, options: control }),

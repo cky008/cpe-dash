@@ -99,6 +99,8 @@ describe("experimental capability: the probe", () => {
         "/api/device/antenna_set_type",
         "/api/wlan/multi-macfilter-settings-ex",
         "/api/system/HostInfo",
+        "/api/security/feature-switch",
+        "/api/security/lan-ip-filter",
         "/api/dhcp/settings",
         "/api/dhcp/static-addr-info",
       ]
@@ -178,11 +180,32 @@ describe("experimental capability: the probe", () => {
 });
 
 const LAN_ANSWERS = {
+  "/api/security/feature-switch": "<response><ipv6_enable>1</ipv6_enable></response>",
+  "/api/security/lan-ip-filter": "<response><IPFilters/></response>",
   "/api/dhcp/settings": "<response><DhcpIPAddress/><DhcpLanNetmask/><DhcpStatus>1</DhcpStatus></response>",
   "/api/dhcp/static-addr-info": "<response><Hosts/></response>",
 };
 
 describe("LAN panels", () => {
+  it("opens IP rules by default only on a router offering the menu and list, keeping reads after opt-out", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    const answers = { ...B535, ...LAN_ANSWERS, "/api/system/HostInfo": "[]" };
+    device.noteProbe(await probeDevice(fakeSession(answers), { nowIso: NOW, origin: "startup" }));
+    assert.equal(device.writeState("ipFilter"), "enabled");
+    device.setDisabledWrites([{ model: "B535-232", feature: "ipFilter" }]);
+    assert.equal(device.writeState("ipFilter"), "disabled");
+    assert.ok(device.lanSections.includes("ipFilter"));
+    device.setDisabledWrites([]);
+    assert.equal(device.writeState("ipFilter"), "enabled");
+    for (const path of ["/api/security/feature-switch", "/api/security/lan-ip-filter"]) {
+      const probe = await probeDevice(fakeSession(Object.fromEntries(Object.entries(answers).filter(([key]) => key !== path))), { nowIso: NOW, origin: "startup" });
+      device.noteProbe(probe);
+      assert.equal(device.writeState("ipFilter"), "unsupported");
+      assert.equal(device.lanSections.includes("ipFilter"), false);
+    }
+  });
+
   it("can show a pool alone but needs both DHCP reads and HostInfo to offer a write", async () => {
     const device = new DeviceAccess();
     device.see("B535-232", null);
@@ -207,7 +230,7 @@ describe("experimental capability: evidence per write", () => {
     // Huawei's facts give each of its generic writes a sign, and no other write one
     const signed = Object.keys(ROUTER_FAMILY_FACTS.huawei.probe ?? {});
     assert.deepEqual(signed, [
-      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "dhcpReservation", "firewallMacFilter", "accessControl",
+      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "dhcpReservation", "ipFilter", "firewallMacFilter", "accessControl",
       "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ]);
     assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes].sort(), [...signed].sort());

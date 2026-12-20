@@ -581,6 +581,15 @@ sequenceDiagram
 
 ### 3.9 设备访问控制接口（v1.1.0 纳入，报文在 `src/protocols/hilink/access-control.ts`，读写序列在 `src/drivers/huawei/access-control.ts`）
 
+#### IP 地址规则
+
+`/api/security/lan-ip-filter` 和 `/api/security/white-lan-ip-filter` 分别保存黑名单和白名单。后者的 `currentmode` 为 0 时选用黑名单，1 时选用白名单。管理页把 `IPFilters/IPFilter` 整表提交到选中的接口。表项字段以 `LanIPFilter` 开头。黑名单 `Policy=1`，白名单为 0。IPv4 的 `Flag=0`，IPv6 为 1。`Protocol` 分别用 0、1、6、17 表示 TCP/UDP、ICMP、TCP、UDP。状态 1 启用，0 停用。IPv4 掩码数字按末尾通配段数，IPv6 用 `SrcPreFix` 和 `DestPreFix`。手填地址的 `LanMacAddress` 为空，从设备中选择时带 MAC。
+
+`feature-switch` 的 `whitelist_display` 和 `ipv6_enable` 分别决定白名单和 IPv6 选项。`ipflt_anyone_para_enable` 的低两位各表示允许空一侧地址和 IPv4 范围。写入前核对两张表、版本和被保护的地址。提交一次，回读两表、模式与开关。模式切换和 IPv6 待真机核对。
+
+#### 设备名单和上网时段
+
+
 > **来源与验证状态**：2026-10-31 的 WebInspector 抓包（路由器自带的"设备管理"页拉黑 / 恢复一台 5 GHz 设备，"MAC 地址过滤"页添加 / 删除一条记录）、需登录才能下载的页面代码（`devicemanagement` / `macfilter` / `wifimacfilter` / `childrenprotect` 页面块）和一次只读会话（287 ms，未改任何设置）交叉印证。同日用一台 5 GHz 手机做了真机写验证：经 `applyWifiAccessChange` 写入黑名单后约 **16 s** 该设备在 HostInfo 中变为 `Active=false`，解除后约 **5 s** 重新连上，结束时路由器配置与测试前逐字段一致。下文样本只用 RFC 7042 文档保留 MAC。
 
 | 能力 | 方法与路径 | 报文 | 说明 |
@@ -895,8 +904,10 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
   19. `GET /api/device/antenna_set_type`
   20. `GET /api/wlan/multi-macfilter-settings-ex`
   21. `GET /api/system/HostInfo`
-  22. `GET /api/dhcp/settings`
-  23. `GET /api/dhcp/static-addr-info`
+  22. `GET /api/security/feature-switch`
+  23. `GET /api/security/lan-ip-filter`
+  24. `GET /api/dhcp/settings`
+  25. `GET /api/dhcp/static-addr-info`
 - **四种接口状态**：路由器格式的响应（根元素为 `<response>` 的 XML，或 JSON）为 `supported`；`100002` 为 `unsupported`；`100003` 为 `restricted`（**不等于不支持**）；其他错误码、传输失败、单个请求超时、读不了的响应（过大、中途断开、错误码不是数字）以及不是路由器格式的响应（例如官方网页的 HTML、纯文本；只记格式，不记字段）为 `unknown`。每个请求最多等 5 秒（`PROBE_REQUEST_TIMEOUT_MS`），整次探测最多 70 秒（`PROBE_BUDGET_MS`）：每个请求只给它 5 秒和剩余时间里较短的那个，剩余不到 1 秒时后面的接口不再发送、记为 `unknown`。这样不回应陌生接口的路由器最多占用管理员会话 70 秒，加上登录和注销仍在 90 秒的会话上限之内；正常应答的路由器 21 个请求不到一秒。会话仍可用时，单个接口出什么错都只记在它自己名下，所以某个接口的异常响应不会让已经登录成功的测试连接失败；会话截止、登出或停机等结束会话的错误才会中止整次探测，不记录任何猜测值。
 - **真人避让与熔断**：探测走调度器的普通读会话（`read`），有人登录官方后台时让位跳过，熔断时不登录、不发任何请求；测试连接沿用其「只登录一次、绝不重试」的一次性客户端。
 - **补识别**：启动时的识别被跳过（有人登录官方后台、熔断、另一台守护进程在主导）或失败（连不上）时，识别记为「欠着」：等待期间不多发任何请求；之后第一个成功的读会话一结束，就以高优先级补做一次（排在其他已排队的读之前），成功为止。补识别连续失败 3 次就停下，直到下次启动或控制台测试连接；测试或保存当前路由器的连接也算识别过。

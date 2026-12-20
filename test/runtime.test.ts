@@ -944,6 +944,68 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("edits IP lists over REST and MCP once, with opaque revisions and a write gate before login", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    try {
+      const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      const path = "/api/security/lan-ip-filter";
+      const route = "control/ip-filter";
+      const tool = (name: string, args: Record<string, unknown>) => mcp("tools/call", { name, arguments: args });
+      assert.equal(stack.scheduler.device.writeState("ipFilter"), "enabled");
+      const read = await post("lan-settings/refresh", { section: "ipFilter" });
+      const { settings } = await read.json() as { settings: { revision: string } };
+      const save = { mode: "deny", revision: settings.revision, rules: [{ enabled: true, protocol: "tcp", lan: "192.0.2.34", wanPorts: "443" }], confirm: true };
+      const sessions = cpe.stats.challengeCalls;
+      for (const invalid of [{ ...save, confirm: false }, { ...save, revision: "" }, { ...save, rules: [null] }]) {
+        assert.equal((await post(route, invalid)).status, 400);
+      }
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      const output = await (await post(route, save)).text();
+      assert.match(output, /"verified":true/);
+      assert.doesNotMatch(output, /192\.0\.2\.34/);
+      assert.equal(cpe.stats.challengeCalls, sessions + 1);
+      const revision = (JSON.parse(output) as { settings: { revision: string } }).settings.revision;
+      assert.notEqual(revision, save.revision);
+      assert.equal((await post(route, save)).status, 400);
+      assert.equal(cpe.count(path, "POST"), 1);
+      assert.equal(stack.scheduler.genericWrites.at(-1)?.readback, "match");
+      const view = await tool("get_lan_settings", { section: "ipFilter" });
+      assert.ok(view.includes(revision));
+      assert.doesNotMatch(view, /192\.0\.2\.34/);
+      const clear = { mode: "deny", revision, rules: [] };
+      assert.match(await tool("set_ip_filter", clear), /CONFIRMATION_REQUIRED/);
+      assert.match(await tool("set_ip_filter", { ...clear, confirm: true }), /"verified":true/);
+      assert.equal(cpe.count(path, "POST"), 2);
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "ipFilter" }]);
+      const n = cpe.stats.challengeCalls;
+      assert.equal((await post(route, save)).status, 409);
+      assert.equal(cpe.stats.challengeCalls, n);
+    } finally { await close(); }
+  });
+
+  it("checks dormant IP rules and explicit opt-outs before any combined switch write", async () => {
+    const { cpe, stack, base, close } = await startAccessStack({}, true);
+    try {
+      cpe.router.firewall.ipFilter = 0;
+      const activate = () => fetch(base + "/api/control/security", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ upnpEnabled: true, firewall: { mainSwitch: true, ipFilterSwitch: true }, confirm: true }),
+      });
+      cpe.router.lan.ip.mode = 1;
+      assert.equal((await activate()).status, 400);
+      cpe.router.lan.ip.mode = 0;
+      stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "ipFilter" }]);
+      assert.equal((await activate()).status, 400);
+      assert.equal(cpe.stats.writes.length, 0);
+      stack.scheduler.device.setDisabledWrites([]);
+      assert.equal((await activate()).status, 200);
+      assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 1);
+    } finally { await close(); }
+  });
+
   it("checks a dormant firewall list before a switch can activate it, including a combined request", async () => {
     const { cpe, stack, base, close } = await startAccessStack({}, true);
     try {

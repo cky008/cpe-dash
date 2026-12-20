@@ -7,6 +7,7 @@ import { DASH } from "../core/format.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
 import { revealButton, sensitive } from "./sensitive.ts";
+import { ipPanel } from "./security-rules.ts";
 import { kv, runBusy } from "./widgets.ts";
 
 /** One explicit read per panel. Closing the drawer discards the device's settings. */
@@ -17,6 +18,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   let state: LanSettings | null | undefined;
   let error = "";
   let busy = false;
+  let request = 0;
   const ip = (value: string) => sensitive(ctx, "ip", value, "topology");
   const note = (text: string) => h("p", { class: "text-xs muted" }, text);
   const title = (text: string) => h("h4", { class: "text-sm font-bold" }, text);
@@ -33,11 +35,19 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   };
 
   const read = async () => {
+    const current = ++request;
     state = undefined;
     error = "";
     render();
-    try { state = (await ctx.api.lanSettings(section)).settings; }
-    catch (err) { error = ctx.describeError(err); state = null; }
+    try {
+      const result = await ctx.api.lanSettings(section);
+      if (current !== request) return;
+      state = result.settings;
+    } catch (err) {
+      if (current !== request) return;
+      error = ctx.describeError(err);
+      state = null;
+    }
     render();
   };
 
@@ -96,14 +106,23 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     if (!dialog.open) return;
     const refresh = action("refresh", t("topo.refresh"), read, "btn-ghost");
     refresh.disabled = state === undefined;
+    const sections = ctx.store.state.scheduler?.device?.lanSections ?? [];
+    const tabs = h("div", { class: "flex flex-wrap gap-1" });
+    for (const key of sections) {
+      const tab = action(key, t(`lan.${key}`), async () => { section = key; await read(); }, key === section ? "btn-neutral" : "btn-ghost");
+      tab.setAttribute("aria-pressed", String(key === section));
+      tabs.append(tab);
+    }
+    const panel = { ctx, action, write };
     mount(dialog, h("div", { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },
       h("div", { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },
         h("h3", { class: "text-lg font-bold serif mr-auto", attrs: { id: "lanTitle" } }, t("lan.title")),
         revealButton(ctx, "topology"), refresh,
         h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": t("common.close") } }, icon("x")))),
       h("div", { class: "flex-1 overflow-y-auto px-5 py-4 space-y-3 text-sm", attrs: { "aria-live": "polite" } },
-        title(t("lan.dhcp")),
-        state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : state ? dhcp(state) : note(error || t("dev.unavailable")))),
+        sections.length > 1 ? tabs : title(t(`lan.${section}`)),
+        state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t("dev.unavailable")) :
+          state.section === "dhcp" ? dhcp(state) : ipPanel(panel, state))),
       modalBackdrop(t("common.close")));
   };
   const privacy = ctx.privacy.onChange(render);

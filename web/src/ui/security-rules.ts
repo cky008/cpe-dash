@@ -1,0 +1,168 @@
+import type { LanChangeResponse, WriteFeature } from "../../../src/api-contract.ts";
+import { IP_PROTOCOLS, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
+import { canWrite } from "../core/device-access-view.ts";
+import { displayValue } from "../core/privacy.ts";
+import type { AppContext } from "./context.ts";
+import { h, mount } from "./dom.ts";
+
+export interface LanPanel {
+  ctx: AppContext;
+  action: (id: string, label: string, send: () => Promise<void>, style?: string) => HTMLButtonElement;
+  write: (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => Promise<void>;
+}
+
+const muted = (text: string) => h("p", { class: "text-xs muted leading-relaxed" }, text);
+const line = (...children: HTMLElement[]) => h("div", { class: "flex flex-wrap gap-2 items-center" }, ...children);
+const textField = (name: string, value: string, maxLength: number) => h("input", {
+  class: "input input-sm w-full min-w-0", attrs: { name, value, maxlength: String(maxLength), autocomplete: "off", spellcheck: "false" },
+});
+const field = (label: string, el: HTMLElement) => h("label", { class: "block text-xs space-y-1 min-w-0" }, h("span", { class: "block" }, label), el);
+const select = (name: string, options: string[], value: string) => {
+  const box = h("select", { class: "select select-sm w-full min-w-0", attrs: { name } }, ...options.map(s => h("option", { attrs: { value: s } }, s)));
+  box.value = value;
+  return box;
+};
+const button = (id: string, label: string, click: () => void, style = "btn-ghost") => h("button", {
+  class: "btn btn-sm rounded-lg " + style, attrs: { type: "button" }, data: { action: id }, on: { click },
+}, label);
+
+/** Staging an edit is local. Only one explicit confirmation can select a different table. */
+interface RuleEditor<T extends { enabled: boolean }> {
+  feature: WriteFeature;
+  limit: number;
+  mode: ListMode;
+  allow: T[] | null;
+  deny: T[];
+  active: boolean | null;
+  note: string;
+  describe: (row: T) => string;
+  form: (row: T | undefined) => { view: HTMLElement; read: () => T };
+  prepare: (mode: ListMode, rows: T[]) => () => Promise<LanChangeResponse>;
+}
+
+function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEditor<T>): HTMLElement {
+  const { ctx } = panel;
+  const { t } = ctx;
+  const root = h("div", { class: "space-y-3" });
+  const editable = canWrite(ctx.store.state.scheduler, opts.feature);
+  const label = (m: ListMode) => t(m === "deny" ? "lan.deny" : "lan.allow");
+  let mode = opts.mode;
+  let rows = opts[mode]!.slice();
+  const reset = (next: ListMode) => { mode = next; rows = opts[mode]!.slice(); draw(); };
+  const error = () => ctx.toast(t("lan.invalid"), "error");
+  const edit = (index: number) => {
+    const row = rows[index];
+    if (row && ctx.privacy.isMasked("topology")) { ctx.toast(t("lan.revealFirst"), "warning"); return; }
+    const form = opts.form(row);
+    const stage = () => {
+      try { rows[index] = form.read(); }
+      catch { error(); return; }
+      draw();
+    };
+    mount(root, form.view, line(button("stage", t("lan.draft"), stage, "btn-primary"), button("cancel", t("common.cancel"), draw)));
+    root.querySelector("input, select")?.scrollIntoView({ block: "nearest" });
+  };
+  const draw = () => {
+    const dirty = JSON.stringify(rows) !== JSON.stringify(opts[mode]);
+    const switching = mode !== opts.mode;
+    const saveLabel = t(switching ? "lan.saveMode" : "lan.save");
+    const risk = t(mode === "allow" ? "lan.allowRisk" : "lan.denyRisk");
+    const details = `${rows.length} / ${opts.limit} ${t("lan.count")}`;
+    const tab = (m: ListMode) => {
+      const b = button(m, label(m), () => reset(m), m === mode ? "btn-neutral" : "btn-ghost");
+      b.setAttribute("aria-pressed", String(m === mode));
+      b.disabled = dirty;
+      return b;
+    };
+    mount(root, muted(opts.note), opts.active === true ? null : h("p", { class: "text-xs text-warning" }, t(opts.active === false ? "lan.inactive" : "lan.unknown")),
+      opts.allow && line(tab("deny"), tab("allow")), muted(t("lan.current") + " · " + label(opts.mode) + " · " + details), muted(risk),
+      switching && muted(t("lan.switchRisk")), !rows.length && muted(t("lan.empty")));
+    rows.forEach((row, i) => {
+      const toggle = () => { rows[i] = { ...row, enabled: !row.enabled }; draw(); };
+      root.append(h("div", { class: "rounded-xl bg-base-200/50 p-3 space-y-2" },
+        h("div", { class: "text-xs font-medium" }, t(row.enabled ? "lan.on" : "lan.offRule")),
+        h("p", { class: "num text-sm whitespace-pre-wrap break-all" }, opts.describe(row)),
+        editable && line(button("edit", t("lan.edit"), () => edit(i)), button("toggle", t(row.enabled ? "lan.disable" : "lan.enable"), toggle),
+          button("remove", t("lan.remove"), () => { rows.splice(i, 1); draw(); }, "btn-ghost text-error"))));
+    });
+    if (!editable) return;
+    const save = panel.action("save", saveLabel, async () => {
+      let send: () => Promise<LanChangeResponse>;
+      try { send = opts.prepare(mode, rows); }
+      catch { error(); return; }
+      const body = [label(mode) + " · " + details, risk];
+      if (switching) body.push(t("lan.switchRisk"));
+      if (opts.active === false) body.push(t("lan.inactive"));
+      await panel.write(opts.feature, saveLabel, body, send);
+    });
+    save.disabled = !dirty && !switching;
+    const add = button("add", t("lan.add"), () => edit(rows.length), "btn-outline");
+    add.disabled = rows.length >= opts.limit;
+    const actions = line(add, save);
+    if (dirty || switching) {
+      root.append(muted(t("lan.pending")));
+      actions.append(button("reset", t("lan.reset"), () => reset(opts.mode)));
+    }
+    root.append(actions);
+  };
+  draw();
+  return root;
+}
+
+function hostChoice(ctx: AppContext, fill: (ip: string, mac: string) => void, ipv6: boolean): HTMLElement {
+  const { t, store } = ctx;
+  const pick = select("host", [t("lan.choose")], t("lan.choose"));
+  const hosts = (store.state.topology?.hosts ?? []).filter(h => h.active).flatMap(host =>
+    [host.ipv4Address, ...(ipv6 ? host.ipv6Addresses.filter(a => /^[23]/.test(a)) : [])].filter(Boolean).map(ip => ({ host, ip })));
+  hosts.forEach(({ host, ip }, i) => {
+    const value = displayValue("ip", ip, ctx.privacy.isMasked("topology"));
+    pick.append(h("option", { attrs: { value: String(i) } }, (host.displayName || t("topo.unnamed")) + " · " + value));
+  });
+  pick.addEventListener("change", () => {
+    const selected = hosts[pick.selectedIndex - 1];
+    if (selected) fill(selected.ip, selected.host.macAddress);
+    pick.selectedIndex = 0;
+  });
+  return field(t("lan.choose"), pick);
+}
+
+export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
+  const { ctx } = panel;
+  const { t } = ctx;
+  const protocols = { both: "TCP/UDP", icmp: "ICMP", tcp: "TCP", udp: "UDP" };
+  const format = (ip: string, ports: string) => (ip ? ctx.privacy.isMasked("topology") ? "••••" : ip : t("lan.any")) + (ports ? " · " + ports : "");
+  return editor(panel, {
+    ...state, feature: state.section, note: t("lan.ipNote"),
+    describe: r => protocols[r.protocol] + "\nLAN  " + format(r.lan, r.lanPorts) + "\nWAN  " + format(r.wan, r.wanPorts),
+    form: row => {
+      const protocol = select("protocol", IP_PROTOCOLS.map(p => protocols[p]), protocols[row?.protocol ?? "both"]);
+      const lan = textField("lan", row?.lan ?? "", 48);
+      const wan = textField("wan", row?.wan ?? "", 48);
+      const local = textField("lanPorts", row?.lanPorts ?? "", 11);
+      const remote = textField("wanPorts", row?.wanPorts ?? "", 11);
+      let macAddress = row?.macAddress ?? "";
+      let chosen = "";
+      lan.addEventListener("input", () => { chosen = macAddress = lan.placeholder = ""; });
+      const choose = hostChoice(ctx, (ip, mac) => {
+        chosen = ip;
+        macAddress = mac;
+        lan.value = ctx.privacy.isMasked("topology") ? "" : ip;
+        lan.placeholder = displayValue("ip", ip, true);
+      }, state.ipv6);
+      const ports = () => { local.disabled = remote.disabled = protocol.value === "ICMP"; };
+      protocol.addEventListener("change", ports);
+      ports();
+      const help = [t("lan.wild"), state.oneSide && t("lan.one"), state.ranges && t("lan.ranges"), state.ipv6 && t("lan.v6")].filter(Boolean).join(" ");
+      const view = h("div", { class: "space-y-3" }, muted(help), choose, field(t("lan.protocol"), protocol),
+        field(t("lan.lanIp"), lan), field(t("lan.lanPorts"), local), field(t("lan.wanIp"), wan), field(t("lan.wanPorts"), remote));
+      const read = () => readIpRule({ protocol: IP_PROTOCOLS[protocol.selectedIndex], enabled: row?.enabled ?? true,
+        lan: chosen || lan.value.trim(), wan: wan.value.trim(), macAddress, lanPorts: local.disabled ? "" : local.value.trim(), wanPorts: remote.disabled ? "" : remote.value.trim() });
+      return { view, read };
+    },
+    prepare: (mode, rules) => {
+      const { revision } = state;
+      readIpChange({ revision, mode, rules });
+      return () => ctx.api.ipFilter({ mode, rules, revision, confirm: true });
+    },
+  });
+}

@@ -14,7 +14,7 @@ from urllib.parse import parse_qsl, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 READS = "telemetry neighbors topology smsRead battery simCard airplaneMode".split()
-WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter dhcpReservation "
+WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter dhcpReservation ipFilter "
           "simSlot simPin airplaneSwitch networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
 ACTIONS = ("reconnect_cellular set_network_mode sms_send sms_mark_read sms_delete lock_band lock_cell unlock_rf_locks "
            "auto_unlock_rf_locks set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule").split()
@@ -360,6 +360,7 @@ ZH = {
     "antenna": "天线",
     "accessControl": "访问控制",
     "firewallMacFilter": "防火墙 MAC 过滤",
+    "ipFilter": "IP 过滤",
     "dhcpReservation": "固定 IP",
     "simSlot": "切换 SIM 卡槽",
     "simPin": "SIM PIN",

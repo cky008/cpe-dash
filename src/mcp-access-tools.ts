@@ -68,6 +68,10 @@ export class AccessControlMcpTools implements McpToolProvider {
     lanSettings: async section => ({
       ok: true, untrustedDataNotice: DEVICE_NAMES_NOTICE, settings: lanForOutput(await this.#core.monitor.readLanSettings(section), this.#redact()),
     }),
+    ipFilter: async (change, args) => ({
+      untrustedDataNotice: DEVICE_NAMES_NOTICE,
+      ...lanResultForOutput(await this.#core.controls.setSecurityRules(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
+    }),
     dhcpReservation: async (change, args) => ({
       untrustedDataNotice: DEVICE_NAMES_NOTICE,
       ...lanResultForOutput(await this.#core.controls.setDhcpReservation(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),

@@ -83,3 +83,12 @@ const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1
 export function isIpv4(value: string): boolean {
   return IPV4.test(value);
 }
+
+export function isHostIp(value: string): boolean {
+  const first = Number(value.split(".")[0]);
+  return isIpv4(value) && first > 0 && first !== 127 && first < 224;
+}
+
+export function ipNumber(value: string): number {
+  return value.split(".").reduce((n, octet) => n * 256 + Number(octet), 0);
+}

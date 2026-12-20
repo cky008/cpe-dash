@@ -130,6 +130,10 @@ export function accessControlForOutput(snap: AccessControlSnapshot | null, redac
 /** A LAN panel may include host-chosen labels and private addresses. No raw fields on a masked copy. */
 export function lanForOutput(settings: LanSettings | null, redact: boolean): LanSettings | null {
   if (!settings || !redact) return settings;
+  if (settings.section === "ipFilter") {
+    const mask = (r: (typeof settings.deny)[number]) => ({ ...r, lan: redactWhole(r.lan), wan: redactWhole(r.wan), macAddress: maskMacTail(r.macAddress) });
+    return { ...settings, deny: settings.deny.map(mask), allow: settings.allow?.map(mask) ?? null };
+  }
   const { pool, reservations } = settings;
   return { section: "dhcp", pool: pool && {
     ...pool, gateway: maskIpAddress(pool.gateway), start: maskIpAddress(pool.start), end: maskIpAddress(pool.end), dns: pool.dns.map(maskIpAddress),

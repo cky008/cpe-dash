@@ -511,6 +511,53 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("edits IP rules on a phone, keeps mode selection local and confirms each replacement", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const path = "/api/security/lan-ip-filter";
+      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const act = async (id: string) => {
+        await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
+        await page.click(btn(id));
+      };
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      await act("ipFilter");
+      await act("allow");
+      await act("deny");
+      assert.equal(cpe.count("/api/security/white-lan-ip-filter", "POST"), 0);
+      await act("add");
+      await page.evaluate("document.querySelector('#lanDialog input[name=lan]').value = '192.0.2.35'; true");
+      await act("stage");
+      assert.equal(await sidewaysOverflow(page), 0);
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "IP filter confirmation");
+      await page.click("#confirmCancel");
+      assert.equal(cpe.count(path, "POST"), 0);
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "IP filter confirmation again");
+      await page.click("#confirmOk");
+      await until(() => cpe.count(path, "POST") === 1, "submitted IP rules");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified table");
+      await act("toggle");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "disable IP filter");
+      await page.click("#confirmOk");
+      await until(() => cpe.router.lan.ip.deny.includes("<LanIPFilterStatus>0"), "disabled IP rule");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified change");
+      await act("remove");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "clear IP filter");
+      await page.click("#confirmOk");
+      await until(() => !cpe.router.lan.ip.deny, "removed IP rule");
+      assert.equal(cpe.count(path, "POST"), 3);
+    } finally { await d.close(); }
+  });
+
   it("reserves the address of a connected device, shows its lease and releases it after confirmation", async () => {
     const d = await world({ scenario: "security" });
     try {

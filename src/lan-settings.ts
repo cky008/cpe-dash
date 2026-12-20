@@ -1,9 +1,10 @@
+import type { IpRules } from "./network-rules.ts";
 import { normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
-import { type Fields, isIpv4, oneOf, optionalString, requiredString } from "./input/fields.ts";
+import { type Fields, ipNumber, isHostIp, isIpv4, oneOf, optionalString, requiredString } from "./input/fields.ts";
 
 /** One panel reads only its own section. Router settings never travel in a URL. */
-export const LAN_SECTIONS = ["dhcp"] as const;
+export const LAN_SECTIONS = ["dhcp", "ipFilter"] as const;
 export type LanSection = (typeof LAN_SECTIONS)[number];
 export const readLanSection = (args: Fields): LanSection => oneOf(args, "section", LAN_SECTIONS);
 
@@ -29,7 +30,7 @@ export interface DhcpSettings {
   reservations: Reservation[] | null;
 }
 
-export type LanSettings = DhcpSettings;
+export type LanSettings = DhcpSettings | IpRules;
 export interface LanResult {
   settings: LanSettings | null;
   changed: boolean;
@@ -39,14 +40,7 @@ export interface LanResult {
 export type ReservationChange = { expectedIp?: string } & ({ action: "reserve"; macAddress: string; ipAddress: string; name?: string } | { action: "remove"; macAddress: string });
 export const MAX_RESERVATIONS = 32;
 
-export function isHostIp(value: string): boolean {
-  const first = Number(value.split(".")[0]);
-  return isIpv4(value) && first > 0 && first !== 127 && first < 224;
-}
-
-export function ipNumber(value: string): number {
-  return value.split(".").reduce((n, octet) => n * 256 + Number(octet), 0);
-}
+export { ipNumber, isHostIp };
 
 /** A usable LAN address, with a contiguous mask and room for both a gateway and a host. */
 export function onLan(ip: string, gateway: string, mask: string): boolean {

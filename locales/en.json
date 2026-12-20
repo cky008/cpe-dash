@@ -68,6 +68,7 @@
     "reboot_confirm_required": "Safety guard: reboot requires explicit confirm: true",
     "reboot_triggered": "Router reboot command dispatched; link will recover in ~45-90s",
     "reconnect_triggered": "Cellular WAN reconnect command dispatched",
+    "security_rules_updated": "Updated router security rules",
     "dhcp_updated": "Updated a DHCP reservation",
     "firewall_list_updated": "Updated the firewall MAC list",
     "security_updated": "Security switches (UPnP / DMZ / Firewall) updated",

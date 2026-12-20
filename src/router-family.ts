@@ -175,12 +175,16 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     // its own verified set, and none of the cellular settings
     writes: [
       "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite", "dhcpReservation",
+      "ipFilter",
       "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ],
     networkModes: ["auto", "lte", "nr_sa"],
     nrBandLock: true,
     // What each generic write reads back, or for a write-only endpoint the module it belongs to (protocol spec A.11, A.12)
-    lan: { dhcp: { any: [{ path: "/api/dhcp/settings" }, { path: "/api/dhcp/static-addr-info" }] } },
+    lan: {
+      dhcp: { any: [{ path: "/api/dhcp/settings" }, { path: "/api/dhcp/static-addr-info" }] },
+      ipFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }] },
+    },
     probe: {
       // `net/net-mode-list` advertises LTE bands, and `net/net-mode` has what the write sends back
       bandLock: { lteBands: true, all: [NET_MODE_SETTINGS] },
@@ -198,6 +202,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       wifi: { all: [{ path: "/api/wlan/wlandbho" }] },
       antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
       dhcpReservation: { all: [{ path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask", "DhcpStatus"] }, { path: "/api/dhcp/static-addr-info" }, { path: "/api/system/HostInfo" }] },
+      ipFilter: { all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }, { path: "/api/system/HostInfo" }] },
       firewallMacFilter: { enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },
       accessControl: { all: [{ path: "/api/wlan/multi-macfilter-settings-ex", tags: ["enable", "wifimacfilterstatus"] }, { path: "/api/system/HostInfo" }] },
       // `device/control` is in the module of `device/information`

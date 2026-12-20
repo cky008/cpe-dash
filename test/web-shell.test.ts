@@ -260,6 +260,7 @@ describe("web core: endpoint table", () => {
       accessControl: ["GET", "/api/access-control"],
       refreshAccessControl: ["POST", "/api/access-control/refresh", {}],
       lanSettings: ["POST", "/api/lan-settings/refresh", { section: "dhcp" }],
+      ipFilter: ["POST", "/api/control/ip-filter", { revision: "f".repeat(64), mode: "deny", rules: [], confirm: true }],
       dhcpReservation: ["POST", "/api/control/dhcp-reservation", { action: "remove", macAddress: "00:00:5E:00:53:03", confirm: true }],
       firewallDeviceAccess: ["POST", "/api/control/firewall-device-access", { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true }],
       firewallMacFilter: ["POST", "/api/control/firewall-mac-filter", { mode: "deny", entries: [], confirm: true }],
@@ -362,6 +363,7 @@ describe("web core: endpoint table", () => {
     await ep.accessControl();
     await ep.refreshAccessControl();
     await ep.lanSettings("dhcp");
+    await ep.ipFilter({ revision: "f".repeat(64), mode: "deny", rules: [], confirm: true });
     await ep.dhcpReservation({ action: "remove", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.firewallDeviceAccess({ action: "block", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.firewallMacFilter({ mode: "deny", entries: [], confirm: true });

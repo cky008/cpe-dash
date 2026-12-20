@@ -1164,3 +1164,7 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 ### DHCP 地址池和固定地址
 
 依据是 HiLink 管理页的 DHCP 表单、静态绑定的添加与移除请求，以及各自的回读。地址池、租期和 DNS 来自 `/api/dhcp/settings`。管理页通过 `/api/dhcp/static-addr-info` 读取绑定表，提交时按顺序重新编号，用 `index`、`hostname`、`HostHw`、`HostIp` 组成整表。表单上限 32 条。响应里的 `ID`、`HostIndex` 和 `HostEnabled` 不在写入字段中。烽燧遇到停用项会保留原表并拒绝改动。依据只说明报文格式，烽燧的请求仍待[逐项核对](access-verification.md)。
+
+### IP 地址过滤
+
+依据是 HiLink 管理页的 IP 过滤表单、IPv4 黑名单的添加、清空和回读。管理页读 `/api/security/feature-switch` 决定白名单、IPv6 和地址输入选项，从 `/config/webuicfg/config.xml` 的 `lanipfilter/number` 读取条数上限。未给上限时取 16，最多 32 条。白名单及模式切换、IPv6、通配符、地址范围的写法来自页面逻辑，仍待逐项实测。清单见[现场核对](access-verification.md)。

@@ -459,7 +459,7 @@ const bit = (on: boolean): string => (on ? "1" : "0");
  * changed; every read happens before the first write, so a failed one writes nothing. Each setting is
  * read back: all of them as written is a match.
  */
-export async function checkedSecuritySwitches(session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand, beforeActivation?: () => Promise<void>): Promise<void> {
+export async function checkedSecuritySwitches(session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand, beforeActivation?: (section: "firewallMacFilter" | "ipFilter") => Promise<void>): Promise<void> {
   validateSecurityUpdateCommand(command);
   const writes: Array<{ path: string; settings: Record<string, string> }> = [];
   if (command.upnpEnabled !== undefined) {
@@ -478,7 +478,8 @@ export async function checkedSecuritySwitches(session: EphemeralCpeSession, chec
     const xml = await session.get(FIREWALL);
     const before = readFirewallSwitches(xml);
     const switches = { ...before, ...Object.fromEntries(Object.entries(command.firewall).filter(([, on]) => on !== undefined)) };
-    if (switches.mainSwitch && switches.macFilterSwitch && !(before.mainSwitch && before.macFilterSwitch)) await beforeActivation?.();
+    if (switches.mainSwitch && switches.macFilterSwitch && !(before.mainSwitch && before.macFilterSwitch)) await beforeActivation?.("firewallMacFilter");
+    if (switches.mainSwitch && switches.ipFilterSwitch && !(before.mainSwitch && before.ipFilterSwitch)) await beforeActivation?.("ipFilter");
     const current = settingsOf(xml, FIREWALL, []);
     writes.push({
       path: FIREWALL,

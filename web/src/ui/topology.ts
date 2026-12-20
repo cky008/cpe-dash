@@ -49,9 +49,9 @@ export function mountTopology(ctx: AppContext): void {
     if (!device?.lanSections?.length || (host && (!host.active || !host.ipv4Address || !device.lanSections.includes("dhcp") || !canWrite(ctx.store.state.scheduler, "dhcpReservation")))) return null;
     const button = h("button", {
       class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: host ? "reserve-ip" : "lan" },
-    }, host ? ctx.t("lan.reserve") : ctx.t("lan.dhcp"));
+    }, host ? ctx.t("lan.reserve") : ctx.t("lan.title"));
     button.addEventListener("click", () => runBusy(button, async () => {
-      try { (await import("./lan.ts")).openLan(ctx, "dhcp", host); }
+      try { (await import("./lan.ts")).openLan(ctx, host ? "dhcp" : device.lanSections![0]!, host); }
       catch (err) { ctx.toast(ctx.describeError(err), "error"); }
     }));
     return button;

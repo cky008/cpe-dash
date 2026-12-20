@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
 import { redactAccessControl } from "../src/redact.ts";
 import { newWriteCheck } from "../src/device-access.ts";
+import { readIpChange } from "../src/network-rules.ts";
+import { applySecurityRules } from "../src/drivers/huawei/security-rules.ts";
 import { applyReservation, fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
 import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
 import { parseTimeRules, parseWifiMacFilter } from "../src/protocols/hilink/access-control.ts";
@@ -350,6 +352,58 @@ describe("LAN settings in the driver", () => {
       assert.equal(check.readback, fault === "none" ? "match" : fault === "mismatch" ? "mismatch" : "unknown");
       if (result.verified) assert.equal((await run(s => applyReservation(s, newWriteCheck(), change, ctx))).changed, false);
       assert.equal(writes(path).length, 1);
+    }
+  });
+});
+
+describe("IP lists in the driver", () => {
+  const path = "/api/security/lan-ip-filter";
+  const ctx = { requesterIp: "192.168.8.20" };
+  const entry = { enabled: true, protocol: "tcp", lan: "192.0.2.77", wanPorts: "443" };
+  it("refuses an unsafe or stale whole-table edit and only selects the allow table on explicit request", async () => {
+    const { run, writes } = setup(undefined, true);
+    const before = await run(s => fetchLanSettings(s, "ipFilter"));
+    assert.ok(before?.section === "ipFilter");
+    const save = (rules: unknown[], revision: string, mode = "deny") => run(s => applySecurityRules(s, newWriteCheck(), readIpChange({ revision, mode, rules }), ctx));
+    await assert.rejects(save([{ ...entry, lan: ctx.requesterIp }], before.revision), /protect/i);
+    assert.equal((await save([], before.revision)).changed, false);
+    const saved = await save([entry], before.revision);
+    assert.ok(saved.settings?.section === "ipFilter" && saved.verified && saved.settings.deny[0]?.lan === entry.lan);
+    await assert.rejects(save([], before.revision), /changed/);
+    const allow = [{ enabled: true, protocol: "both", lan: "192.168.8.*" }, { enabled: true, protocol: "both", lan: "2001:db8::/32" }];
+    const allowed = await save(allow, saved.settings.revision, "allow");
+    assert.ok(allowed.settings?.section === "ipFilter" && allowed.settings.mode === "allow" && allowed.verified);
+    assert.deepEqual(allowed.settings.deny, saved.settings.deny);
+    assert.equal(writes(path).length, 1);
+    assert.equal(writes("/api/security/white-lan-ip-filter").length, 1);
+  });
+
+  it("never overwrites unknown lists and does not retry if the new list or active mode cannot be verified", async () => {
+    for (const fault of ["bad", "mismatch", "unreadable", "mode", "host"]) {
+      let reads = 0;
+      const { run, writes } = setup((p, m) => {
+        if (p === "/api/system/HostInfo" && fault === "host") return { body: "[]" };
+        if (m !== "GET") return;
+        if (p === path) {
+          reads++;
+          if (reads === 2 && fault === "bad") return { body: "<response><IPFilters/><unknown/></response>" };
+          if (reads === 3 && fault === "unreadable") return "transport";
+          if (reads === 3 && fault === "mismatch") return { body: "<response><IPFilters/></response>" };
+        }
+        if (p === "/api/security/white-lan-ip-filter" && reads === 3 && fault === "mode") return { body: "<response><currentmode>1</currentmode><IPFilters/></response>" };
+      }, true);
+      const before = await run(s => fetchLanSettings(s, "ipFilter"));
+      assert.ok(before?.section === "ipFilter");
+      const check = newWriteCheck();
+      const save = run(s => applySecurityRules(s, check, readIpChange({ revision: before.revision, rules: [entry], mode: "deny" }), ctx));
+      if (fault === "bad" || fault === "host") {
+        await assert.rejects(save, CpeControlValidationError);
+        assert.equal(writes(path).length, 0);
+      } else {
+        assert.equal((await save).verified, false);
+        assert.equal(check.readback, fault === "unreadable" ? "unknown" : "mismatch");
+        assert.equal(writes(path).length, 1);
+      }
     }
   });
 });

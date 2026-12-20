@@ -1,3 +1,4 @@
+import { LanRouter } from "./hilink-security.ts";
 import crypto from "node:crypto";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul, huaweiXssDecode } from "../../src/protocols/hilink/crypto.ts";
 import { jsonToXml, getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../src/protocols/hilink/xml.ts";
@@ -110,6 +111,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
   let nextSmsIndex = 40001;
   let pendingSendPolls = 0;
   const router = {
+    lan: new LanRouter(),
     reservations: [] as Array<{ hostname: string; HostHw: string; HostIp: string }>,
     firewallList: { policy: "2", rows: [] as Array<{ status: string; value: string }> },
     firewall: { main: 1, ipFilter: 1, wanPing: 0, macFilter: 0, urlFilter: 0 },
@@ -361,6 +363,10 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
       }
       if (p === "/api/system/HostInfo") return reply(HOST_INFO_JSON);
       if (p === "/config/webuicfg/config.xml") return reply("<config><lanmacfilter><number>32</number></lanmacfilter></config>");
+      if (opts.lan) {
+        const response = router.lan.get(p);
+        if (response !== undefined) return reply(response);
+      }
       if (opts.lan && p === "/api/dhcp/settings") return reply(jsonToXml("response", {
         DhcpIPAddress: "192.168.8.1", DhcpLanNetmask: "255.255.255.0", DhcpStatus: "1",
         DhcpStartIPAddress: "192.168.8.10", DhcpEndIPAddress: "192.168.8.200", DhcpLeaseTime: 86400, PrimaryDns: "192.0.2.53", SecondaryDns: "",
@@ -401,6 +407,10 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
 
     // POST
     stats.writes.push({ path: p, body: plainBody });
+    if (opts.lan && !encType) {
+      const ok = router.lan.post(p, plainBody);
+      if (ok !== undefined) return ok ? reply("<response>OK</response>") : xmlError("100005");
+    }
     if (opts.lan && p === "/api/dhcp/static-addr-info") {
       const blocks = getXmlBlocks(plainBody, "Host");
       if (encType || blocks.length > 32 || !plainBody.includes("<Hosts>") ||

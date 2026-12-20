@@ -174,7 +174,8 @@ curl -X POST \
 | `POST` | `/api/control/firewall-device-access` | 管理设备上网 | 断外网时加入禁止名单或移出允许名单，恢复时反向操作 | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/firewall-mac-filter` | 管理设备上网 | 增删防火墙 MAC 名单条目，或用整份新名单切换允许、禁止模式 | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | 管理设备上网 | 上网时段：新建、修改、删除（`create`、`update`、`delete`） | `{"action":"delete","id":"1","confirm":true}` |
-| `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网设置，dhcp 返回地址池、租期、DNS 和固定 IP | `{"section":"dhcp"}` |
+| `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 返回 IP 规则和保存所需的版本 | `{"section":"dhcp"}` |
+| `POST` | `/api/control/ip-filter` | 管理设备上网 | 替换并选用一份 IP 过滤表。先读 ipFilter，保留原有规则，固定设备地址 | `{"revision":"<ipFilter.revision>","mode":"deny","rules":[{"enabled":true,"protocol":"tcp","lan":"192.0.2.21","wanPorts":"443"}],"confirm":true}` |
 | `POST` | `/api/control/dhcp-reservation` | 管理设备上网 | 为一台设备固定 IPv4 地址或解除 DHCP 绑定 | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |
 
 ### 短信
