@@ -712,10 +712,40 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       refuse = true;
       await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band"), /100004/);
       assert.equal(cpe.settings.lockFreq.lte.mode, 0, "lock-freq is off all the same");
+      // The router answered: its code is recorded, and its model stays confirmed
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.code, "100004");
+      assert.equal(fx.core.scheduler.device.confirmed, true);
       // The state says what is left, and stays the watched lock's, so the next try still goes ahead
       const left = fx.core.controls.getPersistedLockState();
       assert.deepEqual([left.mode, left.lteBands, left.cellLock, left.updatedAtIso], ["band_lock", [3], null, cell.updatedAtIso]);
       await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band"), /100004/, "tried again, not skipped");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("leaves the state alone when a rollback's lock-freq unlock does not read back, so the next try sends it again", async () => {
+    let refuse = false;
+    const refuseBoth = (f: typeof fetch): typeof fetch => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (refuse && init?.method === "POST" && url.endsWith("/api/net/net-mode")) return new Response('<?xml version="1.0" encoding="UTF-8"?><error><code>100004</code><message></message></error>');
+      // Taken, but not applied
+      if (refuse && init?.method === "POST" && url.endsWith("/api/net/lock-freq")) return new Response('<?xml version="1.0" encoding="UTF-8"?><response>OK</response>');
+      return await f(input, init);
+    };
+    const { cpe, fx } = await h165({}, refuseBoth);
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      refuse = true;
+      await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band"), /100004/);
+      assert.equal(fx.core.controls.getPersistedLockState().cellLock?.pci, 211, "the cell lock is still on, and the state says so");
+      const sent = cpe.stats.requests.filter((r) => r.path === "/api/net/lock-freq" && r.method === "POST").length;
+      refuse = false;
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band");
+      assert.equal(cpe.stats.requests.filter((r) => r.path === "/api/net/lock-freq" && r.method === "POST").length, sent + 1, "the next try sends the unlock again");
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0);
     } finally {
       await fx.cleanup();
     }

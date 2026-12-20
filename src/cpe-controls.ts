@@ -16,7 +16,7 @@ import type {
   FiveGMode,
 } from "./cellular.ts";
 import { simSlotLabel } from "./cellular.ts";
-import { PartialRollbackError } from "./partial-rollback.ts";
+import { partialRollbackOf } from "./partial-rollback.ts";
 import {
   type AntennaModeName,
   type BandLockCommand,
@@ -204,8 +204,9 @@ export class CpeControlService {
       );
     } catch (err) {
       // Part of the locks came off: the state says what is left, still as the watched lock, so the next try goes ahead
-      if (err instanceof PartialRollbackError && this.getPersistedLockState().updatedAtIso === lockUpdatedAtIso) {
-        this.stateStore.update({ lockState: { ...err.lockState, updatedAtIso: lockUpdatedAtIso } });
+      const left = partialRollbackOf(err);
+      if (left !== null && this.getPersistedLockState().updatedAtIso === lockUpdatedAtIso) {
+        this.stateStore.update({ lockState: { ...left, updatedAtIso: lockUpdatedAtIso } });
         void this.stateStore.flushAsync().catch(() => undefined);
       }
       throw err;
