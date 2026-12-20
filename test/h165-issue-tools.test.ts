@@ -82,6 +82,37 @@ describe("the standalone Python and Node tools for issue 71", () => {
       }
     } finally { await rm(dir,{recursive:true,force:true}); }
   });
+  it("show which newer writes the router offers, their read-backs, and how lock-freq names its bands, never the bands (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-round-"));
+    try {
+      const file = join(dir, "report.json");
+      const lockFreq = (lte: string, nr: string) => ({ path: "/api/net/lock-freq", state: "supported", code: null, format: "xml", truncated: false,
+        fields: [{ tag: "lte_info.lock_mode", shape: "int", count: 1 }, { tag: "lte_info.all_bands", shape: lte, count: 1 }, { tag: "nr_info.all_bands", shape: nr, count: 1 }] });
+      const base = { identity: { model: "H165-383", softwareVersion: "test" }, generatedAtIso: "2026-01-01T10:30:00Z", fengsuiVersion: "1.11.6", checks: [],
+        access: { writes: "experimental", features: { bandLock: "verified", cellLock: "enabled", securitySwitches: "disabled", wifi: "unsupported", antenna: "enabled", accessControl: "private-data", networkMode: "verified", apn: "not_implemented" } },
+        writes: [
+          { model: "H165-383", atIso: "2026-01-01T10:05:00Z", action: "lock_cell", feature: "cellLock", outcome: "applied", readback: "match" },
+          { model: "H165-383", atIso: "2026-01-01T10:06:00Z", action: "unlock_rf_locks", feature: "bandLock", outcome: "applied", readback: "match" },
+          { model: "H165-383", atIso: "2026-01-01T10:07:00Z", action: "set_antenna_mode", feature: "antenna", outcome: "applied", readback: "mismatch" },
+        ] };
+      for (const [lte, nr, expected] of [
+        ["empty", "text(5)", { "4G": "no lock to read", "5G": "band list" }],
+        ["hex(19)", "empty|int", { "4G": "hex mask", "5G": "digits only: a mask if two bands were locked" }],
+      ] as const) {
+        await writeFile(file, JSON.stringify({ ...base, endpoints: [lockFreq(lte, nr)] }));
+        const [out] = await outputs([file]);
+        const result = JSON.parse(out ?? "{}") as { lockFreqAllBands: unknown; writeAccess: unknown; actions: Record<string, string> };
+        assert.deepEqual(result.lockFreqAllBands, expected);
+        assert.deepEqual(result.writeAccess, { bandLock: "verified", cellLock: "enabled", securitySwitches: "disabled", wifi: "unsupported", antenna: "enabled", accessControl: "not reported", networkMode: "verified" });
+        assert.deepEqual([result.actions.lock_cell, result.actions.unlock_rf_locks, result.actions.set_antenna_mode, result.actions.set_wifi7_mlo], ["match", "match", "mismatch", "not tested in this interval"]);
+        assert.doesNotMatch(out ?? "", /private-data/);
+      }
+      await writeFile(file, JSON.stringify({ ...base, endpoints: [] }));
+      const [zh] = await outputs(["--lang", "zh", file]);
+      assert.match(zh ?? "", /锁频的频段写法/); assert.match(zh ?? "", /"5G": "未报告"/); assert.match(zh ?? "", /"切换天线": "回读不一致"/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it("make only the four authenticated reads and disclose no raw radio or SMS data", async () => {
     const paths: string[] = [];
     let age = 0;
@@ -90,7 +121,7 @@ describe("the standalone Python and Node tools for issue 71", () => {
       if (req.method !== "GET" || req.headers.authorization !== "Bearer fixture") { res.writeHead(401).end(); return; }
       const payloads: Record<string, unknown> = {
         "/api/telemetry": { telemetry:{ capturedAtMs:Date.now(),device:{deviceName:"H165-383"},status:{sim:{state:"ready",pinAttemptsLeft:2,pukAttemptsLeft:9}},rf:{nrArfcnRaw:"650000",caCarriers:[{rat:"NR",arfcn:650000}]}}},
-        "/api/cellular": {cellular:{capturedAtMs:Date.now()-age,networkMode:{current:"auto",options:["auto","lte","private-data"]},
+        "/api/cellular": {cellular:{capturedAtMs:Date.now()-age,networkMode:{current:"auto",options:["auto","lte","private-data"],fiveGMode:{current:"sa",options:["sa","nsa","sa_nsa"]}},
           dataLimit:{enabled:true,bytes:12884901888,alertPercent:75}, dataRoaming:false}},
         "/api/device/profile": { profile:{identity:{model:"H165-383"},capabilities:{features:{ussd:{state:"unsupported"}}}}},
       };
@@ -105,11 +136,12 @@ describe("the standalone Python and Node tools for issue 71", () => {
       assert.match(out ?? "", /月流量上限读数/);
       assert.match(out ?? "", /数据漫游开关/);
       assert.match(out ?? "", /蜂窝设置缓存/);
+      assert.match(out ?? "", /"5G 模式": "仅 SA（独立组网）"/); assert.match(out ?? "", /"切回自动时的 5G 模式": "未报告"/);
       assert.equal(paths.length,8); assert.equal(new Set(paths).size,4);
       age = 600_000;
       const [old] = await outputs(["--live",url], "fixture");
       assert.match(old ?? "", /"cellularCache":\s*"stale"/);
-      assert.doesNotMatch(old ?? "", /"auto"|"lte"|12884901888/);
+      assert.doesNotMatch(old ?? "", /"auto"|"lte"|12884901888|"sa"/);
     } finally { await new Promise<void>((resolve,reject) => server.close(err => err ? reject(err) : resolve())); }
   });
   it("summarize the same HAR fields offline, without exposing identifiers, headers, hosts or unknown field names", async () => {
@@ -121,10 +153,15 @@ describe("the standalone Python and Node tools for issue 71", () => {
       await writeFile(sample,JSON.stringify({log:{entries:[
         entry("/api/net/net-mode","<request><NetworkMode>03</NetworkMode><LTEBand>private-data</LTEBand><PrivateName>hidden</PrivateName></request>"),
         entry("/api/dialup/dial",'{"Action":1}'),entry("/api/user/login","private-data"),entry("/api/sms/sms-list","private-data"),
+        entry("/api/net/lock-freq","<request><nr_info><lock_mode>3</lock_mode><freq_infos><freq_info><band>41</band></freq_info></freq_infos><all_bands>41,78</all_bands></nr_info></request>"),
+        entry("/api/net/lock-freq","<request><lte_info><lock_mode>0</lock_mode><all_bands></all_bands></lte_info><nr_info><all_bands>8000000000010000</all_bands></nr_info></request>"),
       ]}}));
       for(const lang of ["en","zh"]){
         const [out] = await outputs(["--lang",lang,"--har",sample]);
         assert.match(out ?? "", /NetworkMode=03/); assert.match(out ?? "", /Action=1/);
+        // How all_bands names the bands, never the bands
+        assert.match(out ?? "", /all_bands=list/); assert.match(out ?? "", /all_bands=empty/); assert.match(out ?? "", /all_bands=digits/); assert.match(out ?? "", /lock_mode=3/);
+        assert.doesNotMatch(out ?? "", /41,78|8000000000010000/);
         assert.doesNotMatch(out ?? "", /private-data|hidden|PrivateName|example.com|login|sms-list/);
       }
     } finally { await rm(dir,{recursive:true,force:true}); }

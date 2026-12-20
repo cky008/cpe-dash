@@ -1,6 +1,6 @@
 # H165-383 retest for issue #71
 
-Use the latest FengSui release (v1.11.1 or later) on the H165-383. The scripts need either Python 3.8+ or Node.js 22.12+. Download one script using **Download raw file**. Neither requires additional packages.
+Use the latest FengSui release on the H165-383 (the one named in #71 for this round). The scripts need either Python 3.8+ or Node.js 22.12+. Download one script using **Download raw file**. Neither requires additional packages.
 
 - [English agent prompt](prompt.en.md) · [中文智能体提示词](prompt.zh.md)
 - [Python script](retest-h165.py) · [Node script](retest-h165.ts)
@@ -8,9 +8,23 @@ Use the latest FengSui release (v1.11.1 or later) on the H165-383. The scripts n
 
 ## Status
 
-The retest on 4.4.0.1(H1600SP1C983) with FengSui 1.11.5 confirmed every feature FengSui did on this model at the time. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control came later and still need a report. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA.
+The retest on 4.4.0.1(H1600SP1C983) with FengSui 1.11.5 confirmed every feature FengSui did on this model at the time: 14 in all. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA.
 
-烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上的复测确认了烽燧当时在这个型号上做的每项功能。5G 锁频、锁小区、路由器开关、Wi-Fi 7、天线和访问控制是之后才加的，还等真机报告。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。
+The next release offers the H168-383's other writes on this model: 5G band lock, 4G and 5G cell lock, UPnP, DMZ and the firewall, Wi-Fi 7, the antenna and access control, plus the 5G mode (SA / NSA / SA + NSA) next to the network mode. None was tried on a real H165-383 yet. The prompts in this folder walk through them, and the scripts show what each one did.
+
+烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上的复测确认了烽燧当时在这个型号上做的每项功能，一共 14 项。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。
+
+下一个版本在这个型号上加了 H168-383 的其他写入：5G 锁频、4G 和 5G 锁小区、UPnP、DMZ 和防火墙、Wi-Fi 7、天线和访问控制，以及网络制式旁边的 5G 模式（SA / NSA / SA + NSA）。这些都还没在真机 H165-383 上试过。这个目录里的提示词带你逐项测，脚本会列出每项的结果。
+
+## What the scripts show for this round
+
+- `writeAccess`: which of this round's writes are open on the router (`enabled`, `verified`) or not (`disabled`, `unsupported`).
+- `actions` and `writeSequence`: the last result and every read-back of each write since the baseline, including the locks, the switches, Wi-Fi 7, the antenna and access control.
+- `lockFreqAllBands`: how the router named the bands of a lock when FengSui last identified it: `band list` (like `41,78`) or `hex mask`. With one band locked both can be plain digits, so lock two: `digits only` then means a mask. Only the shape, never the bands.
+- With `--live`: `fiveGMode` (the 5G mode in use) and `fiveGModeKept` (the one kept for Automatic outside it).
+- With `--har`: `all_bands=list`, `=mask` or `=digits` for a lock made on the router's own page.
+
+脚本这一轮多了：`writeAccess`（这一轮的写入在本机开着没有）、新写入各自的回读结果、`lockFreqAllBands`（路由器锁频时频段的写法：频段号列表或十六进制掩码。只锁一个频段时两种都可能只有数字，所以要锁两个，这时「只有数字」就是掩码；只看形状，不显示频段）、`--live` 下的 5G 模式，以及 `--har` 里路由器自己管理页那次锁定的 `all_bands` 写法。
 
 ## One result is enough
 

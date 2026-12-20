@@ -16,7 +16,12 @@ describe("H165-383 owner's retest script", () => {
     const before = report(3);
     const after = report(8, [write(1, "sms_send", "match"), write(4, "reconnect_cellular", "pending"), write(5, "set_network_mode", "match"), write(6, "sms_mark_read", "mismatch")]);
     const results = assessReports(after, before);
-    assert.deepEqual(results.actions, { reconnect_cellular: "pending", set_network_mode: "match", sms_send: "not tested in this interval", sms_mark_read: "mismatch", sms_delete: "not tested in this interval" });
+    const untested = "not tested in this interval";
+    assert.deepEqual(results.actions, {
+      reconnect_cellular: "pending", set_network_mode: "match", sms_send: untested, sms_mark_read: "mismatch", sms_delete: untested,
+      lock_band: untested, lock_cell: untested, unlock_rf_locks: untested, auto_unlock_rf_locks: untested, set_security_switches: untested,
+      set_wifi7_mlo: untested, set_antenna_mode: untested, set_wifi_access: untested, manage_time_rule: untested,
+    });
     assert.equal(results.reads.smsRead, "works");
     assert.equal(assessReports(after).actions.sms_send, "match");
     assert.throws(() => assessReports(before, after));

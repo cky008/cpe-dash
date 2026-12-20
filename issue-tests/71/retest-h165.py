@@ -16,7 +16,12 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 READS = "telemetry neighbors topology smsRead battery simCard airplaneMode".split()
 WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl "
           "simSlot simPin airplaneSwitch networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
-ACTIONS = "reconnect_cellular set_network_mode sms_send sms_mark_read sms_delete".split()
+ACTIONS = ("reconnect_cellular set_network_mode sms_send sms_mark_read sms_delete lock_band lock_cell unlock_rf_locks "
+           "auto_unlock_rf_locks set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule").split()
+# The writes this round tries: what the report says each is on this router
+ROUND = "bandLock cellLock securitySwitches wifi antenna accessControl networkMode".split()
+WRITE_STATES = "verified enabled disabled unsupported not_implemented unknown".split()
+FIVE_G = "sa nsa sa_nsa".split()
 MODES = "auto lte nr_sa nr_nsa nr_lte lte_tdd lte_fdd lte_wcdma wcdma gsm".split()
 CAPABILITY = "supported unsupported restricted unknown".split()
 MAX_REPORT = 8 * 1024 * 1024
@@ -84,6 +89,24 @@ def capability(profile):
     return choice(obj(obj(caps.get("features")).get("ussd")).get("state"), CAPABILITY)
 
 
+def all_bands_form(data):
+    """How lock-freq names the bands of a lock, from the report's field shapes: a comma list, a hex mask, never the bands."""
+    endpoint = next((r for r in rows(data.get("endpoints")) if r.get("path") == "/api/net/lock-freq"), {})
+    fields = rows(endpoint.get("fields"))
+
+    def form(tag):
+        shape = next((f.get("shape") for f in fields if f.get("tag") == tag), None)
+        shapes = shape.split("|") if isinstance(shape, str) else []
+        if any(item.startswith("text(") for item in shapes):
+            return "band list"
+        if any(item.startswith("hex(") for item in shapes):
+            return "hex mask"
+        if "int" in shapes:
+            return "digits only: a mask if two bands were locked"
+        return "no lock to read" if "empty" in shapes else "not reported"
+    return {"4G": form("lte_info.all_bands"), "5G": form("nr_info.all_bands")}
+
+
 def compare(after_path, before_path):
     data, end, firmware = report(after_path)
     start = float("-inf")
@@ -128,9 +151,12 @@ def compare(after_path, before_path):
             features[feature] = result
             sequence.setdefault(feature, []).append(result)
     version = data.get("fengsuiVersion")
+    access = obj(obj(data.get("access")).get("features"))
+    write_access = {feature: choice(access.get(feature), WRITE_STATES) for feature in ROUND}
     return {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version) else "unknown",
             "evidence": "writes since baseline" if before_path else "latest recorded writes; these may predate this version",
-            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "smsSendStatus": sms_send_status, "ussd": capability(data)}
+            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "smsSendStatus": sms_send_status, "ussd": capability(data),
+            "writeAccess": write_access, "lockFreqAllBands": all_bands_form(data)}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -196,6 +222,7 @@ def live(url, lang):
     else:
         cellular = {}
     mode = obj(cellular.get("networkMode"))
+    five_g = obj(mode.get("fiveGMode"))
     limit = obj(cellular.get("dataLimit")).get("bytes")
     sms = read("/api/sms/status")
     sms_status = obj(obj(sms).get("status"))
@@ -217,6 +244,7 @@ def live(url, lang):
             "monthlyLimitReading": "reported" if type(limit) is int and 0 < limit < 2**53 else "not reported",
             "roamingSwitch": "reported" if type(cellular.get("dataRoaming")) is bool else "not reported",
             "preferredModeOptions": [m for m in MODES if isinstance(mode.get("options"), list) and m in mode["options"]],
+            "fiveGMode": choice(five_g.get("current"), FIVE_G), "fiveGModeKept": choice(five_g.get("kept"), FIVE_G),
             "smsCounters": "needs sms-read permission" if sms is None else "reported" if type(obj(sms_status.get("counters")).get("localInbox")) is int else "not reported",
             "smsSync": "not checked" if sms is None else "previous sync recorded" if isinstance(sms_status.get("lastSyncAt"), str) else "no sync recorded",
             "ussd": capability(profile)}
@@ -229,7 +257,7 @@ SAFE_VALUES = {"NetworkMode": {"00", "01", "02", "03", "08", "0302", "0803"},
                "networkOption": {"0", "1", "2"}, "LTEBandOption": {"0", "1", "2"},
                "Action": {"0", "1"}, "ReconnectAction": {"0", "1"}, "reconnect_action": {"0", "1"},
                "dataswitch": {"0", "1"}, "lock_mode": {"0", "1", "2", "3"}}
-FIELD_NAMES = set(SAFE_VALUES) | set("NetworkBand LTEBand NRBand band_list freq_list freq band bandwidth arfcn pci lock_freq_info lte_info nr_info Rat Mode Plmn Control".split())
+FIELD_NAMES = set(SAFE_VALUES) | {"all_bands"} | set("NetworkBand LTEBand NRBand band_list freq_list freq band bandwidth arfcn pci lock_freq_info lte_info nr_info Rat Mode Plmn Control".split())
 
 
 def har_fields(path):
@@ -265,7 +293,13 @@ def har_fields(path):
         fields = set()
         for key, value in pairs:
             if isinstance(key, str) and key in FIELD_NAMES:
-                value = str(value) if type(value) in (str, int) else ""
+                value = str(value).strip() if type(value) in (str, int) else ""
+                if key == "all_bands":
+                    # How the bands are named (a comma list or a mask), never the bands
+                    form = ("empty" if value == "" else "list" if "," in value else "digits" if re.fullmatch(r"[0-9]+", value)
+                            else "mask" if re.fullmatch(r"[0-9A-Fa-f]+", value) else "")
+                    fields.add(key + "=" + form if form else key)
+                    continue
                 fields.add(key + "=" + value if value in SAFE_VALUES.get(key, ()) else key)
         result.append({"path": endpoint, "fields": sorted(fields)})
     return {"har": result}
@@ -279,6 +313,30 @@ ZH = {
   "send operation failed": "发送操作失败",
   "no confirmed result": "无确定结果",
     "version": "烽燧版本",
+    "writeAccess": "这一轮的写入在本机的状态",
+    "verified": "已验证",
+    "enabled": "已开启",
+    "disabled": "已关闭",
+    "not_implemented": "未实现",
+    "lockFreqAllBands": "锁频的频段写法",
+    "band list": "频段号列表",
+    "hex mask": "十六进制掩码",
+    "digits only: a mask if two bands were locked": "只有数字：锁了两个频段就是掩码",
+    "no lock to read": "当时没有锁定，看不出",
+    "lock_band": "锁频段",
+    "lock_cell": "锁小区",
+    "unlock_rf_locks": "解除锁定",
+    "auto_unlock_rf_locks": "自动撤销锁定",
+    "set_security_switches": "设置安全开关",
+    "set_wifi7_mlo": "设置 Wi-Fi 7",
+    "set_antenna_mode": "切换天线",
+    "set_wifi_access": "Wi-Fi MAC 过滤",
+    "manage_time_rule": "上网时段",
+    "fiveGMode": "5G 模式",
+    "fiveGModeKept": "切回自动时的 5G 模式",
+    "sa": "仅 SA（独立组网）",
+    "nsa": "仅 NSA（4G 锚点）",
+    "sa_nsa": "SA + NSA",
     "evidence": "证据范围",
     "reads": "最新报告中的读取",
     "actions": "重点操作",

@@ -1,7 +1,9 @@
 /**
  * H165-383 retest for issue #71. Download this single file; Node 22.12+ needs no dependencies.
  * node --experimental-strip-types retest-h165.ts after.json [before.json] [--live http://localhost:18384]
- * The files are exports from Settings → Device → Create device report. --live reads cached telemetry, network mode, SMS status and USSD availability
+ * The files are exports from Settings → Device → Create device report. A report also shows which of the writes added after
+ * v1.11.5 this router offers, and how its lock-freq names locked bands (the shape only, never the bands).
+ * --live reads cached telemetry, network mode and 5G mode, SMS status and USSD availability
  * from FengSui using FENGSUI_TEST_TOKEN (a read-only API token). No writes and no router login.
  */
 import { readFileSync, statSync } from "node:fs";
@@ -13,7 +15,12 @@ type Dict = Record<string, unknown>;
 const record = (value: unknown): Dict => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Dict : {};
 const rows = (items: unknown): Dict[] => Array.isArray(items) ? items.map(record) : [];
 const allowed = (value: unknown, list: string[], missing = "unknown"): string => typeof value === "string" && list.includes(value) ? value : missing;
-const ACTIONS = ["reconnect_cellular", "set_network_mode", "sms_send", "sms_mark_read", "sms_delete"];
+const ACTIONS = ["reconnect_cellular", "set_network_mode", "sms_send", "sms_mark_read", "sms_delete",
+  "lock_band", "lock_cell", "unlock_rf_locks", "auto_unlock_rf_locks", "set_security_switches", "set_wifi7_mlo", "set_antenna_mode", "set_wifi_access", "manage_time_rule"];
+// The writes this round tries: what the report says each is on this router
+const ROUND = ["bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "accessControl", "networkMode"];
+const WRITE_STATES = ["verified", "enabled", "disabled", "unsupported", "not_implemented", "unknown"];
+const FIVE_G = ["sa", "nsa", "sa_nsa"];
 // This downloadable file runs on its own. A test compares its allowlist with the capability registry.
 const READS = ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "airplaneMode"];
 const WRITES = [
@@ -45,6 +52,20 @@ function report(value: unknown) {
   const at = timestamp(data.generatedAtIso);
   if (!Number.isFinite(at) || !Array.isArray(data.checks) || !Array.isArray(data.writes)) throw new Error("Incomplete device report.");
   return { data, at, firmware: identity.softwareVersion };
+}
+
+/** How lock-freq names the bands of a lock, from the report's field shapes: a comma list, a hex mask, never the bands. */
+function allBandsForm(data: Dict): Record<string, string> {
+  const fields = rows(rows(data.endpoints).find(row => row.path === "/api/net/lock-freq")?.fields);
+  const form = (tag: string): string => {
+    const shape = fields.find(field => field.tag === tag)?.shape;
+    const shapes = typeof shape === "string" ? shape.split("|") : [];
+    if (shapes.some(item => item.startsWith("text("))) return "band list";
+    if (shapes.some(item => item.startsWith("hex("))) return "hex mask";
+    if (shapes.includes("int")) return "digits only: a mask if two bands were locked";
+    return shapes.includes("empty") ? "no lock to read" : "not reported";
+  };
+  return { "4G": form("lte_info.all_bands"), "5G": form("nr_info.all_bands") };
 }
 
 export function assessReports(latest: unknown, baseline?: unknown) {
@@ -89,9 +110,11 @@ export function assessReports(latest: unknown, baseline?: unknown) {
   }
   const version = current.data.fengsuiVersion;
   const ussd = record(record(record(current.data.capabilities).features).ussd);
+  const access = record(record(current.data.access).features);
+  const writeAccess = Object.fromEntries(ROUND.map(feature => [feature, allowed(access[feature], WRITE_STATES, "not reported")]));
   return { version: typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : "unknown",
     evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence, smsSendStatus,
-    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported") };
+    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported"), writeAccess, lockFreqAllBands: allBandsForm(current.data) };
 }
 
 export function liveReadings(response: unknown, now: number) {
@@ -152,6 +175,7 @@ export async function queryFengSui(url: string, token: string, request: typeof f
   const cellularCache = age >= -60_000 && age <= 300_000 ? "fresh" : Object.keys(cached).length ? "stale" : "empty";
   const cellular = cellularCache === "fresh" ? cached : {};
   const mode = record(cellular.networkMode);
+  const fiveG = record(mode.fiveGMode);
   const limit = record(cellular.dataLimit).bytes;
   const modes = ["auto", "lte", "nr_sa", "nr_nsa", "nr_lte", "lte_tdd", "lte_fdd", "lte_wcdma", "wcdma", "gsm"];
   const sms = await read("/api/sms/status", true);
@@ -163,6 +187,7 @@ export async function queryFengSui(url: string, token: string, request: typeof f
     monthlyLimitReading: typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? "reported" : "not reported",
     roamingSwitch: typeof cellular.dataRoaming === "boolean" ? "reported" : "not reported",
     preferredModeOptions: Array.isArray(mode.options) ? modes.filter(m => (mode.options as unknown[]).includes(m)) : [],
+    fiveGMode: allowed(fiveG.current, FIVE_G, "not reported"), fiveGModeKept: allowed(fiveG.kept, FIVE_G, "not reported"),
     smsCounters: sms.denied ? "needs sms-read permission" : typeof record(status.counters).localInbox === "number" ? "reported" : "not reported",
     smsSync: sms.denied ? "not checked" : typeof status.lastSyncAt === "string" ? "previous sync recorded" : "no sync recorded",
     ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported") };
@@ -179,13 +204,19 @@ const HAR_VALUES: Readonly<Record<string, readonly string[]>> = {
   NetworkMode: ["00", "01", "02", "03", "08", "0302", "0803"], networkOption: ["0", "1", "2"], LTEBandOption: ["0", "1", "2"],
   Action: ["0", "1"], ReconnectAction: ["0", "1"], reconnect_action: ["0", "1"], dataswitch: ["0", "1"], lock_mode: ["0", "1", "2", "3"],
 };
-const HAR_FIELDS = new Set([...Object.keys(HAR_VALUES), ..."NetworkBand LTEBand NRBand band_list freq_list freq band bandwidth arfcn pci lock_freq_info lte_info nr_info Rat Mode Plmn Control".split(" ")]);
+const HAR_FIELDS = new Set([...Object.keys(HAR_VALUES), "all_bands", ..."NetworkBand LTEBand NRBand band_list freq_list freq band bandwidth arfcn pci lock_freq_info lte_info nr_info Rat Mode Plmn Control".split(" ")]);
 
 function harFields(post: Dict): string[] {
   const fields = new Set<string>();
   function add(name: unknown, value: unknown): void {
     if (typeof name !== "string" || !HAR_FIELDS.has(name)) return;
     const scalar = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
+    // How the bands are named (a comma list or a mask), never the bands
+    if (name === "all_bands") {
+      const form = scalar === "" ? "empty" : scalar.includes(",") ? "list" : /^[0-9]+$/.test(scalar) ? "digits" : /^[0-9A-Fa-f]+$/.test(scalar) ? "mask" : "";
+      fields.add(form ? name + "=" + form : name);
+      return;
+    }
     fields.add(HAR_VALUES[name]?.includes(scalar) ? name + "=" + scalar : name);
   }
   const body = typeof post.text === "string" ? post.text.trim() : "";
@@ -236,7 +267,13 @@ const ZH: Readonly<Record<string, string>> = {
   "send operation failed": "发送操作失败",
   "no confirmed result": "无确定结果",
   har: "HAR 摘要", path: "路径", fields: "字段", "Expected a HAR file.": "需要 HAR 格式的文件。", "The HAR is too large.": "HAR 文件过大。",
-  version: "烽燧版本", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
+  version: "烽燧版本",
+  writeAccess: "这一轮的写入在本机的状态", verified: "已验证", enabled: "已开启", disabled: "已关闭", not_implemented: "未实现",
+  lockFreqAllBands: "锁频的频段写法", "band list": "频段号列表", "hex mask": "十六进制掩码",
+  "digits only: a mask if two bands were locked": "只有数字：锁了两个频段就是掩码", "no lock to read": "当时没有锁定，看不出",
+  lock_band: "锁频段", lock_cell: "锁小区", unlock_rf_locks: "解除锁定", auto_unlock_rf_locks: "自动撤销锁定",
+  set_security_switches: "设置安全开关", set_wifi7_mlo: "设置 Wi-Fi 7", set_antenna_mode: "切换天线", set_wifi_access: "Wi-Fi MAC 过滤", manage_time_rule: "上网时段",
+  fiveGMode: "5G 模式", fiveGModeKept: "切回自动时的 5G 模式", sa: "仅 SA（独立组网）", nsa: "仅 NSA（4G 锚点）", sa_nsa: "SA + NSA", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
   telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",
   smsWrite: "短信发送与管理", bandLock: "锁频段", cellLock: "锁小区", reboot: "重启", reconnect: "重拨", mobileData: "移动数据",
   securitySwitches: "安全开关", wifi: "Wi-Fi", antenna: "天线", accessControl: "访问控制", simSlot: "切换 SIM 卡槽", simPin: "SIM PIN",
