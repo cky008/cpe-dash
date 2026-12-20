@@ -191,10 +191,13 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
  * and bands checked as above; the lock read back must name exactly that cell.
  */
 export async function checkedCellLock(session: EphemeralCpeSession, check: WriteCheck, command: CellLockCommand, bands: LockBandCheck): Promise<PersistedLockState> {
-  await lockFreqBefore(session, command.rat);
+  const before = await lockFreqBefore(session, command.rat);
   check.endpoints.push(LOCK_FREQ);
-  const state = await applyCellLock(session, command, bands);
+  const locked = await applyCellLock(session, command, bands);
   const after = await lockFreqOrNull(session);
+  // A 4G cell lock names lte_info alone: a 5G lock the router keeps stays in the state
+  const kept = command.rat === "LTE" ? lockFreqStateAfter(after ?? before, { lte: "all" }).nrBands : [];
+  const state = kept.length > 0 ? { ...locked, nrBands: kept } : locked;
   const side = after === null ? undefined : command.rat === "LTE" ? after.lte : after.nr;
   if (side === undefined) {
     settleCheck(check, null);

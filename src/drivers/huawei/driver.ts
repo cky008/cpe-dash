@@ -395,6 +395,7 @@ export class HilinkRouterSession implements RouterSession {
   async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean): Promise<PersistedLockState> {
     const parts: WriteCheck[] = [];
     let bands: number[] | "all" = "all";
+    let nrBands: number[] = [];
     try {
       if (this.#lteLockFreq) {
         // Its 4G bands are on lock-freq too: one write; a 4G band lock left alone stays (only a channel or cell
@@ -416,7 +417,13 @@ export class HilinkRouterSession implements RouterSession {
       if (lockFreq) {
         const part = newWriteCheck();
         parts.push(part);
-        await checkedLockFreqUnlock(this.#session, part);
+        if (lte) {
+          await checkedLockFreqUnlock(this.#session, part);
+        } else {
+          // A cell lock's rollback takes channel and cell locks off and keeps a band lock on either side
+          const targets = { ...(this.#lockRats.includes("LTE") ? { lte: "cells" as const } : {}), ...(this.#lockRats.includes("NR") ? { nr: "cells" as const } : {}) };
+          nrBands = lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write)), targets).nrBands;
+        }
       }
       if (!lte) {
         // A band lock from before a cell lock is still on the router: the state says so, not "unlocked"
@@ -425,7 +432,7 @@ export class HilinkRouterSession implements RouterSession {
     } finally {
       mergeWriteChecks(write.check, parts);
     }
-    return genericLockState(bands);
+    return genericLockState(bands, nrBands);
   }
 
   async rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {

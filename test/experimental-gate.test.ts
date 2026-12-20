@@ -511,6 +511,23 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("keeps a 5G band lock that a 4G cell lock leaves alone, in the state and through the cell lock's rollback", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 3, entries: [{ band: 78 }] }, "the router keeps the 5G band lock");
+      assert.deepEqual([cell.mode, cell.nrBands, cell.cellLock?.rat], ["cell_lock", [78], "LTE"]);
+      cpe.setConnectionStatus("902");
+      await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr], [0, { mode: 3, entries: [{ band: 78 }] }]);
+      const state = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([state.mode, state.lteBands, state.nrBands, state.cellLock], ["band_lock", [3], [78], null]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
   it("checks a lock against this router before any session: the 3GPP tables, its LTE bands, the sides of its lock-freq", async () => {
     const { cpe, fx } = await h165({ shared: { lockFreq: "lte" } });
     try {
