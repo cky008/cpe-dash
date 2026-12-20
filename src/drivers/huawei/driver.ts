@@ -85,6 +85,7 @@ import {
   checkedAntennaMode,
   checkedCellLock,
   checkedLockFreqBands,
+  checkedLockFreqCell,
   checkedLockFreqUnlock,
   checkedNrBandLock,
   checkedSecuritySwitches,
@@ -236,7 +237,7 @@ export class HilinkRouterSession implements RouterSession {
     if (keep.networkMode === "03" && Array.isArray(targets ? targets.nr : command.nrBands)) {
       throw new CpeControlValidationError("The router is set to a 4G-only network mode: a 5G band lock would do nothing. Switch the network mode back first; nothing was written");
     }
-    if (targets && this.#lteLockFreq) return await this.#lockFreqBandLock(targets, previous, telemetry?.bandConfig.networkMode, routerLteBands, write);
+    if (targets && this.#lteLockFreq) return await this.#lockFreqBandLock(targets, previous, routerLteBands, write);
     if (targets) return await this.#genericBandLock(targets, previous, telemetry?.bandConfig.lteBandHex ?? null, routerLteBands, write);
     return { state: mergeBandLockState(previous, command, await applyBandLock(this.#session, command, keep), routerLteBands), experimental: false, saved: null };
   }
@@ -261,6 +262,12 @@ export class HilinkRouterSession implements RouterSession {
     return networkMode === "03" ? { omit: "nr" } : networkMode === "08" ? { omit: "lte" } : {};
   }
 
+  /** The network mode, read in this session (the latest poll's where the read fails; unknown before any). */
+  async #networkModeNow(): Promise<string | undefined> {
+    const read = await this.#session.get("/api/net/net-mode").then((xml) => getXmlTag(xml, "NetworkMode")?.trim(), () => undefined);
+    return read || this.#ctx.latestTelemetry()?.bandConfig.networkMode;
+  }
+
   /**
    * An experimental band lock on a model whose own page locks 4G bands on `lock-freq` (`lteOnLockFreq`;
    * its net-mode answers -1 to a band): both sides in one request (`checkedLockFreqBands`), read back, and
@@ -269,10 +276,11 @@ export class HilinkRouterSession implements RouterSession {
   async #lockFreqBandLock(
     targets: GenericBandTargets,
     previous: PersistedLockState,
-    networkMode: string | undefined,
     routerLteBands: ReadonlyArray<number> | null,
     write: WriteContext
   ): Promise<BandLockOutcome> {
+    // The mode now, not the latest poll's: before the first poll there is none
+    const networkMode = await this.#networkModeNow();
     if (networkMode === "03" && Array.isArray(targets.nr)) {
       throw new CpeControlValidationError("The router is set to a 4G-only network mode: a 5G band lock would do nothing. Switch the network mode back first; nothing was written");
     }
@@ -367,6 +375,19 @@ export class HilinkRouterSession implements RouterSession {
   async lockCell(command: CellLockCommand, write: WriteContext): Promise<LockOutcome> {
     assertOneCell(command);
     if (!write.generic) return { state: await applyCellLock(this.#session, command), experimental: false };
+    if (this.#lteLockFreq) {
+      // A band lock on the other side stays: written back as read, and in the state
+      const omit = this.#lockFreqOmit(await this.#networkModeNow());
+      const { before, band } = await checkedLockFreqCell(this.#session, write.check, command, this.#hilinkBands(write), omit);
+      const state: PersistedLockState = {
+        mode: "cell_lock",
+        updatedAtIso: new Date().toISOString(),
+        lteBands: command.rat === "LTE" ? [band] : (sideBandsOf(before.lte) ?? "all"),
+        nrBands: command.rat === "NR" ? [band] : (sideBandsOf(before.nr) ?? []),
+        cellLock: { rat: command.rat, band, arfcn: command.arfcn, pci: command.pci ?? null },
+      };
+      return { state, experimental: true };
+    }
     return { state: await checkedCellLock(this.#session, write.check, command, this.#hilinkBands(write)), experimental: true };
   }
 
@@ -384,24 +405,24 @@ export class HilinkRouterSession implements RouterSession {
     const parts: WriteCheck[] = [];
     let bands: number[] | "all" = "all";
     try {
-      if (lockFreq) {
+      if (lockFreq && !this.#lteLockFreq) {
         const part = newWriteCheck();
         parts.push(part);
         await checkedLockFreqUnlock(this.#session, part);
       }
-      if (lte && this.#lteLockFreq) {
-        // Its 4G bands are on lock-freq: taken off there (already, where every lock on it was)
-        if (!lockFreq) {
-          const part = newWriteCheck();
-          parts.push(part);
-          await checkedLockFreqBands(this.#session, part, { lte: "all" }, this.#hilinkBands(write));
-        }
+      if (this.#lteLockFreq) {
+        // Its 4G bands are on lock-freq too: one write; a 4G band lock left alone stays (only a channel or cell
+        // lock comes off). Both sides go in whatever the mode, as cpe-band-scan and cpemanager send them, so
+        // nothing is left locked for when the mode changes back
+        const part = newWriteCheck();
+        parts.push(part);
+        const nr = lockFreq && this.#lockRats.includes("NR") ? { nr: "all" as const } : {};
+        await checkedLockFreqBands(this.#session, part, { lte: lte ? "all" : "cells", ...nr }, this.#hilinkBands(write));
+        if (!lte) bands = (await readLockFreqLteBands(this.#session).catch(() => null)) ?? "all";
       } else if (lte) {
         const part = newWriteCheck();
         parts.push(part);
         bands = (await genericBandLock(this.#session, part, "all", write.lteBands ?? [])).bands;
-      } else if (this.#lteLockFreq) {
-        bands = (await readLockFreqLteBands(this.#session).catch(() => null)) ?? "all";
       } else {
         // A band lock from before a cell lock is still on the router: the state says so, not "unlocked"
         bands = (await readLteBands(this.#session, write.lteBands ?? []).catch(() => null)) ?? "all";
@@ -442,7 +463,7 @@ export class HilinkRouterSession implements RouterSession {
       const nr = restore.nrMask === undefined || !this.#lockRats.includes("NR") ? undefined : lockFreqTargetOf(restore.nrMask);
       const part = newWriteCheck();
       try {
-        await checkedLockFreqBands(this.#session, part, { lte, ...(nr === undefined ? {} : { nr }) }, this.#hilinkBands(write), this.#lockFreqOmit(this.#ctx.latestTelemetry()?.bandConfig.networkMode));
+        await checkedLockFreqBands(this.#session, part, { lte, ...(nr === undefined ? {} : { nr }) }, this.#hilinkBands(write));
       } finally {
         mergeWriteChecks(write.check, [part]);
       }

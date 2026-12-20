@@ -108,6 +108,8 @@ export interface FamilyWrites {
 export interface FamilyLockSide {
   mode: number;
   entries: Array<{ band: number; freq?: number; pci?: number }>;
+  /** `all_bands` as the router reports it; left out, the entries' bands (none unless a band lock). */
+  allBands?: string;
 }
 
 export interface FamilySms {
@@ -214,7 +216,7 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
   const lockSideXml = (tag: string, side: FamilyLockSide): string =>
     `<${tag}><lock_mode>${side.mode}</lock_mode><freq_infos>${side.entries
       .map((e) => `<freq_info><band>${e.band}</band>${e.freq === undefined ? "" : `<freq>${e.freq}</freq>`}${e.pci === undefined ? "" : `<pci>${e.pci}</pci>`}</freq_info>`)
-      .join("")}</freq_infos><all_bands>${side.mode === 3 ? side.entries.map((e) => e.band).join(",") : ""}</all_bands></${tag}>`;
+      .join("")}</freq_infos><all_bands>${side.allBands ?? (side.mode === 3 ? side.entries.map((e) => e.band).join(",") : "")}</all_bands></${tag}>`;
   /** A read of the shared endpoints, or `null` for any other path. */
   const sharedRead = (p: string): string | null => {
     if (!shared) return null;
@@ -232,10 +234,12 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
   };
   /** Whether a band lock's `all_bands` names its bands: a hexadecimal mask (the H168-383) or a decimal list (the H155-381's page). */
   const namesBands = (raw: string, bands: ReadonlyArray<number>): boolean => {
-    const want = [...new Set(bands)].sort((a, b) => a - b).join(",");
-    if (/^\d{1,3}(?:,\d{1,3})*$/.test(raw) && [...new Set(raw.split(",").map(Number))].sort((a, b) => a - b).join(",") === want) return true;
+    const want = [...new Set(bands)].sort((a, b) => a - b);
+    // A decimal list may add bands used only as secondary carriers (cpe-band-scan, H155-381)
+    if (/^\d{1,3}(?:,\d{1,3})*$/.test(raw) && want.every((band) => raw.split(",").map(Number).includes(band))) return true;
+    if (!/^[0-9A-Fa-f]*$/.test(raw)) return false;
     const mask = BigInt(`0x${raw || "0"}`);
-    return [...Array(raw.length * 4).keys()].filter((bit) => ((mask >> BigInt(bit)) & 1n) === 1n).map((bit) => bit + 1).join(",") === want;
+    return [...Array(raw.length * 4).keys()].filter((bit) => ((mask >> BigInt(bit)) & 1n) === 1n).map((bit) => bit + 1).join(",") === want.join(",");
   };
   /** A side of a lock-freq write: what it locks, or `null` for a form the H168-383 never sends. */
   const lockSideOf = (xml: string | undefined): FamilyLockSide | null => {
@@ -253,7 +257,9 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       mode === 0 ? entries.length === 0 && m[3] === "" :
       mode === 3 ? entries.length > 0 && entries.every((e) => e.freq === undefined) && namesBands(m[3] ?? "", entries.map((e) => e.band)) :
       entries.length === 1 && entries[0]?.freq !== undefined && (entries[0].pci !== undefined) === (mode === 2);
-    return fits ? { mode, entries } : null;
+    // all_bands kept as written where it is not the entries' own list
+    const own = mode === 3 ? entries.map((e) => e.band).join(",") : "";
+    return fits ? { mode, entries, ...(mode === 3 && m[3] !== own && m[3]?.includes(",") ? { allBands: m[3] } : {}) } : null;
   };
   /** A write of the shared endpoints: applied, refused with a code, or `undefined` for any other path. */
   const sharedWrite = (p: string, body: string, ignore: boolean): true | string | undefined => {
