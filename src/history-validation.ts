@@ -48,7 +48,9 @@ export function validPeriod(row: HistoryDay, tier?: "usageHour" | "usageDay"): b
   if (devices !== undefined && (!record(devices) || !count(devices.peak) || !count(devices.at) || !count(devices.samples) ||
     !count(devices.sum))) return false;
   if (router !== undefined && (!record(router) || ![router.temperature, router.cpu, router.memory, router.battery].every(metric) ||
-    !optional(router.uptimeSec, value) || !optional(router.observedMs, value))) return false;
+    !optional(router.uptimeSec, value) || !optional(router.observedMs, value) ||
+    (router.uptimeAt !== undefined && (router.uptimeSec === undefined || !count(router.uptimeAt) ||
+      router.uptimeAt < row.first || router.uptimeAt > row.last)))) return false;
   if (cells !== undefined && (!record(cells) || !count(cells.switches) || ![cells.scanned, cells.unidentifiedNeighbors, cells.compared, cells.truncated].every(flag) ||
     !Array.isArray(cells.combinations) || !limited(cells.combinations, 64, c =>
       record(c) && typeof c.key === "string" && count(c.samples) && value(c.ms)) ||
@@ -60,5 +62,5 @@ export function validPeriod(row: HistoryDay, tier?: "usageHour" | "usageDay"): b
     limited(row.carriers, 12, d => record(d) && typeof d.name === "string" && [d.rsrp, d.rsrq, d.sinr, d.rssi].every(metric)) &&
     limited(row.sensors, 12, d => record(d) && typeof d.name === "string" && validExtremes(d.temperature)) &&
     limited(row.cycles, 8, d => validCycle(d) && optional(d.firstBytes, decimal) &&
-      optional(d.downloadBytes, decimal) && optional(d.uploadBytes, decimal) && flag(d.separate) && flag(d.closed));
+      optional(d.downloadBytes, decimal) && optional(d.uploadBytes, decimal) && (d.separate === undefined || typeof d.separate === "boolean") && flag(d.closed));
 }

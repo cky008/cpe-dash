@@ -225,6 +225,73 @@ describe("calendar history from observed samples", () => {
     });
   }
 
+  for (const kind of ["continuation", "reset", "uptime", "devices"] as const) {
+    it(`merges observations in timestamp order across a zone change and return (${kind})`, async run => {
+      const dir = tempDir("fengsui-history-return-"), cipher = new StorageCipher("synthetic-history");
+      const store = new EncryptedTimeSeriesStore({ filePath: path.join(dir, "timeseries.json"), cipher, compression: gzipTimeSeries });
+      const open = () => new YearArchive({ filePath: path.join(dir, "reports.json"), cipher, compression: gzipTimeSeries });
+      const zone = process.env["TZ"];
+      const year = kind === "devices" ? 2024 : 2025;
+      let now = Date.UTC(year, kind === "devices" ? 11 : 5, 21);
+      const start = now;
+      run.mock.method(Date, "now", () => now);
+      let ring = new TimeSeriesRingBuffer();
+      const reload = async () => {
+        await store.saveSeries(ring, now);
+        ring = new TimeSeriesRingBuffer();
+        store.restoreSeries(ring, null);
+      };
+      try {
+        if (kind === "devices") {
+          process.env["TZ"] = "Asia/Shanghai";
+          now = start + 13 * HOUR;
+          ring.journal.topology(hosts(now, [desk]));
+          ring.journal.event("received", now, 1);
+          await reload();
+          process.env["TZ"] = "UTC";
+          now += DAY;
+          ring.journal.topology(hosts(now, []));
+          await reload();
+          now = Date.UTC(2026, 0, 21, 12);
+          assert.deepEqual(ring.journal.hours(now).map(h => h.devices?.peak), [1, 0]);
+        } else {
+          for (const [hour, bytes] of [[6, 1000n], [9, kind === "reset" ? 250n : 2000n], [12, 3000n]] as const) {
+            process.env["TZ"] = hour === 9 ? "Asia/Shanghai" : "UTC";
+            now = start + hour * HOUR;
+            const s = measured(now, bytes, 0n);
+            s.status!.system!.uptimeSec = hour * 3600;
+            ring.journal.telemetry(s);
+            await reload();
+          }
+          // An event with no uptime reading must not move that reading forward.
+          process.env["TZ"] = "Asia/Shanghai";
+          now += HOUR;
+          ring.journal.event("received", now, 1);
+          await reload();
+          process.env["TZ"] = "UTC";
+        }
+        const archive = open();
+        archive.load();
+        const monitor = { timeseries: ring, getCachedTelemetry: () => null };
+        const preview = archive.preview(monitor, year, now).report;
+        const copy = await archive.capture(monitor, now, year);
+        const disk = open();
+        disk.load();
+        for (const report of [preview, disk.get(copy.id)!]) {
+          if (kind === "devices") {
+            assert.equal(report.messages?.received, 1);
+            assert.equal(report.devices?.peak, 1);
+            assert.equal(report.devices?.average, 0.5);
+            assert.deepEqual(report.devices?.top, []);
+            assert.equal(report.devices?.truncated, true);
+            assert.equal(report.truncated, true);
+          } else if (kind === "uptime") assert.equal(report.router?.lastUptimeSec, 43200);
+          else assert.deepEqual(report.traffic?.cycles.map(c => c.bytes), kind === "reset" ? ["1000", "3000"] : ["3000"]);
+        }
+      } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+    });
+  }
+
   it("preserves the uptime baseline and a readable archive through missing or invalid uptime", async () => {
     const ring = new TimeSeriesRingBuffer();
     const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-clock-"), "timeseries.json"),

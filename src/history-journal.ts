@@ -467,7 +467,9 @@ export class HistoryJournal {
       const last = list.at(-1);
       // One direction can fall while the other grows more. Keep the final
       // monthly counters across midnight and restarts, separately from usage.
-      const prior = last ?? this.#latestCycle()?.cycle;
+      // Returning to a previous zone can reopen an older row. Never overwrite
+      // its closing counters if another row has been measured since.
+      const prior = last && last.at === previous?.at ? last : this.#latestCycle()?.cycle;
       const decreased = (a: string | undefined, b: bigint | null) => a !== undefined && b !== null && b < BigInt(a);
       const split = this.#splitCycle || decreased(prior?.downloadBytes, m.monthDownloadBytes) ||
         decreased(prior?.uploadBytes, m.monthUploadBytes);
@@ -476,10 +478,10 @@ export class HistoryJournal {
         ...(m.monthDownloadBytes != null ? { downloadBytes: String(m.monthDownloadBytes) } : {}),
         ...(m.monthUploadBytes != null ? { uploadBytes: String(m.monthUploadBytes) } : {}),
       };
-      if (!split && last && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
+      if (!split && last && last === prior && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
         list[list.length - 1] = { ...last, ...reading, firstBytes: last.firstBytes ?? last.bytes };
       } else {
-        const part = split ? { ...reading, separate: true as const } : reading;
+        const part = split || (last && last !== prior) ? { ...reading, separate: split } : reading;
         if (list.length < 8) list.push(part);
         else { day.truncated = true; list[list.length - 1] = part; }
       }
@@ -540,7 +542,7 @@ export class HistoryJournal {
           if (hasNumber(memory)) router.memory = track(router.memory, memory, at);
           if (hasNumber(battery)) router.battery = track(router.battery, battery, at);
           if (hasNumber(temperature)) router.temperature = track(router.temperature, temperature, at);
-          if (now.uptime !== null) router.uptimeSec = now.uptime;
+          if (now.uptime !== null) { router.uptimeSec = now.uptime; router.uptimeAt = at; }
         }
       }
     }

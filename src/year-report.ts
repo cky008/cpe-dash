@@ -1,7 +1,7 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { type ClientDay, type HistoryDay, type HistoryPeriod, type Medium, calendarDate } from "./history-period.ts";
 import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
-import { recoverDay } from "./history-recovery.ts";
+import { latestUptime, recoverDay } from "./history-recovery.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 import { yearUsage } from "./year-usage.ts";
 
@@ -158,7 +158,7 @@ function health(days: HistoryDay[]) {
     ...sumKeys(["observedMs"] as const, days.map(d => d.router)),
     temperature: combine(days.map(d => d.router?.temperature)), battery: combine(days.map(d => d.router?.battery)),
     cpu: combine(days.map(d => d.router?.cpu)), memory: combine(days.map(d => d.router?.memory)), sensors,
-    lastUptimeSec: days.findLast(d => d.router?.uptimeSec !== undefined)?.router?.uptimeSec ?? null,
+    lastUptimeSec: latestUptime(days).uptimeSec ?? null,
   };
   return { router, limited: names.size > sensors.length };
 }
@@ -193,10 +193,15 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
     // Subtracting the local hour from a timestamp need not give
     // midnight on a DST transition. Compare the paired observations.
     const covered = (at: number) => daily?.some(d => d.first <= at && at <= d.last);
-    const missing = rows.filter(h => h.dayEpochMs === undefined
-      ? !covered(h.first) || !covered(h.last)
-      : !daily?.some(d => d.epochMs === h.dayEpochMs));
-    if (!missing.length) continue;
+    const missing: HistoryPeriod[] = [];
+    const counts: HistoryPeriod[] = [];
+    for (const h of rows) {
+      const knownDay = h.dayEpochMs === undefined ? covered(h.first) && covered(h.last)
+        : daily?.some(d => d.epochMs === h.dayEpochMs);
+      if (!knownDay) missing.push(h);
+      else if (h.devices && !daily?.some(d => d.devices && (h.dayEpochMs === undefined
+        ? d.first <= h.last && h.first <= d.last : d.epochMs === h.dayEpochMs))) counts.push(h);
+    }
     if (daily && missing.some(h => h.dayEpochMs === undefined && daily.some(d => h.first <= d.last && d.first <= h.last))) {
       // The clock moved within a single hourly bucket. Its totals
       // straddle the two days and cannot be split. Count the hourly
@@ -211,7 +216,13 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
         return details;
       });
       days.push(recovered);
-    } else days.push(recoverDay(missing[0]!, missing));
+      continue;
+    }
+    if (missing.length) days.push(recoverDay(missing[0]!, missing));
+    // Device history expires independently. Bring back only anonymous
+    // hourly counts, never names or another copy of adjacent measurements.
+    if (counts.length) days.push(recoverDay(counts[0]!, counts.map(({ epochMs, date, hour, first, last, devices }) =>
+      ({ epochMs, date, hour, first, last, devices: devices! }))));
   }
   days.sort(asc);
   const coverage: Partial<Record<HistoryCategory, Coverage>> = {};

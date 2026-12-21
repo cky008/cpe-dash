@@ -1,6 +1,12 @@
 import { addUsage, type HistoryDay, type HistoryPeriod } from "./history-period.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 
+/** Old files lack individual sample times. The end of that period is the best estimate. */
+export function latestUptime(rows: HistoryPeriod[]) {
+  const latest = maximum(rows, row => row.router?.uptimeSec === undefined ? null : row.router.uptimeAt ?? row.last);
+  return latest ? { uptimeSec: latest.router!.uptimeSec!, uptimeAt: latest.router!.uptimeAt ?? latest.last } : {};
+}
+
 /** Reconstruct only fields that the independent hours actually measured.
  * Device identities, detailed cell data and cycle boundaries exist only in
  * the original day. Never infer them after expiry or a clock correction. */
@@ -32,7 +38,7 @@ export function recoverDay(day: HistoryDay, hours: HistoryPeriod[]): HistoryDay 
     result.router = { ...sumKeys(["observedMs"] as const, router),
       temperature: combine(router.map(r => r.temperature)) ?? undefined, battery: combine(router.map(r => r.battery)) ?? undefined,
       cpu: combine(router.map(r => r.cpu)) ?? undefined, memory: combine(router.map(r => r.memory)) ?? undefined,
-      uptimeSec: router.findLast(r => r.uptimeSec !== undefined)?.uptimeSec };
+      ...latestUptime(hours) };
   }
   const devices = hours.flatMap(h => h.devices ?? []);
   const peak = maximum(devices, d => d.peak);

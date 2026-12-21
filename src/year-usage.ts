@@ -62,9 +62,10 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], monthsI
     const c = { at, start, bytes, limit, over };
     if (c.at > generatedAtMs) continue;
     const last = cycles.at(-1);
-    // Within a day the journal already split resets. Only the first segment can
-    // continue the preceding day, even if a later one has caught up by midnight.
-    if (!previousClosed && !i && !separate && last && last.start === c.start && BigInt(last.bytes) <= BigInt(firstBytes ?? c.bytes)) cycles[cycles.length - 1] = { ...c };
+    // Honor explicit continuations when returning to a previous local day.
+    // In older journals only the first segment can continue the preceding day.
+    const continues = separate === false || (!i && !separate);
+    if (!previousClosed && continues && last && last.start === c.start && BigInt(last.bytes) <= BigInt(firstBytes ?? c.bytes)) cycles[cycles.length - 1] = { ...c };
     else cycles.push({ ...c });
     previousClosed = closed === true;
   }

@@ -85,6 +85,8 @@ export interface PeriodRouter {
   memory?: Extremes;
   battery?: Extremes;
   uptimeSec?: number;
+  /** Other events can extend this period without another uptime sample. */
+  uptimeAt?: number;
 }
 
 /** epochMs is the actual start in the daemon's time zone. Keep its calendar label too: repeated
@@ -113,7 +115,9 @@ export interface HistoryDay extends HistoryPeriod {
     firstBytes?: string;
     downloadBytes?: string;
     uploadBytes?: string;
-    separate?: true;
+    /** A later segment can continue across a different local midnight.
+     * Absent on older files, in which later segments always mean a reset. */
+    separate?: boolean;
     closed?: true;
   })[];
   carriers?: { name: string; rsrp?: Extremes; rsrq?: Extremes; sinr?: Extremes; rssi?: Extremes }[];
