@@ -528,6 +528,24 @@ describe("driver runtime: writes", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("preserves an edited candidate set but lets an unchanged set in a different order roll back", async () => {
+    const fx = runtimeFixture();
+    try {
+      const locked = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] });
+      fx.state.serving = "none";
+      const attempt = () => fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "cell", () => true, true);
+      for (const edited of ["1,1850,211", "1,300,142", "2,1850,211,1850,211", "2,300,142,1850,202"]) {
+        fx.state.lock4g = edited;
+        assert.deepEqual(await attempt(), { applied: false, skipped: "lock_changed" }, edited);
+        assert.equal(fx.state.lock4g, edited);
+        assert.deepEqual(fx.applied.map(e => e.action), ["lock_cell"]);
+      }
+      fx.state.lock4g = "2,300,142,1850,211";
+      assert.equal((await attempt()).applied, true);
+      assert.equal(fx.state.lock4g, "0");
+    } finally { await fx.cleanup(); }
+  });
+
   it("checks expiry at the driver's first command and never abandons a partly sent rollback", async () => {
     const fx = runtimeFixture();
     try {

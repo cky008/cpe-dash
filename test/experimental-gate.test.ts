@@ -1432,6 +1432,22 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     }
   });
 
+  it("leaves an edited band list alongside a kept 5G cell alone during rollback", async () => {
+    const { cpe, fx } = await h155();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [7] });
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      assert.equal(lock.cellLock?.rat, "NR");
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      cpe.settings.lockFreq.lte = { mode: 3, entries: [{ band: 3 }] };
+      assert.deepEqual(await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "40" }, "band", () => true, true),
+        { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(posts(cpe), sent);
+    } finally { await fx.cleanup(); }
+  });
+
   it("keeps the lock state to what lock-freq holds through band and cell locks in any order, and rolls back from it", async () => {
     const { cpe, fx } = await h155();
     const state = () => {

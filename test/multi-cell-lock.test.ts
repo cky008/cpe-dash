@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { CpeControlValidationError } from "../src/control-error.ts";
 import { assertOneCell, readCellLockCommand, readDriverCellLockTargets } from "../src/control-input.ts";
 import type { WriteCheck } from "../src/device-access.ts";
+import { changedDriverLock, settleCellLocks } from "../src/drivers/readback.ts";
 import { toolDefinition } from "../src/operations/registry.ts";
 import { validateToolArguments } from "../src/mcp-schema.ts";
 import { parseQuectelLteCellLock } from "../src/protocols/at/quectel.ts";
@@ -71,6 +72,22 @@ describe("several candidate cells: Quectel on OpenWrt", () => {
     assert.deepEqual(parseQuectelLteCellLock('+QNWLOCK: "common/4g",1,1850,211\nOK'), { locked: true, arfcn: 1850, pci: 211, band: null });
     assert.deepEqual(parseQuectelLteCellLock('+QNWLOCK: "common/4g",0\nOK'), { locked: false });
     assert.equal(parseQuectelLteCellLock("ERROR"), null);
+  });
+
+  it("treats a repeated pair as a missing candidate and partial reports as unknown", () => {
+    const targets = readDriverCellLockTargets(readCellLockCommand({ ...TWO }, { allowNullPci: false }), ROUTER_FAMILY_FACTS.openwrt);
+    const lock = {
+      mode: "cell_lock" as const, lteBands: [3, 1], nrBands: [], updatedAtIso: new Date().toISOString(),
+      cellLock: { rat: "LTE" as const, band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] },
+    };
+    for (const [pairs, expected] of [["2,1850,211,1850,211", "mismatch"], ["2,1850,211,300", "unknown"], ["2,300,142,1850,211", "match"]]) {
+      const after = { lteCell: parseQuectelLteCellLock(`+QNWLOCK: "common/4g",${pairs}`), nrCell: null, lteBands: null, nrBands: null,
+        networkMode: null, supportedLte: null, supportedNr: null };
+      const write = check();
+      settleCellLocks(write, targets, after);
+      assert.equal(write.readback, expected);
+      assert.equal(changedDriverLock(lock, after), expected === "mismatch");
+    }
   });
 
   it("sends the cells in one command, reads them back, and refuses 5G or a Fibocom module before sending", async () => {

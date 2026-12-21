@@ -71,6 +71,16 @@ function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<num
   return a.length === b.length && a.every((band, i) => band === b[i]);
 }
 
+interface CellPair { arfcn: number | null; pci: number | null }
+
+/** An unordered, complete list of candidates. A repeated pair cannot stand in for a missing one. */
+function sameCells(expected: readonly CellPair[], reported: readonly CellPair[]): boolean | null {
+  if ([...expected, ...reported].some(c => c.arfcn === null || c.pci === null)) return null;
+  const key = (c: CellPair) => `${c.arfcn}/${c.pci}`;
+  const remaining = new Set(expected.map(key));
+  return expected.length === reported.length && reported.every(c => remaining.delete(key(c))) && remaining.size === 0;
+}
+
 /** Compare only what the driver reads as a configured lock. Serving cells and
  * missing fields alone say nothing about whether someone edited the lock. */
 export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null): boolean {
@@ -81,7 +91,10 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
     if (!cell) return false;
     if (!cell.locked) return true;
     const expected = [target, ...(target.more ?? [])];
-    return [cell, ...(cell.others ?? [])].some(c => !expected.some(t =>
+    const reported = [cell, ...(cell.others ?? [])];
+    const equal = sameCells(expected, reported);
+    if (equal !== null) return !equal;
+    return reported.some(c => !expected.some(t =>
       (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
   }
   return lock.mode === "band_lock" && (sameBands(lock.lteBands, current.lteBands) === false ||
@@ -127,10 +140,7 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
   const reported = [{ arfcn: cell.arfcn, pci: cell.pci }, ...(cell.others ?? [])];
-  if (reported.some((r) => r.arfcn === null || r.pci === null)) return settle(check, [null]);
-  const key = (c: { arfcn: number | null; pci: number | null }): string => `${c.arfcn}/${c.pci}`;
-  const wanted = new Set(targets.map(key));
-  settle(check, [reported.length === targets.length && reported.every((r) => wanted.has(key(r)))]);
+  settle(check, [sameCells(targets, reported)]);
 }
 
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
