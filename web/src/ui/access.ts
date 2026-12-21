@@ -25,7 +25,7 @@ import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { sensitive } from "./sensitive.ts";
+import { revealButton, sensitive } from "./sensitive.ts";
 import { runBusy } from "./widgets.ts";
 import { helpMark } from "./help.ts";
 
@@ -251,7 +251,7 @@ export const topologyAccess = {
     const reason = mac && mac === normalizeMac(guard?.daemonHostMac ?? "") ? t("protected_daemon") : mac && mac === normalizeMac(guard?.requesterMac ?? "") ? t("protected_self") : null;
     const button = h(
       "button",
-      { class: `btn btn-ghost btn-xs rounded-lg whitespace-nowrap ${blocked ? "text-success" : "text-error"}`, attrs: { type: "button" }, title: reason ?? "" },
+      { class: `btn btn-ghost btn-xs rounded-lg ${blocked ? "text-success" : "text-error"}`, attrs: { type: "button" }, title: reason ?? "" },
       icon(blocked ? "unlock" : "lock"),
       t(blocked ? fw && f?.policy === "deny" && enforcement(ctx) !== "on" ? "fw_restore" : "unblock" : fw ? "fw_block" : "block")
     );
@@ -400,13 +400,23 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       if (!mac) continue;
       select.appendChild(h("option", { attrs: { value: mac } }, `${labelFor(ctx, mac, x.displayName)}${hostLink(x) === "mesh-wifi" ? t("mesh_marker") : ""}`));
     }
+    select.value = editor.mac;
     select.addEventListener("change", () => {
       editor.mac = select.value;
-      editor.name = select.value ? labelFor(ctx, select.value) : "";
+      editor.name = available.find(h => normalizeMac(h.macAddress) === editor.mac)?.displayName ?? "";
       render();
     });
     const macInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("mac_placeholder"), "aria-label": t("mac_label"), autocomplete: "off", spellcheck: "false" } });
-    macInput.value = editor.mac;
+    const masked = ctx.privacy.isMasked("topology");
+    // The address stays in the editor. A privacy change must not restore a focused field's old value.
+    macInput.dataset["focusKey"] = "mac-" + masked;
+    const showMac = () => {
+      const hide = masked && normalizeMac(editor.mac);
+      macInput.value = hide ? "" : editor.mac;
+      macInput.placeholder = hide ? maskValue("mac", editor.mac) : t("mac_placeholder");
+    };
+    showMac();
+    macInput.addEventListener("blur", showMac);
     // A typed MAC of a known wired device is not added: the hint says where that device is handled
     const hint = h("p", { class: "text-xs", attrs: { role: "status" } });
     const add = h("button", { class: "btn btn-primary btn-sm rounded-lg gap-1", attrs: { type: "button" } }, icon("plus"), t("add"));
@@ -420,6 +430,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     };
     macInput.addEventListener("input", () => {
       editor.mac = macInput.value;
+      select.value = "";
       showHint();
     });
     const nameInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t(firewall ? "fw_note" : "name_placeholder"), "aria-label": t(firewall ? "fw_note" : "name_placeholder"), maxlength: "32" } });
@@ -757,7 +768,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
           { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },
           icon("shield", "text-primary text-lg"),
           h("h3", { class: "text-lg font-bold serif" }, t("title")),
-          h("span", { class: "ml-auto" }, refreshBtn),
+          h("span", { class: "ml-auto" }, revealButton(ctx, "topology")), refreshBtn,
           h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": ctx.t("common.close") } }, icon("x", "text-base")))
         ),
         h(

@@ -908,6 +908,73 @@ describe("the console in a browser", () => {
     } finally { await closeDialogs(page); await d.close(); }
   });
 
+  it("keeps the complete device action and access state inside a narrow card", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr td:last-child button')", "device actions");
+      const checkWidths = async () => {
+        for (const width of [320, 390, 640, 768, 1536, 1660]) {
+          await page.viewport({ width, height: 844, mobile: width < 600, scale: 1 });
+          const overflow = await page.evaluate<number>(`(() => {
+            const table = document.querySelector('#topologyCard table');
+            const area = table.parentElement;
+            const cells = [...table.querySelectorAll('tbody td:last-child, tbody td:nth-child(2)')];
+            return Math.max(area.scrollWidth - area.clientWidth, ...cells.map(el => el.scrollWidth - el.clientWidth));
+          })()`);
+          assert.ok(overflow <= 1, `${width}px, ${overflow}px clipped from the device table`);
+        }
+      };
+      await checkWidths();
+      const cpe = d.router.cpe!;
+      cpe.router.firewall.macFilter = 1;
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await page.viewport(PHONE);
+      const scroll = "document.querySelector('#topologyCard table').parentElement.scrollTop";
+      await page.evaluate(scroll + " = 160");
+      assert.ok(await page.evaluate<boolean>(scroll + " > 0"));
+      await page.evaluate("document.querySelector('#topologyCard input.toggle').click();true");
+      assert.ok(await page.evaluate<boolean>(scroll + " > 0"), "device list stays scrolled on refresh");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard tbody tr')].find(t => t.textContent.includes('tablet-upstairs')).lastElementChild.querySelector('button').click();true");
+      await page.waitUntil(isOpen("confirmDialog"), "block both");
+      await page.click("#confirmCheckInput");
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Wi-Fi blocked')", "both badges");
+      assert.ok(await page.evaluate<boolean>(scroll + " > 0"), "device list stays scrolled to the chosen row");
+      await checkWidths();
+    } finally { await d.close(); }
+  });
+
+  it("masks selected device addresses in both lists without changing the address sent to the router", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
+      const macs = () => page.evaluate<string[]>(inputs + ".map(m=>m.value||m.placeholder)");
+      const select = (i: number) => page.evaluate<string>(`(() => {
+        const select = ${inputs}[${i}].parentElement.querySelector('select');
+        const mac = [...select.options].find(o => o.textContent.includes("tablet-upstairs")).value;
+        select.value = mac; select.dispatchEvent(new Event('change', {bubbles:true})); return mac;
+      })()`);
+      const address = await select(0);
+      assert.equal(await select(1), address);
+      assert.ok(address);
+      assert.ok((await macs()).every(m => m.includes("*") && !m.includes(address)), "both MACs are hidden");
+      const eye = "#accessDialog button[aria-pressed][aria-label]";
+      await page.click(eye);
+      assert.deepEqual(await macs(), [address, address]);
+      await page.evaluate(`${inputs}[1].focus();document.querySelector('${eye}').click();true`);
+      assert.ok((await macs()).every(m => m.includes("*") && !m.includes(address)), "focused input is masked again");
+      await page.evaluate(`${inputs}[0].parentElement.querySelector("button").click();true`);
+      await page.waitUntil(isOpen("confirmDialog"), "add masked device");
+      await page.click("#confirmOk");
+      await until(() => d.router.cpe!.router.firewallList.rows.some(r => r.value === address), "original address");
+    } finally { await d.close(); }
+  });
+
   it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
     const d = await world({ scenario: "security" });
     try {

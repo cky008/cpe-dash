@@ -158,7 +158,7 @@ export function mountTopology(ctx: AppContext): void {
           ? emptyState("network", ctx.t("topo.empty"))
           : h(
               "div",
-              { class: "overflow-x-auto max-h-[26rem] overflow-y-auto" },
+              { class: "overflow-x-auto max-h-[26rem] overflow-y-auto @container/topology", data: { keepScroll: "" } },
               h(
                 "table",
                 { class: "fs-table" },
