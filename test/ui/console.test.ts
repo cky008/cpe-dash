@@ -1256,6 +1256,24 @@ describe("the console in a browser", () => {
       await move("days", 10, "ArrowLeft", 9);
       await move("days", 0, "ArrowDown", 1);
       await move("days", 11, "Home", 0);
+      await move("days", 9, "PageDown", 10);
+      await move("days", 10, "PageUp", 9);
+      await move("week", 9, "PageDown", 33);
+      await move("week", 33, "PageUp", 9);
+      const islands = [5, 13, 21].map((date, i) => {
+        const first = new Date(2026, 0, date, 9 + i);
+        return { ...usageHour[0]!, epochMs: first.getTime(), date: calendarDate(first), hour: first.getHours(),
+          first: first.getTime(), last: first.getTime() + 5000 };
+      });
+      series.journal.restore({ usageHour: islands, usageDay: [] }, series.policy, clock);
+      await page.click('#yearDialog [data-year=refresh]');
+      await page.waitUntil("!!document.querySelector('#yearDialog [data-year=usage]')", "reloaded usage tab");
+      await page.click('#yearDialog [data-year=usage]');
+      await page.waitUntil("!!document.querySelector('#yearDialog [data-chart=week] [data-slot=\"34\"]:enabled')", "three isolated samples");
+      await move("week", 9, "PageDown", 34);
+      await move("week", 59, "PageUp", 34);
+      await move("days", 0, "PageDown", 1);
+      await move("days", 2, "PageUp", 1);
     } finally {
       archive.preview = preview;
       await page.goto(`${d.baseUrl}/`);

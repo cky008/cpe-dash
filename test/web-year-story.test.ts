@@ -12,7 +12,9 @@ function row(day: number, hour: number, bytes: number | null): HistoryDay {
     traffic: { bytes, down: bytes, up: null, measuredMs: 5000, resets: 0 } };
 }
 const report = (days: HistoryDay[], hours: HistoryDay[] = []) => buildYearReport({
-  days, hours, now: new Date(2026, 11, 25).getTime(), since: null, current: null, policy: historyPreset("standard"),
+  // Every hourly reading contributes to the observation interval of its day.
+  days: days.map(day => ({ ...day, last: Math.max(day.last, ...hours.filter(h => h.date === day.date).map(h => h.last)) })),
+  hours, now: new Date(2026, 11, 25).getTime(), since: null, current: null, policy: historyPreset("standard"),
 });
 
 describe("annual report templates", () => {

@@ -2,6 +2,7 @@ import type { TerminalHostEntry } from "../../../src/api-contract.ts";
 import { type NicknameChange, validDeviceName } from "../../../src/device-nickname.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { type AppContext, sameRouter } from "./context.ts";
+import { finishNickname } from "./access-result.ts";
 import { h, modalBackdrop } from "./dom.ts";
 import { deviceLabel } from "./sensitive.ts";
 import { watchDialogsForToasts } from "./services.ts";
@@ -59,16 +60,7 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
         }
         const result = await ctx.api.deviceNickname({ ...change, confirm: true });
         dialog.close();
-        if (!current()) return;
-        if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
-          ctx.toast(t(result.verified ? "topo.name_changed" : "topo.name_unknown"), result.verified ? "success" : "warning");
-        }
-        // When the event stream is unavailable, catch up from the daemon cache only.
-        if (result.verified && selected()) {
-          const before = ctx.store.state.topology;
-          const { topology } = await ctx.api.topology();
-          if (topology && current(topology) && ctx.store.state.topology === before) ctx.store.update({ topology }, ["topology"]);
-        }
+        await finishNickname(ctx, current, result, selected);
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");
       } finally { busy = false; }

@@ -100,7 +100,7 @@ describe("year in review from local observations", () => {
     const lte = track(track(undefined, -100, at), -70, at + 5000);
     const second = track(undefined, -100, t(3));
     const days = [
-      period(at, { traffic: { ...traffic(11), dl: first.dl, byRat: { NSA: 7 } }, signal: { lte, modeMs: { LTE: 20, NSA: 40 }, carrierMs: { 2: 40 } } }),
+      period(at, { last: at + HOUR + 5000, traffic: { ...traffic(11), dl: first.dl, byRat: { NSA: 7 } }, signal: { lte, modeMs: { LTE: 20, NSA: 40 }, carrierMs: { 2: 40 } } }),
       period(t(3), { signal: { lte: second, modeMs: { LTE: 20 } }, traffic: { ...traffic(null), dl: next.dl } }),
     ];
     const data = report(days, hours);
@@ -171,7 +171,7 @@ describe("year in review from local observations", () => {
         hours.push(period(t, { date, hour: h, epochMs: t, first: t, last: Math.min(at, t + 5000),
           traffic: { ...traffic(n, n, 0), dl: track(undefined, n * 8, t) } }));
       }
-      days.push(period(ms, { date, traffic: traffic(bytes) }));
+      days.push(period(ms, { date, last: Math.min(at, ms + 23 * HOUR + 5000), traffic: traffic(bytes) }));
     }
     const result = buildYearReport({ policy: historyPreset("standard"), now: at, days, hours, since: at + 100, current: null });
     assert.equal(result.coverage.traffic?.days, 366);

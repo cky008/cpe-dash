@@ -41,6 +41,8 @@ function pickable(container: HTMLElement, onPick: (button: HTMLButtonElement) =>
     let next: HTMLButtonElement | undefined;
     if (e.key === "Home") next = items[0];
     else if (e.key === "End") next = items.at(-1);
+    // Sequential access also reaches observations isolated in both axes.
+    else if (stride !== 1 && (e.key === "PageUp" || e.key === "PageDown")) next = items[current + (e.key === "PageUp" ? -1 : 1)];
     else {
       const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
       if (!horizontal && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
@@ -62,6 +64,7 @@ function pickable(container: HTMLElement, onPick: (button: HTMLButtonElement) =>
     const button: HTMLButtonElement = h("button", { title: label, data: { slot: String(index) },
       attrs: { type: "button", "aria-label": label, "aria-pressed": "false", tabindex: "-1" },
       on: { click: () => choose(button) } }, ...children);
+    if (stride !== 1) button.setAttribute("aria-keyshortcuts", "PageUp PageDown");
     button.disabled = !enabled;
     return button;
   } };

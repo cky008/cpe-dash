@@ -418,6 +418,7 @@ export const zhCN = {
   "topo.name_hint": "昵称保存在路由器上，最多 32 字节。首尾不能有空格，不能包含尖括号或控制字符。",
   "topo.restore_name": "恢复设备原名",
   "topo.restore_note": "将使用设备向路由器上报的原名。",
+  "topo.name_reload": "名称已核对，设备列表暂未更新。请刷新设备列表。",
   "topo.name_changed": "设备名称已更新并核对",
   "topo.name_unknown": "未能核对新名称。请先刷新设备列表，确认结果。",
   "topo.name_stale": "设备列表有变化，请刷新后重新选择设备。",

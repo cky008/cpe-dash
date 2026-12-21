@@ -89,6 +89,49 @@ describe("frozen local year reports", () => {
     } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
   });
 
+  for (const sameHour of [false, true]) {
+    it(`merges a date across a DST fallback and a time zone move (shared hour ${sameHour})`, async () => {
+      const { archive, monitor, timeseries, open } = fixture();
+      const zone = process.env["TZ"];
+      try {
+        timeseries.configure({ ...timeseries.policy, hourMonths: 36, dayYears: 1 }, Date.UTC(2025, 0, 1));
+        process.env["TZ"] = "Europe/Dublin";
+        const a = new Date(2025, 9, 26, 3).getTime();
+        const value = (first: number, parts = 1) => ({
+          date: "2025-10-26", first, last: first + 5000, messages: { received: 5 * parts },
+          traffic: { bytes: 1000 * parts, down: 900 * parts, up: 100 * parts, measuredMs: 5000 * parts, resets: 0 },
+        });
+        const day = { ...value(a), epochMs: new Date(2025, 9, 26).getTime(), hour: 0 };
+        process.env["TZ"] = "UTC";
+        const b = sameHour ? a + 900_000 : Date.UTC(2025, 9, 26, 23);
+        const later = { ...value(b), epochMs: Date.UTC(2025, 9, 26), hour: 0,
+          cycles: [{ at: b, start: "2025-10-20", bytes: "7000", over: null, limit: null }] };
+        const merged = { ...value(a, 2), last: b + 5000, epochMs: a, hour: 3 };
+        timeseries.journal.restore({
+          usageDay: [day, later], usageHour: sameHour ? [merged] :
+            [{ ...value(a), epochMs: a, hour: 3 }, { ...value(b), epochMs: b, hour: 23 }],
+        }, timeseries.policy, b + 5000);
+        const initial = timeseries.journal.snapshot(b + 5000);
+        for (const date of [25, 26, 27]) {
+          const now = Date.UTC(2026, 9, date, 12);
+          assert.equal(timeseries.journal.days(now).length, 27 - date);
+          const preview = archive.preview(monitor, 2025, now).report;
+          const copy = await archive.capture(monitor, now, 2025);
+          const disk = open();
+          disk.load();
+          for (const report of [preview, disk.get(copy.id)!]) {
+            assert.equal(report.traffic?.total.bytes, 2000, String(date));
+            assert.equal(report.traffic?.days[0]?.hours.length, sameHour ? 1 : 2);
+            assert.equal(report.messages?.received, 10);
+            assert.equal(report.truncated, date > 25);
+            if (date < 27) assert.equal(report.traffic?.cycles[0]?.bytes, "7000");
+          }
+        }
+        assert.equal(initial.usageDay[1]?.traffic?.bytes, 1000);
+      } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+    });
+  }
+
   it("recovers expired days only from retained hours and lets an hours-only year be saved", async () => {
     const { archive, monitor, timeseries, open } = fixture();
     const at = new Date(2026, 11, 21, 12).getTime();

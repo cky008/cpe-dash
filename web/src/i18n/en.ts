@@ -420,6 +420,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "topo.name_hint": "Saved on the router. Use up to 32 UTF-8 bytes without leading or trailing spaces, angle brackets or control characters.",
   "topo.restore_name": "Restore original name",
   "topo.restore_note": "This uses the original name the device reported to the router.",
+  "topo.name_reload": "Name verified. Refresh the device list to see the change.",
   "topo.name_changed": "Device name updated and verified",
   "topo.name_unknown": "Could not verify the new name. Refresh the device list to check it.",
   "topo.name_stale": "The device list has changed. Refresh and select the device again.",

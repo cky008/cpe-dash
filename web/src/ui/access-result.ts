@@ -1,4 +1,5 @@
 import { firewallDenies, type WifiFilterPolicy } from "../../../src/access-state.ts";
+import type { NicknameResult } from "../../../src/device-nickname.ts";
 import type { AccessControlChangeResponse } from "../../../src/api-contract.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
@@ -38,9 +39,22 @@ interface OptionalWifiChange {
   send(): Promise<AccessControlChangeResponse>;
 }
 
+// A periodic read can reach the console before the acknowledgement. Reuse
+// that newer observation only if the verified lists and their availability
+// still match. This preserves the latest time and any local history notes.
+function reconcile(ctx: AppContext, result: AccessControlChangeResponse): AccessControlChangeResponse {
+  const prior = result.accessControl;
+  const live = ctx.store.state.accessControl;
+  if (!result.verified || !prior?.routerRevision || !live || live.routerRevision !== prior.routerRevision ||
+    live.capturedAtMs < prior.capturedAtMs) return result;
+  const rules = (s: typeof live) => JSON.stringify([s.wifiUnavailable, s.wifiMacFilter, s.firewallMacFilter, s.timeRules]);
+  return rules(prior) === rules(live) ? { ...result, accessControl: live } : result;
+}
+
 /** Reconcile each HTTP response with updates pushed during the request. */
 export async function finishFirewallChange(ctx: AppContext, current: ReturnType<typeof sameRouter>, res: AccessControlChangeResponse, wifi?: OptionalWifiChange): Promise<boolean> {
   const t = texts(ctx);
+  res = reconcile(ctx, res);
   if (!current(res.accessControl, wifi && res.verified ? t("fw_switched") : undefined)) return false;
   if (!wifi) {
     applied(ctx, res, true);
@@ -63,7 +77,7 @@ export async function finishFirewallChange(ctx: AppContext, current: ReturnType<
     return false;
   }
   const currentLists = sameRouter(ctx, "accessReply");
-  const second = await wifi.send().catch(() => null);
+  const second = await wifi.send().then(reply => reconcile(ctx, reply), () => null);
   if (!currentLists(second?.accessControl)) return false;
   if (second?.accessControl) ctx.store.update({ accessControl: second.accessControl }, ["accessControl"]);
   if (!stillApplied()) {
@@ -73,4 +87,21 @@ export async function finishFirewallChange(ctx: AppContext, current: ReturnType<
   const done = second?.verified === true;
   ctx.toast(t(done ? "fw_dual_done" : "fw_partial") + firewallStatus(ctx, second ?? res), done ? "success" : "warning");
   return done;
+}
+
+export async function finishNickname(ctx: AppContext, current: ReturnType<typeof sameRouter>, result: NicknameResult, selected: () => boolean | undefined): Promise<void> {
+  const t = ctx.t;
+  if (!current()) return;
+  // The write has a definitive result. A failed cached read never
+  // warrants sending it again, including while SSE reconnects.
+  if (result.verified && result.changed && selected()) {
+    const before = ctx.store.state.topology;
+    const cached = await ctx.api.topology().catch(() => null);
+    if (!current(cached?.topology)) return;
+    if (cached?.topology && ctx.store.state.topology === before) ctx.store.update({ topology: cached.topology }, ["topology"]);
+    if (selected()) return ctx.toast(t("topo.name_reload"), "warning");
+  }
+  if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
+    ctx.toast(t(result.verified ? "topo.name_changed" : "topo.name_unknown"), result.verified ? "success" : "warning");
+  }
 }

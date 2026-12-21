@@ -1,6 +1,6 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { type ClientDay, type HistoryDay, type HistoryPeriod, type Medium, calendarDate } from "./history-period.ts";
-import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
+import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
 import { recoverDay } from "./history-recovery.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 import { yearUsage } from "./year-usage.ts";
@@ -190,11 +190,26 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
     // A time-zone change can create multiple daily records with one date
     // and different expiry times. Recover just their uncovered intervals.
     const daily = known.get(label);
-    // Matching local midnights identify the same bucket. On a clock
-    // change the offset can differ, so also compare observed intervals.
-    const missing = rows.filter(h => !daily?.some(d =>
-      d.epochMs === h.epochMs - h.hour * HOUR || (d.first <= h.first && d.last >= h.last)));
-    if (missing.length) days.push(recoverDay(missing[0]!, missing));
+    // Subtracting the local hour from a timestamp need not give
+    // midnight on a DST transition. Compare the paired observations.
+    const covered = (at: number) => daily?.some(d => d.first <= at && at <= d.last);
+    const missing = rows.filter(h => !covered(h.first) || !covered(h.last));
+    if (!missing.length) continue;
+    if (daily && missing.some(h => daily.some(d => h.first <= d.last && d.first <= h.last))) {
+      // The clock moved within a single hourly bucket. Its totals
+      // straddle the two days and cannot be split. Count the hourly
+      // series once, preserving the original day-only details.
+      const recovered = recoverDay(rows[0]!, rows);
+      days = days.map(d => {
+        if (d.date !== label) return d;
+        const details = { ...d };
+        for (const key of ["traffic", "signal", "devices", "connection", "router", "service", "messages"] as const) {
+          if (recovered[key]) delete details[key];
+        }
+        return details;
+      });
+      days.push(recovered);
+    } else days.push(recoverDay(missing[0]!, missing));
   }
   days.sort(asc);
   const coverage: Partial<Record<HistoryCategory, Coverage>> = {};

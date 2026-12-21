@@ -37,7 +37,7 @@ import { type EventSourceLike, SSE_EVENT_NAMES, SseClient, type SseEvent, type S
 import { accessErrors as enErrors } from "../web/src/i18n/panels-en.ts";
 import { accessErrors as zhErrors } from "../web/src/i18n/panels-zh-CN.ts";
 import { type AppContext, sameRouter } from "../web/src/ui/context.ts";
-import { finishFirewallChange } from "../web/src/ui/access-result.ts";
+import { finishFirewallChange, finishNickname } from "../web/src/ui/access-result.ts";
 import { LIVE_CAPACITY, MAX_ALERTS, Store, appendLive, initialState, mergeAlerts, reduceSseEvent, seedLive, unreadBadgeCount, unseenAlertCount } from "../web/src/core/store.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
@@ -935,6 +935,19 @@ describe("web core: state store and SSE reducer", () => {
     assert.equal(messages.at(-1), "changed");
   });
 
+  for (const live of [false, true]) it(`does not suggest retrying a verified nickname when the list cannot refresh (live ${live})`, async () => {
+    const store = new Store();
+    if (live) store.update({ sse: { ...store.state.sse, state: "live" } }, ["sse"]);
+    let reads = 0;
+    const messages: string[] = [];
+    const ctx = { store, t: (key: string) => key, toast: (message: string) => messages.push(message),
+      api: { topology: async () => { reads++; throw new Error("offline"); } },
+    } as unknown as AppContext;
+    await finishNickname(ctx, sameRouter(ctx), { verified: true, changed: true }, () => true);
+    assert.equal(reads, 1);
+    assert.deepEqual(messages, ["topo.name_reload"]);
+  });
+
   it("keeps a pushed nickname over an earlier topology refresh with the same timestamp", () => {
     const store = new Store();
     const ctx = { store, t: () => "changed", toast: () => {} } as unknown as AppContext;
@@ -948,7 +961,7 @@ describe("web core: state store and SSE reducer", () => {
     assert.ok(check(frame("renamed")));
   });
 
-  for (const race of ["first", "single", "second", "same time", "readback", "none"]) it(`honors later list changes during a device block (race ${race})`, async () => {
+  for (const race of ["first", "single", "second", "same time", "readback", "none", "identical first", "identical second", "wifi changed", "missing"]) it(`honors later list changes during a device block (race ${race})`, async () => {
     const store = new Store();
     const macAddress = "02:00:5E:10:00:01";
     const routerRevision = "same";
@@ -971,19 +984,26 @@ describe("web core: state store and SSE reducer", () => {
     const result = (accessControl: ReturnType<typeof frame>) => ({ ok: true as const, changed: true, verified: true, accessControl, alsoBlocked: [] });
     push(frame(20, true));
     if (race === "first" || race === "single" || race === "same time") push(frame(race === "same time" ? 20 : 30, false));
+    if (race === "identical first") push(frame(30, true));
+    if (race === "wifi changed") push(frame(30, true, true));
+    if (race === "missing") push({ ...frame(30, true), wifiUnavailable: true });
+    const successful = race === "none" || race.startsWith("identical");
     await finishFirewallChange(ctx, current, result(frame(20, true)), race === "single" ? undefined : {
       expectedRouter: routerRevision, policy: "deny", macAddress, block: true,
       send: async () => {
         calls++;
+        if (race === "identical first") assert.equal(store.state.accessControl?.capturedAtMs, 30);
         const accessControl = frame(40, race !== "readback", true);
         push(accessControl);
         if (race === "second") push(frame(50, false, true));
+        if (race === "identical second") push(frame(50, true, true));
         return result(accessControl);
       },
     });
-    assert.equal(calls, ["second", "none", "readback"].includes(race) ? 1 : 0);
-    assert.equal(store.state.accessControl?.firewallMacFilter?.revision, race === "none" ? "f1" : "f0");
-    assert.equal(messages.includes("fw_dual_done"), race === "none");
+    assert.equal(calls, successful || race === "second" || race === "readback" ? 1 : 0);
+    if (race === "identical second") assert.equal(store.state.accessControl?.capturedAtMs, 50);
+    assert.equal(store.state.accessControl?.firewallMacFilter?.revision, successful || race === "wifi changed" || race === "missing" ? "f1" : "f0");
+    assert.equal(messages.includes("fw_dual_done"), successful);
     assert.ok(messages.length > 0);
   });
 
