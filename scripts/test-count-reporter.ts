@@ -24,7 +24,7 @@ import type { TestEvent } from "node:test/reporters";
  * The fewest tests each folder (relative to the repository) may run. Raise a floor when you add tests (the
  * summary says when the count has passed it); lower one only when you remove tests on purpose.
  */
-export const TEST_FLOORS: Readonly<Record<string, number>> = { test: 2885, "test/ui": 195 };
+export const TEST_FLOORS: Readonly<Record<string, number>> = { test: 2887, "test/ui": 202 };
 
 export interface TestCountVerdict {
   ok: boolean;

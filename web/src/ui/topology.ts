@@ -1,7 +1,7 @@
 import type { TerminalAccessMedium, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { DASH, formatAgo, formatCountdown } from "../core/format.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
-import type { AppContext } from "./context.ts";
+import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, mount, setText } from "./dom.ts";
 import { sensitive, visibleDeviceName } from "./sensitive.ts";
 import { canWrite, unavailableSection } from "../core/device-access-view.ts";
@@ -37,7 +37,9 @@ export function mountTopology(ctx: AppContext): void {
   const refresh = (button: HTMLButtonElement): void =>
     runBusy(button, async () => {
       try {
+        const current = sameRouter(ctx);
         const res = await ctx.api.refreshTopology();
+        if (!current(res.topology)) return;
         ctx.store.update({ topology: res.topology, scheduler: res.schedulerStatus }, ["topology", "scheduler"]);
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");
@@ -52,7 +54,11 @@ export function mountTopology(ctx: AppContext): void {
       class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: host ? "reserve-ip" : "lan" },
     }, host ? ctx.t("lan.reserve") : ctx.t(available.length === 1 ? `lan.${available[0]!}` : "lan.title"));
     button.addEventListener("click", () => runBusy(button, async () => {
-      try { (await import("./lan.ts")).openLan(ctx, host ? "dhcp" : available[0]!, host); }
+      const current = sameRouter(ctx);
+      try {
+        const { openLan } = await import("./lan.ts");
+        if (current()) openLan(ctx, host ? "dhcp" : available[0]!, host);
+      }
       catch (err) { ctx.toast(ctx.describeError(err), "error"); }
     }));
     return button;

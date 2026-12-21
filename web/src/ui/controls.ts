@@ -12,7 +12,7 @@ import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
 import { lockRollbackNote, selfHealRows } from "../core/self-heal-view.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
-import type { AppContext } from "./context.ts";
+import { sameRouter, type AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "./health-card.ts";
 import { noteReboot } from "./progress.ts";
@@ -277,13 +277,17 @@ export function mountControls(ctx: AppContext): { open(): void } {
   /** Optimistic toggle: revert the switch when the router refuses. */
   const write = (input: HTMLInputElement, task: () => Promise<void>, mayHaveApplied = false): void => {
     input.disabled = true;
+    const currentRouter = sameRouter(ctx);
     task()
       .catch((err: unknown) => {
+        if (!currentRouter()) return;
         if (mayHaveApplied && err instanceof ApiError && err.kind === "upstream") {
           fail(err, true);
           void ctx.api
             .refreshSettings()
-            .then((res) => ctx.store.update({ settings: res.settings, scheduler: res.schedulerStatus }, ["settings", "scheduler"]))
+            .then((res) => {
+              if (currentRouter(res.settings)) ctx.store.update({ settings: res.settings, scheduler: res.schedulerStatus }, ["settings", "scheduler"]);
+            })
             .catch(() => undefined);
           return;
         }
@@ -632,12 +636,14 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
 
     // A read: offered while writes are refused too
+    const securityRouter = sameRouter(ctx);
     const readBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { allowWhenBlocked: "" } }, icon("refresh"), ctx.t("ctl.settings_read"));
     readBtn.addEventListener("click", () =>
       runBusy(readBtn, async () => {
         try {
+          const currentRouter = sameRouter(ctx);
           const res = await ctx.api.refreshSettings();
-          ctx.store.update({ settings: res.settings, scheduler: res.schedulerStatus }, ["settings", "scheduler"]);
+          if (currentRouter(res.settings)) ctx.store.update({ settings: res.settings, scheduler: res.schedulerStatus }, ["settings", "scheduler"]);
         } catch (err) {
           fail(err);
         }
@@ -679,7 +685,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             input,
             async () => {
               const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, dmz: { enabled: next, ...(ip ? { ipAddress: ip } : {}) } });
-              if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
+              if (res.settings && securityRouter(res.settings)) ctx.store.update({ settings: res.settings }, ["settings"]);
             },
             true
           );
@@ -720,7 +726,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 input,
                 async () => {
                   const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, upnpEnabled: next });
-                  if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
+                  if (res.settings && securityRouter(res.settings)) ctx.store.update({ settings: res.settings }, ["settings"]);
                 },
                 true
               );
@@ -752,7 +758,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                   input,
                   async () => {
                     const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, firewall: { [key]: next } });
-                    if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
+                    if (res.settings && securityRouter(res.settings)) ctx.store.update({ settings: res.settings }, ["settings"]);
                   },
                   true
                 );

@@ -82,6 +82,14 @@ function removeToast(item: HTMLElement): void {
   item.remove();
 }
 
+/** A success from a previous connection cannot confirm anything on its replacement. */
+export function clearSuccessToasts(): void {
+  // A dialog can be midway through a redraw with its toast region detached.
+  for (const host of [byId("toasts"), ...openDialogs.map(dialog => dialogHosts.get(dialog))]) {
+    if (host) for (const item of host.querySelectorAll<HTMLElement>('.toast-item[data-tone="success"]')) removeToast(item);
+  }
+}
+
 /**
  * A short notice at the top of the screen (or of the dialog on top), at most four at once. It stays
  * longer for a warning or an error and for a long message, pauses while the pointer or the focus is on

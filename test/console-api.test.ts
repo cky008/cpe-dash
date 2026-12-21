@@ -673,6 +673,64 @@ describe("console-owned access schedules", () => {
     } finally { await fx.cleanup(); }
   });
 
+  for (const layer of ["wifi", "firewall"] as const) {
+    it(`waits for the final ${layer} identity check before restoring a grant and never writes to a replacement`, async () => {
+      for (const replaced of [false, true]) {
+        let identity = "lab-original";
+        const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+          lan: true,
+          fault: (p, method) => {
+            if (method !== "GET") return;
+            if (p === "/api/system/HostInfo") return { body: hostList };
+            if (p === "/api/device/information") return {
+              body: `<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion><Imei>${identity}</Imei></response>`,
+            };
+            if (p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
+            return;
+          },
+        });
+        try {
+          const { monitor, controls, stateStore, scheduler } = fx.stack;
+          const router = fx.cpe.router;
+          router.macFilter.enable = "1";
+          router.firewall.macFilter = 1;
+          if (layer === "wifi") router.macFilter.ssids[0]!.deny = [[macAddress, "Example"]];
+          else router.firewallList.rows = [{ value: macAddress, status: "1" }];
+          await monitor.identifyDevice();
+          await monitor.refreshTelemetry();
+          let now = Date.now();
+          const timers = new AccessTimers({
+            stateStore, now: () => now, connection: () => ({ key: "a".repeat(64), available: true }),
+            prepareSchedule: work => controls.prepareAccessSchedule(work),
+            readAccess: () => monitor.refreshAccessControl({ ignoreCooldown: true }),
+            readHosts: async () => (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts ?? null,
+            apply: (side, change, ctx) => side === "wifi" ? controls.setWifiAccess(change, ctx) : controls.setFirewallMacFilter(change, ctx),
+            notify: () => {},
+          });
+          scheduler.on("device:changed", () => { void timers.disconnect(); });
+          await timers.change({ action: "create", layer, macAddress, policy: "deny", timing: { kind: "grant", minutes: 1 } }, "192.168.8.40");
+          assert.equal(timers.list()[0]?.applied, true);
+          now += 60_000;
+          identity = "";
+          await timers.tick();
+          assert.equal(timers.list()[0]?.issue, null);
+          assert.equal(timers.list()[0]?.pending, false);
+          assert.equal(timers.list()[0]?.applied, true);
+          assert.equal(fx.cpe.stats.writes.length, 1);
+          identity = replaced ? "lab-replacement" : "lab-original";
+          now += 60_000;
+          await timers.tick();
+          now += 60_000;
+          await timers.tick();
+          await timers.stop();
+          assert.equal(fx.cpe.stats.writes.length, replaced ? 1 : 2);
+          if (replaced) assert.equal(timers.list()[0]?.issue, "connection");
+          else assert.equal(timers.list().length, 0);
+        } finally { await fx.cleanup(); }
+      }
+    });
+  }
+
   it("defers on a missing router identifier and disarms on a different one at the same address", async () => {
     for (const replaced of [false, true]) {
       let identity = "lab-original";

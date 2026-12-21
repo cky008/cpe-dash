@@ -5,6 +5,7 @@ import { accessHosts } from "./access-state.ts";
 import { completeAccessGuard, cleanDeviceName, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
 import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, ownsAccess, restoreSlots } from "./access-timer-state.ts";
+import { RouterIdentityUnavailableError } from "./control-error.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
 import { BrowserSessionYieldedError, ConnectionPausedError, DeviceWriteDisabledError, PeerDaemonStandbyError, SchedulerQueueFullError, SchedulerStoppedError } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
@@ -259,9 +260,10 @@ export class AccessTimers {
         this.#opts.notify("disabled");
         return;
       }
-      // Before reservation a busy router may delay an operation. After it, never resend.
+      // Before reservation wait for a busy router or an inconclusive identity
+      // check. After reservation never resend an uncertain command.
       if (!reserved) {
-        if (error instanceof BrowserSessionYieldedError || error instanceof ConnectionPausedError ||
+        if (error instanceof RouterIdentityUnavailableError || error instanceof BrowserSessionYieldedError || error instanceof ConnectionPausedError ||
             error instanceof PeerDaemonStandbyError || error instanceof SchedulerQueueFullError || error instanceof SchedulerStoppedError) {
           this.#retryAt = this.#now() + 60_000;
           return;

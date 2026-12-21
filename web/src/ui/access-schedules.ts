@@ -5,7 +5,7 @@ import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledLis
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { dayNames, formatWeekMask, hostLink } from "../core/access-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
-import type { AppContext } from "./context.ts";
+import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { deviceLabel } from "./sensitive.ts";
 
@@ -56,15 +56,19 @@ export function openSchedules(ctx: AppContext): void {
     return el;
   };
   const readLists = async (fresh = false): Promise<void> => {
+    const currentRouter = sameRouter(ctx);
     const res = fresh ? await ctx.api.refreshAccessControl() : await ctx.api.accessControl();
-    if (!closed) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
+    if (!closed && currentRouter(res.accessControl)) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
   };
   const read = async (fresh = false): Promise<void> => {
-    jobs = (await ctx.api.accessSchedules()).jobs;
-    if (closed) return;
+    const currentRouter = sameRouter(ctx);
+    const result = await ctx.api.accessSchedules();
+    if (closed || !currentRouter()) return;
+    jobs = result.jobs;
     if (fresh) {
       const { topology } = await ctx.api.refreshTopology();
-      if (!closed) ctx.store.update({ topology }, ["topology"]);
+      if (closed || !currentRouter(topology)) return;
+      ctx.store.update({ topology }, ["topology"]);
     }
     if (!closed) await readLists(fresh);
   };
@@ -74,10 +78,13 @@ export function openSchedules(ctx: AppContext): void {
     const summary = t(timing.kind) + " · " + schedule(timing);
     const status = issue ? t("review") + " · " + t(issue) : t(ending ? "ending" : pending ? "pending" : applied ? "running" : "waiting");
     const end = async (action: "cancel" | "forget") => {
+      const currentRouter = sameRouter(ctx);
       const forget = action === "forget";
       if (!await ctx.confirm({ title: t(action), body: [name, summary, changeText(job), t(forget ? "leave" : "restore")],
         confirmLabel: t(action), tone: forget ? "error" : "warning" }) || closed) return;
-      jobs = (await ctx.api.changeAccessSchedule({ action, id: job.id })).jobs;
+      const result = await ctx.api.changeAccessSchedule({ action, id: job.id });
+      if (closed || !currentRouter()) return;
+      jobs = result.jobs;
       if (!forget && !closed) await readLists();
     };
     return h("article", { class: "rounded-xl bg-base-200/60 p-3 space-y-1 text-sm break-words" },
@@ -165,17 +172,21 @@ export function openSchedules(ctx: AppContext): void {
       }
     }
     const save = button("save", a.save, async () => {
+      const currentRouter = sameRouter(ctx);
       const body = [label(name, mac), t(kind) + " · " + schedule(timing), ...lines];
       if (unconfirmedWrite(scheduler, [rule || layer === "wifi" ? "accessControl" : "firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
       if (!await ctx.confirm({ title: title(), body, confirmLabel: a.save, tone: "warning" }) || closed) return;
       if (rule) {
         const res = await ctx.api.timeRule({ action: "create", expectedRouter: ac.routerRevision, expectedRevision: ac.timeRules.revision, rule, confirm: true });
+        if (!currentRouter(res.accessControl)) return;
         if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
         if (res.verified === false) { error = a.fw_unverified; return; }
         ctx.toast(a.done, "success");
         if (!closed) dialog.close();
       } else {
-        jobs = (await ctx.api.changeAccessSchedule({ action: "create", expectedRouter: ac.routerRevision, ...plan })).jobs;
+        const result = await ctx.api.changeAccessSchedule({ action: "create", expectedRouter: ac.routerRevision, ...plan });
+        if (closed || !currentRouter()) return;
+        jobs = result.jobs;
         mac = "";
         if (!closed) await readLists();
       }

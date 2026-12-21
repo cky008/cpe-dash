@@ -409,6 +409,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "topo.link_unknown": "Link not reported",
   "topo.static": "Static",
   "topo.unidentified": "Online devices without a valid MAC address count toward the total but are omitted from this list.",
+  "topo.switched": "The router changed. This result belongs to the previous router. Check the current device list.",
   "topo.empty": "No devices online",
   "topo.waiting": "Waiting for the first device list…",
   "topo.summary": "{active} online · {eth} wired · {wifi} wireless",

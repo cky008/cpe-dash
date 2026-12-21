@@ -43,3 +43,19 @@ export interface AppContext {
   /** One shared 1 s ticker (relative times, countdowns); skipped while the tab is hidden. */
   onTick(listener: () => void): () => void;
 }
+
+/** Capture before a request or a confirmation. A late reply must not replace the new
+ * router's device list or guard, even when both routers list the same clients. */
+export function sameRouter(ctx: AppContext) {
+  const snapshot = () => ctx.store.state.accessControl?.routerRevision ?? ctx.store.state.topology?.routerRevision;
+  const epoch = ctx.store.state.routerEpoch;
+  const before = snapshot();
+  return (reply?: { routerRevision?: string } | null, message?: string): boolean => {
+    const current = snapshot();
+    const expected = before ?? current;
+    if (ctx.store.state.routerEpoch === epoch && (!before || !current || current === before)
+      && (!reply || !expected || reply.routerRevision === expected)) return true;
+    ctx.toast(message ?? ctx.t("topo.switched"), "warning");
+    return false;
+  };
+}

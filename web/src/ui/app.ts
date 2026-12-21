@@ -27,7 +27,7 @@ import { mountNeighbors } from "./neighbors.ts";
 import { mountOperatorCards } from "./operator-cards.ts";
 import { mountProgress } from "./progress.ts";
 import { mountRfCard } from "./rf-card.ts";
-import { applyI18n, confirmDialog, describeError, showToast, watchDialogsForToasts } from "./services.ts";
+import { applyI18n, clearSuccessToasts, confirmDialog, describeError, showToast, watchDialogsForToasts } from "./services.ts";
 import type { SettingsTab } from "./settings.ts";
 import { applyTheme, watchSystemTheme } from "./theme.ts";
 import { mountTopology } from "./topology.ts";
@@ -246,6 +246,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const notifySideEffects = (event: SseEvent): void => {
     switch (event.name) {
       case "router:changed":
+        clearSuccessToasts();
         privacy.forgetDevices();
         void refreshSessionStatus();
         return;

@@ -9,6 +9,15 @@ export class CpeControlValidationError extends Error {
   }
 }
 
+/** A pre-write identity check lacked information. No command was sent.
+ * A different, known router is a conflict, not a reason to wait. */
+export class RouterIdentityUnavailableError extends CpeControlValidationError {
+  constructor() {
+    super("Cannot confirm this router's identity. Refresh and try again.");
+    this.name = "RouterIdentityUnavailableError";
+  }
+}
+
 /**
  * A request the server cannot take as it is (`BAD_PAYLOAD` with its status): a body that is no JSON
  * object, too large or of another type, or a query value that is no integer. Here, beside the

@@ -60,7 +60,7 @@ import type {
 } from "../../router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../../router-session.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../../sms/submission.ts";
-import { PartialRollbackConflict } from "../../control-error.ts";
+import { PartialRollbackConflict, RouterIdentityUnavailableError } from "../../control-error.ts";
 import { CpeApiError } from "../../session-errors.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
@@ -238,11 +238,12 @@ export class HilinkRouterSession implements RouterSession {
     const expected = this.#ctx.device.current?.model;
     const modem = this.#ctx.observedModem?.() ?? this.#ctx.latestTelemetry()?.device.imei;
     const { reported, imei, wan } = await readRouterIdentity(this.#session);
-    if (!reported || (modem && !imei)) throw new CpeControlValidationError("Cannot confirm this router's identity. Refresh and try again.");
-    if (reported.model !== expected || (modem && imei !== modem)) {
+    if (!reported) throw new RouterIdentityUnavailableError();
+    if (reported.model !== expected || (modem && imei && imei !== modem)) {
       this.#ctx.noteRouterModel(reported.model, reported.softwareVersion, imei ?? "");
       throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
     }
+    if (modem && !imei) throw new RouterIdentityUnavailableError();
     return wan;
   }
 

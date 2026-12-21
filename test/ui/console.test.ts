@@ -1621,6 +1621,87 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  for (const [action, path] of Object.entries({
+    firewall: "/api/control/firewall-device-access", dual: "/api/control/wifi-access",
+    access: "/api/access-control/refresh", topology: "/api/topology/refresh",
+    native: "/api/control/time-rule", lan: "/api/lan-settings/refresh", security: "/api/control/security",
+  })) {
+    it(`ignores a delayed ${action} reply after a replacement router has supplied its own devices`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const cpe = d.router.cpe!;
+        cpe.router.firewall.macFilter = 1;
+        const { monitor, scheduler } = d.stack;
+        await monitor.refreshAccessControl({ ignoreCooldown: true });
+        await signIn(page, d);
+        const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('tablet-upstairs'))";
+        await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "first device list", 5000);
+        await page.evaluate(`(() => {
+          const send = window.fetch;
+          window.fetch = async (...request) => {
+            const res = await send(...request);
+            if (new URL(res.url).pathname === ${literal(path)}) {
+              window.fetch = send;
+              await new Promise(resolve => { window.releaseReply = resolve; });
+            }
+            return res;
+          };
+          return true;
+        })()`);
+        const press = async (id: string, label: string) => {
+          const button = `[...document.querySelectorAll('#${id} button')].find(b => b.textContent.trim() === '${label}')`;
+          await page.waitUntil(button, label);
+          await page.evaluate(button + ".click(); true");
+        };
+        if (action === "topology") await press("topologyCard", "Refresh");
+        else if (action === "lan") await page.click("#topologyCard [data-action=reserve-ip]");
+        else if (action === "security") {
+          await page.click('[data-action="open-controls"]');
+          const input = "[...document.querySelectorAll('#controlsDialog label')].find(l => l.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
+          await page.waitUntil(`${input} && !${input}.disabled`, "UPnP available");
+          await page.evaluate(input + ".click(); true");
+        } else if (action === "access" || action === "native") {
+          await press("topologyCard", "Access control");
+          await page.waitUntil(isOpen("accessDialog"), "access panel");
+          if (action === "access") await press("accessDialog", "Refresh");
+          else {
+            await page.click("#accessDialog [data-action=open-schedules]");
+            await page.waitUntil("document.querySelector('#scheduleDialog [data-schedule=device]')", "schedule device");
+            await page.evaluate(`(() => {
+              for (const [field, value] of [["device", "02:00:5E:10:00:03"], ["kind", "bedtime"]]) {
+                const el = document.querySelector('#scheduleDialog [data-schedule=' + field + ']');
+                el.value = value;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+              }
+              return true;
+            })()`);
+            await page.click("#scheduleDialog [data-schedule=save]");
+          }
+        } else await page.evaluate(row + ".lastElementChild.querySelector('button').click(); true");
+        if (["firewall", "dual", "native", "security"].includes(action)) {
+          await page.waitUntil(isOpen("confirmDialog"), "action confirmation");
+          if (action === "dual") await page.click("#confirmCheckInput");
+          await page.click("#confirmOk");
+        }
+        await page.waitUntil("typeof window.releaseReply === 'function'", "first reply held");
+        await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+        await page.waitUntil("!(" + row + ")", "old devices gone");
+        await monitor.identifyDevice();
+        await monitor.refreshTelemetry();
+        await monitor.refreshAccessControl({ ignoreCooldown: true });
+        await monitor.refreshTopology({ ignoreCooldown: true });
+        await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "replacement device list");
+        await page.evaluate("window.releaseReply(); true");
+        await sleep(250);
+        assert.ok(await page.evaluate<boolean>("!!" + row + "?.lastElementChild.querySelector('button')"), "keeps current devices and actions");
+        if (action === "lan") assert.ok(!await page.evaluate<boolean>("document.getElementById('lanDialog')?.open === true"));
+        else assert.match(await page.evaluate<string>("[...document.querySelectorAll('.toast-item')].map(n => n.textContent).join(' ')"), /router changed/i);
+        assert.equal(await page.evaluate("document.querySelector('.toast-item[data-tone=success]') === null"), true);
+        assert.deepEqual(page.exceptions, []);
+      } finally { await closeDialogs(page); await d.close(); }
+    });
+  }
+
   it("retires the old client rows on a router change before the new client list arrives", async () => {
     const d = await world({ scenario: "security" });
     try {

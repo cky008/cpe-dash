@@ -23,7 +23,7 @@ import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { maskValue } from "../core/privacy.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
-import type { AppContext } from "./context.ts";
+import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { deviceLabel, revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { runBusy } from "./widgets.ts";
@@ -95,6 +95,7 @@ function applied(ctx: AppContext, res: AccessControlChangeResponse, firewall = f
 async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: string, body: ReadonlyArray<string>, confirmLabel: string): Promise<boolean> {
   const t = texts(ctx);
   const state = ctx.store.state.accessControl?.wifiMacFilter;
+  const currentRouter = sameRouter(ctx);
   const expectedRouter = ctx.store.state.accessControl?.routerRevision;
   if (!state) return false;
   const expectedRevision = state.revision;
@@ -120,6 +121,7 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
         : change.kind === "mode"
           ? await ctx.api.wifiMacFilter({ expectedRouter, expectedRevision, expectedMode, mode: change.mode, ...(change.entries ? { entries: [...change.entries] } : {}), confirm: true })
           : await ctx.api.wifiMacFilter({ expectedRouter, expectedRevision, expectedMode, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], confirm: true });
+    if (!currentRouter(res.accessControl)) return false;
     applied(ctx, res);
     return true;
   } catch (err) {
@@ -178,6 +180,7 @@ function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | 
 async function runFirewallChange(ctx: AppContext, change: FirewallChange, title: string, label: string, detail?: string, host?: TerminalHostEntry): Promise<boolean> {
   const t = texts(ctx);
   const f = ctx.store.state.accessControl?.firewallMacFilter;
+  const currentRouter = sameRouter(ctx);
   const expectedRouter = ctx.store.state.accessControl?.routerRevision;
   if (!f || !firewallAvailable(ctx)) return false;
   const expectedRevision = f.revision;
@@ -202,6 +205,7 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
         ? await ctx.api.firewallMacFilter({ expectedRouter, expectedRevision, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], expectedPolicy: f.policy, confirm: true })
         : await ctx.api.firewallDeviceAccess({ expectedRouter, expectedRevision, action: change.kind, macAddress: change.macAddress, name: change.name ?? "", expectedMode: f.policy, confirm: true });
     waitingForFirewall = false;
+    if (!currentRouter(res.accessControl, wifi?.selected() && res.verified ? t("fw_switched") : undefined)) return false;
     if (wifi?.selected()) {
       if (res.verified !== true) {
         if (res.accessControl && ctx.store.state.accessControl?.routerRevision === expectedRouter && res.accessControl.routerRevision === expectedRouter) {
@@ -217,6 +221,7 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
       }
       if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
       const second = await wifi.send().catch(() => null);
+      if (!currentRouter(second?.accessControl)) return false;
       if (second?.accessControl) ctx.store.update({ accessControl: second.accessControl }, ["accessControl"]);
       const done = second?.verified === true;
       ctx.toast(t(done ? "fw_dual_done" : "fw_partial") + firewallStatus(ctx, res), done ? "success" : "warning");
@@ -330,7 +335,9 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
   const refresh = (button: HTMLButtonElement): void =>
     runBusy(button, async () => {
       try {
+        const currentRouter = sameRouter(ctx);
         const res = await ctx.api.refreshAccessControl();
+        if (!currentRouter(res.accessControl)) return;
         ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
       } catch (err) {
         ctx.toast(describe(ctx, err), "error");
@@ -545,14 +552,17 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       const title = t(key === "mainSwitch" ? "fw_enable" : "fw_switch");
       const button = h("button", { class: "btn btn-sm rounded-lg", attrs: { type: "button" }, data: { enable: key } }, title);
       button.addEventListener("click", () => runBusy(button, async () => {
+        const currentRouter = sameRouter(ctx);
         const body = [t("fw_switch_note"), ...firewallImpact(ctx, f), t("fw_warn")];
         if (unconfirmedWrite(ctx.store.state.scheduler, ["securitySwitches"])) body.push(ctx.t("ctl.experimental_note"));
         if (!await ctx.confirm({ title, body, confirmLabel: title, tone: "warning" })) return;
         try {
           const res = await ctx.api.security({ expectedRouter: ac.routerRevision, expectedRevision: f.revision, firewall: { [key]: true } });
+          if (!currentRouter(res.settings)) return;
           if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
           // The switch write refreshes the affected list and its revision.
           const latest = await ctx.api.accessControl();
+          if (!currentRouter(latest.accessControl)) return;
           ctx.store.update({ accessControl: latest.accessControl, accessGuard: latest.guard }, ["accessControl"]);
           if (!latest.accessControl?.firewallMacFilter?.[key]) ctx.toast(t("fw_unverified"), "error");
         } catch (err) { ctx.toast(describe(ctx, err), "error"); }
@@ -663,10 +673,13 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
 
   const sendRule = async (body: Parameters<AppContext["api"]["timeRule"]>[0], title: string, lines: ReadonlyArray<string>, label: string): Promise<boolean> => {
     const expectedRouter = ctx.store.state.accessControl?.routerRevision;
+    const currentRouter = sameRouter(ctx);
     const expectedRevision = ctx.store.state.accessControl?.timeRules.revision;
     if (!(await ctx.confirm({ title, body: lines, confirmLabel: label, tone: "warning" }))) return false;
     try {
-      applied(ctx, await ctx.api.timeRule({ ...body, expectedRouter, expectedRevision }));
+      const res = await ctx.api.timeRule({ ...body, expectedRouter, expectedRevision });
+      if (!currentRouter(res.accessControl)) return false;
+      applied(ctx, res);
       return true;
     } catch (err) {
       ctx.toast(describe(ctx, err), "error");
@@ -893,9 +906,12 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       render();
       dialog.showModal();
       if (!ctx.store.state.accessControl) {
+        const currentRouter = sameRouter(ctx);
         void ctx.api
           .accessControl()
-          .then((res) => ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]))
+          .then((res) => {
+            if (currentRouter(res.accessControl)) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
+          })
           .catch((err: unknown) => ctx.toast(describe(ctx, err), "error"));
       }
     },

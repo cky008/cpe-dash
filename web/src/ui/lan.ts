@@ -5,7 +5,7 @@ import { normalizeMac } from "../../../src/access-state.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import { DASH } from "../core/format.ts";
-import type { AppContext } from "./context.ts";
+import { sameRouter, type AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
 import { revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
@@ -15,6 +15,7 @@ import { kv, runBusy } from "./widgets.ts";
 export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHostEntry): void {
   if (document.getElementById("lanDialog")) return;
   const dialog = h("dialog", { class: "modal modal-end", attrs: { id: "lanDialog", "aria-labelledby": "lanTitle" } });
+  const currentRouter = sameRouter(ctx);
   const t = ctx.t;
   let state: LanSettings | null | undefined;
   // Rerendering labels or privacy masks keeps the local table and its original revision.
@@ -47,6 +48,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     try {
       const result = await ctx.api.lanSettings(section);
       if (current !== request) return;
+      if (!currentRouter()) return;
       state = result.settings;
     } catch (err) {
       if (current !== request) return;
@@ -59,7 +61,9 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   const write = async (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => {
     if (unconfirmedWrite(ctx.store.state.scheduler, [feature])) body.push(t("ctl.experimental_note"));
     if (!await ctx.confirm({ title: label, body, confirmLabel: label, tone: "warning" })) return;
+    if (!currentRouter()) return;
     const result = await send();
+    if (!currentRouter()) return;
     ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
     drafts = freshDrafts();
     state = result.settings;
@@ -199,7 +203,13 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   };
   const privacy = ctx.privacy.onChange(render);
   const language = ctx.tr.onChange(render);
-  dialog.addEventListener("close", () => { privacy(); language(); dialog.remove(); }, { once: true });
+  const connection = ctx.store.subscribe(["topology", "accessControl"], () => {
+    if (dialog.open && !currentRouter()) {
+      request++;
+      dialog.close();
+    }
+  });
+  dialog.addEventListener("close", () => { privacy(); language(); connection(); dialog.remove(); }, { once: true });
   document.body.append(dialog);
   dialog.showModal();
   void read();
