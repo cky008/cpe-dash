@@ -226,6 +226,63 @@ describe("calendar history from observed samples", () => {
     }
   });
 
+  it("does not charge a straddling counter difference to the new year and keeps an exact midnight close", () => {
+    const boundary = new Date(2026, 0, 1).getTime();
+    for (const delay of [0, 1000]) {
+      const ring = new TimeSeriesRingBuffer();
+      const now = boundary + delay + 5000;
+      for (const [at, n] of [[boundary - 4000, 100n], [boundary + delay, 900n], [now, 950n]] as const) {
+        ring.journal.telemetry(sample(at, { totalDownloadBytes: n, totalUploadBytes: 0n }));
+      }
+      const days = ring.journal.days(now);
+      assert.equal(days[0]?.traffic?.bytes, delay === 0 ? 800 : null);
+      const report = buildYearReport({ days, hours: ring.journal.hours(now), policy: ring.policy, now, since: null, current: null });
+      assert.deepEqual(report.traffic?.total, { bytes: 50, down: 50, up: 0, measuredMs: 5000 });
+      assert.equal(report.traffic?.busiestHour?.bytes, 50);
+    }
+  });
+
+  it("uses comparable periods for totals and directions when a counter disappears", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (const [i, d, u] of [[0, 100n, 1n], [1, 500n, null], [2, 600n, 2n], [3, 650n, 3n]] as const) {
+      ring.journal.telemetry(sample(T + i * 5000, { monthDownloadBytes: d, monthUploadBytes: u }));
+    }
+    const now = T + 15000;
+    const days = ring.journal.days(now), hours = ring.journal.hours(now);
+    const usage = buildYearReport({ days, hours, now, since: null, current: null, policy: ring.policy }).traffic!;
+    for (const r of [hours[0]!.traffic!, days[0]!.traffic!, usage.total, usage.months[0]!, usage.days[0]!, usage.days[0]!.hours[0]!]) {
+      assert.deepEqual([r.bytes, r.down, r.up, r.measuredMs], [51, 50, 1, 5000]);
+    }
+  });
+
+  it("rebuilds the damaged day from surviving local hours after the clock moves back", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const noon = new Date(2026, 0, 3, 12, 1).getTime();
+    const start = noon + HOUR + 60_000;
+    ring.recordTelemetry(measured(noon, 100n, 0n));
+    ring.recordTelemetry(measured(noon + 5000, 900n, 0n));
+    ring.journal.event("received", noon + 5000, 2);
+    ring.journal.event("writes", noon + 5000);
+    ring.journal.topology(hosts(noon + 5000, [desk]));
+    ring.recordTelemetry(measured(start + 180000, 1000n, 0n));
+    ring.journal.event("received", start + 180000, 3);
+    for (const [i, d] of [1100n, 1200n, 1300n, 1301n].entries()) ring.recordTelemetry(measured(start + i * 5000, d, 0n));
+    const now = start + 15000;
+    const days = ring.journal.days(now), hours = ring.journal.hours(now);
+    const report = buildYearReport({ days, hours, now, policy: ring.policy, since: null, current: null });
+    assert.equal(report.traffic?.busiestHour?.bytes, 800);
+    assert.deepEqual(report.traffic?.total, { bytes: 801, down: 801, up: 0, measuredMs: 10000 });
+    assert.equal(report.truncated, true);
+    assert.equal(days[0]?.connection?.onlineMs, 10000);
+    assert.equal(days[0]?.router?.observedMs, 10000);
+    assert.equal(days[0]?.signal?.lte?.count, 4);
+    assert.equal(days[0]?.signal?.modeMs?.LTE, 10000);
+    assert.equal(days[0]?.devices?.peak, 1);
+    assert.equal(days[0]?.clients, undefined);
+    assert.equal(days[0]?.service?.writes, 1);
+    assert.equal(days[0]?.messages?.received, 2);
+  });
+
   it("keeps a combined-only counter combined, uses no invented zero and splits around midnight", () => {
     const at = new Date(2026, 1, 1).getTime();
     const { journal } = new TimeSeriesRingBuffer();

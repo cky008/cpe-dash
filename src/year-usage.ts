@@ -1,5 +1,5 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
-import { type CycleReading, type HistoryDay, type HistoryPeriod, type PeriodTraffic, cycleReading } from "./history-period.ts";
+import { addUsage as accumulate, type CycleReading, type HistoryDay, type HistoryPeriod, type PeriodTraffic, cycleReading } from "./history-period.ts";
 import { measuredTraffic } from "./traffic-measurements.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 
@@ -7,13 +7,6 @@ export type Usage = Pick<PeriodTraffic, "bytes" | "down" | "up" | "measuredMs">;
 export type HourUsage = Usage & { hour: number; at: number; meanBps: number | null };
 export type DayUsage = Usage & { date: string; hours: HourUsage[] };
 const empty = (): Usage => ({ bytes: null, down: null, up: null, measuredMs: 0 });
-
-function accumulate(into: Usage, source: Usage): void {
-  for (const key of ["bytes", "down", "up"] as const) {
-    if (source[key] !== null) into[key] = (into[key] ?? 0) + source[key];
-  }
-  into.measuredMs += source.measuredMs;
-}
 
 /** The last observed counters are context only. Their starting point can precede January 1. */
 function counters(snapshot: GlobalTelemetrySnapshot | null) {

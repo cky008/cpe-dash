@@ -1,10 +1,11 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
 import {
-  JOURNAL_SHARD, JOURNAL_LIMIT, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
+  JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
   journalStart, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
+import { recoverDay } from "./history-recovery.ts";
 import { measuredTraffic, type TrafficMeasurement } from "./traffic-measurements.ts";
 
 const tiers = ["usageHour", "usageDay"] as const;
@@ -71,9 +72,11 @@ export class HistoryJournal {
   rewind(now: number): void {
     this.#resetSamples();
     this.#tick = this.#pruned = 0;
+    const damaged: HistoryDay[] = [];
     for (const tier of tiers) for (const block of this.#blocks[tier].values()) {
       for (const [at, row] of block.rows) {
         if (row.last >= now) {
+          if (tier === "usageDay" && row.first < now) damaged.push(row);
           block.rows.delete(at);
           block.revision++;
         } else if (row.outages?.some(o => o.at + o.durationMs >= now)) {
@@ -82,6 +85,17 @@ export class HistoryJournal {
         }
       }
       if (!block.rows.size) this.#blocks[tier].delete(block.start);
+    }
+    if (!damaged.length) return;
+    // A changed time zone can give several periods the same local date.
+    // Exclude hours already accounted for by a retained daily row.
+    const dates = new Set(damaged.map(d => d.date));
+    const kept = this.days(now).filter(d => dates.has(d.date));
+    const hours = new Set(this.hours(now).filter(h => dates.has(h.date) && !kept.some(d => d.date === h.date && d.first <= h.first && d.last >= h.last)));
+    for (const day of damaged.sort((a,b) => b.first - a.first)) {
+      const earlier = [...hours].filter(h => h.date === day.date && h.first >= day.first);
+      if (earlier.length) this.#add("usageDay", recoverDay(day, earlier));
+      for (const h of earlier) hours.delete(h);
     }
   }
 
@@ -370,19 +384,19 @@ export class HistoryJournal {
       }
       this.#splitCycle = false;
     }
-    if (m && prev?.traffic && !reboot) {
+    // An interval ending exactly at midnight closes the old year. If it
+    // straddles January 1, no counter tells us how much belongs to either.
+    if (m && prev?.traffic && !reboot && (prev.day.slice(0, 4) === now.day.slice(0, 4) ||
+        new Date(at - 1).getFullYear() === Number(prev.day.slice(0, 4)))) {
       const delta = byteDelta(prev.traffic, m, prev.day === now.day, prev.cycle === now.cycle);
       // Counter bytes are indivisible observations. Assign them to the closing sample's hour
       // (an exact boundary closes the previous hour), never prorate a burst or integrate rates.
-      const measured = delta.reset || delta.bytes !== null || delta.down !== null || delta.up !== null;
+      const measured = delta.reset || delta.bytes !== null;
       for (const r of measured ? this.#pair(at - 1) : []) {
         const traffic = trafficOf(r);
         if (delta.reset) traffic.resets++;
-        if (delta.down !== null) traffic.down = (traffic.down ?? 0) + delta.down;
-        if (delta.up !== null) traffic.up = (traffic.up ?? 0) + delta.up;
         if (delta.bytes !== null) {
-          traffic.bytes = (traffic.bytes ?? 0) + delta.bytes;
-          traffic.measuredMs += at - prev.at;
+          addUsage(traffic, { bytes: delta.bytes, down: delta.down, up: delta.up, measuredMs: at - prev.at });
           if (prev.mode && prev.mode === now.mode) {
             const rats = traffic.byRat ??= {};
             rats[now.mode] = (rats[now.mode] ?? 0) + delta.bytes;

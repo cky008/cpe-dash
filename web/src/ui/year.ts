@@ -94,7 +94,7 @@ export function mountYear(ctx: AppContext): { open(): void } {
     }
     const tabs = h("div", { class: "sticky top-0 bg-base-100 z-20 py-1 flex flex-wrap gap-1", attrs: { role: "group", "aria-label": ctx.t("traffic.year") } });
     const page = h("div", { class: "space-y-4" });
-    main.append(h("div", { class: "space-y-1" }, h("p", { class: "font-medium" }, t("period", { year: report.year, end: stamp(report.generatedAtMs) })),
+    main.append(h("div", { class: "space-y-1" }, h("p", { class: "font-medium" }, t("period", { year: report.year, end: report.through })),
       h("p", { class: "text-xs muted" }, report.firstDay ? t("start", { day: report.firstDay }) : t("missing")),
       report.truncated && h("p", { class: "text-warning" }, t("limited"))), tabs, page);
     const show = (part: Chapter): void => {

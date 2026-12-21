@@ -1842,6 +1842,9 @@ describe("the console in a browser", () => {
       await page.waitUntil(isOpen("confirmDialog"), "new annual snapshot prompt");
       await page.click("#confirmOk");
       await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="usage"]')`, "review generated");
+      const archive = d.stack.core.reports!;
+      const end = archive.get(archive.list()[0]!.id)!.through;
+      assert.ok((await body()).includes(`${end.slice(0, 4)}-01-01 to ${end}`), "use the report's local dates for both ends");
       assert.match(await body(), /32\.00 MiB/);
       assert.equal(await sidewaysOverflow(page), 0);
       for (const part of ["usage", "radio", "devices", "activity"]) {

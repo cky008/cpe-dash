@@ -41,11 +41,29 @@ export interface PeriodTraffic {
   dl?: Extremes;
   ul?: Extremes;
 }
+
+type Usage = Pick<PeriodTraffic, "bytes" | "down" | "up" | "measuredMs">;
+
+/** Add comparable intervals only. A partial direction must never cover more
+ * or fewer intervals than the total it is displayed alongside. */
+export function addUsage(into: Usage, source: Usage): void {
+  if (source.bytes === null) return;
+  const { bytes, down, up } = source;
+  const inconsistent = down !== null && up !== null && down + up !== bytes;
+  for (const key of ["down", "up"] as const) {
+    const n = source[key];
+    into[key] = inconsistent || n === null || n < 0 || n > bytes || (into.bytes !== null && into[key] === null)
+      ? null : (into[key] ?? 0) + n;
+  }
+  into.bytes = (into.bytes ?? 0) + bytes;
+  into.measuredMs += source.measuredMs;
+}
+
 export interface PeriodSignal {
   lte?: Extremes;
   nr?: Extremes;
   modeMs?: Partial<Record<MeasuredMode, number>>;
-  carrierMs?: Record<number, number>;
+  carrierMs?: Partial<Record<number, number>>;
 }
 export interface PeriodConnection {
   statusReads?: number;
@@ -256,7 +274,6 @@ export function byteDelta(a: TrafficMeasurement, b: TrafficMeasurement, sameDay:
   const session = a.sessionSeconds !== null && b.sessionSeconds !== null && a.sessionSeconds > b.sessionSeconds
     ? { ...unknown, reset: true }
     : pair(change(a.sessionDownloadBytes, b.sessionDownloadBytes), change(a.sessionUploadBytes, b.sessionUploadBytes));
-  if (session && session.bytes !== null) return session;
-  // Preserve a partial reading only if no comparable family supplied the whole interval.
-  return running || month || session || unknown;
+  if (session && (session.reset || session.bytes !== null)) return session;
+  return unknown;
 }

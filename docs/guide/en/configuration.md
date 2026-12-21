@@ -149,7 +149,7 @@ Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. 
 
 ### Year in review
 
-On the Data usage card, choose **Year in review → Create report** at any time. The report covers January 1 through the time you save it. Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Billing cycles and lifetime readings appear separately. A dash means no reading. In Usage, pick a date for the hourly breakdown or expand the heatmap for weekday patterns. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
+On the Data usage card, choose **Year in review → Create report** at any time. The report covers January 1 through the time you save it. Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Intervals that straddle January 1 are omitted when their bytes cannot be split. Download and upload figures are shown only when they cover the same intervals as the total. Billing cycles and lifetime readings appear separately. A dash means no reading. In Usage, pick a date for the hourly breakdown or expand the heatmap for weekday patterns. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
 
 Device rankings use observed time online. Cells are grouped by combination. Each opening hides device names, cell details and sensor names. Check before sharing a screenshot. Time since setup uses the creation date of the current data directory. Moving the directory can change that date. Uptime this year counts recorded intervals separately.
 
