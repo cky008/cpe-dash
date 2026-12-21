@@ -590,6 +590,53 @@ describe("maintenance of an encrypted history index", () => {
     } finally { f.cleanup(); target.cleanup(); }
   });
 
+  it("checks a same-size but mismatched history part before publishing or pruning a backup", async () => {
+    const f = history();
+    const target = history();
+    try {
+      await f.add(32);
+      const old = backupDataDir(f.config, { now: () => 10_000 });
+      const file = f.files()[0]!;
+      const size = fs.statSync(file).size;
+      const doc = f.cipher.readJsonFile<{ id: string }>(file)!;
+      f.cipher.writeJsonFile(file, { ...doc, id: "1".repeat(32) });
+      assert.equal(fs.statSync(file).size, size);
+      assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 20_000 }), /history/i);
+      assert.deepEqual(fs.readdirSync(path.dirname(old.dir)), [path.basename(old.dir)]);
+      assert.ok((await runDoctor(f.config, { notices: [] })).some(c => c.level === "error" && c.label.includes(path.basename(file))));
+      restoreDataDir(target.config, old.dir);
+      assert.equal(target.open().load()?.daySlots?.[0]?.dl.max, 32);
+    } finally { f.cleanup(); target.cleanup(); }
+  });
+
+  it("does not prune the only good year archive when its new copy fails to decrypt", () => {
+    const f = history();
+    try {
+      const file = f.config.yearReportsFile;
+      f.cipher.writeJsonFile(file, { version: 1, entries: [] });
+      const old = backupDataDir(f.config, { now: () => 10_000 });
+      fs.writeFileSync(file, "broken");
+      assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 20_000 }));
+      assert.deepEqual(fs.readdirSync(path.dirname(old.dir)), [path.basename(old.dir)]);
+      assert.equal(restoreDataDir(f.config, old.dir).restored.length, 1);
+    } finally { f.cleanup(); }
+  });
+
+  it("reports a malformed history index as damaged in doctor without throwing or changing it", async () => {
+    const f = history();
+    try {
+      await f.add(45);
+      const good = backupDataDir(f.config);
+      const index = f.cipher.readJsonFile<{parts: unknown[]}>(f.filePath)!;
+      f.cipher.writeJsonFile(f.filePath, { ...index, parts: [index.parts[0], index.parts[0]] });
+      const original = fs.readFileSync(f.filePath);
+      assert.ok((await runDoctor(f.config, { notices: [] })).some(c => c.level === "error" && /timeseries.json.*damaged/i.test(c.label)));
+      assert.deepEqual(fs.readFileSync(f.filePath), original);
+      restoreDataDir(f.config, good.dir);
+      assert.equal(f.open().load()?.daySlots?.[0]?.dl.max, 45);
+    } finally { f.cleanup(); }
+  });
+
   it("refuses a partial, duplicate or unreferenced set of parts before making any change", async () => {
     const f = history();
     try {
@@ -631,6 +678,49 @@ describe("maintenance of an encrypted history index", () => {
       assert.equal(fs.readdirSync(dir).length, 6);
       restoreDataDir(f.config, dir);
       assert.equal(f.open().load()?.fineSlots?.[0]?.dl.max, 56);
+    } finally { f.cleanup(); }
+  });
+
+  it("refuses a damaged quarantined index before rekey changes any part or a usable replacement", async () => {
+    for (const corrupt of ["missing", "wrong-id"]) {
+      const f = history();
+      try {
+        await f.add(80);
+        const files = f.files();
+        const newer = { ...f.config, dataEncryptionKey: "after_rotation" };
+        const cipher = new StorageCipher(newer.dataEncryptionKey);
+        const current = f.open(cipher);
+        assert.equal(current.load(), null);
+        const ring = new TimeSeriesRingBuffer();
+        const now = Date.now();
+        ring.journal.event("reads", now);
+        await current.saveSeries(ring, now);
+        const original = fs.readFileSync(f.filePath);
+        const quarantine = fs.readdirSync(f.dataDir).find(s => s.startsWith("timeseries.json.unreadable-"))!;
+        const old = fs.readFileSync(path.join(f.dataDir, quarantine));
+        const first = fs.readFileSync(files[0]!);
+        const broken = files.at(-1)!;
+        if (corrupt === "missing") fs.rmSync(broken);
+        else f.cipher.writeJsonFile(broken, { ...f.cipher.readJsonFile<object>(broken), id: "2".repeat(32) });
+        assert.throws(() => rekeyDataDir(newer, f.config.dataEncryptionKey), /history/i);
+        assert.deepEqual(fs.readFileSync(f.filePath), original);
+        assert.deepEqual(fs.readFileSync(path.join(f.dataDir, quarantine)), old);
+        assert.deepEqual(fs.readFileSync(files[0]!), first);
+        assert.equal(f.open(cipher).load()?.journal?.usageDay.length, 1);
+      } finally { f.cleanup(); }
+    }
+  });
+
+  it("completes a rotation that stopped between two valid immutable parts", async () => {
+    const f = history();
+    try {
+      await f.add(35);
+      const newer = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const cipher = new StorageCipher(newer.dataEncryptionKey);
+      const part = f.files()[0]!;
+      cipher.writeJsonFile(part, f.cipher.readJsonFile(part));
+      assert.ok(rekeyDataDir(newer, f.config.dataEncryptionKey).some(r => r.action === "already-current" && r.name === path.basename(part)));
+      assert.equal(f.open(cipher).load()?.daySlots?.[0]?.dl.max, 35);
     } finally { f.cleanup(); }
   });
 

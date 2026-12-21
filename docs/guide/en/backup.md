@@ -39,7 +39,7 @@ docker exec cpe-dash node dist/cli.js backup
 
 `year-reports.json` stores saved year-in-review reports in a separate encrypted file. Backup, restore and rekey include it. Clearing history, shortening retention or disabling a category leaves existing reports intact. To remove those copies, delete the reports under **Year in review** and check earlier backups and copies kept during restoration.
 
-FengSui stores the history policy and an encrypted index in `timeseries.json`. Its encrypted parts sit beside it as `timeseries.json.part-*`. The backup command uses the current key to read the index and copies the files it names. It retries if the daemon replaces the index during the copy. A missing part fails the backup and keeps earlier backups. **For a manual copy, stop the daemon first and copy the entire directory.**
+FengSui stores the history policy and an encrypted index in `timeseries.json`. Its encrypted parts sit beside it as `timeseries.json.part-*`. The backup command uses the current key to read the index and copies the files it names. It retries if the daemon replaces the index during the copy. Each copied part must decrypt, decompress and match the index. If a part is missing or damaged, the backup stops and earlier copies stay in place. With `--keep`, FengSui also checks the other stores against the current key and supported formats before pruning. **For a manual copy, stop the daemon first and copy the entire directory.**
 
 Back up before upgrading. The first successful save migrates a single history file or the samples in `state.json`. To downgrade, restore the pre-upgrade backup. Earlier releases cannot read the new index. Restore checks that every part belongs to the index and is present before replacing anything. Shorter retention and erasure leave old backups and files set aside by restore intact.
 
@@ -88,7 +88,7 @@ Before restoring, FengSui verifies the manifest, current key, and data format. R
 
 4. Start the daemon: `docker compose start cpe-dash`
 
-Any `*.unreadable-*` files that were quarantined during startup due to mismatched keys are also decrypted using the old key and restored to their original locations during this step.
+FengSui can also recover `*.unreadable-*` files moved aside at startup because of a key mismatch. Before replacing a history index, it verifies every part referenced by the replacement with the current or previous key. A missing, damaged or mismatched part stops the rotation before any store changes. Keep both keys and restore a complete backup if needed.
 
 ## If data cannot be opened
 

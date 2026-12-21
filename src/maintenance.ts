@@ -5,7 +5,7 @@ import path from "node:path";
 import { StorageCipher, assertKnownDataFormat, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
 import { gzipTimeSeries } from "./timeseries-gzip.ts";
 import { YEAR_ARCHIVE_VERSION } from "./year-archive.ts";
-import { HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
+import { type HistoryPart, HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
@@ -20,7 +20,7 @@ type DataConfig = Pick<AppConfig, "stateFile" | "smsFile" | "contactsFile" | "te
 export interface DataFileReport {
   name: string;
   path: string;
-  status: "missing" | "ok" | "plaintext" | "undecryptable" | "too-new";
+  status: "missing" | "ok" | "plaintext" | "undecryptable" | "too-new" | "damaged";
   /** The stored format number (`schemaVersion` of state.json, `format` of settings / audit, `version` elsewhere). */
   format: number | null;
   /** Copies moved aside after a failed decryption (`<name>.unreadable-<ms>`), newest first. */
@@ -78,20 +78,11 @@ function tryRead(cipher: StorageCipher, filePath: string): { ok: true; data: unk
   }
 }
 
-/** A quarantined index can still own the files needed to recover it with the old key. */
-function indexedFiles(index: string, keys: (StorageCipher | null)[], copies = false): string[] {
-  const paths = new Set<string>();
-  const sources = copies ? [...quarantinedCopies(index).map(name => path.join(path.dirname(index), name)), index] : [index];
-  for (const source of sources) {
-    for (const cipher of keys) {
-      if (!cipher) continue;
-      const read = tryRead(cipher, source);
-      if (!read.ok) continue;
-      for (const p of historyParts(read.data)) paths.add(partPath(index, p.id));
-      break;
-    }
-  }
-  return [...paths];
+/** Restore can replace a damaged index. Only retire parts that a readable index identifies. */
+function previousHistoryFiles(index: string, cipher: StorageCipher): string[] {
+  try {
+    return historyParts(cipher.readJsonFile(index)).map(p => partPath(index, p.id));
+  } catch { return []; }
 }
 
 function formatOf(data: unknown, key: string): number | null {
@@ -102,8 +93,15 @@ function formatOf(data: unknown, key: string): number | null {
 
 export function inspectDataFiles(config: DataConfig): DataFileReport[] {
   const cipher = new StorageCipher(config.dataEncryptionKey);
-  const parts = indexedFiles(config.timeseriesFile, [cipher]);
-  return dataFiles(config, parts).map((file) => {
+  const index = tryRead(cipher, config.timeseriesFile);
+  const parts = new Map<string, HistoryPart>();
+  let indexDamaged = false;
+  if (index.ok) {
+    try {
+      for (const p of historyParts(index.data)) parts.set(partPath(config.timeseriesFile, p.id), p);
+    } catch { indexDamaged = true; }
+  }
+  return dataFiles(config, [...parts.keys()]).map((file) => {
     const quarantined = quarantinedCopies(file.path);
     const dir = path.dirname(file.path);
     const quarantinedPlaintext = quarantined.filter((copy) => readPlaintextStore(path.join(dir, copy)) !== null);
@@ -111,10 +109,16 @@ export function inspectDataFiles(config: DataConfig): DataFileReport[] {
     if (!fs.existsSync(file.path)) return { ...base, status: "missing", format: null };
     const plain = readPlaintextStore(file.path);
     if (plain) return { ...base, status: "plaintext", format: formatOf(plain.data, file.formatKey) };
-    const read = tryRead(cipher, file.path);
+    const read = file.path === config.timeseriesFile ? index : tryRead(cipher, file.path);
     if (!read.ok) return { ...base, status: "undecryptable", format: null };
     const format = formatOf(read.data, file.formatKey);
     if (format !== null && format > file.supported) return { ...base, status: "too-new", format };
+    if (file.path === config.timeseriesFile && indexDamaged) return { ...base, status: "damaged", format };
+    const part = parts.get(file.path);
+    if (part) {
+      try { readHistoryPart(file.path, part, cipher, gzipTimeSeries); }
+      catch { return { ...base, status: "damaged", format }; }
+    }
     return { ...base, status: "ok", format };
   });
 }
@@ -248,6 +252,7 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     } else if (file.status === "missing") checks.push({ level: "info", label: `${file.name}: not created yet` });
     else if (file.status === "ok") checks.push({ level: "ok", label: `${file.name}: decrypts with the current key (format ${file.format ?? "?"})` });
     else if (file.status === "plaintext") checks.push({ level: "error", label: `${file.name}: stored without encryption: FengSui moves it aside at its next start`, hint: PLAINTEXT_HINT });
+    else if (file.status === "damaged") checks.push({ level: "error", label: `${file.name}: damaged or mismatched history data`, hint: "restore a complete backup" });
     else if (file.status === "too-new") checks.push({ level: "error", label: `${file.name}: written by a newer FengSui (format ${file.format})`, hint: "run the newer version, or restore a backup" });
     else checks.push({ level: "error", label: `${file.name}: cannot be decrypted with the current DATA_ENCRYPTION_KEY`, hint: "put the old key in FENGSUI_OLD_DATA_KEY and run: cpe-dash rekey" });
     const keyMismatch = file.quarantined.filter((copy) => !file.quarantinedPlaintext.includes(copy));
@@ -332,6 +337,7 @@ export function backupDataDir(
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const files: BackupManifest["files"] = [];
+  const cipher = new StorageCipher(config.dataEncryptionKey);
   const copy = (from: string): string => {
     const name = path.basename(from);
     const target = path.join(dir, name);
@@ -344,10 +350,16 @@ export function backupDataDir(
     for (const file of dataFiles(config)) {
       if (!fs.existsSync(file.path)) continue;
       if (file.path !== config.timeseriesFile) {
-        copy(file.path);
+        const target = copy(file.path);
+        // A raw copy can help recover a store with another key. It must never
+        // displace a usable backup during a retention run.
+        if (opts.keep !== undefined) {
+          const data = cipher.readJsonFile(target);
+          if (!data) throw new Error("Cannot verify a store for backup retention");
+          assertKnownDataFormat(target, formatOf(data, file.formatKey), file.supported);
+        }
         continue;
       }
-      const cipher = new StorageCipher(config.dataEncryptionKey);
       // The daemon may publish a new index and retire old parts while this command copies them.
       // Retry from a fresh index. Never list or prune based on an incomplete backup.
       for (let attempt = 0; ; attempt++) {
@@ -358,7 +370,7 @@ export function backupDataDir(
           assertKnownDataFormat(index, data?.format, TIMESERIES_FORMAT);
           for (const p of historyParts(data)) {
             const target = copy(partPath(file.path, p.id));
-            if (fs.statSync(target).size !== p.bytes) throw new Error("Incomplete history backup");
+            readHistoryPart(target, p, cipher, gzipTimeSeries);
           }
           break;
         } catch (error) {
@@ -454,7 +466,7 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
   return withDataDirectoryLock(config, () => {
     const restored: string[] = [];
     const movedAside: string[] = [];
-    const old = index ? indexedFiles(config.timeseriesFile, [cipher]) : [];
+    const old = index ? previousHistoryFiles(config.timeseriesFile, cipher) : [];
     for (const step of plan) {
       const aside = replaceFile(step.target, cipher, step.data, "before-restore", now);
       if (aside) movedAside.push(path.basename(aside));
@@ -480,6 +492,48 @@ export interface RekeyResult {
   source?: string;
 }
 
+function recoverySource(file: string, old: StorageCipher | null, plaintext: boolean) {
+  for (const copy of quarantinedCopies(file)) {
+    const source = path.join(path.dirname(file), copy);
+    const plain = readPlaintextStore(source);
+    if (plain) {
+      if (plaintext) return { copy, source, data: plain.data, plaintext: true };
+    } else if (old) {
+      const read = tryRead(old, source);
+      if (read.ok && read.data !== null) return { copy, source, data: read.data, plaintext: false };
+    }
+  }
+  return null;
+}
+
+/** Validate the exact index that will be installed, before changing any store. A previous
+ * interrupted rotation can leave different immutable parts readable with different keys. */
+function historyForRekey(index: string, current: StorageCipher, old: StorageCipher | null, plaintext: boolean) {
+  const recover = recoverySource(index, old, plaintext);
+  let data = recover?.data;
+  if (!recover) {
+    const read = tryRead(current, index);
+    const plain = !read.ok && plaintext ? readPlaintextStore(index) : null;
+    if (read.ok) data = read.data;
+    else if (plain) data = plain.data;
+    else if (old) {
+      const previous = tryRead(old, index);
+      if (previous.ok) data = previous.data;
+    }
+  }
+  assertKnownDataFormat(index, formatOf(data, "format"), TIMESERIES_FORMAT);
+  const files = historyParts(data).map(p => {
+    const file = partPath(index, p.id);
+    try { readHistoryPart(file, p, current, gzipTimeSeries); }
+    catch (error) {
+      if (!old) throw error;
+      readHistoryPart(file, p, old, gzipTimeSeries);
+    }
+    return file;
+  });
+  return { files, recover };
+}
+
 /**
  * Re-encrypt the stores under the current `DATA_ENCRYPTION_KEY`. The daemon must be stopped. For
  * each store, a copy moved aside after a key mismatch that opens with the old key is brought back
@@ -492,25 +546,17 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
   const now = (opts.now ?? Date.now)();
   const current = new StorageCipher(config.dataEncryptionKey);
   const old = oldKey ? new StorageCipher(oldKey) : null;
-  return withDataDirectoryLock(config, () =>
-    dataFiles(config, indexedFiles(config.timeseriesFile, [current, old], true)).map((file): RekeyResult => {
+  return withDataDirectoryLock(config, () => {
+    const history = historyForRekey(config.timeseriesFile, current, old, opts.plaintext === true);
+    return dataFiles(config, history.files).map((file): RekeyResult => {
       const name = path.basename(file.path);
-      for (const copy of quarantinedCopies(file.path)) {
-        const copyPath = path.join(path.dirname(file.path), copy);
-        const plain = readPlaintextStore(copyPath);
-        if (plain) {
-          if (!opts.plaintext) continue;
-          replaceFile(file.path, current, plain.data, "replaced", now);
-          // Its content is in place, encrypted (a failed write threw above and kept it): no plain copy stays behind
-          fs.rmSync(copyPath);
-          return { name, action: "recovered", source: copy };
-        }
-        if (!old) continue;
-        const read = tryRead(old, copyPath);
-        if (!read.ok) continue;
-        replaceFile(file.path, current, read.data, "replaced", now);
-        fs.renameSync(copyPath, `${file.path}.recovered-${now}`);
-        return { name, action: "recovered", source: copy };
+      const recovery = file.path === config.timeseriesFile ? history.recover
+        : isHistoryPart(config.timeseriesFile, file.path) ? null : recoverySource(file.path, old, opts.plaintext === true);
+      if (recovery) {
+        replaceFile(file.path, current, recovery.data, "replaced", now);
+        if (recovery.plaintext) fs.rmSync(recovery.source);
+        else fs.renameSync(recovery.source, `${file.path}.recovered-${now}`);
+        return { name, action: "recovered", source: recovery.copy };
       }
       if (!fs.existsSync(file.path)) return { name, action: "missing" };
       const plain = readPlaintextStore(file.path);
@@ -525,6 +571,6 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
       if (!read?.ok) return { name, action: "not-decryptable" };
       current.writeJsonFile(file.path, read.data);
       return { name, action: "rekeyed" };
-    })
-  );
+    });
+  });
 }
