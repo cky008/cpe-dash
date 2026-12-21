@@ -451,6 +451,14 @@ export class DriverRouterSession implements RouterSession {
     const changed = previous.mode !== "unlocked" && before && bandsEdited(previous, before)
       ? { previousChanged: true as const } : {};
     const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode };
+    const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") &&
+      (target.networkMode === null || target.networkMode === "auto");
+    const watched = ctx.guardedCells?.(previous.updatedAtIso);
+    const withCell = (bands: PersistedLockState): PersistedLockState => {
+      if (!widening && !this.#session.independentBands) return bands;
+      const kept = retainedCellLock(write.check, previous, before, watched);
+      return kept && !widening ? { ...kept, lteBands: bands.lteBands, nrBands: bands.nrBands } : kept ?? bands;
+    };
     try {
       await this.#session.setBandLock(requested, write.check);
     } catch (error) {
@@ -463,16 +471,15 @@ export class DriverRouterSession implements RouterSession {
           (Array.isArray(left.nrNsaBands) && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa));
         if (lteChanged || nrChanged) {
           const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
-          const state = driverBandLockState(applied, left, write.check);
+          const state = withCell(driverBandLockState(applied, left, write.check));
           ctx.partlyApplied?.({ state, saved: savedBandSetting(applied, before, true), experimental: true, ...changed });
         }
       }
       throw error;
     }
-    const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") && target.networkMode === null;
-    const retained = widening ? retainedCellLock(write.check, previous, before) : null;
-    const state = retained ?? driverBandLockState({ ...target, lte }, before, write.check);
-    return { state, experimental: true, saved, ...changed };
+    const state = withCell(driverBandLockState({ ...target, lte }, before, write.check));
+    const onlyCells = state.cellLock && widening && target.lte === "all" && target.nr === "all" && write.check.readback === "match";
+    return { state, experimental: true, saved, ...changed, ...(onlyCells ? { onlyCells: true } : {}) };
   }
 
   /**
@@ -557,6 +564,7 @@ export class DriverRouterSession implements RouterSession {
       // Keep that decision even if the switch is enabled after this read.
       const preserveMode = !saved && (!!cells || gateRefuses(this.#ctx.device.writeAccess("networkMode")));
       const prior = request.guardedCells?.retained;
+      const settled = [prior, request.guardedCells?.retainedPeer].filter(cell => cell !== undefined);
       let kept = false;
       const restore: DriverRestore = {
         cells,
@@ -566,7 +574,12 @@ export class DriverRouterSession implements RouterSession {
           if (lock.updatedAtIso !== request.lockUpdatedAtIso) throw new RollbackExpired("lock_changed");
           if (missingLockReadback(lock, state, preserveMode)) throw new RollbackExpired();
           if (changedDriverLock(lock, state, request.guardedCells)) throw new RollbackExpired("lock_changed");
-          if (prior) {
+          if (saved && settled.length) {
+            if (settled.some(cell => !confirmedPeer(cell, state))) throw new RollbackExpired("lock_changed");
+            if (!this.#session.independentBands || (saved.networkMode && saved.networkMode !== state.networkMode)) {
+              throw new PartialRollbackConflict("This command cannot restore bands independently of an earlier cell.");
+            }
+          } else if (prior) {
             const peer = prior.rat === "LTE" ? state.lteCell : state.nrCell;
             if (!peer) throw new RollbackExpired();
             if (peer.locked && (!cells || cells.includes(prior.rat) || scope !== "single-radio")) {
@@ -589,11 +602,19 @@ export class DriverRouterSession implements RouterSession {
             await this.#session.setBandLock({ ...remaining, restore }, write.check);
             verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-            return { outcome: { applied: true, lockState: driverBandLockState(saved, after, write.check) }, restored: true };
+            const lockState = driverBandLockState(saved, after, write.check);
+            if (prior) {
+              if (settled.some(cell => !confirmedPeer(cell, write.check))) {
+                throw new PartialRollbackConflict("The router did not confirm the earlier cell after restoring the bands.");
+              }
+              lockState.mode = "cell_lock";
+              lockState.cellLock = settled.find(cell => cell.rat === watched.cellLock?.rat) ?? prior;
+            }
+            return { outcome: { applied: true, lockState }, restored: true };
           } catch (err) {
             // Only a form rejected before any command can fall back to unlocking.
             if (!(err instanceof CpeControlValidationError) || write.check.endpoints.length) throw err;
-            if (Array.isArray(saved.nr) || Array.isArray(saved.nrNsa) || (saved.nr === null && Array.isArray(current.nrBands)) ||
+            if (settled.length || Array.isArray(saved.nr) || Array.isArray(saved.nrNsa) || (saved.nr === null && Array.isArray(current.nrBands)) ||
                 (saved.nrNsa == null && Array.isArray(current.nrNsaBands)) || (current.networkMode && current.networkMode !== "auto" && saved.networkMode !== "auto")) {
               throw new PartialRollbackConflict("This router cannot restore the selected bands without also clearing a separate setting.");
             }
@@ -826,6 +847,6 @@ function driverBandLockState(target: DriverBandLockTarget | null, before: Driver
   const lte = target?.lte ?? read?.lteBands ?? before?.lteBands ?? "all";
   const nr = target?.nr ?? read?.nrBands ?? before?.nrBands ?? "all";
   const state = genericLockState(lte === "all" ? "all" : [...lte], nr === "all" ? [] : [...nr]);
-  if (Array.isArray(read?.nrNsaBands) && read.nrNsaBands.length) state.mode = "band_lock";
+  if ((Array.isArray(read?.nrNsaBands) && read.nrNsaBands.length) || (target?.networkMode && target.networkMode !== "auto")) state.mode = "band_lock";
   return { ...state, ...evidence };
 }

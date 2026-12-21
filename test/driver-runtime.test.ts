@@ -921,6 +921,131 @@ describe("driver runtime: what an agent is told on another brand's router", () =
 });
 
 describe("driver runtime: the 3-minute rollback of a band lock", () => {
+  for (const [order, restart, manual] of [
+    ["cell", false, false], ["cell", true, false], ["band", false, false], ["band", true, false],
+    ["legacy", true, false], ["auto", false, false], ["cell", false, true], ["band", true, true],
+  ] as const) {
+    it(`watches only the remaining cell after a full band release (${order} first, restart ${restart}, manual ${manual})`, async () => {
+      const dir = tempDir("fengsui-release-");
+      let fx = runtimeFixture({ dir });
+      let clock = Date.now(), probes = 0;
+      const create = () => new WanSelfHeal({ scheduler: fx.core.scheduler, controls: fx.core.controls, monitor: fx.core.monitor,
+        lockRollbackAfterMs: 180_000, reconnectAfterMs: 0, log: () => undefined, now: () => clock,
+        lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+      let heal = create();
+      try {
+        fx.state.modePref = "LTE";
+        fx.state.serving = "none";
+        const snap = await fx.core.monitor.refreshTelemetry();
+        assert.ok(snap);
+        fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        heal.start();
+        const cell = () => fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+        if (order !== "band") await cell();
+        const mixed = await fx.core.controls.lockBands({ lteBands: [3] });
+        if (order === "legacy") fx.stateStore.update({ lockState: { ...mixed, mode: "band_lock", cellLock: null } });
+        if (order === "band") await cell();
+        if (manual) fx.state.lock4g = "1,300,142";
+        const last = await fx.core.controls.lockBands({ lteBands: "all", nrBands: "all", ...(order === "auto" ? { networkMode: "00" } : {}) });
+        const { lteBand, nrBand, nsaBand, modePref, lock4g } = fx.state;
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = runtimeFixture({ dir });
+          Object.assign(fx.state, { lteBand, nrBand, nsaBand, modePref, lock4g });
+          heal = create();
+          heal.start();
+        }
+        fx.state.serving = "none";
+        fx.state.executedCommands.length = 0;
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(last.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+        assert.equal(probes, manual ? 0 : 9);
+        assert.equal(last.cellLock?.pci ?? null, manual ? null : 211);
+        assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref], [lteBand, nrBand, nsaBand, order === "auto" ? "AUTO" : "LTE"]);
+        assert.equal(fx.state.lock4g, manual ? "1,300,142" : "0");
+        assert.deepEqual(fx.state.executedCommands.filter(c => /^AT\+(?:QNWLOCK|QNWPREFCFG)="[^"]+",/.test(c)), manual ? [] : ['AT+QNWLOCK="common/4g",0']);
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const how of ["ordinary", "restart", "manual", "released", "both", "partial"] as const) {
+    it(`restores independent bands beside a proven cell (${how})`, async () => {
+      const dir = tempDir("fengsui-independent-");
+      const errors: string[] = [];
+      let fx = runtimeFixture({ dir, atErrors: errors });
+      let clock = Date.now(), online = true;
+      const create = () => new WanSelfHeal({ scheduler: fx.core.scheduler, controls: fx.core.controls, monitor: fx.core.monitor,
+        lockRollbackAfterMs: 0, reconnectAfterMs: 0, log: () => undefined, now: () => clock,
+        lockProbeFetch: async () => {
+          if (!online) throw new Error("offline");
+          return new Response(null, { status: 204 });
+        } });
+      let heal = create();
+      try {
+        fx.state.serving = "none";
+        const snap = await fx.core.monitor.refreshTelemetry();
+        assert.ok(snap);
+        fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        heal.start();
+        const lte = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+        const prior = how === "both" ? await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 }) : lte;
+        for (const sec of [1, 61, 121]) {
+          clock = Date.parse(prior.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+        assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+        online = false;
+        const apply = () => fx.core.controls.lockBands({ nrBands: [78] });
+        if (how === "partial") {
+          errors.push('AT+QNWPREFCFG="nsa_nr5g_band",');
+          await assert.rejects(apply());
+          errors.length = 0;
+        } else await apply();
+        const lock = fx.core.controls.getPersistedLockState();
+        const { lteBand, nrBand, nsaBand, lock4g, lock5g } = fx.state;
+        assert.deepEqual([nrBand, nsaBand], ["78", how === "partial" ? "28:78" : "78"]);
+        if (how === "restart") {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = runtimeFixture({ dir });
+          Object.assign(fx.state, { lteBand, nrBand, nsaBand, lock4g, lock5g });
+          heal = create();
+          heal.start();
+        }
+        const edited = how === "manual" || how === "released";
+        if (edited) fx.state.lock4g = how === "manual" ? "1,300,142" : "0";
+        const expected = fx.state.lock4g;
+        fx.state.serving = "none";
+        fx.state.executedCommands.length = 0;
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+        assert.deepEqual([fx.state.lock4g, fx.state.lock5g, fx.state.lteBand], [expected, lock5g, lteBand]);
+        assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], edited ? ["78", "78"] : ["41:78", "28:78"]);
+        assert.ok(!fx.state.executedCommands.some(c => /^AT\+QNWLOCK="[^"]+",/.test(c)));
+        if (!edited) assert.deepEqual(fx.core.controls.getPersistedLockState().cellLock, prior.cellLock);
+        if (how === "both") assert.deepEqual(fx.stateStore.getState().selfHealLockWatch?.settledPeer, lte.cellLock);
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  it("protects a restrictive network mode even when both band lists are open", async () => {
+    const fx = runtimeFixture();
+    try {
+      const net = safetyNet(fx);
+      const before = [fx.state.modePref, fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand];
+      const lock = await fx.core.controls.lockBands({ lteBands: "all", nrBands: "all", networkMode: "08" });
+      assert.equal(fx.state.modePref, "NR5G");
+      await net.downAfter(lock, 3);
+      assert.deepEqual([fx.state.modePref, fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand], before);
+      assert.ok(net.rolledBack());
+    } finally { await fx.cleanup(); }
+  });
+
   for (const [manual, widen] of [[true, false], [true, true], [false, false], [false, true]] as const) {
     it(`honors the LTE owner between locks when NR is ${widen ? "released" : "restricted"} and LTE is ${manual ? "changed" : "untouched"}`, async () => {
       const fx = runtimeFixture();

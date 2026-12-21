@@ -183,9 +183,10 @@ export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "ba
 /** Widening a band selection need not clear a cell lock. Keep the original
  * target unless the readings prove otherwise. A temporarily missing field
  * must still be checked before the watch can release that cell. */
-export function retainedCellLock(check: WriteCheck, previous: PersistedLockState, before: DriverLockState | null): PersistedLockState | null {
-  const target = previous.cellLock;
-  if (previous.mode !== "cell_lock" || !target) return null;
+export function retainedCellLock(check: WriteCheck, previous: PersistedLockState, before: DriverLockState | null, watched?: RollbackRequest["guardedCells"]): PersistedLockState | null {
+  // Older mixed watches named the target in the watch but not the band state.
+  const target = previous.cellLock ?? watched?.LTE ?? watched?.NR;
+  if (!target) return null;
   const key = target.rat === "LTE" ? "lteCell" : "nrCell";
   const required = previous.bandReadback?.cellFields?.[key];
   for (const reading of [before, configuredLocks.get(check)]) {
@@ -204,7 +205,7 @@ export function retainedCellLock(check: WriteCheck, previous: PersistedLockState
       if (fields) bandReadback.cellFields[side] = [...new Set([...fields, ...(bandReadback.cellFields[side] ?? [])])];
     }
   }
-  return { ...previous, ...(bandReadback ? { bandReadback } : {}), updatedAtIso: new Date().toISOString() };
+  return { ...previous, mode: "cell_lock", cellLock: target, ...(bandReadback ? { bandReadback } : {}), updatedAtIso: new Date().toISOString() };
 }
 
 /** Require only fields the driver previously reported. An explicit unlock is a
@@ -269,8 +270,9 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
   for (const rat of ["LTE", "NR"] as const) {
     const cell = rat === "LTE" ? current.lteCell : current.nrCell;
     if (!cell?.locked || target?.rat === rat) continue;
-    if (watched?.retained?.rat === rat) {
-      if (!confirmedPeer(watched.retained, current)) return true;
+    const kept = watched?.retained?.rat === rat ? watched.retained : watched?.retainedPeer;
+    if (kept?.rat === rat) {
+      if (!confirmedPeer(kept, current)) return true;
       continue;
     }
     const prior = watched?.[rat];

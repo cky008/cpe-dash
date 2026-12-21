@@ -85,6 +85,8 @@ export interface ExperimentalLockChange {
   cell?: boolean;
   /** A band request that only takes locks off (every band it names is "all"): it carries an open watch on, and opens none. */
   widensOnly?: boolean;
+  /** Both band lists are open again. Only cells from this watch can remain targets. */
+  onlyCells?: true;
   /** A setting changed outside this sequence. Do not recover from the earlier snapshot. */
   previousChanged?: true;
   /** A later command replaced or released these radios' previous cell locks. */
@@ -176,7 +178,7 @@ export class CpeControlService {
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
-    const { state, experimental, saved, previousChanged, clearedCells } = await this.#backend.lockBands(
+    const { state, experimental, saved, previousChanged, clearedCells, onlyCells } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => {
@@ -206,7 +208,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(onlyCells ? { onlyCells } : {}), ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -607,8 +609,10 @@ export class CpeControlService {
   #commitLockState(state: PersistedLockState, text: { zh: string; en: string }, recovered = false): ControlSummary {
     // A successful rollback may restore a narrower mask or leave a band lock
     // beside a released cell. Persist its settled timestamp with the state.
+    const prior = recovered && state.cellLock ? this.#guardedCells(this.getPersistedLockState().updatedAtIso) : undefined;
+    const peer = [prior?.retained, prior?.retainedPeer].find(c => c && c.rat !== state.cellLock?.rat);
     this.stateStore.update({ lockState: state, ...(recovered && state.mode !== "unlocked" ? {
-      selfHealLockWatch: { lockUpdatedAtIso: state.updatedAtIso, settled: true },
+      selfHealLockWatch: { lockUpdatedAtIso: state.updatedAtIso, settled: true, ...(peer ? { settledPeer: peer } : {}) },
     } : {}) });
     void this.stateStore.flushAsync().catch(() => undefined);
     return { ...text, lockState: state };

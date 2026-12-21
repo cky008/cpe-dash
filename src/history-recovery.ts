@@ -3,7 +3,7 @@ import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 
 /** Reconstruct only fields that the independent hours actually measured.
  * Device identities, detailed cell data and cycle boundaries exist only in
- * the damaged day. Never copy them forward from the discarded clock. */
+ * the original day. Never infer them after expiry or a clock correction. */
 export function recoverDay(day: HistoryDay, hours: HistoryPeriod[]): HistoryDay {
   const result: HistoryDay = {
     epochMs: day.epochMs, date: day.date, hour: 0, truncated: true,

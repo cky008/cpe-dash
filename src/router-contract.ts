@@ -127,6 +127,8 @@ export interface LockOutcome {
 }
 
 export interface BandLockOutcome extends LockOutcome {
+  /** The command demonstrably released both band masks while leaving a cell. */
+  onlyCells?: true;
   /** The band setting the router had right before the lock (`null`: none to write back), what that undo writes back. */
   saved: SavedBandSetting | null;
 }

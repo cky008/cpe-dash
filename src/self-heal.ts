@@ -391,7 +391,8 @@ export class WanSelfHeal {
     this.#bindChange(true);
     // Releasing bands cannot turn a superseded cell-only watch into
     // permission to clear every remaining band and the network mode.
-    if (change.widensOnly && this.#lockWatch?.kind === "cell") {
+    const retainedCell = change.widensOnly && (this.#lockWatch?.kind === "cell" || change.onlyCells);
+    if (retainedCell && this.#lockWatch) {
       const prior = watchRecordFor(this.scheduler.stateStore.getState().selfHealLockWatch, this.#lockWatch.lockUpdatedAtIso);
       if (change.previousChanged || change.lock.mode !== "cell_lock" || !retainsGuardedCell(prior, change.lock.cellLock)) {
         this.#settleRetainedLock(change.lock);
@@ -400,7 +401,6 @@ export class WanSelfHeal {
     }
     const appliedMs = Date.parse(change.lock.updatedAtIso);
     const at = Number.isFinite(appliedMs) ? appliedMs : this.#now();
-    const retainedCell = change.widensOnly && change.lock.mode === "cell_lock" && this.#lockWatch?.kind === "cell";
     // A replacement made outside FengSui ends the old recovery chain.
     // The following restriction may start a fresh watch from its own snapshot.
     if (change.previousChanged && this.#lockWatch) this.#setWatch(null);
@@ -412,7 +412,7 @@ export class WanSelfHeal {
       const bothBands = open.kind !== "cell" && kind === "band";
       const restore = bothBands && open.restore !== null && (change.widensOnly || change.saved !== null) ? mergeSaved(open.restore, change.saved) : null;
       // Mixed kinds, or nothing saved: every lock comes off ("band"); two cell locks: the cell locks only
-      const merged = bothBands || open.kind !== kind ? ("band" as const) : kind;
+      const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
       this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells });
@@ -853,6 +853,9 @@ export class WanSelfHeal {
         ? { lockUpdatedAtIso: settledAt, settled: true }
         : null;
     const stored = this.scheduler.stateStore.getState().selfHealLockWatch;
+    if (record?.settled && stored?.settled && stored.lockUpdatedAtIso === settledAt && stored.settledPeer) {
+      record.settledPeer = stored.settledPeer;
+    }
     if (record?.settled && (retained || (options.confirmed && stored?.guard && stored.lockUpdatedAtIso === settledAt) ||
         (retainedAt && ended && stored?.lockUpdatedAtIso === ended.lockUpdatedAtIso))) {
       // The public lock state names the most recent cell only. Keep the
