@@ -1004,11 +1004,35 @@ describe("the console in a browser", () => {
       const get = (k: string) => `document.querySelector('#scheduleDialog [data-schedule="${k}"]')`;
       await page.waitUntil(get("device"), "current device picker");
       assert.match(await page.evaluate<string>("document.getElementById('scheduleDialog').textContent"), /Retired device/);
+      const retired = await page.evaluate<string>("document.querySelector('#scheduleDialog article').textContent");
+      assert.match(retired, /Originally scheduled to end/i);
+      assert.doesNotMatch(retired, /Restore the original entry at/i);
       for (const [k,v] of [["device", macAddress], ["kind", "bedtime"]] as const) {
         await page.evaluate(`(() => {const e=${get(k)};e.value=${literal(v)};e.dispatchEvent(new Event('change'));return true;})()`);
         assert.equal(await page.evaluate<boolean>(get("save") + ".disabled"), false, v);
       }
     } finally { await d.close(); }
+  });
+
+  it("disables native bedtime when the router has no free time windows", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe!;
+      cpe.router.timeRules.max = cpe.router.timeRules.rules.length;
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d, PHONE);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      await page.click("#accessDialog [data-action=open-schedules]");
+      const get = (k: string) => `document.querySelector('#scheduleDialog [data-schedule="${k}"]')`;
+      await page.waitUntil(get("device"), "current device picker");
+      for (const [k,v] of [["device", "02:00:5E:10:00:03"], ["kind", "bedtime"]] as const) {
+        await page.evaluate(`(() => {const e=${get(k)};e.value=${literal(v)};e.dispatchEvent(new Event('change'));return true;})()`);
+      }
+      assert.equal(await page.evaluate<boolean>(get("save") + ".disabled"), true);
+      assert.match(await page.evaluate<string>("document.getElementById('scheduleDialog').textContent"), /time table is full/);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await closeDialogs(page); await d.close(); }
   });
 
   it("previews a Wi-Fi pause on a phone, restores it, and sends a daily bedtime to the router", async () => {
@@ -1141,6 +1165,10 @@ describe("the console in a browser", () => {
       await page.waitUntil(`!!${read("device")}`, "device picker");
       await change("device", "02:00:5E:10:00:04");
       assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`), "router hours take priority");
+      await change("kind", "bedtime");
+      assert.match(await page.evaluate<string>("document.getElementById('scheduleDialog').textContent"), /Overlaps.*07:00–21:30/);
+      assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`));
+      await change("kind", "pause");
       await change("device", target);
       assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`), "already blocked");
       await change("kind", "grant");
@@ -1157,6 +1185,7 @@ describe("the console in a browser", () => {
         await page.click("#scheduleDialog [data-schedule=forget]");
         await page.waitUntil(isOpen("confirmDialog"), "forget confirmation");
         assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /leave the router as it is/i);
+        assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /restrict access again manually/i);
         await page.click("#confirm" + decision);
         await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
         if (decision === "Cancel") await page.waitUntil(`${read("forget")}?.disabled === false`, "grant still listed");
@@ -1552,6 +1581,10 @@ describe("the console in a browser", () => {
       await until(() => cpe.router.firewallList.rows.length === 1, "one firewall entry");
       assert.equal(cpe.router.firewall.macFilter, 0, "editing a list never flips the switch");
       await page.waitUntil("document.querySelector('#toasts').textContent.includes('not in effect')", "saved but still off");
+      await page.waitUntil(row("studio-mac") + "?.textContent.includes('List inactive')", "entry visible");
+      const inactive = await page.evaluate<string>(row("studio-mac") + ".textContent");
+      assert.match(inactive, /On the deny list/i);
+      assert.doesNotMatch(inactive, /Restricted by the firewall list/);
       assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#toasts').textContent"), /15 s/);
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
       await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('studio-mac')", "firewall list");

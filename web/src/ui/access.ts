@@ -311,7 +311,7 @@ export const topologyAccess = {
     );
     button.disabled = reason !== null && !blocked;
     button.addEventListener("click", () => runBusy(button, () => confirmDeviceAccess(ctx, host, blocked ? "unblock" : "block")));
-    return h("td", { class: "text-right" }, button, fw && enforcement(ctx) !== "on" ? h("div", { class: "text-xs text-warning" }, blocked ? t("fw_listed") + " · " : null, t(enforcement(ctx) === "off" ? "fw_paused" : "fw_unknown")) : null);
+    return h("td", { class: "text-right" }, button, fw && enforcement(ctx) !== "on" ? h("div", { class: "text-xs text-warning" }, blocked ? t(f?.policy === "allow" ? "fw_unlisted" : "fw_listed") + " · " : null, t(enforcement(ctx) === "off" ? "fw_paused" : "fw_unknown")) : null);
   },
 };
 

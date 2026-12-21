@@ -80,7 +80,10 @@ export function openSchedules(ctx: AppContext): void {
     const end = async (action: "cancel" | "forget") => {
       const currentRouter = sameRouter(ctx);
       const forget = action === "forget";
-      if (!await ctx.confirm({ title: t(action), body: [name, summary, changeText(job), t(forget ? "leave" : "restore")],
+      const body = [name, summary, changeText(job), t(forget ? "leave" : "restore")];
+      if (forget && (pending || issue)) body.push(t("leave_check"));
+      else if (forget && applied) body.push(t(timing.kind === "grant" ? "leave_grant" : "leave_pause"));
+      if (!await ctx.confirm({ title: t(action), body,
         confirmLabel: t(action), tone: forget ? "error" : "warning" }) || closed) return;
       const result = await ctx.api.changeAccessSchedule({ action, id: job.id });
       if (closed || !currentRouter()) return;
@@ -90,7 +93,7 @@ export function openSchedules(ctx: AppContext): void {
     return h("article", { class: "rounded-xl bg-base-200/60 p-3 space-y-1 text-sm break-words" },
       h("div", { class: "font-semibold" }, name),
       h("div", {}, summary), h("div", {}, changeText(job)),
-      "minutes" in timing && !ending ? h("p", { class: "text-xs muted" }, t("until", { time: stamp(job.createdAt + timing.minutes * 60_000) })) : null,
+      "minutes" in timing && !ending ? h("p", { class: "text-xs muted" }, t(issue ? "scheduled_end" : "until", { time: stamp(job.createdAt + timing.minutes * 60_000) })) : null,
       h("p", { class: issue ? "text-warning" : "text-primary" }, status),
       h("div", { class: "flex flex-wrap justify-end gap-1" }, button("forget", t("forget"), () => end("forget")),
         issue === "connection" && (applied || pending) ? null : button("cancel", t("cancel"), () => end("cancel"), true)));
@@ -153,8 +156,15 @@ export function openSchedules(ctx: AppContext): void {
       : !weekMask.includes("1") || !startTime || !endTime || startTime === endTime) problem = "minutes" in timing ? t("minutes") : t("invalid");
     else if (rule) {
       if (!canWrite(scheduler, "accessControl")) problem = t("no_write");
-      else if (findTimeRuleConflicts(ac.timeRules.rules, rule).length || ac.timeRules.rules.some(r => r.enabled &&
-        r.devices.some(d => normalizeMac(d.macAddress) === mac))) problem = t("check");
+      else if (ac.timeRules.rules.length >= ac.timeRules.maxRules) problem = ctx.words.accessErrors.RULES_FULL;
+      else {
+        const clashes = findTimeRuleConflicts(ac.timeRules.rules, rule);
+        if (clashes.length) {
+          const list = clashes.map(r => formatWeekMask(r.weekMask, ctx.tr.locale) + " " + r.startTime + "–" + r.endTime +
+            (r.endTime < r.startTime ? a.overnight_marker : "")).join(a.conflict_separator);
+          problem = interpolate(a.conflict, { list });
+        } else if (ac.timeRules.rules.some(r => r.enabled && r.devices.some(d => normalizeMac(d.macAddress) === mac))) problem = t("check");
+      }
       lines.push(t("native", { days: formatWeekMask(rule.weekMask, ctx.tr.locale), range: rule.startTime + "–" + rule.endTime }));
       lines.push(t("review_active"));
     } else if (target) {
