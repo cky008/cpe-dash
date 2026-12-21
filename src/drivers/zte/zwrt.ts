@@ -15,7 +15,7 @@ import { carrierOf, carriersFromRows, servingModeOf } from "../cells.ts";
 import { zwrtNeighbors } from "./neighbors.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "../login.ts";
-import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
+import { RollbackExpired, acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
 import { settleSmsListing, storedIndices, textOfUcs2Hex, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
@@ -681,6 +681,8 @@ class ZwrtSession implements DriverSessionHandle {
     restore?.recheck(before);
     const cells = restore?.cells;
     if (restore && !cells) protectNsa(before);
+    // Without a reading, do not report an unsent LTE unlock or use the shared NR reset.
+    if ((cells?.includes("LTE") && !before.lteCell) || (cells?.includes("NR") && !before.nrCell)) throw new RollbackExpired();
     if (cells?.includes("NR")) {
       // The only documented NR release also resets every band list.
       if (before.lteBands !== "all" || before.nrBands !== "all" || (before.nrNsaBands !== undefined && before.nrNsaBands !== "all")) {

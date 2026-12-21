@@ -1017,22 +1017,22 @@ class ZteGoformSession implements DriverSessionHandle {
    * One write: a fresh `RD`, then the form with its `AD` (on the `reqproc` firmware a fresh token,
    * then the form with it as `CSRFToken`); the router must answer `success`.
    */
-  async #post(check: WriteCheck | null, goformId: string, fields: Form): Promise<void> {
-    const answer = await this.#send(check, goformId, fields);
+  async #post(check: WriteCheck | null, goformId: string, fields: Form, prepared?: [string, string]): Promise<void> {
+    const answer = await this.#send(check, goformId, fields, prepared);
     if (!accepted(answer)) throw new CpeApiError(answerCode(answer), `${goformId} refused`);
   }
 
-  /** The same write, handing back what the router answered (a PIN the card refuses is an answer, not an error). */
-  async #send(check: WriteCheck | null, goformId: string, fields: Form): Promise<unknown> {
+  async #signature(goformId: string): Promise<[string, string]> {
     this.#guard();
-    let signature: [string, string];
-    if (this.#hash === "csrf") {
-      signature = ["CSRFToken", await zteCsrfToken(this.#http)];
-    } else {
-      const rd = textOf((await getCmd(this.#http, ["RD"], false, this.#at))["RD"]);
-      if (rd === null) throw new CpeAnswerFormatError(`${goformId}: the router handed out no RD`);
-      signature = ["AD", zteActionDigest(this.#hash, this.#version, rd)];
-    }
+    if (this.#hash === "csrf") return ["CSRFToken", await zteCsrfToken(this.#http)];
+    const rd = textOf((await getCmd(this.#http, ["RD"], false, this.#at))["RD"]);
+    if (rd === null) throw new CpeAnswerFormatError(`${goformId}: the router handed out no RD`);
+    return ["AD", zteActionDigest(this.#hash, this.#version, rd)];
+  }
+
+  /** The same write, handing back what the router answered (a PIN the card refuses is an answer, not an error). */
+  async #send(check: WriteCheck | null, goformId: string, fields: Form, prepared?: [string, string]): Promise<unknown> {
+    const signature = prepared ?? await this.#signature(goformId);
     if (check) noteSent(check, FAMILY, goformId, goformId === "DEVELOPER_OPTION_LOGIN");
     return (await setCmd(this.#http, [["isTest", "false"], ["goformId", goformId], ...fields, signature], this.#at))["result"];
   }
@@ -1112,8 +1112,14 @@ class ZteGoformSession implements DriverSessionHandle {
       }
     }
     // The mode goes back to automatic only when it is known to be something else
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
-    if (resetMode) await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", this.#bearer("auto")]]);
+    let resetMode = false;
+    if (!cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode()) {
+      // The owner may disable the independent mode change while we wait for this form.
+      const id = "SET_BEARER_PREFERENCE";
+      const signature = await this.#signature(id);
+      resetMode = canResetMode();
+      if (resetMode) await this.#post(check, id, [["BearerPreference", this.#bearer("auto")]], signature);
+    }
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
 

@@ -332,8 +332,8 @@ class TozedSession implements DriverSessionHandle {
     return textOf((await call(this.#http, this.#sid, 233, "GET").catch((): Record<string, unknown> => ({})))["token"]) ?? "";
   }
 
-  async #post(check: WriteCheck, cmd: number, params: Record<string, unknown>): Promise<Record<string, unknown>> {
-    const token = await this.#writeToken();
+  async #post(check: WriteCheck, cmd: number, params: Record<string, unknown>, prepared?: string): Promise<Record<string, unknown>> {
+    const token = prepared ?? await this.#writeToken();
     noteSent(check, FAMILY, params["subcmd"] === undefined ? `cmd${cmd}` : `cmd${cmd}.${String(params["subcmd"])}`);
     const answer = await call(this.#http, this.#sid, cmd, "POST", { token, ...params });
     requireSuccess(answer, cmd);
@@ -421,8 +421,12 @@ class TozedSession implements DriverSessionHandle {
       await this.#post(check, 160, { nr_lock_sw: "0", nr_lock_freq: "", nr_lock_pci: "", subcmd: 1 });
       acceptedLockStep(check, "nrCell");
     }
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
-    if (resetMode) await this.#post(check, 218, { ...MODES.auto });
+    let resetMode = false;
+    if (!cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode()) {
+      const token = await this.#writeToken();
+      resetMode = canResetMode();
+      if (resetMode) await this.#post(check, 218, { ...MODES.auto }, token);
+    }
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
 

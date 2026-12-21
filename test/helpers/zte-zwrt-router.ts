@@ -23,6 +23,8 @@ export interface ZwrtCall {
 }
 
 export interface ZwrtRouterOptions {
+  /** The modem accepts cell locks, but no status field for this radio reaches its web interface. */
+  omitCell?: "LTE" | "NR";
   bandDefaults?: { lte: string; nr: string; nsa?: string };
   neighborResults?: { lte?: unknown; nr?: unknown };
   cpuTemp?: unknown;
@@ -213,7 +215,11 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       }
       return reply(null, 3);
     }
-    if (method === "nwinfo_get_netinfo") return reply(netinfo);
+    if (method === "nwinfo_get_netinfo") {
+      const reading = { ...netinfo };
+      if (opts.omitCell) delete reading[opts.omitCell === "LTE" ? "lock_lte_cell" : "lock_nr_cell"];
+      return reply(reading);
+    }
     if (method === "nwinfo_get_lte_nbr_contents" && opts.neighborResults?.lte) return reply(opts.neighborResults.lte);
     if (method === "nwinfo_get_nr5g_nbr_contents" && opts.neighborResults?.nr) return reply(opts.neighborResults.nr);
     if (object === "system" && method === "info") return opts.uptimeSec === undefined ? reply(null, 6) : reply({ uptime: opts.uptimeSec, memory: { total: 1000, free: 250 } });

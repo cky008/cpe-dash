@@ -1903,6 +1903,51 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     } finally { await fx.cleanup(); }
   });
 
+  for (const reqproc of [false, true]) {
+    it(`honors a disabled mode switch while preparing the optional ZTE unlock form (reqproc=${reqproc})`, async () => {
+      const z = zteRouter({ reqproc });
+      z.state.values["net_select"] = "Only_LTE";
+      z.state.values["lte_band_lock"] = "0x4";
+      const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD,
+        fetchImpl: async (input, init) => {
+          const res = await z.mock.fetchImpl(input, init);
+          if (z.state.posts.some(p => p.goformId === "BAND_SELECT") &&
+            new URL(String(input)).searchParams.get("cmd") === (reqproc ? "get_token" : "RD")) {
+            fx.core.scheduler.device.setDisabledWrites([{ model: reqproc ? "CPE_NV8645" : "MC888", feature: "networkMode" }]);
+          }
+          return res;
+        } });
+      try {
+        await fx.core.controls.unlockAllLocks();
+        assert.equal(fx.core.scheduler.device.writeAccess("networkMode"), "disabled");
+        assert.equal(z.state.values["net_select"], "Only_LTE");
+        assert.ok(!z.state.posts.some(p => p.goformId === "SET_BEARER_PREFERENCE"));
+        assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("honors a disabled mode switch while preparing the optional Tozed unlock form", async () => {
+    const z = tozedRouter();
+    z.state[218] = { networkMode: "3", mode5g: "0" };
+    z.state[161] = { ...z.state[161], band_4g_switch: "1", band_4g_mask: "4" };
+    const fx = runtimeFixture({ family: "tozed", url: TOZED_URL, username: "admin", password: TOZED_PASSWORD,
+      fetchImpl: async (input, init) => {
+        const res = await z.mock.fetchImpl(input, init);
+        if (z.posts.some(row => row["cmd"] === 161) && String(init?.body).includes('"cmd":233')) {
+          fx.core.scheduler.device.setDisabledWrites([{ model: "VN007+", feature: "networkMode" }]);
+        }
+        return res;
+      } });
+    try {
+      await fx.core.controls.unlockAllLocks();
+      assert.equal(fx.core.scheduler.device.writeAccess("networkMode"), "disabled");
+      assert.deepEqual(z.state[218], { networkMode: "3", mode5g: "0" });
+      assert.ok(!z.posts.some(row => row["cmd"] === 218));
+      assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+    } finally { await fx.cleanup(); }
+  });
+
   it("keeps the ZTE bearer setting when the separate mode switch is off", async () => {
     const zte = zteRouter();
     const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
@@ -1927,6 +1972,22 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         "AT+QNWPREFCFG/nr5g_band", "AT+QNWPREFCFG/nsa_nr5g_band", "AT+QNWPREFCFG/nr5g_disable_mode", "AT+QNWPREFCFG/mode_pref"].map(n => `openwrt:${n}`));
     } finally { await fx.cleanup(); }
   });
+
+  for (const rat of ["LTE", "NR"] as const) {
+    it(`does not claim a zWRT ${rat} rollback or reset every band if the lock is never reported`, async () => {
+      const z = zwrtRouter({ omitCell: rat });
+      const fx = runtimeFixture({ family: "zte-zwrt", url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD, fetchImpl: z.mock.fetchImpl });
+      const net = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = await fx.core.controls.lockCell(rat === "LTE" ? { rat, band: 1, arfcn: 300, pci: 211 } : { rat, band: 78, arfcn: 650000, pci: 142 });
+        await net.downAfter(lock, 3);
+        assert.equal(net.rolledBack(), "");
+        assert.equal(fx.core.controls.getPersistedLockState().cellLock?.rat, rat);
+        assert.equal(z.calls.filter(c => /^nwinfo_(lock|reset)/.test(c.method)).length, 1);
+        assert.equal(z.netinfo[rat === "LTE" ? "lock_lte_cell" : "lock_nr_cell"], rat === "LTE" ? "211,300" : "142,650000,78");
+      } finally { await fx.cleanup(); }
+    });
+  }
 
   it("keeps a secondary radio selection on a zWRT router during a targeted cell release", async () => {
     for (const rat of ["LTE", "NR"] as const) {
