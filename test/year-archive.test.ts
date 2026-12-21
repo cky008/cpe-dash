@@ -33,6 +33,54 @@ function fixture(demo = false) {
 }
 
 describe("frozen local year reports", () => {
+  it("opens a calendar view without saving, including last year in January and today in February", () => {
+    const { archive, monitor, timeseries, filePath } = fixture();
+    const first = new Date(2027, 0, 1).getTime(), jan = first + 70000, feb = new Date(2027, 1, 1, 12).getTime();
+    timeseries.journal.event("received", first - 200, 8);
+    timeseries.journal.event("received", first + 100, 4);
+    const previous = archive.preview(monitor, "auto", jan);
+    assert.deepEqual(previous.calendar, { currentYear: 2027, years: [2027, 2026] });
+    assert.equal(previous.report.year, 2026);
+    assert.equal(previous.report.messages?.received, 8);
+    assert.equal(previous.report.throughMs, first - 1);
+    assert.equal(previous.report.through, "2026-12-31");
+    assert.equal(archive.preview(monitor, 2027, jan).report.messages?.received, 4);
+    timeseries.journal.event("received", feb - 100, 7);
+    const today = archive.preview(monitor, "auto", feb);
+    assert.equal(today.report.year, 2027);
+    assert.equal(today.report.through, "2027-02-01");
+    assert.equal(today.report.generatedAtMs, feb);
+    assert.equal(today.report.messages?.received, 11);
+    assert.deepEqual(archive.list(), []);
+    assert.equal(fs.existsSync(filePath), false);
+    for (const year of [NaN, 2028, 2026.1, 101, Infinity]) assert.throws(() => archive.preview(monitor, year, feb), /year/i);
+  });
+
+  it("lists a year once, freezes older retained data on demand and keeps copies after rolling history expires", async () => {
+    const { archive, monitor, timeseries, open } = fixture();
+    const old = new Date(2024, 1, 29, 22).getTime();
+    const t = new Date(2026, 11, 6, 12).getTime();
+    timeseries.journal.event("sent", old, 5);
+    const first = await archive.capture(monitor, t, 2024);
+    const second = await archive.capture(monitor, t + 5, 2024);
+    const view = archive.preview(monitor, "auto", t + 6);
+    assert.equal(view.report.year, 2026);
+    assert.deepEqual(view.calendar.years, [2026, 2024]);
+    assert.deepEqual(archive.list(), [second, first]);
+    assert.equal(archive.get(first.id)?.messages?.sent, 5);
+    assert.equal(archive.get(first.id)?.through, "2024-12-31");
+    const later = new Date(2038, 3, 5).getTime();
+    const loaded = open();
+    loaded.load();
+    const empty = loaded.preview(monitor, 2024, later);
+    assert.deepEqual(empty.calendar.years, [2038, 2024]);
+    assert.equal(empty.report.firstDay, null);
+    assert.equal(loaded.get(second.id)?.messages?.sent, 5);
+    await assert.rejects(loaded.capture(monitor, later, 2024), /year/i);
+    assert.deepEqual(loaded.list(), [second, first]);
+    assert.ok(!loaded.preview(monitor, "auto", old - 1).calendar.years.some(y => y > 2024));
+  });
+
   it("freezes the preceding local year in January without borrowing this year's readings or timestamps", async () => {
     const { archive, monitor, timeseries, open } = fixture();
     const start = new Date(2027, 0, 1).getTime(), at = start + 600_000;
@@ -59,7 +107,7 @@ describe("frozen local year reports", () => {
     assert.ok(stored.get(current.id)?.traffic?.current);
   });
 
-  it("refuses an older or future report year before reading the journal or adding an archive entry", async () => {
+  it("refuses a past year without retained data, an invalid year or a future year without saving", async () => {
     const { archive, monitor, now } = fixture();
     for (const year of [2024, 2027, 2025.5, NaN]) await assert.rejects(archive.capture(monitor, now, year), /year/i);
     assert.deepEqual(archive.list(), []);

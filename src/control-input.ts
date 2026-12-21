@@ -231,16 +231,25 @@ function readQueryInt(raw: unknown): number | undefined {
   return n;
 }
 
-/** List saved reports or select one, optionally for the hourly detail of a local calendar date. */
-export function readYearQuery(args: Args): { id?: string; date?: string } {
-  const id = args["id"], date = args["date"];
-  if (Object.keys(args).some(k => k !== "id" && k !== "date")) throw new CpeControlValidationError("Unknown year report parameter.");
-  if (id === undefined && date === undefined) return {};
-  if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new CpeControlValidationError("Select a saved year report.");
-  if (date === undefined) return { id };
+/** Read a live calendar year or a saved copy. With no selector, list the saved copies. */
+export function readYearQuery(args: Args): { id?: string; year?: number | "auto"; date?: string } {
+  const id = args["id"], date = args["date"], year = args["year"];
+  if (Object.keys(args).some(k => k !== "id" && k !== "date" && k !== "year")) throw new CpeControlValidationError("Unknown year report parameter.");
+  if (id === undefined && date === undefined && year === undefined) return {};
+  let selection: { id: string } | { year: number | "auto" };
+  if (year !== undefined) {
+    if (id !== undefined || typeof year !== "string" || (year !== "auto" && !/^[1-9]\d{3}$/.test(year))) {
+      throw new CpeControlValidationError("Select one calendar year or one saved report.");
+    }
+    selection = { year: year === "auto" ? year : Number(year) };
+  } else {
+    if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new CpeControlValidationError("Select a saved year report.");
+    selection = { id };
+  }
+  if (date === undefined) return selection;
   if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
     new Date(date).toISOString().slice(0, 10) !== date) throw new CpeControlValidationError("Use a calendar date in YYYY-MM-DD.");
-  return { id, date };
+  return { ...selection, date };
 }
 
 /** `GET /api/timeseries?preset=&fromMs=&toMs=&bucketMs=&maxPoints=`. */

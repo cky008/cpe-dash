@@ -972,6 +972,38 @@ describe("console-owned access schedules", () => {
 describe("year reports in the console, REST and MCP", () => {
   const write = "/api/console/year-reports", read = "/api/year-reports";
   const token = "legacy_full_token";
+  it("reads a calendar year from local history without creating, changing or deleting reports", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const list = async (q: string) => {
+        const res = await fx.get(read + q, { cookie });
+        assert.equal(res.status, 200);
+        return (await res.json()) as YearReportResponse;
+      };
+      const now = new Date();
+      const year = now.getFullYear();
+      const previous = await list("?year=" + String(year - 1));
+      assert.equal(previous.report?.through, `${year - 1}-12-31`);
+      assert.equal(previous.calendar?.currentYear, year);
+      assert.equal((await list("?year=auto")).report?.year, now.getMonth() === 0 ? year - 1 : year);
+      fx.stack.timeseries.journal.event("received", now.getTime(), 4);
+      const current = await list("?year=" + String(year));
+      assert.equal(current.report?.through, calendarDate(now));
+      assert.equal(current.report?.messages?.received, 4);
+      fx.stack.timeseries.journal.event("received", now.getTime(), 3);
+      assert.equal((await list("?year=" + String(year))).report?.messages?.received, 7);
+      assert.equal(current.report?.messages?.received, 4);
+      for (const q of ["?year=", "?year=next", "?year=025", "?year=0", "?year=20.5", "?year=02025",
+        "?year=" + String(year + 1), "?year=auto&id=" + "a".repeat(32), "?year=auto&date=bad", "?year=" + year + "&date=2001-03-01"]) {
+        assert.equal((await fx.get(read + q, { cookie })).status, 400, q);
+      }
+      assert.deepEqual((await list("")).reports, []);
+      assert.deepEqual(fx.stack.audit.list().filter(row => row.action.startsWith("year-report.")), []);
+      assert.deepEqual(fx.cpe.stats.requests, []);
+    } finally { await fx.cleanup(); }
+  });
+
   it("accepts a confirmed numeric report year only on creation and keeps the selected calendar year", async () => {
     const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token });
     try {
@@ -1047,6 +1079,12 @@ describe("year reports in the console, REST and MCP", () => {
       assert.equal(answer.report?.devices?.top[0]?.name, api.report?.devices?.top[0]?.name);
       assert.equal(answer.report?.cells?.top[0]?.key, api.report?.cells?.top[0]?.key);
       assert.equal(answer.report?.traffic?.days[0]?.hours[0]?.bytes, 42);
+      const byYear = await call({ year: String(now.getFullYear()), date });
+      assert.equal(byYear.detail, "day");
+      assert.equal(byYear.report?.traffic?.days[0]?.hours[0]?.bytes, 42);
+      assert.equal(byYear.report?.devices?.top[0]?.name, api.report?.devices?.top[0]?.name);
+      assert.equal(byYear.report?.cells?.top[0]?.key, api.report?.cells?.top[0]?.key);
+      assert.deepEqual((await call({ year: "auto" })).report?.traffic?.days ?? [], []);
       assert.equal((await list(selected)).report?.devices?.top[0]?.name, "Example printer");
       for (const q of ["?id=bad", "?action=create", "?date=2026-03-04", selected + "&date=2026-02-31", selected + "&date=2000-12-01",
         "?id=" + "a".repeat(32)]) assert.equal((await fx.get(read + q, { cookie })).status, 400, q);

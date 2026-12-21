@@ -13,9 +13,10 @@ export const YEAR_ARCHIVE_VERSION = 1;
 const MAX_ENTRIES = 48;
 const MAX_DOCUMENT = 32 * 1024 * 1024;
 const MAX_REPORT = 3 * 1024 * 1024;
+export interface ReportCalendar { currentYear: number; years: number[] }
 export interface ReportRef { id: string; year: number; generatedAtMs: number }
 type StoredReport = ReportRef & ({ gzip: string } | { text: string });
-type ReportSource = { timeseries: TimeSeriesRingBuffer; getCachedTelemetry(): GlobalTelemetrySnapshot | null };
+export type ReportSource = { timeseries: TimeSeriesRingBuffer; getCachedTelemetry(): GlobalTelemetrySnapshot | null };
 interface Document { version: number; entries: StoredReport[] }
 
 function since(filePath: string): number | null {
@@ -112,22 +113,43 @@ export class YearArchive {
     this.#rotationPending = false;
   }
 
+  /** Read retained history on demand. A saved copy outlives the source rows but
+   * never silently fills gaps in this view or re-enables a disabled category. */
+  preview(source: ReportSource, year: number | "auto", now = Date.now()): { report: YearReport; calendar: ReportCalendar } {
+    const clock = new Date(now), currentYear = clock.getFullYear();
+    const chosen = year === "auto" ? currentYear - Number(clock.getMonth() === 0) : year;
+    if (!Number.isInteger(chosen) || chosen < 1970 || chosen > currentYear) {
+      throw new CpeControlValidationError("Choose this year or an earlier calendar year.");
+    }
+    const { journal, policy } = source.timeseries;
+    // Retention is evaluated today, even when the report stops on December 31.
+    const days = journal.days(now), hours = journal.hours(now);
+    const years = new Set([currentYear]);
+    if (clock.getMonth() === 0) years.add(currentYear - 1);
+    for (const { year: saved } of this.#entries) if (saved >= 1970 && saved <= currentYear) years.add(saved);
+    for (const rows of [days, hours]) for (const row of rows) {
+      const observed = Number(row.date.slice(0, 4));
+      if (row.last <= now && observed >= 1970 && observed <= currentYear) years.add(observed);
+    }
+    if (chosen < currentYear - 1 && !years.has(chosen)) throw new CpeControlValidationError("No history for that year.");
+    years.add(chosen);
+    const through = chosen === currentYear ? now : new Date(chosen + 1, 0, 1).getTime() - 1;
+    const report = buildYearReport({
+      days, hours, current: chosen === currentYear ? source.getCachedTelemetry() : null,
+      now: through, generatedAtMs: now, policy, since: since(this.#file),
+    });
+    if (!validReport(report)) throw damaged();
+    return { report, calendar: { currentYear, years: [...years].sort((a, b) => b - a) } };
+  }
+
   capture(source: ReportSource, at?: number, year?: number): Promise<ReportRef> {
     return this.#queue(async () => {
       if (this.#entries.length >= this.limit) throw full();
       const now = at ?? Date.now();
-      const currentYear = new Date(now).getFullYear();
-      if (year !== undefined && year !== currentYear && year !== currentYear - 1) {
-        throw new CpeControlValidationError("Choose this year or last year.");
+      const { report, calendar } = this.preview(source, year ?? new Date(now).getFullYear(), now);
+      if (report.year < calendar.currentYear - 1 && !report.firstDay) {
+        throw new CpeControlValidationError("No retained data to save for that year.");
       }
-      // Retention is evaluated today, even when the report stops on December 31.
-      const through = year === currentYear - 1 ? new Date(currentYear, 0, 1).getTime() - 1 : now;
-      const { journal, policy } = source.timeseries;
-      const report = buildYearReport({
-        days: journal.days(now), hours: journal.hours(now), current: through === now ? source.getCachedTelemetry() : null,
-        now: through, generatedAtMs: now, policy, since: since(this.#file),
-      });
-      if (!validReport(report)) throw damaged();
       const ref = { id: crypto.randomBytes(16).toString("hex"), year: report.year, generatedAtMs: now };
       const text = JSON.stringify(report);
       if (Buffer.byteLength(text) > MAX_REPORT) throw new CpeControlValidationError("This year report is too large to save.");

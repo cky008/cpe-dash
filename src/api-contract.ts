@@ -1037,10 +1037,11 @@ export interface SseEventPayloads {
   "contacts:updated": { total: number };
 }
 
-/** A saved snapshot is read only. The web console can create or delete one separately. */
+/** A calendar view reads rolling history. Only an explicit save creates an independent copy. */
 export interface YearReportResponse {
   ok: true;
   reports: import("./year-archive.ts").ReportRef[];
+  calendar?: import("./year-archive.ts").ReportCalendar;
   limit: number;
   detail: "list" | "summary" | "full" | "day";
   report: import("./year-report.ts").YearReport | null;
