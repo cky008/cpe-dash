@@ -65,6 +65,8 @@ export class AccessTimers {
   #busy = false;
   #stopped = false;
   #generation = 0;
+  readonly #disabling = { wifi: 0, firewall: 0 };
+  #unsavedHold = false;
   #failedAt: number | null = null;
 
   constructor(options: AccessTimersOptions) {
@@ -100,8 +102,8 @@ export class AccessTimers {
 
   async #hold(job: SavedAccessTimer, issue: TimerIssue): Promise<void> {
     if (job.issue === issue) return;
-    await this.#put({ ...job, issue });
-    this.#opts.notify(issue);
+    if (issue === "disabled") return this.#pauseLayer(job.layer);
+    return this.#pauseWhere(issue, saved => saved.id === job.id);
   }
 
   #starts(now: number): number[] { return this.#state.starts.filter(t => t > now - 3_600_000); }
@@ -173,12 +175,13 @@ export class AccessTimers {
     const now = this.#now();
     if (job.issue || this.#stopped) return;
     if (!job.pending && !job.applied && finished(job, now)) return this.#remove(job.id);
-    if (!job.pending && desired(job, now) === job.applied) return;
+    if (this.#disabling[job.layer]) return this.#hold(job, "disabled");
     const generation = this.#generation;
     const connection = this.#opts.connection(job.layer);
     if (!connection) return;
     if (job.connection !== connection.key) return this.#hold(job, "connection");
     if (!connection.available) return this.#hold(job, "disabled");
+    if (!job.pending && desired(job, now) === job.applied) return;
     let ac, hosts;
     try {
       ac = readings?.ac ?? await this.#opts.readAccess();
@@ -219,10 +222,12 @@ export class AccessTimers {
     const previousStarts = this.#state.starts;
     let reserved = false;
     let atLimit = false;
+    let disabled = false;
     const stillDue = (): boolean => {
       const current = this.#opts.connection(job.layer);
-      return !this.#stopped && generation === this.#generation && current?.key === job.connection && current.available &&
-        desired(job, this.#now()) === next;
+      if (this.#stopped || generation !== this.#generation || current?.key !== job.connection) return false;
+      disabled = !current.available || this.#disabling[job.layer] > 0;
+      return !disabled && desired(job, this.#now()) === next;
     };
     const prepare = async (): Promise<void> => {
       if (reserved || !stillDue()) invalidSchedule("The scheduled edit is no longer due");
@@ -237,7 +242,7 @@ export class AccessTimers {
       if (next) starts.push(at);
       await this.#put({ ...job, pending: true }, starts);
       if (!stillDue()) {
-        await this.#put(job, previousStarts);
+        if (!disabled) await this.#put(job, previousStarts);
         invalidSchedule("The scheduled edit is no longer due");
       }
       reserved = true;
@@ -257,18 +262,16 @@ export class AccessTimers {
       });
       confirmed = reserved && result.verified === true && result.changed;
     } catch (error) {
+      // An explicit refusal at the first command guarantees that nothing went out.
+      // Keep the plan on hold, without spending a start or recording an uncertain write.
+      if (disabled || error instanceof DeviceWriteDisabledError) {
+        return this.#pauseLayer(job.layer, { job, starts: previousStarts });
+      }
       // A late token can cross either edge of a window. Only this pre-send
       // refusal proves the old row is intact even after durable reservation.
       if (missedWindow) {
         await this.#put(job, previousStarts);
         if (!job.applied && finished(job, this.#now())) await this.#remove(job.id);
-        return;
-      }
-      // An explicit refusal at the first command guarantees that nothing went out.
-      // Keep the plan on hold, without spending a start or recording an uncertain write.
-      if (error instanceof DeviceWriteDisabledError) {
-        await this.#put({ ...job, pending: false, issue: "disabled" }, previousStarts);
-        this.#opts.notify("disabled");
         return;
       }
       // Before reservation wait for a busy router or an inconclusive identity
@@ -304,23 +307,63 @@ export class AccessTimers {
   /** Process one pass at a time. Waiting has no network cost. A missed window never
    * produces a burst of past changes. Overdue restorations go first. */
   tick(): Promise<void> {
-    if (this.#busy || this.#stopped || !this.#state.jobs.length || this.#waiting()) return Promise.resolve();
+    if (this.#busy || this.#stopped || (!this.#unsavedHold && (!this.#state.jobs.length || this.#waiting()))) return Promise.resolve();
     this.#busy = true;
     return this.#serial(async () => {
+      if (this.#unsavedHold) await this.#flushHold();
       const jobs = [...this.#state.jobs].sort((a, b) => Number(b.applied) - Number(a.applied));
-      for (const job of jobs) {
+      for (const { id } of jobs) {
         if (this.#stopped || this.#waiting()) break;
-        await this.#step(job);
+        // A previous step can have paused this entire layer.
+        const live = this.#state.jobs.find(job => job.id === id);
+        if (live) await this.#step(live);
       }
     }).finally(() => { this.#busy = false; });
+  }
+
+  #pauseLayer(layer: AccessLayer, unsent?: { job: SavedAccessTimer; starts: number[] }): Promise<void> {
+    return this.#pauseWhere("disabled", job => job.layer === layer && !job.issue, unsent);
+  }
+
+  /** A pause only withdraws permission from committed plans. Publish it
+   * immediately, including to a storage alert's save. A failed disk write must
+   * not re-arm a timer. Never publish an uncommitted creation or deletion. */
+  async #pauseWhere(issue: TimerIssue, select: (job: SavedAccessTimer) => boolean, unsent?: { job: SavedAccessTimer; starts: number[] }): Promise<void> {
+    let changed = false;
+    const jobs = this.#state.jobs.map(job => {
+      if (job.issue === issue || !select(job)) return job;
+      changed = true;
+      const base = unsent?.job.id === job.id ? unsent.job : job;
+      return { ...base, issue };
+    });
+    if (changed) {
+      this.#unsavedHold = true;
+      this.#opts.stateStore.update({ accessTimers: { jobs, starts: unsent?.starts ?? this.#state.starts } });
+      this.#opts.notify(issue);
+    }
+    if (this.#unsavedHold) await this.#flushHold();
+  }
+
+  async #flushHold(): Promise<void> {
+    await this.#opts.stateStore.flushAsync();
+    this.#unsavedHold = false;
+  }
+
+  /** Withdraw the current layer's automatic changes immediately, then persist the hold in
+   * the same queue as pending edits. Re-enabling a feature does not re-arm its old plans. */
+  disable(layer: AccessLayer): Promise<void> {
+    this.#disabling[layer]++;
+    return this.#serial(async () => {
+      try {
+        await this.#pauseLayer(layer);
+      } finally { this.#disabling[layer]--; }
+    });
   }
 
   /** A change of address, family or model disarms timers even if the old router returns. */
   disconnect(): Promise<void> {
     this.#generation++;
-    return this.#serial(async () => {
-      for (const job of this.#state.jobs) await this.#hold(job, "connection");
-    });
+    return this.#serial(() => this.#pauseWhere("connection", () => true));
   }
 
   start(): void {

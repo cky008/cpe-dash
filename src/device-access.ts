@@ -206,6 +206,8 @@ export class DeviceAccess {
   #capability: ProbeCapability | null = null;
   /** The writes the owner turned off, as the console keeps them (only the current model's count). */
   #disabled: ReadonlyArray<DisabledWriteRef> = [];
+  /** Pending work must see even an off/on change between scheduler sweeps. */
+  onWriteDisabled?: (feature: string) => void;
   /** The family of the router connection (Settings → Router): what it reads and may write goes by it. */
   #family: RouterFamily = "huawei";
   /** The form of its brand's interface the router's driver reported, for the model it reported it with (`name: null`: the brand's own). */
@@ -370,7 +372,11 @@ export class DeviceAccess {
    * change). Each names its model: one made for another model says nothing about this router.
    */
   setDisabledWrites(disabled: ReadonlyArray<DisabledWriteRef>): void {
+    const previous = this.#disabled;
     this.#disabled = disabled.map(({ model, feature }) => ({ model, feature }));
+    for (const { model, feature } of this.#disabled) {
+      if (model === this.current?.model && !previous.some(old => old.model === model && old.feature === feature)) this.onWriteDisabled?.(feature);
+    }
   }
 
   writeState(feature: WriteFeature): WriteFeatureState {

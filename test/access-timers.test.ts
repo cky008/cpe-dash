@@ -346,6 +346,44 @@ describe("access schedules in encrypted state", () => {
     assert.deepEqual(load().getState().accessTimers.jobs.map(j => [j.applied, j.pending, j.issue]), [[true, false, null]]);
   });
 
+  for (const layer of ["firewall", "wifi"] as const) for (const when of ["before", "saving", "prepared"]) {
+    it(`suspends ${layer} on explicit opt-out ${when} even if re-enabled by the next tick`, async () => {
+      const { options, rig, writes, load, alerts } = setup();
+      const flush = options.stateStore.flushAsync.bind(options.stateStore);
+      options.stateStore.flushAsync = async state => {
+        if (state?.jobs.some(j => j.pending) && when === "saving") rig.available = false;
+        return flush(state);
+      };
+      const service = new AccessTimers({ ...options, apply: async (_layer, _change, ctx) => {
+        if (when === "before") rig.available = false;
+        await ctx.schedule.prepare();
+        if (when === "prepared") rig.available = false;
+        ctx.schedule.checkBeforeSend();
+        writes.push("sent");
+        return { changed: true, verified: true };
+      } });
+      await service.change({ ...pause, layer }, client);
+      assert.deepEqual(load().getState().accessTimers.jobs.map(j => [j.issue, j.pending, j.applied]), [["disabled", false, false]]);
+      assert.equal(options.stateStore.getState().accessTimers.starts.length, 0);
+      rig.available = true;
+      await service.tick();
+      assert.deepEqual(writes, []);
+      assert.deepEqual(alerts, ["disabled"]);
+    });
+  }
+
+  it("holds an inactive weekly schedule when the write is disabled between windows", async () => {
+    const { rig, service, writes, alerts, create } = setup();
+    await create({ ...pause, timing: bedtime });
+    rig.available = false;
+    await service.tick();
+    rig.available = true;
+    rig.at = at(5, 23);
+    await service.tick();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(alerts, ["disabled"]);
+  });
+
   it("releases the reservation when a last-moment opt-out proves no timer write was sent", async () => {
     const { options, rig, writes } = setup();
     const service = new AccessTimers({ ...options, apply: async (_layer, _change, ctx) => {
@@ -665,6 +703,69 @@ describe("access schedules in encrypted state", () => {
     await create({ action: "cancel", id: service.list()[0]!.id });
     assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
   });
+
+  for (const layer of ["firewall", "wifi"] as const) for (const applied of [true, false]) {
+    it(`does not lose ${layer} opt-out on a failed hold save (applied ${applied})`, async () => {
+      const { options, rig, create, service, writes, alerts, load } = setup();
+      await create({ ...pause, layer, timing: applied ? pause.timing : bedtime });
+      const first = writes.slice();
+      const save = options.stateStore.flushAsync.bind(options.stateStore);
+      let reject = true;
+      options.stateStore.flushAsync = async next => {
+        if (reject) { reject = false; throw new Error("storage full"); }
+        return save(next);
+      };
+      rig.reachable = false;
+      await assert.rejects(service.disable(layer));
+      assert.equal(service.list()[0]?.issue, "disabled");
+      await service.tick();
+      assert.equal(load().getState().accessTimers.jobs[0]?.issue, "disabled");
+      rig.reachable = true;
+      rig.at = at(5, 23);
+      await service.tick();
+      assert.deepEqual(writes, first);
+      assert.deepEqual(alerts, ["disabled"]);
+    });
+  }
+
+  for (const layer of ["firewall", "wifi"] as const) {
+    for (const issue of ["conflict", "protected", "connection"] as const) {
+      it(`honors a ${layer} ${issue} hold after a failed save and an intervening manual edit`, async () => {
+        const { options, rig, create, service, writes, alerts, load, ac, hosts } = setup();
+        const future = "02:00:00:00:00:49";
+        if (issue === "connection") {
+          hosts.push({ ...hosts[2]!, macAddress: future, ipv4Address: "192.168.8.49" });
+          await create({ ...pause, macAddress: future, timing: bedtime });
+        }
+        await create({ ...pause, layer });
+        const first = writes.slice();
+        const save = options.stateStore.flushAsync.bind(options.stateStore);
+        let reject = true;
+        options.stateStore.flushAsync = async next => {
+          if (reject) { reject = false; throw new Error("storage full"); }
+          return save(next);
+        };
+        rig.at += 60 * minute;
+        const before = structuredClone(ac);
+        if (issue === "conflict") {
+          ac.firewallMacFilter!.entries = [];
+          ac.wifiMacFilter.denyList = [];
+        }
+        if (issue === "protected") hosts[0]!.isLocalDevice = false;
+        await assert.rejects(issue === "connection" ? service.disconnect() : service.tick(), /storage full/);
+        assert.ok(service.list().every(job => job.issue === issue));
+        await options.stateStore.flushAsync();
+        assert.ok(load().getState().accessTimers.jobs.every(job => job.issue === issue));
+        Object.assign(ac, before);
+        hosts[0]!.isLocalDevice = true;
+        rig.at = at(5, 23);
+        await service.tick();
+        await new AccessTimers({ ...options, stateStore: load() }).tick();
+        assert.deepEqual(writes, first);
+        assert.deepEqual(alerts, [issue]);
+      });
+    }
+  }
 
   it("does not persist a rejected creation or forget through the storage failure alert", async () => {
     for (const forget of [false, true]) {

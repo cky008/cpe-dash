@@ -353,6 +353,11 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       });
     },
   });
+  scheduler.device.onWriteDisabled = feature => {
+    if (feature === "accessControl" || feature === "firewallMacFilter") {
+      void accessTimers.disable(feature === "accessControl" ? "wifi" : "firewall").catch(() => undefined);
+    }
+  };
   const disarmTimers = () => {
     observation = -1;
     hadIdentifier = false;

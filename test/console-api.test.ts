@@ -750,6 +750,29 @@ describe("console-owned access schedules", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("latches a real write opt-out for an applied plan even if re-enabled between sweeps", async () => {
+    const { fx } = await scheduleLab("firewall");
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, scheduler, stateStore } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const device = scheduler.device;
+      const model = device.current!.model;
+      assert.equal((await fx.post(route, { ...body, layer: "firewall", kind: "grant" }, cookie)).status, 200);
+      const job = () => stateStore.getState().accessTimers.jobs[0]!;
+      assert.equal(job().applied, true);
+      device.setDisabledWrites([{ model, feature: "accessControl" }]);
+      device.setDisabledWrites([]);
+      assert.equal(job().issue, null);
+      device.setDisabledWrites([{ model, feature: "firewallMacFilter" }]);
+      device.setDisabledWrites([]);
+      for (let i = 0; i < 50 && !job().issue; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.equal(job().issue, "disabled");
+      assert.equal(fx.cpe.stats.writes.length, 1);
+    } finally { await fx.cleanup(); }
+  });
+
   it("waits for new telemetry after losing sight of a router, even if identification returns the same model", async () => {
     const fx = await start();
     try {
