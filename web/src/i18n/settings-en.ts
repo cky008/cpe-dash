@@ -52,7 +52,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   history_confirm: "Delete these history records?",
   history_remove: "Delete and save settings",
   history_drop_curves: "Shorter windows remove {fine} five-second, {minute} minute, {hour} hourly and {day} daily chart points.",
-  history_drop_records: "This removes {hours} hourly and {days} daily summaries. Affected details include {devices} device and {cells} cell records.",
+  history_drop_records: "This removes {hours} hourly and {days} daily summaries. This affects {devicePeriods} device periods ({devices} entries) and {cellPeriods} cell periods ({cells} entries).",
   history_drop_category: "Erase {label} from {count} periods or chart points.",
   history_irreversible: "Counts at preview time may overlap. Saving is irreversible. Existing backups stay intact.",
   tab_general: "General",

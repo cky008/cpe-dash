@@ -51,7 +51,7 @@ export const zh = {
   history_confirm: "删除这些历史记录？",
   history_remove: "删除并保存设置",
   history_drop_curves: "按新时长，曲线将移除 5 秒格 {fine} 个、分钟格 {minute} 个、小时格 {hour} 个、日格 {day} 个。",
-  history_drop_records: "将移除小时汇总 {hours} 条、日汇总 {days} 条，涉及设备明细 {devices} 条、小区明细 {cells} 条。",
+  history_drop_records: "将移除小时汇总 {hours} 条、日汇总 {days} 条，设备统计涉及 {devicePeriods} 个时段、{devices} 条明细，小区统计涉及 {cellPeriods} 个时段、{cells} 条明细。",
   history_drop_category: "清除「{label}」，涉及 {count} 个时段或曲线格。",
   history_irreversible: "以上按预览时刻统计，各项可能重叠。保存后无法撤销，已做的备份不受影响。",
   tab_general: "常规",

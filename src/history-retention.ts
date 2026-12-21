@@ -119,6 +119,8 @@ export interface HistoryRemoval {
   curves: HistoryCounts;
   hours: number;
   days: number;
+  devicePeriods: number;
+  cellPeriods: number;
   devices: number;
   cells: number;
   /** How many saved periods or curve rows contain values of each explicitly erased category. */

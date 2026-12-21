@@ -39,7 +39,7 @@ const hosts = driverTopologySnapshot(Array.from({ length: 16 }, (_, i) => ({
 })));
 
 const cell = (nr: boolean, t: number): DriverCell => ({
-  band: nr ? 78 : 3, arfcn: nr ? 640000 : 1300, pci: 10 + Math.floor(t / (4 * HOUR)) % 6,
+  band: nr ? 78 : 1, arfcn: nr ? 650000 : 300, pci: Math.floor(t / (4 * HOUR)) % 2 ? 211 : 142,
   rsrpDbm: -70 - t % 43, rsrqDb: -7 - t % 5, sinrDb: 20 - t % 27, rssiDbm: -58 - t % 29, bandwidthMhz: nr ? 80 : 20,
   cellId: null, tac: null, cqi: null, mimoLayers: null, dlMcs: null, ulMcs: null, rxRsrpDbm: null,
 });

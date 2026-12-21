@@ -345,7 +345,7 @@ export class TimeSeriesRingBuffer {
   }
 
   review(policy: HistoryPolicy, forget: readonly HistoryCategory[], now = Date.now()): HistoryRemoval {
-    const out: HistoryRemoval = { curves: this.preview(policy, now), hours: 0, days: 0, devices: 0, cells: 0, categories: {} };
+    const out: HistoryRemoval = { curves: this.preview(policy, now), hours: 0, days: 0, devicePeriods: 0, cellPeriods: 0, devices: 0, cells: 0, categories: {} };
     this.journal.preview(policy, now, forget, out);
     if (forget.length) for (const block of this.blocks(now)) {
       const start = this.#horizon(block.tier, now);
@@ -432,7 +432,7 @@ export class TimeSeriesRingBuffer {
     }
     this.#fillMissingParents();
     this.#lastAcceptedTsMs = now;
-    this.journal.resetContinuity();
+    this.journal.rewind(now);
   }
 
   recordTelemetry(snap: GlobalTelemetrySnapshot, intervalMs = 5000): void {

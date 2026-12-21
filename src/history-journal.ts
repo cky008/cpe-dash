@@ -54,6 +54,25 @@ export class HistoryJournal {
     this.#lastHosts = null;
   }
 
+  /** A confirmed wall-clock correction invalidates mixed periods. There is no safe way to
+   * split a peak or a counter total after the fact. Keep independent, completed earlier periods. */
+  rewind(now: number): void {
+    this.resetContinuity();
+    this.#tick = this.#pruned = 0;
+    for (const tier of tiers) for (const block of this.#blocks[tier].values()) {
+      for (const [at, row] of block.rows) {
+        if (row.last >= now) {
+          block.rows.delete(at);
+          block.revision++;
+        } else if (row.outages?.some(o => o.at + o.durationMs >= now)) {
+          row.outages = row.outages.filter(o => o.at + o.durationMs < now);
+          block.revision++;
+        }
+      }
+      if (!block.rows.size) this.#blocks[tier].delete(block.start);
+    }
+  }
+
   #add(tier: JournalTier, row: HistoryDay): HistoryDay {
     const start = startOfBlock(tier, row.epochMs);
     let block = this.#blocks[tier].get(start);
@@ -139,11 +158,17 @@ export class HistoryJournal {
           if (tier === "usageHour") out.hours++;
           else out.days++;
         }
-        if (t < Math.max(oldest, devices) || forget.includes("devices")) out.devices += r.clients?.length ?? 0;
+        if ((r.devices || r.clients) && (t < Math.max(oldest, devices) || forget.includes("devices"))) {
+          out.devicePeriods++;
+          out.devices += r.clients?.length ?? 0;
+        }
         if (r.cells && (t < Math.max(oldest, cells) || forget.includes("cells"))) {
+          out.cellPeriods++;
           out.cells += r.cells.combinations.length + r.cells.neighbors.length;
         }
-        for (const key of forget) if (r[key] || (key === "traffic" && r.cycles) || (key === "signal" && r.carriers)) {
+        for (const key of forget) if (r[key] || (key === "traffic" && r.cycles) ||
+          (key === "signal" && (r.carriers || r.traffic?.byRat)) || (key === "router" && r.sensors) ||
+          (key === "connection" && r.outages) || (key === "devices" && r.clients)) {
           out.categories[key] = (out.categories[key] ?? 0) + 1;
         }
       }

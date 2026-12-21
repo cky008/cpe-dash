@@ -25,7 +25,7 @@ function sample(at: number, counters: Partial<DriverTraffic> | null = {}): Globa
       sessionDownloadBytes: null, sessionUploadBytes: null, sessionSeconds: null,
       monthDownloadBytes: null, monthUploadBytes: null, monthTotalBytes: null, monthSeconds: null, ...counters } : null,
   }, at);
-  Object.assign(reading.rf, { pccBand: "B3", earfcnRaw: "DL:1300", pci: 1, caComponentCount: 1, lteRsrpDbm: -89, lteSinrDb: 20,
+  Object.assign(reading.rf, { pccBand: "B1", earfcnRaw: "DL:300", pci: 211, caComponentCount: 1, lteRsrpDbm: -89, lteSinrDb: 20,
     lteRsrqDb: -9, lteRssiDbm: -70 });
   return reading;
 }
@@ -139,9 +139,9 @@ describe("calendar history from observed samples", () => {
 
   it("records only known carrier fields, RAT and carrier durations, unique neighbours and cell switches", () => {
     const { journal } = new TimeSeriesRingBuffer();
-    for (const [i, pci] of [1, 1, 2].entries()) {
+    for (const [i, pci] of [211, 211, 142].entries()) {
       const row = sample(T + 5000 * i);
-      const carrier = { rat: "NR" as const, band: "N78", arfcn: 640000, pci: 4, rsrpDbm: -86, rsrqDb: -6, sinrDb: 18, rssiDbm: null, bandwidthMhz: 80 };
+      const carrier = { rat: "NR" as const, band: "N78", arfcn: 650000, pci: 142, rsrpDbm: -86, rsrqDb: -6, sinrDb: 18, rssiDbm: null, bandwidthMhz: 80 };
       Object.assign(row.rf, { ratCode: "NSA", nrRsrpDbm: -86, pci, nrScc: [carrier], caComponentCount: 2 });
       journal.telemetry(row);
       journal.neighbors(driverNeighbourSnapshot([{ ...carrier, band: 78 }], row.capturedAtMs));
@@ -156,7 +156,7 @@ describe("calendar history from observed samples", () => {
     assert.equal(row.carriers?.[0]?.rssi?.min, -70);
     assert.equal(row.carriers?.[1]?.rsrq?.max, -6);
     assert.equal(row.carriers?.[1]?.rssi, undefined);
-    assert.doesNotMatch(JSON.stringify(journal.hours(T)), /640000/);
+    assert.doesNotMatch(JSON.stringify(journal.hours(T)), /650000/);
   });
 
   it("deduplicates devices by MAC and counts only adjacent, active observations, with a bounded daily list", () => {
@@ -178,6 +178,34 @@ describe("calendar history from observed samples", () => {
     assert.equal(one.clients?.length, 128);
     assert.equal(one.clientsTruncated, true);
     assert.equal(one.devices?.peak, 170);
+  });
+
+  it("drops observations from the abandoned clock after a confirmed step back", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const later = T + 2 * DAY;
+    ring.recordTelemetry(measured(T - DAY, 10n, 10n));
+    ring.recordTelemetry(measured(later, 50n, 10n));
+    ring.journal.topology(hosts(later, [desk]));
+    ring.journal.event("received", later);
+    for (let i = 0; i < 3; i++) ring.recordTelemetry(measured(T + 5000 * i, 100n, 10n));
+    const days = ring.journal.days(T + 10_000);
+    assert.equal(days.length, 2);
+    assert.ok(days.every(row => row.first <= T + 10_000));
+    assert.ok(ring.journal.hours(T + 10_000).every(row => row.last <= T + 10_000));
+    assert.doesNotMatch(JSON.stringify(ring.journal.snapshot(T + 10_000)), /Example desk|received/);
+    ring.recordTelemetry(measured(T + 15_000, 110n, 12n));
+    assert.equal(ring.journal.days(T + 15_000).at(-1)?.traffic?.bytes, 12);
+  });
+
+  it("counts affected device and cell periods even when a scan found no clients or cells", () => {
+    const ring = new TimeSeriesRingBuffer();
+    ring.journal.topology(hosts(T, []));
+    ring.journal.neighbors(driverNeighbourSnapshot([], T));
+    const change = ring.review(historyPreset("compact"), [], T + 80 * DAY);
+    assert.equal(change.devicePeriods, 2);
+    assert.equal(change.cellPeriods, 1);
+    assert.equal(change.devices, 0);
+    assert.equal(change.cells, 0);
   });
 
   it("retains devices and cells on their own schedules and erases whole categories on request", () => {
@@ -208,7 +236,7 @@ describe("calendar history from observed samples", () => {
     assert.equal(day.signal, undefined);
     assert.equal(day.carriers, undefined);
     assert.equal(day.service?.reads, 1);
-    assert.doesNotMatch(JSON.stringify(day), /Example desk|02:00:5E|1300/);
+    assert.doesNotMatch(JSON.stringify(day), /Example desk|02:00:5E|B1@300/);
   });
 
   it("separates uptime from WAN connectivity and keeps an ongoing outage incomplete across missing polls", () => {

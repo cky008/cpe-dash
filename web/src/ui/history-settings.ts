@@ -22,12 +22,12 @@ export function historyEditor(ctx: AppContext, t: Text, updated: (s: ConsoleSett
     let reviewId: string | undefined;
     if (removesHistory(change)) {
       const review = await ctx.api.consoleHistoryPreview(change);
-      const { curves, hours, days, devices, cells, categories } = review.removal;
+      const { curves, hours, days, devicePeriods, cellPeriods, devices, cells, categories } = review.removal;
       const ok = await ctx.confirm({
         title: t("history_confirm"), tone: "error", confirmLabel: t("history_remove"),
         body: [
           t("history_drop_curves", { ...curves }),
-          t("history_drop_records", { hours, days, devices, cells }),
+          t("history_drop_records", { hours, days, devicePeriods, cellPeriods, devices, cells }),
           ...change.forget.map(k => t("history_drop_category", { label: t(`history_${k}`), count: categories[k] ?? 0 })),
           t("history_irreversible"),
         ],
