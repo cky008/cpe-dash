@@ -8,7 +8,7 @@ import { DASH } from "../core/format.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
 import { revealButton, sensitive } from "./sensitive.ts";
-import { domainPanel, ipPanel, portPanel } from "./security-rules.ts";
+import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
 import { kv, runBusy } from "./widgets.ts";
 
 /** One explicit read per panel. Closing the drawer discards the device's settings. */
@@ -17,6 +17,9 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   const dialog = h("dialog", { class: "modal modal-end", attrs: { id: "lanDialog", "aria-labelledby": "lanTitle" } });
   const t = ctx.t;
   let state: LanSettings | null | undefined;
+  // Rerendering labels or privacy masks keeps the local table and its original revision.
+  let drafts = freshDrafts();
+  function freshDrafts(): LanPanel["drafts"] { return { ip: {}, domain: {}, port: {} }; }
   let error = "";
   let busy = false;
   let request = 0;
@@ -37,6 +40,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
 
   const read = async () => {
     const current = ++request;
+    drafts = freshDrafts();
     state = undefined;
     error = "";
     render();
@@ -57,6 +61,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     if (!await ctx.confirm({ title: label, body, confirmLabel: label, tone: "warning" })) return;
     const result = await send();
     ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
+    drafts = freshDrafts();
     state = result.settings;
     render();
   };
@@ -148,7 +153,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   };
 
   const contents = (data: LanSettings) => {
-    const panel = { ctx, action, write };
+    const panel = { ctx, action, write, drafts };
     switch (data.section) {
       case "dhcp": return dhcp(data);
       case "upnpMappings": return mappings(data);
@@ -174,7 +179,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     if (!dialog.open) return;
     const refresh = action("refresh", t("topo.refresh"), read, "btn-ghost");
     refresh.disabled = state === undefined;
-    const sections = (ctx.store.state.scheduler?.device?.lanSections ?? []).filter(key => (section === "upnpMappings") === (key === "upnpMappings"));
+    const sections = ctx.store.state.scheduler?.device?.lanSections ?? [];
     const tabs = h("div", { class: "flex flex-wrap gap-1" });
     for (const key of sections) {
       const tab = action(key, t(`lan.${key}`), async () => { section = key; await read(); }, key === section ? "btn-neutral" : "btn-ghost");

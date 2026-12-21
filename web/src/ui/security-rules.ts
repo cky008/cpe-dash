@@ -1,12 +1,15 @@
 import type { LanChangeResponse, WriteFeature } from "../../../src/api-contract.ts";
 import { normalizeMac } from "../../../src/access-state.ts";
-import { IP_PROTOCOLS, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
+import { IP_PROTOCOLS, type Forward, type DomainRule, type IpRule, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
 import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
 import { h, mount } from "./dom.ts";
 
+interface Draft<T> { mode?: ListMode; rows?: T[] }
+
 export interface LanPanel {
+  drafts: { ip: Draft<IpRule>; domain: Draft<DomainRule>; port: Draft<Forward> };
   ctx: AppContext;
   action: (id: string, label: string, send: () => Promise<void>, style?: string) => HTMLButtonElement;
   write: (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => Promise<void>;
@@ -45,14 +48,14 @@ interface RuleEditor<T extends { enabled: boolean }> {
   prepare: (mode: ListMode, rows: T[]) => () => Promise<LanChangeResponse>;
 }
 
-function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEditor<T>): HTMLElement {
+function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>, opts: RuleEditor<T>): HTMLElement {
   const { ctx } = panel;
   const { t } = ctx;
   const root = h("div", { class: "space-y-3" });
   const editable = canWrite(ctx.store.state.scheduler, opts.feature);
   const label = (m: ListMode) => opts.heading ?? t(m === "deny" ? "lan.deny" : "lan.allow");
-  let mode = opts.mode;
-  let rows = opts[mode]!.slice();
+  let mode = draft.mode ?? opts.mode;
+  let rows = draft.rows ?? opts[mode]!.slice();
   const reset = (next: ListMode) => { mode = next; rows = opts[mode]!.slice(); draw(); };
   const error = () => ctx.toast(t(opts.feature === "portForward" ? "lan.badForward" : opts.feature === "domainFilter" ? "lan.domainInvalid" : "lan.invalid"), "error");
   const edit = (index: number) => {
@@ -68,6 +71,8 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, opts: RuleEdito
     root.querySelector("input, select")?.scrollIntoView({ block: "nearest" });
   };
   const draw = () => {
+    draft.mode = mode;
+    draft.rows = rows;
     const dirty = JSON.stringify(rows) !== JSON.stringify(opts[mode]);
     const switching = mode !== opts.mode;
     const saveLabel = t(switching ? "lan.saveMode" : "lan.save");
@@ -138,7 +143,7 @@ export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
   const { t } = ctx;
   const protocols = { both: "TCP/UDP", icmp: "ICMP", tcp: "TCP", udp: "UDP" };
   const format = (ip: string, ports: string) => (ip ? ctx.privacy.isMasked("topology") ? "••••" : ip : t("lan.any")) + (ports ? " · " + ports : "");
-  return editor(panel, {
+  return editor(panel, panel.drafts.ip, {
     ...state, feature: state.section, note: t("lan.ipNote"),
     describe: r => protocols[r.protocol] + "\nLAN  " + format(r.lan, r.lanPorts) + "\nWAN  " + format(r.wan, r.wanPorts),
     form: row => {
@@ -184,7 +189,7 @@ export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
     if (mac) devices.set(mac, host.displayName);
   }
   const label = (mac: string) => [devices.get(mac), displayValue("mac", mac, masked)].filter(Boolean).join(" · ");
-  return editor(panel, {
+  return editor(panel, panel.drafts.domain, {
     ...state, feature: state.section, note: t("lan.domainNote"),
     risk: (mode, rows) => [t(mode === "allow" ? "lan.domainRisk" : "lan.domainBlock"),
       mode === "allow" && state.fuzzyAllow && t("lan.fuzzy"), rows.some(r => r.enabled && !r.macAddresses.length) && t("lan.global")].filter(Boolean).join(" "),
@@ -222,7 +227,7 @@ export function portPanel(panel: LanPanel, state: PortForwards): HTMLElement {
   const masked = ctx.privacy.isMasked("topology");
   const ip = (value: string) => displayValue("ip", value, masked);
   const names = { tcp: "TCP", udp: "UDP", both: "TCP/UDP" };
-  const editorView = editor(panel, {
+  const editorView = editor(panel, panel.drafts.port, {
     feature: state.section, heading: t("lan.portForward"), limit: state.limit, mode: "deny", deny: state.rules, allow: null,
     active: true, removeOnly: !state.excluded, confirmRows: true, note: reserved, risk: () => t("lan.expose"),
     describe: row => (masked ? "••••" : row.name) + " · " + names[row.protocol] + "\n" +

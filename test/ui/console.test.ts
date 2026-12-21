@@ -572,6 +572,31 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("keeps read-only UPnP mappings in the LAN panel when switch writes are disabled", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const device = d.stack.scheduler.device;
+      device.setDisabledWrites([{ model: device.current!.model, feature: "securitySwitches" }]);
+      assert.equal(device.writeState("securitySwitches"), "disabled");
+      const writes = cpe.stats.writes.length;
+      await signIn(page, d, PHONE);
+      const path = "/api/ntwk/lan_upnp_portmapping";
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button");
+      await page.click("#topologyCard [data-action=lan]");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=refresh]')?.disabled === false", "LAN panel");
+      assert.equal(cpe.count(path), 0);
+      assert.equal(await page.evaluate<boolean>("!!document.querySelector('#lanDialog [data-action=upnpMappings]')"), true);
+      await page.click("#lanDialog [data-action=upnpMappings]");
+      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9443')", "UPnP list");
+      assert.equal(cpe.count(path), 1);
+      assert.equal(cpe.count(path, "POST"), 0);
+      assert.deepEqual(cpe.stats.writes.slice(writes).map(w => w.path), []);
+      assert.equal(await sidewaysOverflow(page), 0);
+    } finally { await d.close(); }
+  });
+
   it("confirms the SIP ALG port and can disable the helper on a phone", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -627,6 +652,11 @@ describe("the console in a browser", () => {
         return true;
       })()`);
       await act("stage");
+      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      await page.click(eye);
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /Lab · TCP/);
+      await page.click(eye);
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /Lab · TCP/);
       assert.equal(await sidewaysOverflow(page), 0);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "add forwarding rule");
@@ -662,15 +692,23 @@ describe("the console in a browser", () => {
       await page.evaluate("[...document.querySelectorAll('#lanDialog label')].find(l => l.textContent.includes('studio-mac')).querySelector('input').click();true");
       await act("stage");
       assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
+      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      await page.click(eye);
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
+      await page.click(eye);
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "domain confirmation");
       assert.equal(await sidewaysOverflow(page), 0);
       await page.click("#confirmOk");
-      await until(() => cpe.router.lan.domains.deny.includes("library.example.org"), "submitted domain");
+      await until(() => /<value>library\.example\.org<\/value>/.test(cpe.router.lan.domains.deny), "submitted domain");
       assert.ok(cpe.router.lan.domains.deny.includes("<devicemac>"));
       assert.equal(cpe.router.firewall.urlFilter, 0);
       await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "domain list verified");
       await act("allow");
+      await page.click(eye);
+      assert.equal(await page.evaluate<string>("document.querySelector('#lanDialog [data-action=allow]').getAttribute('aria-pressed')"), "true");
+      await page.click(eye);
       await act("add");
       await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'other.example.org'; true");
       await act("stage");
@@ -705,6 +743,16 @@ describe("the console in a browser", () => {
       await act("stage");
       assert.equal(await sidewaysOverflow(page), 0);
       assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
+      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      await page.click(eye);
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
+      for (const language of ["zh-CN", "en"]) {
+        await page.evaluate("document.querySelector('[data-action=toggle-locale]').click(); true");
+        await page.waitUntil(`document.documentElement.lang === '${language}'`, "change language");
+        assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
+        assert.equal(await page.evaluate<boolean>("document.querySelector('#lanDialog [data-action=save]').disabled"), false);
+      }
+      await page.click(eye);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "IP filter confirmation");
       await page.click("#confirmCancel");
