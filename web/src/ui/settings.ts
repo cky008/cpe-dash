@@ -815,7 +815,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     // Made for the router in use: its brand and the reads and writes open on it
     const prompt =
       access && plan?.available
-        ? agentTestPrompt({ family: access.family, variant: identity?.variant ?? null, model, firmware: identity?.softwareVersion ?? null, reads: access.reads, features: access.features, sms: plan.sms, issueUrl, reportsConnection: reportsConnection(ctx.store.state.telemetry) }, ctx.tr.locale, t)
+        ? agentTestPrompt({ family: access.family, variant: identity?.variant ?? null, model, firmware: identity?.softwareVersion ?? null, reads: access.reads, features: access.features, sms: plan.sms, issueUrl, reportsConnection: reportsConnection(ctx.store.state.telemetry), lockWanCheck: ctx.store.state.selfHeal?.lockRollback.probeEnabled === true }, ctx.tr.locale, t)
         : "";
     let test: HTMLElement | null = null;
     if (plan?.available || current) {
@@ -1232,8 +1232,12 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   // change puts its control back to the stored value once nothing is left to send
   const behaviourQueue = saveQueue<BehaviourOverrides>(
     (body) =>
-      ctx.api.consoleBehaviour(body).then((next) => {
+      ctx.api.consoleBehaviour(body).then(async (next) => {
         summary = next;
+        if ("lockWanCheck" in body || "lockRollbackAfterMin" in body || "wanReconnectAfterMin" in body) {
+          const updated = await ctx.api.sessionStatus().catch(() => null);
+          if (updated) ctx.store.update({ selfHeal: updated.selfHeal }, ["scheduler"]);
+        }
         ctx.toast(t("switch_saved"), "success");
       }, fail),
     () => render()
@@ -1360,6 +1364,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
       group(
         t("sec_self_heal"),
         numberRow("lockRollbackAfterMin", t("lock_rollback"), t("lock_rollback_note"), LOCK_ROLLBACK_MIN, t("unit_min"), true),
+        choiceRow("lockWanCheck", t("lock_check"), t("lock_check_note"), onOff()),
         numberRow("wanReconnectAfterMin", t("wan_redial"), t("wan_redial_note"), WAN_RECONNECT_MIN, t("unit_min"), true)
       ),
       group(

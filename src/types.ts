@@ -108,6 +108,8 @@ export interface AppConfig {
    * down this long after a band or cell lock (an automatic router write, so opt-in).
    */
   lockRollbackAfterMs: number;
+  /** LOCK_WAN_CHECK: use the host's route during a watched lock if WAN is missing or down. */
+  lockWanCheck: boolean;
   /**
    * `WAN_PROBE_URL` (empty = off, the default): an http(s) address checked once a minute; three failed checks in
    * a row make self-healing treat the WAN as down even while the router reports itself connected.

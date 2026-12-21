@@ -327,7 +327,7 @@ Notes for this table:
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
 - Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under Settings → Device (every model in this table).
-- Their page's interface does not report whether the router is connected: if a band or cell lock or a change of network mode cuts the internet, FengSui cannot tell, so it does not put the setting back after 3 minutes and self-healing cannot redial; undo it in FengSui by hand (every model in this table).
+- No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (every model in this table).
 - Every Pinsu router goes by this row, since none names its model: FengSui's model for each of them is "Pinsu", and a report of one is registered here (Pinsu).
 
 <a id="brand-tozed"></a>
@@ -528,7 +528,7 @@ Notes for this table:
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
 - Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under Settings → Device (UNISOC V510 mgdb).
-- Their page's interface does not report whether the router is connected: if a band or cell lock or a change of network mode cuts the internet, FengSui cannot tell, so it does not put the setting back after 3 minutes and self-healing cannot redial; undo it in FengSui by hand (UNISOC V510 mgdb).
+- No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (UNISOC V510 mgdb).
 - △ SMS: sends messages and deletes received ones; deleting a sent message and marking one read are not on record for the router's interface, so FengSui can do neither here (every model but the UNISOC V510 mgdb).
 - FengSui keeps track of what you have not read (it cannot change the router's own unread mark) (every model but the UNISOC V510 mgdb).
 - Some operator builds wrap the interface in a layer of encryption; FengSui cannot connect to those (every model but the UNISOC V510 mgdb).

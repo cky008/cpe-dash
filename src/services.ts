@@ -65,7 +65,7 @@ export interface ServicesOptions {
    */
   certificateTrust?: CertificateTrust;
   peekCertificate?: (url: string, signal: AbortSignal | null) => Promise<RouterCertificate | null>;
-  /** Transport for Telegram and webhooks (defaults to global `fetch`). */
+  /** Non-router transport for notifications and WAN checks. No default lock checks without this transport. */
   notifyFetchImpl?: typeof fetch;
   log?: (line: string) => void;
   /**
@@ -334,7 +334,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   scheduler.on("connection:changed", disarmTimers);
   scheduler.on("device:changed", disarmTimers);
 
-  // Opt-in check that the internet answers through the router (WAN_PROBE_URL); nothing is sent unless it is set
+  // The optional continuous check remains independent of the short-lived lock checks.
   const wanProbe = config.wanProbeUrl ? new WanProbe({ url: config.wanProbeUrl, fetchImpl: options.notifyFetchImpl, log }) : null;
   // Opt-in automatic router writes (lock rollback, WAN redial); off unless turned on
   const selfHeal = new WanSelfHeal({
@@ -345,11 +345,13 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     reconnectAfterMs: () => behaviour.wanReconnectAfterMin * 60_000,
     log,
     internetDown: () => wanProbe?.down ?? false,
+    ...(options.notifyFetchImpl ? { lockProbeFetch: options.notifyFetchImpl } : {}),
+    lockProbeEnabled: () => behaviour.lockWanCheck,
   });
   // Off, it says so, unless a lock on a router nobody verified is being watched (that watch runs whatever the settings say)
   const selfHealStatus = (): SelfHealStatus => {
     if (selfHeal.enabled) return selfHeal.status();
-    return selfHeal.lockDeadlineMs === null ? SELF_HEAL_OFF : { ...SELF_HEAL_OFF, lockRollback: { afterMin: null, watch: selfHeal.status().lockRollback.watch } };
+    return { ...SELF_HEAL_OFF, lockRollback: selfHeal.status().lockRollback };
   };
 
   // A band or cell lock on a router nobody verified is watched whoever asked for it, and undone if the WAN stays down

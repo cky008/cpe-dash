@@ -40,13 +40,18 @@ export function selfHealRows(status: SelfHealStatus | null, t: Text, clock: (ms:
     if (reconnect.nextAllowedAtIso) parts.push(t("heal.redial_next", { at: at(reconnect.nextAllowedAtIso) }));
     redialRow = { label: t("heal.redial"), value: parts.join(" · "), tone: reconnect.redialsLast24h >= reconnect.maxPer24h ? "pending" : "ok" };
   }
-  return [lockRow, redialRow];
+  const probe = lock.watch?.probe;
+  if (!probe) return [lockRow, redialRow];
+  const value = probe.pending ? t("heal.checking") : probe.failures > 0
+    ? t("heal.check_failed", { n: probe.failures })
+    : t("heal.check_ok", { time: at(probe.checkedAtIso) });
+  return [lockRow, { label: t("heal.check"), value, tone: probe.pending || probe.failures ? "pending" : "ok" }, redialRow];
 }
 
 /**
  * Whether the router says if it is connected: a reading without a connection state (a Pinsu router, or
- * a firmware that does not answer the call it is read with) means no rollback can see an outage. Before
- * the first reading, taken as yes.
+ * a firmware that does not answer the call it is read with) may need host checks during a lock
+ * watch. Before the first reading, taken as yes.
  */
 export function reportsConnection(telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null): boolean {
   return telemetry === null || telemetry.device.connectionStatus !== "";
@@ -54,12 +59,15 @@ export function reportsConnection(telemetry: Pick<GlobalTelemetrySnapshot, "devi
 
 /**
  * The line a lock confirmation adds: what happens if the lock cuts the WAN (`null` before the daemon
- * said); on a router that does not say whether it is connected, that nothing undoes it. `guarded`: a
+ * said), including whether FengSui can check with its own network. `guarded`: a
  * router whose every lock is watched whatever the rollback setting (`locksGuarded`).
  */
 export function lockRollbackNote(status: SelfHealStatus | null, t: Text, telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null = null, guarded = false): string | null {
-  if (!reportsConnection(telemetry)) return t("heal.note_blind");
-  if (guarded) return t("heal.note_guard", { min: Math.max(EXPERIMENT_GUARD_MIN, status?.lockRollback.afterMin ?? 0) });
+  const min = status?.lockRollback.afterMin;
+  const check = (guarded || min) && status?.lockRollback.probeEnabled;
+  if (!reportsConnection(telemetry) && !check) return t("heal.note_blind");
+  const extra = check ? " " + t("heal.note_check") : "";
+  if (guarded) return t("heal.note_guard", { min: Math.max(EXPERIMENT_GUARD_MIN, min ?? 0) }) + extra;
   if (!status) return null;
-  return status.lockRollback.afterMin === null ? t("heal.note_off") : t("heal.note_on", { min: status.lockRollback.afterMin });
+  return min ? t("heal.note_on", { min }) + extra : t("heal.note_off");
 }

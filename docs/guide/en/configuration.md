@@ -116,7 +116,8 @@ Both can also be changed in the console under Settings → General, where they a
 | :--- | :--- | :--- |
 | `LOCK_ROLLBACK_AFTER_MIN` | `0` (disabled) | Number of minutes WAN remains disconnected after locking before automatically releasing all locks (`3` to `1440`) |
 | `WAN_AUTO_RECONNECT_AFTER_MIN` | `0` (disabled) | Number of minutes WAN remains disconnected before automatically reconnecting (`1` to `1440`). Maximum of 4 times in 24 hours; never reboots the router |
-| `WAN_PROBE_URL` | Empty (disabled) | An `http(s)` address FengSui sends one `HEAD` request to every minute. When it fails 3 times in a row, the two settings above treat the WAN as down even though the router reports itself connected (a stuck mobile connection, an operator outage). Empty sends nothing. Only useful when the machine running FengSui reaches the internet through this router; for example `https://connectivitycheck.gstatic.com/generate_204` |
+| `LOCK_WAN_CHECK` | `true` | During a band or cell lock watch, check via HTTPS HEAD from the host if WAN status is missing or down. See [connectivity checks](locking.md#lock-check). Turn off on a host with another route, a VPN or no permission for outbound checks |
+| `WAN_PROBE_URL` | Empty (disabled) | An `http(s)` address FengSui sends one `HEAD` request to every minute. When it fails 3 times in a row, ordinary self-healing treats the WAN as down even though the router reports itself connected (a stuck mobile connection, an operator outage). Empty turns off this continuous check. The lock check has its own switch. Only useful when the machine running FengSui reaches the internet through this router; for example `https://connectivitycheck.gstatic.com/generate_204` |
 
 See [Band and cell locking](locking.md#rollback).
 

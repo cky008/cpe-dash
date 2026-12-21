@@ -27,16 +27,35 @@ describe("web core: WAN self-healing in the controls drawer", () => {
     assert.match(lockRollbackNote(SELF_HEAL_OFF, tEn) ?? "", /off[\s\S]*by hand[\s\S]*Settings → General → Self-healing/);
   });
 
-  it("says on a router that does not report whether it is connected that nothing undoes a lock", () => {
+  it("warns about manual recovery without a router WAN reading or host checks", () => {
     const reading = (connectionStatus: string) => ({ device: { connectionStatus } }) as Parameters<typeof reportsConnection>[0];
     assert.equal(reportsConnection(null), true, "before the first reading");
     assert.equal(reportsConnection(reading("902")), true);
     assert.equal(reportsConnection(reading("")), false);
-    // Whatever self-healing says: it cannot see the outage either
+    // No host check available from these daemons.
     for (const status of [ON, SELF_HEAL_OFF, null]) {
       assert.match(lockRollbackNote(status, tEn, reading("")) ?? "", /does not report whether it is connected[\s\S]*does not undo it/);
     }
-    assert.match(lockRollbackNote(ON, tEn, reading("901")) ?? "", /within 10 minutes/);
+    assert.match(lockRollbackNote(ON, tEn, reading("901")) ?? "", /10 minutes after locking/);
+  });
+
+  it("shows host reachability and failures for a watched lock, without promising recovery when the check is off", () => {
+    const blind = { device: { connectionStatus: "" } } as Parameters<typeof reportsConnection>[0];
+    const enabled = { ...ON, lockRollback: { ...ON.lockRollback, probeEnabled: true } };
+    assert.match(lockRollbackNote(enabled, tEn, blind, true) ?? "", /10 minutes[\s\S]*HTTPS/);
+    assert.match(lockRollbackNote(enabled, tZh, blind, true) ?? "", /10 分钟[\s\S]*HTTPS/);
+    assert.match(lockRollbackNote(enabled, tEn, null) ?? "", /HTTPS/);
+    assert.doesNotMatch(lockRollbackNote({ ...ON, lockRollback: { ...SELF_HEAL_OFF.lockRollback, probeEnabled: true } }, tEn) ?? "", /HTTPS/);
+    assert.match(lockRollbackNote({ ...ON, lockRollback: { ...ON.lockRollback, probeEnabled: false } }, tEn, blind, true) ?? "", /does not undo/);
+    const when = "2026-11-08T08:03:00.000Z";
+    const rows = (pending: boolean, failures: number) => selfHealRows({ ...enabled, lockRollback: { ...enabled.lockRollback,
+      watch: { lockUpdatedAtIso: when, deadlineIso: when, wanUpSinceIso: failures ? null : when, undo: "unlock",
+        probe: { checkedAtIso: when, pending, failures } } } }, tEn, clock);
+    assert.match(rows(true, 0)[1]?.value ?? "", /Checking/);
+    assert.match(rows(false, 0)[1]?.value ?? "", /08:03/);
+    assert.equal(rows(false, 0)[1]?.tone, "ok");
+    assert.match(rows(false, 2)[1]?.value ?? "", /2/);
+    assert.equal(rows(false, 2)[1]?.tone, "pending");
   });
 
   it("on a router whose every lock is watched, says the 3-minute watch writes the earlier setting back, rollback on or off", () => {
@@ -58,8 +77,8 @@ describe("web core: WAN self-healing in the controls drawer", () => {
 
   it("follows a lock window from the watch to the WAN coming back, and the redial budget", () => {
     assert.deepEqual(selfHealRows(ON, tEn, clock).map((row) => row.tone), ["ok", "ok"]);
-    assert.match(selfHealRows(ON, tEn, clock)[0]?.value ?? "", /within 10 min/);
-    assert.match(lockRollbackNote(ON, tEn) ?? "", /on[\s\S]*within 10 minutes[\s\S]*cleared automatically/);
+    assert.match(selfHealRows(ON, tEn, clock)[0]?.value ?? "", /after 10 min/);
+    assert.match(lockRollbackNote(ON, tEn) ?? "", /on[\s\S]*10 minutes after locking[\s\S]*cleared automatically/);
 
     const watching: SelfHealStatus = {
       ...ON,

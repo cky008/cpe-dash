@@ -851,6 +851,8 @@ export const DEMO_BOT_TOKEN = "123456:DEMO_TOKEN_abcdefghijklmnopqrstuv";
 export function offlineTelegram(): typeof fetch {
   let messageId = 0;
   return async (input, init) => {
+    // All public reachability checks in the demo stay inside the simulation.
+    if (init?.method === "HEAD") return new Response(null, { status: 204 });
     const method = urlOf(input).pathname.split("/").pop() ?? "";
     const ok = (result: unknown): Response => new Response(JSON.stringify({ ok: true, result }), { status: 200, headers: { "Content-Type": "application/json" } });
     if (method === "getMe") return ok({ id: 1, is_bot: true, username: "FengSuiDemoBot" });

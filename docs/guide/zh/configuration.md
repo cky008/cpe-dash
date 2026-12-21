@@ -116,7 +116,8 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 | :--- | :--- | :--- |
 | `LOCK_ROLLBACK_AFTER_MIN` | `0`（关闭） | 锁定后 WAN 仍断开多少分钟就自动解除全部锁定（`3` 到 `1440`） |
 | `WAN_AUTO_RECONNECT_AFTER_MIN` | `0`（关闭） | WAN 断开多少分钟后自动重拨（`1` 到 `1440`），24 小时最多 4 次，从不重启路由器 |
-| `WAN_PROBE_URL` | 空（关闭） | 一个 `http(s)` 地址，烽燧每分钟向它发一个 `HEAD` 请求。连续 3 次没有回应时，上面两项把 WAN 当作断开，即使路由器显示已连接（移动网络连接卡住、运营商故障）。留空就不发任何请求。只在运行烽燧的机器经这台路由器上网时有意义，例如 `https://connectivitycheck.gstatic.com/generate_204` |
+| `LOCK_WAN_CHECK` | `true` | 锁频段或锁小区的观察期内，未报告联网状态或报告断网时，从烽燧主机发 HTTPS HEAD，见[联网检查](locking.md#lock-check)。主机有其他出口、走 VPN 或不希望使用外部检查时请关闭 |
+| `WAN_PROBE_URL` | 空（关闭） | 一个 `http(s)` 地址，烽燧每分钟向它发一个 `HEAD` 请求。连续 3 次没有回应时，自愈把 WAN 当作断开，即使路由器显示已连接（移动网络连接卡住、运营商故障）。留空就关闭这项持续检查。锁定观察期的检查有独立开关。只在运行烽燧的机器经这台路由器上网时有意义，例如 `https://connectivitycheck.gstatic.com/generate_204` |
 
 详见[锁频与锁小区](locking.md#rollback)。
 

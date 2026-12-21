@@ -156,7 +156,7 @@ export interface FengSuiRuntimeStack {
   /** `null` without a `peerTransport` (tests) or with PEER_DISCOVERY_ENABLED=false. */
   peerGuard: PeerDaemonGuard | null;
   alertEngine: AlertEngine | null;
-  /** `null` unless LOCK_ROLLBACK_AFTER_MIN or WAN_AUTO_RECONNECT_AFTER_MIN is set. */
+  /** The daemon also guards experimental locks and cellular changes with ordinary rollback off. */
   selfHeal: WanSelfHeal | null;
   /** The AI agent test at one click and its reminders. */
   agentTest: AgentTestService;
@@ -186,7 +186,7 @@ export interface FengSuiRuntimeOptions {
   /** With `fetchImpl`: a test's stand-ins for trusting a router's own certificate (left out: the mock router needs none). */
   certificateTrust?: CertificateTrust;
   peekCertificate?: (url: string, signal: AbortSignal | null) => Promise<RouterCertificate | null>;
-  /** Transport for Telegram and webhooks (defaults to global `fetch`). */
+  /** Transport for notifications and external WAN checks. Never the router transport. */
   notifyFetchImpl?: typeof fetch;
   /** Re-apply `TZ` to `process.env` when `/api/session/reset-breaker` reloads `.env` (CLI only). */
   applyTimeZone?: boolean;
@@ -226,13 +226,15 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
   // The daemon reaches its router through a request function that trusts a certificate by its fingerprint where its
   // owner said so (an HTTPS page with a certificate of its own); a test's mock router needs none of it
   const trust = new CertificateTrust();
+  // An injected router is a simulation. Only use an explicitly injected internet there.
+  const notifyFetchImpl = options.notifyFetchImpl ?? (options.fetchImpl ? undefined : fetch);
   const services = assembleServices({
     config,
     log,
     ...(options.fetchImpl !== undefined
       ? { fetchImpl: options.fetchImpl, ...(options.certificateTrust ? { certificateTrust: options.certificateTrust } : {}), ...(options.peekCertificate ? { peekCertificate: options.peekCertificate } : {}) }
       : { fetchImpl: createRouterFetch(trust), certificateTrust: trust, peekCertificate }),
-    ...(options.notifyFetchImpl !== undefined ? { notifyFetchImpl: options.notifyFetchImpl } : {}),
+    ...(notifyFetchImpl ? { notifyFetchImpl } : {}),
     reloadConfig: () => reloadConfig(),
     timeseriesCompression: gzipTimeSeries,
   });

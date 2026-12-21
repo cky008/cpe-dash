@@ -1013,6 +1013,35 @@ describe("self-heal configuration and wiring", () => {
     return file;
   }
 
+  it("uses only the non-router transport for a missing reading and reports the decision without addresses", async () => {
+    const dir = tempDir("fengsui-selfheal-wire-");
+    const calls: string[] = [];
+    const cpe = createStrictCpe();
+    const envPath = envFile(dir, "", cpe.password);
+    const stack = createFengSuiRuntime({
+      config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: cpe.fetchImpl,
+      notifyFetchImpl: async (target, init) => {
+        calls.push(String(init?.method) + " " + String(target));
+        return new Response(null, { status: 204 });
+      }, log: () => undefined,
+    });
+    try {
+      const now = Date.now();
+      assert.ok(stack.selfHeal);
+      await stack.selfHeal.ingestTelemetry(sample(now, ""));
+      assert.equal(calls.length, 0);
+      stack.selfHeal.guardExperimentalLock({ lock: bandLock(now), saved: null });
+      await stack.selfHeal.ingestTelemetry(sample(now, ""));
+      assert.equal(calls.length, 3);
+      assert.ok(calls.every(call => call.startsWith("HEAD https://")));
+      const status = stack.selfHeal.status().lockRollback;
+      assert.equal(status.probeEnabled, true);
+      assert.deepEqual(status.watch?.probe, { checkedAtIso: new Date(now).toISOString(), failures: 0, pending: false });
+      assert.doesNotMatch(JSON.stringify(status), /https|google|apple|1\.1\.1\.1/);
+      assert.equal(cpe.stats.logins, 0);
+    } finally { await stack.close(); removeTempDir(dir); }
+  });
+
   it("is off by default, clamps the windows and writes only when asked", async () => {
     const dir = tempDir("fengsui-selfheal-cfg-");
     try {
@@ -1035,7 +1064,8 @@ describe("self-heal configuration and wiring", () => {
       };
       const plain = createFengSuiRuntime({ config: off, log: () => undefined });
       assert.equal(plain.selfHeal?.enabled, false, "built (Settings can turn it on), but off");
-      assert.deepEqual(await sessionStatus(plain), SELF_HEAL_OFF, "agents see that nothing writes on its own");
+      assert.deepEqual(await sessionStatus(plain), { ...SELF_HEAL_OFF, lockRollback: { ...SELF_HEAL_OFF.lockRollback, probeEnabled: true } },
+        "a lock check alone enables neither a lock rollback on a verified router nor a redial");
       // A lock on a router nobody verified is watched with self-healing off too, and the status shows that watch
       const guarded = { mode: "band_lock" as const, updatedAtIso: new Date().toISOString(), lteBands: [3], nrBands: [], cellLock: null };
       plain.selfHeal?.guardExperimentalLock({ lock: guarded, saved: { lteMask: "4" } });

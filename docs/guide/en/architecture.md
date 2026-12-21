@@ -45,7 +45,7 @@ Locking a cell, for example:
 5. **Sent once.** The write goes out once and is never sent again, whatever happens.
 6. **Read back.** The same session reads the setting back and alerts you if it differs from what was written.
 7. **Record.** The console, the audit log and the device report keep what was sent (names only, never values) and how the read-back went.
-8. **Way back.** On routers that report WAN status, after a band or cell lock on a model other than the H168-383, or a SIM slot, network mode, operator or APN change on any router, FengSui puts the setting back if the network is still down 3 minutes later. A write that disconnects on purpose (mobile data off, airplane mode on) is never undone on its own.
+8. **Recovery.** Experimental locks are watched for at least 3 minutes, with [host checks](locking.md#lock-check) by default if the WAN reading is missing or down. SIM, network mode, operator and APN recovery requires a router-reported outage lasting 3 minutes and a known previous setting. Mobile data off and airplane mode on are never reversed automatically.
 
 ## How each brand talks
 

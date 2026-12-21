@@ -122,8 +122,9 @@ export interface AgentPromptRouter {
   features: Readonly<Record<WriteFeature, WriteFeatureState>>;
   sms: Pick<AgentTestPlan["sms"], "available" | "markRead" | "delete">;
   issueUrl: string;
-  /** The router's readings say whether it is connected (`false`: no rollback can see an outage there, a Pinsu router say). */
+  /** A router WAN reading can cover both locks and cellular changes. The host can only check a lock. */
   reportsConnection: boolean;
+  lockWanCheck?: boolean;
 }
 
 /** What the prompt asks of an agent on this router, before any wording (the tests check it brand by brand). */
@@ -241,10 +242,12 @@ export function agentTestPrompt(router: AgentPromptRouter, locale: Locale, t: Te
   // Left out of the test, SMS shows no tools to the agent, its status read included
   lines.push(plan.reads.includes("get_sms_status") ? then(prepared, t("agent_prompt_step_prepare_sms")) : prepared);
   lines.push(step("agent_prompt_step_reads", { tools: list(plan.reads) }), step("agent_prompt_step_writes"));
-  // What follows a write the rollback covers: its sentence, or that nothing is put back on a router that does not say whether it is connected
+  // A host check never promises recovery of a cellular setting.
   const rollback = (feature: AgentTestFeature, line: string): string => {
     const key = ROLLBACK_LINES[feature];
-    return key === undefined ? line : then(line, t(router.reportsConnection ? key : "agent_prompt_rollback_none"));
+    if (key === undefined) return line;
+    if (router.lockWanCheck && (feature === "bandLock" || feature === "cellLock")) return then(line, t("agent_prompt_rollback_check"));
+    return then(line, t(router.reportsConnection ? key : "agent_prompt_rollback_none"));
   };
   for (const feature of lastSms(plan.writes)) {
     if (feature === "bandLock") lines.push(rollback(feature, plan.nrBand ? then(t(WRITE_LINES.bandLock), t("agent_prompt_write_bandLock_nr")) : t(WRITE_LINES.bandLock)));

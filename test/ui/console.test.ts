@@ -1297,7 +1297,7 @@ describe("the console in a browser", () => {
     await signIn(page, d);
     await page.click('[data-action="open-controls"]');
     const drawer = "document.getElementById('controlsDialog').textContent";
-    await page.waitUntil(`${drawer}.includes('Lock rollback') && ${drawer}.includes('within 10 min')`, "the self-healing section");
+    await page.waitUntil(`${drawer}.includes('Lock rollback') && ${drawer}.includes('after 10 min')`, "the self-healing section");
     assert.match(await page.evaluate<string>(drawer), /Redials after 3 min down; 0\/4 in 24 h/);
 
     // The lock confirmation says the lock would be rolled back; a cancel writes nothing
@@ -1305,7 +1305,7 @@ describe("the console in a browser", () => {
     const before = lockWrites();
     await page.evaluate("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Lock the selected bands').click(); true");
     await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
-    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Lock rollback is on: unless the WAN is back/);
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Lock rollback is on[\s\S]*HTTPS/);
     await page.click("#confirmCancel");
     await sleep(300);
     assert.equal(lockWrites(), before, "a cancel writes nothing");
@@ -1314,7 +1314,7 @@ describe("the console in a browser", () => {
     const post = (route: string, body: string): string =>
       `fetch(${JSON.stringify(route)}, { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' }, body: ${JSON.stringify(body)} }).then((res) => res.status)`;
     assert.equal(await page.evaluate<number>(post("/api/control/band-lock", '{"lteBands":[3],"confirm":true}')), 200);
-    await page.waitUntil(`/Watching the last lock|the lock is kept once/.test(${drawer})`, "the lock window in the drawer");
+    await page.waitUntil(`/If still offline by|Online since/.test(${drawer})`, "the lock window in the drawer");
     // The dashboard says it too, with the time left, once the drawer is closed
     await closeDialogs(page);
     const watch = "document.querySelector('#progressArea [data-progress=lock-watch]')";
@@ -1326,7 +1326,7 @@ describe("the console in a browser", () => {
     await until(() => d.stack.stateStore.getState().lockState.mode === "unlocked", "the unlock");
     await page.waitUntil(`${watch} === null`, "the window closed again");
     await page.click('[data-action="open-controls"]');
-    await page.waitUntil(`${drawer}.includes('within 10 min')`, "the drawer's window closed again");
+    await page.waitUntil(`${drawer}.includes('after 10 min')`, "the drawer's window closed again");
     assert.deepEqual(page.exceptions, []);
     await closeDialogs(page);
   });
@@ -3728,7 +3728,7 @@ describe("the console on routers of other brands", () => {
     }
   });
 
-  it("says before a lock on a router that does not report whether it is connected that nothing undoes the lock", async () => {
+  it("explains the lock WAN check on a statusless router and respects a live opt-out", async () => {
     const demo = await brand("pinsu");
     try {
       await signIn(page, demo);
@@ -3749,8 +3749,26 @@ describe("the console on routers of other brands", () => {
       await page.evaluate(`${lock}.click(); true`);
       await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
       const text = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
-      assert.match(text, /This router does not report whether it is connected: if a lock cuts the internet, FengSui cannot tell and does not undo it/);
-      assert.doesNotMatch(text, /Lock rollback is (on|off)/, "no promise of a rollback that cannot run");
+      assert.match(text, /10 minutes[\s\S]*HTTPS/);
+      assert.doesNotMatch(text, /cannot tell and does not undo/);
+      await page.click("#confirmCancel");
+      await closeDialogs(page);
+      await openSettings(page, "General");
+      const setting = "document.querySelector('#settingsDialog select[data-setting=lockWanCheck]')";
+      await page.waitUntil(`${setting}?.value === 'env'`, "default network check");
+      assert.match(await page.evaluate<string>("document.getElementById('settingsDialog').innerText"), /Cloudflare.*Apple.*Google/);
+      await page.evaluate(`(() => {const el=${setting};el.value="1";el.dispatchEvent(new Event('change'));return true;})()`);
+      await page.waitUntil(`${setting}?.value === "1" && !${setting}.disabled`, "opt-out saved");
+      assert.equal(demo.stack.selfHeal?.status().lockRollback.probeEnabled, false);
+      await closeDialogs(page);
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "reopen controls");
+      await page.evaluate("(() => { const el = document.querySelector('#controlsDialog input[data-bands=lte]'); el.value = '3'; el.dispatchEvent(new Event('input')); return true; })()");
+      await page.evaluate(`${lock}.click(); true`);
+      await page.waitUntil(isOpen("confirmDialog"), "confirmation after opting out");
+      const off = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
+      assert.match(off, /does not report whether it is connected[\s\S]*does not undo it/);
+      assert.doesNotMatch(off, /HTTPS/);
       await page.click("#confirmCancel");
       await closeDialogs(page);
       assert.deepEqual(page.exceptions, []);

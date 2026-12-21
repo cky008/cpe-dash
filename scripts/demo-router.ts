@@ -270,7 +270,7 @@ export async function startDemoDaemon(opts: DemoDaemonOptions): Promise<DemoDaem
     envPath: envFile,
     fetchImpl: router.fetchImpl,
     ...(brand?.certificate ? { certificateTrust: brand.certificate.trust, peekCertificate: brand.certificate.peekCertificate } : {}),
-    ...(opts.telegram ? { notifyFetchImpl: offlineTelegram() } : {}),
+    notifyFetchImpl: offlineTelegram(),
     log: opts.log ?? (() => undefined),
   });
   // The household is set up already: no first-run review over the dashboard

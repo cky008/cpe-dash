@@ -10,7 +10,7 @@ import { experimentalWrites, locksGuarded, reportVerified, unavailableSection, u
 import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
-import { lockRollbackNote, reportsConnection, selfHealRows } from "../core/self-heal-view.ts";
+import { lockRollbackNote, selfHealRows } from "../core/self-heal-view.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
@@ -230,9 +230,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
       value === undefined ? "" : value === "all" ? ctx.t("ctl.all_bands", { rat }) : value.map((b) => bandLabel(rat, b)).join("+");
     const summary = [describe("LTE", lte), describe("NR", nr)].filter(Boolean).join(" · ");
     // Whether a lock that cuts the WAN is rolled back on its own, said before it is applied
-    const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry, locksGuarded(ctx.store.state.scheduler));
     void ctx
-      .confirm({ title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...(rollback ? [rollback] : [])], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" })
+      .confirm({ title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" })
       .then((ok) => {
         if (!ok) return;
         runBusy(button, async () => {
@@ -316,8 +315,10 @@ export function mountControls(ctx: AppContext): { open(): void } {
     typeToConfirm: ctx.t("ctl.mobile_off_word"),
   });
 
-  /** On a router that does not say whether it is connected: that nothing undoes a lock that cuts the internet. */
-  const blindNote = (): string[] => (reportsConnection(ctx.store.state.telemetry) ? [] : [ctx.t("heal.note_blind")]);
+  const rollbackNotes = (): string[] => {
+    const note = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry, locksGuarded(ctx.store.state.scheduler));
+    return note ? [note] : [];
+  };
 
   /** A band field typed as text (`1, 3, 41`, `n78`, `all`): left empty, that kind stays as the router has it. */
   const bandField = (rat: "LTE" | "NR", key: "lte" | "nr", placeholder: string): HTMLElement => {
@@ -372,7 +373,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       // No report covers a 5G band lock on another HiLink model yet
       void confirmExperimental(
         ["bandLock"],
-        { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...blindNote()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" },
+        { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" },
         nr !== undefined
       ).then((ok) => {
         if (!ok) return;
@@ -470,7 +471,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         value === undefined ? "" : value === "all" ? ctx.t("ctl.all_bands", { rat }) : value.map((b) => bandLabel(rat, b)).join("+");
       const summary = [describe("LTE", lte), describe("NR", nr)].filter(Boolean).join(" · ");
       const body: BandLockRequest = { ...(lte !== undefined ? { lteBands: lte } : {}), ...(nr !== undefined ? { nrBands: nr } : {}) };
-      void confirmExperimental(["bandLock"], { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...blindNote()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" }).then((ok) => {
+      void confirmExperimental(["bandLock"], { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" }).then((ok) => {
         if (!ok) return;
         runBusy(applyBtn, async () => {
           try {

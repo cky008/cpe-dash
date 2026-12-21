@@ -1279,3 +1279,8 @@ HiLink 管理页全局配置的 `systemlog_enabled` 是日志菜单标记。设�
 - 单凭 IP 过滤无法承诺整台设备断网。这里只能按地址、协议和端口匹配，地址可能重新分配，IPv6 也可能换地址，不能保证始终命中原设备。只有 IP 过滤时留给用户按地址手动管理。
 - 定时记录和最近一小时开始的次数随 state.json 加密保存。每台设备同时一条，本机最多八条，每小时最多开始十二次。恢复不占开始次数。切换前以当前名单再次核对，在发出请求前先落盘记下这次切换。进程重启后按时间和实际名单核对，不重新执行错过的时段，也不重复提交没有确认结果的改动。连接变更、名单冲突、禁用写入、保护设备冲突或无法核对时暂停该规则，留给用户处理。
 - 设备名、MAC 和发起安排和请求提前恢复的客户端地址只在本机加密记录中用于恢复原条目、保护请求设备。列表不公开请求地址和连接标记。删除计划不影响已有的加密备份。
+
+## 32. 锁定观察期的联网检查
+
+- 在 [Cloudflare 的连通性说明](https://developers.cloudflare.com/1.1.1.1/check/)中有 `1.1.1.1/help`，数字地址不依赖域名解析。[Apple 的网络清单](https://support.apple.com/en-us/101555)列出 `captive.apple.com` 的联网检查用途。[Android 网络监视器](https://android.googlesource.com/platform/frameworks/base/+/1331068084d94141c06179506566093615f26151/services/core/java/com/android/server/connectivity/NetworkMonitor.java)使用 `https://www.google.com/generate_204`。这里只参考公开服务的地址和用途，没有引入外部代码。
+- 烽燧自行实现 HTTPS HEAD 检查。只判断 TLS 连接后能否收到 HTTP 响应，站点拒绝 HEAD 或返回跳转也代表可达。不会读取正文，不跟随跳转。不能从主机证明流量实际经过某台路由器，使用其他出口时可关闭。实现和限制见[锁定说明](../guide/zh/locking.md#lock-check)。测试全部注入本地响应。

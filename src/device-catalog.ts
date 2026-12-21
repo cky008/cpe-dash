@@ -849,8 +849,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "pinsu",
     features: [],
-    zh: "管理页的接口不报告是否联网：锁频段、锁小区或改网络制式之后断网，烽燧看不出来，不会在 3 分钟后自动改回，自愈也没法重拨；断网了请在烽燧里手动改回",
-    en: "Their page's interface does not report whether the router is connected: if a band or cell lock or a change of network mode cuts the internet, FengSui cannot tell, so it does not put the setting back after 3 minutes and self-healing cannot redial; undo it in FengSui by hand",
+    zh: "管理页不报告联网状态。锁频段或锁小区后，烽燧可从主机检查联网情况，辅助判断回退。关闭检查后请手动解锁。网络制式仍需手动恢复，自愈无法自动重拨",
+    en: "No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable",
   },
   {
     family: "tplink",

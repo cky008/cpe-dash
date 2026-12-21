@@ -24,6 +24,7 @@ export interface BehaviourValues {
   redactApi: boolean;
   /** `0`: off. */
   lockRollbackAfterMin: number;
+  lockWanCheck: boolean;
   /** `0`: off. */
   wanReconnectAfterMin: number;
   alertsEnabled: boolean;
@@ -50,6 +51,7 @@ export const BEHAVIOUR_ENV: Readonly<Record<BehaviourKey, string>> = {
   agentSmsSendLimitPerHour: "MCP_SMS_SEND_LIMIT_PER_HOUR",
   redactApi: "REDACT_SENSITIVE_IN_API",
   lockRollbackAfterMin: "LOCK_ROLLBACK_AFTER_MIN",
+  lockWanCheck: "LOCK_WAN_CHECK",
   wanReconnectAfterMin: "WAN_AUTO_RECONNECT_AFTER_MIN",
   alertsEnabled: "ALERTS_ENABLED",
   alertNotifyMinSeverity: "ALERT_NOTIFY_MIN_SEVERITY",
@@ -72,6 +74,7 @@ export const DEFAULT_BEHAVIOUR: Readonly<BehaviourValues> = {
   agentSmsSendLimitPerHour: 10,
   redactApi: true,
   lockRollbackAfterMin: 0,
+  lockWanCheck: true,
   wanReconnectAfterMin: 0,
   alertsEnabled: true,
   alertNotifyMinSeverity: "warning",
@@ -100,6 +103,7 @@ export function behaviourFromConfig(config: {
   mcpSmsSendLimitPerHour: number;
   redactSensitiveInApi: boolean;
   lockRollbackAfterMs: number;
+  lockWanCheck: boolean;
   wanReconnectAfterMs: number;
   alertsEnabled: boolean;
   alertNotifyMinSeverity: AlertSeverityFloor;
@@ -118,6 +122,7 @@ export function behaviourFromConfig(config: {
     agentSmsSendLimitPerHour: config.mcpSmsSendLimitPerHour,
     redactApi: config.redactSensitiveInApi,
     lockRollbackAfterMin: Math.round(config.lockRollbackAfterMs / 60_000),
+    lockWanCheck: config.lockWanCheck,
     wanReconnectAfterMin: Math.round(config.wanReconnectAfterMs / 60_000),
     alertsEnabled: config.alertsEnabled,
     alertNotifyMinSeverity: config.alertNotifyMinSeverity,
@@ -200,6 +205,7 @@ function readValue(key: BehaviourKey, raw: unknown): BehaviourValues[BehaviourKe
     case "agentAccessControl":
     case "agentExperimental":
     case "redactApi":
+    case "lockWanCheck":
     case "alertsEnabled":
     case "smsAutoMarkRead":
       return readBoolean(key, raw);

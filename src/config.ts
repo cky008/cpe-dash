@@ -568,6 +568,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     alertBatteryLowPercent: Math.min(100, Math.max(0, parseIntSafe(get("ALERT_BATTERY_LOW_PERCENT"), DEFAULT_BATTERY_LOW_PERCENT))),
     // A lock needs a few minutes to re-attach and prove itself; anything shorter would undo good locks
     lockRollbackAfterMs: parseMinutesOrOff(get("LOCK_ROLLBACK_AFTER_MIN"), 3, 1440),
+    lockWanCheck: parseBool(get("LOCK_WAN_CHECK"), true),
     wanProbeUrl: parseWanProbeUrl(get("WAN_PROBE_URL") ?? ""),
     wanReconnectAfterMs: parseMinutesOrOff(get("WAN_AUTO_RECONNECT_AFTER_MIN"), 1, 1440),
     metricsEnabled: parseBool(get("METRICS_ENABLED"), false),

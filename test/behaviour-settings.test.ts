@@ -13,6 +13,7 @@ const ENV: BehaviourValues = {
   agentSmsSendLimitPerHour: 10,
   redactApi: true,
   lockRollbackAfterMin: 0,
+  lockWanCheck: true,
   wanReconnectAfterMin: 0,
   alertsEnabled: true,
   alertNotifyMinSeverity: "warning",
@@ -24,6 +25,21 @@ const ENV: BehaviourValues = {
 };
 
 describe("Behaviour settings the console sets over .env", () => {
+  it("defaults the lock WAN check on independently of automatic writes and honours an explicit off", () => {
+    const config = (raw?: string) => behaviourFromConfig(loadConfig({ envPath: "/nonexistent/.env", ignoreProcessEnv: true,
+      ...(raw ? { overrides: { LOCK_WAN_CHECK: raw } } : {}) }));
+    assert.equal(BEHAVIOUR_ENV.lockWanCheck, "LOCK_WAN_CHECK");
+    const defaults = config();
+    assert.equal(defaults.lockWanCheck, true);
+    assert.deepEqual([defaults.lockRollbackAfterMin, defaults.wanReconnectAfterMin], [0, 0]);
+    assert.equal(config("false").lockWanCheck, false);
+    assert.equal(config("0").lockWanCheck, false);
+    assert.equal(resolveBehaviour(config("true"), readBehaviourPatch({ lockWanCheck: false })).lockWanCheck, false);
+    assert.equal(resolveBehaviour(config("false"), readBehaviourPatch({ lockWanCheck: true })).lockWanCheck, true);
+    assert.equal(resolveBehaviour(defaults, readBehaviourPatch({ lockWanCheck: null })).lockWanCheck, true);
+    assert.throws(() => readBehaviourPatch({ lockWanCheck: 0 }), CpeControlValidationError);
+  });
+
   it("reads .env's values as AppConfig parsed them", () => {
     const config = loadConfig({
       envPath: "/nonexistent/.env",

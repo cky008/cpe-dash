@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Added
 
+- During a band or cell lock watch, FengSui now checks internet reachability from the host when WAN status is missing or down. The HTTPS checks are on by default. Turn off **Check internet after locking** in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false` on hosts with another network path.
 - Set a bedtime, pause a device or grant access temporarily in **Access schedules**. Native time rules take priority. For other schedules FengSui needs an active device list and a running daemon. Review changes and restore or forget a saved schedule from the console.
 - Save a local, encrypted year in review from observed traffic, signal, connectivity and device activity. Each report stays as it was when generated. Existing reports survive changes to history retention.
 - Choose how long to keep each level in **Settings → History**. Adjust recording by category, see estimated disk use and review how many records a shorter window or erasure would affect before confirming.
