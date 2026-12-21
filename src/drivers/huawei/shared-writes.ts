@@ -1,5 +1,5 @@
 import net from "node:net";
-import { type AntennaModeName, type CellLockCommand, type GuardedCells, CpeControlValidationError, type PersistedLockState, type SecurityUpdateCommand, validateSecurityUpdateCommand } from "../../cpe-domain.ts";
+import { type AntennaModeName, type CellLockCommand, type GuardedCells, CpeControlValidationError, type PersistedLockState, type SecurityUpdateCommand, type FirewallSwitchState, validateSecurityUpdateCommand } from "../../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { buildXmlRequest, getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
@@ -509,7 +509,11 @@ const bit = (on: boolean): string => (on ? "1" : "0");
  * changed; every read happens before the first write, so a failed one writes nothing. Each setting is
  * read back: all of them as written is a match.
  */
-export async function checkedSecuritySwitches(session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand, beforeActivation?: (section: "firewallMacFilter" | "ipFilter" | "domainFilter") => Promise<void>, recheck?: () => void): Promise<void> {
+export async function checkedSecuritySwitches(
+  session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand,
+  beforeActivation?: (section: "firewallMacFilter" | "ipFilter" | "domainFilter", before: FirewallSwitchState, activating: boolean) => Promise<void>,
+  recheck?: () => void, reviewedMac = false
+): Promise<void> {
   validateSecurityUpdateCommand(command);
   const writes: Array<{ path: string; settings: Record<string, string> }> = [];
   if (command.upnpEnabled !== undefined) {
@@ -536,9 +540,10 @@ export async function checkedSecuritySwitches(session: EphemeralCpeSession, chec
     for (const [bitName, section] of [
       ["macFilterSwitch", "firewallMacFilter"], ["ipFilterSwitch", "ipFilter"], ["urlFilterSwitch", "domainFilter"],
     ] as const) {
-      if (!switches.mainSwitch || !switches[bitName] || (before.mainSwitch && before[bitName])) continue;
+      const activating = switches.mainSwitch && switches[bitName] && !(before.mainSwitch && before[bitName]);
+      if (!activating && !(reviewedMac && section === "firewallMacFilter")) continue;
       if (!beforeActivation) throw new CpeControlValidationError("Check the firewall list before activating it");
-      await beforeActivation(section);
+      await beforeActivation(section, before, activating);
     }
     writes.push({
       path: FIREWALL,

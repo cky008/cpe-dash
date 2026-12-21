@@ -678,7 +678,7 @@ export class HilinkRouterSession implements RouterSession {
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
     this.#checkAccessRouter(ctx);
     if (!write.generic) return updateSecuritySettings(this.#session, command);
-    await checkedSecuritySwitches(this.#session, write.check, command, async section => {
+    await checkedSecuritySwitches(this.#session, write.check, command, async (section, before, activating) => {
       const access = this.#ctx.device.writeAccess(section);
       if (access === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
       if ((access !== "experimental" && access !== "allowed") ||
@@ -686,9 +686,9 @@ export class HilinkRouterSession implements RouterSession {
         throw new CpeControlValidationError("Cannot check a dormant firewall list. Leave that filter off when enabling the firewall.");
       }
       write.requireFeature?.(section);
-      if (section === "firewallMacFilter") await checkFirewallActivation(this.#session, ctx);
+      if (section === "firewallMacFilter") await checkFirewallActivation(this.#session, ctx, before, activating);
       else await checkSecurityActivation(this.#session, section, ctx);
-    }, write.recheck);
+    }, write.recheck, ctx.expectedRevision !== undefined);
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {

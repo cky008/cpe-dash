@@ -59,7 +59,7 @@ function setup() {
       assert.equal(ctx.confirm, true);
       assert.equal(ctx.requesterIp, client);
       await ctx.schedule.prepare();
-      const saved = stateStore.getState().accessTimers.jobs.find(j => j.macAddress === change.macAddress)!;
+      const saved = stateStore.getState().accessTimers.jobs.find(j => j.macAddress === change.macAddress && j.issue !== "connection")!;
       assert.equal(saved.pending, true);
       writes.push(layer + "/" + change.kind);
       if (layer === "firewall") {
@@ -342,6 +342,32 @@ describe("access schedules in encrypted state", () => {
     service.start();
     await service.tick();
     assert.deepEqual(service.list(), []);
+  });
+
+  it("restores only the current schedule when the previous router had the same client", async () => {
+    const { service, rig, create, ac, writes, load, options } = setup();
+    await create();
+    const old = service.list()[0]!.id;
+    await service.disconnect();
+    rig.key = "b".repeat(64);
+    ac.firewallMacFilter!.entries = [{ macAddress: target, active: true }];
+    await create({ ...pause, timing: { kind: "grant", minutes: 5 } });
+    await service.stop();
+    const store = load();
+    const resumed = new AccessTimers({ ...options, stateStore: store, apply: async (layer, change, ctx) => {
+      await ctx.schedule.prepare();
+      const reserved = store.getState().accessTimers.jobs.filter(j => j.pending);
+      assert.deepEqual(reserved.map(j => j.connection), [rig.key]);
+      writes.push(layer + "/" + change.kind);
+      ac.firewallMacFilter!.entries = [{ macAddress: target, active: true }];
+      return { changed: true, verified: true };
+    } });
+    assert.equal(resumed.list().length, 2);
+    rig.at += 60 * minute;
+    await resumed.tick();
+    assert.deepEqual(resumed.list().map(j => [j.id, j.issue]), [[old, "connection"]]);
+    assert.deepEqual(writes, ["firewall/block", "firewall/unblock", "firewall/block"]);
+    await resumed.stop();
   });
 
   it("cannot release stored restrictions when the connection or the write was disabled", async () => {

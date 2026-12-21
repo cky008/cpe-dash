@@ -1,6 +1,6 @@
 import { type SecurityChange } from "./network-rules.ts";
 import type { LanResult, ReservationChange } from "./lan-settings.ts";
-import { restoreSlots } from "./access-timer-state.ts";
+import { ownsAccess, restoreSlots } from "./access-timer-state.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallEvent } from "./access-control.ts";
 import { type FirewallChange, type TimeRuleChange, type WifiAccessChange, cleanDeviceName, normalizeMac } from "./access-plan.ts";
 import type {
@@ -289,7 +289,7 @@ export class CpeControlService {
   /** A timer owns only its selected device. Finish it or explicitly leave the list as
    * it is before a manual change that would contradict a scheduled transition. */
   #manualAccess(layer: "wifi" | "firewall" | "time", change: WifiAccessChange | FirewallChange): void {
-    const timers = this.stateStore.getState().accessTimers.jobs;
+    const timers = this.stateStore.getState().accessTimers.jobs.filter(ownsAccess);
     if (!timers.length) return;
     const involved = (raw: string) => timers.some(job => job.macAddress === normalizeMac(raw));
     const conflict = change.kind === "mode" ? timers.some(job => job.layer === layer) ||
@@ -303,7 +303,7 @@ export class CpeControlService {
   async setSecuritySwitches({ expectedRouter, expectedRevision, ...command }: SecurityUpdateCommand & Pick<AccessRequestContext, "expectedRouter" | "expectedRevision">): Promise<RouterSettingsSnapshot | null> {
     validateSecurityUpdateCommand(command);
     if (command.firewall && (command.firewall.mainSwitch !== undefined || command.firewall.macFilterSwitch !== undefined) &&
-        this.stateStore.getState().accessTimers.jobs.some(job => job.layer === "firewall")) {
+        this.stateStore.getState().accessTimers.jobs.some(job => ownsAccess(job) && job.layer === "firewall")) {
       throw new CpeControlValidationError("End the firewall schedules before changing these switches");
     }
     const write = () => this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { expectedRouter, expectedRevision, requesterIp: currentRequesterIp() });
@@ -311,10 +311,13 @@ export class CpeControlService {
     else await write();
     const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });
     const cached = command.firewall && this.monitor.getCachedAccessControl()?.firewallMacFilter;
-    if (cached) {
-      this.monitor.patchCachedAccessControl({ firewallMacFilter: {
-        ...cached, mainSwitch: settings?.firewall.mainSwitch ?? null, macFilterSwitch: settings?.firewall.macFilterSwitch ?? null,
-      } });
+    if (cached && (cached.mainSwitch !== settings?.firewall.mainSwitch || cached.macFilterSwitch !== settings?.firewall.macFilterSwitch)) {
+      // The list revision covers these switches. A patch with the old revision
+      // would refuse the next edit made from an otherwise up-to-date view.
+      const current = await this.monitor.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
+      if (!current && this.monitor.getCachedAccessControl()?.firewallMacFilter === cached) {
+        this.monitor.patchCachedAccessControl({ firewallMacFilter: null });
+      }
     }
     return settings;
   }

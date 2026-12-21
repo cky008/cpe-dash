@@ -1,5 +1,4 @@
 import { versionedLan } from "./security-rules.ts";
-import type { FirewallTable } from "../../access-state.ts";
 import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
 import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts, onlineHost } from "../../access-control.ts";
 import {
@@ -115,9 +114,10 @@ function checkRevision(ctx: AccessRequestContext, current: { revision?: string }
   }
 }
 
-function firewallVersion<T extends FirewallTable>(session: EphemeralCpeSession, table: T) {
-  // The separate activation check reads the same entries without the UI limits.
-  const { revision } = versionedLan(session, "access/firewall", { policy: table.policy, entries: table.entries });
+function firewallVersion(session: EphemeralCpeSession, table: FirewallView) {
+  // A dormant list and the same list in force have different effects.
+  const { policy, entries, mainSwitch, macFilterSwitch } = table;
+  const { revision } = versionedLan(session, "access/firewall", { policy, entries, mainSwitch, macFilterSwitch });
   return { ...table, revision };
 }
 
@@ -137,11 +137,14 @@ async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView 
 }
 
 /** Turning on either switch can activate a previously dormant allow/deny list. No POST here. */
-export async function checkFirewallActivation(session: EphemeralCpeSession, ctx: AccessRequestContext): Promise<void> {
-  const guard = await readGuard(session, ctx, true);
+export async function checkFirewallActivation(
+  session: EphemeralCpeSession, ctx: AccessRequestContext, switches: Pick<FirewallView, "mainSwitch" | "macFilterSwitch">, activating: boolean
+): Promise<void> {
+  const guard = activating ? await readGuard(session, ctx, true) : null;
   const table = parseFirewallMacFilter(await optionalGet(session, FIREWALL_FILTER));
   if (!table) throw new CpeControlValidationError("Could not check the firewall MAC list. Nothing was written.");
-  checkRevision(ctx, firewallVersion(session, table));
+  checkRevision(ctx, firewallVersion(session, { ...table, mainSwitch: switches.mainSwitch, macFilterSwitch: switches.macFilterSwitch }));
+  if (!guard) return;
   try {
     planFirewallChange(table, { kind: "entries" }, guard);
   } catch {

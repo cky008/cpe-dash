@@ -536,7 +536,8 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         try {
           const res = await ctx.api.security({ expectedRouter: ac.routerRevision, expectedRevision: f.revision, firewall: { [key]: true } });
           if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
-          const latest = await ctx.api.refreshAccessControl();
+          // The switch write refreshes the affected list and its revision.
+          const latest = await ctx.api.accessControl();
           ctx.store.update({ accessControl: latest.accessControl, accessGuard: latest.guard }, ["accessControl"]);
           if (!latest.accessControl?.firewallMacFilter?.[key]) ctx.toast(t("fw_unverified"), "error");
         } catch (err) { ctx.toast(describe(ctx, err), "error"); }

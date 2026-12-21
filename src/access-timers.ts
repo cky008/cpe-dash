@@ -3,7 +3,7 @@ import net from "node:net";
 import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
 import { cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
-import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, restoreSlots } from "./access-timer-state.ts";
+import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, ownsAccess, restoreSlots } from "./access-timer-state.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
 import { BrowserSessionYieldedError, ConnectionPausedError, DeviceWriteDisabledError, PeerDaemonStandbyError, SchedulerQueueFullError, SchedulerStoppedError } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
@@ -133,7 +133,7 @@ export class AccessTimers {
   }
 
   async #create(plan: Extract<AccessPlanChange, { action: "create" }>, requesterIp: string): Promise<void> {
-    if (this.#state.jobs.length >= MAX_ACCESS_TIMERS || this.#state.jobs.some(job => job.macAddress === plan.macAddress)) {
+    if (this.#state.jobs.length >= MAX_ACCESS_TIMERS || this.#state.jobs.some(job => ownsAccess(job) && job.macAddress === plan.macAddress)) {
       invalidSchedule("Remove the existing schedule for this device or make room for a new one");
     }
     const connection = this.#opts.connection(plan.layer);

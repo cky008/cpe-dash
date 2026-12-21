@@ -33,11 +33,17 @@ export interface AccessTimerState {
   starts: number[];
 }
 
+/** Once disconnected, a schedule is kept only for the owner to inspect
+ * or forget. All other issues can still require an explicit recovery. */
+export function ownsAccess(job: AccessTimerView): boolean {
+  return job.issue !== "connection";
+}
+
 /** A grant takes a row out of a deny list, a pause out of an allow list. Recovering a
  * row has priority over reserving space, even if an external editor filled the table. */
 export function restoreSlots(jobs: readonly AccessTimerView[], layer: AccessPlan["layer"], scheduledMac?: string) {
-  if (jobs.some(j => j.macAddress === scheduledMac && j.applied)) return [];
-  return jobs.filter(j => j.layer === layer && j.issue !== "connection" &&
+  if (jobs.some(j => ownsAccess(j) && j.macAddress === scheduledMac && j.applied)) return [];
+  return jobs.filter(j => j.layer === layer && ownsAccess(j) &&
     (j.applied || j.pending || j.macAddress === scheduledMac) &&
     (j.policy === "allow" || j.timing.kind === "grant")).map(j => ({
       macAddress: j.macAddress, policy: j.policy, temporary: j.policy === "allow" && j.timing.kind === "grant",
@@ -88,6 +94,8 @@ export function restoreAccessTimers(value: unknown): AccessTimerState {
   if (!Array.isArray(starts) || starts.length > MAX_ACCESS_STARTS || !starts.every(stamp)) return empty;
   if (!Array.isArray(jobs) || jobs.length > MAX_ACCESS_TIMERS) return { jobs: [], starts };
   const valid = jobs.map(saved).filter((job): job is SavedAccessTimer => !!job);
-  // Drop both sides of any ambiguous ownership, keep unrelated expirations and the quota.
-  return { jobs: valid.filter(job => !valid.some(t => t !== job && (t.id === job.id || t.macAddress === job.macAddress))), starts };
+  // IDs must be unique even for retired records. Only live schedules
+  // can conflict over a device on the active connection.
+  return { jobs: valid.filter(job => !valid.some(t => t !== job &&
+    (t.id === job.id || (ownsAccess(t) && ownsAccess(job) && t.macAddress === job.macAddress)))), starts };
 }

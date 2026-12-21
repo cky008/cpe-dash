@@ -1307,6 +1307,42 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("binds a firewall edit to both observed switches, including a dormant list", async () => {
+    const { stack, cpe, base, close } = await startAccessStack({}, true);
+    try {
+      const current = async () => (await stack.monitor.refreshAccessControl({ ignoreCooldown: true }))!.firewallMacFilter!.revision!;
+      const post = (part: string, fields: object, expectedRevision: string) => fetch(base + "/api/control/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ ...fields, expectedRevision, confirm: true }),
+      });
+      const block = { action: "block", macAddress: "00:00:5E:00:53:03" };
+      const mode = { mode: "deny", entries: [] };
+      for (const key of ["main", "macFilter"] as const) {
+        Object.assign(cpe.router.firewall, { main: 1, macFilter: 1, [key]: 0 });
+        const off = await current();
+        cpe.router.firewall[key] = 1;
+        assert.equal((await post("firewall-device-access", block, off)).status, 400);
+        assert.equal((await post("firewall-mac-filter", mode, off)).status, 400);
+        const on = await current();
+        assert.notEqual(on, off);
+        cpe.router.firewall[key] = 0;
+        assert.equal((await post("firewall-device-access", block, on)).status, 400);
+        assert.equal((await post("firewall-mac-filter", mode, on)).status, 400);
+      }
+      const reviewed = await current();
+      const enable = { firewall: { macFilterSwitch: true } };
+      cpe.router.firewall.main = 0;
+      assert.equal((await post("security", enable, reviewed)).status, 400);
+      assert.equal(cpe.stats.writes.length, 0);
+      cpe.router.firewall.main = 1;
+      assert.equal((await post("security", enable, reviewed)).status, 200);
+      const active = stack.monitor.getCachedAccessControl()!.firewallMacFilter!.revision!;
+      assert.notEqual(active, reviewed);
+      assert.equal((await post("firewall-device-access", block, active)).status, 200);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 1);
+    } finally { await close(); }
+  });
+
   it("binds switch confirmations to either settings or list snapshots on verified and experimental routers", async () => {
     for (const experimental of [false, true]) {
       const { stack, cpe, base, close } = await startAccessStack({}, experimental);

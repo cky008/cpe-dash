@@ -567,6 +567,46 @@ describe("console-owned access schedules", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("allows manual edits on a new router while the old firewall schedule is kept for reference", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+      lan: true,
+      fault: (p, method) => {
+        if (method !== "GET") return;
+        if (p === "/api/system/HostInfo") return { body: hostList };
+        if (p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
+        if (p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
+        return;
+      },
+    });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, scheduler, stateStore } = fx.stack;
+      fx.cpe.router.firewall.macFilter = 1;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal((await fx.post(route, { ...body, layer: "firewall" }, cookie)).status, 200);
+      const old = stateStore.getState().accessTimers.jobs[0]!;
+      const command = () => fx.post("/api/control/security", { firewall: { macFilterSwitch: false }, confirm: true }, cookie);
+      const mode = () => fx.post("/api/control/firewall-mac-filter", { mode: "deny", entries: [], confirm: true }, cookie);
+      assert.equal((await mode()).status, 400);
+      assert.equal((await command()).status, 400);
+      await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: fx.cpe.password, family: "huawei" });
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(stateStore.getState().accessTimers.jobs[0]?.issue, "connection");
+      assert.equal((await command()).status, 200);
+      assert.equal((await mode()).status, 200);
+      assert.equal(fx.cpe.router.firewall.macFilter, 0);
+      assert.equal(fx.cpe.router.firewallList.rows.length, 0);
+      const sent = fx.cpe.stats.writes.length;
+      assert.equal((await fx.post(route, { action: "cancel", id: old.id, confirm: true }, cookie)).status, 400);
+      assert.equal(fx.cpe.stats.writes.length, sent);
+      assert.equal(stateStore.getState().accessTimers.jobs[0]?.issue, "connection");
+    } finally { await fx.cleanup(); }
+  });
+
   it("waits for new telemetry after losing sight of a router, even if identification returns the same model", async () => {
     const fx = await start();
     try {
