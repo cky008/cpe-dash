@@ -1,3 +1,4 @@
+import type { YearReport } from "./year-report.ts";
 import type { LanResult, LanSettings } from "./lan-settings.ts";
 import { isIP } from "node:net";
 import type { AccessControlSnapshot } from "./access-control.ts";
@@ -157,4 +158,17 @@ export function lanForOutput(settings: LanSettings | null, redact: boolean): Lan
 
 export function lanResultForOutput(result: LanResult, redact: boolean) {
   return { ok: true, ...result, settings: lanForOutput(result.settings, redact) };
+}
+
+/** Never mutate the stored report. Its ranked cells and device names are as sensitive as
+ * live topology, even when a category has since been turned off. */
+export function yearForOutput(report: YearReport, redact: boolean): YearReport {
+  if (!redact) return report;
+  const { devices, cells, router } = report;
+  return {
+    ...report,
+    devices: devices && { ...devices, top: devices.top.map(d => ({ ...d, name: REDACTED })) },
+    cells: cells && { ...cells, top: cells.top.map(c => ({ ...c, key: REDACTED })) },
+    router: router && { ...router, sensors: router.sensors.map(s => ({ ...s, name: REDACTED })) },
+  };
 }

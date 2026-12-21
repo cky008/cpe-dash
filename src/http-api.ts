@@ -34,6 +34,7 @@ import { deviceSupportRow } from "./device-catalog.ts";
 import { deviceProfileOf } from "./device-profile.ts";
 import { VERIFIED_FIRMWARE, verifiedFeatureReports } from "./firmware.ts";
 import type { CredentialVerdict } from "./http-auth.ts";
+import { readYearReports } from "./year-reading.ts";
 import { SettingsHttpRoutes } from "./http-settings.ts";
 import type { NotificationHub } from "./notify/hub.ts";
 import { type ApiOperation, type OperationHandlers, apiOperation, runOperation } from "./operations/registry.ts";
@@ -182,6 +183,7 @@ export class FengSuiApi {
     const unlinkTelegram = options.unlinkTelegram ?? null;
     this.#consoleRoutes = new SettingsHttpRoutes({
       history: core.monitor,
+      reports: core.reports && { archive: core.reports, monitor: core.monitor },
       settings: options.settings,
       scheduler: core.scheduler,
       audit: options.audit ?? null,
@@ -329,6 +331,7 @@ export class FengSuiApi {
           telemetry: telemetryForOutput(core.monitor.getCachedTelemetry(), call.redact),
           recentAlerts: core.scheduler.getRecentAlerts(),
         }) satisfies TelemetryEndpointResponse,
+      yearReports: (query, call) => readYearReports(core.reports, query, call.redact),
       timeseries: (window) => ({ ok: true, ...core.monitor.queryTimeSeries(window) }) satisfies TimeSeriesEndpointResponse,
       neighbors: () => ({ ok: true, schedulerStatus: core.scheduler.getStatus(), neighbors: core.monitor.getCachedNeighbors() }) satisfies NeighborsEndpointResponse,
       topology: (_input, call) => ({ ok: true, schedulerStatus: core.scheduler.getStatus(), topology: topologyForOutput(core.monitor.getCachedTopology(), call.redact) }) satisfies TopologyEndpointResponse,

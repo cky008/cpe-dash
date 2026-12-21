@@ -228,6 +228,9 @@ describe("web core: endpoint table", () => {
       telemetry: ["GET", "/api/telemetry"],
       refreshTelemetry: ["POST", "/api/telemetry/refresh", {}],
       sessionStatus: ["GET", "/api/session/status"],
+      yearReports: ["GET", "/api/year-reports?id=old"],
+      createYearReport: ["POST", "/api/console/year-reports", { action: "create", confirm: true }],
+      deleteYearReport: ["POST", "/api/console/year-reports", { action: "delete", id: "old", confirm: true }],
       timeseries: ["GET", "/api/timeseries?preset=1h"],
       neighbors: ["GET", "/api/neighbors"],
       scanNeighbors: ["POST", "/api/neighbors/scan", {}],
@@ -336,6 +339,9 @@ describe("web core: endpoint table", () => {
     await ep.telemetry();
     await ep.refreshTelemetry();
     await ep.sessionStatus();
+    await ep.yearReports("old");
+    await ep.createYearReport();
+    await ep.deleteYearReport("old");
     await ep.timeseries("preset=1h");
     await ep.neighbors();
     await ep.scanNeighbors();

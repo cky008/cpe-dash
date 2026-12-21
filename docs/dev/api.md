@@ -407,6 +407,12 @@ export type AlertCode =
 >
 > **停机语义**（`SIGTERM` / `SIGINT`，整个过程控制在 `docker stop` 的 10s 宽限内）：先停止接受新连接并停止 Telegram 长轮询；排队中的 CPE 请求立即返回 `503 QUEUE_FULL`；在途会话有 2s 宽限自然完成（避免把一次控制写切成两半），之后被取消，`finally` 登出照常执行，路由器的管理员槽位在进程退出前释放；被取消的请求返回 `503`：读取是 `QUEUE_FULL`，已经进了会话的写入是 `WRITE_OUTCOME_UNKNOWN`（可能已经生效，`retrySafe: false`）。随后刷新加密存储，剩余 HTTP 连接最多再等 5s。启动失败（如端口被占用）时按同样的顺序关闭后再退出。
 
+#### `GET /api/year-reports`（读取已保存的年终总结）
+
+不带参数返回 `{ ok: true, reports, limit, detail: "list", report: null }`。每条索引只有 `id`、年份 `year` 和生成时刻 `generatedAtMs`。加 `?id=…` 读一份冻结的报告（`detail: "full"`）。还可以加 `&date=YYYY-MM-DD` 只附带当日的小时明细（`detail: "day"`）。无效的日期、超出范围的日期、已删除的报告和额外参数返回 400。不会触发路由器读取。
+
+报告从当年 1 月 1 日算到生成一刻。`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。详见 [YearReport](../../src/year-report.ts)。
+
 #### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `7d` / `30d` / `1y` / `custom`）
 - **Query 参数**（整数参数必须是严格十进制整数字符串，否则返回 `400 BAD_PAYLOAD`）：
   - `preset`: `"1h"`（默认，`10s` 桶）| `"6h"`（`60s` 桶）| `"12h"`（`120s` 桶）| `"24h"`（`300s` 桶）| `"7d"`（30 分钟）| `"30d"`（2 小时）| `"1y"`（365 天，每天一格）| `"custom"`；其他取值返回 `400 VALIDATION_ERROR`
@@ -696,6 +702,7 @@ export type AlertCode =
 | `POST /api/console/telegram/unlink` | `{ chatId }`（如 `"1001"`、`"-1001"`） | 解绑一个经 `/auth` 绑定的聊天，`TelegramChatsResponse` 为剩下的列表；该聊天若也列在 `TELEGRAM_CHAT_IDS` 中则仍被授权；审计 `detail` 为聊天类型与 ID 末三位；不是聊天 ID `400`；没有这样绑定的聊天 `404 NOT_FOUND`（只由 `.env` 授权的聊天，提示到 `.env` 中移除） |
 | `POST /api/console/telegram/unlink-all` | `{}` | `{ ok: true, unlinked }`（`TELEGRAM_CHAT_IDS` 中的聊天不受影响） |
 | `POST /api/console/switches` | `{ telegramReset?: boolean, metricsEnabled?: boolean \| null }`（`null` = 跟随 `.env`） | `ConsoleSettingsResponse` |
+| `POST /api/console/year-reports` | `{ action: "create", confirm: true }` 保存新报告，`{ action: "delete", id, confirm: true }` 删除指定报告。只给已登录的控制台 | 新建返回 `{ ok: true, saved: { id, year, generatedAtMs } }`，删除成功返回 `{ ok: true }`。现有报告不会自动被新报告替换 |
 | `POST /api/console/history` | `{ original, policy, forget, preview: true }` 预览。`original` 是 `/api/console` 返回的 `history.policy`，`policy` 是新设置，`forget` 只接受新设置中已关闭的类别。保存时用 `confirm: true` 代替 `preview`。缩短任一保留期或清除一类记录，还要附上 `confirmRemoval: true` 和同一会话 5 分钟内对同一改动的 `reviewId` | 预览返回 `{ ok: true, reviewId, removal }`，含预计移除的各档格数、时段和明细条数。保存成功返回 `ConsoleSettingsResponse`。设置过期或确认不匹配返回 400。仅限登录控制台 |
 | `POST /api/console/behaviour` | `BehaviourOverrides` 的任意子集（v1.8.0）：每项一个合法值，或 `null` 回到 `.env`；未知设置、空请求体、越界值 `400 VALIDATION_ERROR`（规则见 `src/behaviour-settings.ts`，与 `.env` 的解析一致：分钟数 `0` 为关闭，锁频回滚 `3–1440`、自动重拨 `1–1440`，RSRP 阈值 `-140…-44`，SINR 阈值 `-20…40`，每小时短信上限 `0–1000`，国家码 `+1…+9999` 或 `""` 跟随 SIM） | 立即生效（无需重启）：`ConsoleSettingsResponse`，`behaviour` 为每项的生效值、来源（`console` / `env`）与 `.env` 的值；审计 `settings.behaviour`，`detail` 列出改动（如 `MCP_ALLOW_MUTATIONS true, LOCK_ROLLBACK_AFTER_MIN from .env`） |
 | `GET /api/console/device-report` | — | `{ ok: true, report: DeviceReport }`：脱敏设备报告，只含结构（见 2.9 节），由用户自己决定是否提交 |
@@ -1106,6 +1113,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `list_neighbor_cells`：`scanNow: true` 强制扫描；省略时仅在缓存为空时扫描；`scanNow: false` 只读缓存。
   - `get_cpe_telemetry`、`list_neighbor_cells`、`list_terminal_topology`、`get_router_settings` 的结果用 REST 的字段名 `schedulerStatus` 给出调度器状态（`SchedulerStatusSnapshot`）；旧名 `sessionStatus` 暂时同时给出、值相同，下一个主版本去掉。
   - `query_telemetry_history`：参数与校验规则同 `GET /api/timeseries`。
+  - `get_year_report` 只读已存报告。不传参数列出索引，传 `id` 查看摘要，再传 `date` 取得那一天的小时明细。摘要省略逐日列表，返回 `detail: "summary"`。设备名等外来文字附不可信数据说明。
 - **射频与系统控制类（8 项，均标注 `destructiveHint: true`，均强制 `confirm: true`）**：`lock_band`、`lock_cell`、`unlock_rf_locks`、`set_security_switches`、`set_wifi_and_antenna`、`reconnect_cellular`、`set_mobile_data`（`enabled`，与 `POST /api/control/mobile-data` 相同；关闭后烽燧不会自己打开）、`reboot_cpe`。每个 MCP 写工具（含 4.4 节的短信写工具与 4.5 节的访问控制工具）的 `inputSchema` 都把 `confirm` 列为必填（v1.7.7 起；此前只有重启、重拨、访问控制与短信发送 / 删除要求）。
   - `MCP_ALLOW_MUTATIONS` 默认 `false`：这 7 项工具不会出现在 `tools/list` 中，直接调用返回 `MUTATIONS_DISABLED`；在 `.env` 设为 `true` 后才开放。
   - 所有参数在第一次写入之前完成校验，非法参数返回 `VALIDATION_ERROR` 且不产生 CPE 会话。服务端在执行前强制校验每个工具声明的 `inputSchema`：未知参数（如拼错的键）、缺失的必填参数、类型或范围不符都会返回 `VALIDATION_ERROR`，消息指出具体参数；带 `confirm` 参数的工具先检查 `confirm === true`（否则 `CONFIRMATION_REQUIRED`），再做 Schema 校验。

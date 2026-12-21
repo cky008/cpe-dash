@@ -85,7 +85,7 @@ The bridge itself does not connect to the router. It forwards requests to the da
 
 | Group | Tools |
 | :--- | :--- |
-| Read (always available) | `get_cpe_telemetry`, `query_telemetry_history`, `list_neighbor_cells`, `get_cpe_session_status`, `list_terminal_topology`, `get_router_settings`, `get_access_control`, `get_device_report` |
+| Read (always available) | `get_cpe_telemetry`, `query_telemetry_history`, `get_year_report`, `list_neighbor_cells`, `get_cpe_session_status`, `list_terminal_topology`, `get_router_settings`, `get_access_control`, `get_device_report` |
 | Router control (requires "Let agents change the router") | `lock_band`†, `lock_cell`†, `unlock_rf_locks`†, `set_security_switches`†, `set_sip_alg`†, `set_port_forwarding`†, `set_wifi_and_antenna`†, `reconnect_cellular`†, `set_mobile_data`†, `reboot_cpe`† |
 | LAN and security (where supported) | `get_lan_settings` |
 | Device access management (also requires "Let agents manage devices' internet access") | `set_dhcp_reservation`†, `set_ip_filter`†, `set_domain_filter`†, `set_device_firewall_access`†, `set_firewall_mac_filter`†, `set_device_internet_access`†, `set_wifi_mac_filter`†, `manage_internet_time_rule`† |
@@ -97,6 +97,8 @@ The bridge itself does not connect to the router. It forwards requests to the da
 † Must be called with `{ "confirm": true }`; without it the call is refused before anything reaches the router. Every write tool works this way.
 
 `get_device_report` returns the desensitized device report that compatibility reports share: model, firmware, which endpoints answered, the state of each write feature on this router, and the recent experimental write results.
+
+`get_year_report` lists the reports saved in the console. Pass an `id` for a summary, and a local `date` in `YYYY-MM-DD` for one day’s hourly readings. This tool cannot generate or delete reports. The default privacy setting hides device names and cell combinations.
 
 <a id="writes"></a>
 

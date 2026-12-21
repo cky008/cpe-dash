@@ -54,6 +54,8 @@ export const zh = {
   history_drop_records: "将移除小时汇总 {hours} 条、日汇总 {days} 条，设备统计涉及 {devicePeriods} 个时段、{devices} 条明细，小区统计涉及 {cellPeriods} 个时段、{cells} 条明细。",
   history_drop_category: "清除「{label}」，涉及 {count} 个时段或曲线格。",
   history_irreversible: "以上按预览时刻统计，各项可能重叠。保存后无法撤销，已保存的报告和备份不受影响。",
+  audit_action_report_create: "保存年终总结",
+  audit_action_report_delete: "删除年终总结",
   tab_general: "常规",
   general_intro: "改完立即生效，不用重启。这里的设置优先于 .env。短信转发只能在控制台里设置。",
   follow_env: "跟随 .env（{value}）",

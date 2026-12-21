@@ -1021,3 +1021,17 @@ export interface SseEventPayloads {
   "sms:status": SmsStatusSnapshot;
   "contacts:updated": { total: number };
 }
+
+/** A saved snapshot is read only. The web console can create or delete one separately. */
+export interface YearReportResponse {
+  ok: true;
+  reports: import("./year-archive.ts").ReportRef[];
+  limit: number;
+  detail: "list" | "summary" | "full" | "day";
+  report: import("./year-report.ts").YearReport | null;
+}
+
+export interface YearReportSaved {
+  ok: true;
+  saved: import("./year-archive.ts").ReportRef;
+}

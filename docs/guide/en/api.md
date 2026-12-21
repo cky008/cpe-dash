@@ -116,6 +116,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/telemetry` | Any token | The latest signal, carriers, rates, traffic and WAN state, with the lock state and recent alerts |
 | `GET` | `/api/timeseries` | Any token | Read historical rates, RSRP and SINR. `?preset=1h` (or `6h`, `12h`, `24h`, `7d`, `30d`, `1y`), or `?preset=custom&fromMs=…&toMs=…` |
+| `GET` | `/api/year-reports` | Any token | List saved year reports. Use `?id=…` to read one, with `&date=YYYY-MM-DD` to include hourly usage for just that day |
 | `GET` | `/api/neighbors` | Any token | Nearby cells, from the last scan |
 | `GET` | `/api/topology` | Any token | Connected devices |
 | `GET` | `/api/settings` | Any token | Router settings: UPnP, DMZ, firewall, Wi-Fi 7, antenna, mobile data |

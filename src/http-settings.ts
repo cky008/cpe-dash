@@ -1,3 +1,6 @@
+import type { YearArchive } from "./year-archive.ts";
+import type { CpeMonitor } from "./cpe-monitor.ts";
+import { readYearQuery } from "./control-input.ts";
 import { type HistoryControl, HistoryEdits } from "./http-history.ts";
 import { normalizeFingerprint } from "./router-trust.ts";
 import { AGENT_TEST_UNAVAILABLE_MESSAGE, noAgentTestPlan } from "./agent-test.ts";
@@ -31,6 +34,7 @@ const CONSOLE: AuditActor = { channel: "web" };
 
 export interface SettingsRoutesOptions {
   history?: HistoryControl;
+  reports?: { archive: YearArchive; monitor: CpeMonitor };
   settings: ConsoleSettings;
   scheduler: MutexSessionScheduler;
   audit: AuditLog | null;
@@ -298,6 +302,24 @@ export class SettingsHttpRoutes {
       }
       case "/api/console/agent-test": {
         this.#agentTest(ctx, await ctx.readJsonBody());
+        return true;
+      }
+      case "/api/console/year-reports": {
+        if (!this.#opts.reports) return false;
+        const { archive, monitor } = this.#opts.reports;
+        const body = await ctx.readJsonBody();
+        const { action, confirm, ...rest } = body;
+        if (confirm !== true) throw new CpeControlValidationError("Confirm saving or deleting this year report.");
+        if (action === "create" && !Object.keys(rest).length) {
+          const saved = await archive.capture(monitor);
+          audit?.record({ action: "year-report.create", outcome: "applied", actor: CONSOLE });
+          ctx.sendJson(200, { ok: true, saved });
+        } else if (action === "delete" && Object.keys(rest).length === 1) {
+          const { id } = readYearQuery(rest);
+          if (!id || !await archive.delete(id)) throw new CpeControlValidationError("This year report is no longer available.");
+          audit?.record({ action: "year-report.delete", outcome: "applied", actor: CONSOLE });
+          ctx.sendJson(200, { ok: true });
+        } else throw new CpeControlValidationError("Select the year report to delete or save a new one.");
         return true;
       }
       case "/api/console/history": {

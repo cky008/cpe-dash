@@ -231,6 +231,18 @@ function readQueryInt(raw: unknown): number | undefined {
   return n;
 }
 
+/** List saved reports or select one, optionally for the hourly detail of a local calendar date. */
+export function readYearQuery(args: Args): { id?: string; date?: string } {
+  const id = args["id"], date = args["date"];
+  if (Object.keys(args).some(k => k !== "id" && k !== "date")) throw new CpeControlValidationError("Unknown year report parameter.");
+  if (id === undefined && date === undefined) return {};
+  if (typeof id !== "string" || !/^[0-9a-f]{32}$/.test(id)) throw new CpeControlValidationError("Select a saved year report.");
+  if (date === undefined) return { id };
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+    new Date(date).toISOString().slice(0, 10) !== date) throw new CpeControlValidationError("Use a calendar date in YYYY-MM-DD.");
+  return { id, date };
+}
+
 /** `GET /api/timeseries?preset=&fromMs=&toMs=&bucketMs=&maxPoints=`. */
 export function readTimeSeriesQuery(query: Args): TimeSeriesWindow {
   return {

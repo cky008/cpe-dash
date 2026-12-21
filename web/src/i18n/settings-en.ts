@@ -55,6 +55,8 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   history_drop_records: "This removes {hours} hourly and {days} daily summaries. This affects {devicePeriods} device periods ({devices} entries) and {cellPeriods} cell periods ({cells} entries).",
   history_drop_category: "Erase {label} from {count} periods or chart points.",
   history_irreversible: "Counts at preview time may overlap. Saving is irreversible. Existing reports and backups stay intact.",
+  audit_action_report_create: "Year report saved",
+  audit_action_report_delete: "Year report deleted",
   tab_general: "General",
   general_intro: "Changes take effect immediately and override .env. SMS forwarding is set up only in the console.",
   follow_env: "Follow .env ({value})",

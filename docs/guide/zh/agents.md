@@ -85,7 +85,7 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 
 | 分组 | 工具 |
 | :--- | :--- |
-| 查看（始终可用） | `get_cpe_telemetry`、`query_telemetry_history`、`list_neighbor_cells`、`get_cpe_session_status`、`list_terminal_topology`、`get_router_settings`、`get_access_control`、`get_device_report` |
+| 查看（始终可用） | `get_cpe_telemetry`、`query_telemetry_history`、`get_year_report`、`list_neighbor_cells`、`get_cpe_session_status`、`list_terminal_topology`、`get_router_settings`、`get_access_control`、`get_device_report` |
 | 路由器控制（需打开「允许智能体改动路由器」） | `lock_band`†、`lock_cell`†、`unlock_rf_locks`†、`set_security_switches`†、`set_sip_alg`†、`set_port_forwarding`†、`set_wifi_and_antenna`†、`reconnect_cellular`†、`set_mobile_data`†、`reboot_cpe`† |
 | 局域网与安全（按设备能力提供） | `get_lan_settings` |
 | 设备上网管理（另需「允许智能体管理设备上网」） | `set_dhcp_reservation`†、`set_ip_filter`†、`set_domain_filter`†、`set_device_firewall_access`†、`set_firewall_mac_filter`†、`set_device_internet_access`†、`set_wifi_mac_filter`†、`manage_internet_time_rule`† |
@@ -97,6 +97,8 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 † 调用时必须传 `{ "confirm": true }`，否则在碰路由器之前就被拒绝。所有写工具都是这样。
 
 `get_device_report` 返回分享兼容性报告时用的那份脱敏设备报告：型号、固件、哪些接口有应答、每个写功能在这台路由器上的状态，以及最近的实验性写入结果。
+
+`get_year_report` 列出控制台已保存的年终总结。传 `id` 读摘要，再传本地日期 `date`（`YYYY-MM-DD`）看当天每小时的读数。工具只能读取，生成和删除要在控制台进行。默认隐藏设备名和小区组合。
 
 <a id="writes"></a>
 

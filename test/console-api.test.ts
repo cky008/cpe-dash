@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { calendarDate, dayStart, hourStart } from "../src/history-period.ts";
+import type { YearReportResponse } from "../src/api-contract.ts";
 import { historyPreset, HOUR, DAY, type HistoryReview } from "../src/history-retention.ts";
 import { asSent } from "./helpers/confirm.ts";
 import fs from "node:fs";
@@ -352,6 +354,78 @@ describe("one-time codes and the sign-in limit", () => {
     } finally {
       await fx.cleanup();
     }
+  });
+});
+
+describe("year reports in the console, REST and MCP", () => {
+  const write = "/api/console/year-reports", read = "/api/year-reports";
+  const token = "legacy_full_token";
+  for (const redact of [true, false]) it(`saves and deletes only in the console, reads frozen snapshots without a router session and respects redaction (${redact})`, async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token, REDACT_SENSITIVE_IN_API: String(redact) });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { timeseries: ring } = fx.stack;
+      const now = new Date();
+      const at = now.getTime();
+      const date = calendarDate(now);
+      const common = { date, first: at, last: at, traffic: { bytes: 42, up: 22, down: 20, resets: 0, measuredMs: 2000 } };
+      ring.journal.restore({
+        usageDay: [{ ...common, epochMs: dayStart(now), hour: 0,
+          clients: [{ mac: "02:00:5E:10:00:01", name: "Example printer", medium: "wired", first: at, last: at, onlineMs: 5000 }],
+          cells: { combinations: [{ key: "B1@300#211", samples: 1, ms: 5000 }], neighbors: [], switches: 0 } }],
+        usageHour: [{ ...common, epochMs: hourStart(now), hour: now.getHours() }],
+      }, ring.policy, at);
+      const list = async (q = "") => (await (await fx.get(read + q, { cookie })).json()) as YearReportResponse;
+      assert.deepEqual((await list()).reports, []);
+      const create = { action: "create", confirm: true };
+      const bearer = await fetch(fx.base + write, { method: "POST", headers: { Authorization: "Bearer " + token,
+        "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify(create) });
+      assert.equal(bearer.status, 403);
+      for (const req of [{ action: "create" }, { ...create, confirm: false }, { ...create, id: "fake" }, { ...create, action: "save" }]) {
+        assert.equal((await fx.post(write, req, cookie)).status, 400);
+      }
+      const result = await fx.post(write, create, cookie);
+      assert.equal(result.status, 200);
+      const { id } = ((await result.json()) as { saved: { id: string } }).saved;
+      assert.equal((await list()).reports.length, 1);
+      const selected = "?id=" + id;
+      const web = await list(selected);
+      assert.equal(web.report?.traffic?.days[0]?.hours[0]?.bytes, 42);
+      assert.equal(web.report?.devices?.top[0]?.name, "Example printer");
+      assert.equal(web.report?.cells?.top[0]?.key, "B1@300#211");
+      assert.equal(web.detail, "full");
+      const api = (await (await fx.get(read + selected, { token })).json()) as YearReportResponse;
+      assert.equal(api.report?.devices?.top[0]?.name, redact ? "<REDACTED>" : "Example printer");
+      assert.equal(api.report?.cells?.top[0]?.key, redact ? "<REDACTED>" : "B1@300#211");
+      assert.doesNotMatch(JSON.stringify(api), /02:00:5E/);
+      const call = async (args: object) => {
+        const response = await fx.stack.mcpServer.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
+          params: { name: "get_year_report", arguments: args } }), {}, { permissions: [] });
+        return (response.body as { result: { structuredContent: YearReportResponse & { untrustedDataNotice?: string } } }).result.structuredContent;
+      };
+      assert.equal((await call({})).reports.length, 1);
+      const short = await call({ id });
+      assert.equal(short.detail, "summary");
+      assert.deepEqual(short.report?.traffic?.days, []);
+      const answer = await call({ id, date });
+      assert.match(answer.untrustedDataNotice ?? "", /untrusted/);
+      assert.equal(answer.detail, "day");
+      assert.equal(answer.report?.devices?.top[0]?.name, api.report?.devices?.top[0]?.name);
+      assert.equal(answer.report?.cells?.top[0]?.key, api.report?.cells?.top[0]?.key);
+      assert.equal(answer.report?.traffic?.days[0]?.hours[0]?.bytes, 42);
+      assert.equal((await list(selected)).report?.devices?.top[0]?.name, "Example printer");
+      for (const q of ["?id=bad", "?action=create", "?date=2026-03-04", selected + "&date=2026-02-31", selected + "&date=2000-12-01",
+        "?id=" + "a".repeat(32)]) assert.equal((await fx.get(read + q, { cookie })).status, 400, q);
+      const remove = { action: "delete", id, confirm: true };
+      assert.equal((await fx.post(write, { ...remove, confirm: false }, cookie)).status, 400);
+      assert.equal((await fx.post(write, remove, cookie)).status, 200);
+      assert.equal((await fx.post(write, remove, cookie)).status, 400);
+      assert.deepEqual((await list()).reports, []);
+      const audit = fx.stack.audit.list().filter(row => row.action.startsWith("year-report."));
+      assert.deepEqual(audit.map(r => r.action), ["year-report.delete", "year-report.create"]);
+      assert.doesNotMatch(JSON.stringify(audit), /Example printer|B1@300|02:00:5E/);
+      assert.deepEqual(fx.cpe.stats.requests, []);
+    } finally { await fx.cleanup(); }
   });
 });
 

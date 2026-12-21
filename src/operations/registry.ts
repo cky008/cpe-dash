@@ -63,6 +63,7 @@ export const MCP_TOOLS = {
   core: [
     "telemetry",
     "timeseries",
+    "yearReports",
     "neighbors",
     "sessionStatus",
     "topology",
