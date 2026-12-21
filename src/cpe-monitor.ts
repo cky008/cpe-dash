@@ -1,3 +1,4 @@
+import type { NicknameUpdate } from "./device-nickname.ts";
 import type { LanSection, LanSettings } from "./lan-settings.ts";
 import { EventEmitter } from "node:events";
 import { type AccessControlSnapshot, type FirewallJournal, firewallNotes } from "./access-control.ts";
@@ -554,6 +555,16 @@ export class CpeMonitor extends EventEmitter {
   getFirewallJournal(): FirewallJournal {
     const { latestAccessControl, pendingFirewall } = this.stateStore.getState();
     return latestAccessControl ?? pendingFirewall ?? {};
+  }
+
+  /** Update only the selected host, retaining the time and other observations of the last sweep. */
+  patchCachedNickname(revision: string, patch: NonNullable<NicknameUpdate["patch"]>): void {
+    const current = this.getCachedTopology();
+    if (!current?.hosts.some(host => host.nickname?.revision === revision)) return;
+    const hosts = current.hosts.map(host => host.nickname?.revision === revision ? { ...host, ...patch } : host);
+    const next = { ...current, hosts };
+    this.stateStore.update({ latestTopology: next });
+    this.#safeEmit("topology", next);
   }
 
   patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory" | "firewallNotes">>): boolean {

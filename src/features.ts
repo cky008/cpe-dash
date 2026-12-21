@@ -107,6 +107,7 @@ export const FEATURES = {
   dataLimit: { access: "write", column: "data", part: { zh: "流量上限", en: "the data limit" }, actions: ["set_data_limit"], cellular: true , agentTest: true },
   trafficReset: { access: "write", column: "data", part: { zh: "清零流量统计", en: "clearing the traffic counters" }, actions: ["reset_traffic"], cellular: true , agentTest: true },
   ussd: { access: "write", column: "ussd", actions: ["send_ussd"], cellular: true , agentTest: true },
+  deviceNickname: { access: "write", column: "lan", part: { zh: "设备昵称", en: "Device nicknames" }, actions: ["set_device_nickname"], later: true, agentTest: true },
   dhcpReservation: { access: "write", column: "lan", part: { zh: "固定 IP", en: "DHCP reservations" }, actions: ["set_dhcp_reservation"], later: true, agentTest: true },
   ipFilter: { access: "write", column: "lan", part: { zh: "IP 地址过滤", en: "IP filtering" }, actions: ["set_ip_filter"], later: true, agentTest: true },
   domainFilter: { access: "write", column: "lan", part: { zh: "域名过滤", en: "Domain filtering" }, actions: ["set_domain_filter"], later: true, agentTest: true },

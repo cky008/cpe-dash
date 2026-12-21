@@ -1,4 +1,7 @@
+import type { NicknameChange, NicknameUpdate } from "../../device-nickname.ts";
 import type { RatName } from "../../rf-bounds.ts";
+import { hasNicknameTarget } from "../../protocols/hilink/host-identity.ts";
+import { offerNicknames, renameHost } from "./device-nickname.ts";
 import { applySecurityRules, checkSecurityActivation, versionedLan } from "./security-rules.ts";
 import { type SecurityChange } from "../../network-rules.ts";
 import { isLanSection, type LanSection, type LanSettings, type LanResult, type ReservationChange } from "../../lan-settings.ts";
@@ -163,7 +166,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   identify(origin: ProbeOrigin): Promise<DeviceProbeResult> {
-    return probeDevice(this.#session, { nowIso: new Date().toISOString(), origin });
+    return probeDevice(this.#session, { nowIso: new Date().toISOString(), origin, hasNicknameTarget });
   }
 
   async testIdentity(): Promise<{ identified: TestedIdentity; probe: DeviceProbeResult }> {
@@ -194,7 +197,12 @@ export class HilinkRouterSession implements RouterSession {
 
   /** `HostInfo` + `topology`. */
   async readTopology(): Promise<TerminalTopologySnapshot> {
-    const topology = await fetchTerminalTopology(this.#session, { tolerant: this.#ctx.device.unverifiedModel });
+    const topology = await fetchTerminalTopology(this.#session, {
+      tolerant: this.#ctx.device.unverifiedModel,
+      onHostInfo: (hosts, body) => {
+        if (!gateRefuses(this.#ctx.device.writeAccess("deviceNickname"))) offerNicknames(this.#session, this.#ruleScope, hosts, body);
+      },
+    });
     return { ...topology, routerRevision: this.#accessRevision };
   }
 
@@ -217,6 +225,11 @@ export class HilinkRouterSession implements RouterSession {
   async setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
     const wan = await this.#checkAccessRouter(ctx, write);
     return applySecurityRules(this.#session, write.check, change, ctx, this.#ruleScope, wan);
+  }
+
+  async setDeviceNickname(change: NicknameChange, write: WriteContext): Promise<NicknameUpdate> {
+    await this.#checkAccessRouter({ requesterIp: null }, write);
+    return renameHost(this.#session, this.#ruleScope, change, write.check);
   }
 
   async setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {

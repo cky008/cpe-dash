@@ -112,6 +112,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
   let pendingSendPolls = 0;
   const router = {
     lan: new LanRouter(),
+    nicknames: new Map<string, string>(),
     reservations: [] as Array<{ hostname: string; HostHw: string; HostIp: string }>,
     firewallList: { policy: "2", rows: [] as Array<{ status: string; value: string }> },
     firewall: { main: 1, ipFilter: 1, wanPing: 0, macFilter: 0, urlFilter: 0 },
@@ -410,6 +411,12 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
     if (opts.lan && !encType) {
       const ok = router.lan.post(p, plainBody);
       if (ok !== undefined) return ok ? reply("<response>OK</response>") : xmlError("100005");
+    }
+    if (opts.lan && p === "/api/lan/changedevicename") {
+      const id = getXmlTag(plainBody, "ID"), name = getXmlTag(plainBody, "ActualName");
+      if (encType || !id || !name || !plainBody.includes("<request><ID>")) return xmlError("100005");
+      router.nicknames.set(id, name);
+      return reply("<response>OK</response>");
     }
     if (opts.lan && p === "/api/dhcp/static-addr-info") {
       const blocks = getXmlBlocks(plainBody, "Host");

@@ -45,6 +45,7 @@ const BROWSER_SHARED_MODULES = [
   "src/access-plan.ts",
   "src/access-schedule.ts",
   "src/network-rules.ts",
+  "src/device-nickname.ts",
   "src/lan-settings.ts",
   "src/operations/lan.ts",
   "src/access-state.ts",

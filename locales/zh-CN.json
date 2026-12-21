@@ -70,6 +70,7 @@
     "reconnect_triggered": "蜂窝数据重拨指令已下发",
     "access_submitted": "已提交路由器配置更改",
     "security_rules_updated": "已更新路由器安全规则",
+    "nickname_updated": "已更新设备昵称",
     "dhcp_updated": "已更新固定 IP 绑定",
     "firewall_list_updated": "防火墙 MAC 名单已更新",
     "security_updated": "安全策略开关（UPnP / DMZ / 防火墙）已更新",

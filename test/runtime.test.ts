@@ -1045,6 +1045,169 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     return { cpe, stack, base, mcp, close, dir };
   }
 
+  const hostListPath = "/api/system/HostInfo", nicknamePath = "/api/lan/changedevicename";
+  const labelRow = { ID: "unit.8.", MACAddress: "02:00:5E:10:00:09", HostName: "Example printer", ActualName: "Library", Active: false };
+  const hostList = (...rows: object[]) => ({ body: JSON.stringify(rows) });
+  it("round-trips an opaque device nickname revision over redacted REST and MCP without returning a name", async () => {
+    let names = new Map<string, string>();
+    const { stack, cpe, mcp, base, close } = await startAccessStack({
+      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+    }, true, p => p === hostListPath ?
+      hostList({ ...labelRow, ActualName: names.get(labelRow.ID) ?? labelRow.ActualName }) : undefined);
+    names = cpe.router.nicknames;
+    try {
+      const headers = { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json" };
+      const post = (body: object) => fetch(base + "/api/control/device-nickname", { method: "POST", headers, body: JSON.stringify(body) });
+      const call = (name: string, args: object) => mcp("tools/call", { name, arguments: args });
+      await stack.monitor.refreshTopology({ ignoreCooldown: true });
+      const topology = await (await fetch(base + "/api/topology", { headers })).text();
+      const revision = stack.monitor.getCachedTopology()?.hosts[0]?.nickname?.revision;
+      assert.ok(revision && topology.includes(revision));
+      const namesPattern = /unit\.8\.|Example printer|Library|Studio|02:00:5E:10:00:09/i;
+      assert.doesNotMatch(topology, namesPattern);
+      const change = { revision, nickname: "Studio" };
+      const sessions = cpe.stats.challengeCalls;
+      assert.equal((await post({ ...change, confirm: true, restore: true })).status, 400);
+      assert.match(await (await post(change)).text(), /requires explicit .*confirm: true/);
+      assert.match(await call("set_device_nickname", change), /CONFIRMATION_REQUIRED/);
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      const renamed = await post({ ...change, confirm: true });
+      assert.equal(renamed.status, 200);
+      const reply = await renamed.text();
+      assert.match(reply, /"verified":true/);
+      assert.doesNotMatch(reply, namesPattern);
+      const next = stack.monitor.getCachedTopology()?.hosts[0]?.nickname;
+      const list = await call("list_terminal_topology", {});
+      assert.ok(next?.canRestore && next.revision !== revision && list.includes(next.revision));
+      assert.doesNotMatch(list, namesPattern);
+      const restored = await call("set_device_nickname", { revision: next.revision, restore: true, confirm: true });
+      assert.match(restored, /"verified":true/);
+      assert.doesNotMatch(restored, namesPattern);
+      assert.equal(names.get(labelRow.ID), labelRow.HostName);
+      assert.equal(cpe.stats.writes.length, 2);
+    } finally { await close(); }
+  });
+
+  it("does not offer the device nickname tool to an MCP client without access-control permission", async () => {
+    const { cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true,
+      p => p === hostListPath ? hostList(labelRow) : undefined);
+    try {
+      assert.doesNotMatch(await mcp("tools/list", {}), /set_device_nickname/);
+      const sessions = cpe.stats.challengeCalls;
+      await mcp("tools/call", { name: "set_device_nickname", arguments: { revision: "a".repeat(64), nickname: "Desk", confirm: true } });
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
+  it("versions an offline device nickname, verifies one write, updates the shared topology and restores the original", async () => {
+    let names = new Map<string, string>();
+    const { stack, cpe, close } = await startAccessStack({}, true, p => p === hostListPath ?
+      hostList({ ...labelRow, ActualName: names.get(labelRow.ID) ?? labelRow.ActualName }) : undefined);
+    names = cpe.router.nicknames;
+    try {
+      const audit: ControlAuditEvent[] = [];
+      stack.scheduler.on("control:audit", e => audit.push(e));
+      const original = await stack.monitor.refreshTopology({ ignoreCooldown: true });
+      const draft = original?.hosts[0]?.nickname;
+      assert.ok(draft?.canRestore);
+      assert.match(draft.revision, /^[a-f0-9]{64}$/);
+      assert.doesNotMatch(JSON.stringify(original), /unit\.8\.|Example printer/);
+      assert.doesNotMatch(JSON.stringify(stack.monitor.getDeviceProbe()), /unit\.8\.|Library|Example printer/);
+      const change = { revision: draft.revision, nickname: "Studio & Lab" };
+      const count = cpe.stats.challengeCalls;
+      await assert.rejects(async () => stack.controls.setDeviceNickname(change, false), /confirm/i);
+      assert.equal(cpe.stats.challengeCalls, count);
+      const reads = cpe.count(hostListPath);
+      const result = await stack.controls.setDeviceNickname(change, true);
+      assert.deepEqual(result, { changed: true, verified: true });
+      assert.equal(cpe.stats.challengeCalls, count + 1);
+      assert.equal(cpe.count(hostListPath), reads + 2);
+      assert.equal(cpe.stats.writes.length, 1);
+      assert.equal(cpe.stats.writes[0]?.path, nicknamePath);
+      assert.match(cpe.stats.writes[0]!.body, /<request><ID>unit\.8\.<\/ID><ActualName>Studio &amp; Lab<\/ActualName><\/request>$/);
+      const patched = stack.monitor.getCachedTopology();
+      const host = patched?.hosts[0];
+      assert.equal(host?.displayName, change.nickname);
+      assert.equal(patched?.capturedAtMs, original?.capturedAtMs);
+      assert.equal(original?.hosts[0]?.displayName, "Library");
+      assert.ok(host.nickname?.revision && host.nickname.revision !== change.revision);
+      assert.doesNotMatch(JSON.stringify(audit), /Studio|Library|printer|unit\.8\./);
+      await assert.rejects(stack.controls.setDeviceNickname({ ...change, nickname: "Unknown" }, true), /refresh|again/i);
+      assert.deepEqual(await stack.controls.setDeviceNickname({ ...change, revision: host.nickname.revision }, true),
+        { changed: false, verified: true });
+      assert.equal(cpe.stats.writes.length, 1);
+      assert.deepEqual(await stack.controls.setDeviceNickname({ revision: host.nickname.revision, restore: true }, true),
+        { changed: true, verified: true });
+      assert.equal(cpe.count(nicknamePath, "POST"), 2);
+      assert.equal(stack.monitor.getCachedTopology()?.hosts[0]?.displayName, "Example printer");
+      assert.equal(stack.monitor.getCachedTopology()?.hosts[0]?.nickname?.canRestore, false);
+    } finally { await close(); }
+  });
+
+  it("refuses a stale, replaced or ambiguous device nickname and a mid-session opt-out", async () => {
+    let rows = [labelRow];
+    let interrupt: (() => void) | null = null;
+    const { stack, cpe, close } = await startAccessStack({}, true, p => {
+      if (p !== hostListPath) return;
+      interrupt?.();
+      return hostList(...rows);
+    });
+    try {
+      const draft = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0]?.nickname;
+      assert.ok(draft);
+      const write = () => stack.controls.setDeviceNickname({ revision: draft.revision, nickname: "Studio" }, true);
+      for (rows of [[], [labelRow, labelRow], [{ ...labelRow, ID: "unit.9." }],
+        [{ ...labelRow, HostName: "Replacement" }], [{ ...labelRow, ActualName: "Changed elsewhere" }],
+        [{ ...labelRow, MACAddress: "02:00:5E:10:00:0A" }]]) await assert.rejects(write(), /refresh|again/i);
+      rows = [labelRow];
+      interrupt = () => {
+        interrupt = null;
+        stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "deviceNickname" }]);
+      };
+      await assert.rejects(write());
+      const n = cpe.stats.challengeCalls;
+      await assert.rejects(write());
+      assert.equal(cpe.stats.challengeCalls, n);
+      assert.equal(cpe.stats.writes.length, 0);
+      assert.equal((await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0]?.nickname, undefined);
+    } finally { await close(); }
+  });
+
+  for (const result of ["mismatch", "unknown"] as const) {
+    it(`marks a device nickname readback as ${result} without retrying or claiming the requested label`, async () => {
+      let sent = false;
+      const { stack, cpe, close } = await startAccessStack({}, true, p => {
+        if (p === nicknamePath) sent = true;
+        if (p === hostListPath) return sent && result === "unknown" ? { cpeError: "100003" } : hostList(labelRow);
+        return undefined;
+      });
+      try {
+        const draft = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0]?.nickname;
+        assert.ok(draft);
+        assert.deepEqual(await stack.controls.setDeviceNickname({ revision: draft.revision, nickname: "Studio" }, true),
+          { changed: false, verified: false });
+        assert.notEqual(stack.monitor.getCachedTopology()?.hosts[0]?.displayName, "Studio");
+        assert.equal(cpe.count(nicknamePath, "POST"), 1);
+        assert.equal(stack.scheduler.genericWrites.at(-1)?.readback, result);
+      } finally { await close(); }
+    });
+  }
+
+  it("offers no nickname write on H168-383 pending a separate check, or on a list without an ID", async () => {
+    for (const generic of [false, true]) {
+      const { stack, cpe, close } = await startAccessStack({}, generic, p => !generic && p === hostListPath ? hostList(labelRow) : undefined);
+      try {
+        const hosts = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts;
+        assert.ok(hosts?.length && hosts.every(h => !h.nickname));
+        const count = cpe.stats.challengeCalls;
+        await assert.rejects(stack.controls.setDeviceNickname({ revision: "a".repeat(64), nickname: "Studio" }, true));
+        assert.equal(cpe.stats.challengeCalls, count);
+        assert.equal(cpe.stats.writes.length, 0);
+      } finally { await close(); }
+    }
+  });
+
   it("keeps a firewall mode change from silently clearing a table when REST or MCP omitted its rows", async () => {
     const { stack, cpe, mcp, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true);
     try {

@@ -88,7 +88,7 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 | 查看（始终可用） | `get_cpe_telemetry`、`query_telemetry_history`、`get_year_report`、`list_neighbor_cells`、`get_cpe_session_status`、`list_terminal_topology`、`get_router_settings`、`get_access_control`、`get_device_report` |
 | 路由器控制（需打开「允许智能体改动路由器」） | `lock_band`†、`lock_cell`†、`unlock_rf_locks`†、`set_security_switches`†、`set_sip_alg`†、`set_port_forwarding`†、`set_wifi_and_antenna`†、`reconnect_cellular`†、`set_mobile_data`†、`reboot_cpe`† |
 | 局域网与安全（按设备能力提供） | `get_lan_settings` |
-| 设备上网管理（另需「允许智能体管理设备上网」） | `set_dhcp_reservation`†、`set_ip_filter`†、`set_domain_filter`†、`set_device_firewall_access`†、`set_firewall_mac_filter`†、`set_device_internet_access`†、`set_wifi_mac_filter`†、`manage_internet_time_rule`† |
+| 设备上网管理（另需「允许智能体管理设备上网」） | `set_device_nickname`†、`set_dhcp_reservation`†、`set_ip_filter`†、`set_domain_filter`†、`set_device_firewall_access`†、`set_firewall_mac_filter`†、`set_device_internet_access`†、`set_wifi_mac_filter`†、`manage_internet_time_rule`† |
 | 蜂窝设置（查看始终可用；改动需打开「允许智能体改动路由器」。每个工具只在路由器有这项功能时出现，见[支持的设备](supported-devices.md)） | `get_cellular_settings`、`set_network_mode`†、`scan_operators`†、`select_operator`†、`set_sim_slot`†、`sim_pin`†、`set_airplane_mode`†、`set_data_roaming`†、`set_apn`†、`set_data_limit`†、`reset_traffic_counters`†、`send_ussd`† |
 | 短信（「智能体的短信权限」为「只读」，默认） | `list_sms_threads`、`get_sms_thread`、`get_sms_status`、`search_contacts`、`preview_sms`、`sync_sms` |
 | 短信写操作（短信权限为「读写」，另需「允许智能体改动路由器」） | `send_sms`†、`mark_sms_read`†、`delete_sms`†、`upsert_contact`† |
@@ -113,7 +113,7 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 | 想让智能体做的事 | 控制台里打开 | 或在 `.env` 里设 |
 | :--- | :--- | :--- |
 | 锁频段、锁小区、解锁、蜂窝设置、安全开关、Wi-Fi 与天线、重拨、重启、端口转发和 SIP ALG | 「允许智能体改动路由器」 | `MCP_ALLOW_MUTATIONS=true` |
-| 防火墙和 Wi-Fi 黑白名单、上网时段、DHCP 地址绑定、单台或全网的 IP 和域名过滤 | 上一项，加「允许智能体管理设备上网」 | 上一项，加 `MCP_ALLOW_ACCESS_CONTROL=true` |
+| 防火墙和 Wi-Fi 黑白名单、上网时段、设备昵称、DHCP 地址绑定、单台或全网的 IP 和域名过滤 | 上一项，加「允许智能体管理设备上网」 | 上一项，加 `MCP_ALLOW_ACCESS_CONTROL=true` |
 | 发短信、标记已读、删短信、改通讯录 | 第一项，加「智能体的短信权限」选「读写」 | 第一项，加 `MCP_SMS_ACCESS=full` |
 
 改了 `.env` 的话，运行 `docker compose up -d --force-recreate` 让它生效（原因见 [Docker Compose 配置](docker-compose.md#apply)）。

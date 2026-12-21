@@ -179,7 +179,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     // switches and access control among them, where the router has their endpoints); the H168-383 has
     // its own verified set, and none of the cellular settings
     writes: [
-      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite", "dhcpReservation",
+      "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite", "deviceNickname", "dhcpReservation",
       "ipFilter",
       "domainFilter",
       "portForward",
@@ -214,6 +214,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       // JSON: the write itself refuses an answer without both switches
       wifi: { all: [{ path: "/api/wlan/wlandbho" }] },
       antenna: { all: [{ path: "/api/device/antenna_set_type", tags: ["antennasettype"] }] },
+      deviceNickname: { all: [{ path: "/api/system/HostInfo", tags: ["@nickname"] }] },
       dhcpReservation: { all: [{ path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask", "DhcpStatus"] }, { path: "/api/dhcp/static-addr-info" }, { path: "/api/system/HostInfo" }] },
       ipFilter: { menu: "lanipfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }, { path: "/api/system/HostInfo" }] },
       domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }, { path: "/api/system/HostInfo" }] },

@@ -273,6 +273,7 @@ describe("web core: endpoint table", () => {
       domainFilter: ["POST", "/api/control/domain-filter", { revision: "f".repeat(64), mode: "deny", rules: [], confirm: true }],
       portForward: ["POST", "/api/control/port-forwarding", { revision: "f".repeat(64), rules: [], confirm: true }],
       sipAlg: ["POST", "/api/control/sip-alg", { revision: "f".repeat(64), enabled: false, port: 5060, confirm: true }],
+      deviceNickname: ["POST", "/api/control/device-nickname", { revision: "a".repeat(64), nickname: "Desk", confirm: true }],
       dhcpReservation: ["POST", "/api/control/dhcp-reservation", { action: "remove", macAddress: "00:00:5E:00:53:03", confirm: true }],
       firewallDeviceAccess: ["POST", "/api/control/firewall-device-access", { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true }],
       firewallMacFilter: ["POST", "/api/control/firewall-mac-filter", { mode: "deny", entries: [], confirm: true }],
@@ -386,6 +387,7 @@ describe("web core: endpoint table", () => {
     await ep.domainFilter({ revision: "f".repeat(64), mode: "deny", rules: [], confirm: true });
     await ep.portForward({ revision: "f".repeat(64), rules: [], confirm: true });
     await ep.sipAlg({ revision: "f".repeat(64), enabled: false, port: 5060, confirm: true });
+    await ep.deviceNickname({ revision: "a".repeat(64), nickname: "Desk", confirm: true });
     await ep.dhcpReservation({ action: "remove", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.firewallDeviceAccess({ action: "block", macAddress: "00:00:5E:00:53:03", confirm: true });
     await ep.firewallMacFilter({ mode: "deny", entries: [], confirm: true });

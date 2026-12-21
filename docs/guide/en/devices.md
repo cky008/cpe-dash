@@ -20,6 +20,14 @@ The **Connected devices** card at the bottom of the Dashboard lists all devices 
 
 Turn on "Show offline" to view devices that are currently offline.
 
+## Edit a device nickname
+
+Choose the pencil beside a device, enter the new nickname and confirm. FengSui saves it on the router. The limit is 32 UTF-8 bytes. You can rename an offline device if it is still listed. Choose **Restore original name** when the device has reported a usable name.
+
+FengSui checks the device and its old name again, writes once and reads it back. When the result matches, Connected devices and Access control show the new name. Saved reports, history entries and separate DHCP labels keep their original names. If verification fails, refresh the list before doing anything else.
+
+If the pencil is missing, see **Settings → Device → Device nicknames**. Renaming needs a unique router record. It is unavailable for lease-only lists, duplicate records or a disabled write. The H168-383 still needs an individual hardware check.
+
 ## Reserve an IP address
 
 In **Connected devices**, choose **Reserve IP** under a device name. Check the device and its current IPv4 address before confirming. After you confirm, FengSui checks the router, the reservation table and the device’s current address again. If anything has changed, refresh before trying again. Otherwise the router reserves the address for this device. The device may need to renew its lease or reconnect. To undo the change, open **LAN & security → DHCP** at the top of the card and choose **Remove reservation**. The panel also shows the address pool, lease time and DNS servers.

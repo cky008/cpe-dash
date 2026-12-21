@@ -64,6 +64,23 @@ export function mountTopology(ctx: AppContext): void {
     return button;
   };
 
+  const nicknameButton = (host: TerminalHostEntry): HTMLElement | null => {
+    if (!host.nickname || !canWrite(ctx.store.state.scheduler, "deviceNickname")) return null;
+    const label = ctx.t("topo.rename");
+    const button = h("button", {
+      class: "btn btn-ghost btn-xs btn-square shrink-0 rounded-lg muted", title: label, data: { action: "nickname" },
+      attrs: { type: "button", "aria-label": label + " · " + (visibleDeviceName(ctx, host.displayName) || ctx.privacy.deviceAddress(host.macAddress)) },
+    }, icon("pencil", "text-sm"));
+    button.addEventListener("click", () => runBusy(button, async () => {
+      const current = sameRouter(ctx);
+      try {
+        const { openNickname } = await import("./nickname.ts");
+        if (current()) openNickname(ctx, host);
+      } catch (err) { ctx.toast(ctx.describeError(err), "error"); }
+    }));
+    return button;
+  };
+
   const hostRow = (host: TerminalHostEntry, capturedAtMs: number, locked: boolean, leases: boolean): HTMLElement => {
     const offline = !leases && !host.active;
     const medium = MEDIUM[host.medium];
@@ -90,7 +107,9 @@ export function mountTopology(ctx: AppContext): void {
             "div",
             { class: "min-w-0" },
             // DHCP / mDNS names are untrusted: text node only (contract §2.3)
-            h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName) || ctx.t("topo.unnamed")),
+            h("div", { class: "flex min-w-0 items-center gap-1" },
+              h("span", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName) || ctx.t("topo.unnamed")),
+              nicknameButton(host)),
             h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", host.macAddress, "topology")),
             // Phones hide the address column; the IPv4 stays visible under the name
             h("div", { class: "text-[0.6875rem] faint sm:hidden" }, sensitive(ctx, "ip", host.ipv4Address, "topology")),

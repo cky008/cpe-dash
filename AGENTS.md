@@ -39,6 +39,7 @@ cpe-dash/
 │   ├── cpe-controls.ts     # 写侧：锁频锁站、解锁、自动回滚、重启、重拨、移动数据、路由器开关、Wi-Fi、天线、访问控制与蜂窝设置，全部经 RouterBackend（不分品牌，入队前校验）
 │   ├── cellular.ts         # 零依赖：蜂窝设置的类型与入参校验（网络制式、SIM 卡槽、APN、运营商选择、流量上限、PIN 与 USSD 的格式）、PIN 什么时候不发及其说明文字、卡槽在摘要里的叫法（守护进程、控制台与在线演示同一实现）
 │   ├── network-rules.ts   # 安全规则的入参、版本与设备保护。协议和报文在 protocols/hilink/network-rules.ts，同会话核对在 drivers/huawei/security-rules.ts。仅在未验证型号上按探测结果默认开启已实现的写入，用户可以单项关闭。
+│   ├── device-nickname.ts # 设备改名与还原原名的入参。HiLink 设备列表中可用于改名的记录由 protocols/hilink/host-identity.ts 辨认。drivers/huawei/device-nickname.ts 绑定原记录、写前再读、写后核对，只在身份和名称仍相符时提交一次。设备报告、审计和写入响应不带名称或路由器分配的设备标识。
 │   ├── lan-settings.ts    # 局域网与安全：按需读取、固定 IP 的入参和冲突检查。操作在 operations/lan.ts，驱动和报文分别在 drivers/huawei/lan-settings.ts、protocols/hilink/lan-settings.ts。只改选中的条目，同会话核对整表，H168-383 待逐项验证。
 │   ├── access-state.ts · access-plan.ts  # 零依赖：Wi-Fi MAC 过滤状态与访问控制规划（受保护设备、名单、上网时段冲突；前后端同一实现）
 │   ├── access-schedule.ts · access-timer-state.ts · access-timers.ts # 定时访问控制。原生时段优先，其他定时暂停和放行用已经启用的名单，在 state.json 加密保存和核对。定时器只调用现有控制服务，重启后按当前时段和实际名单处理。只有登录控制台并确认后才能创建和变更计划。

@@ -110,6 +110,7 @@ describe("the agent test in the Device tab", () => {
     for (const [tool, permission, chinese, english] of [
       ["set_ip_filter", "access", /IP/, /IP/],
       ["set_domain_filter", "access", /域名/, /domain/i],
+      ["set_device_nickname", "access", /昵称/, /nickname/i],
       ["set_dhcp_reservation", "access", /DHCP/, /DHCP/],
       ["set_firewall_mac_filter", "access", /防火墙/, /firewall/i],
       ["set_port_forwarding", "control", /端口转发/, /port forwarding/i],

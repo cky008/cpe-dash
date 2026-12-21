@@ -74,7 +74,8 @@ export function openSchedules(ctx: AppContext): void {
   };
   const jobCard = (job: Job) => {
     const { timing, issue, applied, pending, ending } = job;
-    const name = label(job.name, job.macAddress);
+    const host = issue === "connection" ? undefined : accessHosts(ctx.store.state.topology?.hosts ?? []).get(job.macAddress);
+    const name = label(host?.displayName || job.name, job.macAddress);
     const summary = t(timing.kind) + " · " + schedule(timing);
     const status = issue ? t("review") + " · " + t(issue) : t(ending ? "ending" : pending ? "pending" : applied ? "running" : "waiting");
     const end = async (action: "cancel" | "forget") => {

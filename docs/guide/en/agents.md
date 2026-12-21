@@ -88,7 +88,7 @@ The bridge itself does not connect to the router. It forwards requests to the da
 | Read (always available) | `get_cpe_telemetry`, `query_telemetry_history`, `get_year_report`, `list_neighbor_cells`, `get_cpe_session_status`, `list_terminal_topology`, `get_router_settings`, `get_access_control`, `get_device_report` |
 | Router control (requires "Let agents change the router") | `lock_band`†, `lock_cell`†, `unlock_rf_locks`†, `set_security_switches`†, `set_sip_alg`†, `set_port_forwarding`†, `set_wifi_and_antenna`†, `reconnect_cellular`†, `set_mobile_data`†, `reboot_cpe`† |
 | LAN and security (where supported) | `get_lan_settings` |
-| Device access management (also requires "Let agents manage devices' internet access") | `set_dhcp_reservation`†, `set_ip_filter`†, `set_domain_filter`†, `set_device_firewall_access`†, `set_firewall_mac_filter`†, `set_device_internet_access`†, `set_wifi_mac_filter`†, `manage_internet_time_rule`† |
+| Device access management (also requires "Let agents manage devices' internet access") | `set_device_nickname`†, `set_dhcp_reservation`†, `set_ip_filter`†, `set_domain_filter`†, `set_device_firewall_access`†, `set_firewall_mac_filter`†, `set_device_internet_access`†, `set_wifi_mac_filter`†, `manage_internet_time_rule`† |
 | Cellular settings (reading is always available; changes require "Let agents change the router". Each tool appears only where the router has the feature, see [Supported devices](supported-devices.md)) | `get_cellular_settings`, `set_network_mode`†, `scan_operators`†, `select_operator`†, `set_sim_slot`†, `sim_pin`†, `set_airplane_mode`†, `set_data_roaming`†, `set_apn`†, `set_data_limit`†, `reset_traffic_counters`†, `send_ussd`† |
 | SMS ("Agents' SMS access" set to Read, the default) | `list_sms_threads`, `get_sms_thread`, `get_sms_status`, `search_contacts`, `preview_sms`, `sync_sms` |
 | SMS writes (SMS access set to Read and write, also requires "Let agents change the router") | `send_sms`†, `mark_sms_read`†, `delete_sms`†, `upsert_contact`† |
@@ -113,7 +113,7 @@ Turn it on under Settings → Tokens & AI; it applies at once. Before it turns o
 | What the agent should be able to do | Turn on in the console | Or set in `.env` |
 | :--- | :--- | :--- |
 | Lock bands or cells, unlock, cellular settings, router switches, Wi-Fi and antenna, reconnect, reboot, port forwarding and SIP ALG | "Let agents change the router" | `MCP_ALLOW_MUTATIONS=true` |
-| Firewall and Wi-Fi lists, schedules, DHCP reservations, and IP and domain filters for one device or the whole network | The above, plus "Let agents manage devices' internet access" | The above, plus `MCP_ALLOW_ACCESS_CONTROL=true` |
+| Firewall and Wi-Fi lists, schedules, device nicknames, DHCP reservations, and IP and domain filters for one device or the whole network | The above, plus "Let agents manage devices' internet access" | The above, plus `MCP_ALLOW_ACCESS_CONTROL=true` |
 | Send SMS, mark SMS as read, delete SMS, edit contacts | The first, plus "Agents' SMS access" set to Read and write | The first, plus `MCP_SMS_ACCESS=full` |
 
 If you edit `.env`, apply it with `docker compose up -d --force-recreate` (why: [Docker Compose file](docker-compose.md#apply)).

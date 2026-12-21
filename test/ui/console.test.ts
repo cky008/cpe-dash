@@ -3106,7 +3106,7 @@ describe("the console in a browser", () => {
       const { settings, scheduler, agentTest } = other.stack;
       const agent = settings.createToken({ name: "Example agent", permissions: ["sms-read"], lifetimeDays: 1 }).record;
       agentTest.noteAgentCall(agent.id);
-      for (const feature of ["firewallMacFilter", "ipFilter", "domainFilter", "dhcpReservation"] as const) {
+      for (const feature of ["firewallMacFilter", "ipFilter", "domainFilter", "dhcpReservation", "deviceNickname"] as const) {
         settings.disableWrite("HiLink Lab", feature);
       }
       scheduler.device.setDisabledWrites(settings.disabledWrites);

@@ -590,7 +590,8 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const rows = f.entries.map(entry => {
       const mac = entry.macAddress;
       const event = (ac?.firewallNotes ?? history).find(e => e.macAddress === mac && e.policy === f.policy);
-      const name = visibleDeviceName(ctx, (event?.action === "add" && event.name) || hostName(ctx, mac) || mac);
+      const note = event?.action === "add" && event.name ? visibleDeviceName(ctx, event.name) : "";
+      const name = visibleDeviceName(ctx, hostName(ctx, mac) || note || mac);
       const remove = h("button", { class: "btn btn-ghost btn-xs rounded-lg text-error", attrs: { type: "button" } }, icon("trash"), t("remove"));
       remove.addEventListener("click", () => runBusy(remove, async () => {
         await runFirewallChange(ctx, { kind: "entries", remove: [mac], expectedPolicy: f.policy }, t("remove_entry_title", { name: deviceLabel(ctx, name, mac), list: listName }), t("remove"));
@@ -598,7 +599,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       return h("li", { class: "flex items-center gap-2 py-1.5" },
         h("div", { class: "min-w-0 flex-1" }, h("div", { class: "text-sm truncate" }, name, deviceTag(mac)),
           h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", mac, "topology"), entry.active ? null : " · " + t("fw_inactive")),
-          event?.action === "add" ? h("div", { class: "text-[0.6875rem] faint break-words" }, new Date(event.atIso).toLocaleString(ctx.tr.locale), " · ", visibleDeviceName(ctx, event.actor || event.channel)) : null), remove);
+          event?.action === "add" ? h("div", { class: "text-[0.6875rem] faint break-words" }, note && note !== name ? note + " · " : null, new Date(event.atIso).toLocaleString(ctx.tr.locale), " · ", visibleDeviceName(ctx, event.actor || event.channel)) : null), remove);
     });
     const details = history.length ? h("details", { class: "text-xs" },
       h("summary", { class: "cursor-pointer py-1 font-medium" }, t("fw_history")),

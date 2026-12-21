@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Added
 
+- Edit a device nickname in **Connected devices** on compatible HiLink models, or restore its reported name. FengSui checks the selected device and reads its name back before updating Access control.
 - During a band or cell lock watch, FengSui now checks internet reachability from the host when WAN status is missing or down. The HTTPS checks are on by default. Turn off **Check internet after locking** in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false` on hosts with another network path.
 - Set a bedtime, pause a device or grant access temporarily in **Access schedules**. Native time rules take priority. For other schedules FengSui needs an active device list and a running daemon. Review changes and restore or forget a saved schedule from the console.
 - Open **Data analysis** all year for monthly and hourly usage, daily and weekly heatmaps, speed and signal readings, and online time by device. In December and January the dashboard also offers a year in review. Scroll through the illustrated 2026 cards and open the same data in detail.

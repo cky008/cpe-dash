@@ -1,3 +1,4 @@
+import type { NicknameOption } from "./device-nickname.ts";
 import net from "node:net";
 import { CpeControlValidationError } from "./control-error.ts";
 import { type BandInput, H168_383_LTE_BANDS, parseBandNumber } from "./rf-bounds.ts";
@@ -141,6 +142,8 @@ export type TerminalAccessMedium =
   | "UNKNOWN";
 
 export interface TerminalHostEntry {
+  /** An opaque, short-lived selection bound to this host, not its raw router ID. */
+  nickname?: NicknameOption;
   macAddress: string;
   displayName: string;
   active: boolean;

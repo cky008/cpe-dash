@@ -1,3 +1,4 @@
+import type { NicknameUpdate } from "../device-nickname.ts";
 import { isLanSection, type LanSection, type LanSettings, type LanResult } from "../lan-settings.ts";
 import type { AccessControlSnapshot, FirewallResult, TimeRuleResult } from "../access-control.ts";
 import type { WifiWriteResult } from "../access-plan.ts";
@@ -169,6 +170,10 @@ export class DriverRouterSession implements RouterSession {
 
   setSecurityRules(): Promise<LanResult> {
     throw noWrite("edit security rules");
+  }
+
+  setDeviceNickname(): Promise<NicknameUpdate> {
+    throw noWrite("set a device nickname");
   }
 
   setDhcpReservation(): Promise<LanResult> {

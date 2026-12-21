@@ -541,6 +541,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    features: ["deviceNickname"],
+    zh: "设备列表需提供可唯一对应的设备编号、MAC 和昵称，保存后重新读取核对",
+    en: "the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving",
+  },
+  {
+    family: "huawei",
     features: ["dhcpReservation"],
     zh: "固定 IP 需要路由器同时提供 DHCP 设置、绑定表和设备列表",
     en: "reserving an address requires DHCP settings, a reservation table and the connected device list",

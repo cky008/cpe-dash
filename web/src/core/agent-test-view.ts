@@ -187,6 +187,7 @@ export function agentPromptPlan(router: AgentPromptRouter): AgentPromptPlan {
 const WRITE_LINES: Readonly<Record<AgentTestFeature, SettingsTextKey>> = {
   smsWrite: "agent_prompt_write_smsWrite",
   bandLock: "agent_prompt_write_bandLock",
+  deviceNickname: "agent_prompt_write_deviceNickname",
   dhcpReservation: "agent_prompt_write_dhcpReservation",
   ipFilter: "agent_prompt_write_ipFilter",
   domainFilter: "agent_prompt_write_domainFilter",

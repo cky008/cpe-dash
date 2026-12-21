@@ -1,3 +1,4 @@
+import type { NicknameChange, NicknameUpdate } from "./device-nickname.ts";
 import { SECURITY_ACTIONS, type SecurityChange } from "./network-rules.ts";
 import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRuleResult } from "./access-control.ts";
@@ -144,6 +145,7 @@ export interface RouterBackend {
    * off) and read back.
    */
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
+  setDeviceNickname(change: NicknameChange, summary: (result: NicknameUpdate) => ControlSummary | null): Promise<NicknameUpdate>;
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: (result: WifiWriteResult) => ControlSummary | null): Promise<WifiWriteResult>;
@@ -391,6 +393,10 @@ export class SessionBackend implements RouterBackend {
 
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult> {
     return this.#write(SECURITY_ACTIONS[change.section], (session, write) => session.setSecurityRules(change, ctx, write), summary);
+  }
+
+  setDeviceNickname(change: NicknameChange, summary: (result: NicknameUpdate) => ControlSummary | null): Promise<NicknameUpdate> {
+    return this.#write("set_device_nickname", (session, write) => session.setDeviceNickname(change, write), summary);
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult> {

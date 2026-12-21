@@ -254,9 +254,10 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
       HOSTS.map((host, i) => {
         // A device the Wi-Fi MAC filter keeps out drops off the network, as on the real router
         const cutOff = host.InterfaceType === "Wireless" && cpe.isWifiBlocked(host.MACAddress);
+        const id = `InternetGatewayDevice.LANDevice.1.Hosts.Host.${i + 1}.`;
         return {
-          ID: `InternetGatewayDevice.LANDevice.1.Hosts.Host.${i + 1}.`,
-          ActualName: host.HostName,
+          ID: id,
+          ActualName: cpe.router.nicknames.get(id) ?? host.HostName,
           IPv6Address: `fe80::${i + 1};2001:db8::${(i + 1) * 10}`,
           V6Active: true,
           PhyType: host.EthernetSpeed,

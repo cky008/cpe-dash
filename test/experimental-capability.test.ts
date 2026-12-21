@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { hasNicknameTarget } from "../src/protocols/hilink/host-identity.ts";
 import { DEVICE_PROBE_PATHS, EXPERIMENTAL_PROBE_PATHS, PROBE_BUDGET_MS, PROBE_REQUEST_TIMEOUT_MS, type ProbeSession, deviceProfileOf, experimentalEvidence, isDeviceProbeResult, lockFreqRatsOf, probeDevice } from "../src/device-profile.ts";
 import { DEFAULT_SESSION_MAX_HOLD_MS } from "../src/session-errors.ts";
 import { DeviceAccess } from "../src/device-access.ts";
@@ -337,7 +338,7 @@ describe("experimental capability: evidence per write", () => {
     // Huawei's facts give each of its generic writes a sign, and no other write one
     const signed = Object.keys(ROUTER_FAMILY_FACTS.huawei.probe ?? {});
     assert.deepEqual(signed, [
-      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg", "firewallMacFilter", "accessControl",
+      "bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg", "firewallMacFilter", "accessControl",
       "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "roaming", "trafficReset", "ussd",
     ]);
     assert.deepEqual([...ROUTER_FAMILY_FACTS.huawei.writes].sort(), [...signed].sort());
@@ -349,8 +350,10 @@ describe("experimental capability: evidence per write", () => {
     }
     for (const family of ROUTER_FAMILIES.filter((f) => f !== "huawei")) assert.equal(ROUTER_FAMILY_FACTS[family].probe, undefined, family);
     for (const family of ROUTER_FAMILIES) for (const feature of ROUTER_FAMILY_FACTS[family].writes) assert.ok((FAMILY_WRITE_FEATURES as ReadonlyArray<string>).includes(feature) && (WRITE_FEATURES as ReadonlyArray<string>).includes(feature), `${family} ${feature}`);
-    const all = { ...H165, ...LAN_ANSWERS, "/api/global/module-switch": (H165["/api/global/module-switch"] ?? "").replace("</response>", "<fw_macfilter_enabled>1</fw_macfilter_enabled></response>") };
-    const probe = await probeDevice(fakeSession(all), { nowIso: NOW, origin: "startup" });
+    const all = { ...H165, ...LAN_ANSWERS,
+      "/api/system/HostInfo": JSON.stringify([{ ID: "unit3", MACAddress: "02:00:5E:10:00:02", ActualName: "Desk" }]),
+      "/api/global/module-switch": (H165["/api/global/module-switch"] ?? "").replace("</response>", "<fw_macfilter_enabled>1</fw_macfilter_enabled></response>") };
+    const probe = await probeDevice(fakeSession(all), { nowIso: NOW, origin: "startup", hasNicknameTarget });
     assert.deepEqual(experimentalEvidence(probe), Object.fromEntries(signed.map((feature) => [feature, true])));
     assert.deepEqual(lockFreqRatsOf(probe), ["LTE", "NR"]);
     // The B535 has none of the H168-383's endpoints: only the ten of appendix A.11 and A.12
@@ -358,7 +361,7 @@ describe("experimental capability: evidence per write", () => {
     assert.deepEqual(Object.keys(b535).filter((feature) => b535[feature as keyof typeof b535]).sort(), ["bandLock", "mobileData", "networkMode", "operatorSelect", "reboot", "reconnect", "roaming", "smsWrite", "trafficReset", "ussd"]);
     assert.deepEqual(experimentalEvidence(probe, "openwrt"), {}, "a brand without signs gets no evidence");
     // A model no report names (the H165-383 has its own: test/verified-features.test.ts)
-    const unnamed = await probeDevice(fakeSession({ ...all, "/api/device/information": "<response><DeviceName>H160-383</DeviceName><SoftwareVersion>4.4.0.1(H1600SP1C00)</SoftwareVersion></response>" }), { nowIso: NOW, origin: "startup" });
+    const unnamed = await probeDevice(fakeSession({ ...all, "/api/device/information": "<response><DeviceName>H160-383</DeviceName><SoftwareVersion>4.4.0.1(H1600SP1C00)</SoftwareVersion></response>" }), { nowIso: NOW, origin: "startup", hasNicknameTarget });
     const { features } = deviceProfileOf(unnamed).capabilities;
     for (const feature of DEVICE_FEATURES) {
       const expected = signed.includes(feature) ? { state: "supported", source: "probe" } : { state: "unknown", source: "none" };

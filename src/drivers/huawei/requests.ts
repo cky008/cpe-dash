@@ -17,6 +17,7 @@ import {
   type SecurityUpdateCommand,
   type TelemetryPart,
   type TerminalAccessMedium,
+  type TerminalHostEntry,
   type TerminalTopologySnapshot,
   type TrafficTelemetryDto,
   type WanRepairSkipReason,
@@ -461,14 +462,18 @@ export async function scanNeighborCells(
 /**
  * Query LAN & Wi-Fi 7 terminal topology (`GET /api/system/HostInfo` + `GET /api/system/topology`).
  */
-export async function fetchTerminalTopology(session: EphemeralCpeSession, options: { tolerant?: boolean } = {}): Promise<TerminalTopologySnapshot> {
-  if (options.tolerant) return await fetchHostListTolerant(session);
+export async function fetchTerminalTopology(session: EphemeralCpeSession, options: {
+  tolerant?: boolean;
+  onHostInfo?: (hosts: TerminalHostEntry[], body: string) => void;
+} = {}): Promise<TerminalTopologySnapshot> {
+  if (options.tolerant) return await fetchHostListTolerant(session, options.onHostInfo);
   const [hostInfoJson, topologyJson] = await Promise.all([
     session.get("/api/system/HostInfo"),
     optionalGet(session, "/api/system/topology"),
   ]);
   const hosts = parseHostInfoJsonList(hostInfoJson);
   if (!hosts) throw new CpeAnswerFormatError("Unexpected device list from /api/system/HostInfo");
+  options.onHostInfo?.(hosts, hostInfoJson);
   return topologySnapshot(hosts, summarizeTopologyJson(topologyJson));
 }
 
@@ -477,7 +482,7 @@ export async function fetchTerminalTopology(session: EphemeralCpeSession, option
  * else the HiLink XML lists `lan/HostInfo` (wired and Wi-Fi) and `wlan/host-list` (Wi-Fi only), the
  * first one the router answers with a list FengSui reads. None: `SectionUnavailableError`.
  */
-async function fetchHostListTolerant(session: EphemeralCpeSession): Promise<TerminalTopologySnapshot> {
+async function fetchHostListTolerant(session: EphemeralCpeSession, onHostInfo?: (hosts: TerminalHostEntry[], body: string) => void): Promise<TerminalTopologySnapshot> {
   const sources: ReadonlyArray<{ path: string; source: HostListSource | null }> = [
     { path: "/api/system/HostInfo", source: null },
     { path: "/api/lan/HostInfo", source: "lan/HostInfo" },
@@ -503,6 +508,7 @@ async function fetchHostListTolerant(session: EphemeralCpeSession): Promise<Term
       continue;
     }
     if (source !== null) return { ...topologySnapshot(hosts, summarizeTopologyJson(""), unidentified), source };
+    onHostInfo?.(hosts, body);
     return topologySnapshot(hosts, summarizeTopologyJson(await optionalGet(session, "/api/system/topology")));
   }
   throw new SectionUnavailableError("The device list", unreadable ? null : code);

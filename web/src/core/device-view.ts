@@ -128,6 +128,7 @@ const SWITCH_SCOPE_KEYS: Readonly<Partial<Record<DeviceFeature, SettingsTextKey>
   securitySwitches: "exp_scope_securitySwitches",
   wifi: "exp_scope_wifi",
   antenna: "exp_scope_antenna",
+  deviceNickname: "exp_scope_deviceNickname",
   dhcpReservation: "exp_scope_dhcpReservation",
   ipFilter: "exp_scope_ipFilter",
   domainFilter: "exp_scope_domainFilter",

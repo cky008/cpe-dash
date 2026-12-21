@@ -48,10 +48,11 @@ function toastHost(): HTMLElement {
 }
 
 /**
- * Follows the console's dialogs (all of them are in index.html) so a toast raised while one is open
- * shows in it, and the toasts still on screen move back to the page when it closes. Called once.
+ * Follows the console dialogs so a toast raised while one is open
+ * shows in it, and any visible toasts move back to the page on close. A panel added after
+ * startup registers its single-use dialog before showing it.
  */
-export function watchDialogsForToasts(): void {
+export function watchDialogsForToasts(added?: HTMLDialogElement): void {
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       const dialog = record.target;
@@ -73,7 +74,10 @@ export function watchDialogsForToasts(): void {
       }
     }
   });
-  for (const dialog of document.querySelectorAll("dialog")) observer.observe(dialog, { attributes: true, attributeFilter: ["open"], childList: true });
+  for (const dialog of added ? [added] : document.querySelectorAll("dialog")) {
+    observer.observe(dialog, { attributes: true, attributeFilter: ["open"], childList: true });
+  }
+  added?.addEventListener("close", () => observer.disconnect(), { once: true });
 }
 
 function removeToast(item: HTMLElement): void {

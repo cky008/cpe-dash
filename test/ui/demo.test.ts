@@ -253,6 +253,56 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("edits a device nickname on a phone, carries it into access control, and restores the reported name", async () => {
+    const page = await open("?router=security");
+    await page.viewport({ width: 360, height: 800, scale: 1, mobile: true });
+    const edit = "#topologyCard [data-action=nickname]";
+    const form = "#nicknameDialog[open]";
+    const table = "document.querySelector('#topologyCard').textContent";
+    await page.waitUntil(`document.querySelector('${edit}')`, "editable device");
+    await page.click(edit);
+    await page.waitUntil(`document.querySelector('${form}')`, "nickname editor");
+    const old = await page.evaluate<string>("document.querySelector('#topologyCard tbody tr td .truncate').textContent");
+    const set = (name: string) => page.evaluate<boolean>(`(() => {
+      const field = document.querySelector('#nicknameDialog input');
+      field.value = ${JSON.stringify(name)};
+      field.dispatchEvent(new Event('input'));
+      return document.querySelector('#nicknameDialog [data-name=save]').disabled;
+    })()`);
+    assert.equal(await set("字".repeat(11)), true);
+    assert.equal(await set("Studio & Desk"), false);
+    assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('nicknameDialog').scrollWidth <= innerWidth"), true);
+    await page.click("#nicknameDialog [data-name=save]");
+    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "rename confirmation");
+    assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /Studio & Desk/);
+    await page.click("#confirmCancel");
+    assert.equal(await page.evaluate(`${table}.includes('Studio & Desk')`), false);
+    await page.click("#nicknameDialog [data-name=save]");
+    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "rename confirmation again");
+    await page.click("#confirmOk");
+    await page.waitUntil(`${table}.includes('Studio & Desk') && !document.querySelector('${form}')`, "fresh nickname");
+    await page.waitUntil("document.querySelector('#toasts .toast-item')", "rename result");
+    assert.equal(await page.evaluate("document.querySelectorAll('#toasts .toast-item[data-tone=success]').length"), 1, "one confirmation, even with live updates");
+    await page.clickText("#topologyCard button", "Access control");
+    await page.waitUntil("document.querySelector('#accessDialog[open]')?.textContent.includes('Studio & Desk')", "access control uses this name");
+    await page.evaluate("document.querySelector('#accessDialog').close()");
+    // The row may have moved when sorted by its new name.
+    await page.click(edit + '[aria-label*="Studio & Desk"]');
+    await page.waitUntil("document.querySelector('#nicknameDialog [data-name=restore]')", "name restore");
+    await page.click("#nicknameDialog [data-name=restore]");
+    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "name restore confirmation");
+    await page.click("#confirmOk");
+    await page.waitUntil(`!${table}.includes('Studio & Desk') && ${table}.includes(${JSON.stringify(old)}) && !document.querySelector('${form}')`, "original name");
+    assert.deepEqual(page.exceptions, []);
+  });
+
+  it("keeps the nickname editor off a model still awaiting individual verification", async () => {
+    const page = await open("");
+    await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
+    assert.equal(await page.evaluate("document.querySelectorAll('#topologyCard [data-action=nickname]').length"), 0);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("reserves a connected device in the lab and reads it back through the normal DHCP route", async () => {
     const page = await open("?router=security");
     const macAddress = "02:00:5E:10:00:02";

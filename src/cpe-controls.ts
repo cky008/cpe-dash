@@ -1,3 +1,4 @@
+import { readNickname, type NicknameChange, type NicknameResult } from "./device-nickname.ts";
 import { type SecurityChange } from "./network-rules.ts";
 import type { LanResult, ReservationChange } from "./lan-settings.ts";
 import { ownsAccess, restoreSlots } from "./access-timer-state.ts";
@@ -423,6 +424,14 @@ export class CpeControlService {
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {
     requireAccessConfirmation(ctx.confirm);
     return this.#backend.setSecurityRules(change, ctx, result => accessSummary(result, "controls.security_rules_updated"));
+  }
+
+  async setDeviceNickname(change: NicknameChange, confirm: boolean): Promise<NicknameResult> {
+    requireAccessConfirmation(confirm);
+    const target = readNickname(change);
+    const result = await this.#backend.setDeviceNickname(target, reply => accessSummary(reply, "controls.nickname_updated"));
+    if (result.patch) this.monitor.patchCachedNickname(target.revision, result.patch);
+    return { changed: result.changed, verified: result.verified };
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {

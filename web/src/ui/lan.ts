@@ -9,6 +9,7 @@ import { sameRouter, type AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
 import { revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
+import { watchDialogsForToasts } from "./services.ts";
 import { kv, runBusy } from "./widgets.ts";
 
 /** One explicit read per panel. Closing the drawer discards the device's settings. */
@@ -64,7 +65,9 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     if (!currentRouter()) return;
     const result = await send();
     if (!currentRouter()) return;
-    ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
+    if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
+      ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
+    }
     drafts = freshDrafts();
     state = result.settings;
     render();
@@ -211,6 +214,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   });
   dialog.addEventListener("close", () => { privacy(); language(); connection(); dialog.remove(); }, { once: true });
   document.body.append(dialog);
+  watchDialogsForToasts(dialog);
   dialog.showModal();
   void read();
 }

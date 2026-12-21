@@ -26,7 +26,7 @@ What the marks mean:
 - **△ Partly, or with a condition**: the conditions are under each brand's table.
 - **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work.
 - An empty cell: FengSui does not do this there yet.
-- Where a cell has more than one mark, they follow the column's parts in order: SMS is reading / sending and managing; Reboot & redial is reboot / redial; Router switches is the security switches / Wi-Fi 7 / the antenna; Access control is Wi-Fi lists and time rules / internet blocking; SIM card is its status / switching slots / the PIN; Airplane mode is its state / the switch; Network mode & operator is the network mode / choosing the operator; Data settings is data roaming / the access point (APN) / the data limit / clearing the traffic counters; LAN & security is DHCP reservations / IP filtering / Domain filtering / Port forwarding / UPnP mappings / SIP ALG / Router log.
+- Where a cell has more than one mark, they follow the column's parts in order: SMS is reading / sending and managing; Reboot & redial is reboot / redial; Router switches is the security switches / Wi-Fi 7 / the antenna; Access control is Wi-Fi lists and time rules / internet blocking; SIM card is its status / switching slots / the PIN; Airplane mode is its state / the switch; Network mode & operator is the network mode / choosing the operator; Data settings is data roaming / the access point (APN) / the data limit / clearing the traffic counters; LAN & security is Device nicknames / DHCP reservations / IP filtering / Domain filtering / Port forwarding / UPnP mappings / SIP ALG / Router log.
 - "Router switches" are the security switches, Wi-Fi 7 and the antenna, where the router has them (Wi-Fi 7, for one, takes a Wi-Fi 7 router).
 - Where the Interface column names two, detection connects through the first; you can choose the other under Settings → Router.
 
@@ -113,6 +113,7 @@ Notes for this table:
 - △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model but the H168-383).
 - △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model but the H168-383).
 - △ Access control: requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect (every model but the H168-383).
+- △ LAN & security: the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving (every model but the H168-383).
 - △ LAN & security: reserving an address requires DHCP settings, a reservation table and the connected device list (every model but the H168-383).
 - △ LAN & security: IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options (every model but the H168-383).
 - △ LAN & security: domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list (every model but the H168-383).
@@ -151,6 +152,7 @@ Notes for this table:
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
+- △ LAN & security: the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving (every model in this table).
 - △ LAN & security: reserving an address requires DHCP settings, a reservation table and the connected device list (every model in this table).
 - △ LAN & security: IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options (every model in this table).
 - △ LAN & security: domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list (every model in this table).
@@ -185,6 +187,7 @@ Notes for this table:
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
+- △ LAN & security: the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving (every model in this table).
 - △ LAN & security: reserving an address requires DHCP settings, a reservation table and the connected device list (every model in this table).
 - △ LAN & security: IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options (every model in this table).
 - △ LAN & security: domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list (every model in this table).
@@ -220,6 +223,7 @@ Notes for this table:
 - — Battery: only a mobile router has a battery (every model in this table).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
+- △ LAN & security: the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving (every model in this table).
 - △ LAN & security: reserving an address requires DHCP settings, a reservation table and the connected device list (every model in this table).
 - △ LAN & security: IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options (every model in this table).
 - △ LAN & security: domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list (every model in this table).

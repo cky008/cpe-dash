@@ -458,7 +458,7 @@ export function cpeErrorCode(err: unknown): string | null {
  */
 export async function probeDevice(
   session: ProbeSession,
-  opts: { nowIso: string; origin: ProbeOrigin; /** Milliseconds on a monotonic clock (tests move it). */ clock?: () => number }
+  opts: { nowIso: string; origin: ProbeOrigin; hasNicknameTarget?: (body: string) => boolean; /** Milliseconds on a monotonic clock (tests move it). */ clock?: () => number }
 ): Promise<DeviceProbeResult> {
   const endpoints: EndpointProbe[] = [];
   const observations: EndpointObservation[] = [];
@@ -495,6 +495,10 @@ export async function probeDevice(
     if (answered) leavesOf.set(path, structure.leaves);
     endpoints.push({ path, state: answered ? "supported" : "unknown", code: null });
     const fields = answered ? observeFields(structure.leaves, (tag, text) => allowedValue(path, tag, text)) : [];
+    // A structural marker only: no IDs, client labels, addresses or household size.
+    if (path === "/api/system/HostInfo" && structure.kind === "json" && opts.hasNicknameTarget?.(body)) {
+      fields.push({ tag: "@nickname", shape: "present", count: 1 });
+    }
     observations.push({ path, format: structure.kind, fields, truncated: answered && structure.truncated });
   };
   for (const path of DEVICE_PROBE_PATHS) await probe(path);

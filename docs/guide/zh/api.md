@@ -182,6 +182,7 @@ curl -X POST \
 | `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，sipAlg 返回开关、端口和冲突，upnpMappings 只看设备申请的端口，routerLog 按需读取日志 | `{"section":"dhcp"}` |
 | `POST` | `/api/control/ip-filter` | 管理设备上网 | 替换并选用一份 IP 过滤表。先读 ipFilter，保留原有规则，固定设备地址 | `{"revision":"<ipFilter.revision>","mode":"deny","rules":[{"enabled":true,"protocol":"tcp","lan":"192.0.2.21","wanPorts":"443"}],"confirm":true}` |
 | `POST` | `/api/control/domain-filter` | 管理设备上网 | 替换并选用一份域名过滤表。先读 domainFilter，保留原有条目及其适用设备 | `{"revision":"<domainFilter.revision>","mode":"deny","rules":[{"enabled":true,"domain":"media.example.org","macAddresses":["02:00:5E:10:00:03"]}],"confirm":true}` |
+| `POST` | `/api/control/device-nickname` | 管理设备上网 | 用设备列表里的 nickname.revision 设昵称，或用 restore=true 恢复原名 | `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","nickname":"Desk","confirm":true}` |
 | `POST` | `/api/control/dhcp-reservation` | 管理设备上网 | 为一台设备固定 IPv4 地址或解除 DHCP 绑定 | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |
 
 ### 短信

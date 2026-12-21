@@ -2,6 +2,7 @@ import type { SipChange } from "../../../src/network-rules.ts";
 import type { ForwardChange } from "../../../src/network-rules.ts";
 import type { DomainChange } from "../../../src/network-rules.ts";
 import type { IpChange } from "../../../src/network-rules.ts";
+import type { NicknameChange, NicknameResult } from "../../../src/device-nickname.ts";
 import type { LanSection, ReservationChange } from "../../../src/lan-settings.ts";
 import type {
   AirplaneModeControlResponse,
@@ -257,6 +258,7 @@ export function createEndpoints(api: ApiClient) {
     domainFilter: (body: Omit<DomainChange, "section"> & { confirm: true }) => call<LanChangeResponse>("domainFilter", { body, options: control }),
     portForward: (body: Omit<ForwardChange, "section"> & { confirm: true }) => call<LanChangeResponse>("portForward", { body, options: control }),
     sipAlg: (body: Omit<SipChange, "section"> & { confirm: true }) => call<LanChangeResponse>("sipAlg", { body, options: control }),
+    deviceNickname: (body: NicknameChange & { confirm: true }) => call<NicknameResult & { ok: true }>("deviceNickname", { body, options: control }),
     dhcpReservation: (body: ReservationChange & { confirm: true }) => call<LanChangeResponse>("dhcpReservation", { body, options: control }),
     firewallDeviceAccess: (body: WifiDeviceAccessRequest & { expectedMode?: "allow" | "deny" }) => call<AccessControlChangeResponse>("firewallDeviceAccess", { body, options: control }),
     firewallMacFilter: (body: FirewallMacFilterRequest) => call<AccessControlChangeResponse>("firewallMacFilter", { body, options: control }),

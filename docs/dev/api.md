@@ -33,7 +33,7 @@
    - **四项权限**（v1.8.0 起；`src/console-policy.ts` 的 `TOKEN_PERMISSIONS`，每个请求要哪一项由操作登记决定：[`src/operations/registry.ts`](../../src/operations/registry.ts) 的 `permissionForRoute` 给登记了的路由用它记录里的权限，其他路径按所在的前缀，下面的规则就是这样来的）：每个令牌都能调用 `/api/sms/*` 以外的全部 `GET`、`/api/events` SSE，以及只触发读取会话的 `POST /api/telemetry/refresh`、`/api/neighbors/scan`、`/api/topology/refresh`、`/api/settings/refresh`、`/api/access-control/refresh`。其余请求要令牌带有对应的权限：
      - `sms-read`（读短信和验证码）允许读取短信、通讯录和最近删除，调用 `POST /api/sms/preview`、`/api/sms/sync`。没有它的令牌在 SSE 上也收不到短信事件（`sms:*`、`contacts:updated`）。转发设置只允许控制台访问。
      - `control`（改动路由器）：`/api/control/*`（下一项的三个除外）与 `POST /api/session/reset-breaker`；
-     - `access`（管理设备上网）：`POST /api/control/dhcp-reservation`、`/api/control/domain-filter`、`/api/control/ip-filter`、`/api/control/firewall-device-access`、`/api/control/firewall-mac-filter`、`/api/control/wifi-access`、`/api/control/wifi-mac-filter`、`/api/control/time-rule`；
+     - `access`（管理设备上网）：`POST /api/control/device-nickname`、`POST /api/control/dhcp-reservation`、`/api/control/domain-filter`、`/api/control/ip-filter`、`/api/control/firewall-device-access`、`/api/control/firewall-mac-filter`、`/api/control/wifi-access`、`/api/control/wifi-mac-filter`、`/api/control/time-rule`；
      - `sms-write` 允许发送、标为已读、删除、恢复短信和修改通讯录。彻底删除和更改转发只能从控制台操作。
      - 不属于以上任何一项的改动要四项都有（`all`）。
    - **缺权限时**：令牌除 `sms-read` 外什么权限都没有（不能做任何改动），而请求要的不是 `sms-read` 时，返回 `403 READ_ONLY_TOKEN`；其余情况返回 `403 TOKEN_NOT_PERMITTED`，附 `permission`（缺的那一项）。旧的两种范围仍然认：`read` 等于 `["sms-read"]`，`full` 等于全部四项（见 2.8 节）。在 `/mcp` 上，令牌只看得到自己能用的工具，直接调用别的工具同样返回 `READ_ONLY_TOKEN` 或 `TOKEN_NOT_PERMITTED`（见 4.3 节）。撤销令牌时，用它打开的 SSE 连接立即断开；有期限的令牌到期时，这些连接同样断开（与控制台会话到期一致）。
@@ -447,6 +447,8 @@ export type AlertCode =
 - **`NeighborsEndpointResponse`**：GET 与 POST 响应结构相同
 
 #### `GET /api/topology` & `POST /api/topology/refresh`
+
+支持改名且能唯一识别的设备有 `nickname: { revision, canRestore }`。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。
 后台在服务启动时及此后每 `NEIGHBOR_SCAN_INTERVAL_MS`（默认 `60s`）刷新一次。
 
 > **XSS 安全提醒**：终端 `displayName` 源自局域网客户端不可信 DHCP/mDNS 广播，Phase 3 前端渲染时**必须**使用纯文本节点（`textContent` 或自动转义绑定），严禁使用 `innerHTML`！
@@ -642,6 +644,7 @@ export type AlertCode =
 | `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。routerLog 只在调用时读取。启用脱敏时 lines 为空，保留行数、截断和脱敏标记。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
 | `POST /api/control/ip-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 整表替换并选用对应模式。每行含 enabled、protocol（both、tcp、udp 或 icmp），按需填 lan、wan、lanPorts、wanPorts 和 macAddress。旧版本、重复、保护冲突、空白名单都拒绝 |
 | `POST /api/control/domain-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 替换并选用一份域名表。每行含 enabled、domain 和可选的 macAddresses。未指定设备时适用全部设备。只有报告支持的模式才能限定设备 |
+| `POST /api/control/device-nickname` | `{ revision, nickname, confirm: true }`，或 `{ revision, restore: true, confirm: true }` | `{ ok, changed, verified }`。昵称 1–32 个 UTF-8 字节。仅在 `canRestore` 时恢复设备上报的原名。回读未核对时先刷新设备列表，不能直接重试 |
 | `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, confirm: true }` | 固定地址需要 `ipAddress`。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified` |
 | `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | 断外网时加入禁止名单或移出允许名单。恢复时反向操作 |
 | `POST /api/control/firewall-mac-filter` | `{ add?: MacFilterEntry[], remove?: string[], expectedPolicy?, confirm: true }`，或 `{ mode: "deny" \| "allow", entries: MacFilterEntry[], confirm: true }` | 增删条目，或用新名单替换旧名单。提供 `expectedPolicy` 时，当前模式不同就停止 |
@@ -1221,7 +1224,7 @@ export interface McpToolErrorPayload {
 | `MCP_ALLOW_ACCESS_CONTROL` | 暴露的工具 |
 | :--- | :--- |
 | `false`（默认） | `get_access_control`（只读） |
-| `true` | 上述读取 + `set_dhcp_reservation`、`set_domain_filter`、`set_ip_filter`、`set_device_firewall_access`、`set_firewall_mac_filter`、`set_device_internet_access`、`set_wifi_mac_filter`、`manage_internet_time_rule`（同时受 `MCP_ALLOW_MUTATIONS` 约束，并强制 `confirm: true`） |
+| `true` | 上述读取 + `set_device_nickname`、`set_dhcp_reservation`、`set_domain_filter`、`set_ip_filter`、`set_device_firewall_access`、`set_firewall_mac_filter`、`set_device_internet_access`、`set_wifi_mac_filter`、`manage_internet_time_rule`（同时受 `MCP_ALLOW_MUTATIONS` 约束，并强制 `confirm: true`） |
 
 | 工具 | 参数 | 说明 |
 | :--- | :--- | :--- |
@@ -1229,6 +1232,7 @@ export interface McpToolErrorPayload {
 | `get_lan_settings` | `section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区。设备名和日志均为不可信文本。脱敏时隐藏名称、完整地址和全部日志正文 |
 | `set_ip_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 ipFilter，保留原规则。不得回传脱敏过的地址。提交后检查 verified |
 | `set_domain_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 domainFilter，保留其余条目和适用设备。确认黑名单或白名单、适用范围，再核对 verified |
+| `set_device_nickname` | 参数与 REST 相同，需要 `confirm: true` | 用 `list_terminal_topology` 刷新后取得的 `nickname.revision` 改名或恢复原名。请机主确认设备和新名称，改后检查 `verified` |
 | `set_dhcp_reservation` | 参数与 REST 相同，需要 `confirm: true` | 设定或移除一个固定 IP。改前核对设备，改后检查 `verified` |
 | `set_device_firewall_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`expectedMode?`、`confirm: true` | 断外网或恢复。按当前模式增删条目，保留名单模式 |
 | `set_firewall_mac_filter` | `add?` / `remove?`（MAC 数组）和 `expectedPolicy?`，或 `mode` 和 `macAddresses`，均需 `confirm: true` | 只编辑条目或单独更换模式和整份名单 |

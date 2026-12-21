@@ -409,6 +409,8 @@ describe("local network and access control in a browser", () => {
       await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation again");
       await page.click("#confirmOk");
       await page.waitUntil("document.querySelector('#lanDialog [data-action=release]') !== null", "reservation saved");
+      await page.waitUntil("document.querySelector('#lanDialog > .fs-toasts .toast-item')", "reservation result in the open drawer", 2000);
+      assert.equal(await page.evaluate("document.querySelectorAll('.toast-item[data-tone=success]').length"), 1);
       assert.equal(cpe.router.reservations.length, 1);
       await page.click("#lanDialog [data-action=release]");
       await page.waitUntil(isOpen("confirmDialog"), "confirm removal");

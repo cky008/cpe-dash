@@ -230,6 +230,7 @@ describe("experimental switch: what each write is on a router", () => {
       wifi: "unsupported",
       antenna: "unsupported",
       accessControl: "unsupported",
+      deviceNickname: "unsupported",
       dhcpReservation: "unsupported",
       ipFilter: "unsupported",
       domainFilter: "unsupported",

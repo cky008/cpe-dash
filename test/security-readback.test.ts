@@ -59,6 +59,32 @@ describe("offline read-back review for one attended change", () => {
     assert.deepEqual(reviewSecurityCapture("ip-deny", capture(before, submit, row, submit, before)), { changed: true, restored: true });
     assert.equal(reviewSecurityCapture("ip-deny", capture(before, submit, row)), null);
   });
+  it("checks a single nickname across two endpoints, allowing unrelated lease values to change", () => {
+    const read = (...names: string[]) => get(JSON.stringify(names.map((name, i) => ({
+      MACAddress: "02:00:5E:10:01:0" + i, ID: "unit." + i, HostName: "Reported " + i, ActualName: name,
+    }))), "https://router.invalid/api/system/HostInfo");
+    const submit = { ...post, request: { url: "https://router.invalid/api/lan/changedevicename", method: "POST" } };
+    const before = read("Desk", "Guest");
+    const withLease = get(before.response.content.text.replace('{"MACAddress"', '{"LeaseTime":1,"MACAddress"'), before.request.url);
+    const changed = read("Office", "Guest");
+    const check = (entries: unknown[]) => reviewSecurityCapture("nickname", capture(...entries));
+    const entries = [before, withLease, submit, changed, submit, before];
+    assert.deepEqual(check(entries), { changed: true, restored: true });
+    assert.deepEqual(check([before, submit, changed, submit, changed]), { changed: true, restored: false });
+    for (const other of [read("Office", "Other"), read("Office"), get("[]", before.request.url),
+      get(changed.response.content.text.replace("unit.0", "unit.1"), before.request.url),
+      get(changed.response.content.text.replace("unit.0", "unit.3"), before.request.url),
+      get(changed.response.content.text.replace("Reported 0", "New"), before.request.url)]) {
+      assert.equal(check([before, submit, other, submit, before]), null);
+    }
+    assert.equal(check([before, submit, changed, submit]), null);
+    assert.equal(check([before, post, changed, post, before]), null);
+    const result = spawnSync(process.execPath, ["--experimental-strip-types", "scripts/check-security-readback.ts", "nickname"],
+      { input: JSON.stringify(capture(...entries)), encoding: "utf8" });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout.trim(), '{"changed":true,"restored":true}');
+    assert.doesNotMatch(result.stderr, /Office|Guest|Desk|Reported|unit\.|02:00:5E|router\.invalid/);
+  });
   it("compares enabled reservations by MAC, IP and label across a change and restoration", () => {
     const url = "https://router.invalid/api/dhcp/static-addr-info";
     const submit = { ...post, request: { url, method: "POST" } };

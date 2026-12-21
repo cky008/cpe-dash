@@ -70,6 +70,7 @@
     "reconnect_triggered": "Cellular WAN reconnect command dispatched",
     "access_submitted": "Submitted a router configuration change",
     "security_rules_updated": "Updated router security rules",
+    "nickname_updated": "Updated a device nickname",
     "dhcp_updated": "Updated a DHCP reservation",
     "firewall_list_updated": "Updated the firewall MAC list",
     "security_updated": "Security switches (UPnP / DMZ / Firewall) updated",
