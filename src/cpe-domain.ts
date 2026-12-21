@@ -356,6 +356,8 @@ export interface PersistedLockState {
   /** A requested release on lock-freq needs a fresh read before another change or recovery. */
   pendingLteRelease?: true;
   pendingNrRelease?: true;
+  /** net-mode holds its own LTE mask independently of lock-freq. */
+  pendingLteMaskRelease?: true;
   /** A retained band selection with separate primary and secondary carriers.
    * These two fields are comparison evidence only, never rollback targets. */
   retainedBandInfo?: Partial<Record<"LTE" | "NR", { primary: number[]; all: string }>>;
@@ -566,6 +568,20 @@ export function isObservedCellTarget(
       cell.arfcn === command.arfcn &&
       (command.pci === undefined || cell.pci === command.pci)
   );
+}
+
+/** Once a reliable LTE reading arrives after an unconfirmed release, pin
+ * this choice to that observation. A later re-selection is a new edit. */
+export function confirmLteMaskRelease(lock: PersistedLockState, reported: ReadonlyArray<number>, supported: ReadonlyArray<number>): PersistedLockState {
+  if (!lock.pendingLteMaskRelease || !reported.length) return lock;
+  const left = { ...lock };
+  delete left.pendingLteMaskRelease;
+  if (!lteMaskReplaced({ ...left, explicitLteMask: true, lteBands: "all" }, reported, supported)) {
+    left.lteBands = "all";
+    left.explicitLteMask = true;
+    if (!left.cellLock && left.nrBands.length === 0) left.mode = "unlocked";
+  }
+  return left;
 }
 
 /** Only a reported band setting can contradict the applied LTE mask. A serving

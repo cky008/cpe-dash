@@ -362,7 +362,7 @@ export class SessionBackend implements RouterBackend {
         return await session.unlockAll(write, {
           previous: lockState,
           guarded: guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso),
-          partlyApplied: (left, cells) => { partial = left; remaining = cells; },
+          partlyApplied: (left, cells) => { partial = left; if (cells) remaining = cells; },
         });
       } catch (error) {
         if (partial) summary(partial, remaining);

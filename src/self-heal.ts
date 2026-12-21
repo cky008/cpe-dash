@@ -2,7 +2,7 @@ import { PartialRollbackConflict } from "./control-error.ts";
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
 import { reportedWan } from "./router-status.ts";
-import { LOCK_SETTLE_MS, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
+import { LOCK_SETTLE_MS, confirmLteMaskRelease, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { runAsActor } from "./audit-log.ts";
@@ -716,11 +716,18 @@ export class WanSelfHeal {
       const device = this.scheduler.device;
       const current = this.controls.getPersistedLockState();
       if (current.updatedAtIso === lock.lockUpdatedAtIso && at - lock.armedAtMs >= LOCK_SETTLE_MS &&
-          snap.bandConfig?.lteBandHex && (this.scheduler.driver.lteLockOnNetMode?.(device, current) ?? true) &&
-          lteMaskReplaced(current, snap.bandConfig.activeLteBands, device.generic ? device.experimentalLteBands ?? [] : undefined)) {
-        this.#endWatch(lock);
-        this.#log("[self-heal] the LTE mask changed on the router, keeping its new setting");
-        return;
+          snap.bandConfig?.lteBandHex && (this.scheduler.driver.lteLockOnNetMode?.(device, current) ?? true)) {
+        const supported = device.generic ? device.experimentalLteBands ?? [] : undefined;
+        const observed = confirmLteMaskRelease(current, snap.bandConfig.activeLteBands, supported ?? []);
+        if (observed !== current) {
+          this.scheduler.stateStore.update({ lockState: observed });
+          void this.scheduler.stateStore.flushAsync().catch(() => undefined);
+        }
+        if (observed.mode === "unlocked" || lteMaskReplaced(observed, snap.bandConfig.activeLteBands, supported)) {
+          this.#endWatch(lock);
+          this.#log("[self-heal] the LTE mask changed on the router, keeping its new setting");
+          return;
+        }
       }
       // A polling gap breaks proof of continuous WAN even when only the router supplies it.
       if (lock.upSinceMs !== null) {
