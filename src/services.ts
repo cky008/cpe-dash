@@ -223,6 +223,15 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     const nowMs = Date.now();
     if (nowMs - (writeFailuresSaid.get(key) ?? Number.NEGATIVE_INFINITY) < 60 * 60_000) return;
     writeFailuresSaid.set(key, nowMs);
+    if (reason === "HISTORY_CLEANUP_PENDING") {
+      log("[fengsui] history cleanup is pending. The next save will retry removing unused parts.");
+      scheduler.raiseAlert({
+        severity: "warning", code: reason,
+        messageZh: t("zh-CN", "alerts.history_cleanup_pending"),
+        messageEn: t("en", "alerts.history_cleanup_pending"),
+      });
+      return;
+    }
     log(`[fengsui] could not save ${file} (${reason}): the change stays in memory and is lost on restart unless a save works again; check the data volume's free space and permissions`);
     scheduler.raiseAlert({
       severity: "critical",

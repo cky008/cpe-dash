@@ -43,6 +43,8 @@ interface HistoryIndex {
   savedAtMs: number;
   policy: HistoryPolicy;
   parts: HistoryPart[];
+  /** Local deletion work, published atomically with the replacement parts. */
+  retired?: string[];
 }
 
 interface PartFile {
@@ -93,6 +95,13 @@ export function historyParts(data: unknown, demo = false): HistoryPart[] {
     ids.add(p.id);
     bytes += p.bytes;
     plain += p.plainBytes;
+  }
+  if (index.retired !== undefined) {
+    if (!Array.isArray(index.retired) || index.retired.length > MAX_PARTS * 4) throw invalid();
+    for (const id of index.retired) {
+      if (!validId(id) || ids.has(id)) throw invalid();
+      ids.add(id);
+    }
   }
   if (bytes > limits.maxBytes || plain > limits.maxPlainBytes) throw invalid();
   return parts;
@@ -156,6 +165,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
   readonly #demo: boolean;
   #saving: Promise<void> = Promise.resolve();
   #parts: HistoryPart[] = [];
+  #retired = new Set<string>();
   #cache = new WeakMap<StoredBlock, SavedBlock>();
   #blocked = false;
 
@@ -180,9 +190,11 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     assertKnownDataFormat(this.filePath, doc?.format, TIMESERIES_FORMAT);
     let series: SerializedTimeSeriesSnapshot | null = null;
     this.#parts = [];
+    this.#retired.clear();
     this.#cache = new WeakMap();
     if (doc?.format === TIMESERIES_FORMAT) {
       this.#parts = historyParts(doc, this.#demo);
+      this.#retired = new Set(doc.retired);
       const now = doc.savedAtMs!;
       const policy = readHistoryPolicy(doc.policy, this.#demo);
       series = { schemaVersion: 1, savedAtMs: now, lastClosedMinuteMs: 0, policy, fineSlots: [], coarseSlots: [], hourSlots: [], daySlots: [], journal: { usageDay: [], usageHour: [] } };
@@ -249,8 +261,24 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     });
   }
 
+  /** Only the ids owned by our local index or this process are eligible. No directory sweep. */
+  #removeParts(ids: readonly string[]): void {
+    let pending = false;
+    for (const id of ids) {
+      try {
+        fs.rmSync(partPath(this.filePath, id), { force: true });
+        this.#retired.delete(id);
+      } catch {
+        this.#retired.add(id);
+        pending = true;
+      }
+    }
+    if (pending) reportStorageWriteFailure(this.filePath, { code: "HISTORY_CLEANUP_PENDING" });
+  }
+
   async #flush(ring: TimeSeriesRingBuffer, now: number, published?: () => void): Promise<void> {
     if (this.#blocked) throw invalid();
+    this.#removeParts([...this.#retired]);
     const cipher = this.#cipher;
     const cache = new WeakMap<StoredBlock, SavedBlock>();
     const index: HistoryIndex = { format: TIMESERIES_FORMAT, savedAtMs: now, policy: ring.policy, parts: [] };
@@ -276,6 +304,10 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       }
       if (plain > limits.maxPlainBytes) throw invalid();
     }
+    const retained = new Set(index.parts.map(p => p.id));
+    const replaced = this.#parts.filter(p => !retained.has(p.id)).map(p => p.id);
+    // Keep an interrupted cleanup recoverable without trusting arbitrary filenames.
+    if (replaced.length || this.#retired.size) index.retired = [...this.#retired, ...replaced];
     const created: string[] = [];
     try {
       for (const { part, text } of writes) {
@@ -286,7 +318,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
         if (bytes > limits.maxBytes || part.bytes > MAX_PART_BYTES) throw invalid();
         const file = partPath(this.filePath, part.id);
         await new AtomicFileWriter(file, { ownerReportsFailures: true }).write(() => data);
-        created.push(file);
+        created.push(part.id);
         index.parts.push(part);
       }
       historyParts(index, this.#demo);
@@ -294,15 +326,14 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       if (bytes + Buffer.byteLength(document) > limits.maxBytes) throw invalid();
       await this.#writer.write(() => document);
     } catch (error) {
-      for (const file of created) fs.rmSync(file, { force: true });
+      this.#removeParts(created);
       throw error;
     }
-    const old = this.#parts;
     this.#parts = index.parts;
     for (const { block, revision, part } of writes) cache.set(block, { part, revision });
     if (this.#cipher === cipher) this.#cache = cache;
     published?.();
-    const retained = new Set(index.parts.map(p => p.id));
-    for (const p of old) if (!retained.has(p.id)) fs.rmSync(partPath(this.filePath, p.id), { force: true });
+    // The policy has committed. A busy retired file must not reverse the result or skip the audit.
+    this.#removeParts(replaced);
   }
 }

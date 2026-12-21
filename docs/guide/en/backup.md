@@ -41,6 +41,8 @@ docker exec cpe-dash node dist/cli.js backup
 
 FengSui stores the history policy and an encrypted index in `timeseries.json`. Its encrypted parts sit beside it as `timeseries.json.part-*`. The backup command uses the current key to read the index and copies the files it names. It retries if the daemon replaces the index during the copy. Each copied part must decrypt, decompress and match the index. If a part is missing or damaged, the backup stops and earlier copies stay in place. With `--keep`, FengSui also checks the other stores against the current key and supported formats before pruning. **For a manual copy, stop the daemon first and copy the entire directory.**
 
+If a file is busy, the new policy can take effect while old encrypted files still occupy space. `HISTORY_CLEANUP_PENDING` means FengSui will retry at the next save, even after a restart. Check the data volume’s permissions and any process holding the files open. Do not remove individual parts by hand.
+
 `doctor`, `backup --keep` and `restore` check each year report inside its encrypted archive. A damaged report stops pruning or replacement. You can still copy the original archive by omitting `--keep`.
 
 A backup stores all files in one directory. Choose distinct file names even for stores configured in different directories. The names `manifest.json` and the history part names are reserved. Backup and restore stop before replacing files when names clash. If there are no stores, `--keep` leaves earlier backups intact.

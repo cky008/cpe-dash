@@ -650,6 +650,23 @@ describe("maintenance of an encrypted history index", () => {
     } finally { source.cleanup(); dest.cleanup(); }
   });
 
+  it("keeps the target's embedded history when a partial state backup has no curves", async () => {
+    const source = history(), dest = history();
+    try {
+      source.cipher.writeJsonFile(source.config.stateFile, { schemaVersion: 1, timeseries: null, marker: "incoming" });
+      const { dir } = backupDataDir(source.config);
+      const old = new TimeSeriesRingBuffer();
+      const now = Date.now();
+      old.push({ tsMs: now, downloadBps: 71, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 }, now);
+      const timeseries = old.toSnapshot(now);
+      dest.cipher.writeJsonFile(dest.config.stateFile, { schemaVersion: 1, timeseries, marker: "old" });
+      const saved = dest.cipher.readJsonFile<{timeseries: unknown}>(dest.config.stateFile);
+      restoreDataDir(dest.config, dir);
+      assert.deepEqual(dest.cipher.readJsonFile(dest.config.stateFile), { schemaVersion: 1, timeseries: saved!.timeseries, marker: "incoming" });
+      assert.equal(fs.existsSync(dest.filePath), false);
+    } finally { source.cleanup(); dest.cleanup(); }
+  });
+
   it("leaves current curves in place for a partial state backup and rejects broken embedded history before restore", async () => {
     const source = history(), dest = history();
     try {
@@ -664,6 +681,27 @@ describe("maintenance of an encrypted history index", () => {
       assert.throws(() => restoreDataDir(dest.config, bad.dir), /embedded history/i);
       assert.deepEqual(fs.readFileSync(dest.config.stateFile), state);
       assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 81);
+    } finally { source.cleanup(); dest.cleanup(); }
+  });
+
+  it("does not import the source's pending deletions when restoring an encrypted index", async () => {
+    const source = history(), dest = history();
+    try {
+      await source.add(51);
+      const id = "a".repeat(32);
+      const doc = source.cipher.readJsonFile<Record<string, unknown>>(source.filePath);
+      source.cipher.writeJsonFile(source.filePath, { ...doc, retired: [id] });
+      const { dir } = backupDataDir(source.config);
+      const unrelated = partPath(dest.filePath, id);
+      fs.mkdirSync(path.dirname(unrelated), { recursive: true });
+      fs.writeFileSync(unrelated, "unrelated");
+      restoreDataDir(dest.config, dir);
+      const live = dest.open();
+      const ring = new TimeSeriesRingBuffer();
+      live.restoreSeries(ring, null);
+      await live.saveSeries(ring);
+      assert.equal(fs.readFileSync(unrelated, "utf8"), "unrelated");
+      assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 51);
     } finally { source.cleanup(); dest.cleanup(); }
   });
 

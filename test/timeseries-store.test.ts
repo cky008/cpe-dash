@@ -102,6 +102,28 @@ describe("the time series' own file", () => {
     assertSameSeries(store.load(), newest);
   });
 
+  it("finishes an embedded migration on disk even when a simultaneous state write began first", async () => {
+    const dir = tempDir("fengsui-ts-split-");
+    const filePath = path.join(dir, "state.json");
+    const cipher = StorageCipher.fromSecret("ts_migrate_key");
+    const legacy = new EncryptedStateStore({ filePath, encryptionKey: "ts_migrate_key" });
+    legacy.update({ timeseries: ringWith(1).toSnapshot(NOW) });
+    await legacy.flushAsync();
+    const stateStore = new EncryptedStateStore({ filePath, encryptionKey: "ts_migrate_key" });
+    const timeseriesStore = new EncryptedTimeSeriesStore({ filePath: path.join(dir, "timeseries.json"), cipher, compression: gzipTimeSeries });
+    const core = createFengSuiCore({ connection: mockConnection(createMockSmsCpe()), stateStore, timeseries: new TimeSeriesRingBuffer(), timeseriesStore });
+    try {
+      core.monitor.init();
+      await Promise.all([core.monitor.flushTimeseries(), stateStore.flushAsync()]);
+      assert.ok(cipher.readJsonFile<{timeseries: unknown}>(filePath)?.timeseries === null);
+      const policy = historyPreset("compact");
+      policy.categories.signal = false;
+      await core.monitor.changeHistory(policy, ["signal"]);
+      assert.ok(cipher.readJsonFile<{timeseries: unknown}>(filePath)?.timeseries === null);
+      assert.equal(timeseriesStore.load()?.fineSlots[0]?.lteRsrp.count, 0);
+    } finally { await stopFengSuiCore(core); }
+  });
+
   it("moves the series out of state.json: read from there once, then saved to its own file", async () => {
     const dir = tempDir("fengsui-ts-migrate-");
     const stateFile = path.join(dir, "state.json");
@@ -289,6 +311,44 @@ describe("immutable encrypted history parts", () => {
     assertSameSeries(restarted.toSnapshot(NOW + 10000), ring.toSnapshot(NOW + 10000));
   });
 
+  it("keeps a published generation, removes other parts and retries a busy part after restart", async t => {
+    const f = setup();
+    const store = f.open();
+    const ring = ringWith(1);
+    await store.saveSeries(ring, NOW);
+    const before = f.parts();
+    const remove = fs.rmSync;
+    const seen: string[] = [];
+    const stop = onStorageWriteFailure(file => seen.push(file));
+    let busy = "";
+    try {
+      const rm = t.mock.method(fs, "rmSync", (file: string, opts: fs.RmOptions) => {
+        if (!busy && before.includes(path.basename(file))) {
+          busy = path.basename(file);
+          throw Object.assign(new Error("locked"), { code: "EBUSY" });
+        }
+        remove(file, opts);
+      });
+      const policy = historyPreset("compact");
+      policy.categories.signal = false;
+      await store.changePolicy(ring, policy, ["signal"], NOW);
+      assert.deepEqual(f.parts().filter(p => before.includes(p)), [busy]);
+      assert.deepEqual(seen, [f.filePath]);
+      rm.mock.restore();
+      const other = path.join(f.dir, "timeseries.json.part-" + "0".repeat(32));
+      fs.writeFileSync(other, "unrelated");
+      const next = new TimeSeriesRingBuffer();
+      const restart = f.open();
+      restart.restoreSeries(next, null);
+      assert.deepEqual(next.policy, policy);
+      assert.equal(next.toSnapshot(NOW).fineSlots[0]?.lteRsrp.count, 0);
+      await restart.saveSeries(next, NOW);
+      assert.equal(f.parts().includes(busy), false);
+      assert.ok(fs.existsSync(other));
+      assertSameSeries(f.open().load(), next.toSnapshot(NOW));
+    } finally { stop(); }
+  });
+
   it("never revives retired part references when switching series in a save queue", async () => {
     const f = setup();
     const store = f.open();
@@ -369,6 +429,10 @@ describe("immutable encrypted history parts", () => {
     const f = setup();
     await f.open().saveSeries(ringWith(1), NOW);
     const doc = f.index();
+    for (const retired of ["not a list", ["../escape"], [doc.parts[0]!.id], ["a".repeat(32), "a".repeat(32)]]) {
+      f.cipher.writeJsonFile(f.filePath, { ...doc, retired });
+      assert.throws(() => f.open().load(), /history/i);
+    }
     for (const override of [{ id: "../escape" }, { bytes: 129 * 1024 * 1024 }, { start: 5 }]) {
       f.cipher.writeJsonFile(f.filePath, { ...doc, parts: [{ ...doc.parts[0], ...override }] });
       assert.throws(() => f.open().load(), /history/i);

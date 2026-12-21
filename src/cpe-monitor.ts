@@ -118,6 +118,7 @@ export class CpeMonitor extends EventEmitter {
   readonly #backend: RouterBackend;
   readonly #listenerFailures: ListenerFailureLog;
   readonly #timeseriesStore: TimeSeriesStore | null;
+  #legacyStatePending = false;
 
   constructor(options: CpeMonitorOptions) {
     super();
@@ -267,11 +268,10 @@ export class CpeMonitor extends EventEmitter {
 
   async changeHistory(policy: HistoryPolicy, forget: readonly HistoryCategory[]): Promise<void> {
     if (!this.#initialized || !this.#timeseriesStore?.changePolicy) throw new Error("The history store is not ready");
+    // Finish migrating the old copy before committing an erasure. A failed
+    // state rewrite must be retried even if the in-memory copy is already null.
+    if (this.#legacyStatePending || this.stateStore.getState().timeseries !== null) await this.flushTimeseries();
     await this.#timeseriesStore.changePolicy(this.timeseries, policy, forget);
-    if (this.stateStore.getState().timeseries !== null) {
-      this.stateStore.update({ timeseries: null });
-      await this.stateStore.flushAsync();
-    }
   }
 
   /**
@@ -288,8 +288,16 @@ export class CpeMonitor extends EventEmitter {
     }
     if (store.saveSeries) await store.saveSeries(this.timeseries);
     else await store.save(() => this.timeseries.toSnapshot());
-    // Saved in its own file: the copy an earlier version kept in state.json goes at its next save
-    if (this.stateStore.getState().timeseries !== null) this.stateStore.update({ timeseries: null });
+    // A concurrent periodic state save may already have serialized the old
+    // snapshot. Queue the rewrite only after the standalone history is durable.
+    if (this.stateStore.getState().timeseries !== null) {
+      this.stateStore.update({ timeseries: null });
+      this.#legacyStatePending = true;
+    }
+    if (this.#legacyStatePending) {
+      await this.stateStore.flushAsync();
+      this.#legacyStatePending = false;
+    }
   }
 
   getCachedTelemetry(): GlobalTelemetrySnapshot | null {

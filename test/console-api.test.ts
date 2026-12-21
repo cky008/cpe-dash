@@ -767,6 +767,39 @@ describe("history settings from the console", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("audits an applied history edit and warns about pending cleanup if a retired file is busy", async t => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token" });
+    try {
+      await fx.stack.start();
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));
+      fx.stack.timeseries.journal.event("received", Date.now());
+      await fx.stack.monitor.flushTimeseries();
+      const original = fx.stack.timeseries.policy;
+      const policy = historyPreset("compact");
+      policy.categories.messages = false;
+      const input = { policy, original, forget: ["messages"] };
+      const preview = await fx.post(route, { ...input, preview: true }, cookie);
+      const plan = (await preview.json()) as HistoryReview;
+      const remove = fs.rmSync;
+      let busy = false;
+      const rm = t.mock.method(fs, "rmSync", (file: string, opts: fs.RmOptions) => {
+        if (!busy && file.startsWith(fx.stack.config.timeseriesFile + ".part-")) {
+          busy = true;
+          throw Object.assign(new Error("locked"), { code: "EBUSY" });
+        }
+        remove(file, opts);
+      });
+      const saved = await fx.post(route, { ...input, confirm: true, confirmRemoval: true, reviewId: plan.reviewId }, cookie);
+      rm.mock.restore();
+      assert.equal(busy, true);
+      assert.equal(saved.status, 200);
+      assert.deepEqual(fx.stack.timeseries.policy, policy);
+      assert.ok(fx.stack.audit.list().some(r => r.action === "settings.history" && r.outcome === "applied"));
+      assert.ok(fx.logs.some(line => /cleanup/i.test(line) && !line.includes(".part-")));
+      assert.ok(fx.stack.scheduler.stateStore.getState().recentAlerts.some(a => a.code === "HISTORY_CLEANUP_PENDING"));
+    } finally { await fx.cleanup(); }
+  });
+
   it("keeps history private, validates all limits and flags, and lets a longer duration preserve disabled categories", async () => {
     const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token" });
     try {

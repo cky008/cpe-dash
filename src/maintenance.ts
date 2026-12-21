@@ -499,9 +499,13 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
     return { target: file.path, data: read.data };
   });
   const index = plan.find(step => step.target === config.timeseriesFile);
-  const embedded = !index && embeddedHistory(plan.find(step => step.target === config.stateFile)?.data);
+  const state = plan.find(step => step.target === config.stateFile);
+  const embedded = !index && embeddedHistory(state?.data);
   checkSingleHistory(index?.data);
   const expected = historyParts(index?.data);
+  // A backup transfers live parts only. It must never authorize removal of
+  // some unrelated generation that happens to exist on the destination.
+  if (index?.data && typeof index.data === "object") delete (index.data as { retired?: unknown }).retired;
   const included = new Set(parts.map(p => p.name));
   if (included.size !== expected.length) throw new Error("Incomplete or unexpected history parts");
   for (const p of expected) {
@@ -514,6 +518,15 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
   return withDataDirectoryLock(config, () => {
     const restored: string[] = [];
     const movedAside: string[] = [];
+    if (state && !index && !embedded && !fs.existsSync(config.timeseriesFile)) {
+      // A partial backup may carry state but no history. Preserve the only
+      // current copy even on installations that have not split it out yet.
+      const current = tryRead(cipher, config.stateFile);
+      if (current.ok && embeddedHistory(current.data)) {
+        if (!state.data || typeof state.data !== "object" || Array.isArray(state.data)) throw new Error("Invalid state backup");
+        state.data = { ...state.data, timeseries: (current.data as { timeseries: unknown }).timeseries };
+      }
+    }
     const old = index || embedded ? previousHistoryFiles(config.timeseriesFile, cipher) : [];
     // A standalone index takes precedence over state.json. Keep it and its parts
     // aside when restoring a snapshot from before the split. Copy before any
