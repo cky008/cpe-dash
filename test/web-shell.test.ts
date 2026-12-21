@@ -37,6 +37,7 @@ import { type EventSourceLike, SSE_EVENT_NAMES, SseClient, type SseEvent, type S
 import { accessErrors as enErrors } from "../web/src/i18n/panels-en.ts";
 import { accessErrors as zhErrors } from "../web/src/i18n/panels-zh-CN.ts";
 import { type AppContext, sameRouter } from "../web/src/ui/context.ts";
+import { finishFirewallChange } from "../web/src/ui/access-result.ts";
 import { LIVE_CAPACITY, MAX_ALERTS, Store, appendLive, initialState, mergeAlerts, reduceSseEvent, seedLive, unreadBadgeCount, unseenAlertCount } from "../web/src/core/store.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
@@ -932,6 +933,58 @@ describe("web core: state store and SSE reducer", () => {
     set("resumed", 20);
     assert.ok(!delayed(next));
     assert.equal(messages.at(-1), "changed");
+  });
+
+  it("keeps a pushed nickname over an earlier topology refresh with the same timestamp", () => {
+    const store = new Store();
+    const ctx = { store, t: () => "changed", toast: () => {} } as unknown as AppContext;
+    const frame = (revision: string) => ({ routerRevision: "same", capturedAtMs: 40, hosts: [{ nickname: { revision } }] });
+    const check = sameRouter(ctx, "topology");
+    const push = (id: string) => store.apply(reduceSseEvent(store.state, { name: "topology", data: frame(id) as never }));
+    push("original");
+    assert.ok(check(frame("original")));
+    push("renamed");
+    assert.ok(!check(frame("original")));
+    assert.ok(check(frame("renamed")));
+  });
+
+  for (const race of ["first", "single", "second", "same time", "readback", "none"]) it(`honors later list changes during a device block (race ${race})`, async () => {
+    const store = new Store();
+    const macAddress = "02:00:5E:10:00:01";
+    const routerRevision = "same";
+    const frame = (ms: number, blocked: boolean, wifi = false): NonNullable<typeof store.state.accessControl> => ({
+      capturedAtIso: new Date(ms).toISOString(), capturedAtMs: ms, routerRevision,
+      wifiMacFilter: { enabled: true, policy: "deny", maxEntries: 8, allowList: [], denyList: wifi ? [{ macAddress, name: "" }] : [] },
+      firewallMacFilter: { policy: "deny", entries: blocked ? [{ macAddress, active: true }] : [], revision: blocked ? "f1" : "f0", maxEntries: 8, mainSwitch: true, macFilterSwitch: true },
+      timeRules: { supported: true, maxRules: 8, rules: [] },
+    });
+    const push = (value: ReturnType<typeof frame>) => store.apply(reduceSseEvent(store.state, { name: "access-control", data: value }));
+    push(frame(10, false));
+    let calls = 0;
+    const messages: string[] = [];
+    const ctx = {
+      store, words: { access: {} }, t: (key: string) => key,
+      tr: { template: (_: unknown, key: string) => key },
+      toast: (message: string) => messages.push(message),
+    } as unknown as AppContext;
+    const current = sameRouter(ctx, "accessReply");
+    const result = (accessControl: ReturnType<typeof frame>) => ({ ok: true as const, changed: true, verified: true, accessControl, alsoBlocked: [] });
+    push(frame(20, true));
+    if (race === "first" || race === "single" || race === "same time") push(frame(race === "same time" ? 20 : 30, false));
+    await finishFirewallChange(ctx, current, result(frame(20, true)), race === "single" ? undefined : {
+      expectedRouter: routerRevision, policy: "deny", macAddress, block: true,
+      send: async () => {
+        calls++;
+        const accessControl = frame(40, race !== "readback", true);
+        push(accessControl);
+        if (race === "second") push(frame(50, false, true));
+        return result(accessControl);
+      },
+    });
+    assert.equal(calls, ["second", "none", "readback"].includes(race) ? 1 : 0);
+    assert.equal(store.state.accessControl?.firewallMacFilter?.revision, race === "none" ? "f1" : "f0");
+    assert.equal(messages.includes("fw_dual_done"), race === "none");
+    assert.ok(messages.length > 0);
   });
 
   it("clears the old router's devices and guards even when the new list arrives first", () => {

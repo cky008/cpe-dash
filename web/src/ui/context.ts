@@ -46,22 +46,36 @@ export interface AppContext {
 
 /** Capture before a request or a confirmation. A late reply must not replace the new
  * router's device list or guard, even when both routers list the same clients. */
-export function sameRouter(ctx: AppContext, refresh?: "topology" | "accessControl") {
+export function sameRouter(ctx: AppContext, source?: "topology" | "accessControl" | "accessReply") {
   const start = ctx.store.state;
   const before = start.accessControl?.routerRevision ?? start.topology?.routerRevision;
   return (reply?: { routerRevision?: string; capturedAtMs?: number } | null, message?: string): boolean => {
     const state = ctx.store.state;
     const current = state.accessControl?.routerRevision ?? state.topology?.routerRevision;
     const expected = before ?? current;
-    if (state.routerEpoch === start.routerEpoch) {
-      // Only a new read may advance the observation after a pause. A push
-      // already received for this observation wins over an older response.
-      if (refresh) {
-        if (state.topology === start.topology && state.accessControl === start.accessControl) return true;
-        if (reply && current === reply.routerRevision) return (reply.capturedAtMs ?? 0) >= (state[refresh]?.capturedAtMs ?? 0);
-      } else if ((!before || !current || current === before) && (!reply || !expected || reply.routerRevision === expected)) return true;
+    const refresh = source === "topology" || source === "accessControl";
+    const matches = (!before || !current || current === before) && (!reply || !expected || reply.routerRevision === expected);
+    // Only a new read may advance the observation after a pause. A cached
+    // reply or a write must still refer to the originally selected router.
+    const unchanged = state.topology === start.topology && state.accessControl === start.accessControl;
+    const valid = refresh ? unchanged || (!!reply && current === reply.routerRevision) : matches;
+    if (state.routerEpoch !== start.routerEpoch || !valid) {
+      ctx.toast(message ?? ctx.t("topo.switched"), "warning");
+      return false;
     }
-    ctx.toast(message ?? ctx.t("topo.switched"), "warning");
-    return false;
+    if (source) {
+      const field = source === "topology" ? "topology" : "accessControl";
+      const latest = state[field];
+      if (latest && latest !== start[field]) {
+        // A nickname patch retains the original topology capture time.
+        // On ties accept the matching echo, never roll back a later push.
+        const time = reply?.capturedAtMs ?? 0;
+        if (time < latest.capturedAtMs || (time === latest.capturedAtMs && JSON.stringify(reply) !== JSON.stringify(latest))) {
+          ctx.toast(ctx.t("topo.newer"), "warning");
+          return false;
+        }
+      }
+    }
+    return true;
   };
 }

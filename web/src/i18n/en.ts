@@ -423,6 +423,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "topo.name_changed": "Device name updated and verified",
   "topo.name_unknown": "Could not verify the new name. Refresh the device list to check it.",
   "topo.name_stale": "The device list has changed. Refresh and select the device again.",
+  "topo.newer": "The list has changed. Check the latest entries before making another change.",
   "topo.switched": "The router changed. This result belongs to the previous router. Check the current device list.",
   "topo.empty": "No devices online",
   "topo.waiting": "Waiting for the first device list…",

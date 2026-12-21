@@ -421,6 +421,7 @@ export const zhCN = {
   "topo.name_changed": "设备名称已更新并核对",
   "topo.name_unknown": "未能核对新名称。请先刷新设备列表，确认结果。",
   "topo.name_stale": "设备列表有变化，请刷新后重新选择设备。",
+  "topo.newer": "列表已更新。已保留最新结果，请核对后再操作。",
   "topo.switched": "路由器已切换，刚才的结果属于上一台路由器。请核对当前设备列表。",
   "topo.empty": "暂无在线设备",
   "topo.waiting": "等待第一次读取设备列表…",

@@ -56,7 +56,7 @@ export function openSchedules(ctx: AppContext): void {
     return el;
   };
   const readLists = async (fresh = false): Promise<void> => {
-    const currentRouter = sameRouter(ctx, fresh ? "accessControl" : undefined);
+    const currentRouter = sameRouter(ctx, fresh ? "accessControl" : "accessReply");
     const res = fresh ? await ctx.api.refreshAccessControl() : await ctx.api.accessControl();
     if (!closed && currentRouter(res.accessControl)) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
   };
@@ -184,7 +184,7 @@ export function openSchedules(ctx: AppContext): void {
       }
     }
     const save = button("save", a.save, async () => {
-      const currentRouter = sameRouter(ctx);
+      const currentRouter = sameRouter(ctx, rule ? "accessReply" : undefined);
       const body = [label(name, mac), t(kind) + " · " + schedule(timing), ...lines];
       if (unconfirmedWrite(scheduler, [rule || layer === "wifi" ? "accessControl" : "firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
       if (!await ctx.confirm({ title: title(), body, confirmLabel: a.save, tone: "warning" }) || closed) return;
