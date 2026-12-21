@@ -3,7 +3,7 @@ import net from "node:net";
 import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
 import { cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
-import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS } from "./access-timer-state.ts";
+import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, restoreSlots } from "./access-timer-state.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
 import { BrowserSessionYieldedError, ConnectionPausedError, PeerDaemonStandbyError, SchedulerQueueFullError, SchedulerStoppedError } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
@@ -16,6 +16,8 @@ export interface AccessTimersOptions {
   now?: () => number;
   /** Null while unconfirmed, paused, standing by or yielding to a browser. */
   connection(layer: AccessLayer): Connection | null;
+  /** Keep concurrent manual writes out from the first read until ownership is saved. */
+  prepareSchedule?(work: () => Promise<void>): Promise<void>;
   readAccess(): Promise<AccessControlSnapshot | null>;
   readHosts(): Promise<readonly TerminalHostEntry[] | null>;
   apply(layer: AccessLayer, change: Change, ctx: Context): Promise<{ changed: boolean; verified?: boolean }>;
@@ -115,7 +117,10 @@ export class AccessTimers {
   change(change: AccessPlanChange, requesterIp: string | null): Promise<void> {
     return this.#serial(async () => {
       if (this.#stopped || !requesterIp || !net.isIP(requesterIp)) invalidSchedule("Cannot identify the scheduling request");
-      if (change.action === "create") return this.#create(change, requesterIp);
+      if (change.action === "create") {
+        const run = () => this.#create(change, requesterIp);
+        return this.#opts.prepareSchedule ? this.#opts.prepareSchedule(run) : run();
+      }
       const job = this.#state.jobs.find(t => t.id === change.id);
       if (!job) invalidSchedule("Refresh the saved schedules");
       if (change.action === "forget" || (!job.pending && !job.applied)) return this.#remove(job.id);
@@ -142,7 +147,8 @@ export class AccessTimers {
       invalidSchedule("Refresh the current router and its devices");
     }
     const { guard, target } = guardFor(hosts, plan, requesterIp);
-    const current = checkScheduledList(ac, plan);
+    guard.restoreSlots = restoreSlots(this.#state.jobs, plan.layer);
+    const current = checkScheduledList(ac, plan, hosts);
     const host = target[0];
     if (!host || (plan.layer === "wifi" && !host.medium.startsWith("WIFI_"))) invalidSchedule("Choose a device shown by this router");
     if (current.blocked !== (plan.timing.kind === "grant")) invalidSchedule("Check whether this device is already restricted");
@@ -187,7 +193,7 @@ export class AccessTimers {
     try { guardFor(hosts, job, job.requesterIp, job.endingPeer); }
     catch { return this.#hold(job, "protected"); }
     let live;
-    try { live = checkScheduledList(ac, job); }
+    try { live = checkScheduledList(ac, job, hosts); }
     catch { return this.#hold(job, "conflict"); }
 
     if (job.pending) {

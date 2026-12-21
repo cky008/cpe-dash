@@ -304,6 +304,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   // read-back. The binding is private and deliberately changes with a replacement router.
   const accessTimers = new AccessTimers({
     stateStore,
+    prepareSchedule: work => controls.prepareAccessSchedule(work),
     connection(layer) {
       const current = settings.cpe;
       const model = scheduler.device.current?.model;

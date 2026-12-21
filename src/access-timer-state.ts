@@ -1,7 +1,7 @@
 import net from "node:net";
 import type { AccessPlan } from "./access-schedule.ts";
 import { parseAccessPlan } from "./access-schedule.ts";
-import { cleanDeviceName } from "./access-plan.ts";
+import { cleanDeviceName, MAX_DEVICE_NAME_LENGTH } from "./access-plan.ts";
 
 export const MAX_ACCESS_TIMERS = 8;
 export const MAX_ACCESS_STARTS = 12;
@@ -33,21 +33,39 @@ export interface AccessTimerState {
   starts: number[];
 }
 
+/** A grant takes a row out of a deny list, a pause out of an allow list. Recovering a
+ * row has priority over reserving space, even if an external editor filled the table. */
+export function restoreSlots(jobs: readonly AccessTimerView[], layer: AccessPlan["layer"], scheduledMac?: string) {
+  if (jobs.some(j => j.macAddress === scheduledMac && j.applied)) return [];
+  return jobs.filter(j => j.layer === layer && j.issue !== "connection" && (j.applied || j.pending) &&
+    (j.policy === "deny") === (j.timing.kind === "grant")).map(({ macAddress, policy }) => ({ macAddress, policy }));
+}
+
 function stamp(n: unknown): n is number {
   return typeof n === "number" && Number.isSafeInteger(n) && n > 0 && n < 8.64e15;
+}
+
+/** A previous version trimmed before clipping. At the limit one trailing space or the
+ * first half of a surrogate pair may remain. Accept only that specific old form. */
+function label(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const clean = cleanDeviceName(value);
+  return value === clean || (value.length === MAX_DEVICE_NAME_LENGTH && /[ \ud800-\udbff]$/.test(value) &&
+    value.slice(0, -1) === clean) ? clean : null;
 }
 
 function saved(value: unknown): SavedAccessTimer | null {
   if (!value || typeof value !== "object") return null;
   const r = value as Partial<SavedAccessTimer>;
-  const { id, name, createdAt, applied, pending, ending, issue, connection, requesterIp, entryName } = r;
+  const { id, createdAt, applied, pending, ending, issue, connection, requesterIp } = r;
+  const name = label(r.name);
+  const entryName = label(r.entryName);
   if (typeof id !== "string" || !/^[a-f0-9]{32}$/.test(id) || !stamp(createdAt) ||
       typeof applied !== "boolean" || typeof pending !== "boolean" || typeof ending !== "boolean" ||
       !(issue === null || (issue !== undefined && ISSUES.includes(issue))) ||
       typeof connection !== "string" || !/^[a-f0-9]{64}$/.test(connection) ||
       typeof requesterIp !== "string" || !net.isIP(requesterIp) ||
-      typeof entryName !== "string" || entryName !== cleanDeviceName(entryName) ||
-      typeof name !== "string" || name !== cleanDeviceName(name)) return null;
+      entryName === null || name === null) return null;
   if (ending && (typeof r.endingPeer !== "string" || !net.isIP(r.endingPeer))) return null;
   try {
     const plan = parseAccessPlan({ ...r.timing, action: "create", layer: r.layer, policy: r.policy, macAddress: r.macAddress });
@@ -64,13 +82,9 @@ export function restoreAccessTimers(value: unknown): AccessTimerState {
   const empty = { jobs: [], starts: [] };
   if (!value || typeof value !== "object") return empty;
   const { jobs, starts } = value as Partial<AccessTimerState>;
-  if (!Array.isArray(jobs) || !Array.isArray(starts) || jobs.length > MAX_ACCESS_TIMERS ||
-      starts.length > MAX_ACCESS_STARTS || !starts.every(stamp)) return empty;
-  const good: SavedAccessTimer[] = [];
-  for (const raw of jobs) {
-    const job = saved(raw);
-    if (!job || good.some(t => t.id === job.id || t.macAddress === job.macAddress)) return { jobs: [], starts };
-    good.push(job);
-  }
-  return { jobs: good, starts };
+  if (!Array.isArray(starts) || starts.length > MAX_ACCESS_STARTS || !starts.every(stamp)) return empty;
+  if (!Array.isArray(jobs) || jobs.length > MAX_ACCESS_TIMERS) return { jobs: [], starts };
+  const valid = jobs.map(saved).filter((job): job is SavedAccessTimer => !!job);
+  // Drop both sides of any ambiguous ownership, keep unrelated expirations and the quota.
+  return { jobs: valid.filter(job => !valid.some(t => t !== job && (t.id === job.id || t.macAddress === job.macAddress))), starts };
 }

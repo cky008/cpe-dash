@@ -94,7 +94,9 @@ export function firewallPosition(list: FirewallView, { macAddress, policy }: Sch
   return { blocked: firewallDenies(list, macAddress), name: "" };
 }
 
-export function checkScheduledList(ac: AccessControlSnapshot, plan: AccessPlan): ListPosition {
+export function checkScheduledList(
+  ac: AccessControlSnapshot, plan: AccessPlan, hosts: readonly { macAddress: string; medium: string }[] = [],
+): ListPosition {
   const { timeRules: rules, firewallMacFilter: fw, wifiMacFilter: wifi } = ac;
   if (!rules.supported && !rules.knownAbsent) invalidSchedule("Cannot check the router's time rules");
   if (rules.supported && nativeWindow(plan.timing)) invalidSchedule("Use the router's own time window for this schedule");
@@ -108,7 +110,9 @@ export function checkScheduledList(ac: AccessControlSnapshot, plan: AccessPlan):
     }
     return wifiPosition(wifi, plan);
   }
-  if (!fw || isDeviceBlocked(wifi, plan.macAddress)) invalidSchedule("Check the firewall and Wi-Fi restriction first");
+  const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
+  const wired = target.length > 0 && target.every(h => h.medium.startsWith("LAN_"));
+  if (!fw || (!wired && isDeviceBlocked(wifi, plan.macAddress))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
   return firewallPosition(fw, plan);
 }
 

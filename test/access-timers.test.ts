@@ -348,6 +348,61 @@ describe("access schedules in encrypted state", () => {
     assert.deepEqual(writes, []);
   });
 
+  it("keeps the restore and its quota when a label ends at a space or a different record is damaged", async () => {
+    const { create, hosts, options, service, rig, load } = setup();
+    const prefix = "A".repeat(31);
+    hosts[2]!.displayName = prefix + " Example";
+    await create();
+    assert.equal(service.list()[0]?.name, prefix);
+    const disk = load();
+    const state = disk.getState().accessTimers;
+    const valid = state.jobs[0]!;
+    valid.name = valid.entryName = prefix + " "; // legacy truncation at a word boundary
+    state.jobs.unshift({ ...valid, id: "invalid", macAddress: "invalid" });
+    disk.update({ accessTimers: state });
+    await disk.flushAsync();
+    const store = load();
+    const resumed = new AccessTimers({ ...options, stateStore: store });
+    assert.equal(resumed.list()[0]?.name, prefix);
+    assert.deepEqual(store.getState().accessTimers.starts, [rig.at]);
+    assert.equal(store.getState().accessTimers.jobs[0]?.entryName, prefix);
+    assert.equal(resumed.list().length, 1);
+  });
+
+  it("restores a wired firewall pause or grant even when Wi-Fi only allows other devices", async () => {
+    for (const grant of [false, true]) {
+      const { create, hosts, service, ac, rig, writes } = setup();
+      ac.wifiMacFilter.policy = "allow";
+      ac.wifiMacFilter.allowList.push({ macAddress: author, name: "Example" });
+      hosts[2]!.medium = "LAN_OTHER";
+      if (grant) ac.firewallMacFilter!.entries.push({ macAddress: target, active: true });
+      await create(grant ? { ...pause, timing: { kind: "grant", minutes: 60 } } : pause);
+      rig.at += 60 * minute;
+      await service.tick();
+      assert.deepEqual(writes, grant ? ["firewall/unblock", "firewall/block"] : ["firewall/block", "firewall/unblock"]);
+      assert.deepEqual(service.list(), []);
+      hosts[2]!.medium = "UNKNOWN";
+      await assert.rejects(create(), /Wi-Fi/);
+      hosts.push({ ...hosts[2]!, medium: "LAN_1000M" });
+      await assert.rejects(create(), /Wi-Fi/);
+    }
+  });
+
+  it("counts a temporary firewall grant against capacity until the original rule is restored", async () => {
+    const { create, hosts, ac, service, rig } = setup();
+    const fw = ac.firewallMacFilter!;
+    fw.entries.push({ macAddress: target, active: true });
+    fw.maxEntries = 1;
+    await create({ ...pause, timing: { kind: "grant", minutes: 45 } });
+    assert.equal(fw.entries.length, 0);
+    const macAddress = "00:00:5E:00:53:06";
+    hosts.push({ ...hosts[2]!, macAddress, ipv4Address: "192.168.8.60" });
+    await assert.rejects(create({ ...pause, macAddress }), /capacity/);
+    rig.at += 46 * minute;
+    await service.tick();
+    assert.deepEqual(fw.entries, [{ macAddress: target, active: true }]);
+  });
+
   it("retains its quota on restart and refuses corrupt jobs", async () => {
     const { create, load, filePath, options } = setup();
     await create();

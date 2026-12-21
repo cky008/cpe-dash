@@ -61,6 +61,8 @@ export interface AccessRequestContext {
   requesterIp: string | null;
   /** Internal only. Reserve the exact transition after the last live checks and before its one POST. */
   schedule?: ScheduledWrite;
+  /** Internal only. Reserve enough space when checking the final list in the session. */
+  restoreSlots?: AccessGuard["restoreSlots"];
 }
 
 export interface ScheduledTarget {

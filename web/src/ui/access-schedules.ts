@@ -154,7 +154,7 @@ export function openSchedules(ctx: AppContext): void {
       if (!available.length) problem = t("no_list");
       else {
         try {
-          const { blocked } = checkScheduledList(ac, plan);
+          const { blocked } = checkScheduledList(ac, plan, topology.hosts);
           if (blocked !== (kind === "grant")) problem = t(blocked ? "already" : "need_block");
         } catch { problem = t("check"); }
         lines.push(changeText(plan));

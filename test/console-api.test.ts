@@ -365,10 +365,99 @@ describe("console-owned access schedules", () => {
   const hostList = JSON.stringify([
     { MACAddress: "00:00:5E:00:53:01", HostName: "Studio", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true },
     { MACAddress: macAddress, HostName: "Test client 03", IPAddress: "192.168.8.30", Active: true, InterfaceType: "Wireless", Frequency: "5GHz" },
+    { MACAddress: "00:00:5E:00:53:05", HostName: "Tablet", IPAddress: "192.168.8.50", Active: true, InterfaceType: "Wireless", Frequency: "5GHz" },
     { MACAddress: "00:00:5E:00:53:04", HostName: "Desk", IPAddress: "192.168.8.40", Active: true, InterfaceType: "Ethernet" },
   ]);
   const start = () => startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token, TRUSTED_PROXIES: "127.0.0.1" },
     { fault: (p, method) => p === "/api/system/HostInfo" && method === "GET" ? { body: hostList } : undefined });
+
+  it("reserves the Wi-Fi restore slot against a manual add and another schedule in either mode", async () => {
+    const other = "00:00:5E:00:53:05";
+    for (const allow of [false, true]) {
+      const fx = await start();
+      try {
+        const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+        await fx.stack.monitor.identifyDevice();
+        await fx.stack.monitor.refreshTelemetry();
+        const f = fx.cpe.router.macFilter;
+        f.enable = "1";
+        f.status = allow ? "1" : "2";
+        f.maxEntries = allow ? 2 : 1;
+        const list = f.ssids[0]!;
+        if (allow) list.allow = [[macAddress, "Example"], ["00:00:5E:00:53:04", "Desk"]];
+        else list.deny = [[macAddress, "Example"]];
+        const policy = allow ? "allow" : "deny";
+        assert.equal((await fx.post(route, { ...body, policy, kind: allow ? "pause" : "grant" }, cookie)).status, 200);
+        const job = fx.stack.stateStore.getState().accessTimers.jobs[0]!;
+        assert.ok(job.applied);
+        const add = { add: [{ macAddress: other, name: "Tablet" }], confirm: true };
+        assert.equal((await fx.post("/api/control/wifi-mac-filter", add, cookie)).status, 400);
+        const timed = { ...body, policy, macAddress: other, kind: allow ? "grant" : "pause" };
+        assert.equal((await fx.post(route, timed, cookie)).status, 400);
+        assert.equal(fx.cpe.stats.writes.length, 1);
+        assert.equal((await fx.post(route, { action: "cancel", id: job.id, confirm: true }, cookie)).status, 200);
+        assert.equal(fx.cpe.stats.writes.length, 2);
+        assert.equal(fx.cpe.isWifiBlocked(macAddress), !allow);
+        assert.equal(fx.stack.stateStore.getState().accessTimers.jobs.length, 0);
+      } finally { await fx.cleanup(); }
+    }
+  });
+
+  it("checks restore slots against the capacity returned inside the second timer's write session", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, stateStore } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const f = fx.cpe.router.macFilter;
+      f.enable = "1";
+      f.maxEntries = 2;
+      f.ssids[0]!.deny = [[macAddress, "Example"]];
+      assert.equal((await fx.post(route, { ...body, kind: "grant" }, cookie)).status, 200);
+      const read = monitor.refreshTopology.bind(monitor);
+      monitor.refreshTopology = async (...args) => {
+        monitor.refreshTopology = read;
+        f.maxEntries = 1;
+        return read(...args);
+      };
+      const peer = "00:00:5E:00:53:05";
+      await fx.post(route, { ...body, macAddress: peer }, cookie);
+      assert.equal(fx.cpe.stats.writes.length, 1, "the apparently free row is reserved");
+      const jobs = stateStore.getState().accessTimers.jobs;
+      assert.equal(jobs.find(j => j.macAddress === peer)?.issue, "conflict");
+      const id = jobs.find(j => j.macAddress === macAddress)!.id;
+      await fx.post(route, { action: "cancel", id, confirm: true }, cookie);
+      assert.equal(fx.cpe.isWifiBlocked(macAddress), true);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("guards the gap between a schedule's rule read and host read against a manual native rule", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, controls } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      fx.cpe.router.macFilter.enable = "1";
+      const read = monitor.refreshTopology.bind(monitor);
+      const manual = () => controls.manageTimeRule({ kind: "create", rule: {
+        macAddress, name: "Example", weekMask: "1000000", startTime: "08:00", endTime: "21:00",
+      } }, { requesterIp: null, confirm: true });
+      let manualResult = "";
+      monitor.refreshTopology = async (...args) => {
+        monitor.refreshTopology = read;
+        manualResult = await manual().then(() => "posted", () => "busy");
+        return read(...args);
+      };
+      assert.equal((await fx.post(route, body, cookie)).status, 200);
+      assert.equal(manualResult, "busy");
+      assert.deepEqual(fx.cpe.stats.writes.map(w => w.path), ["/api/wlan/multi-macfilter-settings"]);
+      const job = fx.stack.stateStore.getState().accessTimers.jobs[0]!;
+      await fx.post(route, { action: "cancel", id: job.id, confirm: true }, cookie);
+      assert.equal((await manual()).verified, true, "the preparation guard is released");
+    } finally { await fx.cleanup(); }
+  });
 
   it("only lets the signed-in console schedule, uses existing audited operations and protects the initiating device", async () => {
     const fx = await start();

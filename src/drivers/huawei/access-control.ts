@@ -75,7 +75,7 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
       throw new CpeControlValidationError("Check the scheduled device and its connection");
     }
   }
-  return guard;
+  return { ...guard, restoreSlots: ctx.restoreSlots };
 }
 
 /**

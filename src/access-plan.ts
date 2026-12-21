@@ -24,6 +24,8 @@ export interface AccessGuard {
   protectedDevices: ReadonlyArray<ProtectedDevice>;
   /** Wi-Fi devices online right now, to report who a whitelist would disconnect. */
   onlineWifiMacs: ReadonlyArray<string>;
+  /** Rows temporarily absent from this list, to be put back at expiry. */
+  restoreSlots?: readonly { macAddress: string; policy: WifiFilterPolicy }[];
 }
 
 type DeviceChange<Mode extends WifiFilterMode> =
@@ -104,7 +106,9 @@ export function cleanDeviceName(raw: string): string {
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, MAX_DEVICE_NAME_LENGTH);
+    .slice(0, MAX_DEVICE_NAME_LENGTH)
+    .replace(/[\ud800-\udbff]$/, "")
+    .trimEnd();
 }
 
 function normalizeEntries(entries: ReadonlyArray<MacFilterEntry>): MacFilterEntry[] {
@@ -114,6 +118,16 @@ function normalizeEntries(entries: ReadonlyArray<MacFilterEntry>): MacFilterEntr
     if (!out.some((e) => e.macAddress === macAddress)) out.push({ macAddress, name: cleanDeviceName(entry.name) });
   }
   return out;
+}
+
+/** A manual edit or a second schedule cannot spend space needed to return removed rows.
+ * An existing row (including an inactive one) already occupies its slot. */
+function checkRestoreSpace(
+  guard: AccessGuard, policy: WifiFilterPolicy, capacity: number, before: number, entries: readonly { macAddress: string }[],
+): void {
+  if (!guard.restoreSlots?.length || entries.length <= before) return;
+  const missing = guard.restoreSlots.filter(r => r.policy === policy && !entries.some(e => e.macAddress === r.macAddress));
+  if (entries.length + missing.length > capacity) throw new AccessPlanError("LIST_FULL", "Leave room to restore scheduled entries");
 }
 
 function assertCapacity(list: ReadonlyArray<MacFilterEntry>, state: WifiMacFilterState): void {
@@ -189,6 +203,7 @@ export function planFirewallChange(state: FirewallTable, change: FirewallChange,
   if (policy === "allow" && !entries.some(e => e.active)) {
     throw new AccessPlanError("EMPTY_ALLOW_LIST", "An empty firewall allow list would cut off every device");
   }
+  checkRestoreSpace(guard, policy, maxEntries, state.entries.length, entries);
   const planned = { policy, entries, maxEntries };
   for (const device of guard.protectedDevices) {
     if (firewallDenies(planned, device.macAddress)) throw protectedError(device);
@@ -222,11 +237,13 @@ export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAcce
   }
   const deny = (entries: MacFilterEntry[], extra: string[]): WifiFilterPlan => {
     assertCapacity(entries, state);
+    checkRestoreSpace(guard, "deny", state.maxEntries, state.denyList.length, entries);
     assertDenyListSafe(entries, guard);
     return { write: { status: "2", entries }, expected: { enabled: true, policy: "deny" }, alsoBlocked: extra };
   };
   const allow = (entries: MacFilterEntry[]): WifiFilterPlan => {
     assertCapacity(entries, state);
+    checkRestoreSpace(guard, "allow", state.maxEntries, state.allowList.length, entries);
     assertAllowListSafe(entries, guard);
     const kept = new Set(entries.map((e) => e.macAddress));
     const wasBlocked = state.enabled && state.policy === "allow" ? null : blockedBy(state);

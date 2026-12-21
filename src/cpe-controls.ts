@@ -1,5 +1,6 @@
 import { type SecurityChange } from "./network-rules.ts";
 import type { LanResult, ReservationChange } from "./lan-settings.ts";
+import { restoreSlots } from "./access-timer-state.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallEvent } from "./access-control.ts";
 import { type FirewallChange, type TimeRuleChange, type WifiAccessChange, cleanDeviceName, normalizeMac } from "./access-plan.ts";
 import type {
@@ -247,6 +248,28 @@ export class CpeControlService {
     return await this.#backend.reconnect(summaryOf("controls.reconnect_triggered"));
   }
 
+  #preparingSchedule = false;
+  #manualEdits = 0;
+
+  /** The scheduler serializes each router session. A new schedule also needs its access
+   * read, host read and durable claim to observe the same set of manual edits. */
+  async prepareAccessSchedule(prepare: () => Promise<void>): Promise<void> {
+    if (this.#preparingSchedule || this.#manualEdits) throw new CpeControlValidationError("Wait for the access edit to finish");
+    this.#preparingSchedule = true;
+    try { await prepare(); } finally { this.#preparingSchedule = false; }
+  }
+
+  async #accessEdit<T>(scheduled: boolean, run: () => Promise<T>): Promise<T> {
+    if (scheduled) return run();
+    if (this.#preparingSchedule) throw new CpeControlValidationError("Wait for the access schedule to finish saving");
+    this.#manualEdits++;
+    try { return await run(); } finally { this.#manualEdits--; }
+  }
+
+  #listContext(layer: "wifi" | "firewall", ctx: AccessRequestContext): AccessRequestContext {
+    return { ...ctx, restoreSlots: restoreSlots(this.stateStore.getState().accessTimers.jobs, layer, ctx.schedule?.target.macAddress) };
+  }
+
   /** A timer owns only its selected device. Finish it or explicitly leave the list as
    * it is before a manual change that would contradict a scheduled transition. */
   #manualAccess(layer: "wifi" | "firewall" | "time", change: WifiAccessChange | FirewallChange): void {
@@ -267,7 +290,9 @@ export class CpeControlService {
         this.stateStore.getState().accessTimers.jobs.some(job => job.layer === "firewall")) {
       throw new CpeControlValidationError("End the firewall schedules before changing these switches");
     }
-    await this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { requesterIp: currentRequesterIp() });
+    const write = () => this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { requesterIp: currentRequesterIp() });
+    if (command.firewall) await this.#accessEdit(false, write);
+    else await write();
     const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });
     const cached = command.firewall && this.monitor.getCachedAccessControl()?.firewallMacFilter;
     if (cached) {
@@ -315,8 +340,9 @@ export class CpeControlService {
   async setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
     requireAccessConfirmation(ctx.confirm);
     if (!ctx.schedule) this.#manualAccess("wifi", change);
-    const result = await this.#backend.setWifiAccess(change, ctx, r =>
-      !r.verified ? summaryOf("controls.access_submitted") : r.plan.write ? wifiAccessSummary(change) : null);
+    const result = await this.#accessEdit(!!ctx.schedule, () =>
+      this.#backend.setWifiAccess(change, this.#listContext("wifi", ctx), r =>
+        !r.verified ? summaryOf("controls.access_submitted") : r.plan.write ? wifiAccessSummary(change) : null));
     return {
       accessControl: await this.#foldAccessControl({ wifiMacFilter: result.wifiMacFilter }),
       changed: result.verified && result.plan.write !== null,
@@ -340,7 +366,8 @@ export class CpeControlService {
     requireAccessConfirmation(ctx.confirm);
     const actor = currentActor();
     if (!ctx.schedule) this.#manualAccess("firewall", change);
-    const result = await this.#backend.setFirewallMacFilter(change, ctx, outcome => accessSummary(outcome, "controls.firewall_list_updated"));
+    const result = await this.#accessEdit(!!ctx.schedule, () =>
+      this.#backend.setFirewallMacFilter(change, this.#listContext("firewall", ctx), outcome => accessSummary(outcome, "controls.firewall_list_updated")));
     const { before, after, changed, verified } = result;
     const history = this.monitor.getCachedAccessControl()?.firewallHistory ?? [];
     const events: FirewallEvent[] = [];
@@ -374,8 +401,8 @@ export class CpeControlService {
     if (change.kind !== "delete" && change.rule.enabled !== false) {
       this.#manualAccess("time", { kind: "block", macAddress: change.rule.macAddress, name: "" });
     }
-    const { verified, ...timeRules } = await this.#backend.manageTimeRule(change, ctx, r =>
-      r.verified ? timeRuleSummary(change) : summaryOf("controls.access_submitted"));
+    const { verified, ...timeRules } = await this.#accessEdit(false, () =>
+      this.#backend.manageTimeRule(change, ctx, r => r.verified ? timeRuleSummary(change) : summaryOf("controls.access_submitted")));
     return { accessControl: await this.#foldAccessControl({ timeRules }), changed: verified, verified, alsoBlocked: [] };
   }
 
