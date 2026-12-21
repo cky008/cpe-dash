@@ -1,0 +1,350 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, it } from "node:test";
+import type { AccessControlSnapshot } from "../src/access-control.ts";
+import { type AccessPlanChange } from "../src/access-schedule.ts";
+import { AccessTimers, type AccessTimersOptions } from "../src/access-timers.ts";
+import { BrowserSessionYieldedError } from "../src/scheduler.ts";
+import { EncryptedStateStore } from "../src/state-store.ts";
+import { parseHostInfoJson } from "../src/protocols/hilink/parsers.ts";
+import { planFirewallChange, planWifiAccessChange } from "../src/access-plan.ts";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
+const target = "02:00:5E:10:00:01";
+const nas = "00:00:5E:00:53:01";
+const author = "00:00:5E:00:53:02";
+const client = "192.168.8.20";
+const pause = { action: "create", layer: "firewall", macAddress: target, policy: "deny", timing: { kind: "pause", minutes: 60 } } as const;
+const bedtime = { kind: "bedtime", weekMask: "1000000", startTime: "22:30", endTime: "06:00" } as const;
+const minute = 60_000;
+const at = (date: number, hour: number, min = 0) => new Date(2026, 0, date, hour, min).getTime();
+
+function setup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "access-timer-"));
+  dirs.push(dir);
+  const filePath = path.join(dir, "state.json");
+  const load = () => {
+    const store = new EncryptedStateStore({ filePath, encryptionKey: "timer-fixture" });
+    store.load();
+    return store;
+  };
+  const stateStore = load();
+  const ac: AccessControlSnapshot = {
+    capturedAtIso: "", capturedAtMs: 1,
+    timeRules: { supported: true, maxRules: 16, rules: [] },
+    wifiMacFilter: { enabled: true, policy: "deny", maxEntries: 8, allowList: [], denyList: [] },
+    firewallMacFilter: { policy: "deny", maxEntries: 8, mainSwitch: true, macFilterSwitch: true, entries: [] },
+  };
+  const hosts = parseHostInfoJson(JSON.stringify([
+    { MACAddress: nas, IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true },
+    { MACAddress: author, IPAddress: client, Active: true, InterfaceType: "Ethernet" },
+    { MACAddress: target, IPAddress: "192.168.8.30", Active: true, HostName: "Example", InterfaceType: "Wireless", Frequency: "5GHz" },
+  ]), { sanitize: false });
+  const rig = { at: at(5, 21), available: true, reachable: true, key: "a".repeat(64), verified: true, crash: false, reads: 0 };
+  const writes: string[] = [], alerts: string[] = [];
+  const options: AccessTimersOptions = {
+    stateStore, now: () => rig.at, connection: () => rig.reachable ? { key: rig.key, available: rig.available } : null,
+    readAccess: async () => { rig.reads++; return ac; },
+    readHosts: async () => hosts,
+    notify: issue => { alerts.push(issue); },
+    apply: async (layer, change, ctx) => {
+      const guard = { protectedDevices: [], onlineWifiMacs: [] };
+      assert.equal(ctx.confirm, true);
+      assert.equal(ctx.requesterIp, client);
+      await ctx.schedule.prepare();
+      const saved = stateStore.getState().accessTimers.jobs[0]!;
+      assert.equal(saved.pending, true);
+      writes.push(layer + "/" + change.kind);
+      if (layer === "firewall") {
+        const f = ac.firewallMacFilter!;
+        Object.assign(f, planFirewallChange(f, change, guard));
+      } else {
+        const wifi = ac.wifiMacFilter;
+        const { write } = planWifiAccessChange(wifi, change, guard);
+        wifi[wifi.policy === "deny" ? "denyList" : "allowList"] = write!.entries;
+      }
+      if (rig.crash) throw new Error("lost reply");
+      return { changed: rig.verified, verified: rig.verified };
+    },
+  };
+  const service = new AccessTimers(options);
+  const create = (change: AccessPlanChange = pause) => service.change(change, client);
+  return { service, rig, ac, create, hosts, writes, alerts, options, filePath, load };
+}
+
+describe("access schedules in encrypted state", () => {
+  it("persists before a one-hour pause, restores once after a missed expiry and preserves every other row", async () => {
+    const { service, rig, ac, create, writes, filePath, load, options } = setup();
+    await create();
+    assert.deepEqual(writes, ["firewall/block"]);
+    assert.equal(service.list()[0]?.applied, true);
+    for (const secret of [client, target, "Example"]) assert.ok(!fs.readFileSync(filePath, "utf8").includes(secret));
+    assert.ok(!JSON.stringify(service.list()).includes(client));
+    const reads = rig.reads;
+    rig.at += 59 * minute;
+    await service.tick();
+    assert.equal(rig.reads, reads, "no additional poll throughout the window");
+    await service.stop();
+    const rebooted = new AccessTimers({ ...options, stateStore: load(), apply: async (...args) => {
+      const [layer, change, ctx] = args;
+      await ctx.schedule.prepare();
+      writes.push(layer + "/" + change.kind);
+      ac.firewallMacFilter!.entries = ac.firewallMacFilter!.entries.filter(e => e.macAddress !== target);
+      return { verified: true, changed: true };
+    } });
+    ac.firewallMacFilter!.entries.push({ macAddress: "00:00:5E:00:53:05", active: true });
+    rig.at += 20 * minute;
+    rig.reachable = false;
+    await rebooted.tick();
+    assert.equal(writes.length, 1);
+    rig.reachable = true;
+    await Promise.all([rebooted.tick(), rebooted.tick(), rebooted.tick()]);
+    assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+    assert.equal(ac.firewallMacFilter!.entries.length, 1);
+    assert.deepEqual(load().getState().accessTimers.jobs, []);
+    assert.deepEqual(rebooted.list(), []);
+  });
+
+  it("gives a temporary exception to a blocked entry and restores its exact Wi-Fi name", async () => {
+    const { rig, ac, create, service, writes } = setup();
+    ac.wifiMacFilter.denyList.push({ macAddress: target, name: "Study" });
+    await create({ ...pause, layer: "wifi", timing: { kind: "grant", minutes: 30 } });
+    assert.equal(ac.wifiMacFilter.denyList.length, 0);
+    rig.at += 30 * minute;
+    await service.tick();
+    assert.deepEqual(writes, ["wifi/unblock", "wifi/block"]);
+    assert.deepEqual(ac.wifiMacFilter.denyList, [{ macAddress: target, name: "Study" }]);
+  });
+
+  it("removes a Wi-Fi allow entry during bedtime, returns it on cancellation and keeps unrelated changes", async () => {
+    const { rig, ac, create, service, writes } = setup();
+    const list = ac.wifiMacFilter;
+    list.policy = "allow";
+    list.allowList = [{ macAddress: author, name: "" }, { macAddress: target, name: "Study" }];
+    await create({ ...pause, layer: "wifi", policy: "allow", timing: bedtime });
+    assert.equal(writes.length, 0);
+    rig.at = at(5, 22, 30);
+    await service.tick();
+    assert.equal(list.allowList.some(row => row.macAddress === target), false);
+    list.allowList.push({ macAddress: "00:00:5E:00:53:04", name: "Another" });
+    rig.at += minute;
+    await create({ action: "cancel", id: service.list()[0]!.id });
+    assert.deepEqual(writes, ["wifi/block", "wifi/unblock"]);
+    assert.equal(list.allowList.length, 3);
+    assert.equal(list.allowList.at(-1)?.name, "Study");
+    assert.equal(service.list().length, 0);
+  });
+
+  it("never replays missed windows and restores a weekly rule only at the next actual edge", async () => {
+    const { rig, ac, create, service, writes } = setup();
+    ac.timeRules = { supported: false, knownAbsent: true, maxRules: 0, rules: [] };
+    await create({ ...pause, timing: { ...bedtime, kind: "online", weekMask: "1111111", startTime: "07:00", endTime: "22:00" } });
+    rig.at = at(8, 10);
+    await service.tick();
+    assert.equal(writes.length, 0);
+    rig.at = at(8, 23);
+    await service.tick();
+    rig.at = at(9, 6);
+    await service.tick();
+    assert.deepEqual(writes, ["firewall/block"]);
+    rig.at = at(9, 7);
+    await service.tick();
+    assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+    assert.equal(service.list().length, 1);
+  });
+
+  it("rejects unknown, protected or wired Wi-Fi targets, an existing restriction and duplicate timers", async () => {
+    const { hosts, create, service, writes, ac } = setup();
+    await assert.rejects(create({ ...pause, macAddress: nas }));
+    await assert.rejects(create({ ...pause, macAddress: author }));
+    await assert.rejects(create({ ...pause, macAddress: "00:00:5E:00:53:06" }));
+    await assert.rejects(service.change(pause, null));
+    hosts[2]!.medium = "LAN_OTHER";
+    await assert.rejects(create({ ...pause, layer: "wifi" }));
+    ac.firewallMacFilter!.entries.push({ macAddress: target, active: true });
+    await assert.rejects(create());
+    ac.firewallMacFilter!.entries = [];
+    await assert.rejects(create({ ...pause, timing: { kind: "grant", minutes: 1 } }));
+    hosts[0]!.isLocalDevice = false;
+    await assert.rejects(create());
+    hosts[0]!.isLocalDevice = true;
+    await create({ ...pause, timing: bedtime });
+    await assert.rejects(create());
+    assert.deepEqual(writes, []);
+    assert.equal(service.list().length, 1);
+  });
+
+  it("suspends instead of undoing a manual edit, a changed mode or an unavailable write", async () => {
+    for (const reason of ["changed", "policy", "disabled", "router", "native"] as const) {
+      const { rig, ac, create, service, writes, alerts } = setup();
+      await create();
+      rig.at += 60 * minute;
+      if (reason === "changed") ac.firewallMacFilter!.entries = [];
+      if (reason === "policy") ac.firewallMacFilter!.policy = "allow";
+      if (reason === "disabled") rig.available = false;
+      if (reason === "router") rig.key = "b".repeat(64);
+      if (reason === "native") ac.timeRules.rules.push({ id: "1", enabled: true, devices: [{ macAddress: target, name: "" }], ...bedtime });
+      await service.tick();
+      await service.tick();
+      assert.equal(writes.length, 1);
+      assert.ok(service.list()[0]?.issue, reason);
+      assert.equal(alerts.length, 1);
+      await create({ action: "forget", id: service.list()[0]!.id });
+      assert.deepEqual(service.list(), []);
+    }
+  });
+
+  it("refuses a second device's address if it now belongs to the protected requester", async () => {
+    const { rig, hosts, create, service, writes } = setup();
+    await create({ ...pause, timing: bedtime });
+    hosts[2]!.ipv4Address = client;
+    rig.at = at(5, 23);
+    await service.tick();
+    assert.equal(writes.length, 0);
+    assert.ok(service.list()[0]!.issue);
+  });
+
+  it("never resends a write with an unknown outcome and lets its owner request an explicit restore", async () => {
+    for (const lost of [true, false]) {
+      const { rig, create, service, writes, alerts } = setup();
+      rig.crash = lost;
+      rig.verified = false;
+      await create();
+      assert.equal(service.list()[0]?.issue, "unverified");
+      rig.at += 65 * minute;
+      await service.tick();
+      assert.equal(writes.length, 1);
+      assert.equal(alerts.length, 1);
+      rig.crash = false;
+      rig.verified = true;
+      await create({ action: "cancel", id: service.list()[0]!.id });
+      assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+      assert.deepEqual(service.list(), []);
+    }
+  });
+
+  it("recovers a crash between a durable reservation and confirmation by reading first", async () => {
+    const { rig, options, create, service, writes, load } = setup();
+    await create();
+    const store = load();
+    const timers = store.getState().accessTimers;
+    Object.assign(timers.jobs[0]!, { pending: true, applied: false });
+    store.update({ accessTimers: timers });
+    await store.flushAsync();
+    await service.stop();
+    const resumed = new AccessTimers({ ...options, stateStore: load() });
+    rig.at += 5 * minute;
+    await resumed.tick();
+    assert.equal(resumed.list()[0]?.applied, true);
+    assert.equal(resumed.list()[0]?.pending, false);
+    assert.deepEqual(writes, ["firewall/block"]);
+  });
+
+  it("cancels a timer that expired in the queue before it can disconnect anything", async () => {
+    const { rig, options, service, writes } = setup();
+    const apply = options.apply;
+    options.apply = async (...args) => { rig.at += 70 * minute; return apply(...args); };
+    await service.change(pause, client);
+    await service.tick();
+    assert.equal(writes.length, 0);
+    assert.equal(service.list().length, 0);
+  });
+
+  it("caps how many periods can start in a rolling hour without spending the capacity needed to restore", async () => {
+    const { rig, service, writes, create } = setup();
+    for (let i = 0; i < 12; i++) {
+      await create({ ...pause, timing: { kind: "pause", minutes: 1 } });
+      rig.at += minute;
+      await service.tick();
+      rig.at += minute;
+    }
+    assert.equal(writes.length, 24);
+    await assert.rejects(create(), /limit/i);
+    assert.equal(writes.length, 24);
+    rig.at += 60 * minute;
+    await create();
+    assert.equal(writes.length, 25);
+  });
+
+  it("defers a pre-write yield, never resends an ambiguous POST and checks expiry while waiting", async () => {
+    const { rig, options, create, service, writes } = setup();
+    const apply = options.apply;
+    options.apply = async () => { throw new BrowserSessionYieldedError(); };
+    await create();
+    assert.equal(service.list()[0]?.issue, null);
+    assert.deepEqual(writes, []);
+    options.apply = apply;
+    rig.at += 60_000;
+    await service.tick();
+    assert.deepEqual(writes, ["firewall/block"]);
+    rig.at += 3_600_000;
+    const read = options.readAccess;
+    options.readAccess = async () => { throw new Error("unavailable"); };
+    await service.tick();
+    assert.equal(service.list()[0]?.issue, null);
+    options.readAccess = read;
+    rig.at += 60_000;
+    await service.tick();
+    assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+  });
+
+  it("does not reserve after stop, does not act on a different router even if the old one returns", async () => {
+    const { service, rig, create, writes } = setup();
+    await create({ ...pause, timing: bedtime });
+    await service.disconnect();
+    rig.at = at(5, 23);
+    await service.tick();
+    const saved = service.list()[0]!;
+    assert.equal(saved.issue, "connection");
+    assert.deepEqual(writes, []);
+    await assert.rejects(create({ action: "cancel", id: "x" }));
+    await create({ action: "forget", id: saved.id });
+    await service.stop();
+    await assert.rejects(create());
+    service.start();
+    await service.tick();
+    assert.deepEqual(service.list(), []);
+  });
+
+  it("cannot release stored restrictions when the connection or the write was disabled", async () => {
+    const { service, rig, create, writes } = setup();
+    rig.available = false;
+    await assert.rejects(create());
+    rig.available = true;
+    await create();
+    rig.available = false;
+    await create({ action: "cancel", id: service.list()[0]!.id });
+    assert.equal(service.list()[0]?.issue, "disabled");
+    rig.available = true;
+    await create({ action: "cancel", id: service.list()[0]!.id });
+    assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+  });
+
+  it("does not adopt a timer when the initial snapshot cannot be saved", async () => {
+    const { service, options, create, writes } = setup();
+    options.stateStore.flushAsync = async () => { throw new Error("write failed"); };
+    await assert.rejects(create(), /write failed/);
+    assert.deepEqual(service.list(), []);
+    assert.deepEqual(writes, []);
+  });
+
+  it("retains its quota on restart and refuses corrupt jobs", async () => {
+    const { create, load, filePath, options } = setup();
+    await create();
+    const restored = load();
+    const saved = restored.getState().accessTimers;
+    assert.equal(saved.starts.length, 1);
+    saved.jobs[0]!.macAddress = "invalid";
+    restored.update({ accessTimers: saved });
+    await restored.flushAsync();
+    const bad = new AccessTimers({ ...options, stateStore: load() });
+    assert.equal(bad.list().length, 0);
+    assert.ok(fs.statSync(filePath).size > 0);
+  });
+});

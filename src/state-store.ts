@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { type AccessTimerState, restoreAccessTimers } from "./access-timer-state.ts";
 import type { AccessControlSnapshot } from "./access-control.ts";
 import { LINK_CHANGE_KINDS, type LinkChange, type LinkChangeKind, isLinkChange } from "./cellular.ts";
 import { type ConnectionPauseRecord, isPauseRecord } from "./connection-pause.ts";
@@ -34,6 +35,7 @@ export interface PersistedRuntimeState {
   latestNeighbors: NeighborScanSnapshot | null;
   latestTopology: TerminalTopologySnapshot | null;
   latestSettings: RouterSettingsSnapshot | null;
+  accessTimers: AccessTimerState;
   latestAccessControl: AccessControlSnapshot | null;
   recentAlerts: AlertEventRecord[];
   timeseries: SerializedTimeSeriesSnapshot | null;
@@ -148,6 +150,7 @@ function createDefaultState(): PersistedRuntimeState {
     latestNeighbors: null,
     latestTopology: null,
     latestSettings: null,
+    accessTimers: { jobs: [], starts: [] },
     latestAccessControl: null,
     recentAlerts: [],
     timeseries: null,
@@ -238,6 +241,7 @@ export class EncryptedStateStore {
         ...createDefaultState(),
         ...loaded,
         latestTelemetry: upgradeTelemetry(loaded.latestTelemetry ?? null),
+        accessTimers: restoreAccessTimers(loaded.accessTimers),
         latestTopology: upgradeTopology(loaded.latestTopology ?? null),
         deviceProbe: isDeviceProbeResult(loaded.deviceProbe) ? loaded.deviceProbe : null,
         knownLoginScheme: KNOWN_LOGIN_SCHEMES.has(loaded.knownLoginScheme) ? (loaded.knownLoginScheme ?? null) : null,

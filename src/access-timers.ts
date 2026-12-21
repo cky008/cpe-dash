@@ -1,0 +1,292 @@
+import crypto from "node:crypto";
+import net from "node:net";
+import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
+import { cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
+import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
+import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS } from "./access-timer-state.ts";
+import type { TerminalHostEntry } from "./cpe-domain.ts";
+import { BrowserSessionYieldedError, ConnectionPausedError, PeerDaemonStandbyError, SchedulerQueueFullError, SchedulerStoppedError } from "./scheduler.ts";
+import type { EncryptedStateStore } from "./state-store.ts";
+
+type Change = { kind: "block" | "unblock"; name: string; macAddress: string; expectedMode: AccessPlan["policy"] };
+type Context = { requesterIp: string; schedule: ScheduledWrite; confirm: true };
+type Connection = { key: string; available: boolean };
+export interface AccessTimersOptions {
+  stateStore: EncryptedStateStore;
+  now?: () => number;
+  /** Null while unconfirmed, paused, standing by or yielding to a browser. */
+  connection(layer: AccessLayer): Connection | null;
+  readAccess(): Promise<AccessControlSnapshot | null>;
+  readHosts(): Promise<readonly TerminalHostEntry[] | null>;
+  apply(layer: AccessLayer, change: Change, ctx: Context): Promise<{ changed: boolean; verified?: boolean }>;
+  notify(issue: TimerIssue): void;
+}
+
+function position(job: SavedAccessTimer, applied: boolean): ListPosition {
+  const blocked = (job.timing.kind !== "grant") === applied;
+  const listed = (job.policy === "deny") === blocked;
+  return { blocked, name: listed && job.layer === "wifi" ? job.entryName : "" };
+}
+
+function matches(a: ListPosition, b: ListPosition): boolean {
+  return a.blocked === b.blocked && a.name === b.name;
+}
+
+function transition(job: SavedAccessTimer, applied: boolean): Change {
+  return { kind: position(job, applied).blocked ? "block" : "unblock", macAddress: job.macAddress, name: job.entryName, expectedMode: job.policy };
+}
+
+function guardFor(hosts: readonly TerminalHostEntry[], plan: AccessPlan, requesterIp: string, extraPeer?: string) {
+  const guard = accessGuardFromHosts(hosts, requesterIp);
+  if (extraPeer && extraPeer !== requesterIp) {
+    guard.protectedDevices = [...guard.protectedDevices, ...accessGuardFromHosts(hosts, extraPeer).protectedDevices];
+  }
+  if (!guard.protectedDevices.some(d => d.reason === "daemon-host") ||
+      guard.protectedDevices.some(d => d.macAddress === plan.macAddress)) invalidSchedule("Cannot protect the host and requester for this schedule");
+  const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
+  if (plan.layer === "wifi" && target.some(h => h.active && !h.medium.startsWith("WIFI_"))) {
+    invalidSchedule("A Wi-Fi schedule needs a wireless device");
+  }
+  return { guard, target };
+}
+
+const desired = (job: SavedAccessTimer, now: number) => !job.ending && temporaryActive(job.timing, job.createdAt, now);
+const finished = (job: SavedAccessTimer, now: number) =>
+  job.ending || ("minutes" in job.timing && now >= job.createdAt + job.timing.minutes * 60_000);
+
+/** A calendar over the existing access operations. No router session, protocol or second writer lives
+ * here. All edits are serialized, including an owner's cancellation during a scheduled change. */
+export class AccessTimers {
+  readonly #opts: AccessTimersOptions;
+  readonly #now: () => number;
+  #timer: ReturnType<typeof setInterval> | null = null;
+  #queue: Promise<void> = Promise.resolve();
+  #busy = false;
+  #stopped = false;
+  #generation = 0;
+  #retryAt = 0;
+
+  constructor(options: AccessTimersOptions) {
+    this.#opts = options;
+    this.#now = options.now ?? Date.now;
+  }
+
+  get #state(): AccessTimerState { return this.#opts.stateStore.getState().accessTimers; }
+
+  list(): AccessTimerView[] {
+    return this.#state.jobs.map(({ id, name, createdAt, layer, policy, macAddress, timing, applied, pending, ending, issue }) =>
+      ({ id, name, createdAt, layer, policy, macAddress, timing: { ...timing }, applied, pending, ending, issue }));
+  }
+
+  #serial(run: () => Promise<void>): Promise<void> {
+    const next = this.#queue.then(run);
+    this.#queue = next.catch(() => undefined);
+    return next;
+  }
+
+  async #save(next: AccessTimerState): Promise<void> {
+    const store = this.#opts.stateStore;
+    const before = this.#state;
+    store.update({ accessTimers: next });
+    try { await store.flushAsync(); }
+    catch (error) {
+      store.update({ accessTimers: before });
+      throw error;
+    }
+  }
+
+  #put(job: SavedAccessTimer, starts = this.#state.starts): Promise<void> {
+    const jobs = this.#state.jobs.filter(t => t.id !== job.id);
+    return this.#save({ jobs: [...jobs, job], starts });
+  }
+
+  #remove(id: string): Promise<void> {
+    return this.#save({ ...this.#state, jobs: this.#state.jobs.filter(t => t.id !== id) });
+  }
+
+  async #hold(job: SavedAccessTimer, issue: TimerIssue): Promise<void> {
+    if (job.issue === issue) return;
+    await this.#put({ ...job, issue });
+    this.#opts.notify(issue);
+  }
+
+  #starts(now: number): number[] { return this.#state.starts.filter(t => t > now - 3_600_000); }
+
+  change(change: AccessPlanChange, requesterIp: string | null): Promise<void> {
+    return this.#serial(async () => {
+      if (this.#stopped || !requesterIp || !net.isIP(requesterIp)) invalidSchedule("Cannot identify the scheduling request");
+      if (change.action === "create") return this.#create(change, requesterIp);
+      const job = this.#state.jobs.find(t => t.id === change.id);
+      if (!job) invalidSchedule("Refresh the saved schedules");
+      if (change.action === "forget" || (!job.pending && !job.applied)) return this.#remove(job.id);
+      if (job.issue === "connection") invalidSchedule("This schedule belongs to another router");
+      // A cancellation remains due through downtime. A failed write is never silently repeated.
+      const ending = { ...job, issue: null, ending: true };
+      await this.#put(ending);
+      await this.#step(ending, requesterIp);
+    });
+  }
+
+  async #create(plan: AccessPlan, requesterIp: string): Promise<void> {
+    if (this.#state.jobs.length >= MAX_ACCESS_TIMERS || this.#state.jobs.some(job => job.macAddress === plan.macAddress)) {
+      invalidSchedule("Remove the existing schedule for this device or make room for a new one");
+    }
+    const connection = this.#opts.connection(plan.layer);
+    if (!connection?.available) invalidSchedule("Check the connection and the write permission for this list");
+    const now = this.#now();
+    if (temporaryActive(plan.timing, now, now) && this.#starts(now).length >= MAX_ACCESS_STARTS) invalidSchedule("Hourly access schedule limit reached");
+    const generation = this.#generation;
+    const ac = await this.#opts.readAccess();
+    const hosts = ac && await this.#opts.readHosts();
+    if (!ac || !hosts || generation !== this.#generation || this.#opts.connection(plan.layer)?.key !== connection.key) {
+      invalidSchedule("Refresh the current router and its devices");
+    }
+    const { guard, target } = guardFor(hosts, plan, requesterIp);
+    const current = checkScheduledList(ac, plan);
+    const host = target[0];
+    if (!host || (plan.layer === "wifi" && !host.medium.startsWith("WIFI_"))) invalidSchedule("Choose a device shown by this router");
+    if (current.blocked !== (plan.timing.kind === "grant")) invalidSchedule("Check whether this device is already restricted");
+    if (current.name !== cleanDeviceName(current.name)) invalidSchedule("Check the Wi-Fi label before scheduling access");
+    const name = cleanDeviceName(host.displayName || current.name);
+    const listed = (plan.policy === "deny") === current.blocked;
+    const job: SavedAccessTimer = {
+      id: crypto.randomBytes(16).toString("hex"), connection: connection.key, requesterIp,
+      macAddress: plan.macAddress, policy: plan.policy, layer: plan.layer, timing: { ...plan.timing },
+      createdAt: this.#now(), name, entryName: listed && plan.layer === "wifi" ? current.name : name,
+      applied: false, pending: false, ending: false, issue: null,
+    };
+    // Catch empty allow lists, full lists and collateral changes before saving a future window.
+    try {
+      if (job.layer === "wifi") planWifiAccessChange(ac.wifiMacFilter, transition(job, true), guard);
+      else planFirewallChange(ac.firewallMacFilter!, transition(job, true), guard);
+    } catch { invalidSchedule("Check the list's capacity and protected devices before scheduling a change"); }
+    await this.#put(job);
+    if (desired(job, this.#now())) await this.#step(job, undefined, { ac, hosts });
+  }
+
+  async #step(
+    job: SavedAccessTimer, peer?: string, readings?: { ac: AccessControlSnapshot; hosts: readonly TerminalHostEntry[] },
+  ): Promise<void> {
+    const now = this.#now();
+    if (job.issue || this.#stopped) return;
+    if (!job.pending && !job.applied && finished(job, now)) return this.#remove(job.id);
+    if (!job.pending && desired(job, now) === job.applied) return;
+    const generation = this.#generation;
+    const connection = this.#opts.connection(job.layer);
+    if (!connection) return;
+    if (job.connection !== connection.key) return this.#hold(job, "connection");
+    if (!connection.available) return this.#hold(job, "disabled");
+    let ac, hosts;
+    try {
+      ac = readings?.ac ?? await this.#opts.readAccess();
+      hosts = ac && (readings?.hosts ?? await this.#opts.readHosts());
+    } catch { this.#retryAt = now + 60_000; return; }
+    if (this.#stopped) return;
+    if (!ac || !hosts) { this.#retryAt = now + 60_000; return; }
+    if (generation !== this.#generation) return this.#hold(job, "connection");
+    try { guardFor(hosts, job, job.requesterIp, peer); }
+    catch { return this.#hold(job, "protected"); }
+    let live;
+    try { live = checkScheduledList(ac, job); }
+    catch { return this.#hold(job, "conflict"); }
+
+    if (job.pending) {
+      // A crash could fall on either side of the router's POST. Resolve from the live row.
+      // Never replay the same transition when it isn't there.
+      if (matches(live, position(job, !job.applied))) {
+        job = { ...job, applied: !job.applied, pending: false };
+        await this.#put(job);
+      } else if (finished(job, this.#now()) && matches(live, position(job, false))) {
+        return this.#remove(job.id);
+      } else return this.#hold(job, "unverified");
+    }
+    if (!matches(live, position(job, job.applied))) {
+      if (job.ending && matches(live, position(job, false))) return this.#remove(job.id);
+      return this.#hold(job, "conflict");
+    }
+    const next = desired(job, this.#now());
+    if (!job.applied && finished(job, this.#now())) return this.#remove(job.id);
+    if (next === job.applied) return;
+    if (next && this.#starts(this.#now()).length >= MAX_ACCESS_STARTS) return this.#hold(job, "limit");
+
+    let reserved = false;
+    const stillDue = (): boolean => {
+      const current = this.#opts.connection(job.layer);
+      return !this.#stopped && generation === this.#generation && current?.key === job.connection && current.available &&
+        desired(job, this.#now()) === next;
+    };
+    const prepare = async (): Promise<void> => {
+      if (reserved || !stillDue()) invalidSchedule("The scheduled edit is no longer due");
+      const at = this.#now();
+      const starts = this.#starts(at);
+      if (next) starts.push(at);
+      await this.#put({ ...job, pending: true }, starts);
+      if (!stillDue()) {
+        await this.#put(job);
+        invalidSchedule("The scheduled edit is no longer due");
+      }
+      reserved = true;
+    };
+    let confirmed = false;
+    try {
+      const result = await this.#opts.apply(job.layer, transition(job, next), {
+        requesterIp: peer ?? job.requesterIp, confirm: true,
+        schedule: { target: job, expected: live, prepare },
+      });
+      confirmed = reserved && result.verified === true && result.changed;
+    } catch (error) {
+      // Before reservation a busy router may delay an operation. After it, never resend.
+      if (!reserved) {
+        if (error instanceof BrowserSessionYieldedError || error instanceof ConnectionPausedError ||
+            error instanceof PeerDaemonStandbyError || error instanceof SchedulerQueueFullError || error instanceof SchedulerStoppedError) {
+          this.#retryAt = this.#now() + 60_000;
+          return;
+        }
+        if (generation !== this.#generation) return this.#hold(job, "connection");
+        if (!job.applied && finished(job, this.#now())) return this.#remove(job.id);
+        if (!stillDue()) return;
+        return this.#hold(job, "conflict");
+      }
+    }
+    if (!confirmed) return this.#hold({ ...job, pending: reserved }, reserved ? "unverified" : "conflict");
+    if (!next && finished(job, this.#now())) return this.#remove(job.id);
+    await this.#put({ ...job, applied: next, pending: false });
+  }
+
+  /** Process one pass at a time. Waiting has no network cost. A missed window never
+   * produces a burst of past changes. Overdue restorations go first. */
+  tick(): Promise<void> {
+    if (this.#busy || this.#stopped || !this.#state.jobs.length || this.#retryAt > this.#now()) return Promise.resolve();
+    this.#busy = true;
+    return this.#serial(async () => {
+      const jobs = [...this.#state.jobs].sort((a, b) => Number(b.applied) - Number(a.applied));
+      for (const job of jobs) {
+        if (this.#stopped || this.#retryAt > this.#now()) break;
+        await this.#step(job);
+      }
+    }).finally(() => { this.#busy = false; });
+  }
+
+  /** A change of address, family or model disarms timers even if the old router returns. */
+  disconnect(): Promise<void> {
+    this.#generation++;
+    return this.#serial(async () => {
+      for (const job of this.#state.jobs) await this.#hold(job, "connection");
+    });
+  }
+
+  start(): void {
+    if (this.#timer || this.#stopped) return;
+    const sweep = () => { void this.tick().catch(() => { this.#retryAt = this.#now() + 60_000; }); };
+    this.#timer = setInterval(sweep, 5_000);
+    this.#timer.unref?.();
+    sweep();
+  }
+
+  stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#timer) clearInterval(this.#timer);
+    this.#timer = null;
+    return this.#queue;
+  }
+}
