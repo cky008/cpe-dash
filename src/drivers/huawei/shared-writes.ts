@@ -96,7 +96,7 @@ export type LockFreqGuard = (state: LockFreqState | null) => void;
 
 /** Compare the initial read and the actual read used to build the command
  * against the same target. An unavailable setting is not evidence of a change. */
-export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells, onlyBandSide?: RatName): boolean {
+export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells, onlyBandSide?: RatName, requireEvidence = false): boolean {
   if (!state) return false;
   const changed = (side: LockFreqSide | null, expected: number[]) => {
     if (side?.mode == null) return false;
@@ -104,6 +104,9 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     if (side.mode !== 3) return true;
     const reported = sideBands(side);
     if (!allBandsAgree(side.allBands, expected)) return true;
+    if (requireEvidence && !reported?.length && !side.allBands) {
+      throw new CpeControlValidationError("Cannot confirm which bands are still locked. Check the router's lock before trying again.");
+    }
     return !!reported?.length && (expected.length !== reported.length || !expected.every(b => reported.includes(b)));
   };
   // The other side is copied from the final GET, including secondary-only
@@ -132,6 +135,10 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     if (side && !allBandsAgree(side.allBands, [target.band])) return true;
     if (side?.mode == null) return false;
     const entry = side.entries[0];
+    if (requireEvidence && side.mode === (target.pci === null ? 1 : 2) && side.entries.length <= 1 &&
+        (entry?.band == null || entry.freq == null || (target.pci !== null && entry.pci == null))) {
+      throw new CpeControlValidationError("Cannot confirm which cell is still locked. Check the router's lock before trying again.");
+    }
     return side.mode !== (target.pci === null ? 1 : 2) || side.entries.length > 1 ||
       (entry?.band != null && target.band !== entry.band) || (entry?.freq != null && target.arfcn !== entry.freq) ||
       (target.pci !== null && entry?.pci != null && target.pci !== entry.pci);
@@ -148,9 +155,10 @@ export async function lockFreqBefore(session: EphemeralCpeSession, rat: RatName)
   return state;
 }
 
-/** Every side the router reported is unlocked (`lock_mode` 0). */
-function unlocked(state: LockFreqState): boolean {
-  return [state.lte, state.nr].every((side) => side === null || side.mode === 0);
+/** Each targeted radio must report `lock_mode` 0. A missing side in
+ * the second reply alone cannot prove that the unlock took effect. */
+function unlocked(state: LockFreqState, lte: boolean, nr: boolean): boolean {
+  return (state.lte ? state.lte.mode === 0 : !lte) && (state.nr ? state.nr.mode === 0 : !nr);
 }
 
 /** The bands a side locks, in order (`null`: it is no band lock). */
@@ -233,6 +241,16 @@ export function confirmedFrequencyTargets(
   return applied;
 }
 
+/** Only a subsequent read can retire a watched radio. Do not copy a
+ * different cell from the preparatory read into the saved watch. */
+export function releasedRadios(check: WriteCheck): RatName[] {
+  const reading = frequencyResults.get(check);
+  return (["LTE", "NR"] as const).filter(rat => {
+    const key = rat === "LTE" ? "lte" : "nr";
+    return reading?.after?.[key]?.mode === 0;
+  });
+}
+
 export function remainingFrequency(check: WriteCheck): PersistedLockState | null {
   const reading = frequencyResults.get(check);
   if (!reading || check.readback === "match") return null;
@@ -252,7 +270,7 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
   const after = await lockFreqOrNull(session);
   frequencyResults.set(check, { before, after });
   if (after === null) settleCheck(check, null);
-  else if (nrBands === "all") settleCheck(check, unlocked(after));
+  else if (nrBands === "all") settleCheck(check, unlocked(after, !!before.lte, true));
   else {
     const read = sideBands(after.nr);
     const want = [...new Set(nrBands)].sort((a, b) => a - b);
@@ -277,7 +295,7 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);
   if (before) frequencyResults.set(check, { before, after });
-  settleCheck(check, after === null ? null : unlocked(after));
+  settleCheck(check, after === null ? null : unlocked(after, lte || reported.includes("LTE"), nr || reported.includes("NR")));
 }
 
 /**

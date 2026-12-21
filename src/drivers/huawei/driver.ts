@@ -17,6 +17,7 @@ import {
   type GlobalTelemetrySnapshot,
   type NeighborScanSnapshot,
   lteMaskReplaced,
+  remainingCells,
   type GuardedCells,
   type PersistedLockState,
   type RouterSettingsSnapshot,
@@ -106,6 +107,7 @@ import {
   confirmedFrequencyTargets,
   ignoredFrequency,
   remainingFrequency,
+  releasedRadios,
   checkedSecuritySwitches,
   checkedWifi7,
   hilinkLockBands,
@@ -592,10 +594,7 @@ export class HilinkRouterSession implements RouterSession {
   async unlockAll(write: WriteContext, ctx?: UnlockContext): Promise<PersistedLockState> {
     if (!write.generic) return await unlockAllRfLocks(this.#session, this.#modeKeep());
     const previous = ctx?.previous;
-    const released = (bands: number[] | "all") => {
-      if (previous && previous.mode !== "unlocked") ctx.partlyApplied(withLteMask(previous, bands));
-    };
-    const left = await this.#genericUnlock(write, this.#lockRats.length > 0, true, null, undefined, this.#lockRats, released);
+    const left = await this.#genericUnlock(write, this.#lockRats.length > 0, true, null, undefined, this.#lockRats, ctx);
     if (write.check.readback !== "match" && previous && previous.mode !== "unlocked") {
       // Continue the existing recovery window, including across restart.
       return left.mode === "unlocked" ? previous : { ...left, updatedAtIso: previous.updatedAtIso };
@@ -616,13 +615,32 @@ export class HilinkRouterSession implements RouterSession {
    * Take the generic locks off: those on lock-freq (`lockFreq`) and the LTE bands (`lte`), each read
    * back. LTE bands left alone stay in the lock state as the router reports them after the unlock.
    */
-  async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean, rollback: RollbackRequest | null = null, guard?: LockFreqGuard, rats = this.#lockRats, released?: (lte: number[] | "all") => void): Promise<PersistedLockState> {
+  async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean, rollback: RollbackRequest | null = null, guard?: LockFreqGuard, rats = this.#lockRats, ctx?: UnlockContext): Promise<PersistedLockState> {
     // A separate mask may have left two settled cells. Only a scoped
     // mask restore can proceed in that case, never a global release.
     if (rollback?.guardedCells?.retainedPeer) throw new RollbackExpired("lock_changed");
     const retained = rollback?.guardedCells?.retained;
+    const previous = rollback?.currentLock() ?? ctx?.previous;
+    const recordRelease = (part: WriteCheck, mask?: number[] | "all"): PersistedLockState | undefined => {
+      if (!previous || previous.mode === "unlocked") return;
+      const released = releasedRadios(part);
+      if (!released.length) return;
+      const cells = remainingCells(rollback?.guardedCells ?? ctx?.guarded, released);
+      const left = { ...previous };
+      if (left.cellLock && released.includes(left.cellLock.rat)) left.cellLock = cells.LTE ?? cells.NR ?? cells.retained ?? null;
+      if (released.includes("NR")) left.nrBands = [];
+      if (mask !== undefined) { left.lteBands = mask; left.explicitLteMask = true; }
+      else if (released.includes("LTE") && !left.explicitLteMask) left.lteBands = "all";
+      left.mode = left.cellLock ? "cell_lock" : left.lteBands !== "all" || left.nrBands.length ? "band_lock" : "unlocked";
+      if (left.mode === "unlocked") return;
+      if (rollback) rollback.partlyUndone?.(left, cells);
+      else ctx?.partlyApplied(left, cells);
+      return left;
+    };
     if (this.#lteOnLockFreq && rats.includes("LTE") && rollback?.currentLock().lteBandPath !== "net-mode") {
-      return await this.#releaseFrequency(write, write.check, lockFreq, lte, rats, guard, retained?.rat);
+      const state = await this.#releaseFrequency(write, write.check, lockFreq, lte, rats, guard, retained?.rat);
+      if (write.check.readback !== "match") return recordRelease(write.check) ?? previous ?? state;
+      return state;
     }
     const remaining = (lteBands: number[] | "all", nr: number[]): PersistedLockState => {
       if (!retained) return genericLockState(lteBands, nr);
@@ -634,6 +652,8 @@ export class HilinkRouterSession implements RouterSession {
     let nrBands: number[] = [];
     let netModeError: unknown = null;
     let lockFreqPart: WriteCheck | null = null;
+    let netModePart: WriteCheck | null = null;
+    let pending: PersistedLockState | undefined;
     try {
       // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not.
       // Not where the band lock is closed (no net-mode to write, or its owner turned it off); and when that
@@ -644,7 +664,6 @@ export class HilinkRouterSession implements RouterSession {
       // A late opt-out can remove the last planned command. Without a POST
       // the first-command check would never run, so do not claim a recovery.
       if (rollback && !netMode && (lte || !lockFreq)) throw new RollbackExpired();
-      let netModePart: WriteCheck | null = null;
       if (netMode) {
         netModePart = newWriteCheck();
         parts.push(netModePart);
@@ -669,7 +688,7 @@ export class HilinkRouterSession implements RouterSession {
           } catch (error) {
             if (netModePart?.readback === "match") {
               if (rollback) rollback.partlyUndone?.(withLteMask(rollback.currentLock(), bands));
-              else released?.(bands);
+              else if (ctx && ctx.previous.mode !== "unlocked") ctx.partlyApplied(withLteMask(ctx.previous, bands));
             }
             if (netModePart?.endpoints.length && error instanceof RollbackExpired && error.reason === "lock_changed") throw new PartialRollbackConflict();
             throw error;
@@ -703,7 +722,11 @@ export class HilinkRouterSession implements RouterSession {
       }
     } finally {
       mergeWriteChecks(write.check, parts);
+      if (lockFreqPart && write.check.readback !== "match" && (!rollback || lockFreqPart.readback !== "match")) {
+        pending = recordRelease(lockFreqPart, netModePart?.readback === "match" ? bands : undefined);
+      }
     }
+    if (pending) return pending;
     const left = !rollback && lockFreqPart && remainingFrequency(lockFreqPart);
     if (left && left.mode !== "unlocked") return withLteMask(left, bands);
     return remaining(bands, nrBands);
@@ -725,7 +748,7 @@ export class HilinkRouterSession implements RouterSession {
         if (reason) throw new RollbackExpired(reason);
       }
       const lockState = write.generic ? await this.#genericRollback(request, write) : await unlockAllRfLocks(this.#session, this.#modeKeep());
-      if (write.generic) verifyRollbackReadback(write.check);
+      if (write.generic) verifyRollbackReadback(write.check, true);
       const path = request.currentLock().lteBandPath;
       if (write.generic && path && lockState.mode !== "unlocked") lockState.lteBandPath = path;
       return { outcome: { applied: true, lockState }, restored: write.generic && restore !== undefined };
@@ -755,7 +778,10 @@ export class HilinkRouterSession implements RouterSession {
     });
     const identified = this.#lockRats;
     const rats = [...new Set([...identified, ...required])];
-    const guard: LockFreqGuard = state => {
+    const guard = (state: Parameters<LockFreqGuard>[0], initial = false) => {
+      // The first GET can be busy. A later GET used to prepare an
+      // automatic release must still confirm the current target.
+      if (!initial && !state && required.length) throw new CpeControlValidationError("Cannot confirm the current lock before recovery.");
       if (checked && !state) throw new CpeControlValidationError("Cannot recheck the radios before restoring the remaining LTE mask.");
       const held = request.guardedCells?.retained;
       if (held && (held.rat === "LTE" ? state?.lte : state?.nr)?.mode == null) {
@@ -768,9 +794,9 @@ export class HilinkRouterSession implements RouterSession {
         }
       }
       const only = frequencyBands && restore ? (restore.lteMask === null ? "NR" : restore.nrMask === undefined ? "LTE" : undefined) : undefined;
-      if (changedLockFreq(state, lock, frequencyBands, restoringBands, request.guardedCells, only)) throw new RollbackExpired("lock_changed");
+      if (changedLockFreq(state, lock, frequencyBands, restoringBands, request.guardedCells, only, true)) throw new RollbackExpired("lock_changed");
     };
-    if (required.length) guard(await lockFreqOrNull(this.#session));
+    if (required.length) guard(await lockFreqOrNull(this.#session), true);
     if (restore === undefined) {
       // A cell lock's rollback takes off channel and cell locks only; a band lock with nothing to write back
       // takes off every lock it may have set. The watch says which (the state's mode cannot: a band lock beside

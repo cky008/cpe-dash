@@ -4,7 +4,7 @@ import type { RollbackRequest, UnlockContext, WanRepairOutcome } from "../router
 import type { DriverFamily } from "../router-family.ts";
 import type { DriverBandLockTarget, DriverCellLockTarget, DriverFrequencyLockTarget, DriverLockState, DriverWait } from "./types.ts";
 import type { CellLockState } from "../protocols/readings.ts";
-import type { PersistedLockState } from "../cpe-domain.ts";
+import { remainingCells, type PersistedLockState } from "../cpe-domain.ts";
 
 /**
  * What a driver write records (the command names it sent, never a value) and how it reads the write
@@ -174,20 +174,15 @@ export async function unfinishedUnlock(
     if (key === "nrBands") state.nrBands = [];
   }
   if (!done && after.networkMode === "auto") evidence.networkMode = "auto";
-  const remaining = { ...guarded };
+  const released: ("LTE" | "NR")[] = [];
   for (const rat of ["LTE", "NR"] as const) {
     const key = rat === "LTE" ? "lteCell" : "nrCell";
     if ((done && !done.has(key)) || after[key]?.locked !== false) continue;
-    delete remaining[rat];
-    if (remaining.retained?.rat === rat) delete remaining.retained;
-    if (remaining.retainedPeer?.rat === rat) delete remaining.retainedPeer;
+    released.push(rat);
     if (state.cellLock?.rat === rat) state.cellLock = null;
     evidence.cellFields = { ...evidence.cellFields, [key]: [] };
   }
-  if (!remaining.retained && remaining.retainedPeer) {
-    remaining.retained = remaining.retainedPeer;
-    delete remaining.retainedPeer;
-  }
+  const remaining = remainingCells(guarded, released);
   state.cellLock ??= remaining.LTE ?? remaining.NR ?? remaining.retained ?? null;
   state.mode = state.cellLock ? "cell_lock" : "band_lock";
   ctx.partlyApplied(state, guarded ? remaining : undefined);
@@ -328,6 +323,12 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
 export function cellLockReplacedBands(check: WriteCheck, previous: PersistedLockState): boolean {
   const read = configuredLocks.get(check);
   return previous.mode !== "unlocked" && !!read && bandsEdited(previous, read);
+}
+
+/** An explicit "not locked" is evidence. Missing readback is not. */
+export function confirmedFree(check: WriteCheck, rat: "LTE" | "NR"): boolean {
+  const configured = configuredLocks.get(check);
+  return (rat === "LTE" ? configured?.lteCell : configured?.nrCell)?.locked === false;
 }
 
 /** A cell kept beside the rollback is not an implicit release target.

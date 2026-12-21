@@ -222,6 +222,109 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
     });
   }
 
+  for (const model of ["H165-383", "H155-381"]) {
+    for (const released of ["lte", "nr"] as const) for (const manual of [true, false]) for (const reselected of [true, false]) {
+      it(`retires only the released HiLink radio on ${model} (${released}, manual ${manual}, reselected ${reselected})`, async () => {
+        let partial = false;
+        const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS,
+          writes: { shared: {}, modelWrite: path => {
+            if (partial && path === "/api/net/lock-freq") {
+              cpe.settings.lockFreq[released] = { mode: 0, entries: [] };
+              return true;
+            }
+          } } });
+        const fx = fixture(cpe);
+        const { scheduler, controls, monitor } = fx.core;
+        const heal = new WanSelfHeal({ scheduler, controls, monitor, lockRollbackAfterMs: 0, reconnectAfterMs: 0 });
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        try {
+          assert.ok(await monitor.identifyDevice());
+          await monitor.refreshTelemetry();
+          await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          const lock = await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+          const before = structuredClone(cpe.settings.lockFreq[released]!);
+          cpe.setConnectionStatus("902");
+          const undo = () => controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true);
+          partial = true;
+          if (manual) await controls.unlockAllLocks();
+          else await assert.rejects(undo());
+          partial = false;
+          const left = released === "lte" ? "NR" : "LTE";
+          const pending = scheduler.stateStore.getState().selfHealLockWatch;
+          assert.equal(pending?.guardedCells?.[released === "lte" ? "LTE" : "NR"], undefined);
+          assert.equal(pending?.guardedCells?.[left]?.rat, left);
+          assert.equal(controls.getPersistedLockState().cellLock?.rat, left);
+          assert.equal(controls.getPersistedLockState().updatedAtIso, lock.updatedAtIso);
+          if (reselected) cpe.settings.lockFreq[released] = before;
+          assert.equal((await undo()).applied, !reselected);
+          assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], reselected ? [2, 2] : [0, 0]);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+    for (const target of ["LTE", "NR", "band"] as const) {
+      it(`waits for complete HiLink target fields before rollback on ${model} (${target})`, async () => {
+        const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
+        const fx = fixture(cpe);
+        const { monitor, controls } = fx.core;
+        try {
+          assert.ok(await monitor.identifyDevice());
+          await monitor.refreshTelemetry();
+          const lock = target === "band" ? await controls.lockBands({ nrBands: [78] })
+            : await controls.lockCell(target === "LTE" ? { rat: target, band: 3, arfcn: 1850, pci: 211 } :
+              { rat: target, band: 78, arfcn: 650000, pci: 142 });
+          cpe.setConnectionStatus("902");
+          const radio = target === "LTE" ? cpe.settings.lockFreq.lte : cpe.settings.lockFreq.nr!;
+          const entries = structuredClone(radio.entries);
+          if (target === "band") { radio.entries = []; radio.allBands = ""; }
+          else delete radio.entries[0]!.pci;
+          const undo = () => controls.rollBackLocks(lock.updatedAtIso, undefined, target === "band" ? "band" : "cell", () => true, true);
+          const sent = cpe.stats.writes.length;
+          await assert.rejects(undo(), CpeControlValidationError);
+          assert.equal(cpe.stats.writes.length, sent);
+          radio.entries = target === "band" ? [{ band: 41 }] : [{ ...entries[0]!, pci: 177 }];
+          assert.deepEqual(await undo(), { applied: false, skipped: "lock_changed" });
+          assert.equal(cpe.stats.writes.length, sent);
+          radio.entries = entries;
+          assert.equal((await undo()).applied, true);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const action of ["manual", "partial before and after", "explicit NR", "recovery"] as const) {
+    it(`requires the released HiLink radio to be present in readback (${action})`, async () => {
+      let releasing = false;
+      const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS,
+        writes: { shared: {}, modelWrite: path => releasing && path === "/api/net/lock-freq" ? true : undefined } });
+      let omit = false;
+      const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const saved = cpe.settings.lockFreq.nr;
+        if (releasing && url.endsWith("/api/net/lock-freq")) {
+          if (init?.method === "POST") omit = true;
+          else if (omit) { cpe.settings.lockFreq.nr = null; omit = false; }
+        }
+        try { return await cpe.fetchImpl(input, init); }
+        finally { if (!cpe.settings.lockFreq.nr) cpe.settings.lockFreq.nr = saved; }
+      } });
+      const { monitor, controls, scheduler } = fx.core;
+      try {
+        assert.ok(await monitor.identifyDevice());
+        await monitor.refreshTelemetry();
+        const lock = await controls.lockBands({ nrBands: [78] });
+        cpe.setConnectionStatus("902");
+        releasing = true;
+        omit = action === "partial before and after";
+        if (action === "manual" || omit) await controls.unlockAllLocks();
+        else if (action === "explicit NR") await controls.lockBands({ nrBands: "all" });
+        else await assert.rejects(controls.rollBackLocks(lock.updatedAtIso, { lteMask: ADVERTISED_MASK, nrMask: "all" }, "band", () => true, true));
+        assert.notEqual(scheduler.genericWrites.at(-1)?.readback, "match");
+        assert.deepEqual(controls.getPersistedLockState().nrBands, [78]);
+        assert.equal(cpe.settings.lockFreq.nr?.mode, 3);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   for (const model of ["H165-383", "H155-381"]) for (const scenario of [
     "LTE release", "NR release", "LTE unlock", "NR unlock", "cell first", "bands first", "same only", "LTE ignored", "NR ignored", "ignored cell", "ignored band", "edited cell",
   ]) {
@@ -1443,7 +1546,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("names only the side identification found when lock-freq cannot be read at all during a cell lock's rollback", async () => {
+  it("waits for a current lock before automatic recovery and names only the identified side on a manual unlock", async () => {
     let busy = false;
     const busyRead = (f: typeof fetch): typeof fetch => async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -1457,9 +1560,14 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
       cpe.setConnectionStatus("902");
       busy = true;
-      await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
+      const before = posts(cpe);
+      await assert.rejects(fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell"), CpeControlValidationError);
+      assert.deepEqual(posts(cpe), before);
+      assert.equal(cpe.settings.lockFreq.lte.mode, 2);
+      await fx.core.controls.unlockAllLocks();
       assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the cell lock is off");
       assert.doesNotMatch(cpe.stats.writes.at(-1)?.body ?? "", /nr_info/);
+      assert.notEqual(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
     } finally {
       await fx.cleanup();
     }

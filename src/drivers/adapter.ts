@@ -64,7 +64,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedFree, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -522,7 +522,7 @@ export class DriverRouterSession implements RouterSession {
     const outcome = (state: PersistedLockState): LockOutcome => {
       const changed = cellLockReplacedBands(write.check, previous);
       const old = [previous.cellLock, guarded?.[command.rat], guarded?.retained, guarded?.retainedPeer].find(cell => cell?.rat === command.rat);
-      if (!changed && write.check.readback === "mismatch" && old && confirmedPeer(old, write.check)) {
+      if (!changed && write.check.readback === "mismatch" && (old ? confirmedPeer(old, write.check) : confirmedFree(write.check, command.rat))) {
         return { state: previous, experimental: true, unchanged: true };
       }
       if (!changed && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {

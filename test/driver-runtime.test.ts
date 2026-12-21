@@ -1494,6 +1494,33 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  for (const first of ["LTE", "NR", "band"]) for (const edited of [true, false]) {
+    it(`keeps the previous Quectel watch when a new radio remains free (${first}, edit ${edited})`, async () => {
+      const fx = runtimeFixture();
+      try {
+        const net = safetyNet(fx);
+        const lte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+        const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+        const { controls } = fx.core;
+        const lock = first === "band" ? await controls.lockBands({ lteBands: [3] }) : await controls.lockCell(first === "NR" ? nr : lte);
+        const field = first === "NR" ? "lock4g" : "lock5g";
+        const original = fx.state[field];
+        let ignored = "";
+        Object.defineProperty(fx.state, field, {
+          configurable: true, get: () => original, set: (s: string) => { ignored = s; },
+        });
+        const result = await controls.lockCell(first === "NR" ? lte : nr);
+        assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
+        assert.deepEqual(result, lock);
+        assert.notEqual(ignored, original);
+        Object.defineProperty(fx.state, field, { writable: true, value: edited ? ignored : original });
+        await net.downAfter(lock, 3);
+        assert.equal(fx.state[field], edited ? ignored : original);
+        if (!edited) assert.ok(net.rolledBack());
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   for (const edited of [true, false]) {
     it(`keeps a watched Quectel cell after an ignored replacement (later manual change ${edited})`, async () => {
       const fx = runtimeFixture();
@@ -2229,9 +2256,13 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       const { monitor, controls } = fx.core;
       try {
         await monitor.refreshTelemetry();
+        // The combined CELL_LOCK form has no side effect in this test
+        // router. Give both branches the same confirmed LTE reading.
+        if (combined) Object.assign(zte.state.values, { lte_pci_lock: "211", lte_earfcn_lock: "300" });
         const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+        assert.equal(lock.cellLock?.pci, 211);
         const prior = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
-        Object.assign(zte.state.values, { lte_pci_lock: "211", lte_earfcn_lock: "300", nr5g_cell_lock: "142,650000,78,30", ppp_status: "ppp_disconnected" });
+        Object.assign(zte.state.values, { nr5g_cell_lock: "142,650000,78,30", ppp_status: "ppp_disconnected" });
         fx.stateStore.update({ selfHealLockWatch: { settled: false, guard: true, lockUpdatedAtIso: lock.updatedAtIso,
           kind: "cell", guardedCells: { retained: prior, LTE: lock.cellLock! } } });
         const start = zte.state.posts.length;

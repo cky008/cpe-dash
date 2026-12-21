@@ -392,6 +392,22 @@ export type GuardedCells = Partial<Record<"LTE" | "NR", NonNullable<PersistedLoc
   frequencyChecked?: ReadonlyArray<"LTE" | "NR">;
 };
 
+/** On a partial release keep exactly the cells that have not been
+ * confirmed free. A later selection of the same PCI is a new choice. */
+export function remainingCells(guarded: GuardedCells | undefined, released: readonly ("LTE" | "NR")[]): GuardedCells {
+  const remaining = { ...guarded };
+  for (const rat of released) {
+    delete remaining[rat];
+    if (remaining.retained?.rat === rat) delete remaining.retained;
+    if (remaining.retainedPeer?.rat === rat) delete remaining.retainedPeer;
+  }
+  if (!remaining.retained && remaining.retainedPeer) {
+    remaining.retained = remaining.retainedPeer;
+    delete remaining.retainedPeer;
+  }
+  return remaining;
+}
+
 export interface BandLockCommand {
   lteBands?: ReadonlyArray<BandInput> | "all";
   nrBands?: ReadonlyArray<BandInput> | "all";
