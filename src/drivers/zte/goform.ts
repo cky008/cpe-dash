@@ -923,6 +923,8 @@ export function zteCellForm(branch: ZteBranch, target: DriverCellLockTarget): { 
 }
 
 class ZteGoformSession implements DriverSessionHandle {
+  // The LTE/NR band forms do not submit any of the cell-lock fields.
+  readonly independentBands = true;
   readonly family = FAMILY;
   readonly #http: LanHttp;
   readonly #version: ZteVersion;

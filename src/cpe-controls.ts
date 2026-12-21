@@ -27,6 +27,7 @@ import {
   type GlobalTelemetrySnapshot,
   CpeControlValidationError,
   type LockVerification,
+  type GuardedBands,
   type GuardedCells,
   type PersistedLockState,
   type RouterSettingsSnapshot,
@@ -85,7 +86,8 @@ export interface ExperimentalLockChange {
   cell?: boolean;
   /** A band request that only takes locks off (every band it names is "all"): it carries an open watch on, and opens none. */
   widensOnly?: boolean;
-  /** Both band lists are open again. Only cells from this watch can remain targets. */
+  guardedBands?: GuardedBands;
+  /** Only cells from this watch can remain targets. */
   onlyCells?: true;
   /** A setting changed outside this sequence. Do not recover from the earlier snapshot. */
   previousChanged?: true;
@@ -178,7 +180,7 @@ export class CpeControlService {
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
-    const { state, experimental, saved, previousChanged, clearedCells, onlyCells } = await this.#backend.lockBands(
+    const { state, experimental, saved, previousChanged, clearedCells, onlyCells, guardedBands } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => {
@@ -188,13 +190,17 @@ export class CpeControlService {
           }
           return lockState;
         },
+        guardedBands: at => {
+          const watch = this.stateStore.getState().selfHealLockWatch;
+          return watch?.guard && !watch.settled && watch.lockUpdatedAtIso === at ? watch.guardedBands : undefined;
+        },
         guardedCells: at => settled.length === 2 ? { retained: settled[0]! } : this.#guardedCells(at),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
-        partlyApplied: ({ state, saved, previousChanged, clearedCells }) => {
+        partlyApplied: ({ state, saved, previousChanged, clearedCells, guardedBands }) => {
           // The original error still reaches the caller and audit. Only a
           // confirmed restriction enters the fallback watch.
           this.stateStore.update({ lockState: state });
-          this.onExperimentalLock?.({ lock: state, saved, ...release, ...retained(state, previousChanged, clearedCells), ...(previousChanged ? { previousChanged } : {}) });
+          this.onExperimentalLock?.({ lock: state, saved, ...release, ...(guardedBands ? { guardedBands } : {}), ...retained(state, previousChanged, clearedCells), ...(previousChanged ? { previousChanged } : {}) });
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
@@ -208,7 +214,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(onlyCells ? { onlyCells } : {}), ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 

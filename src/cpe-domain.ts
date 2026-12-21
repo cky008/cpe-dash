@@ -362,6 +362,8 @@ export interface PersistedLockState {
     /** Fields present in this readback. A later missing reply cannot prove a lock is unchanged. */
     cellFields?: Partial<Record<"lteCell" | "nrCell", ("arfcn" | "pci" | "band" | "scsKhz")[]>>;
   };
+  /** The band lists beside a cell lock are independent selections, not the cell's own band. */
+  separateBandLock?: true;
   /** A separate LTE mask was read alongside the cell lock or explicitly written later. */
   explicitLteMask?: true;
   nrBands: number[];
@@ -376,6 +378,9 @@ export interface PersistedLockState {
     more?: Array<{ band: number; arfcn: number; pci: number }>;
   } | null;
 }
+
+/** Independent restrictions made during the current watch, excluding earlier settings. */
+export type GuardedBands = Partial<Record<"lte" | "nr" | "networkMode", true>>;
 
 /** Targets actually requested during a single experimental lock watch. */
 export type GuardedCells = Partial<Record<"LTE" | "NR", NonNullable<PersistedLockState["cellLock"]>>> & {
@@ -630,10 +635,11 @@ export function verifyLockState(
     }
   }
 
+  const checkBands = lockState.mode === "band_lock" || lockState.separateBandLock === true;
   // Without the mask, only a serving LTE carrier can decide a 4G band lock
-  if (!lteLockOnNetMode && lockState.mode === "band_lock" && lockState.lteBands !== "all" && lteCarrierBands.length === 0) undecided = true;
+  if (!lteLockOnNetMode && checkBands && lockState.lteBands !== "all" && lteCarrierBands.length === 0) undecided = true;
 
-  if (lockState.mode === "band_lock" && lockState.lteBands !== "all") {
+  if (checkBands && lockState.lteBands !== "all") {
     const allowed = lockState.lteBands;
     for (const band of lteCarrierBands.filter((b) => !allowed.includes(b))) {
       issues.push(`serving LTE carrier B${band} is outside the locked LTE bands (${bandList("B", allowed)})`);
@@ -641,7 +647,7 @@ export function verifyLockState(
   }
 
   const nsa = lockState.bandReadback?.nrNsaBands;
-  if (lockState.mode === "band_lock" && (lockState.nrBands.length || Array.isArray(nsa))) {
+  if (checkBands && (lockState.nrBands.length || Array.isArray(nsa))) {
     // When the primary cell is LTE, an NR secondary carrier uses the NSA list.
     const allowed = serving.rat === "LTE" && nsa != null ? nsa === "all" ? [] : nsa : lockState.nrBands;
     const servedNr = [...new Set(nrCarriers.map((c) => c.band).filter((b): b is number => b !== null))];

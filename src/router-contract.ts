@@ -1,5 +1,5 @@
 import type { FiveGOption, NetworkMode } from "./cellular.ts";
-import type { GlobalTelemetrySnapshot, GuardedCells, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
+import type { GlobalTelemetrySnapshot, GuardedBands, GuardedCells, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
 import type { WriteFeature } from "./features.ts";
 import type { WriteCheck } from "./device-access.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
@@ -105,6 +105,8 @@ export interface LockContext {
   partlyApplied?(outcome: BandLockOutcome): void;
   /** The lock state FengSui last applied. */
   previousLock(): PersistedLockState;
+  /** The independent band and mode targets still under observation. */
+  guardedBands?(lockUpdatedAtIso: string): GuardedBands | undefined;
   /** Both sides of a two-cell watch, only while the matching watch is still open. */
   guardedCells?(lockUpdatedAtIso: string): GuardedCells | undefined;
   /** The latest poll. */
@@ -127,7 +129,8 @@ export interface LockOutcome {
 }
 
 export interface BandLockOutcome extends LockOutcome {
-  /** The command demonstrably released both band masks while leaving a cell. */
+  guardedBands?: GuardedBands;
+  /** The command released all remaining band and mode targets from this watch. */
   onlyCells?: true;
   /** The band setting the router had right before the lock (`null`: none to write back), what that undo writes back. */
   saved: SavedBandSetting | null;

@@ -28,6 +28,7 @@ import {
   type CellLockCommand,
   CpeControlValidationError,
   type GlobalTelemetrySnapshot,
+  type GuardedBands,
   type NeighborScanSnapshot,
   type PersistedLockState,
   type RouterSettingsSnapshot,
@@ -446,18 +447,21 @@ export class DriverRouterSession implements RouterSession {
       throw new CpeControlValidationError("The router's current LTE bands could not be read. A combined lock or an NR-only lock requires that reading. Nothing was written.");
     }
     const lte = target.lte ?? before?.lteBands ?? "all";
-    const saved = savedBandSetting(target, before);
     const previous = ctx.previousLock();
+    const saved = savedBandSetting(target, before, !!previous.cellLock && !!this.#session.independentBands);
     const changed = previous.mode !== "unlocked" && before && bandsEdited(previous, before)
       ? { previousChanged: true as const } : {};
     const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode };
     const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") &&
       (target.networkMode === null || target.networkMode === "auto");
     const watched = ctx.guardedCells?.(previous.updatedAtIso);
-    const withCell = (bands: PersistedLockState): PersistedLockState => {
+    const pending = changed.previousChanged ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
+    const withCell = (bands: PersistedLockState, guardedBands: GuardedBands): PersistedLockState => {
+      // A repeated "all bands" command need not have released the mode.
+      if (guardedBands.networkMode) bands.mode = "band_lock";
       if (!widening && !this.#session.independentBands) return bands;
       const kept = retainedCellLock(write.check, previous, before, watched);
-      return kept && !widening ? { ...kept, lteBands: bands.lteBands, nrBands: bands.nrBands } : kept ?? bands;
+      return kept ? { ...kept, separateBandLock: true, lteBands: bands.lteBands, nrBands: bands.nrBands } : bands;
     };
     try {
       await this.#session.setBandLock(requested, write.check);
@@ -471,15 +475,21 @@ export class DriverRouterSession implements RouterSession {
           (Array.isArray(left.nrNsaBands) && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa));
         if (lteChanged || nrChanged) {
           const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
-          const state = withCell(driverBandLockState(applied, left, write.check));
-          ctx.partlyApplied?.({ state, saved: savedBandSetting(applied, before, true), experimental: true, ...changed });
+          const guardedBands = bandRestrictions(pending, { ...applied, lte: lteChanged ? applied.lte : null }, false);
+          const state = withCell(driverBandLockState(applied, left, write.check), guardedBands);
+          ctx.partlyApplied?.({ state, guardedBands, saved: savedBandSetting(applied, before, true), experimental: true, ...changed });
         }
       }
       throw error;
     }
-    const state = withCell(driverBandLockState({ ...target, lte }, before, write.check));
-    const onlyCells = state.cellLock && widening && target.lte === "all" && target.nr === "all" && write.check.readback === "match";
-    return { state, experimental: true, saved, ...changed, ...(onlyCells ? { onlyCells: true } : {}) };
+    const matched = write.check.readback === "match";
+    const guardedBands = bandRestrictions(pending, target, matched);
+    const state = withCell(driverBandLockState({ ...target, lte }, before, write.check), guardedBands);
+    // A watch saved by an earlier release has no per-field record. Require
+    // both lists explicitly widened in that case, as before.
+    const onlyCells = matched && widening && !Object.keys(guardedBands).length &&
+      (pending || (state.cellLock && target.lte === "all" && target.nr === "all"));
+    return { state, guardedBands, experimental: true, saved, ...changed, ...(onlyCells ? { onlyCells: true } : {}) };
   }
 
   /**
@@ -487,10 +497,15 @@ export class DriverRouterSession implements RouterSession {
    * family's notes define that lock; with `more`, several candidate cells at once where they define that.
    */
   async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState): Promise<LockOutcome> {
-    const outcome = (state: PersistedLockState): LockOutcome => ({
-      state, experimental: true,
-      ...(cellLockReplacedBands(write.check, previous) ? { previousChanged: true } : {}),
-    });
+    const outcome = (state: PersistedLockState): LockOutcome => {
+      const changed = cellLockReplacedBands(write.check, previous);
+      if (!changed && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {
+        state.separateBandLock = true;
+        state.lteBands = previous.lteBands;
+        state.nrBands = previous.nrBands;
+      }
+      return { state, experimental: true, ...(changed ? { previousChanged: true } : {}) };
+    };
     if (command.more && command.more.length > 0) {
       const targets = readDriverCellLockTargets(command, ROUTER_FAMILY_FACTS[this.family]);
       if (!this.#session.setCellLocks) throw noWrite("lock several cells at once");
@@ -608,6 +623,7 @@ export class DriverRouterSession implements RouterSession {
                 throw new PartialRollbackConflict("The router did not confirm the earlier cell after restoring the bands.");
               }
               lockState.mode = "cell_lock";
+              lockState.separateBandLock = true;
               lockState.cellLock = settled.find(cell => cell.rat === watched.cellLock?.rat) ?? prior;
             }
             return { outcome: { applied: true, lockState }, restored: true };
@@ -805,6 +821,19 @@ function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState
     saved.networkMode = before.networkMode;
   }
   return saved;
+}
+
+/** Track requested restrictions only. Omitted fields belong to the previous
+ * watch or the original owner. Only a confirmed release retires a target. */
+function bandRestrictions(prior: GuardedBands | undefined, target: DriverBandLockRequest, confirmed: boolean): GuardedBands {
+  const remaining = { ...prior };
+  for (const key of ["lte", "nr", "networkMode"] as const) {
+    const value = target[key];
+    if (value === null) continue;
+    if (value !== "all" && value !== "auto") remaining[key] = true;
+    else if (confirmed) delete remaining[key];
+  }
+  return remaining;
 }
 
 /** Independent forms can skip fields a previous step already restored. A

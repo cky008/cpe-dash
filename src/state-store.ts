@@ -8,6 +8,7 @@ import type {
   GlobalTelemetrySnapshot,
   NeighborScanSnapshot,
   PersistedLockState,
+  GuardedBands,
   GuardedCells,
   RouterSettingsSnapshot,
   TerminalTopologySnapshot,
@@ -119,6 +120,7 @@ export interface SelfHealTarget {
 export interface SelfHealLockWatchState {
   /** Second cell still in place after both radios proved online. Never a release target. */
   settledPeer?: NonNullable<PersistedLockState["cellLock"]>;
+  guardedBands?: GuardedBands;
   guardedCells?: GuardedCells;
   lockUpdatedAtIso: string;
   settled: boolean;

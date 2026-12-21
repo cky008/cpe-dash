@@ -415,7 +415,7 @@ export class WanSelfHeal {
       const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, bands: change.guardedBands });
       return;
     }
     if (change.widensOnly) {
@@ -423,7 +423,7 @@ export class WanSelfHeal {
       if (!this.#lockWatch) this.#settleRetainedLock(change.lock, change.retainedCells);
       return;
     }
-    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind, change.retainedCells);
+    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind, change.retainedCells, change.guardedBands);
   }
 
   /**
@@ -774,7 +774,7 @@ export class WanSelfHeal {
     await running;
   }
 
-  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell", retained?: ExperimentalLockChange["retainedCells"]): void {
+  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell", retained?: ExperimentalLockChange["retainedCells"], bands?: ExperimentalLockChange["guardedBands"]): void {
     this.#setWatch({
       lockUpdatedAtIso: lock.updatedAtIso,
       armedAtMs: appliedMs,
@@ -785,7 +785,7 @@ export class WanSelfHeal {
       upSinceMs: null,
       retryAtMs: 0,
       failures: 0,
-    }, { cell: kind === "cell" ? lock.cellLock : null, retained });
+    }, { cell: kind === "cell" ? lock.cellLock : null, retained, bands });
   }
 
   /**
@@ -837,6 +837,7 @@ export class WanSelfHeal {
    */
   #setWatch(next: LockWatch | null, options: {
     cell?: PersistedLockState["cellLock"];
+    bands?: ExperimentalLockChange["guardedBands"];
     cleared?: ExperimentalLockChange["clearedCells"];
     retained?: ExperimentalLockChange["retainedCells"];
     retainedAt?: string | undefined;
@@ -870,9 +871,11 @@ export class WanSelfHeal {
     if (record?.guard) {
       // Only carry targets from the same unproven watch, never cells that
       // happened to be present on the other radio when this watch began.
-      const prior = stored?.guard === true && stored.settled === false &&
-        (stored.lockUpdatedAtIso === ended?.lockUpdatedAtIso || stored.lockUpdatedAtIso === record.lockUpdatedAtIso)
-        ? stored.guardedCells : undefined;
+      const continuing = stored?.guard === true && stored.settled === false &&
+        (stored.lockUpdatedAtIso === ended?.lockUpdatedAtIso || stored.lockUpdatedAtIso === record.lockUpdatedAtIso);
+      const bands = options.bands ?? (continuing ? stored.guardedBands : undefined);
+      if (bands) record.guardedBands = bands;
+      const prior = continuing ? stored.guardedCells : undefined;
       if (cell || cleared.length || retained) {
         const kept = { ...prior };
         delete kept.retained;
@@ -1206,6 +1209,7 @@ function sameWatchRecord(stored: SelfHealLockWatchState | null, next: SelfHealLo
     stored.restoreNrMask === next.restoreNrMask &&
     stored.restoreNrNsaMask === next.restoreNrNsaMask &&
     stored.restoreNetworkMode === next.restoreNetworkMode &&
+    stored.guardedBands === next.guardedBands &&
     stored.guardedCells === next.guardedCells &&
     stored.settledPeer === next.settledPeer &&
     stored.kind === next.kind
