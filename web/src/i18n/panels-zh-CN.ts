@@ -444,7 +444,7 @@ export const year = {
   cell_rank: "小区组合驻留时长",
   rank_device: "设备 {i}",
   rank_cell: "小区组合 {i}",
-  rank_help: "设备名与小区组合默认隐藏。",
+  rank_help: "设备名与小区组合跟随顶部隐私开关，可在这里临时切换。",
   longest_device: "设备在线最久",
   traffic_rows: "每月流量明细",
   read_total: "共读取 {n} 次",

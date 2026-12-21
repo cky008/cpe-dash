@@ -443,7 +443,7 @@ export const year: PanelWords["year"] = {
   cell_rank: "Time on each cell combination",
   rank_device: "Device {i}",
   rank_cell: "Combination {i}",
-  rank_help: "Device names and cell combinations are hidden by default.",
+  rank_help: "Device names and cell combinations follow the main privacy setting. Use this button for a temporary change.",
   longest_device: "Longest time online",
   traffic_rows: "Monthly breakdown",
   read_total: "{n} reads",

@@ -215,6 +215,55 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("follows the top privacy control for analysis rankings and resets only the local reveal on exit", async () => {
+    const page = await open("?router=security");
+    const globalEye = async () => { await page.evaluate('document.getElementById("privacyBtn").click();true'); };
+    const check = async (target: string, shown: boolean) => {
+      const area = `document.querySelector("#${target}")`;
+      const text = await page.evaluate<string>(`${area}.querySelector(".yr-split:has(.yr-ranks)").innerText`);
+      assert.equal(text.includes("studio-mac"), shown, "device names");
+      assert.equal(text.includes("N78@"), shown, "serving cells");
+      assert.equal(await page.evaluate(`${area}.querySelector('[data-year="reveal"]').getAttribute("aria-pressed")`), String(shown));
+    };
+    const dialog = async (shown: boolean) => {
+      await page.click('#analysisCard [data-action="open-year"]');
+      await page.waitUntil('document.querySelector("#yearDialog [data-year=devices]")', "analysis");
+      await page.click("#yearDialog [data-year=devices]");
+      await check("yearDialog", shown);
+    };
+    const exit = async () => { await page.evaluate('document.getElementById("yearDialog").close();true'); };
+    await dialog(false);
+    await page.click("#yearDialog [data-year=reveal]");
+    await check("yearDialog", true);
+    await exit();
+    await dialog(false);
+    await exit();
+    await globalEye();
+    await dialog(true);
+    await page.click("#yearDialog [data-year=reveal]");
+    await check("yearDialog", false);
+    await exit();
+    await dialog(true);
+    await exit();
+    await page.evaluate('location.hash = "analysis"');
+    await page.waitUntil('document.querySelector("#analysisView [data-year=devices]")', "full page");
+    await page.click("#analysisView [data-year=devices]");
+    await check("analysisView", true);
+    await globalEye();
+    await check("analysisView", false);
+    await globalEye();
+    await check("analysisView", true);
+    await page.click("#analysisView [data-year=reveal]");
+    await check("analysisView", false);
+    await page.click("#analysisView .yr-locale");
+    await page.waitUntil('document.querySelector("#analysisView .yr-locale")?.textContent === "EN"', "switched language");
+    await check("analysisView", false);
+    await page.evaluate('location.hash = ""');
+    await page.waitUntil('!document.querySelector("#analysisView .yr-locale")', "went back to console");
+    await dialog(true);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("defaults January analysis to last year, reads this year on request and keeps multiple copies separate", async () => {
     assert.ok(chrome);
     const page = await openPage(chrome);

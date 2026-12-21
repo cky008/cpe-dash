@@ -31,7 +31,9 @@ export function mountYear(ctx: AppContext): YearPanel {
   let calendar: YearReportResponse["calendar"];
   let saved = "", error = "";
   let chapter: Chapter = "overview";
-  let reveal = false, card = 0;
+  // The eye within analysis is a temporary override for this view only.
+  let reveal: boolean | undefined;
+  let card = 0;
   let date: string | undefined;
 
   function reset(): void {
@@ -40,7 +42,7 @@ export function mountYear(ctx: AppContext): YearPanel {
     chapter = "overview";
     date = undefined;
     card = 0;
-    reveal = false;
+    reveal = undefined;
   }
 
   async function load(id?: string, action?: "create" | "delete", selectedYear?: number): Promise<void> {
@@ -179,8 +181,9 @@ export function mountYear(ctx: AppContext): YearPanel {
     const show = (part: Chapter): void => {
       chapter = part;
       for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.year === part));
-      mount(page, yearPage(report, part, ctx.tr.locale, t, reveal, () => {
-        reveal = !reveal;
+      const shown = reveal ?? !ctx.privacy.globalMasked;
+      mount(page, yearPage(report, part, ctx.tr.locale, t, shown, () => {
+        reveal = !shown;
         show(part);
         page.querySelector<HTMLButtonElement>('[data-year="reveal"]')?.focus({ preventScroll: true });
       }, !isDialog, (target, day) => {
@@ -196,12 +199,14 @@ export function mountYear(ctx: AppContext): YearPanel {
     if (!isDialog) mountTo.append(h("section", { class: "yr-manage" }, h("h2", null, t("reports")), actions));
   }
 
-  const conceal = (): void => {
-    reveal = false;
-    render();
-  };
-  ctx.privacy.onChange(() => { if (view === "analysis" || view === "dialog") conceal(); });
-  ctx.tr.onChange(conceal);
+  let masked = ctx.privacy.globalMasked;
+  ctx.privacy.onChange(() => {
+    if (masked === ctx.privacy.globalMasked) return;
+    masked = ctx.privacy.globalMasked;
+    reveal = undefined;
+    if (view === "analysis" || view === "dialog") render();
+  });
+  ctx.tr.onChange(render);
   // A queued close must not erase a newly opened report.
   const closed = () => {
     if (dialog.open || view !== "dialog") return;
@@ -221,7 +226,7 @@ export function mountYear(ctx: AppContext): YearPanel {
       generation++;
       view = "dialog";
       edition = null;
-      reveal = false;
+      reveal = undefined;
       mount(story);
       mount(analysis);
       if (data?.report) render();
@@ -241,7 +246,7 @@ export function mountYear(ctx: AppContext): YearPanel {
       generation++;
       view = next;
       edition = season;
-      reveal = false;
+      reveal = undefined;
       mount(next === "analysis" ? story : analysis);
       if (data?.report && (next !== "year" || data.report.year === season)) render();
       else void load();
