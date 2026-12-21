@@ -96,7 +96,7 @@ export type LockFreqGuard = (state: LockFreqState | null) => void;
 
 /** Compare the initial read and the actual read used to build the command
  * against the same target. An unavailable setting is not evidence of a change. */
-export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells): boolean {
+export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells, onlyBandSide?: RatName): boolean {
   if (!state) return false;
   const changed = (side: LockFreqSide | null, expected: number[]) => {
     if (side?.mode == null) return false;
@@ -106,10 +106,16 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     if (!allBandsAgree(side.allBands, expected)) return true;
     return !!reported?.length && (expected.length !== reported.length || !expected.every(b => reported.includes(b)));
   };
+  // The other side is copied from the final GET, including secondary-only
+  // bands that have no equivalent in an LTE or NR band mask.
+  if (onlyBandSide === "NR") return changed(state.nr, lock.nrBands);
+  if (onlyBandSide === "LTE") return changed(state.lte, lock.lteBands === "all" ? [] : lock.lteBands);
   const target = lock.cellLock;
   if (target) {
     const rat = target.rat === "LTE" ? "NR" : "LTE";
     const other = rat === "NR" ? state.nr : state.lte;
+    // A band lock on the same band as the watched cell is a new choice.
+    if (watched?.[rat] && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
     if (other?.mode === 1 || other?.mode === 2) {
       const prior = watched?.[rat];
       const entry = other.entries[0];
@@ -448,15 +454,14 @@ export async function checkedLockFreqCell(
 /**
  * The band setting from before a `lock-freq` band lock (`checkedLockFreqBands`), for the 3-minute rollback:
  * the LTE side as a band mask (every band when it was unlocked), and the 5G side where the lock changed it
- * (`savedNrMask`: every band when it cannot be written back). `null` when the LTE side was a channel or
- * cell lock, or named bands beyond its entries in `all_bands`: the rollback then unlocks.
+ * (`savedNrMask`: every band when it cannot be written back). A channel, cell or secondary-only LTE
+ * restriction cannot be restored as a mask. Preserve it when left in place, or free just that
+ * side if the new lock already replaced it.
  */
-export function savedLockFreqBands(before: LockFreqState, nrChanged: boolean): { lteMask: string; nrMask?: string } | null {
-  if (before.lte === null) return null;
-  const lte = before.lte.mode === 0 ? ALL_BANDS_64_HEX : wholeSideBands(before.lte);
-  if (lte === null) return null;
-  const lteMask = typeof lte === "string" ? lte : bandsToHexMask(lte);
-  return nrChanged ? { lteMask, nrMask: savedNrMask(before) } : { lteMask };
+export function savedLockFreqBands(before: LockFreqState, targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }): { lteMask: string | null; nrMask?: string } {
+  const lte = before.lte?.mode === 0 ? ALL_BANDS_64_HEX : wholeSideBands(before.lte);
+  const lteMask = lte === null ? (targets.lte === undefined ? null : "all") : typeof lte === "string" ? lte : bandsToHexMask(lte);
+  return targets.nr !== undefined ? { lteMask, nrMask: savedNrMask(before) } : { lteMask };
 }
 
 /** A saved band mask as a `lock-freq` band target: `"all"` for every band or none, else its bands. */

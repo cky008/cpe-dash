@@ -41,7 +41,7 @@ import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
 import type { ControlSummary, RollbackRequest, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
-import type { EncryptedStateStore } from "./state-store.ts";
+import { guardedCellsFor, type EncryptedStateStore } from "./state-store.ts";
 
 export interface AccessControlResult {
   /** The router's state after the change (`null` only if it could not be read back). */
@@ -86,6 +86,8 @@ export interface ExperimentalLockChange {
   widensOnly?: boolean;
   /** A setting changed outside this sequence. Do not recover from the earlier snapshot. */
   previousChanged?: true;
+  /** A later command replaced or released these radios' previous cell locks. */
+  clearedCells?: readonly ("LTE" | "NR")[];
 }
 
 /**
@@ -152,6 +154,10 @@ export class CpeControlService {
     return verifyLockState(lock, telemetry, bands, onNetMode);
   }
 
+  #guardedCells(lockUpdatedAtIso: string): GuardedCells | undefined {
+    return guardedCellsFor(this.stateStore.getState().selfHealLockWatch, lockUpdatedAtIso);
+  }
+
   async lockBands(command: BandLockCommand): Promise<PersistedLockState> {
     // The scheduler announces success before the experimental callback runs.
     // Both watches must distinguish releasing one radio from placing a new lock.
@@ -159,10 +165,11 @@ export class CpeControlService {
       (command.nrBands === undefined || command.nrBands === "all") &&
       (command.networkMode === undefined || command.networkMode === "00");
     const release = widensOnly ? { widensOnly: true as const } : {};
-    const { state, experimental, saved, previousChanged } = await this.#backend.lockBands(
+    const { state, experimental, saved, previousChanged, clearedCells } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => this.getPersistedLockState(),
+        guardedCells: at => this.#guardedCells(at),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
         partlyApplied: ({ state, saved, previousChanged }) => {
           // The original error still reaches the caller and audit. Only a
@@ -182,7 +189,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -192,7 +199,7 @@ export class CpeControlService {
   }
 
   async lockCell(command: CellLockCommand): Promise<PersistedLockState> {
-    const { state, experimental, previousChanged } = await this.#backend.lockCell(command, (state) => {
+    const { state, experimental, previousChanged, clearedCells } = await this.#backend.lockCell(command, (state) => {
       const params = { rat: state.cellLock?.rat ?? command.rat, band: String(state.cellLock?.band ?? command.band), arfcn: state.cellLock?.arfcn ?? command.arfcn };
       return this.#commitLockState(state, {
         zh: t("zh-CN", "controls.cell_lock_applied", params),
@@ -200,7 +207,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -223,8 +230,7 @@ export class CpeControlService {
   async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell", checkCurrent?: () => boolean, hostChecked = false, checkIdentity?: RollbackRequest["checkIdentity"]): Promise<WanRepairOutcome> {
     // What a rollback that failed part-way left on the router, as it told us
     const undone: { left: PersistedLockState | null; cells?: GuardedCells } = { left: null };
-    const watch = this.stateStore.getState().selfHealLockWatch;
-    const guardedCells = watch?.guard === true && watch.settled === false && watch.lockUpdatedAtIso === lockUpdatedAtIso ? watch.guardedCells : undefined;
+    const guardedCells = this.#guardedCells(lockUpdatedAtIso);
     const request: RollbackRequest = {
       lockUpdatedAtIso,
       ...(guardedCells ? { guardedCells } : {}),

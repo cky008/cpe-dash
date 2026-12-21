@@ -81,7 +81,7 @@ function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): S
   const nrMask = first.nrMask ?? second?.nrMask;
   const nrNsaMask = first.nrNsaMask ?? second?.nrNsaMask;
   const networkMode = first.networkMode ?? second?.networkMode;
-  return { lteMask: first.lteMask, ...(nrMask === undefined ? {} : { nrMask }), ...(nrNsaMask === undefined ? {} : { nrNsaMask }), ...(networkMode === undefined ? {} : { networkMode }) };
+  return { lteMask: first.lteMask ?? second?.lteMask ?? null, ...(nrMask === undefined ? {} : { nrMask }), ...(nrNsaMask === undefined ? {} : { nrNsaMask }), ...(networkMode === undefined ? {} : { networkMode }) };
 }
 
 /** A cellular setting watched after a change that can cut the WAN, and what it is put back to. */
@@ -415,7 +415,7 @@ export class WanSelfHeal {
       const merged = bothBands || open.kind !== kind ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, change.cell ? change.lock.cellLock : null);
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, change.cell ? change.lock.cellLock : null, undefined, change.clearedCells);
       return;
     }
     if (change.widensOnly) {
@@ -835,7 +835,7 @@ export class WanSelfHeal {
    * Open, replace or end the lock watch, and record it in state.json at once (it changes once or
    * twice per lock), so a restart picks it up where it was.
    */
-  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null, retainedAt?: string): void {
+  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null, retainedAt?: string, cleared: ExperimentalLockChange["clearedCells"] = []): void {
     this.#resetLockProbe();
     const ended = this.#lockWatch;
     this.#lockWatch = next;
@@ -852,8 +852,12 @@ export class WanSelfHeal {
       const prior = stored?.guard === true && stored.settled === false &&
         (stored.lockUpdatedAtIso === ended?.lockUpdatedAtIso || stored.lockUpdatedAtIso === record.lockUpdatedAtIso)
         ? stored.guardedCells : undefined;
-      if (cell) record.guardedCells = { ...prior, [cell.rat]: cell };
-      else if (prior) record.guardedCells = prior;
+      if (cell || cleared.length) {
+        const kept = { ...prior };
+        for (const rat of cleared) delete kept[rat];
+        if (cell) kept[cell.rat] = cell;
+        if (kept.LTE || kept.NR) record.guardedCells = kept;
+      } else if (prior) record.guardedCells = prior;
     }
     if (record === null || sameWatchRecord(stored, record)) return;
     this.scheduler.stateStore.update({ selfHealLockWatch: record });
@@ -1141,7 +1145,9 @@ function savedSettingRecord(saved: SavedBandSetting | null): Pick<SelfHealLockWa
  */
 function savedSettingOf(record: SelfHealLockWatchState | null): SavedBandSetting | null {
   const lteMask = record?.restoreLteMask;
-  if (typeof lteMask !== "string" || (lteMask !== "all" && !/^[0-9a-f]{1,32}$/i.test(lteMask))) return null;
+  if (lteMask === null) {
+    if (record?.restoreNrMask === undefined || record.restoreNrNsaMask !== undefined || record.restoreNetworkMode !== undefined) return null;
+  } else if (typeof lteMask !== "string" || (lteMask !== "all" && !/^[0-9a-f]{1,32}$/i.test(lteMask))) return null;
   const saved: SavedBandSetting = { lteMask };
   const nrMask: unknown = record?.restoreNrMask;
   if (nrMask !== undefined) {

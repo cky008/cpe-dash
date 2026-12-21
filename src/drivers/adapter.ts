@@ -781,6 +781,7 @@ function remainingBands(saved: DriverBandLockTarget, current: DriverLockState | 
 
 /** A saved band setting as the lock that writes it back; `null` when a part of it reads as no bands (then every lock is taken off). */
 function bandLockOfSaved(saved: SavedBandSetting): DriverBandLockTarget | null {
+  if (saved.lteMask === null) throw new CpeControlValidationError("This router cannot restore NR on its own.");
   const lte = saved.lteMask === "all" ? "all" : hexToBands(saved.lteMask);
   if (lte === null || lte.length === 0) return null;
   let nr: number[] | "all" | null = null;

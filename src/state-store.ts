@@ -125,7 +125,7 @@ export interface SelfHealLockWatchState {
    * says (absent in a record of a version before 1.9.0: no such watch).
    */
   guard?: boolean;
-  /** With `guard`: the LTE band mask from right before a band lock, written back instead of clearing every lock (`null`: none). */
+  /** With `guard`: the LTE mask read before the lock. A null mask with a saved NR mask restores NR alone. */
   restoreLteMask?: string | null;
   /**
    * With `restoreLteMask`: the NR bands (`"all"` or a hexadecimal mask) and the network mode from right
@@ -136,6 +136,11 @@ export interface SelfHealLockWatchState {
   restoreNetworkMode?: string;
   /** With `guard`: the kind of lock watched (absent in a record before it was kept: told by the lock state). */
   kind?: "band" | "cell";
+}
+
+/** Never carry a target into another watch, even if the router still reports the same cell. */
+export function guardedCellsFor(watch: SelfHealLockWatchState | null, at: string): GuardedCells | undefined {
+  return watch?.guard === true && !watch.settled && watch.lockUpdatedAtIso === at ? watch.guardedCells : undefined;
 }
 
 /** How many generic write results the state keeps (the device report shows them). */

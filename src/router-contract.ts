@@ -105,6 +105,8 @@ export interface LockContext {
   partlyApplied?(outcome: BandLockOutcome): void;
   /** The lock state FengSui last applied. */
   previousLock(): PersistedLockState;
+  /** Both sides of a two-cell watch, only while the matching watch is still open. */
+  guardedCells?(lockUpdatedAtIso: string): GuardedCells | undefined;
   /** The latest poll. */
   cachedTelemetry(): GlobalTelemetrySnapshot | null;
 }
@@ -113,6 +115,8 @@ export interface LockOutcome {
   state: PersistedLockState;
   /** A setting read in this session no longer agrees with the previous lock. */
   previousChanged?: true;
+  /** A later command replaced or released these radios' previous cell locks. */
+  clearedCells?: readonly ("LTE" | "NR")[];
   /**
    * The lock went out as an experimental write (a router nobody verified): whoever asked for it, it
    * is watched, and undone if the WAN stays down.
@@ -131,8 +135,8 @@ export interface BandLockOutcome extends LockOutcome {
  * and stays as it is when the setting is written back).
  */
 export interface SavedBandSetting {
-  /** The LTE bands as a hexadecimal mask, or `all` for a driver restoring just part of a lock. */
-  lteMask: string;
+  /** The LTE mask, `all`, or null when only the independent NR side is to be restored. */
+  lteMask: string | null;
   /** The NR bands: `"all"` or a hexadecimal band mask. */
   nrMask?: string;
   /** Modems with separate SA and NSA preferences can have different baselines. */

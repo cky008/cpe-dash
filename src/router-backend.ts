@@ -33,6 +33,7 @@ import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
 import { gateRefuses } from "./device-access.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
+import { guardedCellsFor } from "./state-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { RouterDriver, RouterSession, SessionlessRead } from "./router-session.ts";
 import type {
@@ -324,7 +325,10 @@ export class SessionBackend implements RouterBackend {
 
   lockCell(command: CellLockCommand, summary: LockSummary): Promise<LockOutcome> {
     this.checkCellLock(command);
-    return this.#write("lock_cell", (session, write) => session.lockCell(command, write, this.#scheduler.stateStore.getState().lockState), (outcome) => summary(outcome.state));
+    return this.#write("lock_cell", (session, write) => {
+      const { lockState, selfHealLockWatch } = this.#scheduler.stateStore.getState();
+      return session.lockCell(command, write, lockState, guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso));
+    }, (outcome) => summary(outcome.state));
   }
 
   unlockAll(summary: LockSummary): Promise<PersistedLockState> {
