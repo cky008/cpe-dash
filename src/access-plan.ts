@@ -421,6 +421,33 @@ export interface TimeRuleWrite extends Omit<TimeRule, "id"> {
   id: string;
 }
 
+/** Removing the last active window restores unrestricted access. With another
+ * enabled window still in place, protect every member losing permitted time,
+ * including the previous owner when the rule moves to a different device. */
+function guardTimeRemoval(rules: ReadonlyArray<TimeRule>, existing: TimeRule, guard: AccessGuard): void {
+  if (!existing.enabled) return;
+  for (const member of existing.devices) {
+    const mac = requireMac(member.macAddress);
+    const remaining = rules.filter(r => r.enabled && r.id !== existing.id && r.devices.some(d => normalizeMac(d.macAddress) === mac))
+      .flatMap(weeklyWindows).sort(([a], [b]) => a - b);
+    if (!remaining.length) continue;
+    const reduced = weeklyWindows(existing).some(([start, end]) => {
+      let covered = start;
+      for (const [from, to] of remaining) {
+        if (from > covered) break;
+        covered = Math.max(covered, to);
+      }
+      return covered < end;
+    });
+    if (!reduced) continue;
+    const device = protectedFor(guard, mac);
+    if (device) throw protectedError(device);
+    if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) {
+      throw new AccessPlanError("PROTECTED_DEVICE", "The host list does not identify the machine running FengSui. Removing this window could cut it off.");
+    }
+  }
+}
+
 /**
  * Plan one time-rule change: validated input, no rule for a protected device (it would lose
  * internet access outside the window), room in the router's table and no overlap with another
@@ -437,6 +464,7 @@ export function planTimeRuleChange(
     throw new AccessPlanError("RULE_NOT_FOUND", `No internet time rule with ID "${change.id}"`);
   }
   if (change.kind === "delete" && existing) {
+    guardTimeRemoval(rules, existing, guard);
     return { action: "delete", ...existing };
   }
   if (change.kind === "delete") throw new AccessPlanError("RULE_NOT_FOUND", `No internet time rule with ID "${change.id}"`);
@@ -445,6 +473,7 @@ export function planTimeRuleChange(
     throw new AccessPlanError("SHARED_RULE", "This window covers multiple devices. Edit it in the router's own interface.");
   }
   const input = normalizeTimeRuleInput(change.rule);
+  if (existing && normalizeMac(existing.devices[0]!.macAddress) !== input.macAddress) guardTimeRemoval(rules, existing, guard);
   const device = protectedFor(guard, input.macAddress);
   if (device) throw protectedError(device);
   if (change.kind === "create" && rules.length >= maxRules) {

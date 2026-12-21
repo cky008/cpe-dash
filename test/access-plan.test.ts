@@ -229,6 +229,22 @@ describe("access-plan: internet time rule changes", () => {
     assert.deepEqual(deletion.devices, shared.devices);
   });
 
+  it("protects each original member if removal would shrink the set of permitted times", () => {
+    const devices = [{ macAddress: NAS, name: "Server" }, { macAddress: LAPTOP, name: "Laptop" }];
+    const shared = { ...existing[0]!, devices: [...existing[0]!.devices, ...devices] };
+    const remove = { kind: "delete", id: shared.id } as const;
+    for (const device of devices) {
+      const other = { ...shared, id: "4", startTime: "19:00", endTime: "22:00", devices: [device] };
+      planError(() => planTimeRuleChange([shared, other], 16, remove, GUARD), "PROTECTED_DEVICE");
+      const single = { ...shared, devices: [device] };
+      planError(() => planTimeRuleChange([single, other], 16, { kind: "update", id: shared.id, rule: { ...input, macAddress: TABLET } }, GUARD), "PROTECTED_DEVICE");
+      for (const cases of [[shared], [shared, { ...other, enabled: false }], [{ ...shared, enabled: false }, other],
+        [shared, { ...other, startTime: "07:00", endTime: "12:00" }]]) {
+        assert.equal(planTimeRuleChange(cases, 16, remove, GUARD).action, "delete");
+      }
+    }
+  });
+
   it("plans create, update and delete writes the way the router UI sends them", () => {
     assert.deepEqual(planTimeRuleChange(existing, 16, { kind: "create", rule: input }, GUARD), {
       action: "create",

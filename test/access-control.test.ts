@@ -365,6 +365,26 @@ describe("access-control: Wi-Fi MAC filter writes", () => {
 });
 
 describe("access-control: internet time rules", () => {
+  it("guards the original device before a time rule is removed or transferred", async () => {
+    let hostInfo = HOSTS;
+    const { run, writes } = setup((p, method) => p === "/api/system/HostInfo" && method === "GET" ? { body: hostInfo } : undefined);
+    const morning = { macAddress: PHONE, name: "Phone", weekMask: "1111111", startTime: "07:00", endTime: "12:00" };
+    const first = await run(s => applyTimeRuleChange(s, { kind: "create", rule: morning }, { requesterIp: null }));
+    const second = await run(s => applyTimeRuleChange(s, { kind: "create", rule: { ...morning, startTime: "18:00", endTime: "21:00" } }, { requesterIp: null }));
+    const id = first.rules[0]!.id;
+    const requesterIp = "192.168.8.30";
+    const remove = { kind: "delete", id } as const;
+    await assert.rejects(run(s => applyTimeRuleChange(s, remove, { requesterIp })), /device sending this request/);
+    await assert.rejects(run(s => applyTimeRuleChange(s, { kind: "update", id, rule: { ...morning, macAddress: TABLET } }, { requesterIp })), /device sending this request/);
+    hostInfo = "[]";
+    await assert.rejects(run(s => applyTimeRuleChange(s, remove, { requesterIp: null })), /machine running FengSui/);
+    assert.equal(writes("/api/timerule/timerule").length, 2);
+    hostInfo = HOSTS;
+    await run(s => applyTimeRuleChange(s, remove, { requesterIp: null }));
+    const last = second.rules.find(r => r.id !== id)!;
+    assert.equal((await run(s => applyTimeRuleChange(s, { kind: "delete", id: last.id }, { requesterIp }))).rules.length, 0);
+  });
+
   it("creates, updates and deletes rules with the router UI's payloads and re-reads the table", async () => {
     const { cpe, run, writes } = setup();
     const created = await run((session) =>
