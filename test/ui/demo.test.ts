@@ -125,7 +125,24 @@ describe("the live demo in a browser", () => {
     await page.click("#confirmOk");
     await page.waitUntil(`!!document.querySelector("#yearView [data-year=copies]")?.value`, "saved a copy");
     await page.waitUntil(`document.querySelectorAll(".yr-card .yr-land").length === 7`, "seven illustrated chapters");
+    assert.ok(await page.evaluate<boolean>(String.raw`(() => {
+      const first = document.querySelector('.yr-card[data-scene=usage]');
+      const unit = first.querySelector('.yr-big small');
+      const count = document.querySelector('.yr-card[data-scene=devices] .yr-big small');
+      return first.querySelector('h2').textContent === "这一年，\n家里的网络传输了" &&
+        getComputedStyle(first.querySelector('h2')).fontFamily.startsWith('"Songti SC"') &&
+        [...document.querySelectorAll('.yr-card .yr-big')].every(n => getComputedStyle(n).fontFamily.startsWith("Georgia") && getComputedStyle(n).fontVariantNumeric.includes("oldstyle-nums")) &&
+        getComputedStyle(unit).fontStyle === "italic" && getComputedStyle(count).fontStyle === "normal";
+    })()`), "keep the vertical edition's copy with the almanac type and upright Chinese counters");
     const speed = await page.evaluate<string>('document.querySelector("#yearView [data-scene=speed]").textContent');
+    const closing = await page.evaluate<string>('document.querySelector("#yearView [data-scene=end]").textContent');
+    assert.ok(closing.includes("二〇二六 · 卷末") && closing.includes("这就是你家网络的 2026 年。"));
+    assert.ok(closing.includes("这一年的故事") && closing.includes("查看详细数据分析"));
+    assert.ok(await page.evaluate<boolean>(`(() => {
+      const art = document.querySelector('.yr-card[data-scene=end] .yr-art');
+      const box = art.getBoundingClientRect(), svg = art.firstElementChild.getBoundingClientRect();
+      return svg.left + .915 * svg.width < box.right;
+    })()`), "keep the lighthouse inside the phone crop");
     for (const word of ["下载", "上传", "峰值", "平均", "Mbps"]) assert.ok(speed.includes(word), word);
     assert.match(await page.evaluate<string>('document.querySelector("#yearView [data-scene=night]").textContent'), /\d+ 天/);
     const refs = `[...document.querySelectorAll('#yearView use')].every(u => !!document.getElementById(u.getAttribute('href').slice(1)))`;
@@ -182,6 +199,13 @@ describe("the live demo in a browser", () => {
     assert.ok(await page.evaluate<boolean>(layout), "the last card has the same margins");
     await page.click("#yearView [data-year=details]");
     await page.waitUntil('document.querySelector("#analysisView .yr-kpis")', "analysis page");
+    assert.ok(await page.evaluate<boolean>(`(() => {
+      const hero = document.querySelector('#analysisView .yr-hero'), art = hero.querySelector('.yr-land');
+      return art.getBoundingClientRect().top >= hero.getBoundingClientRect().top - 1 &&
+        [...document.querySelectorAll('#analysisView .yr-kpi strong')].every(n =>
+          getComputedStyle(n).fontVariantNumeric.includes("oldstyle-nums") && n.firstElementChild &&
+          parseFloat(getComputedStyle(n.firstElementChild).fontSize) < parseFloat(getComputedStyle(n).fontSize));
+    })()`), "keep the tower visible and separate the book figures from their units");
     assert.equal(await page.evaluate<number>('document.querySelectorAll("[data-chart=months] button:enabled").length'), 12);
     assert.deepEqual(await page.evaluate<string[]>(`(() => {
       const bar = document.querySelector("#analysisView .yr-stack");

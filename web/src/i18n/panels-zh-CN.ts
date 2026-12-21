@@ -414,6 +414,8 @@ export const year = {
   fiveg_time: "5G 时长占比",
   cell_story: "在 {count} 组服务小区间切换了 {times} 次。",
   end_title: "年末回望",
+  end_volume: "{year} · 卷末",
+  end_summary: "这就是你家网络的 {year} 年。",
   no_year: "这一年，\n还没有足够的记录。",
   annual_record: "年度记录",
   wan_ratio: "外网在线率",

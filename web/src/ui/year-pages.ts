@@ -82,10 +82,14 @@ export function yearPage(
       u?.total.bytes != null ? breakdown(r, t) : info(t(r.enabled.traffic ? "missing" : "disabled")));
   }
   if (chapter === "overview") {
+    const figure = (value: string) => {
+      const split = standalone ? value.search(/[^0-9.,]/) : -1;
+      return split > 0 ? h("strong", null, value.slice(0, split), h("span", null, value.slice(split))) : h("strong", null, value);
+    };
     const kpi = (glyph: string, label: YearWord, value: string, hint: Child, part: Chapter) =>
       h("button", { class: "yr-kpi", on: { click: () => open(part) } },
         h("span", { class: "yr-symbol" }, icon(glyph)),
-        h("span", null, t(label), h("strong", null, value), h("small", null, hint ?? DASH)));
+        h("span", null, t(label), figure(value), h("small", null, hint ?? DASH)));
     const jump = (part: Chapter, label: YearWord, value: string, hint: Child, day?: string) =>
       h("button", { class: "yr-record", on: { click: () => open(part, day) } },
         h("span", null, t(label), h("small", null, hint)), h("strong", null, value), icon("chevron-left"));

@@ -140,6 +140,16 @@ body:has(#appView:not(.hidden) #yearView:not(.hidden)) { display:flex; flex-dire
 .yr-card h2 { font:670 clamp(1.75rem,3.55vw,4.65rem)/1.32 var(--font-serif); letter-spacing:-.02em; white-space:pre-line; text-wrap:pretty; }
 .yr-big { display:flex; align-items:baseline; gap:.14em; color:var(--big); line-height:1.06; font-size:clamp(4rem,8.35vw,10.75rem); letter-spacing:-.066em; font-weight:550; font-variant-numeric:proportional-nums; margin:clamp(12px,1.3vw,24px) 0 clamp(20px,2.2vw,40px); }
 .yr-big small { font-size:.39em; line-height:1.1; letter-spacing:-.035em; }
+/* The illustrated edition uses book figures. Keep the console and charts in the dashboard typeface. */
+[data-template="2026"] .yr-card h2 {
+  font-family:"Songti SC","STSong","Source Han Serif SC","Noto Serif CJK SC",Georgia,serif;
+  font-weight:650; letter-spacing:0;
+}
+[data-template="2026"] :is(.yr-card .yr-big,.yr-hero .yr-big,.yr-kpi strong) {
+  font-family:Georgia,"Times New Roman","Songti SC","STSong","Noto Serif CJK SC",serif;
+  font-weight:500; letter-spacing:-.06em; font-variant-numeric:oldstyle-nums proportional-nums;
+}
+[data-template="2026"] .yr-card:is([data-scene=usage],[data-scene=day],[data-scene=speed]) .yr-big small { font-style:italic; }
 .yr-card .yr-big[data-digits=many] { font-size:clamp(3rem,6.9vw,9rem); }
 .yr-transfer { gap:.8em; font-size:clamp(.82rem,1.15vw,1.25rem); flex-wrap:wrap; }
 .yr-transfer span,.yr-pair span { gap:.35em; }
@@ -192,6 +202,12 @@ body:has(#appView:not(.hidden) #yearView:not(.hidden)) { display:flex; flex-dire
 .yr-hero .yr-kicker { color:var(--main); font:650 clamp(1.34rem,1.9vw,1.8rem)/1.35 var(--font-serif); letter-spacing:0; margin-bottom:1rem; }
 .yr-hero .yr-big { font-size:clamp(3.2rem,6.2vw,6.1rem); margin-block:1rem; }
 .yr-hero .yr-land { position:absolute; width:44%; right:0; bottom:-12%; z-index:-1; mask-image:linear-gradient(90deg,transparent 0%,black 32%); }
+@container (min-width:54.01rem) {
+  .yr-hero .yr-land { height:112%; width:auto; max-width:44%; }
+}
+[data-template="2026"] .yr-hero .yr-big small { font-style:italic; }
+[data-template="2026"] .yr-kpi strong { letter-spacing:-.04em; font-size:clamp(1.38rem,2.65cqw,2.28rem); }
+.yr-kpi strong span { font-size:.55em; letter-spacing:0; margin-left:.15em; }
 .yr-hero .yr-note { color:var(--main); }
 .yr-split { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--yr-gap); }
 .yr-split > :only-child { grid-column:1/-1; }
@@ -359,6 +375,7 @@ body:has(#appView:not(.hidden) #yearView:not(.hidden)) { display:flex; flex-dire
   .yr-art { position:relative; flex:1; min-height:clamp(9rem,37vw,16rem); width:100%; height:auto; overflow:hidden; align-items:start; justify-content:center; margin-top:-1.3rem; }
   .yr-card .yr-art .yr-land { width:100%; height:auto; min-width:121cqh; flex:none; margin-top:0; mask-image:linear-gradient(transparent,#000 22%); }
   .yr-card[data-scene=night] .yr-art { margin-top:-.6rem; }
+  .yr-card[data-scene=end] .yr-art { justify-content:end; }
   .yr-card:not(:has(.yr-art)) { justify-content:center; padding-bottom:2rem; }
   .yr-controls { padding:.7rem 0 max(.7rem,env(safe-area-inset-bottom)); gap:.65rem; }
   .yr-count { min-width:4rem; }

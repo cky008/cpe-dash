@@ -119,9 +119,11 @@ function chapterContent(scene: Scene, { ctx, report, t, details }: Story, f: Ret
       break;
     }
     case "end": {
-      heading = t("end_title");
-      text.append(title(t(report.firstDay ? "year_ending" : "no_year")),
-        p(t(report.firstDay ? "year_last" : "skip_empty")), open(t("details"), "overview"));
+      const year = locale === "zh-CN" ? report.year.toLocaleString("zh-CN-u-nu-hanidec", { useGrouping: false }) : report.year;
+      heading = report.firstDay ? t("end_volume", { year }) : t("end_title");
+      text.append(title(t(report.firstDay ? "year_ending" : "no_year")));
+      if (report.firstDay) text.append(p(t("end_summary", { year: report.year })));
+      text.append(p(t(report.firstDay ? "year_last" : "skip_empty")), open(t("details"), "overview"));
       if (report.truncated) text.append(note(t("limited")));
       break;
     }
