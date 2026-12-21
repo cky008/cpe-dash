@@ -71,6 +71,7 @@ export const ACCESS_OPERATIONS = {
         "Turn the router's Wi-Fi MAC filter off, to a blacklist ('deny': listed devices cannot join) or to a whitelist ('allow': only listed devices can), optionally with the complete list for that mode; or add and remove addresses on the list in use. A whitelist cuts off every Wi-Fi device not on it, so make sure the user's own devices are listed. get_access_control shows the current filter.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: {
+        expectedMode: { type: "string", enum: ["off", "allow", "deny"], description: "Stop if the mode differs from the one you checked." },
         mode: { type: "string", enum: ["off", "allow", "deny"], description: "'off', 'deny' (blacklist) or 'allow' (whitelist)." },
         macAddresses: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MAX_MAC_FILTER_ENTRIES, description: "The complete list of MAC addresses for mode, replacing the one there." },
         add: { type: "array", items: { type: "string", maxLength: 17 }, maxItems: MAX_MAC_FILTER_ENTRIES, description: "MAC addresses to add to the list in use." },

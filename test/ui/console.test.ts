@@ -1002,6 +1002,29 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("aborts a Wi-Fi-only block when the confirmed allow list becomes inactive", async () => {
+    const d = await world({});
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      cpe.router.macFilter.status = "1";
+      cpe.router.macFilter.enable = "1";
+      cpe.router.macFilter.ssids[0]!.allow = [["02:00:5E:10:00:03", "TV"], ["02:00:5E:10:00:04", "Phone"]];
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('living-room-tv'))";
+      await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "a Wi-Fi action");
+      await page.evaluate(row + ".lastElementChild.querySelector('button').click(); true");
+      await page.waitUntil(isOpen("confirmDialog"), "the allow list confirmation");
+      assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /allow list/i);
+      cpe.router.macFilter.enable = "0";
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#toasts').textContent.length > 0", "the result");
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);
+      assert.equal(cpe.router.macFilter.enable, "0");
+    } finally { await d.close(); }
+  });
+
   it("tells wired devices, Wi-Fi devices and devices on a Mesh node's Wi-Fi apart for the Wi-Fi list", async () => {
     const d = live();
     await signIn(page, d);

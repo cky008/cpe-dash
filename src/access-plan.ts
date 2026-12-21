@@ -30,14 +30,16 @@ type DeviceChange<Mode extends WifiFilterMode> =
   | { kind: "block"; macAddress: string; name: string; expectedMode?: Mode }
   | { kind: "unblock"; macAddress: string; name?: string; expectedMode?: Mode };
 
+type EntryChange = { kind: "entries"; add?: ReadonlyArray<MacFilterEntry>; remove?: ReadonlyArray<string> };
+
 export type WifiAccessChange =
   | DeviceChange<WifiFilterMode>
-  | { kind: "mode"; mode: WifiFilterMode; entries?: ReadonlyArray<MacFilterEntry> }
-  | { kind: "entries"; add?: ReadonlyArray<MacFilterEntry>; remove?: ReadonlyArray<string> };
+  | { kind: "mode"; mode: WifiFilterMode; entries?: ReadonlyArray<MacFilterEntry>; expectedMode?: WifiFilterMode }
+  | (EntryChange & { expectedMode?: WifiFilterMode });
 
 export type FirewallChange =
   | DeviceChange<WifiFilterPolicy>
-  | (Extract<WifiAccessChange, { kind: "entries" }> & { expectedPolicy?: WifiFilterPolicy })
+  | (EntryChange & { expectedPolicy?: WifiFilterPolicy })
   | { kind: "mode"; mode: WifiFilterPolicy; entries: ReadonlyArray<MacFilterEntry> };
 
 export interface WifiWriteResult {
@@ -212,7 +214,7 @@ function blockedBy(state: WifiMacFilterState): Set<string> {
  * router already is in the requested state.
  */
 export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAccessChange, guard: AccessGuard): WifiFilterPlan {
-  if ((change.kind === "block" || change.kind === "unblock") && change.expectedMode) {
+  if (change.expectedMode) {
     const offWithOthers = change.kind === "block" && !state.enabled && state.denyList.some(e => e.macAddress !== normalizeMac(change.macAddress));
     if (wifiFilterMode(state) !== change.expectedMode || offWithOthers) {
       throw new AccessPlanError("WRONG_POLICY", "Check the Wi-Fi access list before changing this device.");

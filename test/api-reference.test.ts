@@ -102,7 +102,13 @@ describe("the API reference in the guide", () => {
   });
 
   it("serves each listed route with its method, and takes each example body", async () => {
-    const mock = createMockSmsCpe({ messages: [] });
+    const mock = createMockSmsCpe({
+      messages: [],
+      // Both idempotent examples require a complete SSID 0 read before planning their no-op.
+      intercept: p => p === "/api/wlan/multi-macfilter-settings-ex"
+        ? "<response><enable>0</enable><wifimacfilterstatus>2</wifimacfilterstatus><Ssids><Ssid><Index>0</Index><wifimacwhitelist/><wifimacblacklist/></Ssid></Ssids></response>"
+        : undefined,
+    });
     const dir = tempDir("fengsui-api-reference-");
     const envPath = path.join(dir, ".env");
     fs.writeFileSync(

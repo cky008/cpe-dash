@@ -945,6 +945,7 @@ export type FirewallMacFilterRequest =
 
 /** `mode` (with optional `entries`) switches the filter; otherwise `add` / `remove` edit the active list. */
 export interface WifiMacFilterRequest {
+  expectedMode?: WifiFilterMode;
   mode?: WifiFilterMode;
   entries?: MacFilterEntry[];
   add?: MacFilterEntry[];

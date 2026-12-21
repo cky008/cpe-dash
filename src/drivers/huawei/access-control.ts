@@ -193,9 +193,14 @@ export async function applyWifiAccessChange(
   const guard = await readGuard(session, ctx, !restoresAccessOnly(change));
   const [exXml, featureXml] = await Promise.all([session.get(WIFI_FILTER_READ), optionalGet(session, WIFI_FEATURES)]);
   const current = parseWifiMacFilter(exXml, featureXml);
+  const selected = change.kind === "mode" && change.mode !== "off" ? change.mode
+    : change.kind === "block" && !current.state.enabled ? "deny" : current.state.policy;
+  if (!completeWifiList(exXml, current.state, selected)) {
+    throw new CpeControlValidationError("Check the Wi-Fi list before replacing any entries");
+  }
   if (ctx.schedule) {
     const entries = current.state.policy === "deny" ? current.state.denyList : current.state.allowList;
-    if (!completeWifiList(exXml, current.state) || entries.some(e => e.name !== cleanDeviceName(e.name))) {
+    if (entries.some(e => e.name !== cleanDeviceName(e.name))) {
       throw new CpeControlValidationError("Check the Wi-Fi list before scheduling a change");
     }
     checkScheduledWrite(ctx.schedule, "wifi", change, wifiPosition(current.state, ctx.schedule.target));
@@ -208,18 +213,17 @@ export async function applyWifiAccessChange(
   }
   if (!plan.write) return { wifiMacFilter: current.state, plan, verified: true };
 
-  const listPolicy = plan.write.status === "1" || (plan.write.status === "0" && current.state.policy === "allow") ? "allow" : "deny";
   if (ctx.schedule) await ctx.schedule.prepare();
   check?.endpoints.push(WIFI_FILTER_WRITE);
-  await session.postXml(WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[listPolicy]));
+  await session.postXml(WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[selected]));
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
   // Another model's write the router took is not failed by a read-back that did not come
   if (afterXml === null) return { wifiMacFilter: current.state, plan, verified: false };
   const after = parseWifiMacFilter(afterXml, featureXml).state;
-  const list = listPolicy === "allow" ? after.allowList : after.denyList;
+  const list = selected === "allow" ? after.allowList : after.denyList;
   const applied =
-    (!ctx.schedule || (completeWifiList(afterXml, after) && list.every((e, i) => e.name === plan.write?.entries[i]?.name))) &&
+    completeWifiList(afterXml, after, selected) && (!ctx.schedule || list.every((e, i) => e.name === plan.write?.entries[i]?.name)) &&
     after.enabled === plan.expected.enabled &&
     (!after.enabled || after.policy === plan.expected.policy) &&
     list.map((e) => e.macAddress).join(",") === plan.write.entries.map((e) => e.macAddress).join(",");

@@ -108,10 +108,10 @@ export class AccessControlMcpTools implements McpToolProvider {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const named = (macs: ReadonlyArray<string>) => macs.map((macAddress) => ({ macAddress, name: this.#nameOf(macAddress) }));
       if (change.kind === "mode") {
-        const { mode, macAddresses } = change;
-        return this.#result(await this.#core.controls.setWifiAccess(macAddresses === undefined ? { kind: "mode", mode } : { kind: "mode", mode, entries: named(macAddresses) }, ctx));
+        const { mode, macAddresses, expectedMode } = change;
+        return this.#result(await this.#core.controls.setWifiAccess({ kind: "mode", mode, expectedMode, ...(macAddresses && { entries: named(macAddresses) }) }, ctx));
       }
-      return this.#result(await this.#core.controls.setWifiAccess({ kind: "entries", add: named(change.add), remove: change.remove }, ctx));
+      return this.#result(await this.#core.controls.setWifiAccess({ kind: "entries", expectedMode: change.expectedMode, add: named(change.add), remove: change.remove }, ctx));
     },
     timeRule: async (change, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };

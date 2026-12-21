@@ -363,14 +363,14 @@ export function readWifiMacFilterChange(args: Args): WifiAccessChange {
       throw new CpeControlValidationError('"mode" must be "off", "allow" or "deny"');
     }
     const entries = readMacFilterEntries(args, "entries");
-    return entries === undefined ? { kind: "mode", mode } : { kind: "mode", mode, entries };
+    return { kind: "mode", mode, ...(entries && { entries }), ...expectedMode(args, true) };
   }
   const add = readMacFilterEntries(args, "add") ?? [];
   const remove = stringArray(args, "remove", { maxItems: MAX_MAC_FILTER_ENTRIES }) ?? [];
   if (add.length === 0 && remove.length === 0) {
     throw new CpeControlValidationError('Specify "mode", or "add" / "remove" entries');
   }
-  return { kind: "entries", add, remove };
+  return { kind: "entries", add, remove, ...expectedMode(args, true) };
 }
 
 /** `{ action: "create" | "update" | "delete", id?, rule? }` for an internet time rule. */
@@ -425,22 +425,22 @@ export function readFirewallAccessTool(args: Args) {
 }
 
 /** `set_wifi_mac_filter`: the agent's form of `readWifiMacFilterChange`, MAC addresses without names (the tool takes them from the connected devices). */
-export type WifiMacFilterToolChange =
+export type WifiMacFilterToolChange = { readonly expectedMode?: WifiFilterMode } & (
   | { readonly kind: "mode"; readonly mode: WifiFilterMode; readonly macAddresses?: ReadonlyArray<string> }
-  | { readonly kind: "entries"; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> };
+  | { readonly kind: "entries"; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> });
 
 export function readWifiMacFilterTool(args: Args): WifiMacFilterToolChange {
   const macs = (key: string) => stringArray(args, key, { maxItems: MAX_MAC_FILTER_ENTRIES });
   if (args["mode"] !== undefined) {
     const mode = oneOf(args, "mode", ["off", "allow", "deny"] as const);
     const macAddresses = macs("macAddresses");
-    return macAddresses === undefined ? { kind: "mode", mode } : { kind: "mode", mode, macAddresses };
+    return { kind: "mode", mode, ...(macAddresses && { macAddresses }), ...expectedMode(args, true) };
   }
   const add = macs("add") ?? [];
   const remove = macs("remove") ?? [];
   // As REST: nothing to change is refused here, not written back to the router unchanged
   if (add.length === 0 && remove.length === 0) throw new CpeControlValidationError('Specify "mode", or "add" / "remove" entries');
-  return { kind: "entries", add, remove };
+  return { kind: "entries", add, remove, ...expectedMode(args, true) };
 }
 
 /** `manage_internet_time_rule`: the agent's form of `readTimeRuleChange`, flat, with the device by MAC or IPv4. */

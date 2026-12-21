@@ -95,52 +95,71 @@ export function parseWifiMacFilter(exXml: string, featureXml: string): { state: 
   };
 }
 
-/** An unattended replacement must account for every slot of the active list. Display reads
- * can skip malformed entries, but an omitted device in a write could be disconnected. */
-export function completeWifiList(xml: string, state: WifiMacFilterState): boolean {
-  const status = getXmlBlocks(xml, "wifimacfilterstatus");
-  const enabled = getXmlBlocks(xml, "enable");
-  if (status.length !== 1 || enabled.length !== 1 || enabled[0]?.trim() !== "1" ||
-      status[0]?.trim() !== (state.policy === "allow" ? "1" : "2")) return false;
-  const ssid = getXmlBlocks(xml, "Ssid").filter(s => getXmlTag(s, "Index") === "0");
-  if (ssid.length !== 1) return false;
-  const allow = state.policy === "allow";
-  const lists = getXmlBlocks(ssid[0]!, allow ? "wifimacwhitelist" : "wifimacblacklist");
-  const block = lists[0];
-  if (lists.length !== 1 || block === undefined || block.replace(SLOT_RE, "").trim()) return false;
+/** Every replacement must account for the selected list, even if it is currently off.
+ * Display reads can skip malformed entries. Dropping one from a write could disconnect a device. */
+export function completeWifiList(xml: string, state: WifiMacFilterState, policy = state.policy): boolean {
+  const fields = tableFields(readTableXml(xml), ["Ssids", "enable", "wifimacfilterstatus"]);
+  const ssids = fields?.get("Ssids");
+  if (!ssids || !ssids.children.length || leaf(fields, "enable") !== (state.enabled ? "1" : "0") ||
+      leaf(fields, "wifimacfilterstatus") !== (state.policy === "allow" ? "1" : "2")) return false;
+  const allow = policy === "allow";
+  const lists = [];
+  for (const ssid of ssids.children) {
+    const row = tableFields(ssid, ["Index", "wifimacwhitelist", "wifimacblacklist"]);
+    const index = leaf(row, "Index");
+    if (ssid.tag !== "Ssid" || !index || !/^(?:0|[1-9]\d*)$/.test(index)) return false;
+    if (index === "0") lists.push(row?.get(allow ? "wifimacwhitelist" : "wifimacblacklist"));
+  }
+  const list = lists[0];
+  if (lists.length !== 1 || !list || list.text) return false;
   const seen = new Set<string>();
   let count = 0;
-  for (const [, field, index, value] of block.matchAll(SLOT_RE)) {
-    const key = field! + Number(index);
-    if (Number(index) >= state.maxEntries || seen.has(key)) return false;
-    seen.add(key);
-    if (field === "WifiMacFilterMac" && value?.trim()) {
-      if (!normalizeMac(value)) return false;
+  for (const entry of list.children) {
+    const match = /^(WifiMacFilterMac|wifihostname)(0|[1-9]\d{0,2})$/.exec(entry.tag);
+    if (!match || entry.children.length || Number(match[2]) >= state.maxEntries || seen.has(entry.tag)) return false;
+    seen.add(entry.tag);
+    if (match[1] === "WifiMacFilterMac" && entry.text.trim()) {
+      if (!normalizeMac(entry.text)) return false;
       count++;
     }
   }
   return count === (allow ? state.allowList : state.denyList).length;
 }
 
-/** Parse `/api/timerule/timerule`; an empty or failed read means the firmware lacks the feature. */
+/** Missing, damaged and ambiguous reads cannot establish that a device has no time restriction.
+ * Only the driver's explicit unsupported response sets knownAbsent. */
 export function parseTimeRules(xml: string): TimeRulesState {
-  const max = Number.parseInt(getXmlTag(xml, "TimeRuleMaxNum") ?? "", 10);
-  if (!Number.isFinite(max)) return { supported: false, maxRules: 0, rules: [] };
-  const rules: TimeRule[] = getXmlBlocks(xml, "TimeControlRule").map((block) => {
-    // The H168-383 repeats the first MAC after </DevicesMACs>; only the container's list counts
-    const macList = getXmlBlocks(block, "DevicesMACs")[0] ?? "";
-    const macs = [...new Set(getXmlBlocks(macList, "DevicesMAC").map((m) => normalizeMac(m) ?? m.trim()))];
-    const names = getXmlBlocks(block, "DevicesName").map((n) => huaweiXssDecode(n).trim());
-    return {
-      id: (getXmlTag(block, "ID") ?? "").trim(),
-      enabled: (getXmlTag(block, "Enable") ?? "") === "1",
-      devices: macs.map((macAddress, i) => ({ macAddress, name: names[i] ?? "" })),
-      weekMask: (getXmlTag(block, "WeekEnable") ?? "").trim(),
-      startTime: (getXmlTag(block, "StartTime") ?? "").trim(),
-      endTime: (getXmlTag(block, "EndTime") ?? "").trim(),
-    };
-  });
-  return { supported: true, maxRules: max, rules };
+  const unreadable: TimeRulesState = { supported: false, maxRules: 0, rules: [] };
+  const fields = tableFields(readTableXml(xml), ["TimeRuleMaxNum", "TimeControlRules"]);
+  const maximum = leaf(fields, "TimeRuleMaxNum") ?? "";
+  const table = fields?.get("TimeControlRules");
+  if (!/^[1-9]\d{0,3}$/.test(maximum) || !table || table.text || table.children.length > Number(maximum)) return unreadable;
+  const ids = new Set<string>();
+  const rules: TimeRule[] = [];
+  for (const item of table.children) {
+    const row = tableFields(item, ["ID", "Enable", "WeekEnable", "StartTime", "EndTime", "DevicesMACs", "DevicesNames", "TimeMode", "DevicesMAC"]);
+    const id = leaf(row, "ID")?.trim();
+    const enabled = leaf(row, "Enable");
+    const weekMask = leaf(row, "WeekEnable") ?? "";
+    const startTime = leaf(row, "StartTime") ?? "";
+    const endTime = leaf(row, "EndTime") ?? "";
+    const time = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
+    const macs = row?.get("DevicesMACs");
+    if (item.tag !== "TimeControlRule" || !id || ids.has(id) || (enabled !== "0" && enabled !== "1") ||
+        !/^[01]{7}$/.test(weekMask) || !time.test(startTime) || !time.test(endTime) || !macs?.children.length) return unreadable;
+    ids.add(id);
+    const names = row?.get("DevicesNames")?.children ?? [];
+    const devices: TimeRule["devices"] = [];
+    for (const field of macs.children) {
+      const macAddress = normalizeMac(field.text);
+      if (field.tag !== "DevicesMAC" || !macAddress || devices.some(d => d.macAddress === macAddress)) return unreadable;
+      devices.push({ macAddress, name: names[devices.length]?.text.trim() ?? "" });
+    }
+    // The H168-383 repeats the first MAC outside the container.
+    if (row?.has("DevicesMAC") && normalizeMac(leaf(row, "DevicesMAC") ?? "") !== devices[0]?.macAddress) return unreadable;
+    rules.push({ id, enabled: enabled === "1", devices, weekMask, startTime, endTime });
+  }
+  return { supported: true, maxRules: Number(maximum), rules };
 }
 
 /** `POST /api/wlan/multi-macfilter-settings` body: SSID 0, the status, the list, and blanks for slots it frees. */

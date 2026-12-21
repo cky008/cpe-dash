@@ -72,16 +72,17 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
   const t = texts(ctx);
   const state = ctx.store.state.accessControl?.wifiMacFilter;
   if (!state) return false;
+  const expectedMode = wifiFilterMode(state);
   let alsoBlocked: string[];
   try {
-    const plan = planWifiAccessChange(state, change, previewGuard(ctx.store.state.accessGuard, hosts(ctx)));
+    const plan = planWifiAccessChange(state, { ...change, expectedMode }, previewGuard(ctx.store.state.accessGuard, hosts(ctx)));
     if (!plan.write) {
       ctx.toast(t("nothing"), "info");
       return false;
     }
     alsoBlocked = plan.alsoBlocked;
   } catch (err) {
-    ctx.toast(describe(ctx, err), "error");
+    ctx.toast(change.kind === "block" && expectedMode === "off" && err instanceof AccessPlanError && err.code === "WRONG_POLICY" ? t("fw_wifi_separate") : describe(ctx, err), "error");
     return false;
   }
   const lines = alsoBlocked.length > 0 ? [...body, t("also_blocked", { list: alsoBlocked.map((m) => labelFor(ctx, m)).join(t("list_joiner")) })] : body;
@@ -89,10 +90,10 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
   try {
     const res =
       change.kind === "block" || change.kind === "unblock"
-        ? await ctx.api.wifiAccess({ action: change.kind, macAddress: change.macAddress, name: change.name ?? "", confirm: true })
+        ? await ctx.api.wifiAccess({ expectedMode, action: change.kind, macAddress: change.macAddress, name: change.name ?? "", confirm: true })
         : change.kind === "mode"
-          ? await ctx.api.wifiMacFilter({ mode: change.mode, ...(change.entries ? { entries: [...change.entries] } : {}), confirm: true })
-          : await ctx.api.wifiMacFilter({ add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], confirm: true });
+          ? await ctx.api.wifiMacFilter({ expectedMode, mode: change.mode, ...(change.entries ? { entries: [...change.entries] } : {}), confirm: true })
+          : await ctx.api.wifiMacFilter({ expectedMode, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], confirm: true });
     applied(ctx, res);
     return true;
   } catch (err) {

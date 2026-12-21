@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readWifiMacFilterChange, readWifiMacFilterTool } from "../src/control-input.ts";
 import {
   AccessPlanError,
   type AccessGuard,
@@ -62,6 +63,15 @@ describe("access-plan: MAC addresses and filter state", () => {
 });
 
 describe("access-plan: block and unblock a Wi-Fi device", () => {
+  it("checks the Wi-Fi mode seen before a list edit through both REST and MCP", () => {
+    for (const args of [{ expectedMode: "allow", remove: [PHONE] }, { expectedMode: "allow", mode: "off" }]) {
+      const change = readWifiMacFilterChange(args);
+      planError(() => planWifiAccessChange(state({ enabled: true }), change, NO_GUARD), "WRONG_POLICY");
+      assert.equal(readWifiMacFilterTool(args).expectedMode, "allow");
+      for (const read of [readWifiMacFilterChange, readWifiMacFilterTool]) assert.throws(() => read({ ...args, expectedMode: "unknown" }));
+    }
+  });
+
   it("declines the optional second step after a Wi-Fi mode change or if it would block additional devices", () => {
     const change = { kind: "block", macAddress: PHONE, name: "phone", expectedMode: "off" } as const;
     planError(() => planWifiAccessChange(state({ enabled: true }), change, GUARD), "WRONG_POLICY");

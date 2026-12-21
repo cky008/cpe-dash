@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { accessGuardFromHosts } from "../src/access-control.ts";
+import { checkScheduledList } from "../src/access-schedule.ts";
 import { redactAccessControl } from "../src/redact.ts";
 import { newWriteCheck } from "../src/device-access.ts";
 import { readDomainChange, readSipChange, readForwardChange, readIpChange } from "../src/network-rules.ts";
@@ -125,6 +126,43 @@ describe("guarding scheduled writes at the last router read", () => {
   const target = { layer: "wifi", macAddress: PHONE, policy: "deny" } as const;
   const wifi = "/api/wlan/multi-macfilter-settings";
   const ctx = { requesterIp: "192.168.8.20" };
+
+  it("rejects manual Wi-Fi edits that would silently drop a malformed slot or an entire stored list", async () => {
+    for (const body of [`<wifimacwhitelist><WifiMacFilterMac0>${LAPTOP}</WifiMacFilterMac0><WifiMacFilterMac1>broken</WifiMacFilterMac1><WifiMacFilterMac2>${PHONE}</WifiMacFilterMac2></wifimacwhitelist>`, ""]) {
+      const { run, writes } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ?
+        { body: `<response><Ssids><Ssid><Index>0</Index>${body}</Ssid></Ssids><enable>1</enable><wifimacfilterstatus>1</wifimacfilterstatus></response>` } : undefined);
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "unblock", macAddress: TABLET, expectedMode: "allow" }, ctx)), CpeControlValidationError);
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "entries", add: [{ macAddress: TABLET, name: "Example" }] }, ctx)), CpeControlValidationError);
+      assert.equal(writes(wifi).length, 0);
+    }
+  });
+
+  it("does not mistake an incomplete native rule for permission to schedule or edit", async () => {
+    const row = `<TimeControlRule><ID>1</ID><DevicesMACs><DevicesMAC>${PHONE}</DevicesMAC></DevicesMACs><StartTime>07:00</StartTime><EndTime>22:00</EndTime><WeekEnable>1111111</WeekEnable></TimeControlRule>`;
+    for (const value of [row, row.replace("<ID>", "<Enable>0</Enable><Enable>1</Enable><ID>"), "<TimeControlRule/>", ""]) {
+      const path = "/api/timerule/timerule";
+      const table = value ? `<TimeControlRules>${value}</TimeControlRules>` : "";
+      const { run, writes } = setup(p => p === path ? { body: `<response><TimeRuleMaxNum>16</TimeRuleMaxNum>${table}</response>` } : undefined);
+      const snapshot = await run(s => fetchAccessControl(s));
+      snapshot.wifiMacFilter.enabled = true;
+      assert.throws(() => checkScheduledList(snapshot, { ...target, timing: { kind: "pause", minutes: 20 } }), /time rules/);
+      await assert.rejects(run(s => applyTimeRuleChange(s, { kind: "delete", id: "1" }, ctx)), CpeControlValidationError);
+      assert.equal(writes(path).length, 0);
+    }
+  });
+
+  it("requires a complete native table before confirming a deletion", async () => {
+    let posts = 0;
+    const { run } = setup((p, m) => {
+      if (p === "/api/timerule/timerule" && m === "POST") posts++;
+      else if (p === "/api/timerule/timerule" && posts === 2) return { body: "<response><TimeRuleMaxNum>16</TimeRuleMaxNum></response>" };
+      return undefined;
+    });
+    const create = await run(s => applyTimeRuleChange(s, { kind: "create", rule: { macAddress: PHONE, name: "Lab", weekMask: "1000000", startTime: "07:00", endTime: "08:00" } }, ctx, newWriteCheck()));
+    assert.equal(create.verified, true);
+    const removed = await run(s => applyTimeRuleChange(s, { kind: "delete", id: create.rules[0]!.id }, ctx, newWriteCheck()));
+    assert.equal(removed.verified, false);
+  });
 
   it("cannot treat a partial Wi-Fi response as an empty list in an unattended edit", async () => {
     for (const body of ["", "<wifimacblacklist><WifiMacFilterMac0>broken</WifiMacFilterMac0></wifimacblacklist>",
