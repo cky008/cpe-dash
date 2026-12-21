@@ -904,7 +904,12 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     assert.ok(bound);
     const base = `http://${bound.host}:${bound.port}`;
     await waitFor(() => stack.monitor.getCachedTopology() !== null && stack.monitor.getCachedAccessControl() !== null, "seed sweep");
-    if (firewall) await waitFor(() => !!stack.monitor.getCachedAccessControl()?.firewallMacFilter, "firewall catch-up after identification");
+    if (firewall) {
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      if (stack.scheduler.device.writeState("firewallMacFilter") !== "unsupported") {
+        await waitFor(() => !!stack.monitor.getCachedAccessControl()?.firewallMacFilter, "firewall catch-up after identification");
+      }
+    }
     await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "seed sweep complete");
     const mcp = async (method: string, params: Record<string, unknown>): Promise<string> =>
       JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })));
@@ -1050,6 +1055,32 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       const n = cpe.stats.challengeCalls;
       assert.equal((await post(route, reserve)).status, 409);
       assert.equal(cpe.stats.challengeCalls, n);
+    } finally { await close(); }
+  });
+
+  it("binds a security revision to one connection even on routers with identical rules", async () => {
+    const { stack, cpe, close } = await startAccessStack({}, true);
+    try {
+      const { monitor, scheduler, controls } = stack;
+      const read = async () => {
+        const view = await monitor.readLanSettings("ipFilter");
+        assert.ok(view?.section === "ipFilter");
+        return view.revision;
+      };
+      const revision = await read();
+      assert.equal(await read(), revision, "the same connection can reopen a session");
+      await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+      await monitor.identifyDevice();
+      const request = { section: "ipFilter", mode: "deny", revision, rules: [{
+        enabled: true, protocol: "tcp", lan: "192.0.2.34", macAddress: "", wan: "", lanPorts: "", wanPorts: "443",
+      }] } as const;
+      await assert.rejects(controls.setSecurityRules({ ...request, rules: [...request.rules] }, { requesterIp: null, confirm: true }), /changed/i);
+      assert.equal(cpe.count("/api/security/lan-ip-filter", "POST"), 0);
+      const second = await read();
+      assert.notEqual(second, revision);
+      scheduler.device.forget();
+      await monitor.identifyDevice();
+      assert.notEqual(await read(), second, "a new observation of the same model cannot reuse a stale edit");
     } finally { await close(); }
   });
 
@@ -1258,6 +1289,38 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       assert.equal(cpe.count(path), 2);
       assert.equal(cpe.stats.writes.length, 0);
       assert.equal(stack.scheduler.device.readState("upnpMappings").state, "available");
+    } finally { await close(); }
+  });
+
+  it("will not activate hidden or unavailable lists through the main switch in a combined write", async () => {
+    const { cpe, stack, close } = await startAccessStack({}, true, p => {
+      if (p === "/config/global/config.xml") return { body: "<config><advanceset><security><sipalgsettings>sipalgsettings</sipalgsettings><urlfilter>0</urlfilter></security></advanceset></config>" };
+      if (p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>0</fw_macfilter_enabled></response>" };
+      return;
+    });
+    try {
+      assert.equal(stack.scheduler.device.writeState("securitySwitches"), "enabled");
+      const save = () => stack.controls.setSecuritySwitches({ upnpEnabled: true, firewall: { mainSwitch: true } });
+      for (const [name, feature] of [["macFilter", "firewallMacFilter"], ["ipFilter", "ipFilter"], ["urlFilter", "domainFilter"]] as const) {
+        assert.equal(stack.scheduler.device.writeState(feature), "unsupported");
+        Object.assign(cpe.router.firewall, { main: 0, ipFilter: 0, urlFilter: 0, macFilter: 0, [name]: 1 });
+        await assert.rejects(save(), /activat|check/i);
+        assert.equal(cpe.stats.writes.length, 0);
+      }
+      Object.assign(cpe.router.firewall, { main: 0, ipFilter: 0, macFilter: 0, urlFilter: 0 });
+      await save();
+      assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 1, "no dormant list to activate");
+    } finally { await close(); }
+  });
+
+  it("does not rewrite an ambiguous firewall bit as disabled while changing a different switch", async () => {
+    let invalid = false;
+    const { cpe, stack, close } = await startAccessStack({}, true, p => p === "/api/security/firewall-switch" && invalid
+      ? { body: "<response><FirewallMainSwitch>1</FirewallMainSwitch><FirewallIPFilterSwitch>1</FirewallIPFilterSwitch><FirewallWanPortPingSwitch>0</FirewallWanPortPingSwitch><firewallmacfilterswitch>2</firewallmacfilterswitch><firewallurlfilterswitch>0</firewallurlfilterswitch></response>" } : undefined);
+    try {
+      invalid = true;
+      await assert.rejects(stack.controls.setSecuritySwitches({ upnpEnabled: false, firewall: { wanPortPingSwitch: true } }));
+      assert.equal(cpe.stats.writes.length, 0);
     } finally { await close(); }
   });
 

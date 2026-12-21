@@ -642,11 +642,13 @@ export type AlertCode =
 | `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | 断外网时加入禁止名单或移出允许名单。恢复时反向操作 |
 | `POST /api/control/firewall-mac-filter` | `{ add?: MacFilterEntry[], remove?: string[], expectedPolicy?, confirm: true }`，或 `{ mode: "deny" \| "allow", entries: MacFilterEntry[], confirm: true }` | 增删条目，或用新名单替换旧名单。提供 `expectedPolicy` 时，当前模式不同就停止 |
 | `POST /api/control/wifi-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | `AccessControlChangeResponse` |
-| `POST /api/control/wifi-mac-filter` | `{ mode: "off" \| "deny" \| "allow", entries?: MacFilterEntry[], confirm: true }`，或 `{ add?: MacFilterEntry[], remove?: string[], confirm: true }` 编辑当前生效名单（每个列表最多 256 项，与 MCP 的 `set_wifi_mac_filter` 相同；路由器名单本身的容量另行检查） | `AccessControlChangeResponse` |
+| `POST /api/control/wifi-mac-filter` | `{ mode: "off" \| "deny" \| "allow", entries?: MacFilterEntry[], expectedMode?, confirm: true }`，或 `{ add?: MacFilterEntry[], remove?: string[], expectedMode?, confirm: true }` 编辑当前生效名单（每个列表最多 256 项，与 MCP 的 `set_wifi_mac_filter` 相同；路由器名单本身的容量另行检查） | `AccessControlChangeResponse` |
 | `POST /api/control/time-rule` | `{ action: "create" \| "update" \| "delete", id?, rule?: TimeRuleInput, confirm: true }` | `AccessControlChangeResponse` |
 
 类型定义以源码为准：[`WifiMacFilterState`](../../src/access-state.ts) · [`TimeRule`](../../src/access-plan.ts) · [`AccessControlSnapshot`](../../src/access-control.ts) · [`AccessControlEndpointResponse`](../../src/api-contract.ts) · [`AccessControlChangeResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
+- IP、域名、端口转发和 SIP ALG 的 `revision` 只适用于当前连接和当时读到的设置。重连或换机后重新读取并核对。IP 和域名的 `switches.main`、`switches.filter` 分开核对，总开关和分项开关都为真时 `active` 为真。不能确认某个开关时该项为 `null`。实验性防火墙开关涉及启用其他名单时，只要有一份无法核对，整次操作都不会提交。
+- `wifi-mac-filter` 和 `set_wifi_mac_filter` 接受 `expectedMode`。建议传入用户确认时的模式，名单模式变更后重新确认。
 - 两个单设备操作的 `expectedMode` 可传 `allow` 或 `deny`，Wi-Fi 另可传 `off`。传入时，当前模式与确认时不同，或开启 Wi-Fi 名单会连带拦截其他设备，就拒绝。控制台的「同时禁止连接 Wi-Fi」默认不勾选。勾选后先调用防火墙接口，只有 `verified: true` 才调用 Wi-Fi 接口。两项分别检查权限、执行和核对。第二项失败时保留第一项的结果，提示用户核对。恢复时也要明确勾选才会改 Wi-Fi。
 - **`firewallMacFilter`** 给出模式、条目及启用状态、容量（最多 32 条）、总开关与 MAC 过滤开关。两项都开时才生效。缺字段表示功能未启用，null 表示没读到完整名单。Wi-Fi 名单不受影响。
   - 允许模式只让启用的条目上网，必须包含运行烽燧的主机和能按请求来源识别的设备，无论有线还是无线。禁止模式不能包含这些设备的启用条目。

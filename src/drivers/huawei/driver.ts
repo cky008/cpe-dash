@@ -189,13 +189,19 @@ export class HilinkRouterSession implements RouterSession {
     return fetchRouterSettings(this.#session);
   }
 
+  /** A draft belongs to this observation of the router. Only the authenticated revision
+   * leaves the driver, never this context or any router identifier. */
+  get #ruleScope(): string {
+    return JSON.stringify([this.#ctx.device.observation, this.#ctx.device.current?.model, this.#ctx.latestTelemetry()?.device.imei]);
+  }
+
   readLanSettings(section: LanSection): Promise<LanSettings | null> {
     if (!huaweiDriver.reads(section, this.#ctx.device)) return Promise.resolve(null);
-    return fetchLanSettings(this.#session, section);
+    return fetchLanSettings(this.#session, section, this.#ruleScope);
   }
 
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
-    return applySecurityRules(this.#session, write.check, change, ctx);
+    return applySecurityRules(this.#session, write.check, change, ctx, this.#ruleScope);
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
@@ -612,16 +618,14 @@ export class HilinkRouterSession implements RouterSession {
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
     if (!write.generic) return updateSecuritySettings(this.#session, command);
     await checkedSecuritySwitches(this.#session, write.check, command, async section => {
-      if (section !== "firewallMacFilter") {
-        if (this.#ctx.device.lanSections.includes(section)) {
-          if (this.#ctx.device.writeAccess(section) === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
-          await checkSecurityActivation(this.#session, section, ctx);
-        }
-        return;
+      const access = this.#ctx.device.writeAccess(section);
+      if (access === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
+      if ((access !== "experimental" && access !== "allowed") ||
+          (section !== "firewallMacFilter" && !this.#ctx.device.lanSections.includes(section))) {
+        throw new CpeControlValidationError("Cannot check a dormant firewall list. Leave that filter off when enabling the firewall.");
       }
-      const access = this.#ctx.device.writeAccess("firewallMacFilter");
-      if (access === "disabled") throw new CpeControlValidationError("Firewall MAC control is disabled. Check it in Settings → Device before activating a list.");
-      if (access === "experimental" || access === "allowed") await checkFirewallActivation(this.#session, ctx);
+      if (section === "firewallMacFilter") await checkFirewallActivation(this.#session, ctx);
+      else await checkSecurityActivation(this.#session, section, ctx);
     });
   }
 

@@ -46,7 +46,7 @@ The write follows the router’s management page and awaits a hardware check.
 
 Reserve the server’s address, then open **Connected devices → LAN & security → Port forwarding**. A private or shared carrier WAN IPv4 address means this forward alone cannot accept incoming connections from the internet. Even with a public address your carrier or device might restrict inbound traffic.
 
-1. Check the router’s unavailable WAN ports. Give the rule a name and a protocol, then choose the LAN host and ports. Use equal numbers of ports on both sides.
+1. Check the router’s unavailable WAN ports. Give the rule a name and a protocol, then choose the LAN host and ports. Use equal numbers of ports on both sides. If you bind a device, keep it online when saving or enabling the rule. Its IP and MAC addresses must match without conflicts.
 2. **A blank source allows every source.** Restrict it to the remote address you need where possible. Keep management pages off the public internet.
 3. New rules start disabled. Choose **Enable**, save and check the exposure before confirming. FengSui stops on a UPnP conflict. Check the existing mapping first. Disable or remove a rule and save when you no longer need it.
 
@@ -118,7 +118,7 @@ Open **Connected devices → Access control → Access schedules**. Pick a devic
 - **FengSui.** A pause or grant lasts 1 to 1,440 minutes. FengSui also handles bedtimes on selected days and schedules on routers with no native time rules. It uses the host's local time. Overnight periods start on the selected days. Online hours block access outside the window, including on unselected days. Bedtime blocks access only during the selected periods.
 - **Check the list.** The firewall MAC list controls internet access. The Wi-Fi list controls wireless access. A pause adds the device to a deny list or removes it from an allow list. A grant needs a restricted device. FengSui needs an active list and a reliable reading of existing time rules. It leaves switches alone and avoids using IP addresses that can be reassigned to another device.
 
-**Keep FengSui running.** The current restriction or grant may last longer if FengSui is offline, paused or waiting for the router admin page. It checks what should apply when it resumes and skips missed periods. Up to eight local schedules can run, one per device. The limit of 12 starts per hour always leaves room for restores.
+**Keep FengSui running.** The current restriction or grant may last longer if FengSui is offline, paused or waiting for the router admin page. It checks what should apply when it resumes and skips missed periods. Up to eight local schedules can run, one per device. Restores do not count toward the limit of 12 starts per hour. If a schedule temporarily removes an entry, FengSui reserves its place. After reconnecting, FengSui waits for a new reading and for any previously reported router identifier to return.
 
 Choose **End and restore** to undo the change. Check the router first if you changed routers, someone edited the list or FengSui could not verify a change. **Forget schedule** leaves the router as it is. You will need to restore access manually.
 

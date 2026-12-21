@@ -456,6 +456,15 @@ describe("LAN settings in the driver", () => {
     assert.equal(writes(path).length + missing.writes(path).length, 0);
   });
 
+  it("will not release an address on a missing or unusable host snapshot", async () => {
+    for (const body of ["[]", "invalid", '[{"Active":true}]']) {
+      const { run, writes, cpe } = setup(p => p === "/api/system/HostInfo" ? { body } : undefined, true);
+      cpe.router.reservations.push({ HostHw: PHONE, HostIp: change.ipAddress, hostname: "Example" });
+      await assert.rejects(run(s => applyReservation(s, newWriteCheck(), { action: "remove", macAddress: PHONE }, ctx)), /host/i);
+      assert.equal(writes(path).length, 0);
+    }
+  });
+
   it("issues one DHCP write, checks every row, and never retries a mismatch or unreadable reply", async () => {
     for (const fault of ["none", "mismatch", "unreadable"]) {
       let reads = 0;
@@ -491,6 +500,44 @@ describe("IP lists in the driver", () => {
     assert.deepEqual(allowed.settings.deny, saved.settings.deny);
     assert.equal(writes(path).length, 1);
     assert.equal(writes("/api/security/white-lan-ip-filter").length, 1);
+  });
+
+  it("protects the caller by IP even if no valid entry identifies its MAC", async () => {
+    const { run, writes } = setup(undefined, true);
+    const before = await run(s => fetchLanSettings(s, "ipFilter"));
+    assert.ok(before?.section === "ipFilter");
+    const save = (requesterIp: string, rules: unknown[], mode = "deny") => run(s =>
+      applySecurityRules(s, newWriteCheck(), readIpChange({ revision: before.revision, mode, rules }), { requesterIp }));
+    for (const peer of ["192.168.8.21", "::ffff:192.168.8.21", "::ffff:c0a8:815"]) {
+      await assert.rejects(save(peer, [{ ...entry, lan: "192.168.8.21" }]), /protect/i);
+      await assert.rejects(save(peer, [
+        { enabled: true, protocol: "both", lan: "192.168.8.10" },
+        { enabled: true, protocol: "both", lan: "192.168.8.21", macAddress: PHONE },
+      ], "allow"), /protect/i);
+    }
+    await assert.rejects(save("2001:0db8::abcd", [{ ...entry, lan: "2001:db8::/64" }]), /protect/i);
+    assert.equal(writes(path).length, 0);
+    assert.equal((await save("192.168.8.21", [entry])).verified, true);
+  });
+
+  it("distinguishes main and filter switch changes in the revision and the write verification", async () => {
+    for (const duringReadback of [false, true]) {
+      let reads = 0;
+      const { run, writes } = setup((p, m) => {
+        if (p === "/api/security/firewall-switch" && m === "GET") {
+          const main = ++reads >= (duringReadback ? 3 : 2) ? 1 : 0;
+          return { body: `<response><FirewallMainSwitch>${main}</FirewallMainSwitch><FirewallIPFilterSwitch>0</FirewallIPFilterSwitch></response>` };
+        }
+        return;
+      }, true);
+      const before = await run(s => fetchLanSettings(s, "ipFilter"));
+      assert.ok(before?.section === "ipFilter" && before.active === false);
+      const request = readIpChange({ revision: before.revision, mode: "deny", rules: [entry] });
+      const result = run(s => applySecurityRules(s, newWriteCheck(), request, ctx));
+      if (duringReadback) assert.equal((await result).verified, false);
+      else await assert.rejects(result, /changed/i);
+      assert.equal(writes(path).length, duringReadback ? 1 : 0);
+    }
   });
 
   it("never overwrites unknown lists and does not retry if the new list or active mode cannot be verified", async () => {
@@ -576,6 +623,33 @@ describe("port forwarding in a single session", () => {
   const path = "/api/security/virtual-servers";
   const ctx = { requesterIp: null };
   const row = { enabled: true, name: "Example", lan: "192.168.8.30", protocol: "tcp", wanPorts: "8043", lanPorts: "443", remote: "198.51.100.24" };
+  it("requires a unique active MAC and address pair for a bound forward, even when a stale row still matches", async () => {
+    const bound = { ...row, macAddress: PHONE };
+    for (const conflicts of [
+      [{ MACAddress: PHONE, IPAddress: row.lan, Active: false }],
+      [{ MACAddress: PHONE, IPAddress: row.lan, Active: false }, { MACAddress: TABLET, IPAddress: row.lan, Active: true }],
+      [{ MACAddress: PHONE, IPAddress: row.lan, Active: true }, { MACAddress: TABLET, IPAddress: row.lan, Active: true }],
+      [{ MACAddress: PHONE, IPAddress: row.lan, Active: true }, { MACAddress: PHONE, IPAddress: "192.168.8.50", Active: true }],
+    ]) {
+      let stale = true;
+      const { run, writes } = setup(p => p === "/api/system/HostInfo" && stale ? { body: JSON.stringify(conflicts) } : undefined, true);
+      const submit = async (rules: unknown[]) => {
+        const before = await run(s => fetchLanSettings(s, "portForward"));
+        assert.ok(before?.section === "portForward");
+        return run(s => applySecurityRules(s, newWriteCheck(), readForwardChange({ revision: before.revision, rules }), ctx));
+      };
+      await assert.rejects(submit([bound]), /address|device/i);
+      assert.equal(writes(path).length, 0);
+      stale = false;
+      assert.ok((await submit([bound])).verified);
+      stale = true;
+      assert.ok((await submit([{ ...bound, enabled: false }])).verified);
+      await assert.rejects(submit([bound]), /address|device/i);
+      assert.ok((await submit([])).verified);
+      assert.equal(writes(path).length, 3);
+    }
+  });
+
   it("checks the existing table, LAN and exclusions before one write, and removes without forcing a UPnP override", async () => {
     const { run, writes } = setup(undefined, true);
     const before = await run(s => fetchLanSettings(s, "portForward"));
@@ -679,6 +753,10 @@ describe("SIP ALG in one session", () => {
       ["/api/lan/switch-ipmode", "<switchmode>2</switchmode><ipmode>1</ipmode>", "ipMode"],
       ["/api/lan/switch-ipmode", "<switchmode>2</switchmode><ipmode>8</ipmode>", "unknown"],
       ["/api/cradle/status-info", "<connectstatus/>", "unknown"],
+      ["/api/security/bridgemode", "<bridgemode>0</bridgemode><bridgemode>1</bridgemode>", "unknown"],
+      ["/api/cradle/status-info", "<connectstatus>902</connectstatus><connectstatus>901</connectstatus>", "unknown"],
+      ["/api/lan/switch-ipmode", "<switchmode>2</switchmode><ipmode>3</ipmode><ipmode>1</ipmode>", "unknown"],
+      ["/api/global/module-switch", "<bridge_enabled>0</bridge_enabled><bridge_enabled>1</bridge_enabled>", "unknown"],
       ["/api/security/bridgemode", "", "unknown"],
     ]) {
       let fault = false;

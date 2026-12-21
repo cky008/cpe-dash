@@ -11,6 +11,8 @@ export const MAX_RULES = 32;
 export interface FilterTables<T> {
   mode: ListMode;
   active: boolean | null;
+  /** Both bits affect the revision, including when neither switch currently enforces the list. */
+  switches?: { main: boolean | null; filter: boolean | null };
   deny: T[];
   allow: T[] | null;
   revision: string;
@@ -188,7 +190,7 @@ export function checkIpAccess(before: IpRules, change: IpChange, protectedHosts:
       if (before.ipv6 && ip) ips.push(ip);
     }
     const unsafe = mode === "deny"
-      ? rules.some(r => r.enabled && (r.macAddress === h.macAddress || ips.some(ip => covers(r, ip))))
+      ? rules.some(r => r.enabled && ((!!h.macAddress && r.macAddress === h.macAddress) || ips.some(ip => covers(r, ip))))
       : ips.some(ip => !rules.some(r => r.enabled && (!r.macAddress || r.macAddress === h.macAddress) && covers(r, ip) &&
           r.protocol === "both" && !r.wan && allPorts(r.wanPorts) && allPorts(r.lanPorts)));
     if (!ips.length || unsafe) invalidRule("Keep full access for every protected device");

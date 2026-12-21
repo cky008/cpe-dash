@@ -445,7 +445,7 @@ function settingsOf(xml: string, apiPath: string, needs: ReadonlyArray<string>):
 async function settingsWritten(session: EphemeralCpeSession, apiPath: string, written: Readonly<Record<string, string>>): Promise<boolean | null> {
   let read: Record<string, string>;
   try {
-    read = xmlToFlatRecord(await session.get(apiPath));
+    read = settingsOf(await session.get(apiPath), apiPath, []);
   } catch {
     return null;
   }
@@ -476,12 +476,20 @@ export async function checkedSecuritySwitches(session: EphemeralCpeSession, chec
   }
   if (command.firewall !== undefined) {
     const xml = await session.get(FIREWALL);
+    const bits = ["FirewallMainSwitch", "FirewallIPFilterSwitch", "FirewallWanPortPingSwitch", "firewallmacfilterswitch", "firewallurlfilterswitch"];
+    const current = settingsOf(xml, FIREWALL, bits);
+    if (bits.some(key => current[key] !== "0" && current[key] !== "1")) {
+      throw new CpeControlValidationError("Check the firewall switch values before making this change");
+    }
     const before = readFirewallSwitches(xml);
     const switches = { ...before, ...Object.fromEntries(Object.entries(command.firewall).filter(([, on]) => on !== undefined)) };
-    if (switches.mainSwitch && switches.macFilterSwitch && !(before.mainSwitch && before.macFilterSwitch)) await beforeActivation?.("firewallMacFilter");
-    if (switches.mainSwitch && switches.ipFilterSwitch && !(before.mainSwitch && before.ipFilterSwitch)) await beforeActivation?.("ipFilter");
-    if (switches.mainSwitch && switches.urlFilterSwitch && !(before.mainSwitch && before.urlFilterSwitch)) await beforeActivation?.("domainFilter");
-    const current = settingsOf(xml, FIREWALL, []);
+    for (const [bitName, section] of [
+      ["macFilterSwitch", "firewallMacFilter"], ["ipFilterSwitch", "ipFilter"], ["urlFilterSwitch", "domainFilter"],
+    ] as const) {
+      if (!switches.mainSwitch || !switches[bitName] || (before.mainSwitch && before[bitName])) continue;
+      if (!beforeActivation) throw new CpeControlValidationError("Check the firewall list before activating it");
+      await beforeActivation(section);
+    }
     writes.push({
       path: FIREWALL,
       settings: {

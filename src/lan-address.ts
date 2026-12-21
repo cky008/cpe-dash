@@ -46,7 +46,7 @@ export function isPrivateOrLanIpv6(rawIp: string): boolean {
  * The IPv4 address an IPv4-mapped IPv6 address carries, in either spelling: `::ffff:192.168.8.1`, or
  * `::ffff:c0a8:801` as the WHATWG URL parser writes it. `null` for any other address.
  */
-function mappedIpv4(ip: string): string | null {
+export function mappedIpv4(ip: string): string | null {
   const dotted = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/.exec(ip);
   if (dotted) return dotted[1] ?? null;
   const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(ip);

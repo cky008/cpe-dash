@@ -9,7 +9,7 @@ import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { ROUTER_LOG, parseRouterLog, UPNP_MAPPINGS, parseUpnpMappings, DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
 import { SECURITY_FEATURES } from "../../protocols/hilink/network-rules.ts";
-import { readTableXml } from "../../protocols/hilink/table-xml.ts";
+import { readTableXml, singleField } from "../../protocols/hilink/table-xml.ts";
 import { CpeApiError } from "../../session-errors.ts";
 
 /** A missing section must not take its neighbouring read away. */
@@ -28,12 +28,7 @@ async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
   return { section: "dhcp", pool, reservations };
 }
 
-function singleSwitch(xml: string, key: string): string | undefined {
-  const values = readTableXml(xml)?.children.filter(field => field.tag === key);
-  return values?.length === 1 && !values[0]?.children.length ? values[0]?.text : undefined;
-}
-
-export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection): Promise<LanSettings | null> {
+export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection, scope = ""): Promise<LanSettings | null> {
   switch (section) {
     case "routerLog": {
       const flags = globalMenu(await optional(session, "/config/global/config.xml"))?.filter(item => item.path === "systemlog_enabled");
@@ -41,18 +36,18 @@ export async function fetchLanSettings(session: EphemeralCpeSession, section: La
       return parseRouterLog(await optional(session, ROUTER_LOG));
     }
     case "upnpMappings": {
-      if (singleSwitch(await optional(session, SECURITY_FEATURES), "upnp_portmapping_display") !== "1") return null;
-      const status = singleSwitch(await optional(session, "/api/security/upnp"), "UpnpStatus");
+      if (singleField(readTableXml(await optional(session, SECURITY_FEATURES)), "upnp_portmapping_display") !== "1") return null;
+      const status = singleField(readTableXml(await optional(session, "/api/security/upnp")), "UpnpStatus");
       if (status === "0") return { section, enabled: false, entries: [] };
       if (status !== "1") return null;
       const entries = parseUpnpMappings(await optional(session, UPNP_MAPPINGS));
       return entries && { section, enabled: true, entries };
     }
-    case "sipAlg": return readSip(session);
+    case "sipAlg": return readSip(session, scope);
     case "dhcp": return dhcp(session);
-    case "portForward": return readPortForwards(session);
+    case "portForward": return readPortForwards(session, scope);
     case "domainFilter":
-    case "ipFilter": return readSecurityRules(session, section);
+    case "ipFilter": return readSecurityRules(session, section, scope);
   }
 }
 
@@ -74,9 +69,9 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
   const before = await dhcp(session);
   if (!before.pool || !before.reservations) throw new CpeControlValidationError("Could not read the complete DHCP configuration");
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
+  const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
+  if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) throw new CpeControlValidationError("The host list does not identify the machine running FengSui");
   if (change.action === "reserve") {
-    const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
-    if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) throw new CpeControlValidationError("The host list does not identify the machine running FengSui");
     const protectedDevice = guard.protectedDevices.some(d => d.macAddress === change.macAddress);
     if (protectedDevice && !hosts.some(h => normalizeMac(h.macAddress) === change.macAddress && h.ipv4Address === change.ipAddress)) {
       throw new CpeControlValidationError("Cannot change a protected device's address");

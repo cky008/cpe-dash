@@ -1,4 +1,5 @@
 import type { FirewallTable, WifiFilterPolicy } from "./access-state.ts";
+import { mappedIpv4 } from "./lan-address.ts";
 import net from "node:net";
 import { type AccessGuard, type ProtectedDevice, type TimeRule, type WifiMacFilterState, normalizeMac } from "./access-plan.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
@@ -89,11 +90,12 @@ function isWireless(host: TerminalHostEntry): boolean {
  * parser writes `2001:0DB8:0:0:0:0:0:20` and `2001:db8::20` alike), so the requester is found however either side
  * wrote it.
  */
-function canonicalAddress(ip: string): string {
-  const plain = ip.trim().toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
+export function canonicalAddress(ip: string): string {
+  const plain = ip.trim().toLowerCase();
   if (net.isIP(plain) !== 6) return plain;
   try {
-    return new URL(`http://[${plain}]/`).hostname;
+    const canonical = new URL(`http://[${plain}]/`).hostname.slice(1, -1);
+    return mappedIpv4(canonical) ?? canonical;
   } catch {
     return plain;
   }

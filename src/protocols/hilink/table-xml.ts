@@ -68,3 +68,10 @@ export function leaf(fields: Map<string, TableNode> | null, tag: string): string
   const child = fields?.get(tag);
   return child && !child.children.length ? child.text : undefined;
 }
+
+/** A top-level field can be absent (undefined) or ambiguous (null). Neither is a switch value. */
+export function singleField(root: TableNode | null, tag: string): string | undefined | null {
+  const values = root?.children.filter(field => field.tag === tag);
+  if (!values?.length) return undefined;
+  return values.length === 1 && !values[0]!.children.length ? values[0]!.text.trim() : null;
+}
