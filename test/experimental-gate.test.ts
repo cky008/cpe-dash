@@ -418,6 +418,77 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("leaves a replacement LTE mask alone even when it appeared only in the rollback session", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      cpe.settings.netMode.LTEBand = "40";
+      for (const saved of [undefined, { lteMask: "4" }]) {
+        const outcome = await fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true);
+        assert.deepEqual(outcome, { applied: false, skipped: "lock_changed" });
+        assert.deepEqual(posts(cpe), sent);
+      }
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not partially undo a replacement NR band or remove a replacement cell", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      cpe.settings.lockFreq.nr = { mode: 3, entries: [{ band: 41 }] };
+      assert.deepEqual(await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "4", nrMask: "all" }, "band", () => true, true),
+        { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(posts(cpe), sent, "not even the LTE half");
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.settings.lockFreq.lte = { mode: 2, entries: [{ band: 1, freq: 300, pci: 212 }] };
+      const withCell = posts(cpe);
+      assert.deepEqual(await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell", () => true, true),
+        { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(posts(cpe), withCell);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("never borrows the cell switch to restore a saved band mask after band writes were disabled", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const saved = { lteMask: cpe.settings.netMode.LTEBand ?? "" };
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      const band = cpe.settings.netMode.LTEBand;
+      cpe.setConnectionStatus("902");
+      const requests = cpe.stats.requests.length;
+      fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
+      assert.equal(fx.core.scheduler.device.writeState("cellLock"), "enabled");
+      await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true), DeviceWriteDisabledError);
+      assert.equal(cpe.stats.requests.length, requests);
+      assert.equal(cpe.settings.netMode.LTEBand, band);
+      assert.equal(fx.audits.at(-1)?.outcome, "refused");
+      assert.equal((await fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band")).applied, true);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("honours a band opt-out even while the rollback is waiting for its last HiLink read", async () => {
+    let beforePost: (() => void) | undefined;
+    const { cpe, fx } = await h165({}, (fetchImpl) => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/api/net/net-mode") && init?.method !== "POST") beforePost?.();
+      return await fetchImpl(input, init);
+    });
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      beforePost = () => fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
+      const outcome = await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "4" }, "band", () => true, true);
+      assert.deepEqual(outcome, { applied: false, skipped: "check_expired" });
+      assert.deepEqual(posts(cpe), sent);
+    } finally { await fx.cleanup(); }
+  });
+
   it("rolls a 5G band lock after a 5G cell lock back to the LTE bands it found, not to every band", async () => {
     const { cpe, fx } = await h165();
     const watched: unknown[] = [];

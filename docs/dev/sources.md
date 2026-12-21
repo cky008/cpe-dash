@@ -1288,4 +1288,4 @@ MCP 根据 IPv4 选择设备时，只采用唯一的在线匹配，写入前再�
 
 - 在 [Cloudflare 的连通性说明](https://developers.cloudflare.com/1.1.1.1/check/)中有 `1.1.1.1/help`，数字地址不依赖域名解析。[Apple 的网络清单](https://support.apple.com/en-us/101555)列出 `captive.apple.com` 的联网检查用途。[Android 网络监视器](https://android.googlesource.com/platform/frameworks/base/+/1331068084d94141c06179506566093615f26151/services/core/java/com/android/server/connectivity/NetworkMonitor.java)使用 `https://www.google.com/generate_204`。这里只参考公开服务的地址和用途，没有引入外部代码。
 - 烽燧自行实现 HTTPS HEAD 检查。只判断 TLS 连接后能否收到 HTTP 响应，站点拒绝 HEAD 或返回跳转也代表可达。不会读取正文，不跟随跳转。不能从主机证明流量实际经过某台路由器，使用其他出口时可关闭。实现和限制见[锁定说明](../guide/zh/locking.md#lock-check)。测试全部注入本地响应。
-- 回退前在同一会话核对当前状态。在未经协议验证的 HiLink 上，只有本次锁定的联网检查仍有效时，才可在登录成功后的 WAN 状态接口明确返回不支持（`100002`）时继续检查移动数据。权限错误、登录检查失败和传输失败仍然阻止写入。首条改动发出前再次核对时效，已经开始的多步恢复按原序列收尾。
+- 回退前在同一会话核对当前状态。在未经协议验证的 HiLink 上，只有本次锁定的联网检查仍有效时，才可在登录成功后的 WAN 状态接口明确返回不支持（`100002`）时继续检查移动数据。权限错误、登录检查失败和传输失败仍然阻止写入。首条改动发出前再次核对时效，已经开始的多步恢复按原序列收尾。回退前核对本机保存的锁定、路由器报告的锁定设置和用户的写入开关。只按配置判断换锁，不拿驻留小区代替。通用 HiLink 在涉及 lock-freq 时先读取两侧，防止只改回第一项。其他品牌在回退会话内读取驱动已有的锁定状态。H168-383 的已验证序列保持不变。

@@ -1,6 +1,6 @@
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
-import type { GlobalTelemetrySnapshot, PersistedLockState } from "./cpe-domain.ts";
+import { LOCK_SETTLE_MS, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { runAsActor } from "./audit-log.ts";
@@ -565,6 +565,15 @@ export class WanSelfHeal {
     const up = status === "901" && !this.#internetDown();
     const probe = lock && at >= lock.armedAtMs && !manual && status !== "901" && this.#probeEnabled() ? this.#probeFetch : undefined;
     if (lock && at >= lock.armedAtMs) {
+      const device = this.scheduler.device;
+      const current = this.controls.getPersistedLockState();
+      if (current.updatedAtIso === lock.lockUpdatedAtIso && at - lock.armedAtMs >= LOCK_SETTLE_MS &&
+          snap.bandConfig?.lteBandHex && (this.scheduler.driver.lteLockOnNetMode?.(device) ?? true) &&
+          lteMaskReplaced(current, snap.bandConfig.activeLteBands, device.generic ? device.experimentalLteBands ?? [] : undefined)) {
+        this.#endWatch(lock);
+        this.#log("[self-heal] the LTE mask changed on the router, keeping its new setting");
+        return;
+      }
       if (this.#probeFetch && this.#probeEnabled() && lock.upSinceMs !== null) {
         const gap = at - (lock.lastOnlineMs ?? lock.upSinceMs);
         if (gap < 0 || gap > LOCK_EVIDENCE_GAP_MS) lock.upSinceMs = null;

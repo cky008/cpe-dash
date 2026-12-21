@@ -1694,6 +1694,20 @@ describe("WAN evidence during a lock watch", () => {
     }
   });
 
+  it("ends a watch when the settled LTE mask changes, before a probe or a rollback", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      const at = T0 + 2 * MIN;
+      fx.setClock(at);
+      await fx.heal.ingestTelemetry({ ...sample(at, "902"), bandConfig: { networkMode: "00", networkBandHex: "", lteBandHex: "40", activeLteBands: [7] } });
+      assert.equal(fx.heal.pauseBlock(), null);
+      assert.equal(p.targets.length, 0);
+      assert.equal(fx.calls.rollback, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   it("invalidates even a router-only decision if the user enables independent checks while queued", async () => {
     const p = probe();
     let enabled = false;

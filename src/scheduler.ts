@@ -1218,10 +1218,13 @@ export class MutexSessionScheduler extends EventEmitter {
    * verified model every write is experimental: what it sent (command names) and its read-back are
    * recorded, and a mismatch alerts.
    */
-  async control<T>(actionName: ControlAction, fn: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null)): Promise<T> {
+  async control<T>(actionName: ControlAction, fn: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands"): Promise<T> {
     const actor = currentActor();
     try {
-      return await this.#runControl(actor, actionName, fn, summary);
+      // Keep the rollback's audit name. A saved band setting requires the band switch at
+      // all three gates, even when the cell switch would allow an unlock.
+      const gateAction = actionName === "auto_unlock_rf_locks" && purpose === "restoreBands" ? "lock_band" : actionName;
+      return await this.#runControl(actor, actionName, gateAction, fn, summary);
     } catch (err) {
       this.#audit(actor, actionName, isRefusal(err) ? "refused" : "failed", err instanceof Error ? err.message : String(err));
       throw err;
@@ -1243,19 +1246,20 @@ export class MutexSessionScheduler extends EventEmitter {
   async #runControl<T>(
     actor: AuditActor,
     actionName: ControlAction,
+    gateAction: ControlAction,
     fn: (session: RouterSession, write: WriteContext) => Promise<T>,
     summary?: ControlSummary | ((value: T) => ControlSummary | null)
   ): Promise<T> {
     const connection = this.#connection;
     if (!connection.client.configured) throw new CpeNotConfiguredError();
     const feature = CONTROL_FEATURES[actionName];
-    return await this.#runGatedControl(actor, actionName, feature, summary, this.#routerEpoch, (gate) =>
+    return await this.#runGatedControl(actor, actionName, gateAction, feature, summary, this.#routerEpoch, (gate) =>
       connection.open(
         async (session) => {
           // A read that ended just before this session notes the model it saw only after the
           // queue's look, so look again here, right before the write
-          if (this.device.confirmed) this.#assertWritable(actionName);
-          else await this.#confirmModel(session, actionName);
+          if (this.device.confirmed) this.#assertWritable(gateAction);
+          else await this.#confirmModel(session, gateAction);
           // A brand with no verified model writes experimentally on every model (no LTE band list to go by)
           const verified = connection.driver.hasVerifiedModel;
           const write: WriteContext = { generic: verified ? this.device.generic : true, lteBands: verified ? this.device.experimentalLteBands : null, check: newWriteCheck() };
@@ -1277,13 +1281,14 @@ export class MutexSessionScheduler extends EventEmitter {
   async #runGatedControl<T>(
     actor: AuditActor,
     actionName: ControlAction,
+    gateAction: ControlAction,
     feature: WriteFeature,
     summary: ControlSummary | ((value: T) => ControlSummary | null) | undefined,
     epoch: number,
     open: (gate: { write: WriteContext | null }) => Promise<SessionExecutionOutcome<T>>
   ): Promise<T> {
     // The write gate: a router whose model does not allow this write gets no session at all
-    this.#assertWritable(actionName);
+    this.#assertWritable(gateAction);
     // A paused connection takes no write, neither now nor when a waiting one's turn comes
     this.#assertNotPaused();
     return await this.#enqueue("high", async () => {
@@ -1294,7 +1299,7 @@ export class MutexSessionScheduler extends EventEmitter {
       // again (new credentials) is still the one it was asked of: the write confirms its model first
       if (this.#routerEpoch !== epoch) throw new ConnectionChangedError();
       // The model may have changed while this write waited
-      this.#assertWritable(actionName);
+      this.#assertWritable(gateAction);
       const wasTripped = this.#active().getCircuitBreakerState().tripped;
       /** Set once the gate let this write through in its session: which implementation applies. */
       const gate: { write: WriteContext | null } = { write: null };

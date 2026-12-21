@@ -496,6 +496,16 @@ export function isObservedCellTarget(
   );
 }
 
+/** Only a reported band setting can contradict the applied LTE mask. A serving
+ * carrier can change during an outage and does not by itself prove a new lock. */
+export function lteMaskReplaced(lock: PersistedLockState, reported: ReadonlyArray<number>, supported: ReadonlyArray<number> = H168_383_LTE_BANDS): boolean {
+  if (lock.mode === "cell_lock" || !reported.length) return false;
+  if (lock.lteBands === "all") {
+    return !supported.every(b => reported.includes(b)) && !Array.from({ length: 63 }, (_, i) => i + 1).every(b => reported.includes(b));
+  }
+  return lock.lteBands.length !== reported.length || !lock.lteBands.every(b => reported.includes(b));
+}
+
 /** A lock applied less than this long before a snapshot may still be settling (modem re-attach). */
 export const LOCK_SETTLE_MS = 90_000;
 
@@ -564,9 +574,7 @@ export function verifyLockState(
     if (!routerLteBands) {
       undecided = true;
     } else if (lockState.lteBands === "all") {
-      const allSupported = supportedLteBands.every((b) => routerLteBands.includes(b));
-      const autoMask = Array.from({ length: 63 }, (_, i) => i + 1).every((b) => routerLteBands.includes(b));
-      if (!allSupported && !autoMask) {
+      if (!routerLteBands.length || lteMaskReplaced(lockState, routerLteBands, supportedLteBands)) {
         issues.push(`LTE is not unlocked: the router enables only ${bandList("B", routerLteBands)}`);
       }
     } else {

@@ -239,9 +239,9 @@ export class SessionBackend implements RouterBackend {
   }
 
   /** A write: refused before anything is queued where no form of the brand's interface has it. */
-  #write<T>(action: ControlAction, run: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null)): Promise<T> {
+  #write<T>(action: ControlAction, run: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands"): Promise<T> {
     if (!this.#driver.writes(CONTROL_FEATURES[action])) return this.#scheduler.refuse(action);
-    return this.#scheduler.control(action, run, summary);
+    return this.#scheduler.control(action, run, summary, purpose);
   }
 
   identify(priority: SchedulerPriority): Promise<DeviceProbeResult | null> {
@@ -332,7 +332,13 @@ export class SessionBackend implements RouterBackend {
   }
 
   async rollBackLocks(request: RollbackRequest, summary: (outcome: WanRepairOutcome, restored: boolean) => ControlSummary | null): Promise<WanRepairOutcome> {
-    const done = await this.#write("auto_unlock_rf_locks", (session, write) => session.rollBackLocks(request, write), (result) => summary(result.outcome, result.restored));
+    // Restoring an old mask can impose a restriction. Only an actual unlock may use either
+    // switch. Recheck the same permission if it changes during the driver's preparatory reads.
+    const action = request.restore ? "lock_band" : "auto_unlock_rf_locks";
+    const checkCurrent = () => !gateRefuses(this.#scheduler.device.actionAccess(action)) && (request.checkCurrent?.() ?? true);
+    const done = await this.#write("auto_unlock_rf_locks",
+      (session, write) => session.rollBackLocks({ ...request, checkCurrent }, write),
+      (result) => summary(result.outcome, result.restored), request.restore ? "restoreBands" : undefined);
     return done.outcome.applied && done.restored ? { ...done.outcome, restored: true } : done.outcome;
   }
 

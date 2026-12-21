@@ -3,6 +3,7 @@ import type { RollbackRequest, WanRepairOutcome } from "../router-contract.ts";
 import type { DriverFamily } from "../router-family.ts";
 import type { DriverBandLockTarget, DriverCellLockTarget, DriverLockState, DriverWait } from "./types.ts";
 import type { CellLockState } from "../protocols/readings.ts";
+import type { PersistedLockState } from "../cpe-domain.ts";
 
 /**
  * What a driver write records (the command names it sent, never a value) and how it reads the write
@@ -16,7 +17,13 @@ type RollbackResult = { outcome: WanRepairOutcome; restored: boolean };
 const firstCommand = new WeakMap<WriteCheck, () => void>();
 
 /** This is a cancellation. A driver must not fall back to another unlock on this error. */
-export class RollbackExpired extends Error {}
+export class RollbackExpired extends Error {
+  readonly reason: "lock_changed" | "check_expired";
+  constructor(reason: "lock_changed" | "check_expired" = "check_expired") {
+    super(reason);
+    this.reason = reason;
+  }
+}
 
 /**
  * Check after the session's WAN read and again after any preparatory reads, just before sending
@@ -41,7 +48,7 @@ export async function checkedRollback(
     if (!(err instanceof RollbackExpired)) throw err;
     // HiLink records the planned paths before acquiring a token. None of those writes went out.
     Object.assign(check, newWriteCheck());
-    return { outcome: { applied: false, skipped: "check_expired" }, restored: false };
+    return { outcome: { applied: false, skipped: err.reason }, restored: false };
   } finally {
     firstCommand.delete(check);
   }
@@ -62,6 +69,23 @@ function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<num
   const a = [...new Set(wanted)].sort((x, y) => x - y);
   const b = [...new Set(got)].sort((x, y) => x - y);
   return a.length === b.length && a.every((band, i) => band === b[i]);
+}
+
+/** Compare only what the driver reads as a configured lock. Serving cells and
+ * missing fields alone say nothing about whether someone edited the lock. */
+export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null): boolean {
+  if (!current) return false;
+  const target = lock.cellLock;
+  if (target) {
+    const cell = target.rat === "LTE" ? current.lteCell : current.nrCell;
+    if (!cell) return false;
+    if (!cell.locked) return true;
+    const expected = [target, ...(target.more ?? [])];
+    return [cell, ...(cell.others ?? [])].some(c => !expected.some(t =>
+      (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
+  }
+  return lock.mode === "band_lock" && (sameBands(lock.lteBands, current.lteBands) === false ||
+    sameBands(lock.nrBands.length ? lock.nrBands : "all", current.nrBands) === false);
 }
 
 /** Fold one comparison into the read-back: a difference wins, then anything unread, then a match. */

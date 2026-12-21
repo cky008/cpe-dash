@@ -148,7 +148,7 @@ export interface RollbackRequest {
 
 /**
  * Result of an automatic WAN repair: written, or skipped for the reason read inside the session
- * (`lock_changed`: the lock to roll back was replaced while the rollback waited in the queue;
+ * (`lock_changed`: the router reports a different lock or a later write replaced the lock while queued;
  * `airplane_mode`: the radio was switched off on purpose).
  */
 /** `restored`: a lock rollback wrote the saved band setting back (left out: every lock was cleared, or another repair). */

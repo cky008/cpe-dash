@@ -12,6 +12,7 @@ import {
   CpeControlValidationError,
   type GlobalTelemetrySnapshot,
   type NeighborScanSnapshot,
+  lteMaskReplaced,
   type PersistedLockState,
   type RouterSettingsSnapshot,
   type SecurityUpdateCommand,
@@ -98,6 +99,7 @@ import {
   checkedSecuritySwitches,
   checkedWifi7,
   hilinkLockBands,
+  changedLockFreq,
   lockFreqBefore,
   lockFreqTargetOf,
   lteOnLockFreq,
@@ -460,6 +462,12 @@ export class HilinkRouterSession implements RouterSession {
     return await this.#genericUnlock(write, this.#lockRats.length > 0, true);
   }
 
+  #guardMask(request: RollbackRequest | null, write: WriteContext): (mask: string) => void {
+    return mask => {
+      if (request && lteMaskReplaced(request.currentLock(), hexToBands(mask) ?? [], write.lteBands ?? [])) throw new RollbackExpired("lock_changed");
+    };
+  }
+
   /**
    * Take the generic locks off: those on lock-freq (`lockFreq`) and the LTE bands (`lte`), each read
    * back. LTE bands left alone stay in the lock state as the router reports them after the unlock.
@@ -483,7 +491,7 @@ export class HilinkRouterSession implements RouterSession {
         netModePart = newWriteCheck();
         parts.push(netModePart);
         try {
-          bands = (await genericBandLock(this.#session, netModePart, "all", write.lteBands ?? [])).bands;
+          bands = (await genericBandLock(this.#session, netModePart, "all", write.lteBands ?? [], this.#guardMask(rollback, write))).bands;
         } catch (err) {
           if (!lockFreq || err instanceof RollbackExpired) throw err;
           netModeError = err;
@@ -550,6 +558,9 @@ export class HilinkRouterSession implements RouterSession {
   async #genericRollback(request: RollbackRequest, write: WriteContext): Promise<PersistedLockState> {
     const { restore } = request;
     const lock = request.currentLock();
+    const touchesLockFreq = this.#lteLockFreq || (this.#lockRats.length > 0 &&
+      (restore ? restore.nrMask !== undefined : lock.cellLock !== null || lock.nrBands.length > 0));
+    if (touchesLockFreq && await changedLockFreq(this.#session, lock, this.#lteLockFreq)) throw new RollbackExpired("lock_changed");
     if (restore === undefined) {
       // A cell lock's rollback takes off channel and cell locks only; a band lock with nothing to write back
       // takes off every lock it may have set. The watch says which (the state's mode cannot: a band lock beside
@@ -568,7 +579,7 @@ export class HilinkRouterSession implements RouterSession {
     try {
       const ltePart = newWriteCheck();
       parts.push(ltePart);
-      lteBands = (await genericBandLock(this.#session, ltePart, { savedMask: restore.lteMask }, write.lteBands ?? [])).bands;
+      lteBands = (await genericBandLock(this.#session, ltePart, { savedMask: restore.lteMask }, write.lteBands ?? [], this.#guardMask(request, write))).bands;
       if (restore.nrMask !== undefined && this.#lockRats.includes("NR")) {
         const nrPart = newWriteCheck();
         parts.push(nrPart);

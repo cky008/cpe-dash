@@ -92,6 +92,30 @@ async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqSta
   }
 }
 
+/** Before a multi-part rollback, check the router's reported target before touching
+ * either side. An unsupported or unparseable setting is not evidence of a change. */
+export async function changedLockFreq(session: EphemeralCpeSession, lock: PersistedLockState, lteOnLockFreq: boolean): Promise<boolean> {
+  const state = await lockFreqOrNull(session);
+  if (!state) return false;
+  const target = lock.cellLock;
+  if (target) {
+    const side = target.rat === "LTE" ? state.lte : state.nr;
+    if (side?.mode == null) return false;
+    const entry = side.entries[0];
+    return side.mode !== (target.pci === null ? 1 : 2) || side.entries.length > 1 ||
+      (entry?.band != null && target.band !== entry.band) || (entry?.freq != null && target.arfcn !== entry.freq) ||
+      (target.pci !== null && entry?.pci != null && target.pci !== entry.pci);
+  }
+  const changed = (side: LockFreqSide | null, expected: number[]) => {
+    if (side?.mode == null) return false;
+    if (!expected.length) return side.mode !== 0;
+    if (side.mode !== 3) return true;
+    const reported = sideBands(side);
+    return !!reported?.length && (expected.length !== reported.length || !expected.every(b => reported.includes(b)) || !allBandsAgree(side.allBands, expected));
+  };
+  return changed(state.nr, lock.nrBands) || changed(state.lte, lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : []);
+}
+
 /** The lock read before a write: it must have the side the write names, or nothing is sent. */
 export async function lockFreqBefore(session: EphemeralCpeSession, rat: RatName): Promise<LockFreqState> {
   const state = parseLockFreq(await session.get(LOCK_FREQ));

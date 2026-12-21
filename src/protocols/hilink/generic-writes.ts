@@ -84,7 +84,8 @@ export async function genericBandLock(
   session: EphemeralCpeSession,
   check: WriteCheck,
   target: GenericBandTarget,
-  advertised: ReadonlyArray<number>
+  advertised: ReadonlyArray<number>,
+  verifyBefore?: (mask: string) => void
 ): Promise<GenericBandLockResult> {
   let mask: string;
   if (target === "all") {
@@ -103,6 +104,7 @@ export async function genericBandLock(
     throw new CpeAnswerFormatError(`Unexpected ${NET_MODE} answer without a NetworkMode and NetworkBand to send back; refusing to write guessed values`);
   }
   const before = lteMask(getXmlTag(current, "LTEBand"));
+  if (before) verifyBefore?.(before);
   check.endpoints.push(NET_MODE);
   await session.postXml(NET_MODE, { NetworkMode: networkMode, NetworkBand: networkBand, LTEBand: mask, ...modeOptionOf(current) });
 

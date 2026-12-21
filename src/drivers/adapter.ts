@@ -60,7 +60,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { checkedRollback, settleRestart } from "./readback.ts";
+import { changedDriverLock, checkedRollback, settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -484,6 +484,8 @@ export class DriverRouterSession implements RouterSession {
     if (telemetry.status?.airplaneMode === true) return { outcome: { applied: false, skipped: "airplane_mode" }, restored: restoring };
     if (await this.#session.data?.enabled() === false) return { outcome: { applied: false, skipped: "mobile_data_off" }, restored: restoring };
     return await checkedRollback(request, write.check, async () => {
+      const current = await this.#session.lockState().catch(() => null);
+      if (changedDriverLock(request.currentLock(), current)) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
       if (saved) {
         try {
           await this.#session.setBandLock(saved, write.check);

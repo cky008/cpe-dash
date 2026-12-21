@@ -515,6 +515,19 @@ describe("driver runtime: writes", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("keeps a different lock reported by the modem while a rollback was queued", async () => {
+    const fx = runtimeFixture();
+    try {
+      const locked = await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      fx.state.serving = "none";
+      fx.state.lteBand = "7";
+      const outcome = await fx.core.controls.rollBackLocks(locked.updatedAtIso, { lteMask: "4" }, "band", () => true, true);
+      assert.deepEqual(outcome, { applied: false, skipped: "lock_changed" });
+      assert.equal(fx.state.lteBand, "7");
+      assert.deepEqual(fx.applied.map(e => e.action), ["lock_band"]);
+    } finally { await fx.cleanup(); }
+  });
+
   it("checks expiry at the driver's first command and never abandons a partly sent rollback", async () => {
     const fx = runtimeFixture();
     try {
