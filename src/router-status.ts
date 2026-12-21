@@ -39,6 +39,12 @@ export interface SimCardStatus {
   slot: { kind: "physical" | "embedded"; index: number } | null;
 }
 
+/** A slot number is local to its kind. Never store a SIM identifier in the counter baseline. */
+export function reportedSlot(sim: SimCardStatus | null | undefined): string | null {
+  const slot = sim?.slot;
+  return slot ? `${slot.kind}/${slot.index}` : null;
+}
+
 export interface RoamingStatus {
   /** Registered on a network abroad (or another operator's), as the router reports it. */
   active: boolean | null;

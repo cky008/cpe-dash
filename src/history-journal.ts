@@ -5,6 +5,7 @@ import {
   journalStart, localMonthsBefore, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
+import { reportedSlot } from "./router-status.ts";
 import { recoverDay } from "./history-recovery.ts";
 import { measuredTraffic, type TrafficMeasurement } from "./traffic-measurements.ts";
 
@@ -48,6 +49,7 @@ export class HistoryJournal {
   #lastHosts: { at: number; offset: number; known: Map<string, ClientDay> } | null = null;
   // Transient only. A replacement of the same model can otherwise join two independent counters.
   #lastModem = "";
+  #slot: string | null = null;
   #splitCycle = false;
   #tickOffset = 0;
   #tick = 0;
@@ -55,13 +57,36 @@ export class HistoryJournal {
 
   constructor(policy: HistoryPolicy) { this.#policy = policy; }
 
-  resetContinuity(): void {
+  #latestCycle() {
+    let latest: { block: JournalBlock; cycle: NonNullable<HistoryDay["cycles"]>[number] } | undefined;
+    for (const block of this.#blocks.usageDay.values()) for (const row of block.rows.values()) {
+      const cycle = row.cycles?.at(-1);
+      if (cycle && (!latest || cycle.at > latest.cycle.at)) latest = { block, cycle };
+    }
+    return latest;
+  }
+
+  /** A known counter reset is a boundary even when the new reading exceeds
+   * the old one. Keep WAN and topology observations continuous. */
+  resetTrafficBaseline(): void {
+    if (this.#last) this.#last.traffic = null;
     this.#splitCycle = true;
+    // A restart before the first post-reset reading must not merge both bills.
+    const last = this.#latestCycle();
+    if (last && !last.cycle.closed) {
+      last.cycle.closed = true;
+      last.block.revision++;
+    }
+  }
+
+  resetContinuity(): void {
+    this.resetTrafficBaseline();
     this.#resetSamples();
   }
 
   #resetSamples(): void {
     this.#lastModem = "";
+    this.#slot = null;
     this.#last = null;
     this.#outage = null;
     this.#lastHosts = null;
@@ -253,6 +278,7 @@ export class HistoryJournal {
       }
     }
     this.#prune(now);
+    this.#splitCycle = this.#latestCycle()?.cycle.closed === true;
   }
 
   event(kind: HistoryEvent, at: number, count = 1): void {
@@ -354,6 +380,11 @@ export class HistoryJournal {
       if (this.#lastModem && this.#lastModem !== modem) this.resetContinuity();
       this.#lastModem = modem;
     }
+    const slot = reportedSlot(s.status?.sim);
+    if (slot) {
+      if (this.#slot && slot !== this.#slot) this.resetTrafficBaseline();
+      this.#slot = slot;
+    }
     const m = c.traffic ? measuredTraffic(s.traffic) : null;
     const cycle = m ? cycleReading(s, m) : null;
     const status = s.device.connectionStatus;
@@ -375,7 +406,7 @@ export class HistoryJournal {
     if (cycle) {
       const list = day.cycles ??= [];
       const last = list.at(-1);
-      if (!this.#splitCycle && last && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
+      if (!this.#splitCycle && last && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
         list[list.length - 1] = { ...last, ...cycle, firstBytes: last.firstBytes ?? last.bytes };
       } else {
         const part = this.#splitCycle ? { ...cycle, separate: true as const } : cycle;
@@ -551,6 +582,7 @@ export function validPeriod(row: HistoryDay): boolean {
     (!row.cells || (Array.isArray(row.cells.combinations) && row.cells.combinations.length <= 64 &&
       Array.isArray(row.cells.neighbors) && row.cells.neighbors.length <= 256)) &&
     (!row.cycles || (Array.isArray(row.cycles) && row.cycles.length <= 8 && row.cycles.every(c => /^\d{1,42}$/.test(c.bytes) &&
-      (c.firstBytes === undefined || /^\d{1,42}$/.test(c.firstBytes)) && (c.separate === undefined || c.separate === true)))) &&
+      (c.firstBytes === undefined || /^\d{1,42}$/.test(c.firstBytes)) && (c.separate === undefined || c.separate === true) &&
+      (c.closed === undefined || c.closed === true)))) &&
     (!row.outages || (Array.isArray(row.outages) && row.outages.length <= 128));
 }

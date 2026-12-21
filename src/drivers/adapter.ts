@@ -318,6 +318,7 @@ export class DriverRouterSession implements RouterSession {
     if (!cellular.setSimSlot) throw noWrite("switch the SIM slot");
     const before = await cellular.read().catch((): DriverCellularState => ({}));
     if (before.simSlots && !before.simSlots.some((offered) => sameSimSlot(offered, slot))) throw new CpeControlValidationError("This router has no such SIM slot");
+    this.#rates.reset();
     await cellular.setSimSlot(slot, write.check);
     const previous = before.simSlot ?? null;
     return { previous: sameSimSlot(previous, slot) ? null : previous };
@@ -344,6 +345,7 @@ export class DriverRouterSession implements RouterSession {
     if ((await this.#session.data?.enabled().catch((): boolean | null => null)) === false) return { applied: false, skipped: "mobile_data_off" };
     if (change.kind === "sim_slot") {
       if (!cellular.setSimSlot) throw noWrite("switch the SIM slot");
+      this.#rates.reset();
       await cellular.setSimSlot(change.previous, write.check);
     } else if (change.kind === "network_mode") {
       if (!cellular.setNetworkMode) throw noWrite("switch the network mode");
@@ -408,6 +410,7 @@ export class DriverRouterSession implements RouterSession {
   async resetTraffic(write: WriteContext): Promise<void> {
     const cellular = this.#cellular("clear the traffic counters");
     if (!cellular.resetTraffic) throw noWrite("clear the traffic counters");
+    this.#rates.reset();
     await cellular.resetTraffic(write.check);
   }
 

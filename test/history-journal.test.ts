@@ -6,6 +6,9 @@ import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot 
 import { parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
 import { parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
 import { CounterRates, driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
+import { EncryptedStateStore } from "../src/state-store.ts";
+import { mockConnection } from "./helpers/connection.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import type { DriverTraffic } from "../src/protocols/readings.ts";
@@ -205,6 +208,72 @@ describe("calendar history from observed samples", () => {
       assert.equal(data.traffic?.dl?.max, 16);
       assert.doesNotMatch(JSON.stringify(data), /test-modem/);
     }
+  });
+
+  it("splits usage after a counter reset or SIM switch without breaking WAN or client duration", async t => {
+    const start = T;
+    t.mock.method(Date, "now", () => start + 7500);
+    for (const action of ["set_sim_slot", "auto_restore_sim_slot", "reset_traffic", "external"]) {
+      const ring = new TimeSeriesRingBuffer();
+      const { journal } = ring;
+      const core = createFengSuiCore({
+        connection: mockConnection({ password: "example", fetchImpl: async () => { throw new Error("no I/O"); } }),
+        stateStore: new EncryptedStateStore({ filePath: path.join(tempDir("fengsui-counter-"), "state.json"), encryptionKey: "test_counter" }),
+        timeseries: ring,
+      });
+      try {
+        core.monitor.init();
+        const tick = (ms: number, d: bigint, kind: "physical" | "embedded" | null) => {
+          const s = measured(start + ms, d, 10n);
+          if (kind) s.status!.sim = { slot: { kind, index: 1 }, state: "ready", pinLockEnabled: null, pinAttemptsLeft: null, pukAttemptsLeft: null };
+          journal.telemetry(s);
+          journal.topology(hosts(start + ms, [desk]));
+        };
+        tick(0, 100n, "physical");
+        core.scheduler.emit("control:audit", { outcome: "refused", action, actor: { channel: "web" } });
+        tick(5000, 130n, null);
+        if (action !== "external") core.scheduler.emit("control:audit", { outcome: "applied", action, actor: { channel: "web" } });
+        const next = action === "external" ? "embedded" : null;
+        tick(10000, 10000000100n, next);
+        tick(15000, 10000000120n, next);
+        const now = start + 15000;
+        const day = journal.days(now)[0]!;
+        assert.equal(day.traffic?.bytes, 50, action);
+        assert.equal(day.traffic?.measuredMs, 10000);
+        assert.deepEqual(day.cycles?.map(c => c.bytes), ["140", "10000000130"]);
+        assert.equal(day.connection?.onlineMs, 15000);
+        assert.equal(day.clients?.[0]?.onlineMs, 15000);
+        const report = buildYearReport({ days: [day], hours: [], policy: ring.policy, now, since: null, current: null });
+        assert.deepEqual(report.traffic?.cycles.map(c => c.bytes), ["140", "10000000130"]);
+      } finally { await stopFengSuiCore(core); }
+    }
+  });
+
+  it("does not turn a SIM slot change into a new annual download record", () => {
+    const rates = new CounterRates();
+    const read = (ms: number, kind: "physical" | "embedded", d: bigint | null) => {
+      const { telemetry } = parseFiberhomeTelemetry({ WorkMode: "LTE" });
+      telemetry.status = { sim: { slot: { kind, index: 1 }, state: null, pinLockEnabled: null, pinAttemptsLeft: null, pukAttemptsLeft: null } };
+      telemetry.traffic = d === null ? null : { downloadBytesPerSec: null, uploadBytesPerSec: null, totalDownloadBytes: d, totalUploadBytes: 0n,
+        sessionDownloadBytes: null, sessionUploadBytes: null, sessionSeconds: null,
+        monthDownloadBytes: null, monthUploadBytes: null, monthTotalBytes: null, monthSeconds: null };
+      return rates.apply(telemetry, T + ms).traffic?.downloadBytesPerSec;
+    };
+    read(0, "physical", 100n);
+    read(5000, "embedded", null);
+    assert.equal(read(10000, "embedded", 10000000100n), null);
+    assert.equal(read(15000, "embedded", 10000000110n), 2);
+    assert.equal(read(20000, "physical", 20000000110n), null);
+  });
+
+  it("preserves the end of a billing period through a restart before the next counter", () => {
+    const ring = new TimeSeriesRingBuffer();
+    ring.journal.telemetry(measured(T, 900n, 100n));
+    ring.journal.resetTrafficBaseline();
+    const loaded = new TimeSeriesRingBuffer();
+    loaded.restoreSnapshot(ring.toSnapshot(T + 500));
+    loaded.journal.telemetry(measured(T + 5000, 1900n, 100n));
+    assert.deepEqual(loaded.journal.days(T + 5000)[0]?.cycles?.map(c => c.bytes), ["1000", "2000"]);
   });
 
   it("does not bridge two modems of the same model or keep their identifiers in history", () => {

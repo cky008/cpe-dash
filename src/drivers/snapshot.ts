@@ -1,6 +1,6 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TelemetryPart, TrafficTelemetryDto, CaBannerComponent, NeighborCellEntry, RfSignalSnapshot, SecondaryCellEntry } from "../cpe-domain.ts";
 import type { DeviceProbeResult, LoginScheme, ProbeOrigin } from "../device-profile.ts";
-import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull } from "../router-status.ts";
+import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull, reportedSlot } from "../router-status.ts";
 import type { SmsCounters } from "../sms/types.ts";
 import { rememberTraffic } from "../traffic-measurements.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../units.ts";
@@ -279,12 +279,18 @@ export function driverNeighbourSnapshot(list: ReadonlyArray<DriverNeighbour>, no
  * (a redial reset it) or a gap over ten minutes gives no rate rather than a wrong one.
  */
 export class CounterRates {
+  #slot: string | null = null;
   #last: { atMs: number; down: bigint; up: bigint; source: string | undefined; model: string | null; modem: string } | null = null;
 
   apply(t: DriverTelemetry, nowMs: number): DriverTelemetry {
     // Drop the baseline before looking at counters. A new modem's first poll can lack traffic.
     const modem = t.ids?.imei ?? "";
     if (this.#last && (t.model !== this.#last.model || modem !== this.#last.modem)) this.reset();
+    const slot = reportedSlot(t.status?.sim);
+    if (slot !== null) {
+      if (this.#slot && slot !== this.#slot) this.reset();
+      this.#slot = slot;
+    }
     const traffic = t.traffic;
     if (!traffic || traffic.totalDownloadBytes === null || traffic.totalUploadBytes === null) return t;
     const previous = this.#last;
@@ -300,6 +306,7 @@ export class CounterRates {
   }
 
   reset(): void {
+    this.#slot = null;
     this.#last = null;
   }
 }

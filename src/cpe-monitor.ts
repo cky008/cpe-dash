@@ -146,6 +146,7 @@ export class CpeMonitor extends EventEmitter {
       if (outcome !== "applied") return;
       const at = Date.now();
       journal.event("writes", at);
+      if (action === "reset_traffic" || action === "set_sim_slot" || action === "auto_restore_sim_slot") journal.resetTrafficBaseline();
       if (action === "reconnect_cellular" || action === "auto_reconnect_cellular") journal.event("redials", at);
       if (actor.channel === "self-heal") journal.event("heals", at);
     });
