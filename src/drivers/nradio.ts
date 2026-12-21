@@ -14,7 +14,7 @@ import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSw
 import { cellHasData } from "./snapshot.ts";
 import { type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
 import type { LanHttp } from "../protocols/transport.ts";
-import type { DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
@@ -372,8 +372,9 @@ class NradioSession implements DriverSessionHandle {
    * reports is sent back as it is, the NR mask under the tag it came with. A module that reports no
    * NR mask gets none: there is no telling which tag it would take.
    */
-  async #writeNetMode(check: WriteCheck, write: { lte: ReadonlyArray<number> | "all"; nr: ReadonlyArray<number> | "all" | null; mode: DriverNetworkMode | null }): Promise<void> {
+  async #writeNetMode(check: WriteCheck, write: { lte: ReadonlyArray<number> | "all"; nr: ReadonlyArray<number> | "all" | null; mode: DriverNetworkMode | null }, restore?: DriverRestore): Promise<void> {
     const current = await this.#netMode();
+    restore?.recheck(parseNradioLockState(current));
     const networkMode = getXmlTag(current, "NetworkMode");
     const networkBand = getXmlTag(current, "NetworkBand");
     if (!networkMode || !networkBand) throw new CpeAnswerFormatError(`${NET_MODE} named no NetworkMode and NetworkBand to send back; refusing to write guessed values`);
@@ -390,7 +391,7 @@ class NradioSession implements DriverSessionHandle {
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    await this.#writeNetMode(check, { lte, nr, mode: target.networkMode });
+    await this.#writeNetMode(check, { lte, nr, mode: target.networkMode }, target.restore);
     settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
 
@@ -448,16 +449,20 @@ class NradioSession implements DriverSessionHandle {
     settleCellLock(check, target, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
     const before = await this.lockState();
-    const resetMode = before.networkMode !== null && before.networkMode !== "auto";
+    restore?.recheck(before);
+    const cells = restore?.cells;
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
     // The NR bands are unlocked where the module reports them
     const nrReported = before.nrBands !== null;
-    if (before.lteBands !== "all" || (nrReported && before.nrBands !== "all") || resetMode) {
-      await this.#writeNetMode(check, { lte: "all", nr: nrReported ? "all" : null, mode: resetMode ? "auto" : null });
+    if (!cells && (before.lteBands !== "all" || (nrReported && before.nrBands !== "all") || resetMode)) {
+      await this.#writeNetMode(check, { lte: "all", nr: nrReported ? "all" : null, mode: resetMode ? "auto" : null }, restore);
     }
-    for (const mode of [0, 1]) await this.#postXml(check, LOCK_FREQ, { mode, enable: 0, freq: 0, band: 0, cellid: 0 });
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: nrReported, mode: resetMode });
+    for (const mode of [0, 1]) {
+      if (!cells || cells.includes(mode === 0 ? "LTE" : "NR")) await this.#postXml(check, LOCK_FREQ, { mode, enable: 0, freq: 0, band: 0, cellid: 0 });
+    }
+    settleUnlock(check, await this.lockState().catch(() => null), { nr: nrReported, mode: resetMode, cells });
   }
 
   async reboot(check: WriteCheck): Promise<void> {

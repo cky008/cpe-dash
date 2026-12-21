@@ -38,6 +38,7 @@ import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNei
 import { type LanHttp, parseJsonText } from "../../protocols/transport.ts";
 import type {
   DriverBandLockTarget,
+  DriverRestore,
   DriverCellular,
   DriverCellularState,
   DriverCellLockTarget,
@@ -1032,7 +1033,7 @@ class ZteGoformSession implements DriverSessionHandle {
       if (rd === null) throw new CpeAnswerFormatError(`${goformId}: the router handed out no RD`);
       signature = ["AD", zteActionDigest(this.#hash, this.#version, rd)];
     }
-    if (check) noteSent(check, FAMILY, goformId);
+    if (check) noteSent(check, FAMILY, goformId, goformId === "DEVELOPER_OPTION_LOGIN");
     return (await setCmd(this.#http, [["isTest", "false"], ["goformId", goformId], ...fields, signature], this.#at))["result"];
   }
 
@@ -1047,6 +1048,7 @@ class ZteGoformSession implements DriverSessionHandle {
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const bearer = target.networkMode === null ? null : this.#bearer(target.networkMode);
     await this.#ensureDeveloperMode(check);
+    target.restore?.recheck(await this.lockState());
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
     if (!target.keepLte) {
@@ -1072,21 +1074,23 @@ class ZteGoformSession implements DriverSessionHandle {
     settleCellLock(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
     await this.#ensureDeveloperMode(check);
     const before = await this.lockState();
-    if (before.lteBands !== "all") {
+    restore?.recheck(before);
+    const cells = restore?.cells;
+    if (!cells && before.lteBands !== "all") {
       const form = zteLteBandForm(this.#branch, "all");
       await this.#post(check, form.goformId, form.fields);
       acceptedLockStep(check, "lteBands");
     }
-    if (before.nrBands !== "all") {
+    if (!cells && before.nrBands !== "all") {
       const form = zteNrBandForm(this.#branch, "all");
       await this.#post(check, form.goformId, form.fields);
       acceptedLockStep(check, "nrBands");
     }
-    const lteLocked = before.lteCell?.locked !== false;
-    const nrLocked = before.nrCell?.locked !== false;
+    const lteLocked = (!cells || cells.includes("LTE")) && before.lteCell?.locked !== false;
+    const nrLocked = (!cells || cells.includes("NR")) && before.nrCell?.locked !== false;
     if (this.#branch === 3 || this.#branch === 4) {
       if (lteLocked || nrLocked) {
         await this.#post(check, "UNLOCK_ALL_CELL", []);
@@ -1108,9 +1112,9 @@ class ZteGoformSession implements DriverSessionHandle {
       }
     }
     // The mode goes back to automatic only when it is known to be something else
-    const resetMode = before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", this.#bearer("auto")]]);
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
+    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
 
   /** SMS in the router's own store, as its page reads and writes it. */

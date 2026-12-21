@@ -10,7 +10,7 @@ import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleResta
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, jsonAnswer } from "../protocols/transport.ts";
-import type { DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
 import { bandOf, counterOf, intOf, isPlainObject, labelOf, numberOf, operatorOfPlmn, pciOf, plmnCodeOf, rsrpOf, rsrqOf, rssiOf, sinrOf, smallIntOf, textOf } from "../protocols/values.ts";
 
 /**
@@ -315,6 +315,7 @@ class PinsuSession implements DriverSessionHandle {
     if (target.networkMode === "nr_nsa") throw new CpeControlValidationError("This router offers automatic, 4G only and 5G only, not 5G NSA only");
     // LTE and NR are written together: NR bands left as they are need the current ones
     const before = await this.lockState();
+    target.restore?.recheck(before);
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, before.supportedLte);
     const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, before.supportedNr);
     if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
@@ -362,23 +363,25 @@ class PinsuSession implements DriverSessionHandle {
     settleCellLock(check, t, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
     const before = await this.lockState();
-    if (before.lteBands !== "all" || before.nrBands !== "all") {
+    restore?.recheck(before);
+    const cells = restore?.cells;
+    if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
       await this.#write(check, "mnet_set_band_lock_switch", { mnet_band_lock_type: "unlock,unlock", mnet_band_lock_info: "" });
       acceptedLockStep(check, "lteBands", "nrBands");
     }
-    if (before.lteCell?.locked !== false) {
+    if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false) {
       await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "13", mnet_cell_lock_type: "1" });
       acceptedLockStep(check, "lteCell");
     }
-    if (before.nrCell?.locked !== false) {
+    if ((!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
       await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "14", mnet_cell_lock_type: "1" });
       acceptedLockStep(check, "nrCell");
     }
-    const resetMode = before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: "auto", mnet_band: "auto", mnet_scan_mode: "auto" });
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
+    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
 
   async reboot(check: WriteCheck): Promise<void> {

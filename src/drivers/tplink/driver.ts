@@ -16,6 +16,7 @@ import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSw
 import { settleSmsListing, storedIndices } from "../sms.ts";
 import type {
   DriverBandLockTarget,
+  DriverRestore,
   DriverCellLockTarget,
   DriverCellular,
   DriverCellularState,
@@ -515,7 +516,9 @@ class TplinkSession implements DriverSessionHandle {
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     if (target.networkMode !== null) throw notOnRecord("switch the network mode with a band selection");
     if (this.#dialect === "mr") {
-      if ((await this.#settings())?.["bandSelectSwitch"] === undefined) throw noFeature("band selection");
+      const cfg = await this.#settings();
+      target.restore?.recheck(mrLockState(cfg, await this.#object(MR_CELL_LOCK)));
+      if (cfg?.["bandSelectSwitch"] === undefined) throw noFeature("band selection");
       if (target.nr !== null && target.nr !== "all") throw new CpeControlValidationError("This router selects 4G bands only");
       if (target.lte === "all") await this.#setSettings(check, MR_BANDS_OFF);
       else {
@@ -525,6 +528,7 @@ class TplinkSession implements DriverSessionHandle {
       }
     } else {
       const search = await this.#object(NX_BAND_SEARCH, this.#lte);
+      target.restore?.recheck(nxLockState(search, await this.#object(NX_CELL_LOCKS.LTE, this.#lte), await this.#object(NX_CELL_LOCKS.NR, this.#lte), await this.#settings()));
       const supported = parseNxBands(search?.["supportBandList"]);
       if (search === null || supported === null) throw noFeature("band selection");
       const supportedNr = [...new Set([...supported.nrSa, ...supported.nrNsa])];
@@ -576,27 +580,31 @@ class TplinkSession implements DriverSessionHandle {
   }
 
   /** Each lock that is on is switched off the way its form does it; one that is off already is left alone. */
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+    const targeted = restore?.cells;
     if (this.#dialect === "mr") {
       const cfg = await this.#settings();
       const cell = await this.#object(MR_CELL_LOCK);
+      restore?.recheck(mrLockState(cfg, cell));
       const selects = cfg?.["bandSelectSwitch"] !== undefined;
       if (!selects && cell === null) throw noFeature("band selection or cell lock");
-      if (selects && intOf(cfg?.["bandSelectSwitch"]) !== 0) await this.#setSettings(check, MR_BANDS_OFF);
-      if (cell !== null && intOf(cell["rfInfoCellIDLock"]) !== 0) await this.#write(check, `${MR_CELL_LOCK}.set`, [{ operation: "set", oid: MR_CELL_LOCK, attrs: { rfInfoCellIDLock: "0" } }]);
+      if (!targeted && selects && intOf(cfg?.["bandSelectSwitch"]) !== 0) await this.#setSettings(check, MR_BANDS_OFF);
+      if ((!targeted || targeted.includes("LTE")) && cell !== null && intOf(cell["rfInfoCellIDLock"]) !== 0) await this.#write(check, `${MR_CELL_LOCK}.set`, [{ operation: "set", oid: MR_CELL_LOCK, attrs: { rfInfoCellIDLock: "0" } }]);
     } else {
       const stack = this.#lte;
       const search = await this.#object(NX_BAND_SEARCH, stack);
       const cells = { LTE: await this.#object(NX_CELL_LOCKS.LTE, stack), NR: await this.#object(NX_CELL_LOCKS.NR, stack) };
+      restore?.recheck(nxLockState(search, cells.LTE, cells.NR, await this.#settings()));
       if (search === null && cells.LTE === null && cells.NR === null) throw noFeature("band selection or cell lock");
-      if (search !== null && intOf(search["selectedMode"]) !== 1) await this.#write(check, `${NX_BAND_SEARCH}.set`, [{ operation: "set", oid: NX_BAND_SEARCH, stack, attrs: { selectedMode: "1" } }]);
+      if (!targeted && search !== null && intOf(search["selectedMode"]) !== 1) await this.#write(check, `${NX_BAND_SEARCH}.set`, [{ operation: "set", oid: NX_BAND_SEARCH, stack, attrs: { selectedMode: "1" } }]);
       for (const rat of ["LTE", "NR"] as const) {
+        if (targeted && !targeted.includes(rat)) continue;
         const enable = rat === "LTE" ? "lteCelllockEnable" : "nrCelllockEnable";
         if (cells[rat] !== null && intOf(cells[rat]?.[enable]) !== 0) await this.#write(check, `${NX_CELL_LOCKS[rat]}.set`, [{ operation: "set", oid: NX_CELL_LOCKS[rat], stack, attrs: { [enable]: "0" } }]);
       }
     }
     const after = await this.lockState().catch(() => null);
-    settleUnlock(check, after, { nr: after !== null && after.nrBands !== null, mode: false });
+    settleUnlock(check, after, { nr: after !== null && after.nrBands !== null, mode: false, cells: targeted });
   }
 
   /**

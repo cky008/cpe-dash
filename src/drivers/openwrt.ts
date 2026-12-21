@@ -62,6 +62,7 @@ import type { LanHttp } from "../protocols/transport.ts";
 import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../protocols/ubus.ts";
 import type {
   DriverBandLockTarget,
+  DriverRestore,
   DriverCellLockTarget,
   DriverCellular,
   DriverCellularState,
@@ -615,6 +616,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     this.#guard();
     if (!this.#identity) await this.initModem();
 
+    target.restore?.recheck(await this.lockState());
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
 
@@ -724,38 +726,57 @@ export class OpenwrtSession implements DriverSessionHandle {
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
     this.#guard();
     if (!this.#identity) await this.initModem();
 
+    restore?.recheck(await this.lockState());
+    const cells = restore?.cells;
+    const clear = async (label: string, command: string): Promise<void> => {
+      noteSent(check, FAMILY, label);
+      if (restore) {
+        const answer = await this.#ubus.execAt(command);
+        if (isAtError(answer)) throw new CpeApiError("at-error", `${label} refused`);
+      } else {
+        await this.#ubus.execAt(command).catch(() => "");
+      }
+    };
     if (this.#brand === "fibocom") {
-      noteSent(check, FAMILY, "AT+GTCELLLOCK");
-      await this.#ubus.execAt("AT+GTCELLLOCK=0").catch(() => "");
-      noteSent(check, FAMILY, "AT+GTACT");
-      await this.#ubus.execAt("AT+GTACT=17,6,2").catch(() => "");
-      settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false });
-      return;
+      await clear("AT+GTCELLLOCK", "AT+GTCELLLOCK=0");
+      acceptedLockStep(check, "lteCell", "nrCell");
+      if (!cells) await clear("AT+GTACT", "AT+GTACT=17,6,2");
+      return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
     }
 
-    // Quectel Unlock All
-    noteSent(check, FAMILY, "AT+QNWLOCK/4g");
-    await this.#ubus.execAt('AT+QNWLOCK="common/4g",0').catch(() => "");
-    noteSent(check, FAMILY, "AT+QNWLOCK/5g");
-    await this.#ubus.execAt('AT+QNWLOCK="common/5g",0').catch(() => "");
+    if (!cells || cells.includes("LTE")) {
+      await clear("AT+QNWLOCK/4g", 'AT+QNWLOCK="common/4g",0');
+      acceptedLockStep(check, "lteCell");
+    }
+    if (!cells || cells.includes("NR")) {
+      await clear("AT+QNWLOCK/5g", 'AT+QNWLOCK="common/5g",0');
+      acceptedLockStep(check, "nrCell");
+    }
+    if (cells) return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
 
     // Restore full bands from factory capability if available
     const caps = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
     const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
     const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
     const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;
-    if (lteCaps) await this.#ubus.execAt(`AT+QNWPREFCFG="lte_band",${lteCaps}`).catch(() => "");
-    if (nrCaps) {
-      await this.#ubus.execAt(`AT+QNWPREFCFG="nr5g_band",${nrCaps}`).catch(() => "");
+    if (lteCaps) {
+      await clear("AT+QNWPREFCFG/lte_band", `AT+QNWPREFCFG="lte_band",${lteCaps}`);
+      acceptedLockStep(check, "lteBands");
     }
-    if (nsaCaps) await this.#ubus.execAt(`AT+QNWPREFCFG="nsa_nr5g_band",${nsaCaps}`).catch(() => "");
-    await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_disable_mode",0').catch(() => "");
-    await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref",AUTO').catch(() => "");
-
+    if (nrCaps) {
+      await clear("AT+QNWPREFCFG/nr5g_band", `AT+QNWPREFCFG="nr5g_band",${nrCaps}`);
+      acceptedLockStep(check, "nrBands");
+    }
+    if (nsaCaps) {
+      await clear("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nsaCaps}`);
+      acceptedLockStep(check, "nrNsaBands");
+    }
+    await clear("AT+QNWPREFCFG/nr5g_disable_mode", 'AT+QNWPREFCFG="nr5g_disable_mode",0');
+    await clear("AT+QNWPREFCFG/mode_pref", 'AT+QNWPREFCFG="mode_pref",AUTO');
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: true });
   }
 

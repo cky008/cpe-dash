@@ -14,7 +14,7 @@ import { countListed, dateOfParts, settleSmsListing, storedIndices, wireMessage 
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, jsonAnswer, parseJsonText } from "../protocols/transport.ts";
-import type { DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
@@ -838,6 +838,7 @@ class FiberhomeSession implements DriverSessionHandle {
 
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const before = await this.lockState();
+    target.restore?.recheck(before);
     if (before.lteCell?.locked === true || before.nrCell?.locked === true) throw new CpeControlValidationError("This router cannot lock bands while a cell is locked: unlock the cell first");
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, null);
@@ -874,30 +875,32 @@ class FiberhomeSession implements DriverSessionHandle {
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
     const before = await this.lockState();
-    if (before.lteBands !== "all" || before.nrBands !== "all") {
+    restore?.recheck(before);
+    const cells = restore?.cells;
+    if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
       await this.#write(check, "app_set_lockband", { lockBandEnable: "0", LTELockBAND: "", NRLockBAND: "" });
       acceptedLockStep(check, "lteBands", "nrBands");
     }
     if (await this.#listModel()) {
-      if (before.lteCell?.locked !== false || before.nrCell?.locked !== false) {
+      if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false || (!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
         await this.#write(check, "app_set_cell_list", { enable: "0", lock_cell: [] });
         acceptedLockStep(check, "lteCell", "nrCell");
       }
     } else {
-      if (before.lteCell?.locked !== false) {
+      if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false) {
         await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "1", LockArfcn: "0", LockPci: "" });
         acceptedLockStep(check, "lteCell");
       }
-      if (before.nrCell?.locked !== false) {
+      if ((!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
         await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "2", LockArfcn: "0", LockPci: "" });
         acceptedLockStep(check, "nrCell");
       }
     }
-    const resetMode = before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "app_set_network_info", { ...MODES.auto });
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
+    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
 
   /**

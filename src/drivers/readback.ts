@@ -51,11 +51,11 @@ export async function checkedRollback(
   apply: (verify?: () => void) => Promise<RollbackResult>
 ): Promise<RollbackResult> {
   const { checkCurrent } = request;
-  if (!checkCurrent) return await apply();
   const verify = () => {
-    if (!checkCurrent()) throw new RollbackExpired();
+    if (checkCurrent && !checkCurrent()) throw new RollbackExpired();
   };
   try {
+    if (!checkCurrent) return await apply();
     verify();
     return await guardCommand(check, verify, () => apply(verify));
   } catch (err) {
@@ -67,10 +67,11 @@ export async function checkedRollback(
 }
 
 /** Note a command before it is sent: `<family>:<command>` (the write's endpoints in the device report). */
-export function noteSent(check: WriteCheck, family: DriverFamily, command: string): void {
+export function noteSent(check: WriteCheck, family: DriverFamily, command: string, preparing = false): void {
   if (!COMMAND.test(command)) throw new Error(`Refusing to record the command "${command.slice(0, 32)}"`);
   firstCommand.get(check)?.();
-  firstCommand.delete(check);
+  // Preparation must also pass the gate. Keep it armed until a setting actually changes.
+  if (!preparing) firstCommand.delete(check);
   const label = `${family}:${command}`;
   if (!check.endpoints.includes(label)) check.endpoints.push(label);
 }
@@ -253,8 +254,15 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
 }
 
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
-export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean }): void {
+export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean; cells?: readonly ("LTE" | "NR")[] }): void {
   if (!after) return settle(check, []);
+  if (opts.cells) {
+    rememberConfiguredBands(check, after);
+    return settle(check, opts.cells.map(rat => {
+      const cell = rat === "LTE" ? after.lteCell : after.nrCell;
+      return cell ? !cell.locked : null;
+    }));
+  }
   const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
   if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
   if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));

@@ -74,7 +74,16 @@ export interface DriverLockState {
   supportedNrNsa?: number[] | null;
 }
 
+/** Automatic changes recheck any fresher lock reading used to build a command. */
+export interface DriverRestore {
+  /** A cell-only watch may release these cells, leaving band selection and network mode alone. */
+  cells?: readonly DriverRat[];
+  requireBandWrite?(): void;
+  recheck(current: DriverLockState): void;
+}
+
 export interface DriverBandLockTarget {
+  restore?: DriverRestore;
   /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */
   keepLte?: boolean;
   /** Undefined follows the NR command, null preserves NSA during a partial restore. */
@@ -264,7 +273,7 @@ export interface DriverSession {
   /** Lock a channel without naming a cell, on a family whose notes define it. */
   setFrequencyLock?(target: DriverFrequencyLockTarget, check: WriteCheck): Promise<void>;
   /** Clear band and cell locks (and go back to the automatic network mode). */
-  unlockAll(check: WriteCheck): Promise<void>;
+  unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void>;
   reboot(check: WriteCheck): Promise<void>;
   /** SMS, on a family whose notes define an SMS interface. */
   readonly sms?: DriverSms;

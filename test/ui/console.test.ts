@@ -1856,7 +1856,7 @@ describe("the console in a browser", () => {
     // The dashboard says it too, with the time left, once the drawer is closed
     await closeDialogs(page);
     const watch = "document.querySelector('#progressArea [data-progress=lock-watch]')";
-    await page.waitUntil(`/takes every lock off \\(in \\d\\d:\\d\\d:\\d\\d\\)|the lock is kept \\(in /.test(${watch}?.textContent ?? '')`, "the lock window on the dashboard");
+    await page.waitUntil(`/tries to undo the lock \\(in \\d\\d:\\d\\d:\\d\\d\\)|the lock is kept \\(in /.test(${watch}?.textContent ?? '')`, "the lock window on the dashboard");
     // Taken off from there, after a confirmation
     await page.evaluate(`${watch}.querySelector('[data-action=unlock-now]').click(); true`);
     await page.waitUntil(isOpen("confirmDialog"), "the unlock confirmation");

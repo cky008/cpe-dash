@@ -78,14 +78,14 @@ describe("web core: WAN self-healing in the controls drawer", () => {
   it("follows a lock window from the watch to the WAN coming back, and the redial budget", () => {
     assert.deepEqual(selfHealRows(ON, tEn, clock).map((row) => row.tone), ["ok", "ok"]);
     assert.match(selfHealRows(ON, tEn, clock)[0]?.value ?? "", /after 10 min/);
-    assert.match(lockRollbackNote(ON, tEn) ?? "", /on[\s\S]*10 minutes after locking[\s\S]*cleared automatically/);
+    assert.match(lockRollbackNote(ON, tEn) ?? "", /on[\s\S]*10 minutes after locking[\s\S]*tries to undo the lock/);
 
     const watching: SelfHealStatus = {
       ...ON,
       lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: null, undo: "unlock" } },
     };
     const [lock] = selfHealRows(watching, tEn, clock);
-    assert.deepEqual([lock?.tone, /by 08:10/.test(lock?.value ?? "")], ["pending", true]);
+    assert.deepEqual([lock?.tone, /by 08:10, try to undo the lock/.test(lock?.value ?? "")], ["pending", true]);
     const confirming: SelfHealStatus = {
       ...ON,
       lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: "2026-11-08T08:01:00.000Z", undo: "unlock" } },

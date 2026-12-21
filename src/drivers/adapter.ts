@@ -61,10 +61,10 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { configuredBands, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart } from "./readback.ts";
+import { RollbackExpired, configuredBands, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
-import type { DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
 
 /**
  * A router of a driver family (ZTE, Pinsu, Tozed, FiberHome, NRadio, OpenWrt) as a `RouterSession`:
@@ -431,6 +431,7 @@ export class DriverRouterSession implements RouterSession {
    */
   async lockBands(command: BandLockCommand, ctx: LockContext, write: WriteContext): Promise<BandLockOutcome> {
     const target = readDriverBandLockTarget(command, ROUTER_FAMILY_FACTS[this.family]);
+    if (target.networkMode !== null) write.requireFeature?.("networkMode");
     const before = await this.#session.lockState().catch((): DriverLockState | null => null);
     // The bands a command leaves out are the router's to keep: unread, they would be overwritten with a guess
     // (a list of none is no reading either: written back, it would leave the router no LTE band at all)
@@ -514,8 +515,24 @@ export class DriverRouterSession implements RouterSession {
     if (telemetry.status?.airplaneMode === true) return { outcome: { applied: false, skipped: "airplane_mode" }, restored: restoring };
     if (await this.#session.data?.enabled() === false) return { outcome: { applied: false, skipped: "mobile_data_off" }, restored: restoring };
     return await checkedRollback(request, write.check, async () => {
-      const current = await this.#session.lockState().catch(() => null);
-      if (changedDriverLock(request.currentLock(), current, request.guardedCells)) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
+      const watched = request.currentLock();
+      const cells = !saved && (request.kind === "cell" || (request.kind === undefined && watched.cellLock))
+        ? (["LTE", "NR"] as const).filter(rat => watched.cellLock?.rat === rat || request.guardedCells?.[rat]?.rat === rat)
+        : undefined;
+      if (cells?.length === 0) throw new RollbackExpired("lock_changed");
+      const restore: DriverRestore = {
+        cells,
+        requireBandWrite: () => write.requireFeature?.("bandLock"),
+        recheck: state => {
+          const lock = request.currentLock();
+          if (lock.updatedAtIso !== request.lockUpdatedAtIso || changedDriverLock(lock, state, request.guardedCells)) {
+            throw new RollbackExpired("lock_changed");
+          }
+        },
+      };
+      // A transport failure is not an empty set of locks. Defer until a fresh reading.
+      const current = await this.#session.lockState();
+      restore.recheck(current);
       const verifyOutcome = () => {
         if (write.check.readback === "mismatch" || (current?.supportedNrNsa !== undefined && write.check.readback !== "match")) {
           throw new PartialRollbackConflict("The router did not confirm the entire rollback. Check the settings on the router.");
@@ -526,19 +543,28 @@ export class DriverRouterSession implements RouterSession {
         if (saved) {
           try {
             const remaining = remainingBands(saved, current);
-            await this.#session.setBandLock(remaining, write.check);
+            if (remaining.networkMode !== null) write.requireFeature?.("networkMode");
+            await this.#session.setBandLock({ ...remaining, restore }, write.check);
             verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
             return { outcome: { applied: true, lockState: { ...driverBandLockState(saved, after), ...configuredBands(write.check) } }, restored: true };
           } catch (err) {
             // Only a form rejected before any command can fall back to unlocking.
             if (!(err instanceof CpeControlValidationError) || write.check.endpoints.length) throw err;
+            if (Array.isArray(saved.nr) || Array.isArray(saved.nrNsa) || (saved.nr === null && Array.isArray(current.nrBands)) ||
+                (saved.nrNsa == null && Array.isArray(current.nrNsaBands)) || (current.networkMode && current.networkMode !== "auto" && saved.networkMode !== "auto")) {
+              throw new PartialRollbackConflict("This router cannot restore the selected bands without also clearing a separate setting.");
+            }
             target = null;
           }
         }
-        await this.#session.unlockAll(write.check);
+        if (!cells && current.networkMode && current.networkMode !== "auto") write.requireFeature?.("networkMode");
+        await this.#session.unlockAll(write.check, restore);
         verifyOutcome();
-        return { outcome: { applied: true, lockState: genericLockState("all") }, restored: false };
+        const lockState = cells
+          ? { ...genericLockState(current.lteBands ?? watched.lteBands, Array.isArray(current.nrBands) ? current.nrBands : current.nrBands === "all" ? [] : watched.nrBands), ...configuredBands(write.check) }
+          : genericLockState("all");
+        return { outcome: { applied: true, lockState }, restored: false };
       } catch (error) {
         const left = await lockProgress(write.check, current, target, () => this.#session.lockState());
         if (left) {
@@ -682,12 +708,14 @@ async function redial(session: DriverSession, check: WriteCheck, wait: DriverWai
 /**
  * What the rollback writes back after a band lock: the LTE bands read before it, and the NR bands and
  * the network mode where the lock changes them. `null` (every lock is taken off instead) when the LTE
- * bands were on every band or unread, or when a part the lock changes could not be read before it.
- * A partial write or a modem with distinct NSA preferences can also restore LTE to "all" directly:
- * writing back half of the setting would leave the other half as the lock set it.
+ * bands were unread or every setting was unrestricted. A saved "all" for LTE still matters
+ * when another band selection or network mode must survive an automatic recovery.
  */
 function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState | null, partial = false): SavedBandSetting | null {
-  if (!before?.lteBands || (before.lteBands === "all" ? !partial && before.supportedNrNsa === undefined : !before.lteBands.length)) return null;
+  if (!before?.lteBands?.length) return null;
+  if (before.lteBands === "all" && !partial && before.supportedNrNsa === undefined &&
+      !Array.isArray(before.nrBands) && !Array.isArray(before.nrNsaBands) &&
+      (!before.networkMode || before.networkMode === "auto") && target.networkMode === null) return null;
   const saved: SavedBandSetting = { lteMask: before.lteBands === "all" ? "all" : bandsToHex(before.lteBands) };
   if (target.nr !== null) {
     const nr = before.nrBands;

@@ -7,7 +7,7 @@ import type { SavedBandSetting } from "../src/cpe-controls.ts";
 import type { PersistedLockState } from "../src/cpe-domain.ts";
 import { readDriverBandLockTarget, readDriverCellLockTarget } from "../src/control-input.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { DeviceAccess, type DeviceAccessSnapshot } from "../src/device-access.ts";
+import { DeviceAccess, type DeviceAccessSnapshot, newWriteCheck } from "../src/device-access.ts";
 import { bandsToHex } from "../src/drivers/bands.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily } from "../src/router-family.ts";
@@ -24,6 +24,7 @@ import { OPENWRT_PASSWORD, type OpenwrtRouterOptions, openwrtRouter } from "./he
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
+import { tplinkRouter } from "./helpers/tplink-router.ts";
 import { TOZED_PASSWORD, TOZED_URL, tozedRouter } from "./helpers/tozed-router.ts";
 import { ZTE_PASSWORD, zteRouter } from "./helpers/zte-goform-router.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
@@ -1140,6 +1141,227 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       } finally { await fx.cleanup(); }
     });
   }
+
+  for (const failure of ["unavailable", "replaced"] as const) {
+    it(`requires a fresh ZTE restore target when the latest lock is ${failure}`, async () => {
+      const zte = zteRouter();
+      let active = false;
+      let reads = 0;
+      const fetchImpl: typeof fetch = async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (active && url.searchParams.get("cmd")?.startsWith("lte_band_lock,")) {
+          reads++;
+          if (reads === 1 && failure === "unavailable") {
+            zte.state.values["lte_band_lock"] = "0x40";
+            throw new Error("test reading unavailable");
+          }
+          if (reads === 2) zte.state.values["lte_band_lock"] = "0x40";
+        }
+        return await zte.mock.fetchImpl(input, init);
+      };
+      const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl });
+      try {
+        const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+        zte.state.values["ppp_status"] = "ppp_disconnected";
+        active = true;
+        const undo = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band", () => true, true);
+        if (failure === "unavailable") await assert.rejects(undo());
+        assert.deepEqual(await undo(), { applied: false, skipped: "lock_changed" });
+        assert.ok(reads >= 2);
+        assert.equal(zte.state.values["lte_band_lock"], "0x40");
+        assert.equal(zte.state.posts.filter(p => p.goformId === "BAND_SELECT").length, 1);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("rechecks the feature switch after preparing a lock", async () => {
+    const zte = zteRouter();
+    let disabled = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await zte.mock.fetchImpl(input, init);
+      if (!disabled && zte.state.posts.at(-1)?.goformId === "DEVELOPER_OPTION_LOGIN") {
+        disabled = true;
+        fx.core.scheduler.device.setDisabledWrites([{ model: "MC888", feature: "bandLock" }]);
+      }
+      return response;
+    };
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl });
+    try {
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [3] }), DeviceWriteDisabledError);
+      assert.equal(disabled, true);
+      assert.ok(!zte.state.posts.some(p => p.goformId === "BAND_SELECT"));
+      assert.equal(fx.applied.length, 0);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("honors a stale check after preparation and before the first band change", async () => {
+    const zte = zteRouter();
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+      zte.state.values["ppp_status"] = "ppp_disconnected";
+      const start = zte.state.posts.length;
+      const fresh = () => !zte.state.posts.slice(start).some(p => p.goformId === "DEVELOPER_OPTION_LOGIN");
+      assert.deepEqual(await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "all" }, "band", fresh, true),
+        { applied: false, skipped: "check_expired" });
+      assert.equal(fresh(), false);
+      assert.ok(!zte.state.posts.slice(start).some(p => p.goformId === "BAND_SELECT"));
+    } finally { await fx.cleanup(); }
+  });
+
+  for (const rat of ["LTE", "NR"] as const) {
+    it(`preserves a pre-existing NR restriction when LTE was unrestricted before a ${rat} lock`, async () => {
+      const zte = zteRouter();
+      zte.state.values["nr5g_band_mask"] = "41";
+      zte.state.values["net_select"] = "Only_LTE";
+      const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+      try {
+        const net = safetyNet(fx, () => { zte.state.values["ppp_status"] = "ppp_disconnected"; });
+        const lock = await fx.core.controls.lockBands(rat === "LTE" ? { lteBands: [3] } : { nrBands: [78] });
+        const start = zte.state.posts.length;
+        await net.downAfter(lock, 3);
+        assert.equal(zte.state.values["nr5g_band_mask"], "41");
+        assert.equal(zte.state.values["net_select"], "Only_LTE");
+        assert.deepEqual(fx.core.controls.getPersistedLockState().nrBands, [41]);
+        assert.deepEqual(zte.state.posts.slice(start).map(p => p.goformId).filter(id => id !== "LOGOUT" && id !== "DEVELOPER_OPTION_LOGIN"),
+          [rat === "LTE" ? "BAND_SELECT" : "WAN_PERFORM_NR5G_BAND_LOCK_MERGE"]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("observes the independent mode switch during combined band writes and restoration", async () => {
+    const zte = zteRouter();
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+    try {
+      const disable = () => fx.core.scheduler.device.setDisabledWrites([{ model: "MC888", feature: "networkMode" }]);
+      const combined = () => fx.core.controls.lockBands({ lteBands: [3], networkMode: "03" });
+      await fx.core.monitor.refreshTelemetry();
+      disable();
+      await assert.rejects(combined(), DeviceWriteDisabledError);
+      assert.ok(!zte.state.posts.some(p => p.goformId === "BAND_SELECT"));
+      fx.core.scheduler.device.setDisabledWrites([]);
+      let saved: SavedBandSetting | undefined;
+      fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+      const lock = await combined();
+      disable();
+      zte.state.values["ppp_status"] = "ppp_disconnected";
+      const restore = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true);
+      await assert.rejects(restore(), DeviceWriteDisabledError);
+      assert.equal(zte.state.posts.filter(p => p.goformId === "SET_BEARER_PREFERENCE").length, 1);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("removes only the watched cell even with the band and mode switches disabled", async () => {
+    const zte = zteRouter();
+    Object.assign(zte.state.values, { lte_band_lock: "0x5", nr5g_band_mask: "41,78", net_select: "Only_LTE" });
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+    try {
+      const net = safetyNet(fx, () => { zte.state.values["ppp_status"] = "ppp_disconnected"; });
+      await fx.core.monitor.refreshTelemetry();
+      fx.core.scheduler.device.setDisabledWrites([{ model: "MC888", feature: "bandLock" }, { model: "MC888", feature: "networkMode" }]);
+      const lock = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      const start = zte.state.posts.length;
+      await net.downAfter(lock, 3);
+      assert.deepEqual(zte.state.posts.slice(start).map(p => p.goformId).filter(id => id !== "LOGOUT" && id !== "DEVELOPER_OPTION_LOGIN"), ["LTE_LOCK_CELL_SET"]);
+      assert.equal(zte.state.values["net_select"], "Only_LTE");
+      assert.equal(zte.state.values["lte_band_lock"], "0x5");
+      assert.equal(zte.state.values["nr5g_band_mask"], "41,78");
+      const kept = fx.core.controls.getPersistedLockState();
+      assert.deepEqual([kept.mode, kept.cellLock, kept.lteBands, kept.nrBands], ["band_lock", null, [1, 3], [41, 78]]);
+      assert.match(net.rolledBack(), /cell lock/);
+      assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+    } finally { await fx.cleanup(); }
+  });
+
+  for (const brand of ["quectel", "fibocom"] as const) {
+    it(`does not reset ${brand} bands during a targeted cell release`, async () => {
+      const fx = runtimeFixture({ brand });
+      const net = safetyNet(fx);
+      try {
+        const original = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.fibocomAct];
+        const before = original();
+        const lock = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+        const start = fx.state.executedCommands.length;
+        await net.downAfter(lock, 3);
+        assert.equal(fx.applied.at(-1)?.action, "auto_unlock_rf_locks");
+        assert.deepEqual(original(), before);
+        assert.deepEqual(fx.state.executedCommands.slice(start).filter(c => /^(?:AT\+(?:GTACT|GTCELLLOCK)=|AT\+(?:QNWPREFCFG|QNWLOCK)="[^"]+",)/.test(c)),
+          [brand === "quectel" ? 'AT+QNWLOCK="common/4g",0' : "AT+GTCELLLOCK=0"]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("reports every Quectel setting in a manual unlock", async () => {
+    const fx = runtimeFixture();
+    try {
+      await fx.core.controls.unlockAllLocks();
+      assert.deepEqual(fx.applied.at(-1)?.check?.endpoints, ["AT+QNWLOCK/4g", "AT+QNWLOCK/5g", "AT+QNWPREFCFG/lte_band",
+        "AT+QNWPREFCFG/nr5g_band", "AT+QNWPREFCFG/nsa_nr5g_band", "AT+QNWPREFCFG/nr5g_disable_mode", "AT+QNWPREFCFG/mode_pref"].map(n => `openwrt:${n}`));
+    } finally { await fx.cleanup(); }
+  });
+
+  it("keeps a secondary radio selection on a zWRT router during a targeted cell release", async () => {
+    for (const rat of ["LTE", "NR"] as const) {
+      const z = zwrtRouter();
+      z.netinfo["nr5g_sa_band_lock"] = "41,78";
+      const fx = runtimeFixture({ family: "zte-zwrt", url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD, fetchImpl: z.mock.fetchImpl });
+      const net = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = await fx.core.controls.lockCell(rat === "LTE" ? { rat, band: 1, arfcn: 300, pci: 211 } : { rat, band: 78, arfcn: 650000, pci: 142 });
+        await net.downAfter(lock, 3);
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], "41,78");
+        assert.ok(!z.calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
+        assert.equal(!!net.rolledBack(), rat === "LTE", "only LTE can be cleared independently");
+      } finally { await fx.cleanup(); }
+    }
+  });
+
+  for (const family of ["pinsu", "tozed", "nradio", "fiberhome", "mr", "nx"] as const) {
+    it(`uses a targeted cell release on ${family} without resetting the mode or other bands`, async () => {
+      const router = family === "pinsu" ? pinsuRouter() : family === "tozed" ? tozedRouter() : family === "nradio" ? nradioModule()
+        : family === "fiberhome" ? fiberhomeRouter() : family === "mr" ? tplinkRouter({ networkType: "3" })
+        : tplinkRouter({ form: "ex", bandSearch: { supportBandList: "B1;B3;N78S;N78N;" } });
+      await router.client.withSession(async s => {
+        await s.setBandLock({ lte: family === "fiberhome" ? "all" : [1, 3], nr: null, networkMode: family === "fiberhome" ? "lte" : null }, newWriteCheck());
+        await s.setCellLock({ rat: "LTE", band: 1, arfcn: 300, pci: 211, scsKhz: null }, newWriteCheck());
+        const before = await s.lockState();
+        const check = newWriteCheck();
+        let reread = false;
+        await s.unlockAll(check, { cells: ["LTE"], recheck: () => { reread = true; } });
+        const after = await s.lockState();
+        assert.equal(reread, true);
+        assert.deepEqual([after.lteBands, after.nrBands, after.networkMode], [before.lteBands, before.nrBands, before.networkMode]);
+        assert.equal(after.lteCell?.locked, family === "nradio" ? undefined : false);
+        assert.equal(check.readback, family === "nradio" ? "unknown" : "match");
+      });
+    });
+  }
+
+  it("never advertises a rejected automatic cell release as successful", async () => {
+    const zte = zteRouter({ z5gLockSticks: true });
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+    try {
+      const lock = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      zte.state.values["ppp_status"] = "ppp_disconnected";
+      await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true), /confirm/i);
+      assert.equal(fx.core.controls.getPersistedLockState().mode, "cell_lock");
+      assert.ok(!fx.applied.some(e => e.action === "auto_unlock_rf_locks"));
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not erase a restricted NR selection just to reset the LTE side on zWRT", async () => {
+    const z = zwrtRouter();
+    z.netinfo["nr5g_sa_band_lock"] = "41";
+    const fx = runtimeFixture({ family: "zte-zwrt", url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD, fetchImpl: z.mock.fetchImpl });
+    try {
+      const net = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+      await net.downAfter(lock, 3);
+      assert.equal(z.netinfo["nr5g_sa_band_lock"], "41");
+      assert.ok(!z.calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
+      assert.equal(net.rolledBack(), "");
+    } finally { await fx.cleanup(); }
+  });
 
   for (const saved of [false, true]) it(`resumes only the remaining NR step of a goform rollback (saved=${saved})`, async () => {
     const refuse: string[] = [];

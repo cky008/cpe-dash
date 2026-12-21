@@ -63,7 +63,9 @@ You have three recovery options, from fastest to slowest:
 
 ## When the router leaves out WAN status
 
-**Check internet after locking** is on by default. It does not turn on ordinary rollback or redial. Experimental band and cell locks have their own watch of at least 3 minutes. A longer configured window takes precedence. FengSui tries to restore the previous bands for an experimental band lock. If it has no saved setting, or for a cell lock, it tries to unlock.
+**Check internet after locking** is on by default. It does not turn on ordinary rollback or redial. Experimental band and cell locks have their own watch of at least 3 minutes. A longer configured window takes precedence. FengSui tries to restore the previous bands for an experimental band lock. Without a saved setting it tries to unlock.
+
+For an experimental cell lock on its own, FengSui asks the router to release the watched cells and keep the band selection and network mode. Some routers can only clear a 5G cell by resetting the bands too. When that could erase a separate selection, FengSui stops and alerts you. Check the router locally. Combining band and cell changes during the same watch can require a full unlock.
 
 Only during a lock watch, a fresh router reading with missing or negative WAN status triggers a check from the machine running FengSui. If there are no fresh readings at all, FengSui will not write on that basis. The Controls drawer shows the check under **WAN self-healing**.
 

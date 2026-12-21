@@ -206,7 +206,7 @@ export class CpeControlService {
 
   /**
    * Automatic lock rollback (`LOCK_ROLLBACK_AFTER_MIN`) of the lock applied at `lockUpdatedAtIso`:
-   * clear every lock unless, inside the session, that lock turns out replaced, or the WAN re-reads as
+   * undo the watched lock unless, inside the session, that lock turns out replaced, or the WAN re-reads as
    * back (on the HiLink stack also: mobile data as switched off). After a band lock on a router
    * nobody verified, `restore` writes back the band setting the router had before it instead.
    * Broadcasts only when it wrote.
@@ -229,9 +229,11 @@ export class CpeControlService {
       },
     };
     try {
-      return await this.#backend.rollBackLocks(request, (outcome, restored) =>
-        outcome.applied && outcome.lockState ? this.#commitLockState(outcome.lockState, summaryOf(restored ? "controls.auto_restore_applied" : "controls.auto_unlock_applied")) : null
-      );
+      return await this.#backend.rollBackLocks(request, (outcome, restored) => {
+        if (!outcome.applied || !outcome.lockState) return null;
+        const key = restored ? "controls.auto_restore_applied" : kind === "cell" ? "controls.auto_cell_unlock_applied" : "controls.auto_unlock_applied";
+        return this.#commitLockState(outcome.lockState, summaryOf(key));
+      });
     } catch (err) {
       // Part of the locks came off: the state says what is left, still as the watched lock, so the next try goes ahead
       const partial = undone.left;

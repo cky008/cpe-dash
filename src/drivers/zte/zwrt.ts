@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import type { ApnChoice, ApnRestore, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef } from "../../cellular.ts";
 import { CpeEncryptionUnavailableError, CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
-import { CpeControlValidationError } from "../../control-error.ts";
+import { CpeControlValidationError, PartialRollbackConflict } from "../../control-error.ts";
 import { type WriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
 import { type BatteryStatus, type SimState, type SystemStatus, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
@@ -25,6 +25,7 @@ import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../../protocols/ubus.ts";
 import { parseSystemInfo } from "../../protocols/ubus-system.ts";
 import type {
   DriverBandLockTarget,
+  DriverRestore,
   DriverCellLockTarget,
   DriverCellular,
   DriverCellularState,
@@ -622,6 +623,7 @@ class ZwrtSession implements DriverSessionHandle {
     let nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
     if ((!nrOnly && lte === "all" && nr === null) || ((nrOnly || lte !== "all") && nr === "all")) {
       const { state: now, unreadableCell } = await this.#readLocks();
+      target.restore?.recheck(now);
       if (nr === null && (unreadableCell || now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
@@ -665,16 +667,28 @@ class ZwrtSession implements DriverSessionHandle {
     else settleCellLock(check, checked, after);
   }
 
-  async unlockAll(check: WriteCheck): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
     const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
+    restore?.recheck(before);
+    const cells = restore?.cells;
+    if (cells?.includes("NR")) {
+      // The only documented NR release also resets every band list.
+      if (before.lteBands !== "all" || before.nrBands !== "all" || (before.nrNsaBands !== undefined && before.nrNsaBands !== "all")) {
+        throw new PartialRollbackConflict("This router cannot clear a 5G cell without resetting the band selection. Check the settings on the router.");
+      }
+      restore?.requireBandWrite?.();
+    }
     // The reset is not on record as clearing an LTE cell lock: the page's own unlock (zeros) first
-    if (before.lteCell?.locked === true) {
+    if ((!cells || cells.includes("LTE")) && before.lteCell?.locked === true) {
       await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" });
       acceptedLockStep(check, "lteCell");
     }
+    if (cells && !cells.includes("NR")) {
+      return settleUnlock(check, await this.lockState().catch(() => null), { nr: false, mode: false, cells });
+    }
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
-    const resetMode = before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
     const reply = await this.#readLocks().catch(() => null);
     const after = reply?.state ?? null;
@@ -688,7 +702,7 @@ class ZwrtSession implements DriverSessionHandle {
       ...(after.nrNsaBands !== undefined || before.nrNsaBands !== undefined
         ? { nrNsaBands: releasedBands(before.nrNsaBands ?? null, after.nrNsaBands ?? null, fieldOf(defaults, "default_nr5g_nsa_band_lock")) }
         : {}),
-    }, { nr: true, mode: resetMode });
+    }, { nr: true, mode: resetMode, cells });
     // Some models omit a field entirely. A field seen before the reset needs a readable answer.
     if (check.readback === "match" && (reply?.unreadableCell || (hasNrCell && !after?.nrCell) || (hasLteCell && !after?.lteCell))) {
       settleCheck(check, null);

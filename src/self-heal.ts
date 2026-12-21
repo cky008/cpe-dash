@@ -919,13 +919,9 @@ export class WanSelfHeal {
     this.#endWatch(watch);
     // The unlocked modem needs time to attach before a redial could help
     this.#downSinceMs = at;
-    // What the router was sent: the saved setting, or (none saved, or one its forms cannot write) every lock cleared
-    const key =
-      outcome.restored === true
-        ? "alerts.experiment_lock_restored"
-        : watch.minWindowMs > this.lockRollbackAfterMs
-          ? "alerts.experiment_lock_rolled_back"
-          : "alerts.lock_rolled_back";
+    const key = outcome.restored === true ? "alerts.experiment_lock_restored"
+      : watch.kind === "cell" ? "alerts.cell_lock_rolled_back"
+      : watch.minWindowMs > this.lockRollbackAfterMs ? "alerts.experiment_lock_rolled_back" : "alerts.lock_rolled_back";
     this.#raise("warning", "LOCK_ROLLED_BACK", key, { minutes: Math.round((at - watch.armedAtMs) / 60_000) });
   }
 
