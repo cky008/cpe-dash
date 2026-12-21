@@ -1,3 +1,4 @@
+import { isIpv4 } from "./input/fields.ts";
 import { validPeriod } from "./history-validation.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
@@ -20,6 +21,18 @@ const uptimeOf = (s: GlobalTelemetrySnapshot) => measuredUptime(s.status?.system
   (s.unavailable?.includes("uptime") || !s.device.uptimeSec ? null : s.device.uptimeSec));
 
 const offsetAt = (at: number) => new Date(at).getTimezoneOffset();
+// Normalize the two addresses only for the in-memory comparison. A router
+// reporting the unspecified address during a disconnect has no new lease.
+function comparableWan(raw: string, version: 4 | 6): string {
+  const ip = raw?.trim().split("/")[0] ?? "";
+  if (version === 4) return isIpv4(ip) && ip !== "0.0.0.0" ? ip : "";
+  if (!/^[\da-f:.]{2,45}$/i.test(ip)) return "";
+  try {
+    const normalized = new URL(`http://[${ip}]/`).hostname.slice(1, -1);
+    return normalized === "::" ? "" : normalized;
+  } catch { return ""; }
+}
+
 interface Previous {
   at: number;
   offset: number;
@@ -31,6 +44,7 @@ interface Previous {
   connected: boolean | null;
   roaming: boolean | null;
   operator: string;
+  plmn: string;
   v4: string;
   v6: string;
   mode: MeasuredMode | null;
@@ -258,7 +272,7 @@ export class HistoryJournal {
       if (changed("traffic")) { last.traffic = null; last.cycle = null; }
       if (changed("connection")) {
         last.connected = last.roaming = null;
-        last.v4 = last.v6 = last.operator = "";
+        last.v4 = last.v6 = last.operator = last.plmn = "";
       }
       if (changed("signal")) { last.mode = null; last.carriers = 0; }
       if (changed("cells")) last.cells = null;
@@ -415,8 +429,9 @@ export class HistoryJournal {
       at, offset: offsetAt(at), day: calendarDate(new Date(at)), uptime: uptimeOf(s), observeRouter: c.router, traffic: m, cycle: cycle?.start ?? null,
       connected: !c.connection ? null : status === "901" ? true : status === "902" ? false : null,
       roaming: c.connection ? s.status?.roaming?.active ?? null : null,
-      operator: c.connection ? s.rf.plmnNumeric || s.rf.operatorName : "",
-      v4: c.connection ? s.device.wanIpv4 : "", v6: c.connection ? s.device.wanIpv6 : "",
+      plmn: c.connection ? s.rf.plmnNumeric?.trim() ?? "" : "",
+      operator: c.connection ? s.rf.operatorName?.trim() ?? "" : "",
+      v4: c.connection ? comparableWan(s.device.wanIpv4, 4) : "", v6: c.connection ? comparableWan(s.device.wanIpv6, 6) : "",
       mode: c.signal ? measuredMode(s.rf) : null, carriers: c.signal ? s.rf.caComponentCount : 0,
       cells: c.cells ? combinationOf(s.rf) : null,
     };
@@ -487,13 +502,16 @@ export class HistoryJournal {
         if (hasNumber(s.rf.lteRsrpDbm)) sig.lte = track(sig.lte, s.rf.lteRsrpDbm, at);
         if (hasNumber(s.rf.nrRsrpDbm)) sig.nr = track(sig.nr, s.rf.nrRsrpDbm, at);
       }
-      if (c.connection && (now.connected !== null || now.uptime !== null || now.operator || now.roaming !== null || now.v4 || now.v6)) {
+      if (c.connection && (now.connected !== null || now.uptime !== null || now.plmn || now.operator || now.roaming !== null || now.v4 || now.v6)) {
         const conn = r.connection ??= {};
         if (now.connected !== null) conn.statusReads = (conn.statusReads ?? 0) + 1;
         if (recordedReboot) conn.reboots = (conn.reboots ?? 0) + 1;
         if (prev?.connected && now.connected === false) conn.drops = (conn.drops ?? 0) + 1;
         if (prev && ((prev.v4 && now.v4 && prev.v4 !== now.v4) || (prev.v6 && now.v6 && prev.v6 !== now.v6))) conn.ipChanges = (conn.ipChanges ?? 0) + 1;
-        if (prev?.operator && now.operator && prev.operator !== now.operator) conn.operatorChanges = (conn.operatorChanges ?? 0) + 1;
+        // The numeric code and the carrier label can disappear independently.
+        const switched = prev?.plmn && now.plmn ? prev.plmn !== now.plmn :
+          prev?.operator && now.operator && prev.operator !== now.operator;
+        if (switched) conn.operatorChanges = (conn.operatorChanges ?? 0) + 1;
         if (prev?.roaming != null && now.roaming !== null && prev.roaming !== now.roaming) conn.roamingChanges = (conn.roamingChanges ?? 0) + 1;
       }
       if (c.router) {

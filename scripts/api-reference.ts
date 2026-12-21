@@ -22,14 +22,14 @@ export type SseEventName = keyof SseEventPayloads;
 
 /** Every SSE event, in the order the reference lists them; `sms` marks the ones a token without "read SMS" never gets. */
 export const API_EVENTS: ReadonlyArray<{ readonly name: SseEventName; readonly sms?: true; readonly summary: Text }> = [
-  { name: "hello", summary: { "zh-CN": "连上时先发一次：当前的状态、信号、锁定和短信计数", en: "First, on connecting: the current state, signal, locks and SMS counts" } },
+  { name: "hello", summary: { "zh-CN": "连上时先发当前状态、信号、锁定和短信计数。重连后 `historyRevision` 若有变化，清空缓存并重新查询图表", en: "Sent on connection with the current state, signal, locks and SMS counts. If `historyRevision` changed on reconnect, discard and reload the cached charts" } },
   { name: "speed", summary: { "zh-CN": "有速率读数时发送（默认每 5 秒）。缺测的方向列在 `unreportedRates`（`download` 或 `upload`）里，对应的数值 0 仅为兼容旧客户端", en: "Rates when available (every 5 seconds by default). For a direction listed in `unreportedRates` (`download` or `upload`), zero is a placeholder for older clients" } },
   { name: "telemetry", summary: { "zh-CN": "与 `GET /api/telemetry` 的 `telemetry` 相同。即使两向速率均缺测也会发送。`device.connectionInferred` 为真时，只能确认驻留小区，尚未确认外网连通。`traffic.unreportedUsage` 标明缺测的 `today`、`month`、`monthDownload` 或 `monthUpload`，这些项的数值 0 仅用于兼容", en: "Same as `telemetry` in `GET /api/telemetry`. Sent even when both rates are missing. When `device.connectionInferred` is true, the serving cell alone does not confirm internet access. For fields listed in `traffic.unreportedUsage` (`today`, `month`, `monthDownload` or `monthUpload`), zero is a placeholder for older clients" } },
   { name: "neighbors", summary: { "zh-CN": "附近的小区扫描完成（默认每 60 秒）", en: "A scan for nearby cells finished (every 60 seconds by default)" } },
   { name: "topology", summary: { "zh-CN": "已连接设备读完（默认每 60 秒）", en: "The connected devices were read (every 60 seconds by default)" } },
   { name: "settings", summary: { "zh-CN": "路由器设置读完或改动之后（没有定时推送）", en: "The router settings were read or changed (never on a timer)" } },
   { name: "access-control", summary: { "zh-CN": "Wi-Fi 和防火墙 MAC 名单、上网时段读完或改动之后", en: "MAC lists or schedules were read or changed" } },
-  { name: "history:changed", summary: { "zh-CN": "历史设置已保存。重新查询图表。clearLive 为真时还要清空已缓存的实时速率", en: "History settings were saved. Refresh the charts. When clearLive is true, discard cached live speeds too" } },
+  { name: "history:changed", summary: { "zh-CN": "历史设置已保存。记下 `historyRevision`，重新查询图表。clearLive 为真时还要清空已缓存的实时速率", en: "History settings were saved. Save `historyRevision` and refresh the charts. When clearLive is true, discard cached live speeds too" } },
   { name: "router:changed", summary: { "zh-CN": "更换连接或路由器，清空之前的设备、访问控制和设置缓存。事件数据为空对象", en: "The connection or router changed. Discard the previous devices, access lists and settings. The payload is an empty object" } },
   { name: "session:pause", summary: { "zh-CN": "连接路由器被暂停，或暂停结束（主动恢复或到时间）", en: "The connection to the router was paused, or the pause ended (resumed, or its time was up)" } },
   { name: "session:avoidance", summary: { "zh-CN": "有人登录或退出路由器自己的管理页，烽燧开始或结束让位", en: "Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside" } },

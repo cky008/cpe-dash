@@ -99,6 +99,7 @@ export class SseEventBus {
   #detachScheduler: (() => void) | null = null;
   #detachSms: (() => void) | null = null;
   readonly #random: () => number;
+  #historyRevision = crypto.randomUUID();
 
   constructor(options: SseEventBusOptions = {}) {
     this.heartbeatMs = Math.max(2000, options.heartbeatMs ?? 15_000);
@@ -151,7 +152,10 @@ export class SseEventBus {
     const onNeighbors = (data: unknown) => this.broadcast("neighbors", data);
     const onTopology = (data: TerminalTopologySnapshot) => this.broadcast("topology", data, redactTopology);
     const onSettings = (data: unknown) => this.broadcast("settings", data);
-    const onHistory = (data: { clearLive: boolean }) => this.broadcast("history:changed", data);
+    const onHistory = (data: { clearLive: boolean }) => {
+      this.#historyRevision = crypto.randomUUID();
+      this.broadcast("history:changed", { ...data, historyRevision: this.#historyRevision });
+    };
     const onRouter = () => this.broadcast("router:changed", {});
     const onAccessControl = (data: AccessControlSnapshot) => this.broadcast("access-control", data, redactAccessControl);
     const onAvoidance = (data: unknown) => this.broadcast("session:avoidance", data);
@@ -290,6 +294,7 @@ export class SseEventBus {
       connectedAtIso: new Date(entry.connectedAtMs).toISOString(),
       heartbeatMs: this.heartbeatMs,
       ...(params.initialSnapshot ?? {}),
+      historyRevision: this.#historyRevision,
     });
     if (params.initialSnapshot?.avoidance) {
       this.#writeFrameToClient(entry, "session:avoidance", params.initialSnapshot.avoidance);

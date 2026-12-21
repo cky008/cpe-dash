@@ -36,9 +36,13 @@ export function measuredTraffic(view: TrafficTelemetryDto): TrafficMeasurement |
   return measurements.get(view) ?? null;
 }
 
-/** A counter delta and the usage history that consumes it must span the same
- * continuous observation window. Allow modest jitter in reported uptime. */
-export const measurementGap = (intervalMs: number) => Math.max(15_000, Math.min(600_000, intervalMs * 3));
+/** A slow poll needs room for normal scheduling and session delays. Never
+ * assign several hours of unobserved activity to a single hourly reading. */
+export function measurementGap(intervalMs: number): number {
+  const minute = 60_000;
+  const ceiling = Math.max(10 * minute, Math.min(intervalMs, 60 * minute) + minute);
+  return Math.max(15_000, Math.min(ceiling, intervalMs * 3));
+}
 export const measuredUptime = (n: number | null | undefined): number | null =>
   n != null && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER ? n : null;
 export const uptimeRestarted = (before: number | null | undefined, now: number | null) =>

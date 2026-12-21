@@ -343,7 +343,10 @@ export function mountCharts(ctx: AppContext): void {
     brush.reset();
     resetZoom.classList.add("hidden");
     setText(statusLine, "");
-    if (ctx.store.state.live.length === 0) liveChart.clear();
+    if (ctx.store.state.live.length <= 1) {
+      liveChart.clear();
+      void seedLiveChart();
+    }
     historyChart.clear();
     overview.clear();
     void loadBase();

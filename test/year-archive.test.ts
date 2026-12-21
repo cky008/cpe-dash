@@ -32,6 +32,22 @@ function fixture(demo = false) {
 }
 
 describe("frozen local year reports", () => {
+  it("removes embedded MAC addresses from names before freezing the yearly device list", async () => {
+    const { archive, monitor, timeseries, open, now } = fixture();
+    const names = ["Example-02005E100001", "Lab_02:00:5e:10:00:02", "Test-02-00-5E-10-00-03", "Desk 0200.5e10.0004"];
+    const hosts = names.map((displayName, i) => ({ displayName, active: true, macAddress: `02:00:5E:10:00:0${i + 1}`, medium: "LAN_1000M" }));
+    timeseries.journal.topology({ hosts, capturedAtMs: now + 5000 } as Parameters<typeof timeseries.journal.topology>[0]);
+    const ref = await archive.capture(monitor, now + 5000);
+    const next = open();
+    next.load();
+    for (const source of [archive, next]) {
+      const report = source.get(ref.id)!;
+      assert.deepEqual(report.devices?.top.map(d => d.name), ["Example-…", "Lab_…", "Test-…", "Desk …"]);
+      assert.doesNotMatch(JSON.stringify(report), /02[:.-]?00[:.-]?5e[:.-]?10[:.-]?00[:.-]?0[1-4]/i);
+    }
+    assert.equal(timeseries.journal.days(now)[0]?.clients?.[0]?.name, names[0]);
+  });
+
   it("checks all levels of a saved report before accepting it on restart", async () => {
     const { filePath, cipher, archive, monitor, timeseries, open, now } = fixture(true);
     timeseries.recordTelemetry(monitor.getCachedTelemetry());

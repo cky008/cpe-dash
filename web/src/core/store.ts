@@ -29,6 +29,7 @@ export interface LiveSample {
 
 export interface AppState {
   routerEpoch: number;
+  historyRevision: string | null;
   sse: SseStatus;
   scheduler: SchedulerStatusSnapshot | null;
   /** What WAN self-healing will do next (from `GET /api/session/status`, "scheduler" topic). */
@@ -81,6 +82,7 @@ export function initialState(): AppState {
     sse: { state: "stopped", attempt: 0, nextRetryAtMs: null, downSinceMs: null },
     scheduler: null,
     routerEpoch: 0,
+    historyRevision: null,
     selfHeal: null,
     avoidance: null,
     telemetry: null,
@@ -154,9 +156,11 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
   switch (event.name) {
     case "hello": {
       const d = event.data;
-      const live = rateGap(state, d.telemetry);
+      const missed = state.historyRevision !== null && (!d.historyRevision || state.historyRevision !== d.historyRevision);
+      const live = rateGap(missed ? { ...state, live: [] } : state, d.telemetry) ?? (missed ? [] : null);
       return {
         patch: {
+          historyRevision: d.historyRevision ?? "",
           ...(live && { live }),
           scheduler: d.schedulerStatus,
           avoidance: d.avoidance,
@@ -167,7 +171,7 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
           smsEnabled: d.sms !== null,
           smsRevision: state.smsRevision + 1,
         },
-        topics: ["scheduler", "telemetry", "locks", "sms", "smsMessages", ...(live ? ["live" as const] : [])],
+        topics: ["scheduler", "telemetry", "locks", "sms", "smsMessages", ...(missed ? ["history" as const] : []), ...(live ? ["live" as const] : [])],
       };
     }
     case "speed":
@@ -192,7 +196,10 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
     case "settings":
       return { patch: { settings: event.data }, topics: ["settings"] };
     case "history:changed":
-      return event.data.clearLive ? { patch: { live: [] }, topics: ["history", "live"] } : { patch: {}, topics: ["history"] };
+      return {
+        patch: { historyRevision: event.data.historyRevision ?? "", ...(event.data.clearLive ? { live: [] } : {}) },
+        topics: event.data.clearLive ? ["history", "live"] : ["history"],
+      };
     case "router:changed":
       return {
         patch: {

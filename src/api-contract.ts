@@ -996,6 +996,8 @@ export interface ContactUpsertRequest {
 
 export interface SseHelloPayload {
   clientId: string;
+  /** A change across streams invalidates every cached chart, including custom ranges. */
+  historyRevision?: string;
   connectedAtIso: string;
   heartbeatMs: number;
   schedulerStatus: SchedulerStatusSnapshot;
@@ -1007,7 +1009,7 @@ export interface SseHelloPayload {
 }
 
 /** The first frame of every `/api/events` stream, minus the per-connection fields the bus adds. */
-export type SseInitialSnapshot = Omit<SseHelloPayload, "clientId" | "connectedAtIso" | "heartbeatMs">;
+export type SseInitialSnapshot = Omit<SseHelloPayload, "clientId" | "connectedAtIso" | "heartbeatMs" | "historyRevision">;
 
 /** `event:` name → `data:` payload of every named `/api/events` frame. */
 export interface SseEventPayloads {
@@ -1020,7 +1022,7 @@ export interface SseEventPayloads {
   "access-control": AccessControlSnapshot;
   /** The connection or router changed. Discard device lists and settings read from its predecessor. */
   "router:changed": Record<string, never>;
-  "history:changed": { clearLive: boolean };
+  "history:changed": { clearLive: boolean; historyRevision?: string };
   "session:avoidance": AvoidanceBroadcastPayload;
   /** The connection was paused, or the pause ended (asked for, or its time was up). */
   "session:pause": ConnectionPauseStatus;

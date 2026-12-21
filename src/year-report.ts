@@ -95,6 +95,10 @@ function devices(days: HistoryDay[]) {
   for (const m of members.values()) media[m.medium]++;
   const peak = maximum(days, d => d.devices?.peak ?? null)?.devices;
   const top = [...members.values()].sort((a, b) => b.onlineMs - a.onlineMs || b.days - a.days || a.first - b.first).slice(0, 10);
+  // A default device name can itself include an address. Drop compact
+  // and grouped forms even when the name has no word boundary before it.
+  const address = /[\da-f]{2}([:._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|(?:[\da-f]{4}\.){2}[\da-f]{4}|[\da-f]{12,}/gi;
+  for (const row of top) row.name = row.name.replace(address, "…");
   return { peak: peak?.peak ?? null, at: peak?.at ?? null, average: samples ? sum / samples : null,
     distinct: members.size, top, media, truncated };
 }

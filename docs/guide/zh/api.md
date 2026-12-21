@@ -233,14 +233,14 @@ curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 <!-- api-events:begin -->
 | 事件 | 什么时候发 |
 | :--- | :--- |
-| `hello` | 连上时先发一次：当前的状态、信号、锁定和短信计数 |
+| `hello` | 连上时先发当前状态、信号、锁定和短信计数。重连后 `historyRevision` 若有变化，清空缓存并重新查询图表 |
 | `speed` | 有速率读数时发送（默认每 5 秒）。缺测的方向列在 `unreportedRates`（`download` 或 `upload`）里，对应的数值 0 仅为兼容旧客户端 |
 | `telemetry` | 与 `GET /api/telemetry` 的 `telemetry` 相同。即使两向速率均缺测也会发送。`device.connectionInferred` 为真时，只能确认驻留小区，尚未确认外网连通。`traffic.unreportedUsage` 标明缺测的 `today`、`month`、`monthDownload` 或 `monthUpload`，这些项的数值 0 仅用于兼容 |
 | `neighbors` | 附近的小区扫描完成（默认每 60 秒） |
 | `topology` | 已连接设备读完（默认每 60 秒） |
 | `settings` | 路由器设置读完或改动之后（没有定时推送） |
 | `access-control` | Wi-Fi 和防火墙 MAC 名单、上网时段读完或改动之后 |
-| `history:changed` | 历史设置已保存。重新查询图表。clearLive 为真时还要清空已缓存的实时速率 |
+| `history:changed` | 历史设置已保存。记下 `historyRevision`，重新查询图表。clearLive 为真时还要清空已缓存的实时速率 |
 | `router:changed` | 更换连接或路由器，清空之前的设备、访问控制和设置缓存。事件数据为空对象 |
 | `session:pause` | 连接路由器被暂停，或暂停结束（主动恢复或到时间） |
 | `session:avoidance` | 有人登录或退出路由器自己的管理页，烽燧开始或结束让位 |

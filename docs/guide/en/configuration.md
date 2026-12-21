@@ -145,6 +145,8 @@ All eight categories start on. Device history includes names, MAC addresses and 
 
 Keep the standard 13 months to see individual hours through the end of the year. Compact drops earlier hours, device and cell records. Hourly and daily summaries use the daemon’s local time zone and cover observed periods only. Missing readings, paused polling and counter resets may leave gaps.
 
+Slow polls allow for delays. For example, with 15-minute polling, readings up to 16 minutes apart can still contribute to usage, rates and time online. Gaps longer than 61 minutes always stay blank, so several hours of usage cannot appear in one hour.
+
 Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
 
 ### Year in review

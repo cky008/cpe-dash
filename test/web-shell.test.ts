@@ -778,6 +778,23 @@ describe("web core: state store and SSE reducer", () => {
     }
   });
 
+  it("discards live and historical samples when a disconnected console missed a history change", () => {
+    const s = initialState();
+    const reconnect = (historyRevision: string) => {
+      const result = reduceSseEvent(s, { name: "hello", data: { historyRevision, telemetry: null } as never });
+      Object.assign(s, result.patch);
+      return result.topics;
+    };
+    reconnect("v1");
+    s.live = [{ tsMs: 10, downloadBps: null, uploadBps: 80 }];
+    assert.ok(!reconnect("v1").includes("history"));
+    assert.equal(s.live.length, 1);
+    assert.ok(reconnect("v2").includes("history"));
+    assert.deepEqual(s.live, []);
+    Object.assign(s, reduceSseEvent(s, { name: "history:changed", data: { clearLive: false, historyRevision: "v3" } }).patch);
+    assert.ok(!reconnect("v3").includes("history"));
+  });
+
   it("advances the chart through telemetry gaps, including the first frame after reconnect", () => {
     const s = initialState();
     s.live = [{ tsMs: 10, downloadBps: null, uploadBps: 80 }];

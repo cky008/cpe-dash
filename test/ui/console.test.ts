@@ -2419,7 +2419,7 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
-  for (const range of ["custom", "brush"] as const) {
+  for (const range of ["custom", "brush", "reconnect"] as const) {
     it(`drops an erased signal series from the ${range} view even while periodic refresh is suspended`, async () => {
       const d = await world();
       try {
@@ -2451,9 +2451,11 @@ describe("the console in a browser", () => {
           await until(() => !timeseries.policy.categories.signal, "signal erased");
           await closeDialogs(page);
         } else {
-          // A second console changes the same history.
+          // A second console changes the same history, sometimes while this one is offline.
+          if (range === "reconnect") assert.equal(d.stack.sseBus.disconnectAll(), 1);
           const policy = timeseries.policy;
           await monitor.changeHistory({ ...policy, categories: { ...policy.categories, signal: false } }, ["signal"]);
+          if (range === "reconnect") await until(() => d.stack.sseBus.getClientCount() === 1, "stream reconnected");
         }
         await page.waitUntil(`${label} === 'No samples in this range' && !document.getElementById('chartsCard').textContent.includes('Zoomed ')`, "signal and zoom cleared", 3000);
         await page.clickText("#chartsCard button", "Throughput");

@@ -372,10 +372,37 @@ describe("calendar history from observed samples", () => {
     }
   });
 
+  for (const interval of [600_000, 900_000, HOUR]) {
+    it(`allows jitter with ${interval} ms polls without bridging a missed slow poll`, () => {
+      const rates = new CounterRates();
+      const ring = new TimeSeriesRingBuffer();
+      const step = interval + 100;
+      const push = (ms: number, rx: number) => {
+        const raw = parseDlinkTelemetry({ ipv4: { status: "Connected" } }, null, { rx, tx: 0 }, null);
+        const snapshot = driverTelemetrySnapshot(rates.apply(raw, T + ms, interval), T + ms);
+        ring.recordTelemetry(snapshot, interval);
+        ring.journal.topology(hosts(T + ms, [desk]), interval);
+      };
+      for (let i = 0; i <= 4; i++) push(i * step, i * 100000);
+      const now = T + step * 6;
+      push(step * 6, 9_000_000);
+      const day = ring.journal.days(now)[0]!;
+      const report = buildYearReport({ days: [day], hours: ring.journal.hours(now), now, policy: ring.policy, since: null, current: null });
+      assert.equal(report.traffic?.total.bytes, 400_000);
+      assert.equal(report.traffic?.total.measuredMs, 4 * step);
+      assert.equal(report.traffic?.dl?.max, Math.round(100_000 * 1000 / step) * 8);
+      assert.equal(day.connection?.onlineMs, 4 * step);
+      assert.equal(day.clients?.[0]?.onlineMs, 4 * step);
+    });
+  }
+
   it("uses the configured polling gap, handles a reboot with missing counters and keeps measured rates", () => {
     const rates = new CounterRates();
     const raw = (uptime: number, rx: number | null) => parseDlinkTelemetry({ system_uptime: uptime }, null, rx === null ? null : { rx, tx: 0 }, null);
     rates.apply(raw(1000, 0), T);
+    const slow = new CounterRates();
+    slow.apply(raw(1000, 0), T);
+    assert.equal(slow.apply(raw(8200, 18000), T + 2 * HOUR, 2 * HOUR).traffic?.downloadBytesPerSec, null);
     assert.equal(rates.apply(raw(1600, 18000), T + 600_000).traffic?.downloadBytesPerSec, null);
     assert.equal(rates.apply(raw(1630, 18030), T + 630_000, 30_000).traffic?.downloadBytesPerSec, 1);
     rates.apply(raw(1, null), T + 635_000);
@@ -587,6 +614,51 @@ describe("calendar history from observed samples", () => {
     assert.equal(journal.hours(at).length, 2);
     journal.telemetry(sample(at + HOUR, null));
     assert.equal(journal.hours(at + HOUR).at(-1)?.traffic, undefined);
+  });
+
+  it("compares operator codes and names separately when a reading loses its PLMN", () => {
+    const changes = (readings: [string, string][]) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, [plmnNumeric, operatorName]] of readings.entries()) {
+        const row = sample(T + 5000 * i);
+        Object.assign(row.rf, { plmnNumeric, operatorName });
+        ring.recordTelemetry(row);
+      }
+      const now = T + 10_000;
+      const days = ring.journal.days(now);
+      assert.doesNotMatch(JSON.stringify(days), /Example|0010[12]/);
+      const report = buildYearReport({ days, hours: [], now, policy: ring.policy, since: null, current: null });
+      return report.connection?.operatorChanges ?? 0;
+    };
+    assert.equal(changes([["00101", "Example"], ["", "Example"], ["00101", "Example"]]), 0);
+    assert.equal(changes([["00101", "Example"], ["00102", "Example"]]), 1);
+    assert.equal(changes([["00101", "Example"], ["00101", "Example Mobile"]]), 0);
+    assert.equal(changes([["", "Example"], ["", "Second"]]), 1);
+    assert.equal(changes([["00101", ""], ["", "Example"]]), 0);
+  });
+
+  it("counts comparable WAN addresses and ignores placeholders and equivalent IPv6 spellings", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    const add = (i: number, wanIpv4: string, wanIpv6: string, status = "901") => {
+      const row = sample(T + 5000 * i);
+      Object.assign(row.device, { wanIpv4, wanIpv6, connectionStatus: status });
+      journal.telemetry(row);
+    };
+    add(0, "198.51.100.8", "2001:db8::1");
+    add(1, "198.51.100.8", "2001:DB8:0:0:0:0:0:1");
+    add(2, "0.0.0.0", "0:0:0:0:0:0:0:0", "902");
+    add(3, "198.51.100.8", "2001:db8::1/64");
+    add(4, "198.51.100.8", "2001:db8::1");
+    assert.equal(journal.days(T)[0]?.connection?.drops, 1);
+    assert.equal(journal.days(T)[0]?.connection?.ipChanges ?? 0, 0);
+    add(5, "198.51.100.8", "2001:db8::2");
+    add(6, "198.51.100.9", "2001:db8::2");
+    add(7, "0.0.0.0", "fe80::2%lan");
+    add(8, "198.51.100.10", "2001:db8::1");
+    add(9, "no address", "2001:::1");
+    const day = journal.days(T)[0];
+    assert.equal(day?.connection?.ipChanges, 2);
+    assert.doesNotMatch(JSON.stringify(day), /198\.51\.100|2001:db8/i);
   });
 
   it("tracks connection transitions and drops addresses and carrier names at the persistence boundary", () => {

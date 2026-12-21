@@ -233,14 +233,14 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 <!-- api-events:begin -->
 | Event | When it is sent |
 | :--- | :--- |
-| `hello` | First, on connecting: the current state, signal, locks and SMS counts |
+| `hello` | Sent on connection with the current state, signal, locks and SMS counts. If `historyRevision` changed on reconnect, discard and reload the cached charts |
 | `speed` | Rates when available (every 5 seconds by default). For a direction listed in `unreportedRates` (`download` or `upload`), zero is a placeholder for older clients |
 | `telemetry` | Same as `telemetry` in `GET /api/telemetry`. Sent even when both rates are missing. When `device.connectionInferred` is true, the serving cell alone does not confirm internet access. For fields listed in `traffic.unreportedUsage` (`today`, `month`, `monthDownload` or `monthUpload`), zero is a placeholder for older clients |
 | `neighbors` | A scan for nearby cells finished (every 60 seconds by default) |
 | `topology` | The connected devices were read (every 60 seconds by default) |
 | `settings` | The router settings were read or changed (never on a timer) |
 | `access-control` | MAC lists or schedules were read or changed |
-| `history:changed` | History settings were saved. Refresh the charts. When clearLive is true, discard cached live speeds too |
+| `history:changed` | History settings were saved. Save `historyRevision` and refresh the charts. When clearLive is true, discard cached live speeds too |
 | `router:changed` | The connection or router changed. Discard the previous devices, access lists and settings. The payload is an empty object |
 | `session:pause` | The connection to the router was paused, or the pause ended (resumed, or its time was up) |
 | `session:avoidance` | Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside |
