@@ -98,7 +98,7 @@ export function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyAr
   return a.length === b.length && a.every((band, i) => band === b[i]);
 }
 
-type LockPart = "lteBands" | "nrBands" | "nrNsaBands" | "lteCell" | "nrCell";
+type LockPart = "lteBands" | "nrBands" | "nrNsaBands" | "lteCell" | "nrCell" | "nrDisable" | "preference";
 const acceptedSteps = new WeakMap<WriteCheck, Set<LockPart>>();
 
 /** Track acknowledgements separately from attempted commands. Nothing about
@@ -143,6 +143,7 @@ export function partialBands(check: WriteCheck, before: DriverLockState, target:
   if (!after) return null;
   const requested: LockPart[] = target.keepLte ? [] : ["lteBands"];
   if (target.nr !== null) requested.push("nrBands", "nrNsaBands");
+  if (target.networkMode !== null && before.modeParts) requested.push("preference", "nrDisable");
   const left = confirmedSteps(check, before, target, after, requested);
   if (target.networkMode !== null && after.networkMode === target.networkMode && before.networkMode !== target.networkMode) {
     const updated = { ...(left ?? before), networkMode: target.networkMode };
@@ -177,6 +178,16 @@ export async function unfinishedUnlock(
     if (key === "nrBands") state.nrBands = [];
   }
   if (!done && after.networkMode === "auto") evidence.networkMode = "auto";
+  if (old.modeParts && after.modeParts) {
+    const attempted = acceptedSteps.get(check);
+    const parts = { ...old.modeParts };
+    if (attempted?.has("nrDisable") && after.modeParts.nrDisable === 0) parts.nrDisable = 0;
+    if (attempted?.has("preference") && after.modeParts.preference === "auto") parts.preference = "auto";
+    evidence.modeParts = parts;
+    if (parts.preference === after.modeParts.preference && parts.nrDisable === after.modeParts.nrDisable) {
+      evidence.networkMode = after.networkMode;
+    }
+  }
   const released: ("LTE" | "NR")[] = [];
   for (const rat of ["LTE", "NR"] as const) {
     const key = rat === "LTE" ? "lteCell" : "nrCell";
@@ -206,6 +217,16 @@ function confirmedSteps(
         left[key] = after[key];
         changed = true;
       }
+      continue;
+    }
+    if (key === "nrDisable" || key === "preference") {
+      const expected = key === "nrDisable" ? (target ? target.nrDisable : 0) : (target ? target.networkMode : "auto");
+      const actual = after.modeParts?.[key];
+      if (!left.modeParts || actual == null || actual !== expected || left.modeParts[key] === actual) continue;
+      left.modeParts = { ...left.modeParts, [key]: actual };
+      left.networkMode = left.modeParts.preference === after.modeParts?.preference && left.modeParts.nrDisable === after.modeParts.nrDisable
+        ? after.networkMode : null;
+      changed = true;
       continue;
     }
     const now = after[key], was = before[key];
@@ -261,7 +282,8 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
     const cell = saved[key];
     if (cell) cellFields[key] = cell.locked ? (["arfcn", "pci", "band", "scsKhz"] as const).filter(field => cell[field] != null) : [];
   }
-  return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields } };
+  return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields,
+    ...(saved.modeParts ? { modeParts: saved.modeParts } : {}) } };
 }
 
 type BandEvidence = NonNullable<PersistedLockState["bandReadback"]>;
@@ -277,7 +299,8 @@ export function delayedReleases(lock: PersistedLockState, reading: DriverLockSta
   if (pending.lte && sameBands("all", current.lteBands, current.supportedLte)) released.lte = true;
   if (pending.nr && sameBands("all", current.nrBands, current.supportedNr) &&
       (current.nrNsaBands === undefined || sameBands("all", current.nrNsaBands, current.supportedNrNsa))) released.nr = true;
-  if (pending.networkMode && current.networkMode === "auto") released.networkMode = true;
+  if (pending.networkMode && current.networkMode === "auto" &&
+      (!current.modeParts || current.modeParts.nrDisable === 0)) released.networkMode = true;
   return released;
 }
 
@@ -300,7 +323,20 @@ function completeEvidence(
     if (wanted != null) pending[key] = wanted;
     else if (!before?.[key]?.length && prior?.unconfirmed?.[key]) pending[key] = prior.unconfirmed[key];
   }
-  if (after?.networkMode == null) {
+  const parts = after?.modeParts ?? before?.modeParts ?? prior?.modeParts;
+  if (parts) {
+    const preference = before?.modeParts?.preference ?? prior?.modeParts?.preference ?? null;
+    const nrDisable = before?.modeParts?.nrDisable ?? prior?.modeParts?.nrDisable ?? null;
+    next.modeParts = {
+      preference: after?.modeParts?.preference ?? preference,
+      nrDisable: after?.modeParts?.nrDisable ?? nrDisable,
+    };
+    const wanted = target?.networkMode ?? (before?.modeParts?.preference == null ? prior?.unconfirmed?.modeParts?.preference : null);
+    const disable = target?.nrDisable ?? (before?.modeParts?.nrDisable == null ? prior?.unconfirmed?.modeParts?.nrDisable : null);
+    if (after?.modeParts?.preference == null && wanted != null) (pending.modeParts ??= {}).preference = wanted;
+    if (after?.modeParts?.nrDisable == null && disable != null) (pending.modeParts ??= {}).nrDisable = disable;
+  }
+  if (after?.networkMode == null && (after?.modeParts?.preference == null || after.modeParts.nrDisable == null)) {
     const original = before?.networkMode ?? prior?.networkMode;
     if (original != null) {
       next.networkMode = original;
@@ -396,7 +432,13 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
   }
   const saved = lock.bandReadback;
   if (!saved) return false;
-  if (!preserveMode && saved.networkMode !== null && current.networkMode === null) return true;
+  if (!preserveMode) {
+    if (saved.modeParts) {
+      for (const part of ["preference", "nrDisable"] as const) {
+        if ((saved.modeParts[part] != null || saved.unconfirmed?.modeParts?.[part] != null) && current.modeParts?.[part] == null) return true;
+      }
+    } else if (saved.networkMode !== null && current.networkMode === null) return true;
+  }
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
     if (saved[key]?.length && !current[key]?.length) return true;
   }
@@ -423,6 +465,15 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
     const pending = saved?.unconfirmed?.[key];
     if (pending && sameBands(pending, now, supported)) continue;
     if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
+  }
+  if (saved?.modeParts) {
+    // A half-applied form can have no single normalized mode. Compare
+    // the two readings directly, including a change behind AUTO or LTE.
+    return (["preference", "nrDisable"] as const).some(part => {
+      const actual = current.modeParts?.[part];
+      return actual != null && saved.modeParts?.[part] != null &&
+        actual !== saved.modeParts[part] && actual !== saved.unconfirmed?.modeParts?.[part];
+    });
   }
   return (!!saved || !!lock.cellLock) && current.networkMode !== null &&
     current.networkMode !== saved?.unconfirmed?.networkMode && current.networkMode !== (saved?.networkMode ?? "auto");
@@ -473,7 +524,9 @@ export function recordDriverEdit(
     ...current,
     ...(!submitted.keepLte ? { lteBands: null } : {}),
     ...(submitted.nr !== null ? { nrBands: null, nrNsaBands: null } : {}),
-    ...(submitted.networkMode !== null ? { networkMode: null } : {}),
+    ...(submitted.networkMode !== null ? { networkMode: null, ...(current.modeParts ? { modeParts: {
+      preference: null, nrDisable: submitted.nrDisable === undefined ? current.modeParts.nrDisable : null,
+    } } : {}) } : {}),
   } : current;
   if (!replaced && !bandsEdited(previous, untouched)) return;
   const lte = current.lteBands ?? "all";
@@ -569,7 +622,11 @@ export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, 
   const results: Array<boolean | null> = [sameBands(target.lte, after.lteBands, after.supportedLte)];
   if (target.nr !== null) results.push(sameBands(target.nr, after.nrBands, after.supportedNr));
   if (target.nrNsa != null) results.push(sameBands(target.nrNsa, after.nrNsaBands ?? null, after.supportedNrNsa));
-  if (target.networkMode !== null) results.push(after.networkMode === null ? null : after.networkMode === target.networkMode);
+  if (target.networkMode !== null) {
+    const preference = after.modeParts ? after.modeParts.preference : after.networkMode;
+    results.push(preference === null ? null : preference === target.networkMode);
+    if (target.nrDisable !== undefined) results.push(after.modeParts?.nrDisable == null ? null : after.modeParts.nrDisable === target.nrDisable);
+  }
   if (!results.includes(false)) rememberConfiguredBands(check, after);
   if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);
@@ -653,7 +710,10 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
     if (cell) results.push(!cell.locked);
     else if (expected?.has(rat)) results.push(null);
   }
-  if (opts.mode) results.push(after.networkMode === null ? null : after.networkMode === "auto");
+  if (opts.mode) {
+    results.push(after.networkMode === null ? null : after.networkMode === "auto");
+    if (after.modeParts) results.push(after.modeParts.nrDisable === null ? null : after.modeParts.nrDisable === 0);
+  }
   if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);
 }

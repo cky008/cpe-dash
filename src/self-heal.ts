@@ -82,7 +82,8 @@ function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): S
   const nrMask = first.nrMask ?? second?.nrMask;
   const nrNsaMask = first.nrNsaMask ?? second?.nrNsaMask;
   const networkMode = first.networkMode ?? second?.networkMode;
-  return { lteMask: first.lteMask ?? second?.lteMask ?? null, ...(nrMask === undefined ? {} : { nrMask }), ...(nrNsaMask === undefined ? {} : { nrNsaMask }), ...(networkMode === undefined ? {} : { networkMode }) };
+  const nrDisable = first.networkMode ? first.nrDisable : second?.nrDisable;
+  return { ...(nrDisable === undefined ? {} : { nrDisable }), lteMask: first.lteMask ?? second?.lteMask ?? null, ...(nrMask === undefined ? {} : { nrMask }), ...(nrNsaMask === undefined ? {} : { nrNsaMask }), ...(networkMode === undefined ? {} : { networkMode }) };
 }
 
 /** Never reimpose a restriction explicitly released while changing
@@ -102,6 +103,7 @@ function afterReleases(saved: SavedBandSetting | null, releases: ExperimentalLoc
     }
   }
   if (releases.networkMode) {
+    delete next.nrDisable;
     if (active?.networkMode) next.networkMode = "auto";
     else delete next.networkMode;
   }
@@ -454,7 +456,11 @@ export class WanSelfHeal {
         // A radio released and then restricted anew must use its *new*
         // baseline even while the other radio is still under observation.
         if (!prior.lte && change.guardedBands.lte) restore.lteMask = change.saved.lteMask;
-        if (!prior.networkMode && change.guardedBands.networkMode && change.saved.networkMode) restore.networkMode = change.saved.networkMode;
+        if (!prior.networkMode && change.guardedBands.networkMode && change.saved.networkMode) {
+          restore.networkMode = change.saved.networkMode;
+          if (change.saved.nrDisable === undefined) delete restore.nrDisable;
+          else restore.nrDisable = change.saved.nrDisable;
+        }
         if (!prior.nr && change.guardedBands.nr && change.saved.nrMask !== undefined) {
           restore.nrMask = change.saved.nrMask;
           if (change.saved.nrNsaMask !== undefined) restore.nrNsaMask = change.saved.nrNsaMask;
@@ -1223,13 +1229,14 @@ function isSavedNetworkMode(value: unknown): value is DriverNetworkMode {
 }
 
 /** A saved band setting as the watch record stores it, part by part beside the LTE mask (`null`: nothing to write back). */
-function savedSettingRecord(saved: SavedBandSetting | null): Pick<SelfHealLockWatchState, "restoreLteMask" | "restoreNrMask" | "restoreNrNsaMask" | "restoreNetworkMode"> {
+function savedSettingRecord(saved: SavedBandSetting | null): Pick<SelfHealLockWatchState, "restoreLteMask" | "restoreNrMask" | "restoreNrNsaMask" | "restoreNetworkMode" | "restoreNrDisable"> {
   if (saved === null) return { restoreLteMask: null };
   return {
     restoreLteMask: saved.lteMask,
     ...(saved.nrMask !== undefined ? { restoreNrMask: saved.nrMask } : {}),
     ...(saved.nrNsaMask !== undefined ? { restoreNrNsaMask: saved.nrNsaMask } : {}),
     ...(saved.networkMode !== undefined ? { restoreNetworkMode: saved.networkMode } : {}),
+    ...(saved.nrDisable !== undefined ? { restoreNrDisable: saved.nrDisable } : {}),
   };
 }
 
@@ -1257,6 +1264,11 @@ function savedSettingOf(record: SelfHealLockWatchState | null): SavedBandSetting
   if (mode !== undefined) {
     if (!isSavedNetworkMode(mode)) return null;
     saved.networkMode = mode;
+    const disable: unknown = record?.restoreNrDisable;
+    if (disable !== undefined) {
+      if (disable !== 0 && disable !== 1 && disable !== 2) return null;
+      saved.nrDisable = disable;
+    }
   }
   return saved;
 }
@@ -1271,6 +1283,7 @@ function sameWatchRecord(stored: SelfHealLockWatchState | null, next: SelfHealLo
     stored.restoreNrMask === next.restoreNrMask &&
     stored.restoreNrNsaMask === next.restoreNrNsaMask &&
     stored.restoreNetworkMode === next.restoreNetworkMode &&
+    stored.restoreNrDisable === next.restoreNrDisable &&
     stored.guardedBands === next.guardedBands &&
     stored.guardedCells === next.guardedCells &&
     stored.settledPeer === next.settledPeer &&

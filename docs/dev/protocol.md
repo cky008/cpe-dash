@@ -1134,6 +1134,12 @@ H155、H153、H158 不同固件的 4G 锁频写法不同。烽燧在加密的锁
 
 读回失败不会让已被路由器接受的写入算作失败；所有写入都不重试。验证：[`test/generic-writes.test.ts`](../../test/generic-writes.test.ts)（每种请求在严格 Mock 上的确切格式、回读一致与不一致、拒绝时只发一次）、[`test/experimental-gate.test.ts`](../../test/experimental-gate.test.ts)（经过闸门的完整写入、记录与告警）。
 
+#### 其他品牌的回退核对（模拟测试）
+
+后续单独解除频段或网络制式限制时，若一项回读缺失，烽燧保留这次请求中所有解除项。下次操作或回退时再核对。5G 同时有 SA 和 NSA 两份频段设置时，两份都要确认。最后只剩小区锁时，仅解除这次设置的小区。设备支持按频段或子载波间隔锁定时，还要核对这些参数。缺少必要读数时暂缓，发现人工改动时停止。
+
+OpenWrt 接移远模组时，网络制式可能需要依次写 `nr5g_disable_mode` 和 `mode_pref`。两项分别核对。若只确认了第一项，恢复前要重新读取两项，仍与上次观察一致才继续。已经恢复的设置不会在下一次恢复时重发。以上用模拟路由器核对，尚未在这些模组上实测。
+
 ### A.12 蜂窝设置的通用写入（v1.9.0；H168-383 上四项在真机上核对过）
 
 v1.9.0 给烽燧加了一组「蜂窝设置」（[`src/cellular.ts`](../../src/cellular.ts)，契约见 [`api.md`](api.md) 2.13）。它们是在 H168-383 验证之后才有的。H168-383 上只开放 2026-11-13 主人在场核对过的四项（数据漫游、网络制式、选网与搜网、清零流量统计；登记在 `VERIFIED_FEATURES`，[#3](https://github.com/cky008/cpe-dash/issues/3)），请求和下表相同（网络制式与选网按 A.12.1 的写法）；USSD 它自己报告关着（`ussd_enabled` 为 0，登记在 `UNSUPPORTED_FEATURES`），其余闸门记为「没有实现」，烽燧不向它发送。未验证的华为 HiLink 型号上，请求格式有记录的五项走通用实现（[`src/protocols/hilink/generic-writes.ts`](../../src/protocols/hilink/generic-writes.ts)），规则同 A.11：每次只发一次，同一会话回读，不重试。事实取自参考项目 `master@d2eb2af`、接口资料库（见 [`sources.md`](sources.md) 18.6）与 H168-383 自带的管理页脚本（18.9）；H165-383 上的搜网、手动与自动选网、清零流量统计也已由 [#71](https://github.com/cky008/cpe-dash/issues/71) 的真机报告确认。

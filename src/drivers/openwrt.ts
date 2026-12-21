@@ -38,6 +38,7 @@ import {
   QUECTEL_SELECTABLE,
   QUECTEL_MODE_LIST,
   quectelModeOf,
+  quectelModeParts,
   parseQuectelTemp,
   parseQuectelDataCounter,
   quectelCounterOf,
@@ -550,6 +551,10 @@ export class OpenwrtSession implements DriverSessionHandle {
     return parseQuectelNeighbours(neighRaw);
   }
 
+  nrDisableForMode(mode: DriverNetworkMode): 0 | 1 | 2 | null {
+    return this.#brand === "quectel" ? QUECTEL_MODES[mode].disable : null;
+  }
+
   async lockState(): Promise<DriverLockState> {
     this.#guard();
     if (!this.#identity) await this.initModem();
@@ -613,6 +618,7 @@ export class OpenwrtSession implements DriverSessionHandle {
 
     const nrNsaBands = nsaRaw ? (nsaCaps && nsaRaw === nsaCaps ? "all" : listToBands(nsaRaw)) : null;
     const mode = quectelModeOf(prefMode, prefDisable);
+    const { preference, nrDisable } = quectelModeParts(prefMode, prefDisable);
     const networkMode = mode === "auto" || mode === "lte" || mode === "nr_sa" || mode === "nr_nsa" ? mode : null;
 
     const lteCell: CellLockState | null = parseQuectelLteCellLock(lock4g);
@@ -631,6 +637,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       lteCell,
       nrCell,
       networkMode,
+      modeParts: { preference: preference === "wcdma" ? null : preference, nrDisable },
       supportedLte: listToBands(lteCaps ?? null),
       supportedNr: listToBands(nrCaps ?? null),
       nrNsaBands,
@@ -709,12 +716,21 @@ export class OpenwrtSession implements DriverSessionHandle {
       await send("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nsaList}`);
       acceptedLockStep(check, "nrNsaBands");
     }
+    const disable = target.networkMode === null ? null : target.nrDisable ?? QUECTEL_MODES[target.networkMode].disable;
     if (target.networkMode !== null) {
-      const mode = QUECTEL_MODES[target.networkMode];
-      if (mode.disable !== null) await send("AT+QNWPREFCFG/nr5g_disable_mode", `AT+QNWPREFCFG="nr5g_disable_mode",${mode.disable}`);
-      await send("AT+QNWPREFCFG/mode_pref", `AT+QNWPREFCFG="mode_pref",${mode.pref}`);
+      // Only a recovery has a fresh rechecked previous state here. Keep the
+      // original command order and skip each step already restored.
+      if (disable !== null && previous?.modeParts?.nrDisable !== disable) {
+        await send("AT+QNWPREFCFG/nr5g_disable_mode", `AT+QNWPREFCFG="nr5g_disable_mode",${disable}`);
+        acceptedLockStep(check, "nrDisable");
+      }
+      if (previous?.modeParts?.preference !== target.networkMode) {
+        await send("AT+QNWPREFCFG/mode_pref", `AT+QNWPREFCFG="mode_pref",${QUECTEL_MODES[target.networkMode].pref}`);
+        acceptedLockStep(check, "preference");
+      }
     }
-    settleBandLock(check, { lte, nr, nrNsa: nsa, networkMode: target.networkMode }, await this.lockState().catch(() => null));
+    settleBandLock(check, { lte, nr, nrNsa: nsa, networkMode: target.networkMode,
+      ...(disable === null ? {} : { nrDisable: disable }) }, await this.lockState().catch(() => null));
   }
 
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
@@ -825,9 +841,15 @@ export class OpenwrtSession implements DriverSessionHandle {
       await clear("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nsaCaps}`);
       acceptedLockStep(check, "nrNsaBands");
     }
-    if (canResetMode()) await clear("AT+QNWPREFCFG/nr5g_disable_mode", 'AT+QNWPREFCFG="nr5g_disable_mode",0');
+    if (canResetMode() && previous?.modeParts?.nrDisable !== 0) {
+      await clear("AT+QNWPREFCFG/nr5g_disable_mode", 'AT+QNWPREFCFG="nr5g_disable_mode",0');
+      acceptedLockStep(check, "nrDisable");
+    }
     const resetMode = canResetMode();
-    if (resetMode) await clear("AT+QNWPREFCFG/mode_pref", 'AT+QNWPREFCFG="mode_pref",AUTO');
+    if (resetMode && previous?.modeParts?.preference !== "auto") {
+      await clear("AT+QNWPREFCFG/mode_pref", 'AT+QNWPREFCFG="mode_pref",AUTO');
+      acceptedLockStep(check, "preference");
+    }
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
   }
 

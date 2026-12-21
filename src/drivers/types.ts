@@ -1,7 +1,7 @@
 import type { ApnChoice, ApnRestore, ApnView, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../cellular.ts";
 import type { AntennaModeName, WcdmaSignal } from "../cpe-domain.ts";
 import type { WriteCheck } from "../device-access.ts";
-import type { CellLockState, DriverCarrier, DriverCell, DriverNeighbour, DriverNetworkMode, DriverRat, DriverTraffic, ServingMode, SubcarrierSpacingKhz } from "../protocols/readings.ts";
+import type { CellLockState, DriverCarrier, DriverCell, DriverNeighbour, DriverModeParts, DriverNetworkMode, DriverRat, DriverTraffic, ServingMode, SubcarrierSpacingKhz } from "../protocols/readings.ts";
 import type { LoginScheme } from "../device-profile.ts";
 import type { DriverFamily } from "../router-family.ts";
 import type { RouterStatusSnapshot, TemperatureSensor } from "../router-status.ts";
@@ -67,6 +67,7 @@ export interface DriverLockState {
   lteCell: CellLockState | null;
   nrCell: CellLockState | null;
   networkMode: DriverNetworkMode | null;
+  modeParts?: DriverModeParts;
   /** Bands the router offers, when it names them. */
   supportedLte: number[] | null;
   supportedNr: number[] | null;
@@ -85,6 +86,7 @@ export interface DriverRestore {
 
 export interface DriverBandLockTarget {
   restore?: DriverRestore;
+  nrDisable?: 0 | 1 | 2;
   /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */
   keepLte?: boolean;
   /** Undefined follows the NR command, null preserves NSA during a partial restore. */
@@ -272,6 +274,7 @@ export interface DriverSession {
   readonly singleCellSlot?: boolean;
   /** A band-only command cannot release either radio's configured cell. */
   readonly independentBands?: boolean;
+  nrDisableForMode?(mode: DriverNetworkMode): 0 | 1 | 2 | null;
   setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void>;
   setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void>;
   /**

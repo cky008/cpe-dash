@@ -109,6 +109,13 @@ export type CellLockState =
 /** The network modes a band lock may switch to (each family offers some, `ROUTER_FAMILY_FACTS`). */
 export type DriverNetworkMode = "auto" | "lte" | "nr_sa" | "nr_nsa";
 
+/** Some modems write the access preference and the NR selection
+ * separately. Either observation can be missing or only partly applied. */
+export interface DriverModeParts {
+  preference: DriverNetworkMode | null;
+  nrDisable: 0 | 1 | 2 | null;
+}
+
 export type SubcarrierSpacingKhz = 15 | 30 | 60 | 120 | 240;
 
 /** An empty cell, for drivers to fill in. */

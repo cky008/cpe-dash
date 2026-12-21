@@ -454,7 +454,12 @@ export class DriverRouterSession implements RouterSession {
     }
     const lte = target.lte ?? before?.lteBands ?? "all";
     const saved = savedBandSetting(target, before, !!previous.cellLock);
-    const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode };
+    const nrDisable = target.networkMode && this.#session.nrDisableForMode?.(target.networkMode);
+    if (nrDisable != null && before?.modeParts?.nrDisable == null) {
+      throw new CpeControlValidationError("Cannot confirm the module's NR preference. Nothing was written.");
+    }
+    const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode,
+      ...(nrDisable == null ? {} : { nrDisable }) };
     const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") &&
       (target.networkMode === null || target.networkMode === "auto");
     const earlier = changed.previousChanged ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
@@ -483,7 +488,9 @@ export class DriverRouterSession implements RouterSession {
       const lteChanged = !sameBands(left.lteBands, before.lteBands, left.supportedLte);
       const nsaChanged = left.nrNsaBands && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa);
       const nrChanged = (left.nrBands && !sameBands(left.nrBands, before.nrBands, left.supportedNr)) || nsaChanged;
-      const mode = left.networkMode === before.networkMode ? null : left.networkMode;
+      const stepChanged = left.modeParts && before.modeParts &&
+        (left.modeParts.preference !== before.modeParts.preference || left.modeParts.nrDisable !== before.modeParts.nrDisable);
+      const mode = stepChanged ? target.networkMode : left.networkMode === before.networkMode ? null : left.networkMode;
       if (!lteChanged && !nrChanged && !mode) return;
       const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: mode };
       // SA and NSA share a single pending bit. Never retire it while one
@@ -492,6 +499,9 @@ export class DriverRouterSession implements RouterSession {
         (left.nrNsaBands === undefined || sameBands("all", left.nrNsaBands, left.supportedNrNsa));
       const nr = nrChanged && (target.nr !== "all" || nrFree) ? target.nr : null;
       const guardedBands = bandRestrictions(pending, { lte: lteChanged ? target.lte : null, nr, networkMode: mode }, true, before);
+      if (stepChanged && (left.networkMode !== target.networkMode || left.modeParts?.nrDisable !== requested.nrDisable)) {
+        guardedBands.networkMode = true;
+      }
       const state = withCell(driverBandLockState(applied, left, write.check), guardedBands, accepted);
       const relaxed = !Object.keys(guardedBands).length;
       return { state, guardedBands, releasedBands, saved: savedBandSetting(applied, before, true), experimental: true, ...changed, ...retainedAfterEdit(state),
@@ -783,6 +793,12 @@ export class DriverRouterSession implements RouterSession {
             mode: next ? "cell_lock" : "band_lock",
             cellLock: next,
           }, remaining);
+          if (error instanceof PartialRollbackConflict && left.modeParts && current.modeParts &&
+              (left.modeParts.nrDisable !== current.modeParts.nrDisable) !== (left.modeParts.preference !== current.modeParts.preference)) {
+            // Just one step is verified. Only a later, separately checked
+            // session can finish the other, without replaying this one.
+            throw new Error("The module only confirmed one of the two network mode settings.");
+          }
         }
         throw error;
       }
@@ -936,6 +952,7 @@ function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState
   if (target.networkMode !== null) {
     if (before.networkMode === null) return null;
     saved.networkMode = before.networkMode;
+    if (before.modeParts?.nrDisable != null) saved.nrDisable = before.modeParts.nrDisable;
   }
   return saved;
 }
@@ -972,7 +989,9 @@ function remainingBands(saved: DriverBandLockTarget, current: DriverLockState | 
   const keepNsa = nsa != null && sameBands(nsa, current.nrNsaBands ?? null, current.supportedNrNsa) === true;
   return { lte: saved.lte, keepLte, nr: keepNr ? null : saved.nr,
     ...(nsa === undefined ? {} : { nrNsa: keepNsa ? null : nsa }),
-    networkMode: current.networkMode === saved.networkMode ? null : saved.networkMode };
+    ...(saved.nrDisable === undefined ? {} : { nrDisable: saved.nrDisable }),
+    networkMode: current.networkMode === saved.networkMode &&
+      (saved.nrDisable === undefined || current.modeParts?.nrDisable === saved.nrDisable) ? null : saved.networkMode };
 }
 
 /** A saved band setting as the lock that writes it back; `null` when a part of it reads as no bands (then every lock is taken off). */
@@ -985,7 +1004,8 @@ function bandLockOfSaved(saved: SavedBandSetting): DriverBandLockTarget | null {
     nr = saved.nrMask === "all" ? "all" : hexToBands(saved.nrMask);
     if (nr === null || nr.length === 0) return null;
   }
-  const result: DriverBandLockTarget = { lte, nr, networkMode: saved.networkMode ?? null };
+  const result: DriverBandLockTarget = { lte, nr, networkMode: saved.networkMode ?? null,
+    ...(saved.nrDisable === undefined ? {} : { nrDisable: saved.nrDisable }) };
   if (saved.nrNsaMask !== undefined) {
     const nsa = saved.nrNsaMask === "all" ? "all" : hexToBands(saved.nrNsaMask);
     if (nr === null || !nsa?.length) return null;

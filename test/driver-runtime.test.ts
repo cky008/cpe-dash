@@ -2574,6 +2574,170 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   }
 
+  for (const [pref, disable] of [["AUTO", "0"], ["LTE:NR5G", "1"], ["LTE", "1"]] as const) {
+    for (const point of ["initial", "restore"] as const) for (const outcome of ["rejected", "ignored"] as const) {
+      for (const restart of [false, true]) for (const band of ["3", "1:3:7"] as const) {
+        it(`recovers a split mode write (${pref}, ${point} ${outcome}, restart ${restart}, LTE ${band})`, async () => {
+          const dir = tempDir("fengsui-mode-parts-");
+          let fail = point === "initial";
+          let failed = false;
+          const refuseCommand = (s: string) => {
+            if (!fail || outcome !== "rejected" || !s.startsWith('AT+QNWPREFCFG="mode_pref",')) return false;
+            failed = true;
+            return true;
+          };
+          let fx = runtimeFixture({ dir, refuseCommand });
+          let clock = Date.now();
+          const alerts: string[] = [];
+          const recoveryService = () => {
+            fx.core.scheduler.on("alert", (a: AlertEventRecord) => alerts.push(a.code));
+            const heal = new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+              lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+            fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+            return heal;
+          };
+          let heal = recoveryService();
+          try {
+            fx.state.lteBand = band;
+            fx.state.nrDisableMode = disable;
+            let stored: string = pref;
+            Object.defineProperty(fx.state, "modePref", {
+              configurable: true, get: () => stored, set: (s: string) => {
+                if (fail && outcome === "ignored") failed = true;
+                else stored = s;
+              },
+            });
+            const apply = fx.core.controls.lockBands({ lteBands: [3], networkMode: "08" });
+            if (point === "initial" && outcome === "rejected") await assert.rejects(apply);
+            else await apply;
+            const lock = fx.core.controls.getPersistedLockState();
+            assert.equal(fx.state.nrDisableMode, "2");
+            const down = async (minutes: number) => {
+              fx.state.serving = "none";
+              const snap = await fx.core.monitor.refreshTelemetry({ ignoreCooldown: true });
+              assert.ok(snap);
+              clock = Date.parse(lock.updatedAtIso) + minutes * 60_000;
+              await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+            };
+            if (point === "restore") {
+              fail = true;
+              await down(3);
+              assert.ok(!alerts.includes("LOCK_ROLLED_BACK"));
+            }
+            assert.ok(failed);
+            fail = false;
+            assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, false);
+            if (restart) {
+              const { lteBand, modePref, nrDisableMode } = fx.state;
+              await heal.stop();
+              await fx.cleanup(true);
+              fx = runtimeFixture({ dir });
+              Object.assign(fx.state, { lteBand, modePref, nrDisableMode, serving: "none" });
+              await fx.core.monitor.refreshTelemetry();
+              heal = recoveryService();
+              heal.start();
+            }
+            const start = fx.state.executedCommands.length;
+            await down(point === "initial" ? 3 : 10);
+            assert.deepEqual([fx.state.modePref, fx.state.nrDisableMode, fx.state.lteBand], [pref, disable, band]);
+            assert.ok(alerts.includes("LOCK_ROLLED_BACK"));
+            const resumed = fx.state.executedCommands.slice(start).filter(s => /^AT\+QNWPREFCFG="(?:mode_pref|nr5g_disable_mode)",/.test(s));
+            assert.deepEqual(resumed, [point === "initial" ? `AT+QNWPREFCFG="nr5g_disable_mode",${disable}` : `AT+QNWPREFCFG="mode_pref",${pref}`]);
+          } finally { await heal.stop(); await fx.cleanup(); }
+        });
+      }
+    }
+  }
+
+  for (const failed of [false, true]) for (const owner of ["preference", "disable", "missing", "none"] as const) {
+    it(`rechecks both parts before mode recovery (partial ${failed}, ${owner})`, async () => {
+      let refuse = failed, blind = false;
+      const fx = runtimeFixture({ refuseCommand: s => (refuse && s.startsWith('AT+QNWPREFCFG="mode_pref",')) ||
+        (blind && s === 'AT+QNWPREFCFG="nr5g_disable_mode"') });
+      try {
+        const net = safetyNet(fx);
+        const apply = fx.core.controls.lockBands({ lteBands: [3], networkMode: "08" });
+        if (failed) await assert.rejects(apply);
+        else await apply;
+        refuse = false;
+        const lock = fx.core.controls.getPersistedLockState();
+        if (owner === "preference") fx.state.modePref = "LTE";
+        if (owner === "disable") fx.state.nrDisableMode = "1";
+        blind = owner === "missing";
+        const start = fx.state.executedCommands.length;
+        await net.downAfter(lock, 3);
+        if (owner !== "none") {
+          assert.ok(!fx.state.executedCommands.slice(start).some(cmd => /^AT\+QNWPREFCFG="[^"]+",/.test(cmd)));
+          assert.equal(net.rolledBack(), "");
+          if (!blind) return;
+          blind = false;
+          await net.downAfter(lock, 10);
+        }
+        assert.ok(net.rolledBack());
+        assert.deepEqual([fx.state.lteBand, fx.state.modePref, fx.state.nrDisableMode], ["1:3:7", "AUTO", "0"]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const point of ["initial", "restore"] as const) {
+    for (const [pref, disable] of [["AUTO", "0"], ["LTE:NR5G", "1"], ["LTE", "1"]] as const) {
+      it(`checks an ignored first mode step (${point}, ${pref})`, async () => {
+        const fx = runtimeFixture();
+        try {
+          const net = safetyNet(fx);
+          let ignore = point === "initial";
+          let stored: string = disable;
+          fx.state.modePref = pref;
+          Object.defineProperty(fx.state, "nrDisableMode", {
+            configurable: true, get: () => stored, set: (s: string) => { if (!ignore) stored = s; },
+          });
+          const lock = await fx.core.controls.lockBands({ lteBands: [3], networkMode: "08" });
+          if (point === "restore") {
+            ignore = true;
+            await net.downAfter(lock, 3);
+            assert.equal(net.rolledBack(), "");
+          }
+          ignore = false;
+          const start = fx.state.executedCommands.length;
+          await net.downAfter(lock, point === "initial" ? 3 : 10);
+          assert.deepEqual([fx.state.modePref, stored, fx.state.lteBand], [pref, disable, "1:3:7"]);
+          assert.ok(net.rolledBack());
+          const resumed = fx.state.executedCommands.slice(start).filter(s => /^AT\+QNWPREFCFG="(?:mode_pref|nr5g_disable_mode)",/.test(s));
+          assert.deepEqual(resumed, [point === "initial" ? `AT+QNWPREFCFG="mode_pref",${pref}` : `AT+QNWPREFCFG="nr5g_disable_mode",${disable}`]);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const manual of [true, false]) for (const owner of [true, false]) {
+    it(`tracks the NR step after a partial full release (manual ${manual}, owner ${owner})`, async () => {
+      let refuse = false;
+      const fx = runtimeFixture({ refuseCommand: s => refuse && s === 'AT+QNWPREFCFG="mode_pref",AUTO' });
+      try {
+        const net = safetyNet(fx);
+        const { controls } = fx.core;
+        await controls.lockBands({ lteBands: [3], networkMode: "08" });
+        refuse = true;
+        if (manual) await controls.unlockAllLocks();
+        else await assert.rejects(controls.lockBands({ lteBands: "all", networkMode: "00" }));
+        refuse = false;
+        const lock = controls.getPersistedLockState();
+        assert.equal(fx.state.modePref, "NR5G");
+        assert.equal(fx.state.nrDisableMode, "0");
+        if (owner) fx.state.nrDisableMode = "1";
+        const start = fx.state.executedCommands.length;
+        await net.downAfter(lock, 3);
+        if (owner) {
+          assert.ok(!fx.state.executedCommands.slice(start).some(cmd => /^AT\+QNWPREFCFG="[^"]+",/.test(cmd)));
+          assert.equal(net.rolledBack(), "");
+        } else {
+          assert.equal(fx.state.modePref, "AUTO");
+          assert.ok(net.rolledBack());
+        }
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   for (const mode of ["NR5G", "LTE:NR5G"] as const) {
     for (const when of ["first", "rollback"] as const) {
       if (mode === "LTE:NR5G" && when === "rollback") continue;

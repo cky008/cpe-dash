@@ -167,6 +167,7 @@ export interface SavedBandSetting {
   /** Modems with separate SA and NSA preferences can have different baselines. */
   nrNsaMask?: string;
   networkMode?: DriverNetworkMode;
+  nrDisable?: 0 | 1 | 2;
 }
 
 export interface RollbackRequest {

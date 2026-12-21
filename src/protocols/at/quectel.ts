@@ -348,7 +348,7 @@ export function parseQuectelRsrp(text: string): Array<number | null> | null {
 }
 
 /** `mode_pref` and `nr5g_disable_mode` of each network mode (`disable: null`: left as it is). */
-export const QUECTEL_MODES: Readonly<Record<DriverNetworkMode, { pref: string; disable: number | null }>> = {
+export const QUECTEL_MODES: Readonly<Record<DriverNetworkMode, { pref: string; disable: 0 | 1 | 2 | null }>> = {
   auto: { pref: "AUTO", disable: 0 },
   nr_sa: { pref: "NR5G", disable: 2 },
   nr_nsa: { pref: "LTE:NR5G", disable: 1 },
@@ -364,15 +364,19 @@ export const QUECTEL_MODE_LIST: ReadonlyArray<NetworkMode> = ["auto", "nr_sa", "
  * The mode a Quectel module is set to: the exact `mode_pref` value, with `nr5g_disable_mode` telling
  * 5G standalone from 5G with a 4G anchor (`null`: a value the notes do not list).
  */
+export function quectelModeParts(prefMode: string, prefDisable: string) {
+  const pref = /\+QNWPREFCFG:[ \t]*"mode_pref"[ \t]*,[ \t]*([A-Z0-9:]{1,32})[ \t]*(?=\r?\n|$)/i.exec(prefMode)?.[1]?.toUpperCase();
+  const raw = /\+QNWPREFCFG:[ \t]*"nr5g_disable_mode"[ \t]*,[ \t]*([012])[ \t]*(?=\r?\n|$)/i.exec(prefDisable)?.[1];
+  const preference: NetworkMode | null = pref === "AUTO" ? "auto" : pref === "LTE" ? "lte" : pref === "WCDMA" ? "wcdma"
+    : pref === "NR5G" ? "nr_sa" : pref === "LTE:NR5G" ? "nr_nsa" : null;
+  const nrDisable: 0 | 1 | 2 | null = raw === "0" ? 0 : raw === "1" ? 1 : raw === "2" ? 2 : null;
+  return { preference, nrDisable };
+}
+
 export function quectelModeOf(prefMode: string, prefDisable: string): NetworkMode | null {
-  const pref = /\+QNWPREFCFG:\s*"mode_pref"\s*,\s*([A-Z0-9:]{1,32})/i.exec(prefMode)?.[1]?.toUpperCase();
-  const disable = /\+QNWPREFCFG:\s*"nr5g_disable_mode"\s*,\s*(\d)/i.exec(prefDisable)?.[1];
-  if (pref === "AUTO") return "auto";
-  if (pref === "WCDMA") return "wcdma";
-  if (pref === "LTE") return "lte";
-  if (pref === "NR5G") return disable === "2" ? "nr_sa" : null;
-  if (pref === "LTE:NR5G") return disable === "1" ? "nr_nsa" : null;
-  return null;
+  const { preference, nrDisable } = quectelModeParts(prefMode, prefDisable);
+  if (preference === "nr_sa" && nrDisable !== 2 || preference === "nr_nsa" && nrDisable !== 1) return null;
+  return preference;
 }
 
 export function parseQuectelTemp(text: string): number | null {
