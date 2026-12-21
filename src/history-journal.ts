@@ -529,7 +529,11 @@ function recordCarriers(d: HistoryDay, s: GlobalTelemetrySnapshot): void {
   };
   record("LTE", rf.lteRsrpDbm, rf.lteRsrqDb, rf.lteSinrDb, rf.lteRssiDbm);
   // On EN-DC the first NR cell is also the NR leg of the primary link.
-  const leg = measuredMode(rf) === "NSA" ? rf.nrScc[0] : null;
+  const mode = measuredMode(rf);
+  const first = rf.nrScc[0];
+  const fallback = mode === null && first && first.rsrpDbm === rf.nrRsrpDbm &&
+    first.rsrqDb === rf.nrRsrqDb && first.sinrDb === rf.nrSinrDb;
+  const leg = mode === "NSA" || fallback ? first : null;
   record("NR", rf.nrRsrpDbm ?? leg?.rsrpDbm ?? null, rf.nrRsrqDb ?? leg?.rsrqDb ?? null, rf.nrSinrDb ?? leg?.sinrDb ?? null, leg?.rssiDbm ?? null);
   for (const list of [rf.lteScc, rf.nrScc]) for (const [i,c] of list.entries()) {
     if (c === leg) continue;

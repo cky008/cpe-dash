@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
-import { driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
+import { parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
+import { CounterRates, driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import type { DriverTraffic } from "../src/protocols/readings.ts";
@@ -160,6 +162,49 @@ describe("calendar history from observed samples", () => {
     const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
     assert.deepEqual(data.traffic?.cycles.map(c => c.bytes), ["1000", "2020"]);
     assert.equal(data.traffic?.total.bytes, 20);
+  });
+
+  it("never fills a missing FiberHome direction with zero before comparing daily totals", () => {
+    for (const field of ["todayRxBytes", "todayTxBytes"]) {
+      const ring = new TimeSeriesRingBuffer();
+      const push = (at: number, values: Record<string, string>) => {
+        const { telemetry } = parseFiberhomeTelemetry({ WorkMode: "LTE", ...values });
+        ring.recordTelemetry(driverTelemetrySnapshot(telemetry, at));
+      };
+      push(T, { [field]: "100" });
+      push(T + 5000, { todayRxBytes: "110", todayTxBytes: "500000" });
+      push(T + 10000, { todayRxBytes: "125", todayTxBytes: "500000" });
+      const now = T + 10000;
+      const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+      assert.equal(data.traffic?.total.bytes, 15);
+    }
+  });
+
+  it("resets derived speed before an identifier or model change can set a false annual peak", () => {
+    for (const byModel of [false, true]) {
+      const rates = new CounterRates();
+      const ring = new TimeSeriesRingBuffer();
+      const push = (at: number, identity: string, value: bigint | null) => {
+        const { telemetry } = parseFiberhomeTelemetry({ WorkMode: "LTE" });
+        telemetry.model = byModel ? identity : "Fixture";
+        telemetry.ids = { imei: byModel ? null : identity };
+        telemetry.traffic = value === null ? null : { downloadBytesPerSec: null, uploadBytesPerSec: null, totalDownloadBytes: value, totalUploadBytes: 0n,
+          sessionDownloadBytes: null, sessionUploadBytes: null, sessionSeconds: null,
+          monthDownloadBytes: null, monthUploadBytes: null, monthTotalBytes: null, monthSeconds: null };
+        const reading = rates.apply(telemetry, at);
+        ring.recordTelemetry(driverTelemetrySnapshot(reading, at));
+        return reading.traffic?.downloadBytesPerSec;
+      };
+      push(T, "test-modem-a", 1000n);
+      assert.equal(push(T + 5000, "test-modem-b", 1000001000n), null);
+      assert.equal(push(T + 10000, "test-modem-b", 1000001010n), 2);
+      push(T + 15000, "test-modem-c", null);
+      assert.equal(push(T + 20000, "", 2000001000n), null);
+      const now = T + 20000;
+      const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+      assert.equal(data.traffic?.dl?.max, 16);
+      assert.doesNotMatch(JSON.stringify(data), /test-modem/);
+    }
   });
 
   it("does not bridge two modems of the same model or keep their identifiers in history", () => {
@@ -326,6 +371,43 @@ describe("calendar history from observed samples", () => {
     assert.equal(day.router?.memory?.max, 57);
     assert.equal(day.sensors?.[0]?.temperature.max, 25);
     assert.doesNotMatch(JSON.stringify(day), /192\.0\.2|198\.51\.100|Example|00102/);
+  });
+
+  it("leaves an ambiguous NR-only reading unclassified and does not count the fallback carrier twice", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    for (const at of [T, T + 5000]) {
+      const row = sample(at);
+      row.rf = parseRfSignalSnapshot({
+        signalXml: "<response><rsrp>--</rsrp></response>",
+        plmnXml: "<response><Rat>7</Rat></response>",
+        secCellXml: "<response><nrseccell_list>650000,N78,100MHz,211,-93dBm,-10dB,-70dBm,8dB;</nrseccell_list></response>",
+      });
+      journal.telemetry(row);
+    }
+    const day = journal.days(T + 5000)[0]!;
+    assert.equal(day.signal?.modeMs, undefined);
+    assert.deepEqual(day.carriers?.map(c => [c.name, c.rsrp?.count]), [["NR", 2]]);
+  });
+
+  it("recognizes an LTE anchor and counts the first NR leg once even if one signal is missing", () => {
+    for (const missing of ["LTE", "NR"]) {
+      const { journal } = new TimeSeriesRingBuffer();
+      for (const at of [T, T + 5000]) {
+        const row = sample(at);
+        row.rf = parseRfSignalSnapshot({
+          signalXml: "<response><bandInfo>B1</bandInfo><pci>142</pci><earfcn>DL:300</earfcn>" +
+            "<band>20MHz@300(B1) + 100MHz@650000(N78)</band><rsrp>" + (missing === "LTE" ? "--" : "-87dBm") + "</rsrp><rsrq>-10dB</rsrq></response>",
+          plmnXml: "<response><Rat>7</Rat></response>",
+          secCellXml: "<response><nrseccell_list>650000,N78,100MHz,211," + (missing === "NR" ? "--" : "-93dBm") + ",-10dB,-70dBm,8dB;</nrseccell_list></response>",
+        });
+        journal.telemetry(row);
+      }
+      const day = journal.days(T + 5000)[0]!;
+      assert.deepEqual(day.signal?.modeMs, { NSA: 5000 });
+      assert.deepEqual(day.carriers?.map(c => c.name), ["LTE", "NR"]);
+      assert.equal(day.carriers?.[1]?.rsrp?.count, missing === "NR" ? undefined : 2);
+      assert.equal(day.carriers?.[1]?.rsrq?.count, 2);
+    }
   });
 
   it("records only known carrier fields, RAT and carrier durations, unique neighbours and cell switches", () => {

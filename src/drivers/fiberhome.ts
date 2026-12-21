@@ -575,9 +575,9 @@ function nbrList(raw: Record<string, unknown>, key: string): string[] {
   return (textOf(raw[key]) ?? "").split(",").slice(0, 64).map((s) => s.trim());
 }
 
-/** Today's traffic both ways (`todayRxBytes` + `todayTxBytes`), from whichever the router names. */
+/** Today's traffic requires both directions (`todayRxBytes` + `todayTxBytes`). */
 function todayOf(down: bigint | null, up: bigint | null): bigint | null {
-  return down === null && up === null ? null : (down ?? 0n) + (up ?? 0n);
+  return down === null || up === null ? null : down + up;
 }
 
 /** SINR with the router's "no value" readings (−30, −20 dB) left out. */

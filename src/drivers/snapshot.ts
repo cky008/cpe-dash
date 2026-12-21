@@ -279,13 +279,16 @@ export function driverNeighbourSnapshot(list: ReadonlyArray<DriverNeighbour>, no
  * (a redial reset it) or a gap over ten minutes gives no rate rather than a wrong one.
  */
 export class CounterRates {
-  #last: { atMs: number; down: bigint; up: bigint; source: string | undefined } | null = null;
+  #last: { atMs: number; down: bigint; up: bigint; source: string | undefined; model: string | null; modem: string } | null = null;
 
   apply(t: DriverTelemetry, nowMs: number): DriverTelemetry {
+    // Drop the baseline before looking at counters. A new modem's first poll can lack traffic.
+    const modem = t.ids?.imei ?? "";
+    if (this.#last && (t.model !== this.#last.model || modem !== this.#last.modem)) this.reset();
     const traffic = t.traffic;
     if (!traffic || traffic.totalDownloadBytes === null || traffic.totalUploadBytes === null) return t;
     const previous = this.#last;
-    this.#last = { atMs: nowMs, down: traffic.totalDownloadBytes, up: traffic.totalUploadBytes, source: traffic.counterSource };
+    this.#last = { atMs: nowMs, down: traffic.totalDownloadBytes, up: traffic.totalUploadBytes, source: traffic.counterSource, model: t.model, modem };
     // Another counter than last time (the module moved between 4G and 5G): its totals are not comparable
     if (traffic.downloadBytesPerSec !== null || traffic.uploadBytesPerSec !== null || previous === null || previous.source !== traffic.counterSource) return t;
     const elapsedMs = nowMs - previous.atMs;

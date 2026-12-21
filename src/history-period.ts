@@ -186,8 +186,13 @@ export function track(prev: Extremes | undefined, value: number, time: number): 
 
 export function measuredMode(rf: RfSignalSnapshot): MeasuredMode | null {
   if (rf.ratCode === "SA" || rf.ratCode === "NSA" || rf.ratCode === "LTE" || rf.ratCode === "WCDMA") return rf.ratCode;
-  if (rf.nrRsrpDbm !== null) return rf.lteRsrpDbm !== null ? "NSA" : "SA";
-  if (rf.lteRsrpDbm !== null) return "LTE";
+  // Numeric RATs alone do not distinguish standalone NR from an LTE anchor plus NR.
+  // A carrier remains evidence of the link when the modem omits its power reading.
+  const lte = /^B\d+$/i.test(rf.pccBand) || rf.caCarriers.some(c => c.rat === "LTE") || rf.lteScc.length > 0 || rf.lteRsrpDbm !== null;
+  const primaryNr = /^N\d+$/i.test(rf.pccBand) || rf.caCarriers[0]?.rat === "NR";
+  const nr = primaryNr || rf.caCarriers.some(c => c.rat === "NR") || rf.nrScc.length > 0 || rf.nrRsrpDbm !== null;
+  if (lte) return nr ? "NSA" : "LTE";
+  if (primaryNr) return "SA";
   return rf.wcdma ? "WCDMA" : null;
 }
 
