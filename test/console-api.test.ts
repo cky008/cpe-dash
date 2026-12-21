@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { AccessTimers } from "../src/access-timers.ts";
 import { calendarDate, dayStart, hourStart } from "../src/history-period.ts";
 import type { YearReportResponse } from "../src/api-contract.ts";
 import { historyPreset, HOUR, DAY, type HistoryReview } from "../src/history-retention.ts";
@@ -401,6 +402,57 @@ describe("console-owned access schedules", () => {
         assert.equal(fx.stack.stateStore.getState().accessTimers.jobs.length, 0);
       } finally { await fx.cleanup(); }
     }
+  });
+
+  it("reserves the restore slot even for a manual add queued while a weekly change is reading hosts", async () => {
+    let entered!: () => void;
+    const reading = new Promise<void>(resolve => { entered = resolve; });
+    let changing = false;
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+      fault: (p, method) => {
+        if (p === "/api/system/HostInfo" && method === "GET") {
+          if (changing) entered();
+          return { body: hostList };
+        }
+      },
+    });
+    try {
+      const { monitor, controls, stateStore } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const f = fx.cpe.router.macFilter;
+      f.enable = "1";
+      f.status = "1";
+      f.maxEntries = 2;
+      f.ssids[0]!.allow = [[macAddress, "Example"], ["00:00:5E:00:53:04", "Desk"]];
+      let now = new Date(2026, 0, 5, 21).getTime(); // Monday
+      const timers = new AccessTimers({
+        stateStore, now: () => now, connection: () => ({ key: "a".repeat(64), available: true }),
+        prepareSchedule: work => controls.prepareAccessSchedule(work),
+        readAccess: () => monitor.refreshAccessControl({ ignoreCooldown: true }),
+        readHosts: async () => (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts ?? null,
+        apply: (_, change, ctx) => {
+          changing = true;
+          return controls.setWifiAccess(change, ctx);
+        },
+        notify: () => {},
+      });
+      await timers.change({ action: "create", layer: "wifi", macAddress, policy: "allow",
+        timing: { kind: "bedtime", weekMask: "1000000", startTime: "22:30", endTime: "06:00" } }, "192.168.8.40");
+      now = new Date(2026, 0, 5, 22, 30).getTime();
+      const start = timers.tick();
+      await Promise.race([reading, start]);
+      assert.equal(stateStore.getState().accessTimers.jobs[0]?.pending, false);
+      assert.equal(fx.cpe.stats.writes.length, 0);
+      const edit = controls.setWifiAccess({ kind: "entries", add: [{ macAddress: "00:00:5E:00:53:05", name: "Tablet" }] },
+        { requesterIp: "192.168.8.40", confirm: true });
+      await Promise.all([start, assert.rejects(edit, /restore scheduled entries/)]);
+      assert.equal(fx.cpe.isWifiBlocked(macAddress), true);
+      now = new Date(2026, 0, 6, 7).getTime();
+      await timers.tick();
+      assert.equal(fx.cpe.isWifiBlocked(macAddress), false);
+      assert.equal(fx.cpe.stats.writes.length, 2);
+    } finally { await fx.cleanup(); }
   });
 
   it("checks restore slots against the capacity returned inside the second timer's write session", async () => {

@@ -267,7 +267,7 @@ export class CpeControlService {
   }
 
   #listContext(layer: "wifi" | "firewall", ctx: AccessRequestContext): AccessRequestContext {
-    return { ...ctx, restoreSlots: restoreSlots(this.stateStore.getState().accessTimers.jobs, layer, ctx.schedule?.target.macAddress) };
+    return { ...ctx, restoreSlots: () => restoreSlots(this.stateStore.getState().accessTimers.jobs, layer, ctx.schedule?.target.macAddress) };
   }
 
   /** A timer owns only its selected device. Finish it or explicitly leave the list as
