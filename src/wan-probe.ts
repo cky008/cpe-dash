@@ -68,7 +68,8 @@ export class WanProbe {
       const res = await this.#fetch(this.url, { method: "HEAD", redirect: "manual", signal: AbortSignal.timeout(this.#timeoutMs) });
       await res.body?.cancel().catch(() => undefined);
     } catch (err) {
-      reason = err instanceof Error ? err.message : String(err);
+      // A transport error can include the configured URL and a private query string.
+      reason = err instanceof Error && err.name === "TimeoutError" ? "fetch timed out" : "fetch failed";
     }
     if (reason === null) {
       this.#failures = 0;

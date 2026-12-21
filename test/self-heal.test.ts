@@ -1532,6 +1532,23 @@ describe("WAN evidence during a lock watch", () => {
     }
   });
 
+  it("does not treat a telemetry gap between host and router readings as a steady two minutes online", async () => {
+    for (const [first, next] of [["901", ""], ["", "901"]] as const) {
+      const p = probe();
+      p.answer(true);
+      const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+      try {
+        fx.lockAt(0);
+        await fx.at(0.5, first);
+        await fx.at(3.5, next);
+        assert.equal(fx.heal.status().lockRollback.watch?.wanUpSinceIso, new Date(T0 + 3.5 * MIN).toISOString());
+        for (const m of [4, 4.5, 5, 5.5]) await fx.at(m, next);
+        assert.equal(fx.heal.lockDeadlineMs, null);
+        assert.equal(fx.calls.rollback, 0);
+      } finally { await fx.cleanup(); }
+    }
+  });
+
   it("requires three recent all-host failures and the deadline, then uses the existing experimental restore for unknown WAN", async () => {
     const p = probe();
     const fx = fixture({ lockProbeFetch: p.fetchImpl });

@@ -15,6 +15,20 @@ describe("the optional internet check (WAN_PROBE_URL)", () => {
     assert.throws(() => parseWanProbeUrl("not a url"), (err: Error) => /not an address/.test(err.message) && !err.message.includes("not a url"));
   });
 
+  it("never relays the check address, credentials or other transport error details to the daemon log", async () => {
+    const logs: string[] = [];
+    const probe = new WanProbe({
+      url: `${URL}?ticket=sample-only`,
+      fetchImpl: async (target) => { throw new Error(`probe rejected ${String(target)} with local-details`); },
+      log: line => logs.push(line),
+    });
+    for (let i = 0; i < WAN_PROBE_FAILURES_BEFORE_DOWN; ++i) await probe.check();
+    assert.equal(probe.down, true);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0] ?? "", /WAN_PROBE_URL/);
+    assert.doesNotMatch(logs.join(" "), /probe rejected|example\.net|sample-only|local-details/);
+  });
+
   it("counts the internet gone after three failed checks in a row, back at the first answer, and logs each change once", async () => {
     let failing = true;
     const asked: RequestInit[] = [];

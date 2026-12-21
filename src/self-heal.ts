@@ -54,6 +54,8 @@ export const RECONNECT_BACKOFF_MS: ReadonlyArray<number> = [10 * 60_000, 30 * 60
 const DAY_MS = 24 * 60 * 60_000;
 /** Snapshots older than this (restored from disk at startup) never drive a write. */
 const STALE_SNAPSHOT_MS = 2 * 60_000;
+/** Leave room for poll jitter, but never count a long silence between two sources as online. */
+const LOCK_EVIDENCE_GAP_MS = LOCK_PROBE_INTERVAL_MS * 3;
 const MAX_ROLLBACK_FAILURES = 3;
 
 interface LockWatch {
@@ -67,6 +69,7 @@ interface LockWatch {
   /** Such a lock's kind, where known. */
   kind?: "band" | "cell";
   upSinceMs: number | null;
+  lastOnlineMs?: number;
   retryAtMs: number;
   failures: number;
 }
@@ -512,8 +515,7 @@ export class WanSelfHeal {
    * or supply one negative observation. Cached failures never trigger a router write. */
   async #probeLock(watch: LockWatch, at: number, transport: typeof fetch, reported: boolean): Promise<void> {
     const previous = this.#probe;
-    const continuous = previous && at - previous.at <= LOCK_PROBE_INTERVAL_MS * 3;
-    if (previous && !continuous) watch.upSinceMs = null;
+    const continuous = previous && at - previous.at <= LOCK_EVIDENCE_GAP_MS;
     const probe = { at, failures: continuous ? previous.failures : 0, pending: true, controller: new AbortController() };
     this.#probe = probe;
     const up = await checkLockInternet(transport, probe.controller.signal);
@@ -545,7 +547,13 @@ export class WanSelfHeal {
     const watching = lock !== null || this.#linkWatches.size > 0;
     const manual = snap.status?.airplaneMode === true;
     const probe = lock && at >= lock.armedAtMs && !manual && status !== "901" && this.#probeEnabled() ? this.#probeFetch : undefined;
-    if (lock && at >= lock.armedAtMs && !probe) this.#resetLockProbe();
+    if (lock && at >= lock.armedAtMs) {
+      if ((probe || this.#probe) && lock.upSinceMs !== null) {
+        const gap = at - (lock.lastOnlineMs ?? lock.upSinceMs);
+        if (gap < 0 || gap > LOCK_EVIDENCE_GAP_MS) lock.upSinceMs = null;
+      }
+      if (!probe) this.#resetLockProbe();
+    }
     const up = status === "901" && !this.#internetDown();
     if (!status) {
       this.#watchWithoutStatus(at, !!probe);
@@ -649,6 +657,7 @@ export class WanSelfHeal {
   #watchLock(watch: LockWatch, up: boolean, at: number): Promise<void> | null {
     if (at < watch.armedAtMs) return null;
     if (up) {
+      watch.lastOnlineMs = at;
       watch.upSinceMs ??= at;
       if (at - watch.upSinceMs >= LOCK_CONFIRM_MS) {
         this.#setWatch(null);
@@ -712,6 +721,7 @@ export class WanSelfHeal {
     if (!outcome.applied) {
       if (outcome.skipped === "wan_up") {
         // Seen up inside the session: look again in a minute, not at every poll while the WAN flaps
+        watch.lastOnlineMs = at;
         watch.upSinceMs = at;
         watch.retryAtMs = at + SELF_HEAL_RETRY_MS;
       } else if (outcome.skipped === "check_expired") {

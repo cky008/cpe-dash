@@ -30,8 +30,8 @@ export function rebootView(watch: RebootWatch | null, mode: SchedulerMode | unde
 }
 
 export interface LockWatchView {
-  /** `watching`: the WAN must be back by `atMs`; `confirming`: it is back and must stay up until `atMs`. */
-  state: "watching" | "confirming";
+  /** Reaching a local countdown never settles a lock. Wait for the server's next reading. */
+  state: "watching" | "confirming" | "pending";
   atMs: number;
   secondsLeft: number;
   /** What happens at the deadline: the band setting from before the lock written back, or the lock taken off. */
@@ -46,5 +46,5 @@ export function lockWatchView(status: SelfHealStatus | null, nowMs: number): Loc
   const state = Number.isFinite(upSince) ? "confirming" : "watching";
   const atMs = state === "confirming" ? upSince + LOCK_CONFIRM_MS : Date.parse(watch.deadlineIso);
   if (!Number.isFinite(atMs)) return null;
-  return { state, atMs, secondsLeft: Math.max(0, Math.ceil((atMs - nowMs) / 1000)), undo: watch.undo === "restore" ? "restore" : "unlock" };
+  return { state: nowMs >= atMs ? "pending" : state, atMs, secondsLeft: Math.max(0, Math.ceil((atMs - nowMs) / 1000)), undo: watch.undo === "restore" ? "restore" : "unlock" };
 }

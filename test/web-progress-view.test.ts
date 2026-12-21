@@ -45,6 +45,18 @@ describe("lockWatchView", () => {
     assert.equal(lockWatchView(status({ lockUpdatedAtIso: "x", deadlineIso: "2026-11-29T10:03:00.000Z", wanUpSinceIso: null, undo: "restore" }), now)?.undo, "restore");
   });
 
+  it("waits for the daemon after the deadline instead of promising an immediate rollback or a confirmed lock", () => {
+    for (const since of [null, "2026-11-29T09:57:00.000Z"]) {
+      const current = status({
+        lockUpdatedAtIso: "2026-11-29T09:55:00.000Z", deadlineIso: "2026-11-29T09:59:00.000Z",
+        wanUpSinceIso: since, undo: "restore",
+        probe: { checkedAtIso: "2026-11-29T09:59:59.000Z", failures: since ? 0 : 1, pending: true },
+      });
+      assert.equal(lockWatchView(current, now)?.state, "pending");
+      assert.equal(lockWatchView(current, now)?.undo, "restore");
+    }
+  });
+
   it("counts down to when the lock is kept once the internet is back, never below zero", () => {
     const view = lockWatchView(status({ lockUpdatedAtIso: "2026-11-29T09:58:00.000Z", deadlineIso: "2026-11-29T10:08:00.000Z", wanUpSinceIso: "2026-11-29T09:59:30.000Z", undo: "unlock" }), now);
     assert.deepEqual(view, { state: "confirming", atMs: Date.parse("2026-11-29T10:01:30.000Z"), secondsLeft: 90, undo: "unlock" });
