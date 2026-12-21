@@ -1,4 +1,6 @@
 import { PartialRollbackConflict } from "../control-error.ts";
+import { bandOfChannel } from "./cells.ts";
+import { genericLockState } from "./lock-state.ts";
 import { newWriteCheck, type WriteCheck } from "../device-access.ts";
 import type { RollbackRequest, UnlockContext, WanRepairOutcome } from "../router-contract.ts";
 import type { DriverFamily } from "../router-family.ts";
@@ -159,9 +161,10 @@ export async function unfinishedUnlock(
   const { previous, guarded } = ctx;
   const done = readAfterError && acceptedSteps.get(check);
   const old = previous.bandReadback;
-  if (!old || (readAfterError && !done)) return previous;
+  if (!old || (readAfterError && !check.endpoints.length)) return previous;
   const after = readAfterError ? await readAfterError().catch(() => null) : incomplete.get(check);
   if (!after) return previous;
+  if (readAfterError && !done) return recordDriverEdit(previous, guarded, after, ctx.observedRelease) ?? previous;
   const evidence = { ...old };
   const state = { ...previous, bandReadback: evidence };
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
@@ -185,6 +188,8 @@ export async function unfinishedUnlock(
   const remaining = remainingCells(guarded, released);
   state.cellLock ??= remaining.LTE ?? remaining.NR ?? remaining.retained ?? null;
   state.mode = state.cellLock ? "cell_lock" : "band_lock";
+  const edited = recordDriverEdit(state, remaining, after, ctx.observedRelease);
+  if (edited) return edited;
   ctx.partlyApplied(state, guarded ? remaining : undefined);
   return state;
 }
@@ -245,7 +250,10 @@ function rememberConfiguredBands(check: WriteCheck, after: DriverLockState | nul
 }
 
 export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "bandReadback"> {
-  const saved = configuredLocks.get(check);
+  return reportedBands(configuredLocks.get(check));
+}
+
+function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandReadback"> {
   if (!saved) return {};
   const { lteBands, nrBands, nrNsaBands, networkMode } = saved;
   const cellFields: NonNullable<NonNullable<PersistedLockState["bandReadback"]>["cellFields"]> = {};
@@ -286,7 +294,20 @@ export function retainedCellLock(check: WriteCheck, previous: PersistedLockState
 
 /** Require only fields the driver previously reported. An explicit unlock is a
  * real reading and goes through the normal comparison with the watched target. */
-export function missingLockReadback(lock: PersistedLockState, current: DriverLockState, preserveMode: boolean): boolean {
+export function missingLockReadback(lock: PersistedLockState, current: DriverLockState, preserveMode: boolean, guarded?: RollbackRequest["guardedCells"]): boolean {
+  // Every candidate needs a complete pair on a multi-cell lock, including
+  // the first one even if its initial readback was already incomplete.
+  for (const rat of ["LTE", "NR"] as const) {
+    const cell = rat === "LTE" ? current.lteCell : current.nrCell;
+    const multi = [lock.cellLock, guarded?.[rat], guarded?.retained, guarded?.retainedPeer]
+      .some(target => target?.rat === rat && target.more?.length);
+    if (!cell) {
+      if (multi) return true;
+      continue;
+    }
+    if (cell.locked && (multi || cell.others?.length) &&
+        [cell, ...(cell.others ?? [])].some(c => c.arfcn === null || c.pci === null)) return true;
+  }
   const saved = lock.bandReadback;
   if (!saved) return false;
   if (!preserveMode && saved.networkMode !== null && current.networkMode === null) return true;
@@ -311,7 +332,7 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
       : key === "lteBands" ? lock.lteBands : lock.nrBands.length ? lock.nrBands : "all";
     const before = saved?.[key] ?? expected;
     const now = current[key];
-    if (now == null) continue;
+    if (!now?.length) continue;
     const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa;
     if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
   }
@@ -325,53 +346,91 @@ export function cellLockReplacedBands(check: WriteCheck, previous: PersistedLock
   return previous.mode !== "unlocked" && !!read && bandsEdited(previous, read);
 }
 
-/** An explicit "not locked" is evidence. Missing readback is not. */
-export function confirmedFree(check: WriteCheck, rat: "LTE" | "NR"): boolean {
-  const configured = configuredLocks.get(check);
-  return (rat === "LTE" ? configured?.lteCell : configured?.nrCell)?.locked === false;
+/** A replacement can be visible even when the next command is ignored or
+ * rejected. Remember the reported selection as settled, never as our target.
+ * Missing readings alone cannot retire a watch. */
+export function recordDriverEdit(
+  previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], reading: DriverLockState | WriteCheck | null,
+  observedRelease: UnlockContext["observedRelease"]
+): PersistedLockState | undefined {
+  if (!reading || previous.mode === "unlocked") return;
+  const current = "endpoints" in reading ? configuredLocks.get(reading) : reading;
+  if (!current) return;
+  const targets = [previous.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer];
+  const replaced = targets.some(target => {
+    if (!target) return false;
+    const key = target.rat === "LTE" ? "lteCell" : "nrCell";
+    const cell = current[key];
+    if (!cell) return false;
+    if (!cell.locked) return true;
+    return comparePeer(target, current) === false;
+  });
+  if (!replaced && !bandsEdited(previous, current)) return;
+  const lte = current.lteBands ?? "all";
+  const nr = current.nrBands;
+  const state = genericLockState(lte, Array.isArray(nr) ? nr : []);
+  state.updatedAtIso = previous.updatedAtIso;
+  Object.assign(state, reportedBands(current));
+  if (Array.isArray(current.nrNsaBands) || (current.networkMode && current.networkMode !== "auto")) state.mode = "band_lock";
+  const kept: RollbackRequest["guardedCells"] = {};
+  for (const rat of ["LTE", "NR"] as const) {
+    const cell = rat === "LTE" ? current.lteCell : current.nrCell;
+    if (!cell?.locked || cell.arfcn === null) continue;
+    const band = cell.band ?? bandOfChannel(rat, cell.arfcn);
+    if (!band) continue;
+    const more = (cell.others ?? []).flatMap(other => {
+      const otherBand = bandOfChannel(rat, other.arfcn);
+      return other.arfcn !== null && other.pci !== null && otherBand ? [{ band: otherBand, arfcn: other.arfcn, pci: other.pci }] : [];
+    });
+    if (more.length !== (cell.others?.length ?? 0)) continue;
+    const actual = { rat, band, arfcn: cell.arfcn, pci: cell.pci, ...(cell.scsKhz ? { scsKhz: cell.scsKhz } : {}), ...(more.length ? { more } : {}) };
+    if (state.cellLock) kept.retained = actual;
+    else {
+      state.cellLock = actual;
+      state.mode = "cell_lock";
+      state.separateBandLock = true;
+    }
+  }
+  observedRelease?.(state, kept, true);
+  return state;
 }
 
 /** A cell kept beside the rollback is not an implicit release target.
  * When it is present, require complete evidence, including every candidate. */
 export function confirmedPeer(cell: NonNullable<PersistedLockState["cellLock"]>, reading: DriverLockState | WriteCheck): boolean {
   const state = "endpoints" in reading ? configuredLocks.get(reading) : reading;
-  const reported = cell.rat === "LTE" ? state?.lteCell : state?.nrCell;
-  if (!reported?.locked || (cell.more !== undefined && (!Array.isArray(cell.more) || cell.more.some(c => !c)))) return false;
+  return !!state && comparePeer(cell, state) === true;
+}
+
+function comparePeer(cell: NonNullable<PersistedLockState["cellLock"]>, state: DriverLockState): boolean | null {
+  const reported = cell.rat === "LTE" ? state.lteCell : state.nrCell;
+  if (!reported || (cell.more !== undefined && (!Array.isArray(cell.more) || cell.more.some(c => !c)))) return null;
+  if (!reported.locked) return false;
+  // A candidate with an incompatible known field proves an edit even
+  // if its other fields or the opposite radio could not be read. In a
+  // partial list, ordering and absent candidates alone prove nothing.
+  const expected: CellPair[] = [cell, ...(cell.more ?? [])];
+  const actual: CellPair[] = [reported, ...(reported.others ?? [])];
+  if (actual.some(c => !expected.some(t =>
+    (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === c.pci) &&
+    (c.band == null || t.band === c.band) && (c.scsKhz == null || t.scsKhz === c.scsKhz)))) return false;
+  if (reported.arfcn === null || (cell.scsKhz !== undefined && (reported.scsKhz == null || reported.band == null))) return null;
   if (cell.pci === null) return !reported.others?.length && reported.pci === null &&
     cell.arfcn === reported.arfcn && sameTuning(cell, reported);
-  return sameCells([cell, ...(cell.more ?? [])], [reported, ...(reported.others ?? [])]) === true;
+  return sameCells(expected, actual);
 }
 
 /** Compare only what the driver reads as a configured lock. Serving cells and
  * missing fields alone say nothing about whether someone edited the lock. */
 export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null, watched?: RollbackRequest["guardedCells"]): boolean {
   if (!current) return false;
-  const target = lock.cellLock;
-  // Some restores clear both RATs. An additional lock has to match a
-  // complete target from this same watch, including every candidate.
+  if (bandsEdited(lock, current)) return true;
   for (const rat of ["LTE", "NR"] as const) {
     const cell = rat === "LTE" ? current.lteCell : current.nrCell;
-    if (!cell?.locked || target?.rat === rat) continue;
-    const kept = watched?.retained?.rat === rat ? watched.retained : watched?.retainedPeer;
-    if (kept?.rat === rat) {
-      if (!confirmedPeer(kept, current)) return true;
-      continue;
-    }
-    const prior = watched?.[rat];
-    if (prior?.rat !== rat || (prior.more !== undefined && (!Array.isArray(prior.more) || prior.more.some(c => !c)))) return true;
-    if (sameCells([prior, ...(prior.more ?? [])], [cell, ...(cell.others ?? [])]) !== true) return true;
-  }
-  if (bandsEdited(lock, current)) return true;
-  if (target) {
-    const cell = target.rat === "LTE" ? current.lteCell : current.nrCell;
-    if (!cell) return false;
-    if (!cell.locked) return true;
-    const expected = [target, ...(target.more ?? [])];
-    const reported = [cell, ...(cell.others ?? [])];
-    const equal = sameCells(expected, reported);
-    if (equal !== null) return !equal;
-    return reported.some(c => !expected.some(t =>
-      sameTuning(t, c) && (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
+    if (!cell) continue;
+    const target = lock.cellLock?.rat === rat ? lock.cellLock : watched?.[rat] ??
+      [watched?.retained, watched?.retainedPeer].find(c => c?.rat === rat);
+    if (!target ? cell.locked : comparePeer(target, current) === false) return true;
   }
   return false;
 }
@@ -415,6 +474,9 @@ export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget |
   const cell: CellLockState | null = after ? (target.rat === "LTE" ? after.lteCell : after.nrCell) : null;
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
+  if (cell.others?.length) {
+    return settle(check, [[cell, ...cell.others].some(c => c.arfcn === null || c.pci === null) ? null : false]);
+  }
   const results: Array<boolean | null> = [cell.arfcn === null ? null : cell.arfcn === target.arfcn];
   if ("pci" in target) results.push(cell.pci === null ? null : cell.pci === target.pci);
   if (cell.band !== null) results.push(cell.band === target.band);
@@ -438,6 +500,20 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
   settle(check, [sameCells(targets.map(({ band, arfcn, pci }) => ({ band, arfcn, pci })), reported)]);
 }
 
+/** A full reset may skip unsupported radios. It must still account for
+ * every cell we know about, even if this particular reading is silent. */
+const expectedReleases = new WeakMap<WriteCheck, Set<"LTE" | "NR">>();
+export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, guarded?: RollbackRequest["guardedCells"], current?: DriverLockState): boolean {
+  const expected = new Set<"LTE" | "NR">();
+  for (const cell of [lock.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer]) {
+    if (!cell) continue;
+    const key = cell.rat === "LTE" ? "lteCell" : "nrCell";
+    if (lock.bandReadback?.cellFields?.[key] || current?.[key]) expected.add(cell.rat);
+  }
+  if (expected.size) expectedReleases.set(check, expected);
+  return expected.size > 0;
+}
+
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
 export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean; cells?: readonly ("LTE" | "NR")[] }): void {
   if (!after) return settle(check, []);
@@ -451,7 +527,12 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
   const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
   if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
   if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
-  for (const cell of [after.lteCell, after.nrCell]) if (cell) results.push(!cell.locked);
+  const expected = expectedReleases.get(check);
+  for (const rat of ["LTE", "NR"] as const) {
+    const cell = rat === "LTE" ? after.lteCell : after.nrCell;
+    if (cell) results.push(!cell.locked);
+    else if (expected?.has(rat)) results.push(null);
+  }
   if (opts.mode) results.push(after.networkMode === null ? null : after.networkMode === "auto");
   if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);

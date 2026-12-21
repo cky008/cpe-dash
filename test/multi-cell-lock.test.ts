@@ -72,6 +72,10 @@ describe("several candidate cells: Quectel on OpenWrt", () => {
     assert.deepEqual(parseQuectelLteCellLock('+QNWLOCK: "common/4g",1,1850,211\nOK'), { locked: true, arfcn: 1850, pci: 211, band: null });
     assert.deepEqual(parseQuectelLteCellLock('+QNWLOCK: "common/4g",0\nOK'), { locked: false });
     assert.equal(parseQuectelLteCellLock("ERROR"), null);
+    for (const invalid of ["", "-1", "unknown", "0,1850,211"]) {
+      assert.equal(parseQuectelLteCellLock(`+QNWLOCK: "common/4g",${invalid}\nOK`), null);
+    }
+    assert.equal(parseQuectelLteCellLock('+QNWLOCK: "common/5g",0'), null);
   });
 
   it("treats a repeated pair as a missing candidate and partial reports as unknown", () => {

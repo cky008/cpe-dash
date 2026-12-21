@@ -26,6 +26,10 @@ In **Connected devices**, choose the pencil beside a name, enter a nickname and 
 
 **Where is it saved?** FengSui checks the device and its old name, writes the nickname to the router once and reads it back. If renaming is unavailable or the router explicitly reports that it is unsupported, FengSui automatically keeps an encrypted local nickname. This is available on the H168-383 while router writes await hardware verification. If the connection drops, permission is denied or verification fails, refresh the list before trying again.
 
+Local nicknames are specific to a router and a device MAC address. FengSui waits to show or edit them while confirming the router’s identity or when an identifier it previously read is missing. For models that never supply an identifier, FengSui uses the brand, model and management address. Two routers of the same model at the same address may be indistinguishable.
+
+If the router starts reporting an identifier later, choose **Check old nickname**. Verify that both the router and the device are the same. **Keep in FengSui** assigns the earlier local name to this router. Writing it to the router requires separate confirmation. You can also use the router name and remove the old nickname, or cancel to leave both unchanged.
+
 **What if the names differ after reconnecting?** Select **Names differ** to compare them. **Use the router name** removes the local copy. **Write nickname to router** checks the device and existing name again, writes the nickname and removes the local copy only after verification. You can also decide later. Matching names reconcile automatically.
 
 Connected devices and Access control share the current name. FengSui keeps local nicknames out of the labels it sends to your router for Wi-Fi lists, time rules and scheduled changes. Labels you enter yourself are saved with the rule. Saved reports, history entries and separate DHCP labels keep their original names. **Restore original name** removes a local nickname or restores the reported name if the router provides one.

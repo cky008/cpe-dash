@@ -12,10 +12,13 @@ import { runBusy } from "./widgets.ts";
 export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
   if (!host.nickname || document.getElementById("nicknameDialog")) return;
   const { revision, canRestore, mode, routerName, routerNameMasked } = host.nickname;
-  const local = mode === "local";
+  const binding = !!host.nickname.needsBinding;
+  const localName = host.nickname.unboundName ?? host.displayName;
+  const local = mode === "local" || binding;
   const conflict = mode === "conflict";
   const masked = ctx.privacy.isMasked("topology");
   const t = ctx.t;
+  const localChoice = t(binding ? "topo.bind_name" : "topo.use_local");
   const routerChoice = routerNameMasked ? t("topo.check_router_name") : routerName ?? "";
   const current = sameRouter(ctx);
   const selected = () => ctx.store.state.topology?.hosts.some(row => row.nickname?.revision === revision) &&
@@ -54,13 +57,13 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
       busy = true;
       try {
         const chooseRouter = "resolve" in change && change.resolve === "router";
-        const title = "resolve" in change ? t(chooseRouter ? "topo.use_router" : "topo.use_local")
+        const title = "resolve" in change ? (chooseRouter ? t("topo.use_router") : localChoice)
           : t("nickname" in change ? "topo.rename" : "topo.restore_name");
         const body = [who];
         if ("resolve" in change) {
-          body.push(t(chooseRouter ? "topo.drop_local" : "topo.copy_local"));
+          body.push(t(chooseRouter ? "topo.drop_local" : binding ? "topo.bind_note" : "topo.copy_local"));
           if (routerNameMasked) body.push(routerChoice);
-          if (!masked && (!chooseRouter || !routerNameMasked)) body.push(chooseRouter ? routerChoice : host.displayName);
+          if (!masked && (!chooseRouter || !routerNameMasked)) body.push(chooseRouter ? routerChoice : localName);
         } else {
           body.push("nickname" in change ? t("topo.nickname") + " · " + change.nickname
             : t(local ? "topo.drop_local" : "topo.restore_note"));
@@ -84,22 +87,22 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
   if (conflict) {
     const choice = (source: "local" | "router", name: string) => {
       const button = h("button", { class: "btn btn-sm btn-outline rounded-lg", attrs: { type: "button" },
-        data: { name: source } }, t(source === "local" ? "topo.use_local" : "topo.use_router"));
+        data: { name: source } }, source === "local" ? localChoice : t("topo.use_router"));
       button.addEventListener("click", () => apply(button, { revision, resolve: source }));
       return h("div", { class: "space-y-2" },
         h("p", { class: "text-xs muted" }, t(source === "local" ? "topo.local_name" : "topo.router_name")),
         h("p", { class: "font-medium break-all", attrs: { dir: "auto" } }, name || t("topo.unnamed")), button);
     };
     const choices = h("div", { class: "space-y-4" });
-    const reveal = () => choices.replaceChildren(choice("router", routerChoice), choice("local", host.displayName));
+    const reveal = () => choices.replaceChildren(choice("router", routerChoice), choice("local", localName));
     if (masked) {
       const button = h("button", { class: "btn btn-sm btn-outline rounded-lg", data: { name: "reveal" }, attrs: { type: "button" } },
         t("topo.show_names"));
       button.addEventListener("click", reveal);
       choices.append(button);
     } else reveal();
-    form.replaceChildren(h("h2", { class: "font-semibold", attrs: { id: "nicknameTitle" } }, t("topo.name_conflict")),
-      h("p", { class: "text-sm muted break-words" }, who), h("p", { class: "text-sm" }, t("topo.conflict_note")),
+    form.replaceChildren(h("h2", { class: "font-semibold", attrs: { id: "nicknameTitle" } }, t(binding ? "topo.check_name" : "topo.name_conflict")),
+      h("p", { class: "text-sm muted break-words" }, who), h("p", { class: "text-sm" }, t(binding ? "topo.unbound_note" : "topo.conflict_note")),
       choices, h("div", { class: "flex justify-end" }, cancel));
   }
   field.addEventListener("input", validate);

@@ -1,3 +1,4 @@
+import { accessHosts } from "./access-state.ts";
 import type { NicknameOption } from "./device-nickname.ts";
 import net from "node:net";
 import { CpeControlValidationError } from "./control-error.ts";
@@ -519,10 +520,9 @@ export function topologySnapshot(hosts: TerminalHostEntry[], summary: TopologySu
     WIFI_OTHER: 0,
     UNKNOWN: 0,
   };
-  for (const h of hosts) {
-    if (h.active) {
-      countsByMedium[h.medium] += 1;
-    }
+  // Keep the original rows for protection and nickname ambiguity checks.
+  for (const h of accessHosts(hosts).values()) {
+    if (h.active) countsByMedium[h.medium] += 1;
   }
 
   for (const medium of unidentified) countsByMedium[medium] += 1;

@@ -15,6 +15,7 @@ type Selection = {
   masked: boolean;
   native: NicknameOption | undefined;
   local: string | undefined;
+  unbound?: { router: string; name: string };
   option: NicknameOption;
 };
 
@@ -46,15 +47,17 @@ export class LocalNicknames {
   #selection(row: Omit<Selection, "option">, previous?: Selection, matched = false): Selection {
     const { router, observation, mac, reported, native, local } = row;
     const available = native && !matched && this.#rejected.get(router + mac) !== native.revision;
-    if (available && !local) return { ...row, option: native };
-    const mode = available ? "conflict" : "local";
+    if (available && !local && !row.unbound) return { ...row, option: native };
+    const mode = available || row.unbound ? "conflict" : "local";
     const same = previous && previous.masked === row.masked && previous.router === router && previous.observation === observation && previous.mac === mac &&
       previous.local === local && previous.reported === reported && previous.native?.revision === native?.revision &&
+      previous.unbound?.name === row.unbound?.name && previous.unbound?.router === row.unbound?.router &&
       previous.option.mode === mode;
     const option: NicknameOption = {
       revision: same ? previous.option.revision : randomBytes(32).toString("hex"),
       canRestore: mode === "local" && !!local,
       mode,
+      ...(row.unbound ? { needsBinding: true as const, unboundName: row.unbound.name } : {}),
       ...(mode === "conflict" ? row.masked ? { routerNameMasked: true as const } : { routerName: reported } : {}),
     };
     return { ...row, option };
@@ -67,11 +70,15 @@ export class LocalNicknames {
       const { device, nicknameScope: router, stateStore } = this.#scheduler;
       if (!router) {
         this.#rows.clear();
-        return snap;
+        return { ...snap, hosts: snap.hosts.map(({ nickname: _option, ...host }) => host) };
       }
       const observation = device.observation;
       const names = stateStore.getState().localNicknames;
       const saved = new Map(names.filter(row => row.router === router).map(row => [row.mac, row.name]));
+      // When the hardware identifier first appears, the former address
+      // and model alone cannot prove this is still the same router.
+      const fallback = device.current && this.#scheduler.routerKey(device.current.model);
+      const unbound = new Map(names.filter(row => row.router !== router && row.router === fallback).map(row => [row.mac, row]));
       const retired = new Set<string>();
       const counts = new Map<string, number>();
       for (const host of snap.hosts) {
@@ -107,7 +114,9 @@ export class LocalNicknames {
         const reported = host.displayName;
         const shown = local ? { ...raw, displayName: local, routerDisplayName: reported } : raw;
         if (disabled) return shown;
-        const row = this.#selection({ router, observation, mac, reported, masked, native, local }, this.#rows.get(mac), !!local && retired.has(mac));
+        const candidate = !local && !retired.has(mac) ? unbound.get(mac) : undefined;
+        const row = this.#selection({ router, observation, mac, reported, masked, native, local,
+          ...(candidate ? { unbound: candidate } : {}) }, this.#rows.get(mac), !!local && retired.has(mac));
         next.set(mac, row);
         return { ...shown, nickname: row.option };
       });
@@ -127,12 +136,13 @@ export class LocalNicknames {
     const { stateStore } = this.#scheduler;
     try {
       this.#assertCurrent(row);
-      const next = stateStore.getState().localNicknames.filter(entry => entry.router !== row.router || entry.mac !== row.mac);
+      const source = row.unbound?.router ?? row.router;
+      const next = stateStore.getState().localNicknames.filter(entry => entry.router !== source || entry.mac !== row.mac);
       if (name) {
         if (next.length >= MAX_LOCAL_NICKNAMES) throw new CpeControlValidationError("The local nickname list is full. Remove an unused nickname first.");
         next.push({ router: row.router, mac: row.mac, name });
       }
-      if (row.local !== name) await stateStore.saveNicknames(next);
+      if (row.unbound || row.local !== name) await stateStore.saveNicknames(next);
       this.#scheduler.auditLocalNickname("applied");
     } catch (error) {
       this.#scheduler.auditLocalNickname("failed");
@@ -149,8 +159,9 @@ export class LocalNicknames {
   }
 
   /** Reject invalid selections before a conflict can trigger a router read. */
-  checkSelection(change: NicknameChange): void {
-    this.#current(change);
+  needsFreshList(change: Extract<NicknameChange, { resolve: string }>): boolean {
+    const row = this.#current(change);
+    return !!row.unbound || change.resolve === "router";
   }
 
   change(change: NicknameChange, write: (target: NicknameChange) => Promise<NicknameUpdate>, patch: (result: Patch) => void): Promise<NicknameUpdate> {
@@ -162,10 +173,12 @@ export class LocalNicknames {
       };
       const save = async (name: string | undefined) => {
         await this.#save(row, name);
-        show(this.#selection({ ...row, local: name }));
-        return { changed: row.local !== name, verified: true, storage: "local" as const };
+        const { unbound, ...bound } = row;
+        show(this.#selection({ ...bound, local: name }));
+        return { changed: !!unbound || row.local !== name, verified: true, storage: "local" as const };
       };
       if ("resolve" in change && change.resolve === "router") return await save(undefined);
+      if (row.unbound) return await save(row.unbound.name);
       if (row.option.mode === "local") {
         if ("nickname" in change) return await save(change.nickname);
         if (!row.local) stale();

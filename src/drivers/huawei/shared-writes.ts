@@ -103,71 +103,65 @@ export function matchesPeerCell(side: LockFreqSide | null | undefined, cell: Non
     side.mode === (cell.pci === null ? 1 : 2) && (cell.pci === null || cell.pci === entry.pci);
 }
 
-/** Compare the initial read and the actual read used to build the command
- * against the same target. An unavailable setting is not evidence of a change. */
-export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells, onlyBandSide?: RatName, requireEvidence = false): boolean {
-  if (!state) return false;
-  const changed = (side: LockFreqSide | null, expected: number[]) => {
+/** Compare both radios before deciding what to do about an incomplete
+ * reading. One proven edit retires a watch, even when a missing field
+ * elsewhere prevents a new write. */
+export function compareLockFreq(
+  state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean,
+  restoringBands: boolean, watched?: GuardedCells, onlyBandSide?: RatName
+): { edited: boolean; incomplete: string | null } {
+  if (!state) return { edited: false, incomplete: null };
+  let incomplete: string | null = null;
+  const bandEdit = (rat: RatName, side: LockFreqSide | null) => {
     if (side?.mode == null) return false;
-    const retained = lock.retainedBandInfo?.[side === state.lte ? "LTE" : "NR"];
-    if (retained) {
-      if (side.mode !== 3) return true;
-      const active = sideBands(side);
-      if (!active?.length || !side.allBands) {
-        throw new CpeControlValidationError("Cannot check the earlier primary and secondary carriers.");
-      }
-      return active.join(",") !== retained.primary.join(",") || side.allBands !== retained.all;
-    }
-    if (!expected.length) return side.mode !== 0;
+    const retained = lock.retainedBandInfo?.[rat];
+    const expected = rat === "NR" ? lock.nrBands : lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : [];
+    if (!retained && !expected.length) return side.mode !== 0;
     if (side.mode !== 3) return true;
-    const reported = sideBands(side);
-    if (!allBandsAgree(side.allBands, expected)) return true;
-    if (requireEvidence && !reported?.length && !side.allBands) {
-      throw new CpeControlValidationError("Cannot confirm which bands are still locked. Check the router's lock before trying again.");
+    const active = sideBands(side);
+    if (retained) {
+      if (!active?.length || !side.allBands) incomplete = "Cannot check the earlier primary and secondary carriers.";
+      return (!!active?.length && active.join(",") !== retained.primary.join(",")) ||
+        (!!side.allBands && side.allBands !== retained.all);
     }
-    return !!reported?.length && (expected.length !== reported.length || !expected.every(b => reported.includes(b)));
+    if (!active?.length && !side.allBands) {
+      incomplete = "Cannot confirm which bands are still locked. Check the router's lock before trying again.";
+    }
+    return !allBandsAgree(side.allBands, expected) ||
+      (!!active?.length && (expected.length !== active.length || !expected.every(b => active.includes(b))));
   };
-  // The other side is copied from the final GET, including secondary-only
-  // bands that have no equivalent in an LTE or NR band mask.
-  if (onlyBandSide === "NR") return changed(state.nr, lock.nrBands);
-  if (onlyBandSide === "LTE") return changed(state.lte, lock.lteBands === "all" ? [] : lock.lteBands);
-  const target = lock.cellLock;
-  if (target) {
-    const requireCell = (side: LockFreqSide, wanted: typeof target) => {
-      const entry = side.entries[0];
-      if (requireEvidence && side.mode === (wanted.pci === null ? 1 : 2) && side.entries.length <= 1 &&
-          (entry?.band == null || entry.freq == null || (wanted.pci !== null && entry.pci == null))) {
-        throw new CpeControlValidationError("Cannot confirm which cell is still locked. Check the router's lock before trying again.");
-      }
-    };
-    const rat = target.rat === "LTE" ? "NR" : "LTE";
-    const other = rat === "NR" ? state.nr : state.lte;
-    // A band lock on the same band as the watched cell is a new choice.
-    const prior = watched?.[rat] ?? [watched?.retained, watched?.retainedPeer].find(cell => cell?.rat === rat);
-    if (prior && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
-    if (other?.mode === 1 || other?.mode === 2) {
-      if (prior) requireCell(other, prior);
-      if (prior?.rat !== rat || !matchesPeerCell(other, prior)) return true;
-    } else if (restoringBands) {
-      const edited = target.rat === "LTE" ? changed(state.nr, lock.nrBands)
-        : changed(state.lte, lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : []);
-      if (edited) return true;
-    }
-    const side = target.rat === "LTE" ? state.lte : state.nr;
-    if (side && !allBandsAgree(side.allBands, [target.band])) return true;
-    if (side?.mode == null) return false;
+  const cellEdit = (side: LockFreqSide, wanted: NonNullable<PersistedLockState["cellLock"]>) => {
     const entry = side.entries[0];
-    requireCell(side, target);
-    return side.mode !== (target.pci === null ? 1 : 2) || side.entries.length > 1 ||
-      (entry?.band != null && target.band !== entry.band) || (entry?.freq != null && target.arfcn !== entry.freq) ||
-      (target.pci !== null && entry?.pci != null && target.pci !== entry.pci);
-  }
-  return changed(state.nr, lock.nrBands) || changed(state.lte, lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : []);
+    if (side.mode === (wanted.pci === null ? 1 : 2) && side.entries.length <= 1 &&
+        (entry?.band == null || entry.freq == null || (wanted.pci !== null && entry.pci == null))) {
+      incomplete = "Cannot confirm which cell is still locked. Check the router's lock before trying again.";
+    }
+    return (side.mode != null && side.mode !== (wanted.pci === null ? 1 : 2)) ||
+      !allBandsAgree(side.allBands, [wanted.band]) || side.entries.length > 1 ||
+      (entry?.band != null && wanted.band !== entry.band) || (entry?.freq != null && wanted.arfcn !== entry.freq) ||
+      (wanted.pci !== null && entry?.pci != null && wanted.pci !== entry.pci);
+  };
+  const edited = (rat: RatName, side: LockFreqSide | null) => {
+    // The untouched side is copied from the final GET.
+    if (onlyBandSide) return onlyBandSide === rat && bandEdit(rat, side);
+    const target = lock.cellLock;
+    if (!target) return bandEdit(rat, side);
+    if (!side) return false;
+    const prior = target.rat === rat ? target : watched?.[rat] ??
+      [watched?.retained, watched?.retainedPeer].find(cell => cell?.rat === rat);
+    if (prior) return cellEdit(side, prior);
+    if (side.mode === 1 || side.mode === 2) return true;
+    return restoringBands && bandEdit(rat, side);
+  };
+  const lte = edited("LTE", state.lte);
+  const nr = edited("NR", state.nr);
+  return { edited: lte || nr, incomplete };
 }
 
 /** The lock read before a write: it must have the side the write names, or nothing is sent. */
-export async function lockFreqBefore(session: EphemeralCpeSession, rat: RatName): Promise<LockFreqState> {
+export async function lockFreqBefore(session: EphemeralCpeSession, rat: RatName, guard: LockFreqGuard): Promise<LockFreqState> {
   const state = parseLockFreq(await session.get(LOCK_FREQ));
+  guard(state);
   if ((rat === "LTE" ? state.lte : state.nr) === null) {
     throw new CpeControlValidationError(`This router's lock-freq answer has no ${rat === "LTE" ? "4G" : "5G"} part, so it takes no such lock from FengSui; nothing was written`);
   }
@@ -229,6 +223,12 @@ const frequencyResults = new WeakMap<WriteCheck, { before: LockFreqState; after:
 
 function sameSide(before: LockFreqSide | null, after: LockFreqSide | null): boolean {
   if (!before || !after) return before === after;
+  // Some pages omit freq_infos before the write and fill it in when
+  // reading back the very same selection. Compare the bands semantically.
+  if (before.mode === 3 && before.allBands && !before.entries.length) {
+    const held = wholeSideBands(after);
+    if (held) return allBandsAgree(before.allBands, held);
+  }
   return before.mode === after.mode && before.allBands === after.allBands &&
     before.entries.length === after.entries.length && before.entries.every((e, i) =>
       e.band === after.entries[i]?.band && e.pci === after.entries[i]?.pci && e.freq === after.entries[i]?.freq);
@@ -291,6 +291,11 @@ export function releasedRadios(check: WriteCheck): RatName[] {
   });
 }
 
+/** A complete reply can resolve a partial pre-read independently. */
+export function frequencyAfter(check: WriteCheck): LockFreqState | null {
+  return frequencyResults.get(check)?.after ?? null;
+}
+
 export function remainingFrequency(check: WriteCheck): PersistedLockState | null {
   const reading = frequencyResults.get(check);
   if (!reading || check.readback === "match") return null;
@@ -334,7 +339,7 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);
-  if (before) frequencyResults.set(check, { before, after });
+  frequencyResults.set(check, { before: before ?? { lte: null, nr: null }, after });
   settleCheck(check, after === null ? null : unlocked(after, lte || reported.includes("LTE"), nr || reported.includes("NR")));
 }
 
@@ -479,7 +484,9 @@ function sideHeld(side: LockFreqSide | null, target: LockFreqBandTarget | undefi
   if (Array.isArray(target)) return { bands: [...new Set(target)].sort((a, b) => a - b), cell: null };
   if (target === "all" || side === null) return { bands: null, cell: null };
   const entry = side.entries[0];
-  const cell = (side.mode === 1 || side.mode === 2) && side.entries.length === 1 && entry?.band != null && entry.freq != null ? { band: entry.band, arfcn: entry.freq, pci: side.mode === 2 ? entry.pci : null } : null;
+  const cell = side.entries.length === 1 && entry?.band != null && entry.freq != null &&
+      (side.mode === 1 || (side.mode === 2 && entry.pci != null))
+    ? { band: entry.band, arfcn: entry.freq, pci: side.mode === 2 ? entry.pci : null } : null;
   if (target === "cells") return { bands: cell === null ? sideBands(side) : null, cell: null };
   return { bands: sideBands(side), cell };
 }

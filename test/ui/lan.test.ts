@@ -24,6 +24,20 @@ describe("local network and access control in a browser", () => {
     if (running) await step("closing Chrome", () => closeChrome(running));
   });
 
+  it("shows a duplicate device once using the same representative as access control", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const snap = (await d.stack.monitor.refreshTopology({ ignoreCooldown: true }))!;
+      const chosen = snap.hosts.find(host => host.active)!;
+      chosen.displayName = "FirstPrinter";
+      snap.hosts.push({ ...chosen, displayName: "DuplicatePrinter" });
+      await signIn(page, d, PHONE);
+      await page.waitUntil(`document.querySelector("#topologyCard tbody")?.textContent.includes("FirstPrinter")`, "device list");
+      const labels = await page.evaluate<string>(`document.querySelector("#topologyCard tbody").textContent`);
+      assert.doesNotMatch(labels, /DuplicatePrinter/);
+    } finally { await d.close(); }
+  });
+
   it("labels a sanitized router name instead of presenting two identical conflict options", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -44,6 +58,58 @@ describe("local network and access control in a browser", () => {
       assert.equal(text.split(alias).length, 2);
       assert.equal(await sidewaysOverflow(page), 0);
     } finally { await closeDialogs(page); await d.close(); }
+  });
+
+  it("keeps the nickname source visible after disabling edits with a cached conflict", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const { monitor, scheduler } = d.stack;
+      const first = (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts.find(h => h.nickname)!;
+      await scheduler.stateStore.saveNicknames([{ router: scheduler.nicknameScope!, mac: first.macAddress.toUpperCase(), name: "StudyAlias" }]);
+      const cached = await monitor.refreshTopology({ ignoreCooldown: true });
+      assert.ok(cached?.hosts.some(h => h.nickname?.mode === "conflict"));
+      scheduler.device.setDisabledWrites([{ model: scheduler.device.current!.model, feature: "deviceNickname" }]);
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
+      const label = await page.evaluate<string>(`[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes("StudyAlias"))?.textContent ?? ""`);
+      assert.match(label, /FengSui nickname/);
+      assert.doesNotMatch(label, /Names differ/);
+    } finally { await d.close(); }
+  });
+
+  it("offers a nickname from before identification without applying it to the router", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const { monitor, scheduler } = d.stack;
+      const first = (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts.find(h => h.nickname)!;
+      const router = scheduler.routerKey(scheduler.device.current!.model);
+      scheduler.noteRouterModel(scheduler.device.current!.model, null, "demo-radio-a");
+      const mac = first.macAddress.toUpperCase();
+      assert.notEqual(router, scheduler.nicknameScope);
+      await scheduler.stateStore.saveNicknames([{ router, mac, name: "PreviousAlias" }]);
+      await monitor.refreshTopology({ ignoreCooldown: true });
+      await signIn(page, d, { ...PHONE, width: 320 });
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
+      const edit = "#topologyCard [data-name-conflict]";
+      assert.equal(await page.evaluate("document.getElementById('topologyCard').textContent.includes('PreviousAlias')"), false);
+      assert.ok(await page.evaluate(`document.querySelector('${edit}') !== null`));
+      await page.click(edit);
+      const dialog = "document.querySelector('#nicknameDialog[open]')";
+      await page.waitUntil(dialog, "nickname confirmation");
+      const text = () => page.evaluate<string>(dialog + ".textContent");
+      assert.match(await text(), /before FengSui could identify this router/);
+      assert.doesNotMatch(await text(), /PreviousAlias/);
+      await page.click("#nicknameDialog [data-name=reveal]");
+      assert.match(await text(), /PreviousAlias/);
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click("#nicknameDialog [data-name=local]");
+      await page.waitUntil("document.querySelector('#confirmDialog[open]')", "confirm assignment");
+      await page.click("#confirmOk");
+      await page.waitUntil(`!${dialog} && document.getElementById('topologyCard').textContent.includes('PreviousAlias')`, "nickname assigned");
+      assert.equal(d.router.cpe!.count("/api/lan/changedevicename", "POST"), 0);
+      assert.deepEqual(scheduler.stateStore.getState().localNicknames, [{ router: scheduler.nicknameScope, mac, name: "PreviousAlias" }]);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await d.close(); }
   });
 
   for (const choice of ["local", "router"]) {
@@ -636,6 +702,10 @@ describe("local network and access control in a browser", () => {
         assert.equal(selected.nickname?.mode, disabled ? undefined : "conflict");
         await signIn(page, d, PHONE);
         await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
+        if (disabled) {
+          const label = await page.evaluate<string>(`[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes("StudyAlias"))?.textContent ?? ""`);
+          assert.match(label, /FengSui nickname/);
+        }
         await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
         await page.waitUntil(isOpen("accessDialog"), "access panel");
         const pick = `[...document.querySelectorAll('#accessDialog section:not([data-section=firewall]) select')].find(el => el.textContent.includes("StudyAlias") && el.parentElement.querySelector('input[aria-label="MAC address"]'))`;

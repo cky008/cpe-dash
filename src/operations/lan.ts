@@ -136,7 +136,7 @@ export const LAN_OPERATIONS = {
         revision: { ...REVISION, description: "The selected device's nickname.revision from list_terminal_topology." },
         nickname: { type: "string", maxLength: 32, description: "New name, 1–32 UTF-8 bytes, without leading or trailing spaces, control characters or angle brackets." },
         restore: { type: "boolean", description: "Use true alone when nickname.canRestore is true to restore the reported name or remove the local nickname." },
-        resolve: { type: "string", enum: ["router", "local"], description: "Conflict only. router discards the local name. local sends the local name to the router. Confirm the choice with the owner first." },
+        resolve: { type: "string", enum: ["router", "local"], description: "Conflict only. router discards the local name. local sends the local name to the router unless nickname.needsBinding is true. In that case local only assigns the earlier nickname to this router in FengSui. Confirm the device and choice with the owner first." },
       },
       required: ["revision"],
     },

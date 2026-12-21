@@ -1772,6 +1772,311 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     } finally { await fx.cleanup(); }
   });
 
+  for (const restart of [false, true]) {
+    for (const change of ["refused bands", "ignored bands", "partial band unlock", "partial cell unlock", "refused cell",
+      "ignored cell", "ignored after owner unlock", "first LTE", "first NR", "first several", "ignored cell after bands"] as const) {
+      it(`honors a Quectel manual selection after ${change} (restart ${restart})`, async () => {
+        const dir = tempDir("fengsui-manual-");
+        let refuse = "";
+        const opts = { dir, noNsaReadback: change === "ignored bands", refuseCommand: (cmd: string) => !!refuse && cmd.startsWith(refuse) };
+        let fx = runtimeFixture(opts);
+        let clock = Date.now();
+        const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+          lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+        let heal = recovery();
+        try {
+          const { controls } = fx.core;
+          controls.onExperimentalLock = event => heal.guardExperimentalLock(event);
+          const first = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+          const band = change.includes("band");
+          const field = change === "first NR" ? "lock5g" : band && change !== "ignored cell after bands" ? "lteBand" : "lock4g";
+          if (band) {
+            await controls.lockBands({ lteBands: [3] });
+            fx.state.lteBand = "1:3";
+          } else if (!change.startsWith("first")) await controls.lockCell(first);
+          if (field === "lock4g" && !band) fx.state.lock4g = change === "ignored after owner unlock" ? "0" : "1,1850,209";
+          if (field === "lock5g") fx.state.lock5g = "139,650000,30,78";
+          const rejected = change.startsWith("refused") || change.startsWith("partial");
+          const kept = fx.state[field];
+          let requested = "";
+          if (rejected) refuse = band ? 'AT+QNWPREFCFG="lte_band",' : 'AT+QNWLOCK="common/4g",';
+          else Object.defineProperty(fx.state, field, {
+            configurable: true, get: () => kept, set: (s: string) => { requested = s; },
+          });
+          const attempt = change.startsWith("partial") ? controls.unlockAllLocks()
+            : field === "lteBand" ? controls.lockBands({ lteBands: [3, 7] })
+            : field === "lock5g" ? controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 })
+            : change === "first several" ? controls.lockCell({ ...first, more: [{ band: 3, arfcn: 1850, pci: 212 }] })
+            : controls.lockCell({ ...first, pci: 212 });
+          if (change.startsWith("refused")) await assert.rejects(attempt);
+          else {
+            await attempt;
+            assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
+            if (!rejected) assert.ok(requested);
+          }
+          refuse = "";
+          assert.equal(fx.state[field], kept);
+          const manual = rejected ? band ? "3" : "1,1850,211" : requested;
+          Object.defineProperty(fx.state, field, { writable: true, value: manual });
+          if (restart) {
+            const { lock4g, lock5g, lteBand, nrBand, nsaBand } = fx.state;
+            await heal.stop();
+            await fx.cleanup(true);
+            fx = runtimeFixture(opts);
+            Object.assign(fx.state, { lock4g, lock5g, lteBand, nrBand, nsaBand });
+            heal = recovery();
+          }
+          fx.state.serving = "none";
+          const snap = await fx.core.monitor.refreshTelemetry();
+          assert.ok(snap);
+          if (restart) heal.start();
+          clock = Date.now() + 4 * 60_000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          assert.equal(fx.state[field], manual);
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.guard, undefined);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const prior of ["band", "cell"] as const) {
+    for (const action of ["reject", "ignore", "partial unlock"] as const) {
+      it(`keeps the original Quectel ${prior} watch after ${action} when the owner made no change`, async () => {
+        let refuse = "";
+        const fx = runtimeFixture({ refuseCommand: cmd => !!refuse && cmd.startsWith(refuse) });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          const cell = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+          const field = prior === "band" ? "lteBand" : "lock4g";
+          const start = fx.state[field];
+          const first = prior === "band" ? await controls.lockBands({ lteBands: [3] }) : await controls.lockCell(cell);
+          const original = fx.state[field];
+          assert.notEqual(start, original);
+          if (action === "ignore") Object.defineProperty(fx.state, field, {
+            configurable: true, get: () => original, set: () => { /* The modem ignored this command. */ },
+          });
+          else refuse = prior === "band" ? 'AT+QNWPREFCFG="lte_band",' : 'AT+QNWLOCK="common/4g",';
+          const attempt = action === "partial unlock" ? controls.unlockAllLocks() :
+            prior === "band" ? controls.lockBands({ lteBands: [3, 7] }) : controls.lockCell({ ...cell, pci: 212 });
+          if (action === "reject") await assert.rejects(attempt);
+          else await attempt;
+          assert.equal(fx.state[field], original);
+          refuse = "";
+          if (action === "ignore") Object.defineProperty(fx.state, field, { writable: true, value: original });
+          await net.downAfter(first, 3);
+          assert.equal(fx.state[field], start);
+          assert.ok(net.rolledBack());
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const prior of ["LTE", "NR", "none"] as const) {
+    for (const noNsaReadback of [true, false]) {
+      it(`preserves separate Quectel choices after a manual band edit (${prior}, missing NSA ${noNsaReadback})`, async () => {
+        const fx = runtimeFixture({ noNsaReadback });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          if (prior === "LTE") await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+          if (prior === "NR") await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          const { lock4g, lock5g, nrBand, nsaBand } = fx.state;
+          fx.state.lteBand = "1:3";
+          if (!noNsaReadback) {
+            const first = await controls.lockBands({ lteBands: [3] });
+            await net.downAfter(first, 3);
+            assert.equal(fx.state.lteBand, "1:3");
+            assert.equal(controls.getPersistedLockState().cellLock?.rat ?? "none", prior);
+          }
+          const next = await controls.lockBands({ nrBands: [78] });
+          const index = fx.state.executedCommands.length;
+          await net.downAfter(next, 3);
+          assert.deepEqual([fx.state.lteBand, fx.state.lock4g, fx.state.lock5g], ["1:3", lock4g, lock5g]);
+          if (noNsaReadback) {
+            assert.equal(net.rolledBack(), "");
+            assert.equal(fx.state.executedCommands.slice(index).some(s => /^AT\+Q(?:NWLOCK|NWPREFCFG)="[^"]+",/.test(s)), false);
+            assert.ok(net.alerts.length);
+          } else {
+            assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], [nrBand, nsaBand]);
+            assert.equal(controls.getPersistedLockState().cellLock?.rat ?? "none", prior);
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const reversed of [true, false]) {
+    it(`rejects an ignored single-cell request with extra Quectel candidates (reverse ${reversed})`, async () => {
+      const fx = runtimeFixture();
+      try {
+        const net = safetyNet(fx);
+        const original = reversed ? "2,300,142,1850,211" : "2,1850,211,300,142";
+        let requested = "";
+        Object.defineProperty(fx.state, "lock4g", {
+          configurable: true, get: () => original, set: (s: string) => { requested = s; },
+        });
+        await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+        assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
+        assert.equal(requested, "1,1850,211");
+        Object.defineProperty(fx.state, "lock4g", { value: requested, writable: true });
+        await net.downAfter({ ...fx.core.controls.getPersistedLockState(), updatedAtIso: new Date().toISOString() }, 3);
+        assert.equal(fx.state.lock4g, requested);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const edit of ["band", "cell", "channel", "different candidate", "missing PCI only", "missing NR only"]) {
+    it(`honors an explicit Quectel edit alongside a missing field (${edit})`, async () => {
+      let partial = false;
+      const fx = runtimeFixture({ refuseCommand: s => partial && s === 'AT+QNWPREFCFG="nr5g_band"' });
+      try {
+        const net = safetyNet(fx);
+        const first = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+        const lock = edit === "band" ? await fx.core.controls.lockBands({ lteBands: [3] }) :
+          await fx.core.controls.lockCell(edit === "different candidate" ? { ...first, more: [{ band: 1, arfcn: 300, pci: 142 }] } : first);
+        const { lteBand, lock4g } = fx.state;
+        if (edit === "cell") fx.state.lock4g = "1,1850,209";
+        if (edit === "channel") fx.state.lock4g = "1,300,";
+        if (edit === "band") fx.state.lteBand = "1:3";
+        if (edit === "different candidate") fx.state.lock4g = "2,1850,211,301,";
+        if (edit === "missing PCI only") fx.state.lock4g = "1,1850,";
+        partial = edit !== "channel" && edit !== "missing PCI only" && edit !== "different candidate";
+        await net.downAfter(lock, 3);
+        assert.equal(net.rolledBack(), "");
+        partial = false;
+        Object.assign(fx.state, { lteBand, lock4g });
+        await net.downAfter(lock, 10);
+        if (edit.startsWith("missing")) {
+          assert.equal(fx.state.lock4g, "0");
+          assert.ok(net.rolledBack());
+        } else {
+          assert.equal(net.rolledBack(), "");
+          assert.deepEqual([fx.state.lteBand, fx.state.lock4g], [lteBand, lock4g]);
+        }
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const step of ["recovery", "bands", "cell"] as const) {
+    it(`defers an incomplete second Quectel candidate during ${step} without dropping the watch`, async () => {
+      let refuse = "";
+      const fx = runtimeFixture({ refuseCommand: s => !!refuse && s.startsWith(refuse) });
+      try {
+        const net = safetyNet(fx);
+        const first = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+        const lock = await fx.core.controls.lockCell({ ...first, more: [{ band: 1, arfcn: 300, pci: 142 }] });
+        const original = fx.state.lock4g;
+        fx.state.lock4g = "2,1850,211,300";
+        if (step === "recovery") {
+          await net.downAfter(lock, 3);
+          assert.equal(fx.state.lock4g, "2,1850,211,300");
+        } else {
+          refuse = step === "bands" ? 'AT+QNWPREFCFG="lte_band",' : 'AT+QNWLOCK="common/4g",';
+          await assert.rejects(step === "bands" ? fx.core.controls.lockBands({ lteBands: [3] }) : fx.core.controls.lockCell(first));
+          refuse = "";
+        }
+        fx.state.lock4g = original;
+        await net.downAfter(lock, 10);
+        assert.equal(fx.state.lock4g, "0");
+        assert.ok(net.rolledBack());
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const short of ["2,1850,,300,142", "2,1850,-1,300,142", "2,,211,300,142", "2,1850,211,300", "1,1850,"] as const) {
+    for (const replaced of [true, false]) {
+      it(`requires every candidate even when the initial Quectel answer was incomplete (${short}, edited ${replaced})`, async () => {
+        const fx = runtimeFixture();
+        try {
+          const net = safetyNet(fx);
+          let actual = "0", partial = true;
+          Object.defineProperty(fx.state, "lock4g", {
+            get: () => actual === "0" || !partial ? actual : short,
+            set: (s: string) => { actual = s; },
+          });
+          const lock = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] });
+          assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+          const original = actual;
+          if (replaced) actual = actual.replace("211", "209");
+          const held = actual;
+          assert.notEqual(held, "0");
+          await net.downAfter(lock, 3);
+          assert.equal(actual, held);
+          assert.equal(net.rolledBack(), "");
+          partial = false;
+          await net.downAfter(lock, 10);
+          assert.equal(actual, replaced ? held : "0");
+          assert.equal(!!net.rolledBack(), !replaced);
+          assert.equal(original, "2,1850,211,300,142");
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const field of ["lock4g", "lock5g", "fibocomCellLock", "fibocomNR"] as const) {
+    for (const stage of ["manual", "before", "after", "mixed", "unknown"] as const) {
+      it(`requires proof of a release for a known ${field} lock (${stage})`, async () => {
+        const fibocom = field.startsWith("fibocom");
+        const nr = field === "lock5g" || field === "fibocomNR";
+        const key = fibocom ? "fibocomCellLock" : nr ? "lock5g" : "lock4g";
+        const clear = fibocom ? "AT+GTCELLLOCK=0" : `AT+QNWLOCK="common/${nr ? 5 : 4}g",0`;
+        const read = fibocom ? "AT+GTCELLLOCK?" : clear.slice(0, -2);
+        let blind = false, clearing = false, partial = false;
+        const fx = runtimeFixture({
+          ...(fibocom ? { brand: "fibocom" as const, qmodem: true, ati: "Fibocom Wireless Inc.\nFM160-EAU\n\nOK\n" } : {}),
+          refuseCommand: s => {
+            if (s === clear && partial) {
+              clearing = true;
+              if (stage === "manual") return true;
+            }
+            return s === read && blind && clearing;
+          },
+        });
+        try {
+          fx.state.dial.up = false;
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          if (stage === "mixed") await controls.lockBands({ lteBands: [3] });
+          const lock = await controls.lockCell(nr ? { rat: "NR", band: 78, arfcn: 650000, pci: 142 } : { rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+          let actual = fx.state[key];
+          const original = actual;
+          const short = fibocom ? (nr ? "1,0" : "0,0") : nr ? "142,650000,30" : "";
+          Object.defineProperty(fx.state, key, {
+            get: () => partial && (stage === "before" || clearing) ? short : actual,
+            set: (value: string) => { if (!partial) actual = value; },
+          });
+          partial = true;
+          blind = stage === "manual" || stage === "mixed" || stage === "unknown";
+          if (stage === "manual") {
+            const left = await controls.unlockAllLocks();
+            assert.notEqual(left.mode, "unlocked");
+            assert.notEqual(fx.applied.at(-1)?.check?.readback, "match");
+          } else {
+            await net.downAfter(lock, 3);
+            assert.equal(net.rolledBack(), "");
+            if (stage === "before") assert.equal(clearing, false);
+          }
+          assert.equal(actual, original);
+          if (stage !== "before" && stage !== "manual") {
+            assert.equal(clearing, true);
+            assert.ok(net.alerts.some(alert => alert.code === "LOCK_ROLLBACK_FAILED"));
+            partial = blind = false;
+            await net.downAfter(lock, 10);
+            assert.equal(actual, original);
+            assert.equal(net.rolledBack(), "");
+            return;
+          }
+          assert.notEqual(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+          partial = blind = false;
+          await net.downAfter(lock, 10);
+          assert.equal(actual, "0");
+          assert.ok(net.rolledBack());
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   it("resumes a paired cell rollback across a restart", async () => {
     const dir = tempDir("fengsui-paired-");
     let fx = runtimeFixture({ dir });

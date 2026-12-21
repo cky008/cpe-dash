@@ -1,7 +1,7 @@
-import { normalizeMac } from "./access-state.ts";
+import { accessHosts, normalizeMac } from "./access-state.ts";
 import { isIpv4 } from "./input/fields.ts";
 import { validPeriod } from "./history-validation.ts";
-import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
+import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
 import {
   JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
@@ -378,14 +378,9 @@ export class HistoryJournal {
       this.#lastHosts = null;
       return;
     }
-    const active = new Map<string, TerminalHostEntry>();
-    let unidentified = s.unidentifiedActive ?? 0;
-    for (const host of s.hosts) {
-      if (!host.active) continue;
-      const mac = normalizeMac(host.macAddress);
-      if (mac === null) unidentified++;
-      else active.set(mac, host);
-    }
+    const online = s.hosts.filter(host => host.active);
+    const active = accessHosts(online);
+    const unidentified = (s.unidentifiedActive ?? 0) + online.filter(host => !normalizeMac(host.macAddress)).length;
     const pair = this.#pair(at);
     const total = active.size + unidentified;
     for (const r of pair) {

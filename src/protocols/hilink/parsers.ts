@@ -568,18 +568,26 @@ function hostFromRecord(rec: Record<string, unknown>, idx: number, sanitize: boo
   };
 }
 
-/** Only a genuine empty list means no devices. Ignore unrecognised rows alongside usable hosts. */
-export function parseHostInfoJsonList(rawJson: string): TerminalHostEntry[] | null {
+/** A usable address can contribute to the total without becoming an access target. */
+function countHost(host: TerminalHostEntry, hosts: TerminalHostEntry[], unidentified?: TerminalAccessMedium[]): void {
+  if (normalizeMac(host.macAddress)) hosts.push(host);
+  else if (host.active && (ipv4Of(host.ipv4Address) || host.ipv6Addresses.some(ip => ipv6Of(ip)))) unidentified?.push(host.medium);
+}
+
+export function parseHostInfoJsonList(rawJson: string, unidentified?: TerminalAccessMedium[]): TerminalHostEntry[] | null {
   if (!rawJson || rawJson.length > MAX_JSON_LEN) return null;
   try {
     const items: unknown = JSON.parse(rawJson);
     if (!Array.isArray(items)) return null;
     const hosts: TerminalHostEntry[] = [];
+    const anonymous: TerminalAccessMedium[] = [];
     for (const row of items) {
       if (!row || typeof row !== "object" || Array.isArray(row) || !HOST_XML_FIELDS.some(key => Object.hasOwn(row, key))) continue;
-      hosts.push(hostFromRecord(row as Record<string, unknown>, hosts.length + 1, false));
+      countHost(hostFromRecord(row as Record<string, unknown>, hosts.length + 1, false), hosts, anonymous);
     }
-    return !items.length || hosts.length ? hosts : null;
+    if (items.length && !hosts.length && !anonymous.length) return null;
+    if (unidentified) for (const medium of anonymous) unidentified.push(medium);
+    return hosts;
   } catch {
     return null;
   }
@@ -610,9 +618,7 @@ export function parseHostListXml(xml: string, opts: { wifiOnly: boolean; unident
       rec["InterfaceType"] ??= "Wireless";
       rec["Active"] ??= "1";
     }
-    const host = hostFromRecord(rec, hosts.length + 1, false);
-    if (normalizeMac(host.macAddress)) hosts.push(host);
-    else if (host.active && (ipv4Of(host.ipv4Address) || host.ipv6Addresses.some(ip => ipv6Of(ip)))) opts.unidentified?.push(host.medium);
+    countHost(hostFromRecord(rec, hosts.length + 1, false), hosts, opts.unidentified);
   }
   return blocks.length > 0 && hosts.length === 0 ? null : hosts;
 }

@@ -18,6 +18,10 @@ export interface NicknameOption {
   /** Returned only to the private console when the two names differ. */
   routerName?: string;
   routerNameMasked?: true;
+  /** A former fallback may belong to another router at the same address.
+   * Asking to keep it binds it locally, without a write to the router. */
+  needsBinding?: true;
+  unboundName?: string;
 }
 
 /** Compare in the driver before display sanitization. Neither the raw

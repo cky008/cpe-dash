@@ -1,3 +1,4 @@
+import { accessHosts, normalizeMac } from "../../../src/access-state.ts";
 import type { TerminalAccessMedium, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { DASH, formatAgo, formatCountdown } from "../core/format.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
@@ -65,9 +66,9 @@ export function mountTopology(ctx: AppContext): void {
   };
 
   const nicknameButton = (host: TerminalHostEntry): HTMLElement | null => {
-    if (!host.nickname || !canEditNickname(ctx.store.state.scheduler, host.nickname.mode === "local")) return null;
+    if (!host.nickname || !canEditNickname(ctx.store.state.scheduler, host.nickname.mode === "local" || !!host.nickname.needsBinding)) return null;
     const conflict = host.nickname.mode === "conflict";
-    const label = ctx.t(conflict ? "topo.name_conflict" : "topo.rename");
+    const label = ctx.t(host.nickname.needsBinding ? "topo.check_name" : conflict ? "topo.name_conflict" : "topo.rename");
     const button = h("button", {
       class: conflict ? "btn btn-xs btn-outline btn-warning shrink-0 rounded-lg" : "btn btn-ghost btn-xs btn-square shrink-0 rounded-lg muted",
       title: label, data: { action: "nickname", ...(conflict ? { nameConflict: "1" } : {}) },
@@ -87,6 +88,7 @@ export function mountTopology(ctx: AppContext): void {
     const offline = !leases && !host.active;
     const medium = MEDIUM[host.medium];
     const blocked = access?.isBlocked(ctx, host) ?? false;
+    const edit = nicknameButton(host);
     const ipv6 = host.ipv6Addresses.find((a) => !a.toLowerCase().startsWith("fe80")) ?? host.ipv6Addresses[0] ?? "";
     let lease: HTMLElement;
     if (host.leaseTimeRemainingSec === null || host.leaseTimeRemainingSec <= 0) {
@@ -111,8 +113,8 @@ export function mountTopology(ctx: AppContext): void {
             // DHCP / mDNS names are untrusted: text node only (contract §2.3)
             h("div", { class: "flex min-w-0 items-center gap-1" },
               h("span", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName) || ctx.t("topo.unnamed")),
-              nicknameButton(host)),
-            host.nickname?.mode === "local" && host.nickname.canRestore
+              edit),
+            host.routerDisplayName !== undefined && (!edit || host.nickname?.mode !== "conflict")
               ? h("div", { class: "text-[0.6875rem] text-primary" }, ctx.t("topo.name_here")) : null,
             h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", host.macAddress, "topology")),
             // Phones hide the address column; the IPv4 stays visible under the name
@@ -176,7 +178,10 @@ export function mountTopology(ctx: AppContext): void {
       // Not read yet: waiting, not "no devices online"
       body = emptyState("network", ctx.t("topo.waiting"));
     } else {
-      const hosts = topology.hosts
+      // Show incomplete rows separately. They have no reliable identifier
+      // for merging and remain unavailable to the address pickers.
+      const known = accessHosts(topology.hosts);
+      const hosts = [...known.values(), ...topology.hosts.filter(row => !normalizeMac(row.macAddress))]
         // Blocked devices drop offline; keep them listed so they can be restored
         .filter((host) => leases || showOffline || host.active || (access?.isBlocked(ctx, host) ?? false))
         .sort((a, b) => Number(b.active) - Number(a.active) || a.medium.localeCompare(b.medium) || a.displayName.localeCompare(b.displayName));

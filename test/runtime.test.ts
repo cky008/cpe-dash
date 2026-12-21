@@ -1471,6 +1471,34 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  for (const offlineFirst of [true, false]) {
+    for (const operation of ["mac", "ipv4", "time", "wifi", "firewall", "group"]) {
+      it(`uses the active name for duplicate MCP rows (${operation}, offline first ${offlineFirst})`, async () => {
+        const macAddress = "00:00:5E:00:53:03", ipv4Address = "192.168.8.30";
+        const rows = JSON.parse(ACCESS_HOSTS) as Array<Record<string, unknown>>;
+        const old = { ...rows[2], Active: false, ActualName: "Obsolete", HostName: "Obsolete", IPAddress: "192.168.8.32" };
+        if (offlineFirst) rows.unshift(old);
+        else rows.push(old);
+        const { stack, cpe, mcp, close } = await startAccessStack({
+          MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+        }, true, p => p === hostListPath ? hostList(...rows) : undefined);
+        try {
+          const call = (tool: string, args: Record<string, unknown>) => mcp("tools/call", { name: tool, arguments: { ...args, confirm: true } });
+          const response = operation === "wifi" ? await call("set_wifi_mac_filter", { mode: "deny", macAddresses: [macAddress] })
+            : operation === "time" ? await call("manage_internet_time_rule", { action: "create", macAddress, weekMask: "0000011", startTime: "09:00", endTime: "23:00" })
+            : operation === "group" ? await call("set_firewall_mac_filter", { add: [macAddress] })
+            : operation === "firewall" ? await call("set_device_firewall_access", { action: "block", macAddress })
+            : await call("set_device_internet_access", { action: "block", ...(operation === "mac" ? { macAddress } : { ipv4Address }) });
+          assert.doesNotMatch(response, /"isError":\s*true/);
+          const recorded = operation === "group" || operation === "firewall" ? stack.monitor.getFirewallJournal().firewallHistory :
+            operation === "time" ? cpe.router.timeRules : cpe.router.macFilter;
+          assert.doesNotMatch(JSON.stringify(recorded), /Obsolete/);
+          assert.match(JSON.stringify(recorded), /phone/);
+        } finally { await close(); }
+      });
+    }
+  }
+
   for (const mode of ["local", "conflict", "disabled"] as const) {
     for (const operation of ["mac", "ipv4", "time", "replace", "add"] as const) {
       it(`keeps a local device nickname out of MCP router labels (${mode}, ${operation})`, async () => {
@@ -1543,6 +1571,83 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       }
     } finally { await close(); }
   });
+
+  for (const situation of ["probe", "replacement", "missing", "no identifier", "unknown at boot", "claim", "discard"] as const) {
+    it(`binds local nicknames to a confirmed router when identity is incomplete (${situation})`, async () => {
+      const late = situation === "claim" || situation === "discard";
+      let modem = late || situation === "no identifier" || situation === "unknown at boot" ? "" : "test-radio-A";
+      let fail = false;
+      const cpe = createStrictCpe({ fault: p => {
+        if (p === hostListPath) return hostList(labelRow);
+        if (p === "/api/device/information") return { body: `<response><DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${modem}</Imei></response>` };
+        if (p === "/api/device/signal" && fail) return { cpeError: "100003" };
+        return undefined;
+      } });
+      const dir = tempDir("fengsui-local-scope-");
+      const envPath = writeEnv(dir, privacyEnv(dir, cpe.password, true));
+      const stack = createFengSuiRuntime({ config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: cpe.fetchImpl, log: () => undefined });
+      const { monitor, scheduler, controls } = stack;
+      const live = async () => (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+      const poll = () => monitor.refreshTelemetry({ ignoreCooldown: true });
+      const reconnect = () => { scheduler.pauseConnection(15); scheduler.resumeConnection(); };
+      try {
+        const probe = await monitor.identifyDevice();
+        assert.ok(probe);
+        assert.doesNotMatch(JSON.stringify(probe), /test-radio-/);
+        if (situation === "unknown at boot") {
+          assert.equal((await live()).nickname, undefined);
+          modem = "test-radio-A";
+        }
+        if (situation !== "probe") assert.ok(await poll());
+        const initial = await live();
+        assert.ok(initial.nickname);
+        await controls.setDeviceNickname({ revision: initial.nickname.revision, nickname: "Study" }, true);
+        const saved = await live();
+        assert.equal(saved.displayName, "Study");
+        if (situation === "missing" || situation === "replacement") {
+          reconnect();
+          modem = situation === "missing" ? "" : "test-radio-B";
+          fail = true;
+          await poll().catch(() => null);
+          const again = await live();
+          assert.equal(again.displayName, "Library");
+          await assert.rejects(controls.setDeviceNickname({ revision: saved.nickname!.revision, restore: true }, true));
+          if (situation === "missing") {
+            assert.equal(again.nickname, undefined);
+            fail = false;
+            assert.ok(await poll());
+            assert.equal((await live()).nickname, undefined);
+          } else {
+            assert.ok(again.nickname);
+            await controls.setDeviceNickname({ revision: again.nickname.revision, nickname: "Den" }, true);
+            fail = false;
+            assert.ok(await poll());
+            assert.equal((await live()).displayName, "Den");
+          }
+          modem = "test-radio-A";
+          reconnect();
+        } else if (situation === "no identifier") reconnect();
+        if (late) {
+          modem = "test-radio-A";
+          assert.ok(await poll());
+          const offer = await live();
+          assert.equal(offer.displayName, "Library");
+          assert.equal(offer.nickname?.mode, "conflict");
+          assert.equal(offer.nickname.unboundName, "Study");
+          assert.doesNotMatch(JSON.stringify(redactTopology(monitor.getCachedTopology()!)), /Study|Library/);
+          await assert.rejects(controls.setDeviceNickname({ revision: saved.nickname!.revision, restore: true }, true));
+          await controls.setDeviceNickname({ revision: offer.nickname.revision, resolve: situation === "claim" ? "local" : "router" }, true);
+          const names = scheduler.stateStore.getState().localNicknames;
+          assert.equal(names.length, situation === "claim" ? 1 : 0);
+          if (names.length) assert.equal(names[0]!.router, scheduler.nicknameScope);
+          reconnect();
+        }
+        assert.ok(await poll());
+        assert.equal((await live()).displayName, situation === "discard" ? "Library" : "Study");
+        assert.equal(cpe.stats.writes.length, 0);
+      } finally { await stack.close(); removeTempDir(dir); }
+    });
+  }
 
   it("rejects ambiguous local device nickname drafts and never transfers a label between routers", async () => {
     let rows = [labelRow];

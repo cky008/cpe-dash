@@ -5,7 +5,7 @@ import { type AuditActor, type AuditOutcome, currentActor } from "./audit-log.ts
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN_UNCONFIRMED_CODE, LoginMethodError, ReentrantCpeSessionError, hashCredentialsFingerprint } from "./session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
 import { DeviceAccess, type DeviceAccessSnapshot, type WriteCheck, type WriteResultRecord, modelLabel, newWriteCheck } from "./device-access.ts";
-import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, isRouterErrorCode, isDeviceProbeResult } from "./device-profile.ts";
+import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, hardwareSeenIn, isRouterErrorCode, isDeviceProbeResult } from "./device-profile.ts";
 import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
@@ -465,6 +465,8 @@ export class MutexSessionScheduler extends EventEmitter {
   /** One more each time the connection is pointed at another router (another address or brand): what waited for the earlier one is not this one's. */
   #routerEpoch = 0;
   #lastModem = "";
+  #nicknameObservation = -1;
+  #anonymousRouter: string | null = null;
   #initialized = false;
   #stopping = false;
   #mode: SchedulerMode = "idle";
@@ -542,6 +544,7 @@ export class MutexSessionScheduler extends EventEmitter {
   /** A local selection needs a live sighting even though it opens no session. */
   get nicknameScope(): string | null {
     if (this.#stopping || this.#paused() || !this.device.confirmed || !this.device.current) return null;
+    if (this.#nicknameObservation !== this.device.observation) return null;
     return this.routerKey(this.device.current.model, this.#lastModem);
   }
 
@@ -837,7 +840,7 @@ export class MutexSessionScheduler extends EventEmitter {
    */
   noteIdentification(probe: DeviceProbeResult): void {
     // A console identification can precede the first poll of a replacement router.
-    this.#seeModel(probe.identity.model, probe.identity.softwareVersion);
+    this.#seeModel(probe.identity.model, probe.identity.softwareVersion, hardwareSeenIn(probe));
     this.device.remember(probe.identity.model, probe.identity.softwareVersion);
     this.device.noteProbe(probe);
     // What the start-up reads found counts for the model just identified (stored with it by the caller's flush)
@@ -846,12 +849,14 @@ export class MutexSessionScheduler extends EventEmitter {
   }
 
   /** A read of this run saw the router report its model (the 5 s poll reads `device/information`). */
-  noteRouterModel(model: string | null, softwareVersion: string | null, identifier = ""): void {
-    this.#seeModel(model, softwareVersion, identifier);
+  noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string): void {
+    // Successful telemetry explicitly passes an empty string on hardware
+    // without an identifier. A partial poll cannot establish that fallback.
+    this.#seeModel(model, softwareVersion, identifier, identifier === "");
   }
 
   /** Missing identifiers are inconclusive. Keep the last reading across a gap, never across routers. */
-  #seeModel(model: string | null, softwareVersion: string | null, identifier = ""): void {
+  #seeModel(model: string | null, softwareVersion: string | null, identifier = "", anonymous = false): void {
     const hardwareChanged = !!identifier && !!this.#lastModem && identifier !== this.#lastModem;
     if (hardwareChanged) this.device.forget();
     const changed = this.device.see(model, softwareVersion);
@@ -860,7 +865,16 @@ export class MutexSessionScheduler extends EventEmitter {
       this.#routerEpoch += 1;
       this.#safeEmit("device:changed", this.device.snapshot());
     }
-    if (identifier) this.#lastModem = identifier;
+    if (identifier) {
+      this.#lastModem = identifier;
+      this.#anonymousRouter = null;
+    }
+    const current = this.device.current;
+    const fallback = current && !this.#lastModem ? this.routerKey(current.model) : null;
+    if (anonymous && fallback && this.device.confirmed) this.#anonymousRouter = fallback;
+    // The historical modem is useful for detecting a replacement, but can
+    // never select another router's nickname rows after a missing reading.
+    this.#nicknameObservation = identifier || (fallback && fallback === this.#anonymousRouter) ? this.device.observation : -1;
   }
 
   /**

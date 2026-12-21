@@ -180,6 +180,35 @@ describe("read strategies on models nobody verified", () => {
     }
   });
 
+  for (const model of ["H168-383", "B535-232"]) {
+    for (const scenario of ["empty", "anonymous", "duplicate", "two links"] as const) {
+      it(`counts real JSON clients once with ${scenario} rows on ${model}`, async () => {
+        const printer = { MACAddress: "02:00:5E:10:00:05", HostName: "Printer", Active: "1", InterfaceType: "Ethernet", IPAddress: "192.0.2.4" };
+        const empty = { Active: "1", IPAddress: "0.0.0.0", MACAddress: "00:00:00:00:00:00", HostName: "" };
+        const duplicate = { ...printer, MACAddress: "02-00-5e-10-00-05", HostName: "Other", IPAddress: "192.0.2.8" };
+        const rows = scenario === "empty" ? [printer, empty] : scenario === "anonymous" ? [printer, empty, { ...empty, IPAddress: "192.0.2.7" }] :
+          scenario === "two links" ? [{ ...duplicate, InterfaceType: "Wireless" }, printer] : [printer, duplicate];
+        const endpoints = { "/api/system/HostInfo": JSON.stringify(rows) };
+        const fx = readFixture(createCpeFamily({ login: "scram", tokenFlow: "token", model, endpoints }));
+        try {
+          await fx.core.monitor.identifyDevice();
+          const snap = await fx.core.monitor.refreshTopology();
+          assert.ok(snap);
+          const ambiguous = scenario === "duplicate" || scenario === "two links";
+          assert.equal(snap.hosts.length, ambiguous ? 2 : 1, "preserve raw identified rows for access decisions");
+          if (ambiguous) assert.ok(snap.hosts.every(h => !h.nickname));
+          const anonymous = scenario === "anonymous" ? 1 : 0;
+          assert.equal(snap.unidentifiedActive ?? 0, anonymous);
+          assert.equal(snap.countsByMedium.LAN_OTHER, 1);
+          assert.equal(Object.values(snap.countsByMedium).reduce((a, b) => a + b, 0), 1 + anonymous);
+          const day = fx.core.monitor.timeseries.journal.days(snap.capturedAtMs)[0];
+          assert.deepEqual([day?.devices?.peak, day?.clients?.length, day?.clients?.[0]?.name, !!day?.clientsTruncated],
+            [1 + anonymous, 1, "Printer", !!anonymous]);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const wifiOnly of [false, true]) {
     it(`counts anonymous live XML stations on ${wifiOnly ? "Wi-Fi fallback" : "LAN"} without making access targets`, async () => {
       const known = "<Host><MACAddress>02:00:5E:10:00:05</MACAddress><Active>1</Active><InterfaceType>Wireless</InterfaceType></Host>";

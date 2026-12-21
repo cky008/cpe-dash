@@ -1,6 +1,6 @@
 import { currentRequesterIp } from "./audit-log.ts";
 import { onlineHost } from "./access-control.ts";
-import { routerLabel } from "./access-state.ts";
+import { accessHosts, routerLabel } from "./access-state.ts";
 import { type TimeRuleChange, normalizeMac } from "./access-plan.ts";
 import type { DeviceRef } from "./control-input.ts";
 import type { FengSuiCore } from "./core.ts";
@@ -140,7 +140,7 @@ export class AccessControlMcpTools implements McpToolProvider {
 
   #nameOf(mac: string, localNote = false): string {
     const normalized = normalizeMac(mac);
-    const host = this.#core.monitor.getCachedTopology()?.hosts.find((h) => normalizeMac(h.macAddress) === normalized);
+    const host = normalized ? accessHosts(this.#core.monitor.getCachedTopology()?.hosts ?? []).get(normalized) : undefined;
     return localNote ? host?.displayName ?? "" : routerLabel(host);
   }
 

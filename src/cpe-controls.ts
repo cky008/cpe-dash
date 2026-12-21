@@ -3,6 +3,7 @@ import { type SecurityChange } from "./network-rules.ts";
 import type { LanResult, ReservationChange } from "./lan-settings.ts";
 import { ownsAccess, restoreSlots } from "./access-timer-state.ts";
 import { type AccessControlSnapshot, type AccessRequestContext, type FirewallEvent, firewallNotes } from "./access-control.ts";
+import { accessHosts } from "./access-state.ts";
 import { type FirewallChange, type TimeRuleChange, type WifiAccessChange, cleanDeviceName, normalizeMac } from "./access-plan.ts";
 import type {
   ApnChoice,
@@ -453,8 +454,7 @@ export class CpeControlService {
     const target = readNickname(change);
     // Discarding a local name needs a current router reading too. The
     // other resolution re-reads in the native write session itself.
-    if ("resolve" in target && target.resolve === "router") {
-      this.monitor.nicknames.checkSelection(target);
+    if ("resolve" in target && this.monitor.nicknames.needsFreshList(target)) {
       if (!await this.monitor.refreshTopology({ ignoreCooldown: true })) {
         throw new CpeControlValidationError("Refresh the device list and select the device again.");
       }
@@ -484,10 +484,11 @@ export class CpeControlService {
     if (changed && after) {
       const names = change.kind === "mode" ? change.entries : change.kind === "entries" ? change.add ?? [] : [change];
       const atIso = new Date().toISOString();
+      const hosts = accessHosts(this.monitor.getCachedTopology()?.hosts ?? []);
       const record = (macAddress: string, action: FirewallEvent["action"]): void => {
         const note = names.find(e => normalizeMac(e.macAddress) === macAddress)?.name;
         const previous = notes.find(e => e.macAddress === macAddress)?.name ?? history.find(e => e.macAddress === macAddress)?.name;
-        const host = this.monitor.getCachedTopology()?.hosts.find(h => normalizeMac(h.macAddress) === macAddress);
+        const host = hosts.get(macAddress);
         const name = cleanDeviceName(note || previous || host?.displayName || "");
         events.push({ macAddress, name, channel: actor.channel, actor: cleanDeviceName(actor.label ?? ""), atIso, action,
           policy: action === "add" ? after.policy : before.policy });

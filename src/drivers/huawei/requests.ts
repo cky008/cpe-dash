@@ -140,7 +140,7 @@ export async function fetchGlobalTelemetry(
     includeSmsCounters?: boolean;
     tolerant?: boolean;
     /** A poll that fails still names the model that answered it (say, a router replaced by one the strict reads do not fit). */
-    onFailedPollModel?: (model: string, softwareVersion: string | null) => void;
+    onFailedPollModel?: (model: string, softwareVersion: string | null, identifier?: string) => void;
   } = {}
 ): Promise<GlobalTelemetrySnapshot> {
   // `tolerant` (a model nobody verified): a core part the router answers with an error code is left
@@ -185,7 +185,7 @@ export async function fetchGlobalTelemetry(
     if (options.onFailedPollModel) {
       const [info = "", basic = ""] = await Promise.all(naming.map((answer) => answer.catch(() => "")));
       const named = routerModelIn(info, basic);
-      if (named) options.onFailedPollModel(named.model, named.softwareVersion);
+      if (named) options.onFailedPollModel(named.model, named.softwareVersion, getXmlTag(info, "Imei")?.trim() || undefined);
     }
     throw err;
   }
@@ -471,10 +471,11 @@ export async function fetchTerminalTopology(session: EphemeralCpeSession, option
     session.get("/api/system/HostInfo"),
     optionalGet(session, "/api/system/topology"),
   ]);
-  const hosts = parseHostInfoJsonList(hostInfoJson);
+  const unidentified: TerminalAccessMedium[] = [];
+  const hosts = parseHostInfoJsonList(hostInfoJson, unidentified);
   if (!hosts) throw new CpeAnswerFormatError("Unexpected device list from /api/system/HostInfo");
   options.onHostInfo?.(hosts, hostInfoJson);
-  return topologySnapshot(hosts, summarizeTopologyJson(topologyJson));
+  return topologySnapshot(hosts, summarizeTopologyJson(topologyJson), unidentified);
 }
 
 /**
@@ -502,14 +503,14 @@ async function fetchHostListTolerant(session: EphemeralCpeSession, onHostInfo?: 
       continue;
     }
     const unidentified: TerminalAccessMedium[] = [];
-    const hosts = source === null ? parseHostInfoJsonList(body) : parseHostListXml(body, { wifiOnly: source === "wlan/host-list", unidentified });
+    const hosts = source === null ? parseHostInfoJsonList(body, unidentified) : parseHostListXml(body, { wifiOnly: source === "wlan/host-list", unidentified });
     if (hosts === null) {
       unreadable = true;
       continue;
     }
     if (source !== null) return { ...topologySnapshot(hosts, summarizeTopologyJson(""), unidentified), source };
     onHostInfo?.(hosts, body);
-    return topologySnapshot(hosts, summarizeTopologyJson(await optionalGet(session, "/api/system/topology")));
+    return topologySnapshot(hosts, summarizeTopologyJson(await optionalGet(session, "/api/system/topology")), unidentified);
   }
   throw new SectionUnavailableError("The device list", unreadable ? null : code);
 }

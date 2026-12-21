@@ -45,6 +45,9 @@ export type GenericBandTarget = ReadonlyArray<number> | "all" | { savedMask: str
 export interface GenericBandLockResult {
   /** The command was acknowledged, but the mask still matches the pre-write reading. */
   ignored?: true;
+  /** A rejected release can leave a concrete setting even if the
+   * preparation GET could not report the mask. */
+  remainingMask?: string;
   /** The bands locked now (`"all"`: unlocked). */
   bands: number[] | "all";
   /** The LTE mask the router reported before the write, as A.11 writes it (`null`: none to read). */
@@ -135,6 +138,10 @@ export async function genericBandLock(
   // mismatch in the write record, and the proven mask in the lock state.
   if (check.readback === "mismatch" && before && read && lteMask(read) === before) {
     return { bands: bandsOfMask(before, advertised), before, ignored: true };
+  }
+  if (target === "all" && check.readback !== "match") {
+    const remaining = lteMask(read);
+    if (remaining && remaining !== "0") return { bands: bandsOfMask(remaining, advertised), before, remainingMask: remaining };
   }
   return { bands: target === "all" ? "all" : "savedMask" in target ? bandsOfMask(mask, advertised) : [...target], before };
 }

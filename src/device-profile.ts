@@ -194,6 +194,14 @@ export interface DeviceProbeResult {
   observations: EndpointObservation[];
 }
 
+// The live session can bind local names to the hardware already seen by
+// this probe. Never attach the identifier to a report or serialized probe.
+const probeHardware = new WeakMap<DeviceProbeResult, string>();
+
+export function hardwareSeenIn(probe: DeviceProbeResult): string | undefined {
+  return probeHardware.get(probe);
+}
+
 /** `GET /api/device/profile`: the probe as the console and adapters read it. */
 export interface DeviceProfile {
   identity: DeviceIdentity;
@@ -525,7 +533,7 @@ export async function probeDevice(
     if (bands) lteBands = [...new Set([...(lteBands ?? []), ...bands])].sort((a, b) => a - b);
   }
 
-  return {
+  const result: DeviceProbeResult = {
     identity: {
       model,
       marketingName: top("/api/device/basic_information", "spreadname_en") ?? top("/api/device/basicinformation", "spreadname_en"),
@@ -543,6 +551,9 @@ export async function probeDevice(
     origin: opts.origin,
     observations,
   };
+  const hardware = top("/api/device/information", "Imei");
+  if (hardware) probeHardware.set(result, hardware);
+  return result;
 }
 
 const ENDPOINT_STATES: ReadonlySet<string> = new Set<EndpointState>(["supported", "unsupported", "restricted", "unknown"]);

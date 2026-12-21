@@ -440,14 +440,15 @@ export function counterTraffic(counter: { sent: bigint; received: bigint }, sour
  * such line; `{ locked: false }`: no cell locked.
  */
 export function parseQuectelLteCellLock(text: string): CellLockState | null {
-  const line = /\+QNWLOCK:\s*"common\/4g"\s*,\s*([^\r\n]{0,400})/.exec(text.slice(0, 2048));
-  if (!line) return text.includes("+QNWLOCK:") ? { locked: false } : null;
+  const line = /\+QNWLOCK:[ \t]*"common\/4g"[ \t]*,([^\r\n]{0,400})(?=[\r\n]|$)/.exec(text.slice(0, 2048));
+  if (!line) return null;
   const fields = (line[1] ?? "").split(",").map((field) => field.trim());
   const count = intOf(fields[0]);
-  if (count === null || count <= 0) return { locked: false };
+  if (count === null || count < 0) return null;
+  if (count === 0) return fields.length === 1 && fields[0] === "0" ? { locked: false } : null;
   const cells: Array<{ arfcn: number | null; pci: number | null }> = [];
   for (let i = 0; i < count && i < 20; i++) cells.push({ arfcn: intOf(fields[1 + i * 2]), pci: pciOf(fields[2 + i * 2], "LTE") });
   const [first, ...others] = cells;
-  if (!first) return { locked: false };
+  if (!first) return null;
   return { locked: true, arfcn: first.arfcn, pci: first.pci, band: null, ...(others.length > 0 ? { others } : {}) };
 }

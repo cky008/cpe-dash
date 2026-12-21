@@ -558,12 +558,12 @@ export class OpenwrtSession implements DriverSessionHandle {
 
       const act = parseFibocomAct(gtact);
       // An answer that names no lock setting is not "unlocked": what was not read stays unknown
-      const answered = cell.includes("+GTCELLLOCK:");
-      let lteCell: CellLockState | null = answered ? { locked: false } : null;
-      let nrCell: CellLockState | null = answered ? { locked: false } : null;
       // `+GTCELLLOCK: 1,<RAT: 0 LTE, 1 NR>,<type: 0 PCI, 1 channel only>,<arfcn>[,<pci>[,<scs>,<band>]]`, as the
       // lock writes it (QModem's Fibocom script reads the same fields), or `+GTCELLLOCK: 0`
       const lockMatch = cell.match(/\+GTCELLLOCK:\s*1,\s*([01]),\s*([01]),\s*(\d+)(?:,\s*(\d+)(?:,\s*(\d+),\s*(\d+))?)?/);
+      const answered = !!lockMatch || /\+GTCELLLOCK:[ \t]*0[ \t]*(?:[\r\n]|$)/.test(cell);
+      let lteCell: CellLockState | null = answered ? { locked: false } : null;
+      let nrCell: CellLockState | null = answered ? { locked: false } : null;
       if (lockMatch) {
         const isNr = lockMatch[1] === "1";
         const arfcn = intOf(lockMatch[3]);
@@ -620,10 +620,12 @@ export class OpenwrtSession implements DriverSessionHandle {
 
     const lteCell: CellLockState | null = parseQuectelLteCellLock(lock4g);
 
-    let nrCell: CellLockState | null = lock5g.includes("+QNWLOCK:") ? { locked: false } : null;
-    const nrLockMatch = lock5g.match(/\+QNWLOCK:\s*"common\/5g",\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+)/);
-    if (nrLockMatch) {
-      nrCell = { locked: true, pci: pciOf(nrLockMatch[1], "NR"), arfcn: intOf(nrLockMatch[2]), scsKhz: intOf(nrLockMatch[3]), band: bandOf(nrLockMatch[4]) };
+    const nrAnswer = /\+QNWLOCK:[ \t]*"common\/5g"[ \t]*,([^\r\n]{0,160})(?=[\r\n]|$)/.exec(lock5g)?.[1]?.trim();
+    // Only a bare zero reports a release. Zero is also a valid PCI in a lock.
+    let nrCell: CellLockState | null = nrAnswer === "0" ? { locked: false } : null;
+    if (nrAnswer?.includes(",")) {
+      const [pci, arfcn, scs, band] = nrAnswer.split(",");
+      nrCell = { locked: true, pci: pciOf(pci, "NR"), arfcn: intOf(arfcn), scsKhz: intOf(scs), band: bandOf(band) };
     }
 
     return {
