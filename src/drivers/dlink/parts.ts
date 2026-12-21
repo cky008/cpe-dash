@@ -1,4 +1,4 @@
-import { hostAdmission } from "../hosts.ts";
+import { collectHosts } from "../hosts.ts";
 import crypto from "node:crypto";
 import type { ApnAuthMode, ApnView, NetworkMode } from "../../cellular.ts";
 import { type DriverCell, emptyCell } from "../../protocols/readings.ts";
@@ -153,15 +153,15 @@ const HOST_LISTS: ReadonlyArray<readonly [string, DriverHost["link"]]> = [
 /** `get_client_list`: one list per band and one for the cable, each entry a name, an address and a MAC. */
 export function parseDlinkHosts(answer: Record<string, unknown>): DriverHost[] {
   const hosts: DriverHost[] = [];
-  const admit = hostAdmission(hosts);
+  const admit = collectHosts(hosts);
   for (const [key, link] of HOST_LISTS) {
     const list = fieldOf(answer, key);
     if (!Array.isArray(list)) continue;
     for (const entry of list) {
       const mac = textOf(fieldOf(entry, "mac")) ?? "";
       const ipv4 = ipv4Of(fieldOf(entry, "ip"));
-      if ((!mac && !ipv4) || !admit(mac)) continue;
-      hosts.push({ mac, name: labelOf(fieldOf(entry, "hname")), ipv4, ipv6: [], link, connectedSec: null, leaseSec: nonNegativeOf(fieldOf(entry, "leasetm")), rssiDbm: null });
+      if (!mac && !ipv4) continue;
+      admit(mac, () => ({ mac, name: labelOf(fieldOf(entry, "hname")), ipv4, ipv6: [], link, connectedSec: null, leaseSec: nonNegativeOf(fieldOf(entry, "leasetm")), rssiDbm: null }));
     }
   }
   return hosts;

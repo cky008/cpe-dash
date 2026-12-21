@@ -94,6 +94,15 @@ export async function lockFreqOrNull(session: EphemeralCpeSession): Promise<Lock
 
 export type LockFreqGuard = (state: LockFreqState | null) => void;
 
+/** Every field must agree before the old cell can be treated as an
+ * unchanged peer when the other radio was edited outside FengSui. */
+export function matchesPeerCell(side: LockFreqSide | null | undefined, cell: NonNullable<PersistedLockState["cellLock"]>): boolean {
+  const entry = side?.entries[0];
+  return !!side && !cell.more?.length && side.entries.length === 1 && !!entry &&
+    allBandsAgree(side.allBands, [cell.band]) && cell.band === entry.band && cell.arfcn === entry.freq &&
+    side.mode === (cell.pci === null ? 1 : 2) && (cell.pci === null || cell.pci === entry.pci);
+}
+
 /** Compare the initial read and the actual read used to build the command
  * against the same target. An unavailable setting is not evidence of a change. */
 export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells, onlyBandSide?: RatName, requireEvidence = false): boolean {
@@ -138,11 +147,7 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     if (prior && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
     if (other?.mode === 1 || other?.mode === 2) {
       if (prior) requireCell(other, prior);
-      const entry = other.entries[0];
-      if (prior?.rat !== rat || prior.more?.length || other.entries.length !== 1 || !entry ||
-          !allBandsAgree(other.allBands, [prior.band]) || prior.band !== entry.band || prior.arfcn !== entry.freq ||
-          other.mode !== (prior.pci === null ? 1 : 2) ||
-          (prior.pci !== null && prior.pci !== entry.pci)) return true;
+      if (prior?.rat !== rat || !matchesPeerCell(other, prior)) return true;
     } else if (restoringBands) {
       const edited = target.rat === "LTE" ? changed(state.nr, lock.nrBands)
         : changed(state.lte, lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : []);

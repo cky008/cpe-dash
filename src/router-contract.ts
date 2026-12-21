@@ -101,8 +101,8 @@ export interface SmsSendOutcome {
 
 /** What a band lock may need of the daemon's own records (read inside the write's session, never before it queues). */
 export interface LockContext {
-  /** A pre-write read confirmed part of a previous release. Save it even if the new command fails. */
-  observedRelease?: (state: PersistedLockState, cells: GuardedCells) => void;
+  /** A pre-write read confirmed a release or an outside edit superseded the old watch. */
+  observedRelease?: (state: PersistedLockState, cells: GuardedCells, superseded?: true) => void;
   /** An earlier step was accepted and read back, but a later step failed. */
   partlyApplied?(outcome: BandLockOutcome): void;
   /** The lock state FengSui last applied. */

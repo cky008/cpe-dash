@@ -318,12 +318,15 @@ export class SessionBackend implements RouterBackend {
 
   /** A confirmed release narrows the old watch, without restarting its clock
    * or making its survival depend on the success of the next write. */
-  readonly #observedRelease = (state: PersistedLockState, guardedCells: GuardedCells): void => {
+  readonly #observedRelease = (state: PersistedLockState, guardedCells: GuardedCells, superseded?: true): void => {
     const store = this.#scheduler.stateStore;
     const { lockState, selfHealLockWatch: watch } = store.getState();
     if (lockState.updatedAtIso !== state.updatedAtIso) return;
     const active = watch?.guard && !watch.settled && watch.lockUpdatedAtIso === state.updatedAtIso;
-    store.update({ lockState: state, ...(active ? { selfHealLockWatch: narrowedWatch(watch, state, guardedCells) } : {}) });
+    const peer = guardedCells.retained;
+    store.update({ lockState: state, ...(superseded ? {
+      selfHealLockWatch: { lockUpdatedAtIso: state.updatedAtIso, settled: true, ...(peer ? { settledPeer: peer } : {}) },
+    } : active ? { selfHealLockWatch: narrowedWatch(watch, state, guardedCells) } : {}) });
     void store.flushAsync().catch(() => undefined);
   };
 

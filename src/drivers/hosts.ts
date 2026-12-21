@@ -8,20 +8,26 @@ import { ipv4Of, ipv6Of } from "../protocols/values.ts";
 
 const MAX_HOSTS = 256;
 
-/** Keep a bounded list but scan every MAC, including entries past the
- * display limit. The caller appends the accepted row immediately. */
-export function hostAdmission(hosts: DriverHost[]): (mac: string) => boolean {
-  const seen = new Map<string, number>();
-  return raw => {
+function countsWithoutMac(host: DriverHost): boolean {
+  return !!(ipv4Of(host.ipv4) || host.ipv6.some(ip => ipv6Of(ip)) || (host.link && nameOf(host.name)));
+}
+
+/** Skip empty rows before applying the display limit. Check MACs beyond
+ * that limit too, without constructing additional device records. */
+export function collectHosts(hosts: DriverHost[]): (raw: string, make: () => DriverHost) => void {
+  const seen = new Map<string, DriverHost>();
+  return (raw, make) => {
     const mac = normalizeMac(raw);
-    const index = mac ? seen.get(mac) : undefined;
-    if (index !== undefined) {
-      hosts[index]!.ambiguousMac = true;
-      return false;
+    const previous = mac && seen.get(mac);
+    if (previous) {
+      previous.ambiguousMac = true;
+      return;
     }
-    if (hosts.length >= MAX_HOSTS) return false;
-    if (mac) seen.set(mac, hosts.length);
-    return true;
+    if (hosts.length >= MAX_HOSTS) return;
+    const host = make();
+    if (mac) seen.set(mac, host);
+    else if (!countsWithoutMac(host)) return;
+    hosts.push(host);
   };
 }
 
@@ -85,7 +91,7 @@ export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>, source?
     if (mac === null) {
       // Ignore empty table rows. A live station with a real address or a named link
       // still contributes to the count, never to the list of access-control targets.
-      if (source !== "dhcp-leases" && (ipv4Of(host.ipv4) || host.ipv6.some(ip => ipv6Of(ip)) || (host.link && nameOf(host.name)))) {
+      if (source !== "dhcp-leases" && countsWithoutMac(host)) {
         unidentified.push(host.link === null ? "UNKNOWN" : MEDIUM[host.link]);
       }
       continue;

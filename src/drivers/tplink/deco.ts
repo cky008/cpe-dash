@@ -1,4 +1,4 @@
-import { hostAdmission } from "../hosts.ts";
+import { collectHosts } from "../hosts.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
 import type { WriteCheck } from "../../device-access.ts";
@@ -132,17 +132,17 @@ export function parseDecoHosts(result: Json | null): DriverHost[] {
   const list = fieldOf(result, "client_list");
   if (!Array.isArray(list)) return [];
   const hosts: DriverHost[] = [];
-  const admit = hostAdmission(hosts);
+  const admit = collectHosts(hosts);
   for (const entry of list) {
     if (fieldOf(entry, "online") !== true) continue;
     const mac = textOf(fieldOf(entry, "mac")) ?? "";
     const ipv4 = ipv4Of(fieldOf(entry, "ip"));
-    if ((!mac && !ipv4) || !admit(mac)) continue;
+    if (!mac && !ipv4) continue;
     const wire = textOf(fieldOf(entry, "wire_type"));
     // Wired, the band the mesh names, Wi-Fi where it names none, and nothing where it does not say how
     const band = textOf(fieldOf(entry, "connection_type")) ?? "";
     const link = wire === "wired" ? "lan" : (LINKS[band] ?? (wire === null ? null : "wifi"));
-    hosts.push({ mac: mac.replace(/-/g, ":"), name: decodedName(fieldOf(entry, "name")), ipv4, ipv6: [], link, ...(link === "wifi" && band === "band6" ? { frequency: "6GHz" as const } : {}), connectedSec: null, leaseSec: null, rssiDbm: null });
+    admit(mac, () => ({ mac: mac.replace(/-/g, ":"), name: decodedName(fieldOf(entry, "name")), ipv4, ipv6: [], link, ...(link === "wifi" && band === "band6" ? { frequency: "6GHz" as const } : {}), connectedSec: null, leaseSec: null, rssiDbm: null }));
   }
   return hosts;
 }

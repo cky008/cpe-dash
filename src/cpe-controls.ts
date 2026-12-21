@@ -41,7 +41,7 @@ import { UssdAgentGuard } from "./ussd-agent-guard.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
-import type { ControlSummary, RollbackRequest, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
+import type { BandLockOutcome, ControlSummary, RollbackRequest, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import { guardedCellsFor, type EncryptedStateStore } from "./state-store.ts";
 
@@ -182,7 +182,16 @@ export class CpeControlService {
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
-    const { state, experimental, unchanged, saved, previousChanged, clearedCells, retainedCell, retainedPeer, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
+    const guard = (result: BandLockOutcome) => {
+      const { state, saved, previousChanged, clearedCells, retainedCell, retainedPeer, onlyCells, guardedBands, widensOnly } = result;
+      this.onExperimentalLock?.({
+        lock: state, saved, ...(widensOnly ? { widensOnly } : release),
+        ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}),
+        ...(retainedCell ? { retainedCells: retainedPeer ? [retainedCell, retainedPeer] : [retainedCell] } : retained(state, previousChanged, clearedCells)),
+        ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}),
+      });
+    };
+    const outcome = await this.#backend.lockBands(
       command,
       {
         previousLock: () => {
@@ -200,11 +209,11 @@ export class CpeControlService {
         },
         guardedCells: at => this.#guardedCells(at) ?? (settled.length === 2 ? { retained: settled[0]! } : undefined),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
-        partlyApplied: ({ state, saved, previousChanged, clearedCells, guardedBands, widensOnly: relaxed, onlyCells }) => {
-          // The original error still reaches the caller and audit. Only a
-          // confirmed restriction enters the fallback watch.
-          this.stateStore.update({ lockState: state });
-          this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(onlyCells ? { onlyCells } : {}), ...(guardedBands ? { guardedBands } : {}), ...retained(state, previousChanged, clearedCells), ...(previousChanged ? { previousChanged } : {}) });
+        partlyApplied: partial => {
+          // Keep the original error for the caller and audit. Only a
+          // confirmed restriction enters the same watch as a full write.
+          this.stateStore.update({ lockState: partial.state });
+          guard(partial);
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
@@ -219,8 +228,8 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...(retainedCell ? { retainedCells: retainedPeer ? [retainedCell, retainedPeer] : [retainedCell] } : retained(state, previousChanged, clearedCells)), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
-    return state;
+    if (outcome.experimental && !outcome.unchanged) guard(outcome);
+    return outcome.state;
   }
 
   /** The bounds the router's own brand puts on a cell lock, checked without queueing anything (`lockCell` checks them too). */

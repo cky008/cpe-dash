@@ -63,6 +63,35 @@ describe("driver hosts: the snapshot", () => {
     });
   }
 
+  for (const kind of ["MR hosts", "MR stations", "EX hosts", "EX mesh", "Deco", "D-Link"] as const) {
+    it(`ignores empty ${kind} rows before counting the last real device`, () => {
+      const row = (mac: string, ip: string) => ({
+        active: "1", mac, MACAddress: mac, associatedDeviceMACAddress: mac, ip, X_TP_IPAddress: ip, IPAddress: ip,
+      });
+      const blank = row("00:00:00:00:00:00", "0.0.0.0");
+      const last = row(MAC_A, "192.0.2.9");
+      for (const live of [0, 255]) {
+        const first = Array.from({ length: 256 }, (_, i) =>
+          i < live ? row(`02:44:55:66:77:${i.toString(16).padStart(2, "0")}`, "192.0.2.5") : blank);
+        const data = [...first, last];
+        const rows = kind === "MR hosts" ? withTplinkStations(parseTplinkHosts(first), [last])
+          : kind === "MR stations" ? withTplinkStations([], data)
+          : kind === "EX hosts" ? parseTplinkHosts(parseExAnswer(JSON.stringify({ data })).result)
+          : kind === "EX mesh" ? parseTplinkMeshClients(first, [last])
+          : kind === "Deco" ? parseDecoHosts({ client_list: data.map(r => ({ ...r, online: true })) })
+          : parseDlinkHosts({ "WiFi_2.4G_clilist": first, lan_clilist: [last] });
+        const snap = driverTopologySnapshot(rows);
+        assert.equal(snap.summary.totalActiveNodes, live + 1);
+        assert.ok(snap.hosts.some(host => host.macAddress === MAC_A));
+        const ring = new TimeSeriesRingBuffer();
+        ring.journal.topology(snap);
+        const now = snap.capturedAtMs;
+        const stats = buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null }).devices;
+        assert.equal(stats?.peak, live + 1);
+      }
+    });
+  }
+
   it("distinguishes a repeated MR association from the same host listed in two tables", () => {
     const station = { associatedDeviceMACAddress: MAC_A };
     const repeated = { associatedDeviceMACAddress: MAC_A.toLowerCase().replace(/:/g, "-") };
