@@ -93,6 +93,70 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("reads the illustrated 2026 cards vertically and links to the correct day in both languages", async () => {
+    assert.ok(chrome);
+    const page = await openPage(chrome);
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      const clock = Date.now, offset = new Date(2026, 11, 21, 12).getTime() - clock();
+      Date.now = () => clock() + offset;
+      localStorage.setItem("fengsui.locale","zh-CN");` });
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    await page.viewport({ width: 390, height: 844, mobile: true, scale: 1 });
+    await page.goto(`${base}/?router=security#year`);
+    await page.waitUntil(`document.querySelector("#yearView [data-year=create]:enabled")`, "December edition", 30_000);
+    await page.click("#yearView [data-year=create]");
+    await page.waitUntil(`document.querySelector("#confirmDialog[open]")`, "confirmed only");
+    await page.click("#confirmOk");
+    await page.waitUntil(`document.querySelectorAll(".yr-card .yr-land").length === 7`, "seven illustrated chapters");
+    const speed = await page.evaluate<string>('document.querySelector("#yearView [data-scene=speed]").textContent');
+    for (const word of ["下载", "上传", "峰值", "平均", "Mbps"]) assert.ok(speed.includes(word), word);
+    assert.match(await page.evaluate<string>('document.querySelector("#yearView [data-scene=night]").textContent'), /\d+ 天/);
+    const refs = `[...document.querySelectorAll('#yearView use')].every(u => !!document.getElementById(u.getAttribute('href').slice(1)))`;
+    assert.ok(await page.evaluate<boolean>(refs), "all icons including the menu and the official logo exist");
+    const layout = `(() => {
+      const track = document.querySelector(".yr-track"), cards = [...track.querySelectorAll(".yr-card")];
+      const frame = track.getBoundingClientRect();
+      const visible = cards.map(c => c.getBoundingClientRect()).filter(r => r.bottom > frame.top + 1 && r.top < frame.bottom - 1);
+      const only = visible[0];
+      return visible.length === 1 && only.top - frame.top >= (innerHeight < 500 ? 8 : 14) &&
+        cards.every(c => c.clientHeight <= frame.height - (innerHeight < 500 ? 16 : 28)) &&
+        Math.abs(only.top - frame.top - (frame.bottom - only.bottom)) <= 2 &&
+        track.scrollWidth === track.clientWidth && cards.every((c,i) =>
+        c.scrollWidth <= c.clientWidth + 1 && c.scrollHeight <= c.clientHeight + 1 && (!i || c.offsetTop >= cards[i-1].offsetTop + cards[i-1].offsetHeight));
+    })()`;
+    assert.ok(await page.evaluate<boolean>(layout));
+    assert.equal(await page.evaluate<number>('document.querySelectorAll("#yearView [data-chart]").length'), 0);
+    for (const [width, height] of [[320, 568], [740, 360], [844, 390], [390, 844]] as const) {
+      await page.viewport({ width, height, mobile: true, scale: 1 });
+      await page.waitUntil(layout, `one card in ${width}×${height}`, 2000);
+    }
+    await page.click(".yr-next");
+    await page.waitUntil('document.querySelector(".yr-active")?.dataset.scene === "day" && document.querySelector(".yr-track").scrollTop > 100', "second card");
+    assert.ok(await page.evaluate<boolean>(layout), "only the second card is visible and vertically centered");
+    await page.click("#yearView [data-year=read-day]");
+    await page.waitUntil('document.querySelector("#analysisView .yr-picker select")', "analysis date");
+    assert.equal(await page.evaluate<string>('document.querySelector(".yr-picker select").value'), "2026-12-16");
+    assert.equal(await page.evaluate<number>('document.querySelectorAll("[data-chart=hours] button:enabled").length'), 24);
+    await page.click("#analysisView a[href='#year']");
+    await page.waitUntil('document.querySelector(".yr-active")?.dataset.scene === "day"', "return to same chapter");
+    await page.viewport({ width: 1440, height: 900, mobile: false, scale: 1 });
+    await page.click(".yr-locale");
+    await page.waitUntil('document.documentElement.lang === "en" && !!document.querySelector(".yr-next")', "English edition");
+    assert.ok(await page.evaluate<boolean>(layout));
+    await page.evaluate(`document.querySelector(".yr-track").dispatchEvent(new KeyboardEvent("keydown",{key:"End",bubbles:true}))`);
+    await page.waitUntil('document.querySelector(".yr-active")?.dataset.scene === "end"', "last card");
+    assert.ok(await page.evaluate<boolean>(layout), "the last card has the same margins");
+    await page.click("#yearView [data-year=details]");
+    await page.waitUntil('document.querySelector("#analysisView .yr-kpis")', "analysis page");
+    assert.equal(await page.evaluate<number>('document.querySelectorAll("[data-chart=months] button:enabled").length'), 12);
+    assert.deepEqual(await page.evaluate<string[]>(`(() => {
+      const bar = document.querySelector("#analysisView .yr-stack");
+      document.documentElement.style.setProperty("--dl","#113355");
+      return [bar, bar.firstElementChild].map(el => getComputedStyle(el).backgroundColor);
+    })()`), ["rgb(40, 87, 176)", "rgb(232, 99, 48)"], "the standalone page keeps the report palette");
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("uses the demo's own calendar history for a report and removes the saved copy", async () => {
     const page = await open("");
     const route = "/api/console/year-reports";

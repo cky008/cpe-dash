@@ -336,6 +336,39 @@ describe("the demo household's radio and rhythm", () => {
     assert.equal(dbm(-87.06), "-87.1");
   });
 
+  it("uses only the simulated household's online devices for the demo calendar", () => {
+    const router = createDemoRouter({ security: true });
+    const now = new Date(2026, 11, 20, 12).getTime();
+    const series = new TimeSeriesRingBuffer({ demo: true });
+    backfillHistory(series, router.base, now, () => .5, router.topology);
+    const days = series.journal.days(now).filter(d => d.clients?.length);
+    assert.ok(days.length >= 26 && days.length <= 32);
+    const clients = days[3]!.clients!;
+    assert.ok(clients.length > 3 && clients.every(c => c.onlineMs > 0 && c.onlineMs <= 86_400_000));
+    assert.ok(new Set(clients.map(c => c.onlineMs)).size >= 3);
+    assert.ok(clients.every(c => router.topology!.hosts.some(h => h.active && h.macAddress === c.mac)));
+  });
+
+  for (const month of [11, 0]) {
+    it(`opens a demo calendar across the December and January boundary (month ${month + 1})`, () => {
+      const now = new Date(month === 0 ? 2027 : 2026, month, 20, 12).getTime();
+      const base = { lteRsrpDbm: -90, lteRsrqDb: -9, lteSinrDb: 12, lteRssiDbm: -65, nr: null, temperatureCelsius: null };
+      const series = new TimeSeriesRingBuffer({ demo: true });
+      backfillHistory(series, base, now, () => 0.41);
+      const days = series.journal.days(now).filter(d => d.date.startsWith("2026-"));
+      assert.equal(new Set(days.map(d => d.date.slice(0, 7))).size, 12);
+      assert.ok(days.length >= 340 && days.every(d => d.traffic?.bytes));
+      assert.ok(days.every(d => !d.signal?.nr && !d.router?.temperature && !d.signal?.modeMs?.NSA));
+      assert.ok(days.every(d => d.traffic!.bytes === d.traffic!.down! + d.traffic!.up!));
+      const hours = series.journal.hours(now);
+      assert.ok(hours.length > 650 && hours.length < 750);
+      const peak = days.reduce((best, d) => best.traffic!.bytes! > d.traffic!.bytes! ? best : d);
+      const slices = hours.filter(h => h.date === peak.date);
+      assert.ok(slices.length >= 23);
+      assert.equal(slices.reduce((sum, h) => sum + (h.traffic?.bytes ?? 0), 0), peak.traffic!.bytes);
+    });
+  }
+
   it("follows the household's day, fills the history with the same curve, and leaves out what a router lacks", () => {
     const base = { lteRsrpDbm: -90, lteRsrqDb: -9, lteSinrDb: 12, lteRssiDbm: -65, nr: null, temperatureCelsius: null };
     const night = new Date();

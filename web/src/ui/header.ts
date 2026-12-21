@@ -3,10 +3,11 @@ import { loadAlertsSeen, saveAlertsSeen } from "../core/prefs.ts";
 import { sessionView } from "../core/freshness.ts";
 import { liveStreamPill } from "../core/sse.ts";
 import { unreadBadgeCount, unseenAlertCount } from "../core/store.ts";
+import { reportSeason } from "../core/year-season.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon } from "./dom.ts";
 
-export type ViewName = "dashboard" | "sms";
+export type ViewName = "dashboard" | "sms" | "year" | "analysis";
 
 /** Fired on `document` when the visible view changes (`detail` = view name). */
 export const VIEW_EVENT = "fengsui:view";
@@ -33,7 +34,9 @@ function focusHeading(view: HTMLElement): void {
 }
 
 export function mountHeader(ctx: AppContext): void {
-  const views: Record<ViewName, HTMLElement> = { dashboard: byId("dashboardView"), sms: byId("smsView") };
+  const views: Record<ViewName, HTMLElement> = {
+    dashboard: byId("dashboardView"), sms: byId("smsView"), year: byId("yearView"), analysis: byId("analysisView"),
+  };
   const navButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-view]")];
   const footer = document.getElementById("appFooter");
   // The dashboard's own heading, for the outline and a screen reader's heading list (the SMS centre has one)
@@ -41,12 +44,12 @@ export function mountHeader(ctx: AppContext): void {
   // The skip link goes past the header's buttons to the shown view's heading
   document.querySelector("[data-skip-link]")?.addEventListener("click", (event) => {
     event.preventDefault();
-    focusHeading(views.sms.hidden ? views.dashboard : views.sms);
+    focusHeading(Object.values(views).find(v => !v.hidden) ?? views.dashboard);
   });
 
   const setView = (view: ViewName, pushHistory: boolean): void => {
     for (const [name, el] of Object.entries(views)) el.classList.toggle("hidden", name !== view);
-    // Two <main>s are allowed while the one not shown has the hidden attribute, not only a class (A20)
+    // Only the active main landmark belongs in the accessibility tree.
     for (const [name, el] of Object.entries(views)) el.hidden = name !== view;
     footer?.classList.toggle("hidden", view !== "dashboard");
     for (const button of navButtons) {
@@ -59,13 +62,19 @@ export function mountHeader(ctx: AppContext): void {
     if (pushHistory) history.replaceState(null, "", view === "sms" ? "#sms" : "#");
     document.dispatchEvent(new CustomEvent<ViewName>(VIEW_EVENT, { detail: view }));
     // A switch the user made takes focus to the new view's heading, so a screen reader hears where they are (A16)
-    if (pushHistory) focusHeading(views[view]);
+    if (pushHistory || view === "year" || view === "analysis") focusHeading(views[view]);
   };
   for (const button of navButtons) {
     button.addEventListener("click", () => setView(button.dataset["view"] === "sms" ? "sms" : "dashboard", true));
   }
-  window.addEventListener("hashchange", () => setView(location.hash === "#sms" ? "sms" : "dashboard", false));
-  setView(location.hash === "#sms" ? "sms" : "dashboard", false);
+  const route = () => {
+    if (location.hash === "#year" && reportSeason(ctx.now()) === null) history.replaceState(null, "", "#");
+    const view = location.hash === "#year" ? "year" : location.hash === "#analysis" ? "analysis" :
+      location.hash === "#sms" ? "sms" : "dashboard";
+    setView(view, false);
+  };
+  window.addEventListener("hashchange", route);
+  route();
 
   const sessionPill = byId("sessionPill");
   const renderSession = (): void => {

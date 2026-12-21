@@ -2,41 +2,55 @@ import type { YearReportResponse } from "../../../src/api-contract.ts";
 import type { MessageParams } from "../core/i18n.ts";
 import { interpolate } from "../core/i18n.ts";
 import type { AppContext } from "./context.ts";
-import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
+import { byId, h, icon, modalBackdrop, mount, svg } from "./dom.ts";
 import { type Chapter, type YearWord, yearPage } from "./year-pages.ts";
+import { annualCover, yearStory } from "./year-story.ts";
 
-/** Each opening starts with an empty view. A late read or confirmation must never reveal an old report. */
-export function mountYear(ctx: AppContext): { open(): void } {
-  const dialog = byId<HTMLDialogElement>("yearDialog");
+type ReportView = "year" | "analysis";
+export interface YearPanel {
+  open(): void;
+  enter(view: ReportView, season: number | null): void;
+  leave(): void;
+}
+
+/** The two routes share one immutable snapshot. No archive IDs or private dates go in the URL. */
+export function mountYear(ctx: AppContext): YearPanel {
+  const story = byId("yearView"), analysis = byId("analysisView"), dialog = byId<HTMLDialogElement>("yearDialog");
   const t = (key: YearWord, params?: MessageParams): string => interpolate(ctx.tr.template(ctx.words.year, key, params), params);
   const stamp = (at: number) => new Date(at).toLocaleString(ctx.tr.locale);
   const chapters: Chapter[] = ["overview", "usage", "radio", "devices", "activity"];
+  let view: ReportView | "dialog" | null = null, edition: number | null = null;
   let generation = 0;
   let data: YearReportResponse | null = null;
   let saved = "", error = "";
   let chapter: Chapter = "overview";
-  let reveal = false;
+  let reveal = false, card = 0;
+  let date: string | undefined;
 
   function reset(): void {
     data = null;
     saved = error = "";
     chapter = "overview";
+    date = undefined;
+    card = 0;
     reveal = false;
   }
 
   async function load(id?: string, action?: "create" | "delete"): Promise<void> {
     const run = ++generation;
+    const year = view === "year" ? edition ?? undefined : undefined;
     if (action) {
       const confirmed = await ctx.confirm({
         title: t(action), confirmLabel: t(action), tone: action === "delete" ? "error" : "primary",
-        body: [action === "delete" ? t("delete_hint", { time: stamp(data!.report!.generatedAtMs) }) : t(ctx.demo ? "demo" : "create_hint")],
+        body: action === "delete" ? [t("delete_hint", { time: stamp(data!.report!.generatedAtMs) })] :
+          [year ? t("confirm_year", { year }) : t("create_hint"), ...(ctx.demo ? [t("demo")] : [])],
       });
       if (!confirmed || run !== generation) return;
     }
     reset();
     render();
     try {
-      if (action === "create") id = (await ctx.api.createYearReport()).saved.id;
+      if (action === "create") id = (await ctx.api.createYearReport(year)).saved.id;
       if (action === "delete" && id) {
         await ctx.api.deleteYearReport(id);
         id = undefined;
@@ -44,7 +58,7 @@ export function mountYear(ctx: AppContext): { open(): void } {
       if (run !== generation) return;
       const list = id ? null : await ctx.api.yearReports();
       if (run !== generation) return;
-      const choice = id ?? list?.reports[0]?.id;
+      const choice = id ?? list?.reports.find(r => !year || r.year === year)?.id;
       const value = choice ? await ctx.api.yearReports(choice) : list;
       if (run !== generation) return;
       data = value;
@@ -57,77 +71,147 @@ export function mountYear(ctx: AppContext): { open(): void } {
   }
 
   function render(): void {
-    const close = ctx.t("common.close");
-    const box = h("div", { class: "modal-box sm:max-w-4xl p-0 flex flex-col max-h-[92dvh]" });
-    const main = h("div", { class: "px-4 sm:px-6 pb-6 min-h-0 overflow-y-auto space-y-4 text-sm break-words" });
-    const head = h("div", { class: "px-4 sm:px-6 py-3 flex items-center justify-between gap-2" },
-      h("h2", { class: "font-semibold text-lg", attrs: { id: "yearTitle" } }, ctx.t("traffic.year")),
-      h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-sm btn-square btn-ghost", attrs: { "aria-label": close } }, icon("x"))));
-    box.append(head, main);
-    mount(dialog, box, modalBackdrop(close));
+    if (!view) return;
+    const isDialog = view === "dialog";
+    const isStory = view === "year";
+    const main = isStory ? story : analysis;
+    const report = data?.report;
+    const year = isStory ? edition : report?.year;
+    const title = year ? t(isStory ? "stories" : "detail_title", { year }) : ctx.t("nav.analysis");
+    const logo = h("a", { class: "yr-logo", data: { year: "home" }, attrs: { href: "#", "aria-label": t("home") }, title: t("home") },
+      svg("svg", { class: "fs-mark", "aria-hidden": "true", width: 23, height: 23 }, svg("use", { href: "#i-mark" })),
+      h("span", { class: "serif" }, ctx.t("app.brand")));
+    const head = h("div", { class: "yr-mast" }, logo, h("h1", { attrs: { tabindex: "-1" } }, title),
+      ctx.demo && h("span", { class: "yr-demo" }, t("in_demo")),
+      h("button", { class: "yr-locale", data: { action: "toggle-locale" }, attrs: { "aria-label": ctx.t("nav.language_switch") } },
+        ctx.tr.locale === "zh-CN" ? "EN" : "中"));
+    const mountTo = h("div", { class: "yr-surface" }, !isDialog && head);
+    if (isDialog) {
+      const close = ctx.t("common.close");
+      const heading = h("div", { class: "yr-dialog-head" },
+        h("h2", { attrs: { id: "yearTitle" } }, ctx.t("nav.analysis")),
+        h("form", { attrs: { method: "dialog" } },
+          h("button", { class: "btn btn-sm btn-square btn-ghost", attrs: { "aria-label": close } }, icon("x"))));
+      mount(dialog, h("div", { class: "modal-box yr-box" }, heading, mountTo), modalBackdrop(close));
+    } else mount(main, mountTo);
     if (error) {
-      main.append(h("p", { class: "text-error", attrs: { role: "alert" } }, error),
+      mountTo.append(h("p", { class: "text-error", attrs: { role: "alert" } }, error),
         h("button", { class: "btn btn-sm", on: { click: () => { void load(); } } }, t("retry")));
       return;
     }
     if (!data) {
-      main.append(h("p", { class: "muted", attrs: { role: "status" } }, t("loading")));
+      mountTo.append(h("p", { class: "yr-loading", attrs: { role: "status" } }, t("loading")));
       return;
     }
-    const { reports, limit, report } = data;
-    const select = h("select", { class: "select select-sm min-w-0 w-full sm:max-w-xs", attrs: { "aria-label": t("saved") } },
-      ...reports.map(r => h("option", { attrs: { value: r.id } }, stamp(r.generatedAtMs))));
+    const { reports, limit } = data;
+    const select = h("select", { class: "select select-sm", attrs: { "aria-label": t("saved") } },
+      ...reports.filter(r => !isStory || r.year === edition).map(r =>
+        h("option", { attrs: { value: r.id } }, `${r.year} · ${stamp(r.generatedAtMs)}`)));
     select.value = saved;
     select.addEventListener("change", () => { void load(select.value); });
-    const create = h("button", { class: "btn btn-sm btn-primary", data: { year: "create" },
-      on: { click: () => { void load(undefined, "create"); } } }, t("create"));
+    const create = h("button", { class: "yr-create", data: { year: "create" },
+      on: { click: () => { void load(undefined, "create"); } } }, isStory && edition ? t("preview", { year: edition }) : t("create"));
     create.disabled = reports.length >= limit;
-    main.append(h("div", { class: "flex flex-wrap items-center gap-2" }, report && select, create,
-      report && h("button", { class: "btn btn-ghost btn-sm text-error sm:ml-auto", data: { year: "delete" },
-        on: { click: () => { void load(saved, "delete"); } } }, t("delete"))));
-    if (create.disabled) main.append(h("p", { class: "text-warning" }, t("full", { count: limit })));
-    if (ctx.demo) main.append(h("p", { class: "text-xs muted" }, t("demo")));
+    const actions = h("div", { class: "yr-actions" }, report && select, create,
+      report && h("button", { class: "yr-remove", data: { year: "delete" },
+        on: { click: () => { void load(saved, "delete"); } } }, t("delete")));
+    if (create.disabled) actions.append(h("p", { class: "basis-full" }, t("full", { count: limit })));
+    if (ctx.demo) actions.append(h("p", { class: "basis-full text-xs" }, t("demo")));
+    const details = (part: Chapter, day?: string) => {
+      chapter = part;
+      date = day;
+      location.hash = "analysis";
+    };
+    if (isDialog) {
+      mountTo.append(actions);
+      if (!report) {
+        mountTo.append(h("div", { class: "yr-block", data: { year: "empty" } },
+          h("h3", null, t("empty")), h("p", null, t("intro"))));
+        return;
+      }
+    } else if (!isStory) head.append(h("a", { class: "yr-pill", attrs: { href: edition && year === edition ? "#year" : "#" } },
+      icon("chevron-left"), edition && year === edition ? t("back") : ctx.t("nav.dashboard")));
     if (!report) {
-      main.append(h("div", { class: "rounded-2xl bg-base-200/60 p-5 space-y-2", data: { year: "empty" } },
-        h("h3", { class: "font-semibold" }, t("empty")), h("p", { class: "muted" }, t("intro"))));
+      mountTo.append(annualCover(isStory ? title : t("empty"), t("intro_year"), actions, year));
+      if (isStory) mountTo.append(h("a", { class: "yr-archive", attrs: { href: "#analysis" } }, ctx.t("nav.analysis")));
       return;
     }
-    const tabs = h("div", { class: "sticky top-0 bg-base-100 z-20 py-1 flex flex-wrap gap-1", attrs: { role: "group", "aria-label": ctx.t("traffic.year") } });
-    const page = h("div", { class: "space-y-4" });
-    main.append(h("div", { class: "space-y-1" }, h("p", { class: "font-medium" }, t("period", { year: report.year, end: report.through })),
-      h("p", { class: "text-xs muted" }, report.firstDay ? t("start", { day: report.firstDay }) : t("missing")),
-      report.truncated && h("p", { class: "text-warning" }, t("limited"))), tabs, page);
+    if (isStory) {
+      yearStory({ ctx, report, head, mountTo, actions, t, details, index: card, remember: i => { card = i; } });
+      return;
+    }
+    const tabs = h("div", { class: "yr-tabs", attrs: { role: "group", "aria-label": t("overview_label") } });
+    const page = h("div", { class: "yr-content" });
+    mountTo.append(tabs,
+      h("div", { class: "yr-period" }, h("span", null, t("period", { year: report.year, end: report.through })),
+        h("span", null, report.firstDay ? t("start", { day: report.firstDay }) : t("missing"))),
+      page);
+    if (report.truncated) page.before(h("p", { class: "yr-limited" }, t("limited")));
     const show = (part: Chapter): void => {
       chapter = part;
-      for (const button of tabs.querySelectorAll("button")) {
-        const active = button.dataset.year === part;
-        button.setAttribute("aria-pressed", String(active));
-        button.classList.toggle("btn-primary", active);
-        button.classList.toggle("btn-ghost", !active);
-      }
+      for (const button of tabs.querySelectorAll("button")) button.setAttribute("aria-pressed", String(button.dataset.year === part));
       mount(page, yearPage(report, part, ctx.tr.locale, t, reveal, () => {
         reveal = !reveal;
         show(part);
         page.querySelector<HTMLButtonElement>('[data-year="reveal"]')?.focus({ preventScroll: true });
-      }));
+      }, !isDialog, (target, day) => {
+        date = day;
+        show(target);
+        tabs.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+        tabs.scrollIntoView({ block: "nearest" });
+      }, date));
     };
-    for (const part of chapters) tabs.append(h("button", { class: "btn btn-xs sm:btn-sm rounded-full px-2 sm:px-3", data: { year: part },
-      on: { click: () => show(part) } }, t(part)));
+    for (const part of chapters) tabs.append(h("button", { data: { year: part },
+      on: { click: () => { date = undefined; show(part); } } }, t(part)));
     show(chapter);
+    if (!isDialog) mountTo.append(h("section", { class: "yr-manage" }, h("h2", null, t("reports")), actions));
   }
 
-  dialog.addEventListener("close", () => {
-    // A close event is queued. A new opening may already be displaying a different report.
-    if (dialog.open) return;
-    generation++;
-    reset();
-    mount(dialog);
-  });
   const conceal = (): void => {
     reveal = false;
-    if (dialog.open) render();
+    render();
   };
-  ctx.privacy.onChange(conceal);
+  ctx.privacy.onChange(() => { if (view === "analysis" || view === "dialog") conceal(); });
   ctx.tr.onChange(conceal);
-  return { open() { void load(); dialog.showModal(); } };
+  // A queued close must not erase a newly opened report.
+  dialog.addEventListener("close", () => {
+    if (dialog.open || view !== "dialog") return;
+    generation++;
+    reset();
+    view = null;
+    mount(dialog);
+  });
+  return {
+    open() {
+      if (dialog.open) return;
+      view = "dialog";
+      edition = null;
+      void load();
+      dialog.showModal();
+    },
+    enter(next, season) {
+      if (view === "dialog") {
+        dialog.close();
+        mount(dialog);
+        reset();
+      }
+      generation++;
+      view = next;
+      edition = season;
+      reveal = false;
+      mount(next === "year" ? analysis : story);
+      if (data?.report && (next === "analysis" || data.report.year === season)) render();
+      else void load();
+      window.scrollTo(0, 0);
+    },
+    leave() {
+      generation++;
+      reset();
+      view = null;
+      if (dialog.open) dialog.close();
+      mount(dialog);
+      mount(story);
+      mount(analysis);
+    },
+  };
 }

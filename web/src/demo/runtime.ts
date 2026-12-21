@@ -125,14 +125,14 @@ export async function startDemoRuntime(opts: DemoRuntimeOptions): Promise<DemoRu
 
   const services = assembleServices({ config, demo: true, fetchImpl: router.fetchImpl, notifyFetchImpl: offlineTelegram(), log: () => undefined, scryptCost: DEMO_SCRYPT_COST });
   const { settings, monitor, sms } = services;
-  // The household is set up already: a console password, two tokens, contacts, a day of history
+  // The household is set up already: a console password, two tokens, contacts, a simulated calendar
   settings.markReviewed();
   await settings.setLogin("demo-console-password");
   const grafana = settings.createToken({ name: "Grafana", permissions: [], lifetimeDays: null });
   settings.createToken({ name: "Claude Code", permissions: ["sms-read"], lifetimeDays: 90 });
   settings.resolveBearer(grafana.token);
   for (const contact of DEMO_CONTACTS) sms?.upsertContact(contact);
-  backfillHistory(services.timeseries, router.base, now(), random);
+  backfillHistory(services.timeseries, router.base, now(), random, router.topology);
 
   const transport = new DemoTransport({ services });
   services.start();

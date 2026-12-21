@@ -1,3 +1,5 @@
+import type { TerminalTopologySnapshot } from "../../../src/cpe-domain.ts";
+import { addUsage, calendarDate, dayStart, hourStart, intervals, journalStart, track, type HistoryPeriod, type JournalSnapshot } from "../../../src/history-period.ts";
 import { driverTelemetrySnapshot } from "../../../src/drivers/snapshot.ts";
 import type { TimeSeriesRingBuffer, TimeSeriesSampleInput } from "../../../src/timeseries.ts";
 
@@ -110,9 +112,70 @@ export function seriesInput(s: WorldSample): TimeSeriesSampleInput {
   };
 }
 
+/** A simulated calendar from before the live demo's 24 hours. Restore the
+ * same daily and hourly buckets that the monitor saves, never saved reports.
+ * The demo keeps a month of hours. Place its big download in that window. */
+function previousCalendar(series: TimeSeriesRingBuffer, base: SignalBase, start: number, now: number, topology?: TerminalTopologySnapshot): void {
+  const snapshot: JournalSnapshot = { usageDay: [], usageHour: [] };
+  const policy = series.policy;
+  const cutoff = journalStart("usageHour", policy, now);
+  const today = new Date(now);
+  const downloadDay = today.getMonth() === 0 ? new Date(today.getFullYear(), 0, 0) : new Date(now - 5 * HISTORY_MS);
+  let day: HistoryPeriod | undefined;
+  const row = (date: Date, epochMs: number, hour: number): HistoryPeriod =>
+    ({ epochMs, date: calendarDate(date), hour, first: date.getTime(), last: date.getTime() });
+  intervals(journalStart("usageDay", policy, now), start, (at, ms) => {
+    const date = new Date(at);
+    const epoch = dayStart(date);
+    if (day?.epochMs !== epoch) {
+      day = row(date, epoch, 0);
+      snapshot.usageDay.push(day);
+    }
+    const records = [day];
+    if (at >= cutoff) {
+      const hour = row(date, hourStart(date), date.getHours());
+      snapshot.usageHour.push(hour);
+      records.push(hour);
+    }
+    const wave = hash01(Math.floor(epoch / HISTORY_MS));
+    const weekend = date.getDay() === 0 || date.getDay() === 6;
+    const month = .7 + .55 * hash01(date.getMonth() * 7) + .25 * bell(date.getMonth(), 7, .8);
+    const activity = activityAt(at) * (.45 + wave) * (weekend ? 1.45 : 1) * month;
+    const download = epoch === dayStart(downloadDay) ? bell(date.getHours(), 21, .5) * 7 + bell(date.getHours(), 19, 3.2) * 5 : 0;
+    const down = Math.floor(ms * (activity * 820 + download * 870));
+    const up = Math.floor(ms * (activity * 105 + download * 130 + 16));
+    const mode = base.nr && hash01(Math.floor(at / 3_600_000)) > .06 ? "NSA" : "LTE";
+    for (const r of records) {
+      r.last = at + ms - 1;
+      const traffic = r.traffic ??= { bytes: null, down: null, up: null, measuredMs: 0, resets: 0 };
+      addUsage(traffic, { bytes: down + up, down, up, measuredMs: ms });
+      traffic.dl = track(traffic.dl, down * 8_000 / ms, at);
+      traffic.ul = track(traffic.ul, up * 8_000 / ms, at);
+      const signal = r.signal ??= {};
+      const modes = signal.modeMs ??= {};
+      modes[mode] = (modes[mode] ?? 0) + ms;
+      const drift = round1((wave - .5) * 8 - activity);
+      signal.lte = track(signal.lte, round1(base.lteRsrpDbm + drift), at);
+      if (mode === "NSA" && base.nr) signal.nr = track(signal.nr, round1(base.nr.rsrpDbm + drift), at);
+      const connection = r.connection ??= {};
+      connection.onlineMs = (connection.onlineMs ?? 0) + ms;
+      connection.statusReads = (connection.statusReads ?? 0) + 1;
+    }
+  });
+  series.journal.restore(snapshot, policy, now);
+  if (topology) {
+    // Limit this to the same recent hours as the simulated usage history.
+    for (const { epochMs, hour } of snapshot.usageHour) {
+      const hosts = topology.hosts.filter((host, i) => host.active && (i === 0 || hour >= 2 + i * 2));
+      series.journal.topology({ ...topology, hosts, capturedAtMs: epochMs, capturedAtIso: new Date(epochMs).toISOString() }, 3_600_000);
+    }
+  }
+}
+
 /** Fill the ring buffer with the last 24 h, one sample per poll, as if the daemon had run all day. */
-export function backfillHistory(series: TimeSeriesRingBuffer, base: SignalBase, nowMs: number, random: () => number): void {
+export function backfillHistory(series: TimeSeriesRingBuffer, base: SignalBase, nowMs: number, random: () => number, topology?: TerminalTopologySnapshot): void {
   const start = Math.floor((nowMs - HISTORY_MS) / TICK_MS) * TICK_MS;
+  if (series.demo) previousCalendar(series, base, start, nowMs, topology);
   // Give the simulated household its own running byte counters. Feed one snapshot per minute
   // to the same calendar journal as a live poll. Never compare these with a different simulated counter.
   let down = 0n, up = 0n;

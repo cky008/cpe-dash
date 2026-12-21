@@ -1,4 +1,5 @@
 @import "tailwindcss" source(none);
+@import "./year.css";
 @source "./index.html";
 @source "./src";
 

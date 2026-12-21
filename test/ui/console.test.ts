@@ -1131,7 +1131,86 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
-  it("opens the year in review on a phone, inspects an hour, hides identities on reopen and deletes only after confirmation", async () => {
+  it("offers a December and January year link and one reminder for the pair, with analysis available all year", async () => {
+    const d = live();
+    await signIn(page, d, PHONE);
+    const at = async (year: number, month: number, expected: number | null): Promise<void> => {
+      await page.evaluate(`Date.now = () => new Date(${year}, ${month - 1}, 1, 12).getTime(); true`);
+      await page.waitUntil(`document.getElementById("annualLink")?.dataset.season === "${expected ?? ""}"`, "correct season");
+      assert.equal(await page.evaluate<boolean>('document.getElementById("annualLink").offsetWidth > 0'), expected !== null);
+      assert.ok(await page.evaluate<boolean>('!!document.querySelector("header [data-action=open-year]")?.offsetWidth'));
+      assert.equal(await sidewaysOverflow(page), 0);
+    };
+    try {
+      assert.ok(await page.evaluate<boolean>('!!document.querySelector("header #annualLink")'));
+      await at(2036, 11, null);
+      await page.evaluate('localStorage.removeItem("fengsui.yearNotice"); true');
+      await at(2036, 12, 2036);
+      await page.waitUntil(visible("reportNotice"), "first annual reminder");
+      assert.match(await page.evaluate<string>('document.getElementById("reportNotice").innerText'), /2036/);
+      await page.click('#reportNotice button');
+      assert.ok(!await page.evaluate<boolean>(visible("reportNotice")));
+      await at(2037, 1, 2036);
+      assert.ok(!await page.evaluate<boolean>(visible("reportNotice")));
+      await at(2037, 2, null);
+      await page.evaluate('location.hash = "year"; true');
+      await page.waitUntil('location.hash !== "#year" && !document.getElementById("dashboardView").hidden', "off-season deep link");
+      await at(2037, 12, 2037);
+      await page.waitUntil(visible("reportNotice"), "new edition");
+      assert.match(await page.evaluate<string>('document.getElementById("reportNotice").innerText'), /2037/);
+      await at(2038, 2, null);
+      assert.ok(!await page.evaluate<boolean>(visible("reportNotice")));
+      assert.deepEqual(d.stack.core.reports?.list(), []);
+    } finally {
+      await page.evaluate('localStorage.removeItem("fengsui.yearNotice"); true');
+      await page.goto(`${d.baseUrl}/`);
+    }
+  });
+
+  it("opens the year story as a page, creates only after confirmation and returns from analysis to the same snapshot", async () => {
+    const d = live(), archive = d.stack.core.reports!;
+    const year = new Date().getFullYear();
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `Date.now = () => new Date(${year + 1}, 0, 10, 12).getTime();`,
+    });
+    try {
+      await signIn(page, d, PHONE);
+      assert.ok(await page.evaluate<boolean>('!!document.querySelector("header #annualLink")'));
+      await page.click("#annualLink");
+      await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView [data-year="create"]:enabled')`, "open annual page");
+      assert.equal(await page.evaluate<string>("location.hash"), "#year");
+      assert.deepEqual(archive.list(), []);
+      assert.match(await page.evaluate<string>("document.getElementById('yearView').innerText"), new RegExp(String(year)));
+      await page.click('#yearView [data-year="create"]');
+      await page.waitUntil(isOpen("confirmDialog"), "confirm the reporting year");
+      assert.match(await page.evaluate<string>("document.getElementById('confirmBody').innerText"), new RegExp(String(year)));
+      await page.click("#confirmOk");
+      await page.waitUntil(`!!document.querySelector('#yearView [data-year="details"]')`, "annual snapshot");
+      assert.equal(archive.list().length, 1);
+      assert.equal(archive.list()[0]?.year, year);
+      assert.ok(!await page.evaluate<boolean>('!!document.querySelector("#yearView [data-chart]")'));
+      assert.equal(await sidewaysOverflow(page), 0);
+      const ref = archive.list()[0]!;
+      await archive.capture(d.stack.monitor);
+      await page.click('#yearView [data-year="details"]');
+      await page.waitUntil(`${visible("analysisView")} && !!document.querySelector('#analysisView [data-year="devices"]')`, "detail page");
+      assert.equal(await page.evaluate<string>("location.hash"), "#analysis");
+      assert.equal(await page.evaluate<string>("document.querySelector('#analysisView select').value"), ref.id);
+      await page.evaluate("history.back(); true");
+      await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView [data-year="details"]')`, "return to annual card");
+      assert.equal(await page.evaluate<string>("document.querySelector('#yearView select').value"), ref.id);
+      await page.click('#yearView [data-year="home"]');
+      await page.waitUntil(visible("dashboardView"), "back at dashboard");
+      assert.equal(await page.evaluate<string>("document.getElementById('analysisView').innerText.trim()"), "");
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      for (const ref of archive.list()) await archive.delete(ref.id);
+      await page.goto(`${d.baseUrl}/`);
+    }
+  });
+
+  it("opens annual data analysis on a phone, inspects an hour, hides identities on reopen and deletes only after confirmation", async () => {
     const d = live();
     await signIn(page, d, PHONE);
     const { journal, policy } = d.stack.timeseries;
@@ -1145,15 +1224,16 @@ describe("the console in a browser", () => {
         devices: { peak: 2, at, samples: 1, sum: 2 },
         cells: { combinations: [{ key: "B1@300#211", samples: 2, ms: 5000 }], neighbors: [], switches: 1 } }] }, policy, at);
     const click = (key: string) => page.click(`#yearDialog [data-year="${key}"]`);
-    const open = async () => {
-      await page.click('[data-action="open-year"]');
+    const open = async (parent = "header") => {
+      await page.click(parent + ' [data-action="open-year"]');
       await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('#yearDialog [data-year="create"]:enabled')`, "year archive ready");
     };
     const body = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
     try {
       await page.send("Emulation.setTimezoneOverride", { timezoneId: time.getTimezoneOffset() === -840 ? "Pacific/Honolulu" : "Pacific/Kiritimati" });
       await open();
-      assert.match(await body(), /year in review/i);
+      assert.match(await body(), /data analysis/i);
+      assert.equal(await page.evaluate<boolean>("document.getElementById('dashboardView').hidden"), false);
       await click("create");
       await page.waitUntil(isOpen("confirmDialog"), "new annual snapshot prompt");
       await page.click("#confirmOk");
@@ -1162,14 +1242,44 @@ describe("the console in a browser", () => {
       const end = archive.get(archive.list()[0]!.id)!.through;
       assert.ok((await body()).includes(`${end.slice(0, 4)}-01-01 to ${end}`), "use the report's local dates for both ends");
       assert.match(await body(), /32\.00 MiB/);
+      assert.equal(await page.evaluate<number>('document.querySelectorAll("#yearDialog [data-chart=months] [data-slot]").length'), 12);
+      assert.ok(!await page.evaluate<boolean>('!!document.querySelector("#yearDialog .yr-land")'));
+      assert.deepEqual(await page.evaluate<string[]>(`(() => {
+        const node = document.getElementById("yearDialog");
+        const bar = node.querySelector(".yr-stack");
+        node.style.setProperty("--dl", "#276651");
+        node.style.setProperty("--ul", "#a24a83");
+        node.style.setProperty("--color-primary", "#7d4227");
+        const colors = [getComputedStyle(bar).backgroundColor, getComputedStyle(bar.firstElementChild).backgroundColor,
+          getComputedStyle(node.querySelector("[aria-pressed=true] .yr-stack")).outlineColor];
+        for (const token of ["--dl", "--ul", "--color-primary"]) node.style.removeProperty(token);
+        return colors;
+      })()`), ["rgb(39, 102, 81)", "rgb(162, 74, 131)", "rgb(125, 66, 39)"], "dialog follows live traffic and accent colours");
+      assert.match(await body(), /Sample average.*14\.0 Mbps/);
+      assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog details[open]")'), "show the recorded months");
       assert.equal(await sidewaysOverflow(page), 0);
       for (const part of ["usage", "radio", "devices", "activity"]) {
         await click(part);
         assert.equal(await sidewaysOverflow(page), 0, part);
         assert.doesNotMatch(await page.evaluate<string>("document.getElementById('yearDialog').textContent"), /Example printer|B1@300/);
+        if (part === "radio") {
+          assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-chart=modes]")'));
+          assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-chart=signal]")'));
+          assert.match(await body(), /-92.*dBm/);
+          for (const label of ["High", "Low", "Mean", "1 sample", "LTE · RSRP", "100%"]) assert.ok((await body()).includes(label), label);
+        }
+        if (part === "devices") assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-chart=ranking]")'));
         if (part === "usage") {
+          for (const chart of ["days", "hours", "week"]) {
+            assert.ok(await page.evaluate<boolean>(`!!document.querySelector("#yearDialog [data-chart=${chart}]")`), chart);
+          }
           assert.ok(await page.evaluate<boolean>(`!!document.querySelector('[data-year="hours"]')`));
           assert.match(await body(), /30\.00 MiB/);
+          assert.match(await body(), /1 day with hourly/);
+          assert.match(await body(), /including zero/);
+          assert.match(await page.evaluate<string>('document.querySelector("#yearDialog [data-chart=hours] output").textContent'), /14\.0 Mbps/);
+          assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-year=hours] details[open] tbody")'));
+          assert.match(await page.evaluate<string>('document.querySelector("#yearDialog .yr-picker option:checked").textContent'), /32\.00 MiB/);
           const stamp = `${period.date} ${String(time.getHours()).padStart(2, "0")}:00 (UTC`;
           assert.equal((await body()).split(stamp).length - 1, 2, "both summaries use the daemon's hour even in another zone");
           assert.ok((await page.evaluate<string>("document.querySelector('[data-year=hours] tbody th').title")).startsWith(stamp));
@@ -1181,7 +1291,7 @@ describe("the console in a browser", () => {
       assert.match(await body(), /Example printer/);
       assert.match(await body(), /B1@300#211/);
       await closeDialogs(page);
-      await open();
+      await open("#dashboardView");
       await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="devices"]')`, "stored report");
       await click("devices");
       assert.doesNotMatch(await body(), /Example printer|B1@300/);

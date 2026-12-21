@@ -76,6 +76,7 @@ function mountNotice(): void {
   }
   const bar = document.createElement("div");
   bar.setAttribute("role", "note");
+  bar.id = "demoNotice";
   bar.className = "relative z-40 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 px-10 py-1.5 text-xs text-center bg-primary/10 text-base-content/80";
   const text = document.createElement("span");
   const linkClass = "font-medium text-primary underline underline-offset-2 whitespace-nowrap";

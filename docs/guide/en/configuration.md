@@ -149,9 +149,15 @@ Slow polls allow for delays. For example, with 15-minute polling, readings up to
 
 Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
 
-### Year in review
+### Data analysis and year in review
 
-On the Data usage card, choose **Year in review → Create report** at any time. The report covers January 1 through the time you save it. Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Intervals that straddle January 1 are omitted when their bytes cannot be split. Download and upload figures are shown only when they cover the same intervals as the total. Billing cycles and lifetime readings appear separately. A dash means no reading. In Usage, pick a date for the hourly breakdown or expand the heatmap for weekday patterns. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
+Choose **Data analysis → Create report** in the header or on the Data usage card. The dialog follows your console theme and covers January 1 through the time you save the report. Select a monthly bar for downloads and uploads. In Usage, choose a date to see its hours or a month to see its busiest day. Signal, connectivity, devices, cells and activity also have detailed views.
+
+The header offers **Year in review** for the current year in December and the previous year in January. A reminder appears once per edition on the dashboard in this browser. You can dismiss it and still use the link until the end of January. Scroll vertically through the 2026 cards. The final card opens detailed analysis in the same style.
+
+Saving a report requires confirmation. In January, you can still create a report for the preceding year through December 31 using the history still available. The saved date shows when you actually created the report.
+
+ Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Intervals that straddle January 1 are omitted when their bytes cannot be split. Download and upload figures are shown only when they cover the same intervals as the total. Billing cycles and lifetime readings appear separately. A dash means no reading. The heatmap adds recorded usage by weekday and hour. Hourly history may cover fewer days than daily totals. Peaks are the highest observed rates. Averages give each valid sample equal weight, including zero, and skip missing readings. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
 
 Device rankings use observed time online. Cells are grouped by combination. Each opening hides device names, cell details and sensor names. Check before sharing a screenshot. Time since setup uses the creation date of the current data directory. Moving the directory can change that date. Uptime this year counts recorded intervals separately.
 

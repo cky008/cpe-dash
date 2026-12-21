@@ -134,6 +134,10 @@
             <button type="button" data-view="dashboard" class="is-active" aria-current="page" data-i18n-aria="nav.dashboard"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-activity" /></svg><span class="hidden lg:inline" data-i18n="nav.dashboard">控制台</span></button>
             <button type="button" data-view="sms"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-message" /></svg><span class="hidden lg:inline" data-i18n="nav.sms">短信中心</span><span id="smsUnreadBadge" class="hidden badge badge-xs badge-secondary num rounded-full"></span></button>
           </nav>
+          <div class="fs-report-links">
+            <a id="annualLink" class="hidden" href="#year" data-action="open-annual"><span data-i18n="nav.annual">年度报告</span> <span aria-hidden="true">↗</span></a>
+            <button type="button" data-action="open-year" data-i18n="nav.analysis">数据分析</button>
+          </div>
           <div class="ml-auto flex min-w-0 items-center gap-0 sm:gap-1.5">
             <button type="button" id="readOnlyBadge" data-action="open-device" class="fs-pill fs-readonly hidden cursor-pointer" data-tone="warn">
               <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-lock" /></svg><span class="hidden sm:inline" data-role="text"></span>
@@ -178,6 +182,13 @@
       <div id="bannerArea" class="mx-auto w-full max-w-[1600px] px-3 sm:px-5 empty:hidden pt-3 space-y-2"></div>
 
       <main id="dashboardView" class="mx-auto w-full max-w-[1600px] px-3 sm:px-5 py-4 space-y-4">
+        <aside id="reportNotice" class="hidden" aria-labelledby="reportGreeting">
+          <div><strong id="reportGreeting"></strong><p id="reportTeaser" class="text-sm muted mt-1"></p></div>
+          <a href="#year"><span data-i18n="nav.read_annual">查看年度报告</span> <span aria-hidden="true">↗</span></a>
+          <button type="button" class="btn btn-ghost btn-sm btn-square rounded-full" data-i18n-aria="common.close">
+            <svg class="ico" aria-hidden="true"><use href="#i-x" /></svg>
+          </button>
+        </aside>
         <p id="staleNote" class="fs-stale-note hidden"></p>
         <section class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4">
           <article id="operatorCard" class="fs-card"></article>
@@ -198,6 +209,9 @@
           <article id="topologyCard" class="fs-card 2xl:col-span-5"></article>
         </section>
       </main>
+
+      <main id="yearView" hidden class="hidden fs-report"></main>
+      <main id="analysisView" hidden class="hidden fs-report"></main>
 
       <main id="smsView" class="hidden flex-1 min-h-0 mx-auto w-full max-w-[1600px] px-0 sm:px-5 sm:py-4" data-mobile-view="list">
         <div class="fs-card flex-1 min-h-0 flex overflow-hidden rounded-none sm:rounded-[1.125rem]">

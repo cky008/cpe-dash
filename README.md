@@ -36,7 +36,7 @@ FengSui is a web console that runs on your own NAS or computer and lets you see 
 ## What it does
 
 - **Follow your signal**. See RSRP, SINR, modulation, transmit power, bands and bandwidth for 4G and 5G. The dashboard refreshes every 5 seconds.
-- **Review your year**. Compare usage by month, day or hour and see when signal and speed peaked. Choose what to record. The default keeps hourly history for 13 months and daily summaries for 5 years.
+- **Explore your data**. Compare usage by month, day or hour and check peak and average speeds. In December and January, open your year in review. Choose what to record. The default keeps hourly history for 13 months and daily summaries for 5 years.
 - **Band and cell locks you can undo**. Preview the bands or cell before applying a lock. See the rollback conditions under **Writes** below.
 - **SMS** threads, one-click copy for verification codes and contact import. Automatically forward full incoming messages to up to five phone numbers. Messages are stored encrypted on your disk.
 - **Manage connected devices**. On supported routers, block internet access or pause it on a schedule. You can also block Wi-Fi when you confirm. The device list shows which restrictions apply.

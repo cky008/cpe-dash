@@ -21,6 +21,7 @@ import type { AppContext } from "./context.ts";
 import { nameDialogs } from "./dialog-names.ts";
 import { byId, show } from "./dom.ts";
 import { VIEW_EVENT, type ViewName, mountHeader } from "./header.ts";
+import { mountReportLinks } from "./year-nav.ts";
 import { mountHealthCard } from "./health-card.ts";
 import { mountIdentityCards } from "./identity-cards.ts";
 import { mountNeighbors } from "./neighbors.ts";
@@ -165,6 +166,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
   const loadControls = lazy(() => ctx.panel(import("./controls.ts")).then((m) => m.mountControls(ctx)));
   const loadYear = lazy(() => ctx.panel(import("./year.ts")).then((m) => m.mountYear(ctx)));
+  const reports = mountReportLinks(ctx, loadYear);
   const loadMcpGuide = lazy(() => ctx.panel(import("./mcp-guide.ts")).then((m) => m.mountMcpGuide(ctx)));
   const loadSettingsChunk = () => Promise.all([import("./settings.ts"), SETTINGS_WORDS[tr.locale]()]);
   const loadSettings = lazy(async () => {
@@ -389,6 +391,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   byId("loginModeToggle").addEventListener("click", () => setLoginMode(loginMode === "reset" ? "login" : "reset"));
 
   const showLogin = (expired: boolean, setupRequired = false): void => {
+    reports.suspend();
     for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     sse?.stop();
     privacy.forgetDevices();
@@ -441,7 +444,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       mountOperatorCards(ctx);
       mountIdentityCards(ctx);
       mountRfCard(ctx);
-      mountTrafficCard(ctx, () => { void loadYear().then(panel => panel.open(), ignore); });
+      mountTrafficCard(ctx);
       mountHealthCard(ctx);
       mountProgress(ctx, { refreshStatus: refreshSessionStatus });
       mountCharts(ctx);
@@ -463,6 +466,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         })
         .catch(() => undefined);
     }
+    reports.resume();
     startStreams();
     void loadSnapshots();
     guideSetup();
@@ -601,6 +605,9 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   document.addEventListener("click", (event) => {
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-action]") : null;
     switch (target?.dataset["action"]) {
+      case "open-year":
+        reports.open();
+        break;
       case "toggle-locale":
         void switchLocale(tr.locale === "zh-CN" ? "en" : "zh-CN").catch(() => ctx.toast(tr.t("err.reload_after_update"), "error"));
         return;

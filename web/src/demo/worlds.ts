@@ -1,3 +1,5 @@
+import { topologySnapshot, type TerminalTopologySnapshot } from "../../../src/cpe-domain.ts";
+import { parseHostInfoJsonList, summarizeTopologyJson } from "../../../src/protocols/hilink/parsers.ts";
 import { isForwardedText } from "../../../src/sms/forwarding.ts";
 import type { OperatorChoice } from "../../../src/cellular.ts";
 import { hexToBands } from "../../../src/band-mask.ts";
@@ -77,6 +79,8 @@ export interface DemoRouter {
   fetchImpl: typeof fetch;
   /** The radio values the household's rhythm moves around: the 24 h history follows the same curve. */
   base: SignalBase;
+  /** Initial simulated devices, when this world has an identified household. */
+  topology?: TerminalTopologySnapshot;
   /** One 5 s step of the household. */
   advance(): void;
   /** Deliver a fresh DemoBank one-time code. */
@@ -399,6 +403,7 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
   return {
     cpe,
     human: cpe.human,
+    topology: topologySnapshot(parseHostInfoJsonList(hostInfoJson()) ?? [], summarizeTopologyJson("")),
     fetchImpl: demoFetch,
     base,
     advance: () => {

@@ -99,7 +99,7 @@ Where the router reports them, it also shows:
 
 Compare throughput and signal over 1, 6, 12 or 24 hours, or choose `7d`, `30d`, `1y` or a custom range. Drag the brush at the bottom to zoom in. When the selected period has router temperature readings, **Temperature** plots the average and maximum for each interval. Saving history settings refreshes the chart in connected consoles, including custom ranges. By default, FengSui keeps 5-second samples for 3 hours, minute summaries for 7 days, hourly summaries for 13 months and daily summaries for 5 years. Adjust the periods under [Settings → History](configuration.md).
 
-For usage by month, day and hour, open **Year in review** on the Data usage card. The report shows when recording began and leaves gaps for missing readings.
+Open **Data analysis** at the top or on the Data usage card to explore usage, signal, devices and activity. The header also offers **Year in review** each December and for the same year throughout the following January. The report shows when recording began and leaves gaps for missing readings.
 
 ## Connected devices
 

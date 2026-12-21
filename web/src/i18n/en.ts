@@ -46,6 +46,12 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "login.error_empty": "Enter the console password",
   "login.error_empty_code": "Enter the setup or reset code",
 
+  "nav.analysis": "Data analysis",
+  "nav.annual": "Year in review",
+  "nav.read_annual": "See your year in review",
+  "nav.year_end": "It’s nearly the end of the year. Take a look back.",
+  "nav.year_start": "A new year begins. Take one last look at {year}.",
+  "nav.year_teaser": "When was your network busiest in {year}? Which devices stayed online the longest?",
   "nav.dashboard": "Dashboard",
   "nav.sms": "Messages",
   "nav.sms_unread": "Messages, {count} unread",
@@ -292,7 +298,6 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "status.sensor_board": "Board",
   "status.sensor_other": "Other",
 
-  "traffic.year": "Year in review",
   "traffic.title": "Data usage",
   "traffic.today": "Today",
   "traffic.month": "This month",

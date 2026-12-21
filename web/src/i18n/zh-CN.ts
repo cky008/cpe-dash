@@ -44,6 +44,12 @@ export const zhCN = {
   "login.error_empty": "请输入控制台密码",
   "login.error_empty_code": "请输入设置码或重置码",
 
+  "nav.analysis": "数据分析",
+  "nav.annual": "年度报告",
+  "nav.read_annual": "查看年度报告",
+  "nav.year_end": "快到年底了，回顾这一年吧。",
+  "nav.year_start": "新年好，再看一眼 {year} 年吧。",
+  "nav.year_teaser": "{year} 年，家里的网络什么时候最忙？哪些设备在线最久？",
   "nav.dashboard": "总览",
   "nav.sms": "短信中心",
   "nav.sms_unread": "短信中心，{count} 条未读",
@@ -290,7 +296,6 @@ export const zhCN = {
   "status.sensor_board": "主板",
   "status.sensor_other": "其他",
 
-  "traffic.year": "年终总结",
   "traffic.title": "流量",
   "traffic.today": "当日流量",
   "traffic.month": "当月流量",
