@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
+import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat, reportStorageWriteFailure } from "./encrypted-file.ts";
 import { validPeriod } from "./history-journal.ts";
 import { JOURNAL_SHARD, type JournalBlock, type JournalTier, type HistoryDay } from "./history-period.ts";
 import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryCategory, type HistoryTier } from "./history-retention.ts";
@@ -158,7 +158,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     this.#cipher = opts.cipher;
     this.#compression = opts.compression ?? null;
     this.#demo = opts.demo ?? false;
-    this.#writer = new AtomicFileWriter(opts.filePath);
+    this.#writer = new AtomicFileWriter(opts.filePath, { ownerReportsFailures: true });
   }
 
   rotateEncryptionKey(cipher: StorageCipher): void {
@@ -217,7 +217,8 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
 
   #queue(run: () => Promise<void>): Promise<void> {
     const next = this.#saving.then(run, run);
-    this.#saving = next.catch(() => undefined);
+    // One notification per generation, including serialization, compression and limits.
+    this.#saving = next.catch((err: unknown) => reportStorageWriteFailure(this.filePath, err));
     return next;
   }
 
@@ -278,7 +279,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
         bytes += part.bytes;
         if (bytes > limits.maxBytes || part.bytes > MAX_PART_BYTES) throw invalid();
         const file = partPath(this.filePath, part.id);
-        await new AtomicFileWriter(file).write(() => data);
+        await new AtomicFileWriter(file, { ownerReportsFailures: true }).write(() => data);
         created.push(file);
         index.parts.push(part);
       }

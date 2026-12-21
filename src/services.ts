@@ -619,6 +619,9 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       await step(() => settings.flush());
       await step(() => reports.drain());
       await step(() => audit.flush());
+      // The scheduler, HTTP, SMS and Telegram can finish work after the migration
+      // flush in stopFengSuiCore. Include those events in the last generation.
+      await step(() => monitor.flushTimeseries());
       stopWriteFailureReports?.();
       stopWriteFailureReports = null;
       if (failures.length === 1) throw failures[0];

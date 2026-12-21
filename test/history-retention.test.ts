@@ -89,6 +89,50 @@ describe("four history tiers", () => {
     assert.equal(history(ring, NOW - 5000).points.length, 2);
     assert.equal(history(ring, NOW - 6 * DAY, 5000).points.reduce((sum, p) => sum + p.sampleCount, 0), 4);
   });
+  it("keeps retained children visible when a parent window is extended, including the persisted projection", () => {
+    for (const old of [true, false]) {
+      const ring = new TimeSeriesRingBuffer();
+      const short = old ? policy({ dayYears: 1, hourMonths: 36 }) : policy({ minuteHours: 1 });
+      const longer = old ? policy({ dayYears: 5, hourMonths: 36 }) : policy();
+      ring.configure(short, NOW);
+      const at = NOW - (old ? 500 * DAY : HOUR * 1.5);
+      const stride = old ? HOUR : HOUR / 6;
+      ring.push(sample(at, 10), at);
+      ring.push(sample(at + stride, 20), at + stride);
+      ring.configure(short, NOW);
+      const rates = (r: TimeSeriesRingBuffer) => history(r, at - 60_000, 1440, at + 2 * stride - 1).points.map(p => p.dlPeakBps);
+      assert.deepEqual(rates(ring), [10, 20]);
+      const previous = ring.toSnapshot(NOW);
+      const copy = ring.project(longer, NOW, []);
+      assert.deepEqual(ring.toSnapshot(NOW), previous, "a preview must leave live rows intact");
+      assert.deepEqual(rates(copy), [10, 20]);
+      ring.configure(longer, NOW);
+      assert.deepEqual(rates(ring), [10, 20]);
+      const reloaded = new TimeSeriesRingBuffer();
+      reloaded.restoreSnapshot(ring.toSnapshot(NOW));
+      assert.deepEqual(rates(reloaded), [10, 20]);
+      assert.equal(history(reloaded, at, 1).points[0]?.sampleCount, 2);
+    }
+  });
+
+  it("preserves signal points after removing a traffic-only observation from the same hour", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const t = NOW - HOUR;
+    ring.push({ ...sample(t + 10000, 50, null), temperatureCelsius: null, lteSinrDb: null }, NOW);
+    for (const [minute, signal] of [[30, -95], [45, -75]] as const) {
+      ring.push({ ...sample(t + minute * 60_000, 0, signal), temperatureCelsius: null, downloadBps: null, uploadBps: null }, NOW);
+    }
+    const next = policy();
+    next.categories.traffic = false;
+    ring.configure(next, NOW, ["traffic"]);
+    const reloaded = new TimeSeriesRingBuffer();
+    reloaded.restoreSnapshot(ring.toSnapshot(NOW));
+    for (const r of [ring, reloaded]) {
+      assert.deepEqual(history(r, t).points.map(p => [p.lteRsrpAvgDbm, p.sampleCount]), [[-95, 1], [-75, 1]]);
+      assert.equal(history(r, t, 1).points[0]?.sampleCount, 2);
+    }
+  });
+
   it("preserves partial hours and days across restart, late samples and a return from a backwards clock", () => {
     const ring = new TimeSeriesRingBuffer();
     for (const age of [2 * DAY, 2 * HOUR, 25000, 20000, 35000]) assert.ok(ring.push(sample(NOW - age), NOW));

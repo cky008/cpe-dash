@@ -229,6 +229,10 @@ const align = (time: number, step: number) => Math.floor(time / step) * step;
 const emptyCounts = (): HistoryCounts => ({ fine: 0, minute: 0, hour: 0, day: 0 });
 const hasReadings = (row: TimeSeriesSlotRecord) =>
   row.dl.count || row.ul.count || row.lteRsrp.count || row.lteSinr.count || row.nrRsrp.count || row.nrSinr.count || row.temp.count;
+// Parent and child rows cover the same intervals when all retained measurements
+// are accounted for. A sample may have carried only a channel since removed.
+const readingCount = (row: TimeSeriesSlotRecord) => row.dl.count + row.ul.count + row.lteRsrp.count +
+  row.lteSinr.count + row.nrRsrp.count + row.nrSinr.count + row.temp.count;
 const channels = {
   traffic: ["dl", "ul"], signal: ["lteRsrp", "lteSinr", "nrRsrp", "nrSinr"], router: ["temp"],
 } as const;
@@ -361,17 +365,22 @@ export class TimeSeriesRingBuffer {
     return out;
   }
 
+  #grows(next: HistoryPolicy, now: number): boolean {
+    return HISTORY_TIERS.some(tier => this.#horizon(tier, now, next) < this.#horizon(tier, now));
+  }
+
   /** For the store's synchronous capture only: reuse unaffected blocks, shallow-copy a row
    * before removing whole channels from it. Polls continue on the live objects during IO. */
   project(policy: HistoryPolicy, now: number, forget: readonly HistoryCategory[]): TimeSeriesRingBuffer {
     const next = readHistoryPolicy(policy, this.demo);
     const copy = new TimeSeriesRingBuffer({ demo: this.demo });
     copy.#policy = this.#policy;
+    const growing = this.#grows(next, now);
     for (const tier of HISTORY_TIERS) {
       const cutoff = Math.max(this.#horizon(tier, now), this.#horizon(tier, now, next));
       for (const [start, block] of this.#levels[tier]) {
         if (start + HISTORY_SHARD[tier] <= cutoff) continue;
-        if (start >= cutoff && !forget.length) copy.#levels[tier].set(start, block);
+        if (start >= cutoff && !forget.length && !growing) copy.#levels[tier].set(start, block);
         else {
           const rows = new Map<number, TimeSeriesSlotRecord>();
           for (const [at, row] of block.rows) if (at >= cutoff) rows.set(at, { ...row });
@@ -399,24 +408,40 @@ export class TimeSeriesRingBuffer {
         if (!block.rows.size) this.#levels[tier].delete(block.start);
       }
     }
+    const growing = this.#grows(next, now);
     this.journal.configure(next, now, forget);
     this.#policy = next;
     this.#expire(now);
+    if (growing || forget.length) this.#fillMissingParents(now, forget.length > 0);
   }
 
   /** Derive only missing parents, never add a legacy fine tail to its already stored minutes. */
-  #fillMissingParents(): void {
+  #fillMissingParents(now?: number, recount = false): void {
     for (let i = 1; i < HISTORY_TIERS.length; i++) {
       const parent = HISTORY_TIERS[i]!;
+      const child = HISTORY_TIERS[i - 1]!;
+      const oldest = now === undefined ? 0 : Math.max(this.#horizon(parent, now), this.#horizon(child, now));
       const missing = new Set<number>();
-      for (const block of this.#levels[HISTORY_TIERS[i - 1]!].values()) {
+      const counts = new Map<TimeSeriesSlotRecord, { readings: number; samples: number }>();
+      for (const block of this.#levels[child].values()) {
         for (const row of block.rows.values()) {
+          if (row.epochMs < oldest) continue;
           const epoch = align(row.epochMs, HISTORY_STEP[parent]);
-          if (!missing.has(epoch) && this.#get(parent, epoch)) continue;
+          const existing = this.#get(parent, epoch);
+          if (!missing.has(epoch) && existing) {
+            if (recount) {
+              const c = counts.get(existing) ?? { readings: 0, samples: 0 };
+              c.readings += readingCount(row);
+              c.samples += row.sampleCount;
+              counts.set(existing, c);
+            }
+            continue;
+          }
           missing.add(epoch);
           this.#add(parent, row);
         }
       }
+      for (const [row, c] of counts) if (c.readings === readingCount(row)) row.sampleCount = c.samples;
     }
   }
 
@@ -539,12 +564,12 @@ export class TimeSeriesRingBuffer {
       for (let t = first; t <= right; t += size) {
         const part = this.#get(child, t);
         if (!part) continue;
-        seen += part.sampleCount;
+        seen += readingCount(part);
         if (t <= toMs && t + size > fromMs) children.push(part);
       }
       // A partly expired hour may have a few minutes left. Use it whole when the request includes
       // its start. For a zoom inside that hour, return only the actual finer observations available.
-      if (seen < row.sampleCount && left >= fromMs && complete) add(row);
+      if (seen < readingCount(row) && left >= fromMs && complete) add(row);
       else for (const part of children) visit(next, part);
     };
 

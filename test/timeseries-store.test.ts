@@ -6,7 +6,7 @@ import { FIXTURE_DATA_KEY } from "../scripts/data-fixture.ts";
 import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import { loadConfig } from "../src/config.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { DataFormatTooNewError, StorageCipher } from "../src/encrypted-file.ts";
+import { DataFormatTooNewError, onStorageWriteFailure, StorageCipher } from "../src/encrypted-file.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { EncryptedTimeSeriesStore, type TimeSeriesCompression } from "../src/timeseries-store.ts";
@@ -319,6 +319,26 @@ describe("immutable encrypted history parts", () => {
     await store.saveSeries(ring, NOW);
     assert.equal(f.open().load()?.fineSlots[0]?.lteRsrp.count, 0);
     assert.equal(f.open().load()?.policy?.hourMonths, 1);
+  });
+
+  it("reports compression and size limit failures before writing the new index", async () => {
+    const f = setup();
+    const seen: string[] = [];
+    const off = onStorageWriteFailure(file => seen.push(file));
+    try {
+      const ring = ringWith(1);
+      await f.open().saveSeries(ring, NOW);
+      const old = f.index();
+      for (const limit of [false, true]) {
+        const failed = f.open({ ...gzipTimeSeries, async compress() {
+          if (limit) return "a".repeat(7 * 1024 * 1024);
+          throw new Error("compression interrupted");
+        } });
+        await assert.rejects(() => failed.saveSeries(ring, NOW), /interrupted|history/);
+        assert.deepEqual(f.index(), old);
+      }
+      assert.deepEqual(seen, [f.filePath, f.filePath]);
+    } finally { off(); }
   });
 
   it("freezes a consistent generation before compression, then re-encrypts every part on key change", async () => {

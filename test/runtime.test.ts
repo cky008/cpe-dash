@@ -329,6 +329,28 @@ describe("createFengSuiRuntime", () => {
     }
   });
 
+  it("persists journal activity completed while the HTTP and SMS services drain on shutdown", async (t) => {
+    const cpe = createStrictCpe();
+    const dir = tempDir("fengsui-final-history-");
+    const envPath = writeEnv(dir, baseEnv(dir, cpe.password));
+    const config = loadConfig({ envPath, ignoreProcessEnv: true });
+    const create = () => createFengSuiRuntime({ config, envPath, fetchImpl: cpe.fetchImpl, notifyFetchImpl: async () => new Response(null, { status: 204 }), log: () => undefined });
+    const stack = create();
+    try {
+      assert.ok(stack.sms);
+      const originalStop = stack.sms.stop.bind(stack.sms);
+      t.mock.method(stack.sms, "stop", async () => {
+        await originalStop();
+        stack.timeseries.journal.event("sent", Date.now(), 3);
+      });
+      await stack.close();
+      const resumed = create();
+      try {
+        assert.equal(resumed.timeseries.journal.days(Date.now()).at(-1)?.messages?.sent, 3);
+      } finally { await resumed.close(); }
+    } finally { await stack.close(); removeTempDir(dir); }
+  });
+
   it("shuts down within docker's stop grace while a CPE request hangs and Telegram backs off, logging out first", async () => {
     const cpe = createStrictCpe({ fault: (p) => (p === "/api/device/nbrcellinfo" ? "timeout" : undefined) });
     const dir = tempDir("fengsui-shutdown-");

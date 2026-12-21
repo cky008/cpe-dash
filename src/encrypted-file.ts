@@ -259,6 +259,17 @@ export function onStorageWriteFailure(listener: (filePath: string, err: unknown)
   };
 }
 
+/** A composite store can also fail before any file is handed to its writer. */
+export function reportStorageWriteFailure(filePath: string, err: unknown): void {
+  for (const listener of writeFailureListeners) {
+    try {
+      listener(filePath, err);
+    } catch {
+      // A listener never changes the outcome of the save
+    }
+  }
+}
+
 /**
  * Crash-safe async writer for one file (`0600` temp file + `fsync` + atomic `rename`).
  * One write runs at a time, and the calls made while it runs are coalesced into one write after it,
@@ -272,8 +283,11 @@ export class AtomicFileWriter {
   #inflight = false;
   #pending: { serialize: () => string; waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }> } | null = null;
 
-  constructor(filePath: string) {
+  readonly #ownerReportsFailures: boolean;
+
+  constructor(filePath: string, options?: { ownerReportsFailures: true }) {
     this.filePath = filePath;
+    this.#ownerReportsFailures = options?.ownerReportsFailures === true;
   }
 
   write(serialize: () => string): Promise<void> {
@@ -298,13 +312,7 @@ export class AtomicFileWriter {
       await this.#writeOnce(job.serialize);
       for (const waiter of job.waiters) waiter.resolve();
     } catch (err) {
-      for (const listener of writeFailureListeners) {
-        try {
-          listener(this.filePath, err);
-        } catch {
-          // A listener never changes the outcome of the save
-        }
-      }
+      if (!this.#ownerReportsFailures) reportStorageWriteFailure(this.filePath, err);
       for (const waiter of job.waiters) waiter.reject(err);
     } finally {
       this.#inflight = false;
