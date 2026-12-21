@@ -571,21 +571,28 @@ function recoverySource(file: string, old: StorageCipher | null, plaintext: bool
   return null;
 }
 
-/** Validate the exact index that will be installed, before changing any store. A previous
- * interrupted rotation can leave different immutable parts readable with different keys. */
+type RekeyPlan =
+  | { action: "missing" | "plaintext" | "not-decryptable" }
+  | { action: "already-current" | "encrypted" | "rekeyed"; data: unknown }
+  | { action: "recovered"; data: unknown; recovery: NonNullable<ReturnType<typeof recoverySource>> };
+
+/** Choose a source once, so preflight and installation use the same document. */
+function planRekey(file: string, current: StorageCipher, old: StorageCipher | null, plaintext: boolean, part = false): RekeyPlan {
+  const recovery = part ? null : recoverySource(file, old, plaintext);
+  if (recovery) return { action: "recovered", data: recovery.data, recovery };
+  if (!fs.existsSync(file)) return { action: "missing" };
+  const plain = readPlaintextStore(file);
+  if (plain) return plaintext ? { action: "encrypted", data: plain.data } : { action: "plaintext" };
+  const read = tryRead(current, file);
+  if (read.ok) return { action: "already-current", data: read.data };
+  const previous = old ? tryRead(old, file) : null;
+  return previous?.ok ? { action: "rekeyed", data: previous.data } : { action: "not-decryptable" };
+}
+
+/** A previous interrupted rotation can leave immutable parts readable with different keys. */
 function historyForRekey(index: string, current: StorageCipher, old: StorageCipher | null, plaintext: boolean) {
-  const recover = recoverySource(index, old, plaintext);
-  let data = recover?.data;
-  if (!recover) {
-    const read = tryRead(current, index);
-    const plain = !read.ok && plaintext ? readPlaintextStore(index) : null;
-    if (read.ok) data = read.data;
-    else if (plain) data = plain.data;
-    else if (old) {
-      const previous = tryRead(old, index);
-      if (previous.ok) data = previous.data;
-    }
-  }
+  const plan = planRekey(index, current, old, plaintext);
+  const data = "data" in plan ? plan.data : undefined;
   assertKnownDataFormat(index, formatOf(data, "format"), TIMESERIES_FORMAT);
   checkSingleHistory(data);
   const files = historyParts(data).map(p => {
@@ -597,7 +604,7 @@ function historyForRekey(index: string, current: StorageCipher, old: StorageCiph
     }
     return file;
   });
-  return { files, recover };
+  return { files, plan };
 }
 
 /**
@@ -613,30 +620,30 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
   const current = new StorageCipher(config.dataEncryptionKey);
   const old = oldKey ? new StorageCipher(oldKey) : null;
   return withDataDirectoryLock(config, () => {
-    const history = historyForRekey(config.timeseriesFile, current, old, opts.plaintext === true);
+    const plaintext = opts.plaintext === true;
+    const history = historyForRekey(config.timeseriesFile, current, old, plaintext);
+    const state = planRekey(config.stateFile, current, old, plaintext);
+    if ("data" in state && state.action !== "already-current") embeddedHistory(state.data);
+    const reports = planRekey(config.yearReportsFile, current, old, plaintext);
+    if ("data" in reports) {
+      assertKnownDataFormat(config.yearReportsFile, formatOf(reports.data, "version"), YEAR_ARCHIVE_VERSION);
+      const bytes = reports.action === "already-current" ? fs.statSync(config.yearReportsFile).size
+        : Buffer.byteLength(current.serializeJson(reports.data));
+      verifyYearArchive(reports.data, bytes, gzipTimeSeries);
+    }
     return dataFiles(config, history.files).map((file): RekeyResult => {
       const name = path.basename(file.path);
-      const recovery = file.path === config.timeseriesFile ? history.recover
-        : isHistoryPart(config.timeseriesFile, file.path) ? null : recoverySource(file.path, old, opts.plaintext === true);
-      if (recovery) {
-        replaceFile(file.path, current, recovery.data, "replaced", now);
+      const plan = file.path === config.timeseriesFile ? history.plan : file.path === config.yearReportsFile ? reports
+        : file.path === config.stateFile ? state : planRekey(file.path, current, old, plaintext, isHistoryPart(config.timeseriesFile, file.path));
+      if (plan.action === "recovered") {
+        const { recovery } = plan;
+        replaceFile(file.path, current, plan.data, "replaced", now);
         if (recovery.plaintext) fs.rmSync(recovery.source);
         else fs.renameSync(recovery.source, `${file.path}.recovered-${now}`);
         return { name, action: "recovered", source: recovery.copy };
       }
-      if (!fs.existsSync(file.path)) return { name, action: "missing" };
-      const plain = readPlaintextStore(file.path);
-      if (plain) {
-        if (!opts.plaintext) return { name, action: "plaintext" };
-        // Replaced in one atomic step: the plain file is gone the moment the encrypted one is in place
-        current.writeJsonFile(file.path, plain.data);
-        return { name, action: "encrypted" };
-      }
-      if (tryRead(current, file.path).ok) return { name, action: "already-current" };
-      const read = old ? tryRead(old, file.path) : null;
-      if (!read?.ok) return { name, action: "not-decryptable" };
-      current.writeJsonFile(file.path, read.data);
-      return { name, action: "rekeyed" };
+      if (plan.action === "encrypted" || plan.action === "rekeyed") current.writeJsonFile(file.path, plan.data);
+      return { name, action: plan.action };
     });
   });
 }

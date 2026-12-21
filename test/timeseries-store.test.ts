@@ -248,6 +248,25 @@ describe("immutable encrypted history parts", () => {
     assert.equal(restored.toSnapshot(now).daySlots?.at(-1)?.dl.max, 99);
   });
 
+  it("blocks an automatic rewrite if a legacy payload has an unknown schema or invalid samples", async () => {
+    const sample = new TimeSeriesRingBuffer().toSnapshot(NOW);
+    for (const snapshot of [{ ...sample, schemaVersion: 2 }, { ...sample, coarseSlots: [{ epochMs: 60000, sampleCount: 1 }] }]) {
+      for (const form of ["gzip", "snapshot", "embedded"] as const) {
+        const f = setup();
+        const store = f.open();
+        if (form !== "embedded") f.cipher.writeJsonFile(f.filePath, { format: 1, ...(form === "gzip"
+          ? { gzip: await gzipTimeSeries.compress(JSON.stringify(snapshot)) } : { snapshot }) });
+        const original = form === "embedded" ? null : fs.readFileSync(f.filePath);
+        const ring = new TimeSeriesRingBuffer();
+        assert.throws(() => store.restoreSeries(ring, form === "embedded" ? snapshot as SerializedTimeSeriesSnapshot : null), /history/i);
+        await assert.rejects(store.saveSeries(ring, NOW), /history/i);
+        if (original) assert.deepEqual(fs.readFileSync(f.filePath), original);
+        else assert.equal(fs.existsSync(f.filePath), false);
+        assert.equal(f.parts().length, 0);
+      }
+    }
+  });
+
   it("changes just the open blocks and reuses the rest even across a restart", async () => {
     const f = setup();
     const ring = ringWith(24);

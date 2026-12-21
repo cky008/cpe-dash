@@ -4,7 +4,7 @@ import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat, reportStor
 import { validPeriod } from "./history-journal.ts";
 import { JOURNAL_SHARD, JOURNAL_LIMIT, periodKey, type JournalBlock, type JournalTier, type HistoryDay } from "./history-period.ts";
 import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryCategory, type HistoryTier } from "./history-retention.ts";
-import { TimeSeriesRingBuffer, type HistoryBlock, type SerializedTimeSeriesSnapshot, type TimeSeriesSlotRecord } from "./timeseries.ts";
+import { TimeSeriesRingBuffer, validLegacySeries, type HistoryBlock, type SerializedTimeSeriesSnapshot, type TimeSeriesSlotRecord } from "./timeseries.ts";
 
 export const TIMESERIES_FORMAT = 2;
 export const HISTORY_PART_VERSION = 1;
@@ -215,15 +215,23 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       try {
         series = JSON.parse(this.#compression.decompress(doc.gzip, historyLimits(this.#demo).maxPlainBytes)) as SerializedTimeSeriesSnapshot;
       } catch {
-        return null;
+        throw invalid();
       }
     } else series = doc?.snapshot ?? null;
+    if (doc !== null && doc.format !== TIMESERIES_FORMAT && (doc.format !== 1 || !validLegacySeries(series))) throw invalid();
     this.#blocked = false;
     return series;
   }
 
   restoreSeries(ring: TimeSeriesRingBuffer, legacy: SerializedTimeSeriesSnapshot | null): void {
-    const snapshot = this.load() ?? legacy;
+    const saved = this.load();
+    if (!saved && legacy != null) {
+      const blocked = this.#blocked;
+      this.#blocked = true;
+      if (!validLegacySeries(legacy)) throw invalid();
+      this.#blocked = blocked;
+    }
+    const snapshot = saved ?? legacy;
     ring.restoreSnapshot(snapshot);
     if (!snapshot || !this.#parts.length) return;
     const blocks = new Map(blocksOf(ring, snapshot.savedAtMs).map(b => [`${b.tier}/${b.start}`, b]));

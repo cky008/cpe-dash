@@ -765,6 +765,48 @@ describe("maintenance of an encrypted history index", () => {
     } finally { source.cleanup(); dest.cleanup(); }
   });
 
+  it("refuses to recover an embedded history that the daemon cannot migrate", () => {
+    const f = history();
+    try {
+      const file = f.config.stateFile;
+      const next = { ...f.config, dataEncryptionKey: "after_rotation" };
+      new StorageCipher(next.dataEncryptionKey).writeJsonFile(file, { schemaVersion: 1 });
+      const old = file + ".unreadable-1700000000000";
+      f.cipher.writeJsonFile(old, { schemaVersion: 1, timeseries: { schemaVersion: 2, fineSlots: [], coarseSlots: [] } });
+      const original = fs.readFileSync(file);
+      assert.throws(() => rekeyDataDir(next, f.config.dataEncryptionKey), /history/i);
+      assert.deepEqual(fs.readFileSync(file), original);
+      assert.ok(fs.existsSync(old));
+    } finally { f.cleanup(); }
+  });
+
+  it("checks the exact old, quarantined or plain year archive before rekey changes any store", () => {
+    for (const source of ["quarantined", "old", "plaintext", "quarantined-plain"] as const) {
+      const f = history();
+      try {
+        const file = f.config.yearReportsFile;
+        const next = { ...f.config, dataEncryptionKey: "after_rotation" };
+        const key = new StorageCipher(next.dataEncryptionKey);
+        const pending = source.startsWith("quarantined") ? file + ".unreadable-1700000000000" : file;
+        key.writeJsonFile(file, { version: 1, entries: [] });
+        f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1 });
+        const state = fs.readFileSync(f.config.stateFile);
+        const broken = { id: "a".repeat(32), year: 2026, generatedAtMs: 1, gzip: "bad" };
+        for (const doc of [{ version: 1, entries: [broken] }, { version: 2, entries: [] }]) {
+          const plaintext = source.includes("plain");
+          if (plaintext) fs.writeFileSync(pending, JSON.stringify(doc), { mode: 0o600 });
+          else f.cipher.writeJsonFile(pending, doc);
+          const intact = fs.readFileSync(file);
+          const candidate = fs.readFileSync(pending);
+          assert.throws(() => rekeyDataDir(next, f.config.dataEncryptionKey, { plaintext }), /newer|report/i, source);
+          assert.deepEqual(fs.readFileSync(file), intact);
+          assert.deepEqual(fs.readFileSync(pending), candidate);
+          assert.deepEqual(fs.readFileSync(f.config.stateFile), state);
+        }
+      } finally { f.cleanup(); }
+    }
+  });
+
   it("does not prune the only good year archive when its new copy fails to decrypt", () => {
     const f = history();
     try {
