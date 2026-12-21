@@ -18,6 +18,7 @@ import {
   type NeighborScanSnapshot,
   confirmLteMaskRelease,
   lteMaskReplaced,
+  releaseComplete,
   remainingCells,
   type GuardedCells,
   type PersistedLockState,
@@ -688,6 +689,23 @@ export class HilinkRouterSession implements RouterSession {
 
   async unlockAll(write: WriteContext, ctx?: UnlockContext): Promise<PersistedLockState> {
     if (!write.generic) return await unlockAllRfLocks(this.#session, this.#modeKeep());
+    if (ctx) {
+      // A new manual unlock cannot invalidate a release that already took
+      // effect. Take the evidence before either independent POST can fail.
+      let { previous, guarded } = ctx;
+      if (previous.pendingLteMaskRelease) {
+        const mask = await readLteMask(this.#session);
+        if (mask) previous = confirmLteMaskRelease(previous, hexToBands(mask) ?? [], write.lteBands ?? []);
+      }
+      if (previous.pendingLteRelease || previous.pendingNrRelease) {
+        const confirmed = confirmedReleases(previous, guarded, await lockFreqOrNull(this.#session), true);
+        if (confirmed) { previous = confirmed.left; guarded = confirmed.cells; }
+      }
+      if (previous !== ctx.previous) {
+        ctx.observedRelease?.(previous, guarded ?? {});
+        ctx = { ...ctx, previous, guarded };
+      }
+    }
     const previous = ctx?.previous;
     const left = await this.#genericUnlock(write, this.#lockRats.length > 0, true, null, undefined, this.#lockRats, ctx);
     if (write.check.readback !== "match" && previous && previous.mode !== "unlocked") {
@@ -893,7 +911,8 @@ export class HilinkRouterSession implements RouterSession {
       const observed = await this.#observedMask(lock, write);
       request = { ...request, currentLock: () => observed };
       request.partlyUndone?.(observed, request.guardedCells);
-      if (observed.mode === "unlocked") return observed;
+      request.observedRelease?.(observed, request.guardedCells ?? {});
+      if (releaseComplete(observed, request.guardedCells, request.kind)) throw new RollbackExpired("lock_changed");
       lock = observed;
     }
     const pending = lock.pendingLteRelease || lock.pendingNrRelease ? await lockFreqOrNull(this.#session) : undefined;
@@ -902,6 +921,8 @@ export class HilinkRouterSession implements RouterSession {
       const { left, cells } = confirmed;
       request = { ...request, guardedCells: cells, currentLock: () => left };
       lock = left;
+      request.observedRelease?.(left, cells);
+      if (releaseComplete(left, cells, request.kind)) throw new RollbackExpired("lock_changed");
     }
     // A restart or a new connection test may have missed lock-freq. A missing
     // radio in that probe must never turn a watched cell or 5G lock into an
@@ -943,10 +964,7 @@ export class HilinkRouterSession implements RouterSession {
       if (changedLockFreq(state, lock, frequencyBands, restoringBands, request.guardedCells, only, true)) throw new RollbackExpired("lock_changed");
     };
     if (required.length || pending) guard(pending ?? await lockFreqOrNull(this.#session), true);
-    if (confirmed) {
-      request.partlyUndone?.(lock, request.guardedCells);
-      if (lock.mode === "unlocked") return lock;
-    }
+    if (confirmed) request.partlyUndone?.(lock, request.guardedCells);
     if (restore === undefined) {
       // A cell lock's rollback takes off channel and cell locks only; a band lock with nothing to write back
       // takes off every lock it may have set. The watch says which (the state's mode cannot: a band lock beside
@@ -1238,9 +1256,9 @@ function checkEarlierLock(current: Parameters<LockFreqGuard>[0], lock: Persisted
 
 /** Reconcile each previously requested release independently. If a
  * restriction remains, the normal guard must still check its identity. */
-function confirmedReleases(lock: PersistedLockState, guarded: GuardedCells | undefined, pending: Parameters<LockFreqGuard>[0] | undefined) {
+function confirmedReleases(lock: PersistedLockState, guarded: GuardedCells | undefined, pending: Parameters<LockFreqGuard>[0] | undefined, partial = false) {
   if (!lock.pendingLteRelease && !lock.pendingNrRelease) return null;
-  if ((lock.pendingLteRelease && pending?.lte?.mode == null) || (lock.pendingNrRelease && pending?.nr?.mode == null)) {
+  if (!partial && ((lock.pendingLteRelease && pending?.lte?.mode == null) || (lock.pendingNrRelease && pending?.nr?.mode == null))) {
     throw new CpeControlValidationError("Cannot confirm both radios after a partial lock reply.");
   }
   const released: RatName[] = [];
@@ -1256,8 +1274,8 @@ function confirmedReleases(lock: PersistedLockState, guarded: GuardedCells | und
     for (const rat of released) delete left.retainedBandInfo[rat];
     if (!Object.keys(left.retainedBandInfo).length) delete left.retainedBandInfo;
   }
-  delete left.pendingLteRelease;
-  delete left.pendingNrRelease;
+  if (pending?.lte?.mode != null) delete left.pendingLteRelease;
+  if (pending?.nr?.mode != null) delete left.pendingNrRelease;
   left.mode = left.cellLock ? "cell_lock" : left.nrBands.length || left.lteBands !== "all" ? "band_lock" : "unlocked";
   return { left, cells, released };
 }

@@ -416,6 +416,14 @@ export function remainingCells(guarded: GuardedCells | undefined, released: read
   return remaining;
 }
 
+/** A cell-only watch never owns a pre-existing band mask or a retained peer. */
+export function releaseComplete(lock: PersistedLockState, cells: GuardedCells | undefined, kind?: "cell" | "band"): boolean {
+  if (lock.mode === "unlocked") return true;
+  if (kind !== "cell" || cells?.LTE || cells?.NR) return false;
+  const rat = lock.cellLock?.rat;
+  return !rat || rat === cells?.retained?.rat || rat === cells?.retainedPeer?.rat;
+}
+
 export interface BandLockCommand {
   lteBands?: ReadonlyArray<BandInput> | "all";
   nrBands?: ReadonlyArray<BandInput> | "all";

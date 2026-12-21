@@ -117,6 +117,7 @@ export interface LockContext {
 
 /** Read inside the queued operation. Only confirmed releases may narrow an existing watch. */
 export interface UnlockContext {
+  observedRelease?: LockContext["observedRelease"];
   previous: PersistedLockState;
   guarded?: GuardedCells | undefined;
   partlyApplied(state: PersistedLockState, remaining?: GuardedCells): void;
@@ -167,6 +168,7 @@ export interface SavedBandSetting {
 }
 
 export interface RollbackRequest {
+  observedRelease?: LockContext["observedRelease"];
   guardedCells?: GuardedCells;
   /** Only independent connectivity evidence can substitute for an unsupported router WAN read. */
   hostChecked?: true;

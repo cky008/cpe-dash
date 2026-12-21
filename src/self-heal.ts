@@ -147,7 +147,14 @@ export class WanSelfHeal {
 
   #started = false;
   #busy: Promise<void> | null = null;
-  #lockWatch: LockWatch | null = null;
+  #activeLock: LockWatch | null = null;
+  // A preparatory read can retire the last target even when the new
+  // command is refused. Observe that decision before merging any watches.
+  get #lockWatch(): LockWatch | null {
+    const active = this.#activeLock;
+    if (active && active.minWindowMs > 0 && watchRecordFor(this.scheduler.stateStore.getState().selfHealLockWatch, active.lockUpdatedAtIso)?.settled) return null;
+    return active;
+  }
   /** A change of policy or a recovery while queued also cancels a router-only decision. */
   #decisionVersion = 0;
   #manualOnline: { since: number; last: number } | null = null;
@@ -853,7 +860,7 @@ export class WanSelfHeal {
     const { cell, cleared = [], retained, retainedAt } = options;
     this.#resetLockProbe();
     const ended = this.#lockWatch;
-    this.#lockWatch = next;
+    this.#activeLock = next;
     const settledAt = retainedAt ?? ended?.lockUpdatedAtIso;
     const record: SelfHealLockWatchState | null = next
       ? { lockUpdatedAtIso: next.lockUpdatedAtIso, settled: false, ...(next.minWindowMs > 0 ? { guard: true, ...savedSettingRecord(next.restore), ...(next.kind ? { kind: next.kind } : {}) } : {}) }
