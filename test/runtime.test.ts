@@ -1156,6 +1156,92 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("does not reserve a second active address for a protected device, even from a revision or a cached MCP address", async () => {
+    const macAddress = "00:00:5E:00:53:01";
+    const ipAddress = "192.168.8.20";
+    const conflicting = JSON.stringify([...(JSON.parse(ACCESS_HOSTS) as object[]),
+      { MACAddress: macAddress, IPAddress: ipAddress, Active: true, InterfaceType: "Wireless" }]);
+    const { stack, cpe, mcp, close } = await startAccessStack({
+      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+    }, true, p => p === "/api/system/HostInfo" ? { body: conflicting } : undefined);
+    try {
+      const current = await stack.monitor.readLanSettings("dhcp");
+      assert.ok(current?.section === "dhcp");
+      const save = (revision?: string) => stack.controls.setDhcpReservation({
+        action: "reserve", macAddress, ipAddress, ...(revision ? { revision } : {}),
+      }, { confirm: true, requesterIp: null });
+      await assert.rejects(save(current.revision), /address|device/i);
+      await assert.rejects(save(), /protected|address/i);
+      const n = cpe.stats.challengeCalls;
+      const call = await mcp("tools/call", { name: "set_device_firewall_access", arguments: { action: "block", ipv4Address: ipAddress, confirm: true } });
+      assert.match(call, /VALIDATION_ERROR/);
+      assert.equal(cpe.stats.challengeCalls, n);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
+  it("refuses ambiguous DHCP evidence before writing either reservations or port forwards", async () => {
+    let extra = "";
+    const { stack, cpe, close } = await startAccessStack({}, true, p => p === "/api/dhcp/settings" ? { body:
+      "<response><DhcpIPAddress>192.168.8.1</DhcpIPAddress><DhcpLanNetmask>255.255.255.0</DhcpLanNetmask>" +
+      "<DhcpStartIPAddress>192.168.8.2</DhcpStartIPAddress><DhcpEndIPAddress>192.168.8.250</DhcpEndIPAddress>" +
+      "<DhcpStatus>1</DhcpStatus>" + extra + "</response>" } : undefined);
+    try {
+      const dhcp = await stack.monitor.readLanSettings("dhcp");
+      const view = await stack.monitor.readLanSettings("portForward");
+      assert.ok(dhcp?.section === "dhcp" && dhcp.pool && view?.section === "portForward");
+      extra = "<DhcpStatus>0</DhcpStatus><DhcpIPAddress>192.168.7.1</DhcpIPAddress>";
+      const macAddress = "00:00:5E:00:53:03";
+      const lan = "192.168.8.30";
+      const ctx = { confirm: true, requesterIp: null };
+      await assert.rejects(stack.controls.setDhcpReservation({ action: "reserve", macAddress, ipAddress: lan, revision: dhcp.revision! }, ctx), /DHCP/);
+      const rule = { enabled: true, name: "Study bridge", protocol: "tcp" as const, lan, remote: "", macAddress, wanPorts: "9443", lanPorts: "443" };
+      await assert.rejects(stack.controls.setSecurityRules({ section: "portForward", revision: view.revision, rules: [rule] }, ctx), /LAN/);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
+  it("checks a device-bound IP rule again on change and activation but lets a stale rule be disabled or removed", async () => {
+    const seeded = JSON.parse(ACCESS_HOSTS) as Array<Record<string, unknown>>;
+    const macAddress = "00:00:5E:00:53:03";
+    const hosts = [...seeded.slice(0, 2), { ...seeded[2], IPv6Address: "2001:0db8::30;fe80::30" }];
+    let active = hosts;
+    const { stack, cpe, base, close } = await startAccessStack({}, true, p => p === "/api/system/HostInfo" ? { body: JSON.stringify(active) } : undefined);
+    try {
+      for (const lan of ["192.168.8.30", "2001:db8::30"]) {
+        const rule = { enabled: true, protocol: "tcp" as const, lan, macAddress, wan: "", lanPorts: "", wanPorts: "443" };
+        const save = async (rules: (typeof rule)[]) => {
+          const view = await stack.monitor.readLanSettings("ipFilter");
+          assert.ok(view?.section === "ipFilter");
+          return await stack.controls.setSecurityRules({ section: "ipFilter", revision: view.revision, mode: "deny", rules },
+            { confirm: true, requesterIp: null });
+        };
+        const other = { ...hosts[2], MACAddress: "00:00:5E:00:53:04" };
+        const reassigned = [...hosts.slice(0, 2), { ...hosts[2], IPAddress: "192.168.8.31", IPv6Address: "2001:db8::31" }, other];
+        const writes = cpe.stats.writes.length;
+        for (const live of [reassigned, [...hosts, other], hosts.slice(0, 2)]) {
+          active = live;
+          await assert.rejects(save([rule]), /address|device/i);
+        }
+        assert.equal(cpe.stats.writes.length, writes);
+        active = hosts;
+        assert.ok((await save([rule])).verified);
+        active = reassigned;
+        cpe.router.firewall.ipFilter = 0;
+        const enable = await fetch(base + "/api/control/security", {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: JSON.stringify({ firewall: { mainSwitch: true, ipFilterSwitch: true }, confirm: true }),
+        });
+        assert.equal(enable.status, 400);
+        assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 0);
+        await assert.rejects(save([{ ...rule, wanPorts: "80" }]), /address|device/i);
+        assert.ok((await save([{ ...rule, enabled: false }])).verified);
+        await assert.rejects(save([rule]), /address|device/i);
+        assert.ok((await save([])).verified);
+      }
+    } finally { await close(); }
+  });
+
   it("binds a security revision to one connection even on routers with identical rules", async () => {
     const { stack, cpe, close } = await startAccessStack({}, true);
     try {

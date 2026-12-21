@@ -111,9 +111,19 @@ function sameAddress(a: string, b: string): boolean {
  * old leases, and never resolve two live owners or a missing MAC to a writable device. */
 export function onlineHost(hosts: readonly TerminalHostEntry[], ipv4Address: string): TerminalHostEntry | null {
   if (net.isIP(ipv4Address) !== 4 || ipv4Address === "0.0.0.0") return null;
-  const found = hosts.filter(h => h.active && h.ipv4Address === ipv4Address);
-  const host = found[0];
-  return found.length === 1 && host && normalizeMac(host.macAddress) ? host : null;
+  return uniqueAddressOwner(hosts, ipv4Address);
+}
+
+/** Match a known device in both directions. One live row may have several IPv6 addresses. */
+export function uniqueAddressOwner(hosts: readonly TerminalHostEntry[], address: string): TerminalHostEntry | null {
+  const ip = canonicalAddress(address);
+  const found = hosts.filter(h => h.active && (ip.includes(":")
+    ? h.ipv6Addresses.some(v6 => canonicalAddress(v6) === ip)
+    : h.ipv4Address === ip));
+  const owner = found[0];
+  const mac = owner && normalizeMac(owner.macAddress);
+  if (!owner || !mac || found.length !== 1) return null;
+  return hosts.some(h => h !== owner && h.active && normalizeMac(h.macAddress) === mac) ? null : owner;
 }
 
 /**

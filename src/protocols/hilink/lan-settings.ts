@@ -1,14 +1,17 @@
 import { stripDisplayHazards } from "../../text-sanitize.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { type UpnpEntry, type RouterLog, type DhcpPool, type Reservation, MAX_RESERVATIONS, isHostIp, ipNumber, onLan } from "../../lan-settings.ts";
-import { leaf, readTableXml, tableFields } from "./table-xml.ts";
-import { getXmlTag } from "./xml.ts";
+import { leaf, readTableXml, singleField, tableFields, type TableNode } from "./table-xml.ts";
 
 export const DHCP_POOL = "/api/dhcp/settings";
 export const RESERVATIONS = "/api/dhcp/static-addr-info";
 
 export function parseDhcpPool(xml: string): DhcpPool | null {
-  const get = (key: string) => getXmlTag(xml, key)?.trim() ?? "";
+  const pool = readTableXml(xml);
+  const keys = new Set(["DhcpIPAddress", "DhcpLanNetmask", "DhcpStartIPAddress", "DhcpEndIPAddress", "DhcpStatus"]);
+  const nested = (node: TableNode): boolean => node.children.some(child => keys.has(child.tag) || nested(child));
+  if (!pool || pool.children.some(nested)) return null;
+  const get = (key: string) => singleField(pool, key) ?? "";
   const gateway = get("DhcpIPAddress");
   const netmask = get("DhcpLanNetmask");
   const start = get("DhcpStartIPAddress");

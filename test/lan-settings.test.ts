@@ -26,6 +26,18 @@ describe("DHCP settings and reservations", () => {
     for (const bad of ["", xml.replace("255.255.255.0", "255.0.255.0"), xml.replace("192.0.2.99", "192.0.3.11"), xml.replace("192.0.2.99", "192.0.2.9")]) assert.equal(parseDhcpPool(bad), null);
     assert.deepEqual(parseDhcpPool(xml.replace("3600", "?"))?.leaseSeconds, null);
   });
+  it("requires unambiguous fields for the pool used by static leases and forwarding", () => {
+    const fields = ["<DhcpIPAddress>192.0.2.1</DhcpIPAddress>", "<DhcpLanNetmask>255.255.255.0</DhcpLanNetmask>",
+      "<DhcpStatus>1</DhcpStatus>", "<DhcpStartIPAddress>192.0.2.10</DhcpStartIPAddress>", "<DhcpEndIPAddress>192.0.2.99</DhcpEndIPAddress>"];
+    const xml = "<response>" + fields.join("") + "<Other><Name>ok</Name></Other></response>";
+    assert.equal(parseDhcpPool(xml)?.gateway, pool.gateway);
+    for (const tag of fields) {
+      assert.equal(parseDhcpPool(xml.replace(tag, tag + tag)), null);
+      assert.equal(parseDhcpPool(xml.replace(tag, "<Other>" + tag + "</Other>")), null);
+      assert.equal(parseDhcpPool(xml.replace(tag, tag + "<Other>" + tag + "</Other>")), null);
+    }
+  });
+
   it("re-numbers a complete list, decodes names once and never copies IDs into a request", () => {
     assert.deepEqual(parseReservations(list(row)), [item]);
     assert.deepEqual(parseReservations(list("")), []);

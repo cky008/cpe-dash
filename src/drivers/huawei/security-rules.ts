@@ -5,11 +5,11 @@ import { onLan } from "../../lan-settings.ts";
 import { DHCP_POOL, SIP_ALG, parseSip, parseDhcpPool } from "../../protocols/hilink/lan-settings.ts";
 import { VIRTUAL_SERVERS, buildForwards, parseForwards } from "../../protocols/hilink/port-forwarding.ts";
 import { createHmac, randomBytes } from "node:crypto";
-import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress } from "../../access-control.ts";
+import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress, uniqueAddressOwner } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { LanResult } from "../../lan-settings.ts";
-import { type SipSettings, type SipChange, type ForwardChange, type PortForwards, planForwards, sameRules, type DomainRules, type IpRules, type RuleHost, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
+import { type SipSettings, type SipChange, type ForwardChange, type PortForwards, planForwards, sameRules, type DomainRules, type IpRules, type IpChange, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { DOMAIN_FILTERS, IP_FILTERS, SECURITY_CONFIG, SECURITY_FEATURES, buildDomainRules, buildIpRules, parseDomainRules, parseIpRules, securityOptions } from "../../protocols/hilink/network-rules.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
@@ -20,7 +20,13 @@ import { CpeApiError } from "../../session-errors.ts";
 let versionKey: Buffer | undefined;
 export function versionedLan<T extends object>(session: EphemeralCpeSession, scope: string, table: T): T & { revision: string } {
   versionKey ??= randomBytes(32);
-  return { ...table, revision: createHmac("sha256", versionKey).update(JSON.stringify([session.baseUrl, scope, table])).digest("hex") };
+  // Row order matters. Object field order can vary between callers and the router's parser.
+  const text = JSON.stringify([session.baseUrl, scope, table], (_key, value: unknown) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    const row = value as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(row).sort().map(key => [key, row[key]]));
+  });
+  return { ...table, revision: createHmac("sha256", versionKey).update(text).digest("hex") };
 }
 
 async function options(session: EphemeralCpeSession) {
@@ -44,7 +50,7 @@ async function filterState(session: EphemeralCpeSession, tag: string) {
   return { active, switches: { main, filter } };
 }
 
-async function protectedHosts(session: EphemeralCpeSession, ctx: AccessRequestContext, ipv6: boolean): Promise<RuleHost[]> {
+async function ruleHosts(session: EphemeralCpeSession, ctx: AccessRequestContext, ipv6: boolean) {
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
   const { protectedDevices } = accessGuardFromHosts(hosts, ctx.requesterIp);
   if (!protectedDevices.some(d => d.reason === "daemon-host")) invalidRule("The host list does not identify the machine running FengSui");
@@ -58,7 +64,18 @@ async function protectedHosts(session: EphemeralCpeSession, ctx: AccessRequestCo
     if (isHostIp(peer)) protectedRows.push({ macAddress: "", ipv4Address: peer, ipv6Addresses: [] });
     else if (ipv6 && /^[23][a-f0-9]{3}:/.test(peer)) protectedRows.push({ macAddress: "", ipv4Address: "", ipv6Addresses: [peer] });
   }
-  return protectedRows;
+  return { protectedRows, hosts };
+}
+
+function checkBoundAddresses(before: IpRules, change: IpChange, hosts: ReturnType<typeof parseHostInfoJson>, activating = false): void {
+  for (const rule of change.rules) {
+    if (!rule.enabled || !rule.macAddress) continue;
+    if (!activating && change.mode === before.mode && before[change.mode]?.some(old => sameRules([old], [rule]))) continue;
+    const owner = uniqueAddressOwner(hosts, rule.lan);
+    if (!owner || normalizeMac(owner.macAddress) !== rule.macAddress) {
+      invalidRule("Check the selected device's current address and any conflicting devices");
+    }
+  }
 }
 
 export function privateWan(value: string): boolean | null {
@@ -89,11 +106,11 @@ async function applyForwards(session: EphemeralCpeSession, check: WriteCheck, ch
       if (!pool || edits.some(row => !onLan(row.lan, pool.gateway, pool.netmask))) invalidRule("Check the destination on this router's LAN");
     }
     if (edits.some(r => r.macAddress)) {
-      const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false }).filter(h => h.active);
+      const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
       for (const { macAddress, lan } of edits) {
         if (!macAddress) continue;
-        const matching = hosts.filter(h => normalizeMac(h.macAddress) === macAddress || h.ipv4Address === lan);
-        if (!matching.length || matching.some(h => normalizeMac(h.macAddress) !== macAddress || h.ipv4Address !== lan)) {
+        const owner = uniqueAddressOwner(hosts, lan);
+        if (!owner || normalizeMac(owner.macAddress) !== macAddress) {
           invalidRule("Check the selected device's current address and any conflicting devices");
         }
       }
@@ -187,9 +204,13 @@ export async function readSecurityRules(session: EphemeralCpeSession, section: F
 /** Check the saved rules before enabling a switch, even when the list itself did not change. */
 export async function checkSecurityActivation(session: EphemeralCpeSession, section: FilterLists["section"], ctx: AccessRequestContext): Promise<void> {
   const before = await readSecurityRules(session, section);
-  const hosts = await protectedHosts(session, ctx, before.section === "ipFilter" && before.ipv6);
-  if (before.section === "domainFilter") checkDomainAccess(before, before.mode, before[before.mode]!, hosts);
-  else checkIpAccess(before, { section: before.section, mode: before.mode, rules: before[before.mode]!, revision: before.revision }, hosts);
+  const { protectedRows, hosts } = await ruleHosts(session, ctx, before.section === "ipFilter" && before.ipv6);
+  if (before.section === "domainFilter") checkDomainAccess(before, before.mode, before[before.mode]!, protectedRows);
+  else {
+    const change = { section: before.section, mode: before.mode, rules: before[before.mode]!, revision: before.revision };
+    checkIpAccess(before, change, protectedRows);
+    checkBoundAddresses(before, change, hosts, true);
+  }
 }
 
 export async function applySecurityRules(session: EphemeralCpeSession, check: WriteCheck, change: SecurityChange, ctx: AccessRequestContext, scope = ""): Promise<LanResult> {
@@ -198,15 +219,16 @@ export async function applySecurityRules(session: EphemeralCpeSession, check: Wr
   const { section, mode, rules } = change;
   const before = await readSecurityRules(session, section, scope);
   if (before.switches?.main == null || before.switches.filter === null) invalidRule("Check the firewall switches before editing");
-  const hosts = await protectedHosts(session, ctx, before.section === "ipFilter" && before.ipv6);
+  const { protectedRows, hosts } = await ruleHosts(session, ctx, before.section === "ipFilter" && before.ipv6);
   let request: Record<string, unknown>;
   let path: string;
   if (change.section === "ipFilter" && before.section === "ipFilter") {
-    if (!planIpRules(before, change, hosts)) return { settings: before, changed: false, verified: true };
+    if (!planIpRules(before, change, protectedRows)) return { settings: before, changed: false, verified: true };
+    checkBoundAddresses(before, change, hosts);
     path = IP_FILTERS[mode];
     request = buildIpRules(mode, change.rules);
   } else if (change.section === "domainFilter" && before.section === "domainFilter") {
-    if (!planDomainRules(before, change, hosts)) return { settings: before, changed: false, verified: true };
+    if (!planDomainRules(before, change, protectedRows)) return { settings: before, changed: false, verified: true };
     path = DOMAIN_FILTERS[mode];
     request = buildDomainRules(change.rules, before.perDevice[mode]);
   } else invalidRule("Unexpected security panel");
