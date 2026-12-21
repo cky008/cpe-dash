@@ -83,15 +83,18 @@ HTTPS 和普通 HTTP 共用这个端口。普通 HTTP 只回应本机（容器�
 | 文件 | 内容 |
 | :--- | :--- |
 | `settings.json` | 路由器连接（含路由器密码，以及你信任的路由器证书的指纹）、控制台密码哈希、令牌哈希、你关闭的实验性写入 |
-| `state.json` | 最新数据缓存、告警、锁定状态、自愈记录 |
-| `timeseries.json` | 7 天历史曲线（压缩保存） |
+| `state.json` | 最新数据缓存、告警、锁定状态、自愈记录和访问控制计划 |
+| `timeseries.json`、`timeseries.json.part-*` | 历史曲线和统计的索引与分片，按历史设置保留 |
+| `year-reports.json` | 已保存的年报，直到手动删除 |
 | `sms.json` / `contacts.json` | 短信和通讯录 |
 | `telegram.json` | 绑定的 Telegram 聊天 |
 | `audit.json` | 最近 500 条审计记录 |
 
 **审计日志**（「设置 → 审计」）记录每次改动路由器、每次登录控制台和每次修改设置：谁（网页、哪个令牌、MCP、Telegram、自愈）、什么时候、做了什么、结果如何。
 
-烽燧不连接任何云服务，不收集使用数据。只有你配置的 Telegram 和 Webhook 会收到通知内容。
+烽燧不向开发者发送使用数据。通知只发往你配置的 Telegram 或 Webhook。
+
+[锁定后联网检查](locking.md#lock-check)默认开启。仅在回退观察期内，路由器的新读数显示断网或缺少 WAN 状态时，烽燧主机才会向 Cloudflare、Apple 和 Google 发出 HTTPS `HEAD` 请求。目标站能看到公网出口 IP。请求不带正文、设备标识、设备名或路由器凭据，也不跟随跳转。在「设置 → 常规 → 自愈」中关闭，或设 `LOCK_WAN_CHECK=false`。控制台设置优先。另行配置的 `WAN_PROBE_URL` 独立运行。
 
 ## 隐私模式
 

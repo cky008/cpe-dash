@@ -534,7 +534,7 @@ export class HilinkRouterSession implements RouterSession {
     // A lock queued before this rollback may have just replaced the one it was meant for
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
     const { restore } = request;
-    const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session, request.checkCurrent !== undefined) : await readWanRepairBlocker(this.#session);
+    const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session, request.hostChecked === true && request.checkCurrent !== undefined) : await readWanRepairBlocker(this.#session);
     if (skipped) return { outcome: { applied: false, skipped }, restored: false };
     return await checkedRollback(request, write.check, (verify) => this.#session.withFirstPostCheck(verify, async () => {
       const lockState = write.generic ? await this.#genericRollback(request, write) : await unlockAllRfLocks(this.#session, this.#modeKeep());

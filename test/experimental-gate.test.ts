@@ -742,12 +742,14 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     try {
       const lock = await fx.core.controls.lockBands({ lteBands: [3] });
       const restore = { lteMask: "5" };
-      const rollback = (current?: () => boolean) => fx.core.controls.rollBackLocks(lock.updatedAtIso, restore, "band", current);
+      const rollback = (current?: () => boolean) => fx.core.controls.rollBackLocks(lock.updatedAtIso, restore, "band", current, true);
       const sent = posts(cpe);
       code = "100003";
       await assert.rejects(rollback(() => true), /100003/);
       code = "100002";
       await assert.rejects(rollback(), /100002/);
+      await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, restore, "band", () => true), /100002/,
+        "checking a queued watch alone does not provide external evidence");
       assert.deepEqual(await rollback(() => false), { applied: false, skipped: "check_expired" });
       switchDenied = true;
       await assert.rejects(rollback(() => true), /100003/);

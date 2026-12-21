@@ -146,6 +146,8 @@ export class WanSelfHeal {
   #started = false;
   #busy: Promise<void> | null = null;
   #lockWatch: LockWatch | null = null;
+  /** A change of policy or a recovery while queued also cancels a router-only decision. */
+  #decisionVersion = 0;
   /** The settings watched after a change that can cut the WAN, one per kind. */
   readonly #linkWatches = new Map<LinkChangeKind, LinkWatch>();
   #downSinceMs: number | null = null;
@@ -259,6 +261,7 @@ export class WanSelfHeal {
    * if it is still inside the new window. Redialing reads its setting on every snapshot.
    */
   reconfigure(): void {
+    this.#decisionVersion += 1;
     const watch = this.#lockWatch;
     if (!this.#probeEnabled() && this.#probe) {
       this.#resetLockProbe();
@@ -295,6 +298,7 @@ export class WanSelfHeal {
   async stop(): Promise<void> {
     if (!this.#started) return;
     this.#started = false;
+    this.#decisionVersion += 1;
     this.#resetLockProbe();
     this.scheduler.off("control:applied", this.#onControl);
     this.scheduler.off("connection:changed", this.#onAnotherRouter);
@@ -491,12 +495,21 @@ export class WanSelfHeal {
    * A router that does not say whether the WAN is up (some models report no connection state at all): a
    * watch without another source of evidence could never be settled, and would keep the connection from being paused for good. At its
    * deadline it ends without a write, since nothing shows the change cut the WAN. One that has ever said
-   * it is waited for, however long its polls go without.
+   * it is waited for until the same upper bound as a refused rollback.
    */
   #watchWithoutStatus(at: number, probingLock: boolean): void {
     this.#statuslessSinceMs ??= at;
-    if (this.#statusSeen || this.#busy || at - this.#statuslessSinceMs < LOCK_CONFIRM_MS) return;
+    if (this.#busy) return;
     const lock = this.#lockWatch;
+    if (this.#statusSeen || at - this.#statuslessSinceMs < LOCK_CONFIRM_MS) {
+      if (!probingLock && lock && at - lock.deadlineMs > ROLLBACK_GIVE_UP_MS) this.#expireLock(lock);
+      for (const watch of this.#linkWatches.values()) {
+        if (at - watch.deadlineMs <= ROLLBACK_GIVE_UP_MS) continue;
+        this.#endLinkWatch(watch);
+        this.#raiseLink("critical", "SETTING_ROLLBACK_FAILED", "alerts.link_change_rollback_failed", watch.kind, { reason: "timeout" });
+      }
+      return;
+    }
     if (!probingLock && lock && at >= lock.deadlineMs) {
       this.#endWatch(lock);
       this.#log("[self-heal] this router does not say whether the WAN is up; keeping the lock");
@@ -549,12 +562,14 @@ export class WanSelfHeal {
     const lock = this.#lockWatch;
     const watching = lock !== null || this.#linkWatches.size > 0;
     const manual = snap.status?.airplaneMode === true;
+    const up = status === "901" && !this.#internetDown();
     const probe = lock && at >= lock.armedAtMs && !manual && status !== "901" && this.#probeEnabled() ? this.#probeFetch : undefined;
     if (lock && at >= lock.armedAtMs) {
-      if ((probe || this.#probe) && lock.upSinceMs !== null) {
+      if (this.#probeFetch && this.#probeEnabled() && lock.upSinceMs !== null) {
         const gap = at - (lock.lastOnlineMs ?? lock.upSinceMs);
         if (gap < 0 || gap > LOCK_EVIDENCE_GAP_MS) lock.upSinceMs = null;
       }
+      if (manual || up) this.#decisionVersion += 1;
       if (!probe) this.#resetLockProbe();
       if (manual) {
         lock.upSinceMs = null;
@@ -562,7 +577,6 @@ export class WanSelfHeal {
         return;
       }
     }
-    const up = status === "901" && !this.#internetDown();
     if (!status) {
       this.#watchWithoutStatus(at, !!probe);
       if (!probe) return;
@@ -691,12 +705,15 @@ export class WanSelfHeal {
     try {
       const restore = watch.restore ?? undefined;
       const probe = this.#probe;
-      const checkCurrent = probe ? () => {
+      const version = this.#decisionVersion;
+      const enabled = this.#probeEnabled();
+      const checkCurrent = () => {
         const now = this.#now();
-        return this.#probe === probe && this.#lockWatch === watch && this.#probeEnabled() &&
-          now >= watch.deadlineMs && now >= probe.at && now - probe.at <= LOCK_PROBE_INTERVAL_MS;
-      } : undefined;
-      outcome = await runAsActor({ channel: "self-heal" }, () => this.controls.rollBackLocks(watch.lockUpdatedAtIso, restore, watch.kind, checkCurrent));
+        return this.#decisionVersion === version && this.#lockWatch === watch && this.#probeEnabled() === enabled &&
+          now >= watch.deadlineMs && now - watch.deadlineMs <= ROLLBACK_GIVE_UP_MS && now >= at &&
+          (probe ? this.#probe === probe && enabled && now - probe.at <= LOCK_PROBE_INTERVAL_MS : now - at <= STALE_SNAPSHOT_MS);
+      };
+      outcome = await runAsActor({ channel: "self-heal" }, () => this.controls.rollBackLocks(watch.lockUpdatedAtIso, restore, watch.kind, checkCurrent, probe !== null));
     } catch (err) {
       const reason = describe(err);
       this.#noteFailure("lock rollback", reason);

@@ -201,7 +201,7 @@ export class CpeControlService {
    * nobody verified, `restore` writes back the band setting the router had before it instead.
    * Broadcasts only when it wrote.
    */
-  async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell", checkCurrent?: () => boolean): Promise<WanRepairOutcome> {
+  async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell", checkCurrent?: () => boolean, hostChecked = false): Promise<WanRepairOutcome> {
     // What a rollback that failed part-way left on the router, as it told us
     const undone: { left: PersistedLockState | null } = { left: null };
     const request: RollbackRequest = {
@@ -209,6 +209,7 @@ export class CpeControlService {
       restore,
       ...(kind ? { kind } : {}),
       ...(checkCurrent ? { checkCurrent } : {}),
+      ...(checkCurrent && hostChecked ? { hostChecked: true } : {}),
       currentLock: () => this.getPersistedLockState(),
       partlyUndone: (state) => {
         undone.left = state;

@@ -64,7 +64,7 @@ Which models support which features is in [Supported devices](supported-devices.
 ## Where the data lives
 
 - Everything FengSui keeps is in the `data/` directory: runtime state, console settings, the SMS mirror and contacts, the audit log, all encrypted with your `DATA_ENCRYPTION_KEY` and readable only by the user that runs FengSui. Backing up and changing the key are in [Backup and restore](backup.md).
-- FengSui connects to no cloud service. Only the Telegram bot and webhook you set up yourself receive notifications.
+- FengSui sends no usage data to the developers. Notifications go to the Telegram bot or webhooks you configure. By default the daemon runs a [lock check](locking.md#lock-check) during a rollback watch when a fresh reading lacks WAN status or indicates an outage. It sends HTTPS `HEAD` requests to fixed sites, which can see the public source IP. Set `LOCK_WAN_CHECK=false` to opt out. The console setting takes precedence.
 - At run time it uses Node.js's own modules only, with no third-party dependency.
 
 ## Taking part in development

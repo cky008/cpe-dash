@@ -1,9 +1,23 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { parseWanProbeUrl } from "../src/config.ts";
 import { checkLockInternet, WAN_PROBE_FAILURES_BEFORE_DOWN, WanProbe } from "../src/wan-probe.ts";
 
 const URL = "https://probe.example.net/generate_204";
+
+it("discloses the default lock check on each privacy surface in both languages", () => {
+  for (const lang of ["zh", "en"]) {
+    for (const page of ["security", "overview", "architecture", "faq"]) {
+      const file = `docs/guide/${lang}/${page}.md`;
+      const guide = readFileSync(file, "utf8");
+      assert.doesNotMatch(guide, /不连接任何云服务|connects to no cloud/i, file);
+      for (const text of ["locking.md#lock-check", "LOCK_WAN_CHECK=false", lang === "zh" ? "公网出口 IP" : "public source IP"]) {
+        assert.ok(guide.includes(text), `${file} must explain ${text}`);
+      }
+    }
+  }
+});
 
 describe("the optional internet check (WAN_PROBE_URL)", () => {
   it("is off unless set, and takes a plain http(s) address only", () => {

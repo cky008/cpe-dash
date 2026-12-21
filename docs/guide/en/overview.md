@@ -35,7 +35,7 @@ FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). Devi
 
 - **Does not compete with you for the router**. Many routers allow only one administrator logged in at a time. Where the router tells that someone is on its web page (Huawei, for example), FengSui steps aside when you log in there and resumes after you log out; its own logins each last well under a second.
 - **Does not lock you out of the router**. On many routers a few wrong passwords in a row lock the login (3 on the Huawei H168-383). FengSui stops immediately on its first login failure and waits for you to fix it in the console; it never retries automatically.
-- **Does not upload data**. FengSui connects to no cloud services and collects no usage data. Notifications are sent only to Telegram or webhooks that you configure yourself.
+- **Local storage**. FengSui sends no usage data to the developers. Notifications go only to Telegram or webhooks you configure. By default, the [lock check](locking.md#lock-check) contacts external sites during a rollback watch if a router reading lacks WAN status or indicates an outage. Those sites can see the public source IP. Set `LOCK_WAN_CHECK=false` to opt out.
 - **Does not bypass carrier restrictions**. It uses only features already available on the router's own web page and does not alter RF parameters or transmit power.
 
 <a id="name"></a>

@@ -83,15 +83,18 @@ All files reside in `data/`, encrypted with `DATA_ENCRYPTION_KEY` (AES-256-GCM) 
 | File | Contents |
 | :--- | :--- |
 | `settings.json` | Router connection (including the router password, and the fingerprint of a router certificate you trusted), console password hash, token hashes, and the experimental writes you turned off |
-| `state.json` | Latest metrics cache, alerts, lock state, and self-healing records |
-| `timeseries.json` | The 7-day history series (compressed) |
+| `state.json` | Latest metrics cache, alerts, lock state, self-healing records and access schedules |
+| `timeseries.json` and `timeseries.json.part-*` | Index and parts for curves and statistics, retained according to the history settings |
+| `year-reports.json` | Saved annual reports until you delete them |
 | `sms.json` / `contacts.json` | SMS messages and contacts |
 | `telegram.json` | Paired Telegram chats |
 | `audit.json` | Recent 500 audit records |
 
 The **audit log** ("Settings → Audit") records every router change, console login, and setting modification: who (web, which token, MCP, Telegram, self-healing), when, what was done, and the outcome.
 
-FengSui connects to no cloud services and collects no usage telemetry. Only your configured Telegram bot and webhook endpoints receive notification contents.
+FengSui sends no usage data to the developers. Notifications go only to the Telegram bot or webhooks you configure.
+
+The [lock check](locking.md#lock-check) is on by default. During a rollback watch, if a fresh router reading lacks WAN status or indicates an outage, the host sends HTTPS `HEAD` requests to Cloudflare, Apple and Google. These services can see the public source IP. Requests have no body, device identifiers, names or router credentials. FengSui does not follow redirects. To opt out, turn the check off in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. The console setting takes precedence. A separately configured `WAN_PROBE_URL` operates independently.
 
 ## Privacy mode
 

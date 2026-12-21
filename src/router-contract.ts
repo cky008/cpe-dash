@@ -126,7 +126,9 @@ export interface SavedBandSetting {
 }
 
 export interface RollbackRequest {
-  /** A host check that justified this rollback must still be current at the first write, after all preparatory reads. */
+  /** Only independent connectivity evidence can substitute for an unsupported router WAN read. */
+  hostChecked?: true;
+  /** The watch, its settings and any host evidence must still be current at the first write. */
   checkCurrent?: () => boolean;
   /** `updatedAtIso` of the lock the rollback is for. */
   lockUpdatedAtIso: string;

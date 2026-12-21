@@ -1694,6 +1694,62 @@ describe("WAN evidence during a lock watch", () => {
     }
   });
 
+  it("invalidates even a router-only decision if the user enables independent checks while queued", async () => {
+    const p = probe();
+    let enabled = false;
+    const fx = fixture({ lockProbeFetch: p.fetchImpl, lockProbeEnabled: () => enabled });
+    const decisions: Array<boolean | undefined> = [];
+    try {
+      const lock = bandLock(T0);
+      fx.setLock(lock);
+      fx.heal.guardExperimentalLock({ lock, saved: { lteMask: "4" }, cell: false });
+      fx.rollbackPlan.push(async () => {
+        const check = fx.rollbackChecks[0];
+        decisions.push(check?.());
+        enabled = true;
+        fx.heal.reconfigure();
+        decisions.push(check?.());
+        return { applied: false, skipped: "check_expired" };
+      });
+      await fx.at(3, "902");
+      assert.deepEqual(decisions, [true, false]);
+      for (const m of [3.1, 3.6]) await fx.at(m, "902");
+      assert.equal(fx.calls.rollback, 1);
+      await fx.at(4.1, "902");
+      assert.equal(fx.calls.rollback, 2);
+      assert.equal(p.targets.length, 9);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("releases the pause guard if WAN readings vanish after a reported outage and checks are off", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl, lockProbeEnabled: () => false });
+    try {
+      fx.lockAt(0);
+      await fx.at(0.1, "902");
+      for (const m of [1, 3, 5, 63]) await fx.at(m, "");
+      assert.notEqual(fx.heal.pauseBlock(), null);
+      await fx.at(64, "");
+      assert.equal(fx.heal.pauseBlock(), null);
+      assert.equal(fx.calls.rollback, 0);
+      assert.equal(p.targets.length, 0);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not settle on two connected readings separated by a long pause in polling", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      await fx.at(0.1, "901");
+      await fx.at(2.6, "901");
+      assert.equal(fx.heal.status().lockRollback.watch?.wanUpSinceIso, new Date(T0 + 2.6 * MIN).toISOString());
+      assert.equal(p.targets.length, 0);
+      for (const m of [2.8, 3.3, 3.8]) await fx.at(m, "902");
+      assert.equal(fx.calls.rollback, 1);
+    } finally { await fx.cleanup(); }
+  });
+
   it("binds the queued decision to its lock, its deadline, live permission and a short freshness window", async () => {
     const p = probe();
     let enabled = true;

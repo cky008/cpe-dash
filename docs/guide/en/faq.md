@@ -11,7 +11,9 @@ Yes. FengSui is released under the [PolyForm Noncommercial 1.0.0](../../../LICEN
 
 ## Does my data get uploaded anywhere?
 
-No. FengSui connects to no cloud services and collects no usage telemetry. All data is encrypted and stored in your own `data/` directory. Pushed content only goes to Telegram or webhooks if you configure them.
+FengSui stores device history and annual reports locally in encrypted files. It sends no usage data to the developers. Only Telegram bots and webhooks you configure receive notifications.
+
+The [lock check](locking.md#lock-check) is on by default. It contacts external sites only during a rollback watch when a fresh router reading lacks WAN status or indicates an outage. The sites can see the public source IP. The requests contain no device names, identifiers or credentials. To opt out, turn it off in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. The console setting takes precedence.
 
 ## Does it interfere with my own router logins?
 
