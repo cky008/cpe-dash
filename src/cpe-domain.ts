@@ -426,6 +426,10 @@ export function remainingBandTargets(bands: GuardedBands | undefined, lock: Pers
   return left;
 }
 
+export function onlyCellTargets(bands: GuardedBands | undefined, cells: GuardedCells | undefined): boolean {
+  return !!bands && !bands.lte && !bands.nr && !bands.networkMode && !!(cells?.LTE || cells?.NR);
+}
+
 /** A cell-only watch never owns a pre-existing band mask or a retained peer. */
 export function releaseComplete(lock: PersistedLockState, cells: GuardedCells | undefined, kind?: "cell" | "band", bands?: GuardedBands): boolean {
   if (lock.mode === "unlocked") return true;

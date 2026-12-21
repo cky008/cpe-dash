@@ -4,6 +4,7 @@ import { type AccessTimerState, restoreAccessTimers } from "./access-timer-state
 import type { AccessControlSnapshot, FirewallJournal } from "./access-control.ts";
 import { LINK_CHANGE_KINDS, type LinkChange, type LinkChangeKind, isLinkChange } from "./cellular.ts";
 import { type ConnectionPauseRecord, isPauseRecord } from "./connection-pause.ts";
+import { onlyCellTargets, releaseComplete, remainingBandTargets } from "./cpe-domain.ts";
 import type {
   GlobalTelemetrySnapshot,
   NeighborScanSnapshot,
@@ -140,6 +141,20 @@ export interface SelfHealLockWatchState {
   restoreNetworkMode?: string;
   /** With `guard`: the kind of lock watched (absent in a record before it was kept: told by the lock state). */
   kind?: "band" | "cell";
+}
+
+/** Apply positive release evidence to the persisted watch before the next
+ * command. When the last band is gone the saved masks are no longer ours. */
+export function narrowedWatch(watch: SelfHealLockWatchState, state: PersistedLockState, guardedCells: GuardedCells): SelfHealLockWatchState {
+  const bands = remainingBandTargets(watch.guardedBands, state);
+  if (releaseComplete(state, guardedCells, watch.kind, bands)) {
+    const peer = [guardedCells.retained, guardedCells.retainedPeer].find(cell => cell && cell.rat !== state.cellLock?.rat);
+    return { lockUpdatedAtIso: state.updatedAtIso, settled: true, ...(state.cellLock && peer ? { settledPeer: peer } : {}) };
+  }
+  if (onlyCellTargets(bands, guardedCells)) {
+    return { lockUpdatedAtIso: state.updatedAtIso, guard: true, kind: "cell", settled: false, guardedCells };
+  }
+  return { ...watch, guardedCells, ...(bands ? { guardedBands: bands } : {}) };
 }
 
 /** Never carry a target into another watch, even if the router still reports the same cell. */

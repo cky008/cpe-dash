@@ -2,7 +2,7 @@ import { PartialRollbackConflict } from "./control-error.ts";
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
 import { reportedWan } from "./router-status.ts";
-import { LOCK_SETTLE_MS, confirmLteMaskRelease, lteMaskReplaced, releaseComplete, remainingBandTargets, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
+import { LOCK_SETTLE_MS, confirmLteMaskRelease, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { runAsActor } from "./audit-log.ts";
@@ -20,6 +20,7 @@ import {
 import { EXPERIMENT_GUARD_MIN, LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, type SelfHealStatus } from "./self-heal-status.ts";
 import { checkLockInternet, LOCK_PROBE_INTERVAL_MS, WAN_PROBE_FAILURES_BEFORE_DOWN } from "./wan-probe.ts";
 import type { PauseBlock } from "./connection-pause.ts";
+import { narrowedWatch } from "./state-store.ts";
 import type { AlertEventRecord, SelfHealLockWatchState, SelfHealReconnectState, SelfHealTarget } from "./state-store.ts";
 
 export { LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
@@ -152,7 +153,14 @@ export class WanSelfHeal {
   // command is refused. Observe that decision before merging any watches.
   get #lockWatch(): LockWatch | null {
     const active = this.#activeLock;
-    if (active && active.minWindowMs > 0 && watchRecordFor(this.scheduler.stateStore.getState().selfHealLockWatch, active.lockUpdatedAtIso)?.settled) return null;
+    if (active && active.minWindowMs > 0) {
+      const current = watchRecordFor(this.scheduler.stateStore.getState().selfHealLockWatch, active.lockUpdatedAtIso);
+      if (current?.settled) return null;
+      if (current?.guard && current.kind === "cell" && active.kind === "band") {
+        active.kind = "cell";
+        active.restore = null;
+      }
+    }
     return active;
   }
   /** A change of policy or a recovery while queued also cancels a router-only decision. */
@@ -739,13 +747,10 @@ export class WanSelfHeal {
         if (observed !== current) {
           const store = this.scheduler.stateStore;
           const record = watchRecordFor(store.getState().selfHealLockWatch, observed.updatedAtIso);
-          const bands = remainingBandTargets(record?.guardedBands, observed);
-          store.update({ lockState: observed, ...(record?.guard && bands ? { selfHealLockWatch: { ...record, guardedBands: bands } } : {}) });
+          const next = record?.guard ? narrowedWatch(record, observed, record.guardedCells ?? {}) : null;
+          store.update({ lockState: observed, ...(next ? { selfHealLockWatch: next } : {}) });
           void store.flushAsync().catch(() => undefined);
-          if (record?.guard && releaseComplete(observed, record.guardedCells, record.kind, bands)) {
-            this.#endWatch(lock);
-            return;
-          }
+          if (this.#lockWatch !== lock) return;
         }
         if (observed.mode === "unlocked" || lteMaskReplaced(observed, snap.bandConfig.activeLteBands, supported)) {
           this.#endWatch(lock);

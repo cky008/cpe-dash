@@ -25,8 +25,6 @@ import {
   CpeControlValidationError,
   type GlobalTelemetrySnapshot,
   type NeighborScanSnapshot,
-  releaseComplete,
-  remainingBandTargets,
   type GuardedCells,
   type PersistedLockState,
   type RouterSettingsSnapshot,
@@ -37,7 +35,7 @@ import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
 import { gateRefuses } from "./device-access.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
-import { guardedCellsFor } from "./state-store.ts";
+import { guardedCellsFor, narrowedWatch } from "./state-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { RouterDriver, RouterSession, SessionlessRead } from "./router-session.ts";
 import type {
@@ -325,12 +323,7 @@ export class SessionBackend implements RouterBackend {
     const { lockState, selfHealLockWatch: watch } = store.getState();
     if (lockState.updatedAtIso !== state.updatedAtIso) return;
     const active = watch?.guard && !watch.settled && watch.lockUpdatedAtIso === state.updatedAtIso;
-    const bands = active ? remainingBandTargets(watch.guardedBands, state) : undefined;
-    const complete = active && releaseComplete(state, guardedCells, watch.kind, bands);
-    const peer = [guardedCells.retained, guardedCells.retainedPeer].find(cell => cell && cell.rat !== state.cellLock?.rat);
-    store.update({ lockState: state, ...(active ? { selfHealLockWatch: complete
-      ? { lockUpdatedAtIso: state.updatedAtIso, settled: true, ...(state.cellLock && peer ? { settledPeer: peer } : {}) }
-      : { ...watch, guardedCells, ...(bands ? { guardedBands: bands } : {}) } } : {}) });
+    store.update({ lockState: state, ...(active ? { selfHealLockWatch: narrowedWatch(watch, state, guardedCells) } : {}) });
     void store.flushAsync().catch(() => undefined);
   };
 

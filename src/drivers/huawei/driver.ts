@@ -18,6 +18,7 @@ import {
   type NeighborScanSnapshot,
   confirmLteMaskRelease,
   lteMaskReplaced,
+  onlyCellTargets,
   releaseComplete,
   remainingBandTargets,
   type GuardedBands,
@@ -567,9 +568,12 @@ export class HilinkRouterSession implements RouterSession {
           if (lteBefore !== null) {
             const expected = lteBands === "all" ? ALL_BANDS_64 : maskOfBands(lteBands);
             if (expected !== null && hexToMask(lteBefore) !== expected &&
-                await this.#putLteBack(lteBefore, expected, write, parts) && lteBands !== "all") {
+                await this.#putLteBack(lteBefore, expected, write, parts)) {
               const state = mergeBandLockState(retained, { lteBands }, genericLockState(lteBands), routerLteBands);
-              ctx.partlyApplied?.({ state: this.#netModeLock(state), saved: { lteMask: lteBefore }, experimental: true, ...(changed ? { previousChanged: true } : {}) });
+              const prior = changed ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
+              const beforeLte = { lteMask: lteBefore };
+              ctx.partlyApplied?.({ state: this.#netModeLock(state), saved: beforeLte, experimental: true,
+                ...trackedBands(prior, { lte: lteBands }, beforeLte, state), ...(changed ? { previousChanged: true } : {}) });
             }
           }
           throw err;
@@ -639,7 +643,7 @@ export class HilinkRouterSession implements RouterSession {
     // A first lock may find the other radio already pinned by the owner.
     // Record it for comparison, never as a cell this operation may release.
     const existing = (before: Parameters<LockFreqGuard>[0]) => before && (previous.mode === "unlocked" ||
-      (guarded?.retained && guarded.retained.rat !== command.rat))
+      [guarded?.retained, guarded?.retainedPeer].some(cell => cell && cell.rat !== command.rat))
       ? lockFreqStateAfter(before, command.rat === "LTE" ? { lte: "all" } : { nr: "all" }).cellLock : null;
     let changed = false;
     let clearedCells: RatName[] | undefined;
@@ -947,7 +951,10 @@ export class HilinkRouterSession implements RouterSession {
     // A mask read alongside the target is context, not permission to
     // re-apply it after the owner has deliberately released that radio.
     const active = remainingBandTargets(targets, lock);
-    if (active && restore && !active.networkMode) {
+    if (onlyCellTargets(active, request.guardedCells)) {
+      request = { ...request, kind: "cell" };
+      restore = undefined;
+    } else if (active && restore && !active.networkMode) {
       if (!active.nr && active.lte) restore = { lteMask: restore.lteMask };
       if (!active.lte && active.nr && restore.nrMask !== undefined) {
         restore = { lteMask: null, nrMask: restore.nrMask };
