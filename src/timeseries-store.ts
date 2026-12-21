@@ -204,6 +204,10 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
   /** Format 1 and the original embedded snapshot have the same slots. The ring derives missing
    * parents on restore. No migration replaces an older file before a successful first flush. */
   load(): SerializedTimeSeriesSnapshot | null {
+    return this.#load();
+  }
+
+  #load(originals?: Map<HistoryPart, StoredRow[]>): SerializedTimeSeriesSnapshot | null {
     this.#blocked = true;
     const doc = this.#cipher.readJsonFileOrQuarantine<LegacyFile & Partial<HistoryIndex>>(this.filePath);
     // A restart must not hide a lost index (or its retention settings) by
@@ -226,6 +230,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       for (const p of this.#parts) {
         const rows = readHistoryPart(partPath(this.filePath, p.id), p, this.#cipher, this.#compression);
         if (isJournal(p.tier)) {
+          originals?.set(p, rows);
           for (const row of rows) if ("date" in row) series.journal![p.tier].push(row);
           continue;
         }
@@ -249,7 +254,8 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
   }
 
   restoreSeries(ring: TimeSeriesRingBuffer, legacy: SerializedTimeSeriesSnapshot | null): void {
-    const saved = this.load();
+    const originals = new Map<HistoryPart, StoredRow[]>();
+    const saved = this.#load(originals);
     if (!saved && legacy != null) {
       const blocked = this.#blocked;
       this.#blocked = true;
@@ -262,7 +268,13 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     const blocks = new Map(blocksOf(ring, snapshot.savedAtMs).map(b => [`${b.tier}/${b.start}`, b]));
     for (const part of this.#parts) {
       const block = blocks.get(`${part.tier}/${part.start}`);
-      if (block) this.#cache.set(block, { part, revision: block.revision });
+      if (!block) continue;
+      // The numeric series always filters the edges when loading. Journal
+      // rows can lose just the expired clients or cells on a time zone
+      // change. Never mark the original file as the pruned revision.
+      const rows = originals.get(part);
+      if (rows && (block.rows.size !== rows.length || JSON.stringify([...block.rows.values()]) !== JSON.stringify(rows))) continue;
+      this.#cache.set(block, { part, revision: block.revision });
     }
   }
 

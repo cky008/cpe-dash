@@ -188,7 +188,7 @@ export function mountYear(ctx: AppContext): YearPanel {
         show(target);
         tabs.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
         tabs.scrollIntoView({ block: "nearest" });
-      }, date, template?.art));
+      }, date, template?.art, day => { date = day; }));
     };
     for (const part of chapters) tabs.append(h("button", { data: { year: part },
       on: { click: () => { date = undefined; show(part); } } }, t(part)));

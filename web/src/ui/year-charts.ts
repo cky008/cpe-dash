@@ -179,7 +179,7 @@ function hourly(day: DayUsage, t: Words, duration: (ms: number) => string) {
 }
 
 /** The calendar, month headings and date controls all select the same measured day. */
-export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, duration: (ms: number) => string, expanded: boolean, hourlyDays: number, selected?: string) {
+export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, duration: (ms: number) => string, expanded: boolean, hourlyDays: number, selected?: string, onDate?: (date: string) => void) {
   const { rows, columns } = annualGrid(year);
   const { days } = u;
   const byDate = new Map(days.map((day, i) => [day.date, i]));
@@ -199,10 +199,11 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
   const prev = arrows("prev_day", -1), next = arrows("next_day", 1);
   const body = h("div", null);
   const rowsByHour = h("div", { class: "yr-hours-detail", data: { year: "hours" } });
-  let showRows = expanded;
+  let showRows = expanded, ready = false;
   const sync = (date: string | null) => {
     calendar.value = date ?? "";
     if (date) {
+      if (ready) onDate?.(date);
       input.value = date;
       input.removeAttribute("aria-invalid");
     } else input.setAttribute("aria-invalid", "true");
@@ -291,7 +292,9 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
       available.set(i, tile);
     }
   }
-  chooseIndex(byDate.get(selected ?? "") ?? byDate.get(u.busiestDay?.date ?? "") ?? days.length - 1);
+  if (selected) go(selected);
+  else chooseIndex(byDate.get(u.busiestDay?.date ?? "") ?? days.length - 1);
+  ready = true;
   const legend = h("div", { class: "yr-scale" }, t("low"),
     ...[1, 2, 3, 4, 5, 6].map(n => h("i", { data: { shade: String(n) } })), t("high"));
   const labels = h("div", { class: "yr-day-labels" }, ...[0, 2, 4, 6].map(i =>

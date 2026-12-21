@@ -292,6 +292,42 @@ describe("calendar history from observed samples", () => {
     });
   }
 
+  it("never republishes expired client names when a zone change prunes part of a restored day", async run => {
+    const dir = tempDir("fengsui-history-prune-"), cipher = new StorageCipher("synthetic-history");
+    const filePath = path.join(dir, "timeseries.json");
+    const open = () => new EncryptedTimeSeriesStore({ filePath, cipher, compression: gzipTimeSeries });
+    const zone = process.env["TZ"];
+    let now = Date.UTC(2024, 11, 21, 13);
+    run.mock.method(Date, "now", () => now);
+    try {
+      process.env["TZ"] = "Asia/Shanghai";
+      const ring = new TimeSeriesRingBuffer();
+      ring.journal.topology(hosts(now, [desk]));
+      ring.journal.event("received", now, 1);
+      now = Date.UTC(2026, 0, 21, 12);
+      await open().saveSeries(ring, now);
+      assert.equal(open().load()?.journal?.usageDay[0]?.clients?.length, 1);
+      process.env["TZ"] = "UTC";
+      now += 300_000;
+      const store = open();
+      const restored = new TimeSeriesRingBuffer();
+      store.restoreSeries(restored, null);
+      const old = restored.journal.days(now)[0];
+      assert.equal(old?.clients, undefined);
+      assert.equal(old?.messages?.received, 1);
+      restored.journal.event("received", now, 2);
+      await store.saveSeries(restored, now);
+      const disk = open().load()?.journal?.usageDay.find(row => row.date === old.date);
+      assert.equal(disk?.messages?.received, 1);
+      assert.equal(disk?.clients, undefined);
+      process.env["TZ"] = "Asia/Shanghai";
+      const again = new TimeSeriesRingBuffer();
+      open().restoreSeries(again, null);
+      assert.equal(again.journal.days(now)[0]?.clients, undefined);
+      assert.equal(again.journal.days(now)[0]?.messages?.received, 1);
+    } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+  });
+
   it("preserves the uptime baseline and a readable archive through missing or invalid uptime", async () => {
     const ring = new TimeSeriesRingBuffer();
     const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-clock-"), "timeseries.json"),

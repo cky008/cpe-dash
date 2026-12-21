@@ -31,7 +31,7 @@ const fold = (label: string, ...content: Child[]) =>
 
 export function yearPage(
   r: YearReport, chapter: Chapter, locale: Locale, t: Words, reveal: boolean, toggle: () => void,
-  standalone: boolean, open: (part: Chapter, day?: string) => void, selected?: string, art?: typeof landscape,
+  standalone: boolean, open: (part: Chapter, day?: string) => void, selected?: string, art?: typeof landscape, onDate?: (date: string) => void,
 ): HTMLElement {
   const time = (at: number) => new Date(at).toLocaleString(locale, { timeZoneName: "short" });
   const duration = (ms: Reading) => ms == null ? DASH : formatDuration(ms / 1000, locale);
@@ -130,7 +130,7 @@ export function yearPage(
     const speeds = leading && panel(t("speeds"), null, info(t("avg_help")),
       range(t("rate_down"), u?.dl ?? null, speed), range(t("rate_up"), u?.ul ?? null, speed));
     if (speeds && !selected) content.append(speeds);
-    if (u && (coverage || hourlyDays)) content.append(dailyCharts(r.year, u, locale, t, duration, !standalone, hourlyDays, selected));
+    if (u && (coverage || hourlyDays)) content.append(dailyCharts(r.year, u, locale, t, duration, !standalone, hourlyDays, selected, onDate));
     if (speeds && selected) content.append(speeds);
     content.append(area("traffic", "usage_detail", u && grid(
       measured(t("traffic"), u.total), measured(t("week"), u.weekday), measured(t("weekend"), u.weekend),

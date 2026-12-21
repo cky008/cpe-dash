@@ -1328,6 +1328,29 @@ describe("the console in a browser", () => {
       await move("week", 59, "PageUp", 34);
       await move("days", 0, "PageDown", 1);
       await move("days", 2, "PageUp", 1);
+      for (const day of ["2026-01-21", "2026-01-20"]) {
+        await set(day, "enter");
+        await page.click('#yearDialog [data-year=archive]');
+        await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "story from the selected day");
+        await page.evaluate("history.back(); true");
+        await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('${text}')`, "return to usage");
+        assert.deepEqual(await picked(), day.endsWith("21") ? Array(4).fill(day) : [day, day, "", ""]);
+      }
+      await page.click('#yearDialog [data-year=archive]');
+      await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "story from analysis");
+      await page.click('#yearView [data-year=details]');
+      await page.waitUntil("!!document.querySelector('#analysisView [data-year=usage]')", "standalone analysis");
+      await page.click('#analysisView [data-year=usage]');
+      const picker = '#analysisView .yr-picker input[type=text]';
+      await page.evaluate(`(() => {
+        const input = document.querySelector('${picker}');
+        input.value = '0121'; input.dispatchEvent(new Event('change'));
+        return true;
+      })()`);
+      for (let i = 0; i < 2; i++) {
+        await page.click('#analysisView .yr-locale');
+        assert.equal(await page.evaluate(`document.querySelector('${picker}').value`), "2026-01-21");
+      }
     } finally {
       archive.preview = preview;
       await page.goto(`${d.baseUrl}/`);
