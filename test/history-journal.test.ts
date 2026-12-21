@@ -8,6 +8,7 @@ import { StorageCipher } from "../src/encrypted-file.ts";
 import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import type { DriverTraffic } from "../src/protocols/readings.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { buildYearReport } from "../src/year-report.ts";
 import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
@@ -120,7 +121,109 @@ describe("calendar history from observed samples", () => {
     assert.equal(day.traffic?.resets, 1);
     assert.equal(day.connection?.reboots, 1);
     assert.ok((day.connection?.onlineMs ?? 0) <= 15000);
-    assert.deepEqual(day.cycles?.map(c => c.bytes), ["1100", "2800"]);
+    assert.deepEqual(day.cycles?.map(c => c.bytes), ["1100", "102", "2800"]);
+  });
+
+  it("keeps the previous cycle when a reset at midnight catches up five seconds later, even after a save", async () => {
+    const midnight = new Date(2026, 4, 3).getTime();
+    for (const start of ["", "2026-05-01"]) {
+      const ring = new TimeSeriesRingBuffer();
+      const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-cycle-"), "timeseries.json"),
+        cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+      const counter = (at: number, bytes: bigint) => {
+        const s = measured(at, bytes, 0n);
+        s.traffic.monthLastClearDate = start;
+        s.traffic.billingStartDay = null;
+        return s;
+      };
+      ring.journal.telemetry(counter(midnight - 5000, 1000n));
+      ring.journal.telemetry(counter(midnight, 20n));
+      await store.saveSeries(ring, midnight);
+      const copy = new TimeSeriesRingBuffer();
+      store.restoreSeries(copy, null);
+      const now = midnight + 5000;
+      copy.journal.telemetry(counter(now, 2000n));
+      const data = buildYearReport({ days: copy.journal.days(now), hours: [], policy: copy.policy, now, since: null, current: null });
+      assert.deepEqual(data.traffic?.cycles.map(c => c.bytes), ["1000", "2000"]);
+      assert.deepEqual(data.traffic?.cycles.map(c => c.start), [start || null, start || null]);
+      assert.equal(data.traffic?.total.bytes, null);
+    }
+  });
+
+  it("keeps the old modem's final monthly reading when a replacement has already counted more", () => {
+    const ring = new TimeSeriesRingBuffer();
+    ring.journal.telemetry(measured(T, 1000n, 0n));
+    ring.journal.resetContinuity();
+    ring.journal.telemetry(measured(T + 5000, 2000n, 0n));
+    ring.journal.telemetry(measured(T + 10000, 2020n, 0n));
+    const now = T + 10_000;
+    const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+    assert.deepEqual(data.traffic?.cycles.map(c => c.bytes), ["1000", "2020"]);
+    assert.equal(data.traffic?.total.bytes, 20);
+  });
+
+  it("does not bridge two modems of the same model or keep their identifiers in history", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    const seen = (t: number, bytes: bigint, imei: string) => {
+      const reading = measured(t, bytes, 0n);
+      reading.device.imei = imei;
+      journal.telemetry(reading);
+    };
+    seen(T, 1000n, "test-modem-one");
+    seen(T + 5000, 1005n, "");
+    seen(T + 10_000, 2000n, "test-modem-two");
+    assert.equal(journal.days(T + 10_000)[0]?.traffic?.bytes, 5);
+    assert.deepEqual(journal.days(T + 10_000)[0]?.cycles?.map(c => c.bytes), ["1005", "2000"]);
+    assert.doesNotMatch(JSON.stringify(journal.snapshot(T + 10_000)), /test-modem/);
+  });
+
+  it("keeps local hour labels without counting duplicate dates or inventing a first sighting after changing time zone", async () => {
+    const zone = process.env["TZ"];
+    try {
+      process.env["TZ"] = "UTC";
+      const ring = new TimeSeriesRingBuffer();
+      const at = Date.UTC(2026, 4, 1, 1);
+      const now = at + 10000;
+      ring.journal.topology(hosts(at, [desk]));
+      ring.journal.telemetry(measured(at, 1000n, 0n));
+      process.env["TZ"] = "Asia/Shanghai";
+      for (const [t, n] of [[at + 5000, 2000n], [now, 2020n]] as const) {
+        ring.journal.topology(hosts(t, [desk]));
+        ring.journal.telemetry(measured(t, n, 0n));
+      }
+      const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-rezone-"), "timeseries.json"),
+        cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+      await store.saveSeries(ring, now);
+      const copy = new TimeSeriesRingBuffer();
+      store.restoreSeries(copy, null);
+      const data = buildYearReport({ days: copy.journal.days(now), hours: copy.journal.hours(now), policy: copy.policy, now, since: null, current: null });
+      assert.equal(data.coverage.devices?.days, 1);
+      assert.equal(data.coverage.traffic?.days, 1);
+      assert.equal(data.devices?.top[0]?.days, 1);
+      assert.equal(data.devices?.top[0]?.first, at);
+      assert.equal(data.devices?.top[0]?.onlineMs, 5000);
+      assert.equal(data.traffic?.total.bytes, 20);
+      assert.deepEqual(data.traffic?.days[0]?.hours.map(h => h.hour), [1, 9]);
+    } finally {
+      if (zone === undefined) delete process.env["TZ"];
+      else process.env["TZ"] = zone;
+    }
+  });
+
+  it("clips a continuing outage to the year without counting another drop on New Year's Day", () => {
+    const midnight = new Date(2026, 0, 1).getTime();
+    const ring = new TimeSeriesRingBuffer();
+    for (const sec of [-10, -5, 0, 5, 10]) {
+      const now = midnight + sec * 1000;
+      const s = sample(now);
+      s.device.connectionStatus = sec === -10 || sec === 10 ? "901" : "902";
+      ring.journal.telemetry(s);
+      if (sec <= 0) continue;
+      const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+      assert.equal(data.connection?.offlineMs, sec * 1000);
+      assert.equal(data.connection?.drops ?? 0, 0);
+      assert.deepEqual(data.connection?.longest, { at: midnight, durationMs: sec * 1000, complete: sec === 10 });
+    }
   });
 
   it("keeps a combined-only counter combined, uses no invented zero and splits around midnight", () => {

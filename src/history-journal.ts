@@ -1,7 +1,7 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
 import {
-  JOURNAL_SHARD, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
+  JOURNAL_SHARD, JOURNAL_LIMIT, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
   journalStart, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
@@ -17,8 +17,10 @@ const cellsOf = (r: HistoryDay) => r.cells ??= { combinations: [], neighbors: []
 const uptimeOf = (s: GlobalTelemetrySnapshot) => s.status?.system?.uptimeSec ??
   (s.unavailable?.includes("uptime") || !s.device.uptimeSec ? null : s.device.uptimeSec);
 
+const offsetAt = (at: number) => new Date(at).getTimezoneOffset();
 interface Previous {
   at: number;
+  offset: number;
   day: string;
   uptime: number | null;
   traffic: TrafficMeasurement | null;
@@ -42,13 +44,23 @@ export class HistoryJournal {
   readonly #blocks: Record<JournalTier, Map<number, JournalBlock>> = { usageHour: new Map(), usageDay: new Map() };
   #last: Previous | null = null;
   #outage: { at: number; durationMs: number; complete: boolean } | null = null;
-  #lastHosts: { at: number; known: Map<string, ClientDay> } | null = null;
+  #lastHosts: { at: number; offset: number; known: Map<string, ClientDay> } | null = null;
+  // Transient only. A replacement of the same model can otherwise join two independent counters.
+  #lastModem = "";
+  #splitCycle = false;
+  #tickOffset = 0;
   #tick = 0;
   #pruned = 0;
 
   constructor(policy: HistoryPolicy) { this.#policy = policy; }
 
   resetContinuity(): void {
+    this.#splitCycle = true;
+    this.#resetSamples();
+  }
+
+  #resetSamples(): void {
+    this.#lastModem = "";
     this.#last = null;
     this.#outage = null;
     this.#lastHosts = null;
@@ -57,7 +69,7 @@ export class HistoryJournal {
   /** A confirmed wall-clock correction invalidates mixed periods. There is no safe way to
    * split a peak or a counter total after the fact. Keep independent, completed earlier periods. */
   rewind(now: number): void {
-    this.resetContinuity();
+    this.#resetSamples();
     this.#tick = this.#pruned = 0;
     for (const tier of tiers) for (const block of this.#blocks[tier].values()) {
       for (const [at, row] of block.rows) {
@@ -80,8 +92,15 @@ export class HistoryJournal {
       block = { tier, start, rows: new Map(), revision: 0 };
       this.#blocks[tier].set(start, block);
     }
-    block.rows.set(row.epochMs, row);
     block.revision++;
+    const key = periodKey(row.epochMs, row.date, row.hour);
+    if (!block.rows.has(key) && block.rows.size >= JOURNAL_LIMIT[tier]) {
+      // Repeated manual clock changes must not produce an unreadable encrypted part.
+      const oldest = block.rows.values().next().value;
+      if (oldest) oldest.truncated = true;
+      return row;
+    }
+    block.rows.set(key, row);
     return row;
   }
 
@@ -89,14 +108,16 @@ export class HistoryJournal {
     const d = new Date(time);
     const epochMs = unitStart(tier, time);
     const block = this.#blocks[tier].get(startOfBlock(tier, epochMs));
-    const existing = block?.rows.get(epochMs);
+    const date = calendarDate(d);
+    const hour = tier === "usageHour" ? d.getHours() : 0;
+    const existing = block?.rows.get(periodKey(epochMs, date, hour));
     if (existing && block) {
       block.revision++;
       existing.first = Math.min(existing.first, time);
       existing.last = Math.max(existing.last, time);
       return existing;
     }
-    return this.#add(tier, { epochMs, date: calendarDate(d), hour: tier === "usageHour" ? d.getHours() : 0, first: time, last: time });
+    return this.#add(tier, { epochMs, date, hour, first: time, last: time });
   }
 
   #pair(at: number): [HistoryPeriod, HistoryDay] {
@@ -114,12 +135,13 @@ export class HistoryJournal {
       for (const block of this.#blocks[tier].values()) {
         if (block.start + JOURNAL_SHARD[tier] <= oldest) { this.#blocks[tier].delete(block.start); continue; }
         if (!forget.length && block.start >= Math.max(oldest, deviceStart, cellStart)) continue;
-        for (const [at, row] of block.rows) {
-          if (at < oldest) { block.rows.delete(at); block.revision++; continue; }
+        for (const [key, row] of block.rows) {
+          const at = row.epochMs;
+          if (at < oldest) { block.rows.delete(key); block.revision++; continue; }
           if (at < deviceStart && (row.devices || row.clients)) { forgetCategory(row, "devices"); block.revision++; }
           if (at < cellStart && row.cells) { forgetCategory(row, "cells"); block.revision++; }
           for (const category of forget) { forgetCategory(row, category); block.revision++; }
-          if (empty(row)) { block.rows.delete(at); block.revision++; }
+          if (empty(row)) { block.rows.delete(key); block.revision++; }
         }
         if (!block.rows.size) this.#blocks[tier].delete(block.start);
       }
@@ -138,7 +160,7 @@ export class HistoryJournal {
         if (at + JOURNAL_SHARD[tier] <= oldest) continue;
         if (!forget.length && at >= Math.max(oldest, privateRows)) target.#blocks[tier].set(at, block);
         else {
-          const rows = new Map<number, HistoryDay>();
+          const rows = new Map<string, HistoryDay>();
           for (const [t, r] of block.rows) rows.set(t, { ...r, ...(r.traffic ? { traffic: { ...r.traffic } } : {}) });
           target.#blocks[tier].set(at, { ...block, rows });
         }
@@ -152,7 +174,8 @@ export class HistoryJournal {
       const oldest = journalStart(tier, next, now);
       const devices = unitStart(tier, monthsBefore(now, next.deviceMonths));
       const cells = unitStart(tier, monthsBefore(now, next.cellMonths));
-      for (const b of this.#blocks[tier].values()) for (const [t, r] of b.rows) {
+      for (const b of this.#blocks[tier].values()) for (const r of b.rows.values()) {
+        const t = r.epochMs;
         if (empty(r)) continue;
         if (t < oldest) {
           if (tier === "usageHour") out.hours++;
@@ -178,7 +201,7 @@ export class HistoryJournal {
   configure(policy: HistoryPolicy, now: number, forget: readonly HistoryCategory[]): void {
     this.#prune(now, policy, forget);
     this.#policy = policy;
-    this.resetContinuity();
+    this.#resetSamples();
     this.#tick = 0;
   }
 
@@ -202,7 +225,8 @@ export class HistoryJournal {
   }
 
   restore(data: JournalSnapshot | undefined, policy: HistoryPolicy, now: number): void {
-    this.resetContinuity();
+    this.#splitCycle = false;
+    this.#resetSamples();
     this.#policy = policy;
     for (const tier of tiers) {
       this.#blocks[tier].clear();
@@ -238,8 +262,9 @@ export class HistoryJournal {
 
   tick(at: number): void {
     if (!this.#policy.categories.service) return;
-    if (this.#tick && at - this.#tick <= 120_000) intervals(this.#tick, at, (t, elapsed) => this.event("upMs", t, elapsed));
+    if (this.#tick && offsetAt(this.#tick) === this.#tickOffset && at - this.#tick <= 120_000) intervals(this.#tick, at, (t, elapsed) => this.event("upMs", t, elapsed));
     this.#tick = at;
+    this.#tickOffset = offsetAt(at);
   }
 
   neighbors(s: NeighborScanSnapshot): void {
@@ -279,7 +304,7 @@ export class HistoryJournal {
     const day = pair[1];
     const clients = day.clients ??= [];
     const byMac = new Map(clients.map(c => [c.mac, c]));
-    const prev = this.#lastHosts;
+    const prev = this.#lastHosts && offsetAt(this.#lastHosts.at) === this.#lastHosts.offset ? this.#lastHosts : null;
     for (const [mac, h] of active) {
       let client = byMac.get(mac);
       if (!client) {
@@ -298,11 +323,11 @@ export class HistoryJournal {
         if (old !== client) {
           this.#period("usageDay", prev.at);
           old.onlineMs += at - prev.at - duration;
-          client.first = day.epochMs;
+          if (prev.at < day.epochMs) client.first = Math.min(client.first, day.epochMs);
         }
       }
     }
-    this.#lastHosts = { at, known };
+    this.#lastHosts = { at, offset: offsetAt(at), known };
   }
 
   telemetry(s: GlobalTelemetrySnapshot, intervalMs = 5000): void {
@@ -310,11 +335,16 @@ export class HistoryJournal {
     if (!Number.isSafeInteger(at) || at <= 0 || (this.#last && this.#last.at >= at)) return;
     const c = this.#policy.categories;
     if (!c.traffic && !c.signal && !c.connection && !c.router && !c.cells) return;
+    const modem = s.device.sensitiveRedacted ? "" : s.device.imei;
+    if (modem) {
+      if (this.#lastModem && this.#lastModem !== modem) this.resetContinuity();
+      this.#lastModem = modem;
+    }
     const m = c.traffic ? measuredTraffic(s.traffic) : null;
     const cycle = m ? cycleReading(s, m) : null;
     const status = s.device.connectionStatus;
     const now: Previous = {
-      at, day: calendarDate(new Date(at)), uptime: uptimeOf(s), traffic: m, cycle: cycle?.start ?? null,
+      at, offset: offsetAt(at), day: calendarDate(new Date(at)), uptime: uptimeOf(s), traffic: m, cycle: cycle?.start ?? null,
       connected: status === "901" ? true : status === "902" ? false : null,
       roaming: s.status?.roaming?.active ?? null,
       operator: c.connection ? s.rf.plmnNumeric || s.rf.operatorName : "",
@@ -322,7 +352,7 @@ export class HistoryJournal {
       mode: c.signal ? measuredMode(s.rf) : null, carriers: c.signal ? s.rf.caComponentCount : 0,
       cells: c.cells ? combinationOf(s.rf) : null,
     };
-    const previous = this.#last;
+    const previous = this.#last && offsetAt(this.#last.at) === this.#last.offset ? this.#last : null;
     const prev = previous && at - previous.at <= gap(intervalMs) ? previous : null;
     this.#last = now;
     const reboot = previous?.uptime != null && now.uptime !== null && previous.uptime > now.uptime + 30;
@@ -331,9 +361,14 @@ export class HistoryJournal {
     if (cycle) {
       const list = day.cycles ??= [];
       const last = list.at(-1);
-      if (last && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) list[list.length - 1] = cycle;
-      else if (list.length < 8) list.push(cycle);
-      else { day.truncated = true; list[list.length - 1] = cycle; }
+      if (!this.#splitCycle && last && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
+        list[list.length - 1] = { ...last, ...cycle, firstBytes: last.firstBytes ?? last.bytes };
+      } else {
+        const part = this.#splitCycle ? { ...cycle, separate: true as const } : cycle;
+        if (list.length < 8) list.push(part);
+        else { day.truncated = true; list[list.length - 1] = part; }
+      }
+      this.#splitCycle = false;
     }
     if (m && prev?.traffic && !reboot) {
       const delta = byteDelta(prev.traffic, m, prev.day === now.day, prev.cycle === now.cycle);
@@ -497,6 +532,7 @@ export function validPeriod(row: HistoryDay): boolean {
     (!row.clients || (Array.isArray(row.clients) && row.clients.length <= 128)) &&
     (!row.cells || (Array.isArray(row.cells.combinations) && row.cells.combinations.length <= 64 &&
       Array.isArray(row.cells.neighbors) && row.cells.neighbors.length <= 256)) &&
-    (!row.cycles || (Array.isArray(row.cycles) && row.cycles.length <= 8 && row.cycles.every(c => /^\d{1,42}$/.test(c.bytes)))) &&
+    (!row.cycles || (Array.isArray(row.cycles) && row.cycles.length <= 8 && row.cycles.every(c => /^\d{1,42}$/.test(c.bytes) &&
+      (c.firstBytes === undefined || /^\d{1,42}$/.test(c.firstBytes)) && (c.separate === undefined || c.separate === true)))) &&
     (!row.outages || (Array.isArray(row.outages) && row.outages.length <= 128));
 }

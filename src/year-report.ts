@@ -15,6 +15,16 @@ interface YearInput {
   current: GlobalTelemetrySnapshot | null;
 }
 
+function byDate(days: HistoryDay[]) {
+  const groups = new Map<string, HistoryDay[]>();
+  for (const day of days) {
+    const group = groups.get(day.date);
+    if (group) group.push(day);
+    else groups.set(day.date, [day]);
+  }
+  return groups;
+}
+
 function signal(days: HistoryDay[]) {
   const values = days.flatMap(d => d.carriers ?? []);
   const names = new Set(values.map(c => c.name));
@@ -23,9 +33,10 @@ function signal(days: HistoryDay[]) {
     return { name, rsrp: combine(group.map(c => c.rsrp)), sinr: combine(group.map(c => c.sinr)),
       rsrq: combine(group.map(c => c.rsrq)), rssi: combine(group.map(c => c.rssi)) };
   });
-  const worst = (mode: "lte" | "nr") => maximum(days.flatMap(d => {
-    const v = d.signal?.[mode];
-    return v?.count ? [{ date: d.date, mean: v.sum / v.count }] : [];
+  const groups = [...byDate(days)];
+  const worst = (mode: "lte" | "nr") => maximum(groups.flatMap(([date, group]) => {
+    const v = combine(group.map(d => d.signal?.[mode]));
+    return v?.count ? [{ date, mean: v.sum / v.count }] : [];
   }), v => -v.mean);
   const counts = days.map(d => d.signal?.carrierMs);
   const keys = [...new Set(counts.flatMap(r => Object.keys(r ?? {}).map(Number)))];
@@ -36,17 +47,26 @@ function signal(days: HistoryDay[]) {
   };
 }
 
-function connections(days: HistoryDay[]) {
+function connections(days: HistoryDay[], retained: HistoryDay[], from: number, now: number) {
   const totals = sumKeys(["statusReads", "onlineMs", "offlineMs", "drops", "reboots", "roamingMs", "roamingChanges",
     "ipChanges", "operatorChanges", "heals", "redials"] as const, days.map(d => d.connection));
-  const longest = maximum(days.flatMap(d => d.outages ?? []), o => o.durationMs);
-  const most = maximum(days, d => d.connection?.drops || null);
-  return { ...totals, longest: longest ? { ...longest } : null,
-    mostDrops: most ? { date: most.date, count: most.connection!.drops! } : null };
+  // An outage belongs to its starting day. Last year's last one can overlap this
+  // year, without a second drop. Count only the duration inside the report.
+  const longest = maximum(retained.flatMap(d => d.outages ?? []).flatMap(o => {
+    const end = o.at + o.durationMs;
+    if (o.at > now || end <= from) return [];
+    const at = Math.max(from, o.at);
+    return [{ at, durationMs: Math.min(now, end) - at, complete: o.complete && end <= now }];
+  }), o => o.durationMs);
+  const mostDrops = maximum([...byDate(days)].map(([date, group]) => ({
+    date, count: group.reduce((n, d) => n + (d.connection?.drops ?? 0), 0),
+  })), d => d.count || null);
+  return { ...totals, longest, mostDrops };
 }
 
 function devices(days: HistoryDay[]) {
   const members = new Map<string, Omit<ClientDay, "mac"> & { days: number }>();
+  const present = new Map<string, Set<string>>();
   let sum = 0, samples = 0;
   let truncated = false;
   for (const day of days) {
@@ -55,7 +75,9 @@ function devices(days: HistoryDay[]) {
     for (const c of day.clients ?? []) {
       const row = members.get(c.mac);
       if (row) {
-        row.days++;
+        const dates = present.get(c.mac)!;
+        dates.add(day.date);
+        row.days = dates.size;
         row.first = Math.min(row.first, c.first);
         row.onlineMs += c.onlineMs;
         if (row.last <= c.last) {
@@ -64,6 +86,7 @@ function devices(days: HistoryDay[]) {
           row.medium = c.medium;
         }
       } else {
+        present.set(c.mac, new Set([day.date]));
         members.set(c.mac, { name: c.name, medium: c.medium, first: c.first, last: c.last, onlineMs: c.onlineMs, days: 1 });
       }
     }
@@ -124,16 +147,17 @@ export function buildYearReport({ days, hours, now, since, policy, current }: Ye
   const end = calendarDate(date);
   const enabled = { ...policy.categories };
   const inRange = (r: HistoryPeriod) => r.date.startsWith(`${year}-`) && r.date <= end && r.last <= now;
-  const asc = (a: HistoryPeriod, b: HistoryPeriod) => a.epochMs - b.epochMs;
+  const asc = (a: HistoryPeriod, b: HistoryPeriod) => a.first - b.first;
+  const retained = days;
   days = days.filter(inRange).sort(asc);
   hours = hours.filter(inRange).sort(asc);
   const coverage: Partial<Record<HistoryCategory, Coverage>> = {};
   let firstDay: string | null = null;
   for (const key of HISTORY_CATEGORIES) if (enabled[key]) {
-    const periods = days.filter(d => recorded(d, key));
-    if (periods.length) {
-      const first = periods[0]!.date;
-      coverage[key] = { firstDay: first, lastDay: periods.at(-1)!.date, days: periods.length };
+    const dates = [...new Set(days.filter(d => recorded(d, key)).map(d => d.date))].sort();
+    if (dates.length) {
+      const first = dates[0]!;
+      coverage[key] = { firstDay: first, lastDay: dates.at(-1)!, days: dates.length };
       if (firstDay === null || first < firstDay) firstDay = first;
     }
   }
@@ -144,7 +168,7 @@ export function buildYearReport({ days, hours, now, since, policy, current }: Ye
     truncated: days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
     traffic: enabled.traffic ? yearUsage(days, hours, now, current, enabled.signal) : null,
     signal: coverage.signal ? signal(days) : null,
-    connection: coverage.connection ? connections(days) : null,
+    connection: coverage.connection ? connections(days, retained, fromMs, now) : null,
     devices: coverage.devices ? devices(days) : null,
     cells: coverage.cells ? cells(days) : null,
     router: coverage.router ? health(days) : null,

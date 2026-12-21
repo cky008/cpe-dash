@@ -87,7 +87,9 @@ export interface HistoryPeriod {
 }
 
 export interface HistoryDay extends HistoryPeriod {
-  cycles?: CycleReading[];
+  /** First counter of each segment survives a same-day catch-up. Only the closing
+   * reading belongs in a report. A router change always starts a separate segment. */
+  cycles?: (CycleReading & { firstBytes?: string; separate?: true })[];
   carriers?: { name: string; rsrp?: Extremes; rsrq?: Extremes; sinr?: Extremes; rssi?: Extremes }[];
   sensors?: { name: string; temperature: Extremes }[];
   outages?: { at: number; durationMs: number; complete: boolean }[];
@@ -106,11 +108,15 @@ export interface HistoryDay extends HistoryPeriod {
 
 export const JOURNAL_SHARD = { usageHour: 7 * DAY, usageDay: 31 * DAY };
 export type JournalTier = keyof typeof JOURNAL_SHARD;
+// An explicit change of time zone can create a second local label for the same
+// absolute hour. Natural DST folds already differ by epoch.
+export const periodKey = (epoch: number, date: string, hour: number) => `${epoch}/${date}/${hour}`;
+export const JOURNAL_LIMIT = { usageHour: 216, usageDay: 64 };
 export interface JournalBlock {
   tier: JournalTier;
   start: number;
   revision: number;
-  rows: Map<number, HistoryDay>;
+  rows: Map<string, HistoryDay>;
 }
 export interface JournalSnapshot {
   usageHour: HistoryPeriod[];

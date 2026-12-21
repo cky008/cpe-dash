@@ -49,12 +49,14 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: nu
   const current = counters(snapshot);
   const days = usageByDay(records, hours);
   const cycles: CycleReading[] = [];
-  for (const day of records) for (const [i, c] of (day.cycles ?? []).entries()) {
+  const segments = records.flatMap(day => (day.cycles ?? []).map((reading, i) => ({ reading, i })));
+  for (const { reading, i } of segments.sort((a,b) => a.reading.at - b.reading.at)) {
+    const { separate, firstBytes, ...c } = reading;
     if (c.at > now) continue;
     const last = cycles.at(-1);
     // Within a day the journal already split resets. Only the first segment can
     // continue the preceding day, even if a later one has caught up by midnight.
-    if (!i && last && last.start === c.start && BigInt(last.bytes) <= BigInt(c.bytes)) cycles[cycles.length - 1] = { ...c };
+    if (!i && !separate && last && last.start === c.start && BigInt(last.bytes) <= BigInt(firstBytes ?? c.bytes)) cycles[cycles.length - 1] = { ...c };
     else cycles.push({ ...c });
   }
   if (!days.length && !cycles.length && !current) return null;
