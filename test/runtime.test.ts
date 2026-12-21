@@ -1242,6 +1242,63 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  for (const change of ["replaced", "modem", "missing"] as const) {
+    it(`checks the session identity before a LAN or access edit (${change})`, async () => {
+      let swap = false;
+      const { stack, cpe, base, close } = await startAccessStack({}, true, p => {
+        if (p !== "/api/device/information") return undefined;
+        const model = swap && change === "replaced" ? "H168-383" : "HiLink Lab";
+        const imei = !swap || change === "replaced" ? "860000000000000" : change === "missing" ? "" : "86".padEnd(15, "1");
+        return { body: `<response><DeviceName>${model}</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${imei}</Imei></response>` };
+      });
+      const post = (part: string, fields: object) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(fields),
+      });
+      try {
+        const macAddress = "00:00:5E:00:53:03";
+        const rule = { enabled: false, name: "Study bridge", protocol: "tcp", lan: "192.168.8.30", remote: "198.51.100.20", macAddress, wanPorts: "9443", lanPorts: "443" };
+        const { settings } = await (await post("lan-settings/refresh", { section: "portForward" })).json() as { settings: { revision: string } };
+        assert.ok(settings.revision);
+        assert.equal(stack.scheduler.device.writeState("portForward"), "enabled");
+        swap = true;
+        const port = () => post("control/port-forwarding", { revision: settings.revision, rules: [rule], confirm: true });
+        const block = () => post("control/firewall-device-access", { action: "block", macAddress, confirm: true });
+        const result = await (change === "replaced" ? port() : block());
+        assert.equal(result.status, 400);
+        assert.match(await result.text(), /router/i);
+        assert.equal(cpe.stats.writes.length, 0);
+        if (change === "missing") {
+          swap = false;
+          assert.equal((await block()).status, 200);
+          assert.equal(cpe.stats.writes.length, 1);
+        }
+      } finally { await close(); }
+    });
+  }
+
+  it("catches up a firewall-only list after identification even when its writes are disabled", async () => {
+    let wifiAbsent = false;
+    const { stack, cpe, close } = await startAccessStack({}, true, p =>
+      wifiAbsent && p === "/api/wlan/multi-macfilter-settings-ex" ? { cpeError: "100002" } : undefined);
+    try {
+      const probe = stack.monitor.getDeviceProbe();
+      assert.ok(probe);
+      const device = stack.scheduler.device;
+      device.setDisabledWrites([{ model: "HiLink Lab", feature: "firewallMacFilter" }]);
+      wifiAbsent = true;
+      stack.stateStore.update({ latestAccessControl: null });
+      device.noteRead("accessControl", { available: false, code: "100002" });
+      assert.equal(device.skips("accessControl"), true);
+      await stack.monitor.recordDeviceProbe(probe);
+      await waitFor(() => !!stack.monitor.getCachedAccessControl()?.firewallMacFilter, "a read-only firewall list", 2000);
+      assert.equal(stack.monitor.getCachedAccessControl()?.wifiUnavailable, true);
+      assert.equal(device.skips("accessControl"), false);
+      assert.equal(device.writeState("firewallMacFilter"), "disabled");
+      assert.deepEqual(cpe.stats.writes, []);
+    } finally { await close(); }
+  });
+
   it("rejects a stale access confirmation for either list or a time rule on a replacement", async () => {
     const { stack, cpe, base, close } = await startAccessStack({}, true);
     try {

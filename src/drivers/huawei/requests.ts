@@ -428,7 +428,7 @@ export function hilinkRouterStatus(statusXml: string, pinXml = ""): RouterStatus
 export async function readRouterIdentity(session: EphemeralCpeSession) {
   const info = await optionalGet(session, "/api/device/information");
   const reported = routerModelIn(info, "") ?? routerModelIn("", await optionalGet(session, "/api/device/basic_information"));
-  return { reported, imei: getXmlTag(info, "Imei")?.trim() || null };
+  return { reported, imei: getXmlTag(info, "Imei")?.trim() || null, wan: getXmlTag(info, "WanIPAddress") ?? "" };
 }
 
 /** The model and firmware `device/information` names, else the model `device/basic_information` names. */

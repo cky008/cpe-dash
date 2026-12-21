@@ -558,7 +558,8 @@ export class MutexSessionScheduler extends EventEmitter {
   /** What every brand's session is given: what the daemon knows of the router, and where it tells what it saw. */
   readonly #sessionContext: RouterSessionContext = {
     device: this.device,
-    noteRouterModel: (model, softwareVersion) => this.noteRouterModel(model, softwareVersion),
+    noteRouterModel: (model, softwareVersion, identifier) => this.noteRouterModel(model, softwareVersion, identifier),
+    observedModem: () => this.#lastModem,
     readSection: (section, read) => this.readSection(section, read),
     latestTelemetry: () => this.stateStore.getState().latestTelemetry,
   };

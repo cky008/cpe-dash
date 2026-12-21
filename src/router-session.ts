@@ -133,7 +133,9 @@ export interface TestedIdentity {
 export interface RouterSessionContext {
   readonly device: DeviceAccess;
   /** A read saw the router report its model (a poll on a replaced router still tells it apart). */
-  noteRouterModel(model: string | null, softwareVersion: string | null): void;
+  noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string): void;
+  /** Last known modem on this connection, retained over temporary gaps in the poll. */
+  observedModem?(): string;
   /** A part read inside another read (the SMS counts of a poll): recorded the way the backend records a read. */
   readSection<T>(section: ReadSection, read: () => Promise<T>): Promise<T | null>;
   /** The latest poll (`null` before the first): what a write may go by without asking the router again. */

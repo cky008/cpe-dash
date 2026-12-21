@@ -82,18 +82,20 @@ export function privateWan(value: string): boolean | null {
   return isIpv4(value) && value !== "0.0.0.0" ? isPrivateOrLanIpv4(value) : null;
 }
 
-export async function readPortForwards(session: EphemeralCpeSession, scope = ""): Promise<PortForwards> {
+export async function readPortForwards(session: EphemeralCpeSession, scope = "", knownWan?: string): Promise<PortForwards> {
   const limits = await options(session);
   const table = parseForwards(await session.get(VIRTUAL_SERVERS));
   if (!table) invalidRule("Could not read the entire forwarding table");
-  let wan = "";
-  try { wan = getXmlTag(await session.get("/api/device/information"), "WanIPAddress") ?? ""; }
-  catch (error) { if (!(error instanceof CpeApiError)) throw error; }
+  let wan = knownWan ?? "";
+  if (knownWan === undefined) {
+    try { wan = getXmlTag(await session.get("/api/device/information"), "WanIPAddress") ?? ""; }
+    catch (error) { if (!(error instanceof CpeApiError)) throw error; }
+  }
   return versionedLan(session, scope, { section: "portForward", limit: limits.portForward.limit, ...table, privateWan: privateWan(wan) });
 }
 
-async function applyForwards(session: EphemeralCpeSession, check: WriteCheck, change: ForwardChange, scope: string): Promise<LanResult> {
-  const before = await readPortForwards(session, scope);
+async function applyForwards(session: EphemeralCpeSession, check: WriteCheck, change: ForwardChange, scope: string, knownWan?: string): Promise<LanResult> {
+  const before = await readPortForwards(session, scope, knownWan);
   const operation = planForwards(before, change);
   if (operation === "unchanged") return { settings: before, changed: false, verified: true };
   if (operation === "check") {
@@ -213,9 +215,9 @@ export async function checkSecurityActivation(session: EphemeralCpeSession, sect
   }
 }
 
-export async function applySecurityRules(session: EphemeralCpeSession, check: WriteCheck, change: SecurityChange, ctx: AccessRequestContext, scope = ""): Promise<LanResult> {
+export async function applySecurityRules(session: EphemeralCpeSession, check: WriteCheck, change: SecurityChange, ctx: AccessRequestContext, scope = "", knownWan?: string): Promise<LanResult> {
   if (change.section === "sipAlg") return applySip(session, check, change, scope);
-  if (change.section === "portForward") return applyForwards(session, check, change, scope);
+  if (change.section === "portForward") return applyForwards(session, check, change, scope, knownWan);
   const { section, mode, rules } = change;
   const before = await readSecurityRules(session, section, scope);
   if (before.switches?.main == null || before.switches.filter === null) invalidRule("Check the firewall switches before editing");

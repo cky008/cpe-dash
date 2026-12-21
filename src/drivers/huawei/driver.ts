@@ -213,11 +213,13 @@ export class HilinkRouterSession implements RouterSession {
     return fetchLanSettings(this.#session, section, this.#ruleScope);
   }
 
-  setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
-    return applySecurityRules(this.#session, write.check, change, ctx, this.#ruleScope);
+  async setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
+    const wan = await this.#checkAccessRouter(ctx, write);
+    return applySecurityRules(this.#session, write.check, change, ctx, this.#ruleScope, wan);
   }
 
-  setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
+  async setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
+    await this.#checkAccessRouter(ctx, write);
     return applyReservation(this.#session, write.check, change, ctx, this.#ruleScope);
   }
 
@@ -226,10 +228,22 @@ export class HilinkRouterSession implements RouterSession {
     return versionedLan(this.#session, this.#ruleScope, { section: "accessControl" }).revision;
   }
 
-  #checkAccessRouter(ctx: AccessRequestContext): void {
+  async #checkAccessRouter(ctx: AccessRequestContext, write: WriteContext): Promise<string | undefined> {
     if (ctx.expectedRouter !== undefined && ctx.expectedRouter !== this.#accessRevision) {
       throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
     }
+    if (!write.generic) return;
+    // The address and even the entire table can match on another router.
+    // Check this session before using an experimental write or a saved draft.
+    const expected = this.#ctx.device.current?.model;
+    const modem = this.#ctx.observedModem?.() ?? this.#ctx.latestTelemetry()?.device.imei;
+    const { reported, imei, wan } = await readRouterIdentity(this.#session);
+    if (!reported || (modem && !imei)) throw new CpeControlValidationError("Cannot confirm this router's identity. Refresh and try again.");
+    if (reported.model !== expected || (modem && imei !== modem)) {
+      this.#ctx.noteRouterModel(reported.model, reported.softwareVersion, imei ?? "");
+      throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
+    }
+    return wan;
   }
 
   async readAccessControl(): Promise<AccessControlSnapshot> {
@@ -701,7 +715,7 @@ export class HilinkRouterSession implements RouterSession {
   // The switches and the access control: the H168-383's requests, on another model read back (`shared-writes.ts`)
 
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
-    this.#checkAccessRouter(ctx);
+    await this.#checkAccessRouter(ctx, write);
     if (!write.generic) return updateSecuritySettings(this.#session, command);
     await checkedSecuritySwitches(this.#session, write.check, command, async (section, before, activating) => {
       const access = this.#ctx.device.writeAccess(section);
@@ -724,18 +738,18 @@ export class HilinkRouterSession implements RouterSession {
     return write.generic ? checkedAntennaMode(this.#session, write.check, mode) : updateAntennaMode(this.#session, mode);
   }
 
-  setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult> {
-    this.#checkAccessRouter(ctx);
+  async setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult> {
+    await this.#checkAccessRouter(ctx, write);
     return applyFirewallChange(this.#session, change, ctx, write.check);
   }
 
-  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult> {
-    this.#checkAccessRouter(ctx);
+  async setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult> {
+    await this.#checkAccessRouter(ctx, write);
     return applyWifiAccessChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 
-  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRuleResult> {
-    this.#checkAccessRouter(ctx);
+  async manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRuleResult> {
+    await this.#checkAccessRouter(ctx, write);
     return applyTimeRuleChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 
