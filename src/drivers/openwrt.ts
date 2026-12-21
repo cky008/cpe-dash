@@ -320,10 +320,8 @@ export class OpenwrtSession implements DriverSessionHandle {
     return this.#open;
   }
 
-  get independentBands(): boolean {
-    // QNWPREFCFG and QNWLOCK are separate settings.
-    return this.#brand === "quectel";
-  }
+  // QNWPREFCFG and QNWLOCK are separate settings, as are GTACT and GTCELLLOCK.
+  readonly independentBands = true;
 
   get brand(): ModemBrand {
     return this.#brand;

@@ -129,6 +129,8 @@ export interface LockOutcome {
 }
 
 export interface BandLockOutcome extends LockOutcome {
+  /** No new restrictive setting compared with the pre-write reading. */
+  widensOnly?: true;
   guardedBands?: GuardedBands;
   /** The command released all remaining band and mode targets from this watch. */
   onlyCells?: true;

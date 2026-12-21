@@ -311,6 +311,9 @@ class PinsuSession implements DriverSessionHandle {
     requireOk(await post(this.#http, `/action/${action}`, body), action);
   }
 
+  // The band switch and the cell-lock list have separate forms.
+  readonly independentBands = true;
+
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     if (target.networkMode === "nr_nsa") throw new CpeControlValidationError("This router offers automatic, 4G only and 5G only, not 5G NSA only");
     // LTE and NR are written together: NR bands left as they are need the current ones

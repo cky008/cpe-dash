@@ -340,6 +340,9 @@ class TozedSession implements DriverSessionHandle {
     return answer;
   }
 
+  // Commands 161 and 160 control bands and cells independently.
+  readonly independentBands = true;
+
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const before = await this.lockState();
     target.restore?.recheck(before);

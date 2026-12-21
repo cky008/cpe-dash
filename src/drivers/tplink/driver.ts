@@ -514,6 +514,9 @@ class TplinkSession implements DriverSessionHandle {
    * masks, 4G only); the EX and NX series have a form of their own (`DEV2_LTE_BAND_SEARCH`) that lists
    * the bands the router offers and takes 4G and 5G bands together. Neither changes the network mode.
    */
+  // The band configuration and cell locks use separate objects on both forms.
+  readonly independentBands = true;
+
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     if (target.networkMode !== null) throw notOnRecord("switch the network mode with a band selection");
     if (this.#dialect === "mr") {

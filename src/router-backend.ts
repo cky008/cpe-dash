@@ -318,7 +318,8 @@ export class SessionBackend implements RouterBackend {
   lockBands(command: BandLockCommand, ctx: LockContext, summary: LockSummary): Promise<BandLockOutcome> {
     // Checked before queueing against the router the gate goes by (a write it refuses says so first), and again in the session
     this.#driver.checkBandLock?.(command, this.#scheduler.device);
-    return this.#write("lock_band", (session, write) => session.lockBands(command, ctx, write), (outcome) => summary(outcome.state));
+    return this.#write("lock_band", (session, write) => session.lockBands(command, ctx, write),
+      outcome => ({ ...summary(outcome.state), ...(outcome.widensOnly ? { widensOnly: true } : {}) }));
   }
 
   checkCellLock(command: CellLockCommand): void {
