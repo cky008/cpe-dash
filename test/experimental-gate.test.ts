@@ -223,7 +223,7 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
   }
 
   for (const model of ["H165-383", "H155-381"]) for (const scenario of [
-    "LTE release", "NR release", "LTE unlock", "NR unlock", "cell first", "bands first", "same only", "LTE ignored", "NR ignored",
+    "LTE release", "NR release", "LTE unlock", "NR unlock", "cell first", "bands first", "same only", "LTE ignored", "NR ignored", "ignored cell", "ignored band", "edited cell",
   ]) {
     it(`honors existing restrictions and keeps unconfirmed releases watched on ${model} (${scenario})`, async () => {
       const writes: FamilyWrites = { shared: {}, ignore: false };
@@ -245,7 +245,16 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
         assert.ok(await monitor.identifyDevice());
         await monitor.refreshTelemetry();
         scheduler.on("control:applied", event => heal.noteControl(event));
-        if (repeat) {
+        if (scenario.startsWith("ignored ") || scenario === "edited cell") {
+          const first = await cell();
+          writes.ignore = true;
+          if (scenario === "ignored band") await controls.lockBands({ lteBands: [3] });
+          else await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 143 });
+          writes.ignore = false;
+          assert.equal(scheduler.genericWrites.at(-1)?.readback, "mismatch");
+          assert.deepEqual(controls.getPersistedLockState(), first);
+          if (scenario === "edited cell") cpe.settings.lockFreq.nr!.entries[0]!.pci = 144;
+        } else if (repeat) {
           if (scenario === "cell first") await cell();
           await controls.lockBands({ lteBands: [1, 3] });
           if (scenario === "bands first") await cell();
@@ -273,8 +282,9 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
         }
         assert.equal(probes, scenario === "same only" ? 0 : 9);
         if (scenario === "same only") assert.equal(cpe.stats.requests.length, requests);
+        else if (scenario === "edited cell") assert.equal(cpe.settings.lockFreq.nr?.entries[0]?.pci, 144);
         else assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"), fx.alerts.map(a => a.code).join(","));
-        assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
+        if (scenario !== "edited cell") assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
         if (freq) assert.deepEqual(cpe.settings.lockFreq.lte.entries.map(e => e.band), repeat ? [1, 3] : []);
         else if (repeat) assert.equal(cpe.settings.netMode.LTEBand, "5");
         else assert.notEqual(cpe.settings.netMode.LTEBand, "4");

@@ -42,6 +42,7 @@ import type {
   BandLockOutcome,
   LinkChangeOutcome,
   LockContext,
+  UnlockContext,
   LockOutcome,
   RollbackRequest,
   SavedBandSetting,
@@ -63,7 +64,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, partialBands, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -493,6 +494,9 @@ export class DriverRouterSession implements RouterSession {
     if (!matched && before) {
       const partial = progress(partialBands(write.check, before, requested));
       if (partial) return partial;
+      if (!changed.previousChanged && ignoredBands(write.check, before, requested)) {
+        return { state: previous, experimental: true, saved: null, unchanged: true };
+      }
     }
     // A failed attempt to release the selected radio is not evidence that
     // it is now free. Keep the last target for an independent recheck at
@@ -514,9 +518,13 @@ export class DriverRouterSession implements RouterSession {
    * Band, channel and PCI, read back in the session; without a PCI, the channel alone where the
    * family's notes define that lock; with `more`, several candidate cells at once where they define that.
    */
-  async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState): Promise<LockOutcome> {
+  async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState, guarded?: RollbackRequest["guardedCells"]): Promise<LockOutcome> {
     const outcome = (state: PersistedLockState): LockOutcome => {
       const changed = cellLockReplacedBands(write.check, previous);
+      const old = [previous.cellLock, guarded?.[command.rat], guarded?.retained, guarded?.retainedPeer].find(cell => cell?.rat === command.rat);
+      if (!changed && write.check.readback === "mismatch" && old && confirmedPeer(old, write.check)) {
+        return { state: previous, experimental: true, unchanged: true };
+      }
       if (!changed && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {
         state.separateBandLock = true;
         state.lteBands = previous.lteBands;
@@ -565,18 +573,15 @@ export class DriverRouterSession implements RouterSession {
     return allowed;
   }
 
-  async unlockAll(write: WriteContext, previous?: PersistedLockState, partlyApplied?: (state: PersistedLockState) => void): Promise<PersistedLockState> {
+  async unlockAll(write: WriteContext, ctx?: UnlockContext): Promise<PersistedLockState> {
     try {
       await this.#session.unlockAll(write.check, undefined, this.#unlockMode(write));
     } catch (error) {
-      if (previous && previous.mode !== "unlocked") {
-        const left = await unfinishedUnlock(write.check, previous, () => this.#session.lockState());
-        if (left !== previous) partlyApplied?.(left);
-      }
+      if (ctx && ctx.previous.mode !== "unlocked") await unfinishedUnlock(write.check, ctx, () => this.#session.lockState());
       throw error;
     }
-    if (previous && previous.mode !== "unlocked" && write.check.readback !== "match") {
-      return await unfinishedUnlock(write.check, previous);
+    if (ctx && ctx.previous.mode !== "unlocked" && write.check.readback !== "match") {
+      return await unfinishedUnlock(write.check, ctx);
     }
     return genericLockState("all");
   }

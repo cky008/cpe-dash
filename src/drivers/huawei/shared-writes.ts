@@ -200,6 +200,21 @@ export function savedNrMask(before: LockFreqState): string {
 // erase the radio that ignored it, nor adopt an unrelated later edit.
 const frequencyResults = new WeakMap<WriteCheck, { before: LockFreqState; after: LockFreqState | null }>();
 
+function sameSide(before: LockFreqSide | null, after: LockFreqSide | null): boolean {
+  if (!before || !after) return before === after;
+  return before.mode === after.mode && before.allBands === after.allBands &&
+    before.entries.length === after.entries.length && before.entries.every((e, i) =>
+      e.band === after.entries[i]?.band && e.pci === after.entries[i]?.pci && e.freq === after.entries[i]?.freq);
+}
+
+/** A form can also alter the other radio. Only treat it as ignored when
+ * both sides still match the readings from the start of this operation. */
+export function ignoredFrequency(check: WriteCheck): boolean {
+  const reading = frequencyResults.get(check);
+  return check.readback === "mismatch" && !!reading?.after && sameSide(reading.before.lte, reading.after.lte) &&
+    sameSide(reading.before.nr, reading.after.nr);
+}
+
 export function confirmedFrequencyTargets(
   check: WriteCheck, targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }
 ): typeof targets {
@@ -211,9 +226,7 @@ export function confirmedFrequencyTargets(
     const before = reading?.before[key];
     if (targets[key] === "all" || targets[key] === "cells") {
       if (after?.mode !== 0) delete applied[key];
-    } else if (targets[key] && before && after && before.mode === after.mode && before.allBands === after.allBands &&
-      before.entries.length === after.entries.length && before.entries.every((e, i) =>
-        e.band === after.entries[i]?.band && e.pci === after.entries[i]?.pci && e.freq === after.entries[i]?.freq)) {
+    } else if (targets[key] && before && after && sameSide(before, after)) {
       delete applied[key];
     }
   }
@@ -277,6 +290,7 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
   check.endpoints.push(LOCK_FREQ);
   const locked = await applyCellLock(session, command, bands);
   const after = await lockFreqOrNull(session);
+  frequencyResults.set(check, { before, after });
   // A 4G cell lock names lte_info alone: a 5G lock the router keeps stays in the state
   const kept = command.rat === "LTE" ? lockFreqStateAfter(after ?? before, { lte: "all" }).nrBands : [];
   const state = kept.length > 0 ? { ...locked, nrBands: kept } : locked;

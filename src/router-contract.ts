@@ -113,7 +113,16 @@ export interface LockContext {
   cachedTelemetry(): GlobalTelemetrySnapshot | null;
 }
 
+/** Read inside the queued operation. Only confirmed releases may narrow an existing watch. */
+export interface UnlockContext {
+  previous: PersistedLockState;
+  guarded?: GuardedCells | undefined;
+  partlyApplied(state: PersistedLockState, remaining?: GuardedCells): void;
+}
+
 export interface LockOutcome {
+  /** A mismatch confirmed that the router kept the old selection. Leave its existing watch untouched. */
+  unchanged?: true;
   state: PersistedLockState;
   /** A setting read in this session no longer agrees with the previous lock. */
   previousChanged?: true;

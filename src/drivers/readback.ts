@@ -1,6 +1,6 @@
 import { PartialRollbackConflict } from "../control-error.ts";
 import { newWriteCheck, type WriteCheck } from "../device-access.ts";
-import type { RollbackRequest, WanRepairOutcome } from "../router-contract.ts";
+import type { RollbackRequest, UnlockContext, WanRepairOutcome } from "../router-contract.ts";
 import type { DriverFamily } from "../router-family.ts";
 import type { DriverBandLockTarget, DriverCellLockTarget, DriverFrequencyLockTarget, DriverLockState, DriverWait } from "./types.ts";
 import type { CellLockState } from "../protocols/readings.ts";
@@ -123,6 +123,19 @@ export async function lockProgress(
 // A form can be acknowledged but only partly applied. Keep the original
 // evidence for every field except those that match our exact request.
 const incomplete = new WeakMap<WriteCheck, DriverLockState>();
+/** Compare the submitted fields only. An absent value is never proof
+ * that the old selection survived a request. */
+export function ignoredBands(check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget): boolean {
+  const after = incomplete.get(check);
+  if (!after || check.readback !== "mismatch") return false;
+  const same = (key: "lteBands" | "nrBands" | "nrNsaBands", supported?: number[] | null) =>
+    !!before[key] && sameBands(before[key], after[key] ?? null, supported) === true;
+  return (target.keepLte || same("lteBands", after.supportedLte)) &&
+    (target.nr === null || (same("nrBands", after.supportedNr) &&
+      (before.nrNsaBands == null && after.nrNsaBands == null || same("nrNsaBands", after.supportedNrNsa)))) &&
+    (target.networkMode === null || (before.networkMode !== null && after.networkMode === before.networkMode));
+}
+
 export function partialBands(check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget): DriverLockState | null {
   const after = incomplete.get(check);
   if (!after) return null;
@@ -141,8 +154,9 @@ export function partialBands(check: WriteCheck, before: DriverLockState, target:
  * only the steps known to be released, not unrelated settings the owner
  * may have changed. A subsequent recovery rechecks that exact remainder. */
 export async function unfinishedUnlock(
-  check: WriteCheck, previous: PersistedLockState, readAfterError?: () => Promise<DriverLockState>
+  check: WriteCheck, ctx: UnlockContext, readAfterError?: () => Promise<DriverLockState>
 ): Promise<PersistedLockState> {
+  const { previous, guarded } = ctx;
   const done = readAfterError && acceptedSteps.get(check);
   const old = previous.bandReadback;
   if (!old || (readAfterError && !done)) return previous;
@@ -160,14 +174,23 @@ export async function unfinishedUnlock(
     if (key === "nrBands") state.nrBands = [];
   }
   if (!done && after.networkMode === "auto") evidence.networkMode = "auto";
-  if (state.cellLock) {
-    const key = state.cellLock.rat === "LTE" ? "lteCell" : "nrCell";
-    if ((!done || done.has(key)) && after[key]?.locked === false) {
-      state.cellLock = null;
-      state.mode = "band_lock";
-      evidence.cellFields = { ...old.cellFields, [key]: [] };
-    }
+  const remaining = { ...guarded };
+  for (const rat of ["LTE", "NR"] as const) {
+    const key = rat === "LTE" ? "lteCell" : "nrCell";
+    if ((done && !done.has(key)) || after[key]?.locked !== false) continue;
+    delete remaining[rat];
+    if (remaining.retained?.rat === rat) delete remaining.retained;
+    if (remaining.retainedPeer?.rat === rat) delete remaining.retainedPeer;
+    if (state.cellLock?.rat === rat) state.cellLock = null;
+    evidence.cellFields = { ...evidence.cellFields, [key]: [] };
   }
+  if (!remaining.retained && remaining.retainedPeer) {
+    remaining.retained = remaining.retainedPeer;
+    delete remaining.retainedPeer;
+  }
+  state.cellLock ??= remaining.LTE ?? remaining.NR ?? remaining.retained ?? null;
+  state.mode = state.cellLock ? "cell_lock" : "band_lock";
+  ctx.partlyApplied(state, guarded ? remaining : undefined);
   return state;
 }
 

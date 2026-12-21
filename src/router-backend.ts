@@ -25,6 +25,7 @@ import {
   CpeControlValidationError,
   type GlobalTelemetrySnapshot,
   type NeighborScanSnapshot,
+  type GuardedCells,
   type PersistedLockState,
   type RouterSettingsSnapshot,
   type SecurityUpdateCommand,
@@ -118,7 +119,7 @@ export interface RouterBackend {
    */
   checkCellLock(command: CellLockCommand): void;
   /** Take every band and cell lock off. */
-  unlockAll(summary: LockSummary): Promise<PersistedLockState>;
+  unlockAll(summary: (state: PersistedLockState, remaining?: GuardedCells) => ControlSummary): Promise<PersistedLockState>;
   /**
    * The automatic way back from a lock that cut the WAN: skipped when the lock was replaced meanwhile
    * or the WAN re-reads as up; otherwise the bands saved before a band lock on a router nobody
@@ -205,7 +206,7 @@ export interface ReadRequest {
 }
 
 /** Commits a lock state and words the write for the broadcast and the audit log. */
-export type LockSummary = (state: PersistedLockState) => ControlSummary;
+export type LockSummary = (state: PersistedLockState, unchanged?: true) => ControlSummary;
 
 /** The write that puts each kind of link change back, filed under the setting's own feature. */
 const LINK_REVERTS: Readonly<Record<LinkChange["kind"], ControlAction>> = {
@@ -319,7 +320,7 @@ export class SessionBackend implements RouterBackend {
     // Checked before queueing against the router the gate goes by (a write it refuses says so first), and again in the session
     this.#driver.checkBandLock?.(command, this.#scheduler.device);
     return this.#write("lock_band", (session, write) => session.lockBands(command, ctx, write),
-      outcome => ({ ...summary(outcome.state), ...(outcome.widensOnly ? { widensOnly: true } : {}) }));
+      outcome => ({ ...summary(outcome.state, outcome.unchanged), ...(outcome.widensOnly ? { widensOnly: true } : {}) }));
   }
 
   checkCellLock(command: CellLockCommand): void {
@@ -338,12 +339,25 @@ export class SessionBackend implements RouterBackend {
       if (settled && outcome.experimental && !outcome.previousChanged && prior && prior.rat !== command.rat &&
           !outcome.clearedCells?.includes(prior.rat)) return { ...outcome, retainedCell: prior };
       return outcome;
-    }, (outcome) => summary(outcome.state));
+    }, (outcome) => summary(outcome.state, outcome.unchanged));
   }
 
-  unlockAll(summary: LockSummary): Promise<PersistedLockState> {
-    return this.#write("unlock_rf_locks", (session, write) =>
-      session.unlockAll(write, this.#scheduler.stateStore.getState().lockState, summary), summary);
+  unlockAll(summary: (state: PersistedLockState, remaining?: GuardedCells) => ControlSummary): Promise<PersistedLockState> {
+    let remaining: GuardedCells | undefined;
+    return this.#write("unlock_rf_locks", async (session, write) => {
+      const { lockState, selfHealLockWatch } = this.#scheduler.stateStore.getState();
+      let partial: PersistedLockState | undefined;
+      try {
+        return await session.unlockAll(write, {
+          previous: lockState,
+          guarded: guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso),
+          partlyApplied: (left, cells) => { partial = left; remaining = cells; },
+        });
+      } catch (error) {
+        if (partial) summary(partial, remaining);
+        throw error;
+      }
+    }, state => summary(state, remaining));
   }
 
   async rollBackLocks(request: RollbackRequest, summary: (outcome: WanRepairOutcome, restored: boolean) => ControlSummary | null): Promise<WanRepairOutcome> {

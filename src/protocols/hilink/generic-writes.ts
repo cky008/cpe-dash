@@ -43,6 +43,8 @@ async function readBack(session: EphemeralCpeSession, apiPath: string, tag: stri
 export type GenericBandTarget = ReadonlyArray<number> | "all" | { savedMask: string; keepMatching?: boolean };
 
 export interface GenericBandLockResult {
+  /** The command was acknowledged, but the mask still matches the pre-write reading. */
+  ignored?: true;
   /** The bands locked now (`"all"`: unlocked). */
   bands: number[] | "all";
   /** The LTE mask the router reported before the write, as A.11 writes it (`null`: none to read). */
@@ -130,7 +132,7 @@ export async function genericBandLock(
   // An accepted command can leave the earlier mask untouched. Keep the
   // mismatch in the write record, and the proven mask in the lock state.
   if (check.readback === "mismatch" && before && read && lteMask(read) === before) {
-    return { bands: bandsOfMask(before, advertised), before };
+    return { bands: bandsOfMask(before, advertised), before, ignored: true };
   }
   return { bands: target === "all" ? "all" : "savedMask" in target ? bandsOfMask(mask, advertised) : [...target], before };
 }

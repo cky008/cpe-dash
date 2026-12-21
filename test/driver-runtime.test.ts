@@ -967,7 +967,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     });
   }
 
-  for (const action of ["one", "both", "switch", "unlock", "refused"] as const) for (const edit of [false, true]) {
+  for (const action of ["one", "both", "switch", "switch-nr", "repeat-lte", "unlock", "refused"] as const) for (const edit of [false, true]) {
     it(`keeps a watch after an unconfirmed goform release (${action}, later manual change ${edit})`, async () => {
       const refuse: string[] = [];
       const zte = zteRouter({ refuse });
@@ -984,7 +984,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl });
       try {
         const net = safetyNet(fx, () => undefined);
-        await fx.core.controls.lockBands(action === "one" ? { nrBands: [78] } : { lteBands: [3], nrBands: [78] });
+        await fx.core.controls.lockBands(action === "one" || action === "switch-nr" ? { nrBands: [78] } : { lteBands: [3], nrBands: [78] });
         if (action === "refused") {
           refuse.push("WAN_PERFORM_NR5G_BAND_LOCK_MERGE");
           await assert.rejects(fx.core.controls.unlockAllLocks(), /failure/);
@@ -992,6 +992,8 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         } else {
           if (action === "unlock") await fx.core.controls.unlockAllLocks();
           else await fx.core.controls.lockBands(action === "switch" ? { lteBands: [1], nrBands: [41] }
+            : action === "switch-nr" ? { nrBands: [41] }
+            : action === "repeat-lte" ? { lteBands: [3], nrBands: [41] }
             : action === "one" ? { nrBands: "all" } : { lteBands: "all", nrBands: "all" });
           assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
         }
@@ -1007,18 +1009,22 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     });
   }
 
-  for (const type of ["nradio", "pinsu", "tozed", "fibocom", "mr", "nx", "zwrt", "zwrt mode", "quectel mask"] as const) {
+  for (const type of ["nradio", "pinsu", "tozed", "fibocom", "mr", "nx", "zwrt", "zwrt mode", "quectel mask", "manual release", "zwrt later mask", "quectel later mask"] as const) {
     it(`preserves a proven cell across a later band recovery or alerts if unsafe (${type})`, async () => {
       const radio = nradioModule();
       const tozed = tozedRouter();
-      const zwrt = type === "zwrt mode" ? zwrtRouter() : zwrtRouter({ bandDefaults: { lte: "1,3", nr: "41,78" } });
+      const errors: string[] = [];
+      const zwrt = type === "zwrt mode" || type === "zwrt later mask" ? zwrtRouter() : zwrtRouter({ bandDefaults: { lte: "1,3", nr: "41,78" } });
       const create = (): RuntimeOptions => {
         switch (type) {
           case "nradio": return { family: type, url: NRADIO_URL, password: NRADIO_PASSWORD, fetchImpl: radio.mock.fetchImpl };
           case "pinsu": return { family: type, username: "admin", url: PINSU_URL, password: PINSU_PASSWORD, fetchImpl: pinsuRouter().mock.fetchImpl };
           case "tozed": return { family: type, username: "admin", url: TOZED_URL, password: TOZED_PASSWORD, fetchImpl: tozed.mock.fetchImpl };
           case "fibocom": return { brand: type, qmodem: true, ati: "Fibocom Wireless Inc.\nFM160-EAU\n\nOK\n" };
+          case "manual release": return { atErrors: errors };
+          case "quectel later mask":
           case "quectel mask": return {};
+          case "zwrt later mask":
           case "zwrt mode":
           case "zwrt": return { family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD };
           default: return { family: "tplink", username: type === "mr" ? "admin" : "user", url: TPLINK_URL, password: TPLINK_PASSWORD,
@@ -1045,7 +1051,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         assert.ok(snap);
         fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
         heal.start();
-        const lte = await fx.core.controls.lockCell(type === "zwrt mode" ? { rat: "NR", band: 78, arfcn: 650000, pci: 142 }
+        const lte = await fx.core.controls.lockCell(type === "zwrt mode" || type === "zwrt later mask" ? { rat: "NR", band: 78, arfcn: 650000, pci: 142 }
           : { rat: "LTE", band: 1, arfcn: 300, pci: 211 });
         for (const sec of [1, 61, 121]) {
           clock = Date.parse(lte.updatedAtIso) + sec * 1000;
@@ -1055,9 +1061,22 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         online = false;
         if (type === "zwrt mode") await fx.core.controls.setNetworkMode("nr_nsa", { confirm: true });
         if (type === "quectel mask") fx.state.lteBand = "1:3";
-        const unsafe = type === "nradio" || type === "zwrt" || type === "zwrt mode";
+        if (type.endsWith("later mask")) {
+          await fx.core.controls.lockBands({ lteBands: [3] });
+          if (type === "zwrt later mask") zwrt.netinfo["lte_band"] = "";
+          else fx.state.lteBand = "1:3";
+        }
+        const unsafe = type === "nradio" || type.startsWith("zwrt");
         const nr = await fx.core.controls.lockBands(type === "zwrt mode" ? { lteBands: [3], nrBands: [78] }
-          : unsafe || type === "quectel mask" ? { nrBands: [78] } : { lteBands: [1] });
+          : type.endsWith("later mask") ? { lteBands: [1], nrBands: [78] }
+          : unsafe || type === "quectel mask" || type === "manual release" ? { nrBands: [78] } : { lteBands: [1] });
+        if (type === "manual release") {
+          errors.push('AT+QNWPREFCFG="nr5g_band",');
+          await fx.core.controls.unlockAllLocks();
+          assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
+          errors.length = 0;
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.guardedCells?.retained, undefined);
+        }
         const sent = radio.state.posts.length;
         for (const sec of [120, 150, 180]) {
           clock = Date.parse(nr.updatedAtIso) + sec * 1000;
@@ -1065,8 +1084,8 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         }
         assert.equal(radio.state.posts.length, sent);
         assert.ok(alerts.includes(unsafe ? "LOCK_ROLLBACK_FAILED" : "LOCK_ROLLED_BACK"), alerts.join(","));
-        if (type === "zwrt" || type === "zwrt mode") assert.ok(!zwrt.calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
-        assert.deepEqual(fx.core.controls.getPersistedLockState().cellLock, lte.cellLock);
+        if (type.startsWith("zwrt")) assert.ok(!zwrt.calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
+        assert.deepEqual(fx.core.controls.getPersistedLockState().cellLock, type === "manual release" ? null : lte.cellLock);
       } finally { await heal.stop(); await fx.cleanup(); }
     });
   }
@@ -1475,9 +1494,33 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
-  for (const firstNr of [false, true]) {
+  for (const edited of [true, false]) {
+    it(`keeps a watched Quectel cell after an ignored replacement (later manual change ${edited})`, async () => {
+      const fx = runtimeFixture();
+      try {
+        const net = safetyNet(fx);
+        const first = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+        const old = await fx.core.controls.lockCell(first);
+        let lock = fx.state.lock4g;
+        Object.defineProperty(fx.state, "lock4g", {
+          get: () => lock,
+          set: (s: string) => { if (!s.includes("212")) lock = s; },
+        });
+        const next = await fx.core.controls.lockCell({ ...first, pci: 212 });
+        assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
+        assert.deepEqual(next, old);
+        if (edited) lock = lock.replace("211", "214");
+        const expected = edited ? lock : "0";
+        await net.downAfter(next, 3);
+        assert.equal(fx.state.lock4g, expected);
+        assert.equal(!!net.rolledBack(), !edited);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const manual of [true, false]) for (const firstNr of [false, true]) {
     for (const next of ["retry", "restart", "replaced"] as const) {
-      it(`retires the confirmed LTE cell after a dual release failed (NR ${firstNr ? "first" : "last"}, ${next})`, async () => {
+      it(`retires the confirmed LTE cell after a dual release failed (${manual ? "manual" : "auto"}, NR ${firstNr ? "first" : "last"}, ${next})`, async () => {
         const dir = tempDir("fengsui-cell-");
         const release4 = 'AT+QNWLOCK="common/4g",0';
         const release5 = 'AT+QNWLOCK="common/5g",0';
@@ -1497,18 +1540,24 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
           fx.state.serving = "none";
           const snap = await fx.core.monitor.refreshTelemetry();
           assert.ok(snap);
-          clock = Date.parse(lock.updatedAtIso) + 3 * 60_000;
-          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          clock = Date.parse(lock.updatedAtIso) + (manual ? 179_000 : 180_000);
+          if (manual) {
+            await fx.core.controls.unlockAllLocks();
+            assert.equal(fx.applied.at(-1)?.check?.readback, "mismatch");
+          }
+          else await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
           assert.deepEqual([fx.state.lock4g, fx.state.lock5g], ["0", lock5g]);
           assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, false);
           assert.equal(fx.core.controls.getPersistedLockState().cellLock?.rat, "NR");
           assert.deepEqual(Object.keys(fx.stateStore.getState().selfHealLockWatch?.guardedCells ?? {}), ["NR"]);
           errors[0] = release4;
           if (next !== "retry") {
+            // Restart FengSui, leaving the router and any successful mask releases intact.
+            const { lteBand, nrBand, nsaBand, modePref, nrDisableMode } = fx.state;
             await heal.stop();
             await fx.cleanup(true);
             fx = runtimeFixture({ dir, atErrors: errors });
-            Object.assign(fx.state, { serving: "none", lock4g: next === "replaced" ? lock4g : "0", lock5g });
+            Object.assign(fx.state, { lteBand, nrBand, nsaBand, modePref, nrDisableMode, serving: "none", lock4g: next === "replaced" ? lock4g : "0", lock5g });
             await fx.core.monitor.refreshTelemetry();
             heal = recovery();
             heal.start();

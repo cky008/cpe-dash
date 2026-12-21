@@ -178,15 +178,17 @@ export class CpeControlService {
     const retained = (lock: PersistedLockState, changed?: true, cleared?: ExperimentalLockChange["clearedCells"]) => {
       // An independently edited mask or mode ends the old band watch.
       // Keep any settled cell the driver still identifies as the same one.
-      if (!lock.cellLock || (changed && !settled.includes(lock.cellLock))) return {};
+      if (!lock.cellLock || (changed && !settled.some(cell => sameCell(cell, lock.cellLock!)))) return {};
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
-    const { state, experimental, saved, previousChanged, clearedCells, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
+    const { state, experimental, unchanged, saved, previousChanged, clearedCells, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => {
           const { lockState, selfHealLockWatch: watch } = this.stateStore.getState();
+          const pending = guardedCellsFor(watch, lockState.updatedAtIso);
+          settled = [pending?.retained, pending?.retainedPeer].filter(cell => cell !== undefined);
           if (lockState.cellLock && watch?.settled && watch.lockUpdatedAtIso === lockState.updatedAtIso) {
             settled = watch.settledPeer ? [watch.settledPeer, lockState.cellLock] : [lockState.cellLock];
           }
@@ -196,7 +198,7 @@ export class CpeControlService {
           const watch = this.stateStore.getState().selfHealLockWatch;
           return watch?.guard && !watch.settled && watch.lockUpdatedAtIso === at ? watch.guardedBands : undefined;
         },
-        guardedCells: at => settled.length === 2 ? { retained: settled[0]! } : this.#guardedCells(at),
+        guardedCells: at => this.#guardedCells(at) ?? (settled.length === 2 ? { retained: settled[0]! } : undefined),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
         partlyApplied: ({ state, saved, previousChanged, clearedCells, guardedBands, widensOnly: relaxed, onlyCells }) => {
           // The original error still reaches the caller and audit. Only a
@@ -206,7 +208,8 @@ export class CpeControlService {
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
-      (state) => {
+      (state, ignored) => {
+        if (ignored) return summaryOf("controls.lock_unchanged");
         const summaryText = `LTE=${JSON.stringify(state.lteBands)}, NR=${JSON.stringify(state.nrBands)}`;
         return { ...this.#commitLockState(state, {
           zh: t("zh-CN", "controls.band_lock_applied", { summary: summaryText }),
@@ -216,7 +219,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -226,7 +229,8 @@ export class CpeControlService {
   }
 
   async lockCell(command: CellLockCommand): Promise<PersistedLockState> {
-    const { state, experimental, previousChanged, clearedCells, retainedCell } = await this.#backend.lockCell(command, (state) => {
+    const { state, experimental, unchanged, previousChanged, clearedCells, retainedCell } = await this.#backend.lockCell(command, (state, ignored) => {
+      if (ignored) return summaryOf("controls.lock_unchanged");
       const params = { rat: state.cellLock?.rat ?? command.rat, band: String(state.cellLock?.band ?? command.band), arfcn: state.cellLock?.arfcn ?? command.arfcn };
       return this.#commitLockState(state, {
         zh: t("zh-CN", "controls.cell_lock_applied", params),
@@ -234,14 +238,15 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
   async unlockAllLocks(): Promise<PersistedLockState> {
-    return await this.#backend.unlockAll((state) =>
-      this.#commitLockState(state, summaryOf(state.mode === "unlocked" ? "controls.unlock_all_applied" : "controls.unlock_incomplete"))
-    );
+    return await this.#backend.unlockAll((state, remaining) => {
+      const key = state.mode === "unlocked" ? "controls.unlock_all_applied" : "controls.unlock_incomplete";
+      return this.#commitLockState(state, summaryOf(key), false, remaining);
+    });
   }
 
   /**
@@ -611,17 +616,29 @@ export class CpeControlService {
   }
 
   /** Persist the applied lock state before `control:applied` is broadcast with it. */
-  #commitLockState(state: PersistedLockState, text: { zh: string; en: string }, recovered = false): ControlSummary {
+  #commitLockState(state: PersistedLockState, text: { zh: string; en: string }, recovered = false, remaining?: GuardedCells): ControlSummary {
     // A successful rollback may restore a narrower mask or leave a band lock
     // beside a released cell. Persist its settled timestamp with the state.
     const prior = recovered && state.cellLock ? this.#guardedCells(this.getPersistedLockState().updatedAtIso) : undefined;
     const peer = [prior?.retained, prior?.retainedPeer].find(c => c && c.rat !== state.cellLock?.rat);
-    this.stateStore.update({ lockState: state, ...(recovered && state.mode !== "unlocked" ? {
+    const active = this.stateStore.getState().selfHealLockWatch;
+    this.stateStore.update({ lockState: state, ...(remaining && active?.guard && !active.settled && active.lockUpdatedAtIso === state.updatedAtIso
+      ? { selfHealLockWatch: { ...active, guardedCells: remaining } }
+      : recovered && state.mode !== "unlocked" ? {
       selfHealLockWatch: { lockUpdatedAtIso: state.updatedAtIso, settled: true, ...(peer ? { settledPeer: peer } : {}) },
     } : {}) });
     void this.stateStore.flushAsync().catch(() => undefined);
     return { ...text, lockState: state };
   }
+}
+
+/** The watch and public lock are separately deserialized after a restart. */
+function sameCell(a: NonNullable<PersistedLockState["cellLock"]>, b: NonNullable<PersistedLockState["cellLock"]>): boolean {
+  return a.rat === b.rat && a.band === b.band && a.arfcn === b.arfcn && a.pci === b.pci && a.scsKhz === b.scsKhz &&
+    (a.more?.length ?? 0) === (b.more?.length ?? 0) && (a.more ?? []).every((c, i) => {
+      const other = b.more?.[i];
+      return other && c.band === other.band && c.pci === other.pci && c.arfcn === other.arfcn;
+    });
 }
 
 function requireAccessConfirmation(confirm: boolean): void {

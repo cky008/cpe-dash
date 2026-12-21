@@ -57,6 +57,7 @@ export type I18nKey =
   | "controls.band_lock_applied"
   | "controls.cell_lock_applied"
   | "controls.unlock_all_applied"
+  | "controls.lock_unchanged"
   | "controls.unlock_incomplete"
   | "controls.reboot_confirm_required"
   | "controls.device_read_only"
