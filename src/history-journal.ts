@@ -1,5 +1,5 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
-import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
+import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
 import {
   JOURNAL_SHARD, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
   journalStart, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
@@ -106,6 +106,48 @@ export class HistoryJournal {
       }
     }
     this.#pruned = now;
+  }
+
+  /** A save can filter the affected periods while the active journal keeps receiving polls.
+   * Only the row and its traffic member are edited by forgetCategory. */
+  projectInto(target: HistoryJournal, next: HistoryPolicy, now: number, forget: readonly HistoryCategory[]): void {
+    target.#policy = this.#policy;
+    for (const tier of tiers) {
+      const oldest = Math.max(journalStart(tier, this.#policy, now), journalStart(tier, next, now));
+      const privateRows = Math.max(...[this.#policy, next].map(p => unitStart(tier, monthsBefore(now, Math.min(p.deviceMonths, p.cellMonths)))));
+      for (const [at, block] of this.#blocks[tier]) {
+        if (at + JOURNAL_SHARD[tier] <= oldest) continue;
+        if (!forget.length && at >= Math.max(oldest, privateRows)) target.#blocks[tier].set(at, block);
+        else {
+          const rows = new Map<number, HistoryDay>();
+          for (const [t, r] of block.rows) rows.set(t, { ...r, ...(r.traffic ? { traffic: { ...r.traffic } } : {}) });
+          target.#blocks[tier].set(at, { ...block, rows });
+        }
+      }
+    }
+  }
+
+  preview(next: HistoryPolicy, now: number, forget: readonly HistoryCategory[], out: HistoryRemoval): void {
+    this.#prune(now);
+    for (const tier of tiers) {
+      const oldest = journalStart(tier, next, now);
+      const devices = unitStart(tier, monthsBefore(now, next.deviceMonths));
+      const cells = unitStart(tier, monthsBefore(now, next.cellMonths));
+      for (const b of this.#blocks[tier].values()) for (const [t, r] of b.rows) {
+        if (empty(r)) continue;
+        if (t < oldest) {
+          if (tier === "usageHour") out.hours++;
+          else out.days++;
+        }
+        if (t < Math.max(oldest, devices) || forget.includes("devices")) out.devices += r.clients?.length ?? 0;
+        if (r.cells && (t < Math.max(oldest, cells) || forget.includes("cells"))) {
+          out.cells += r.cells.combinations.length + r.cells.neighbors.length;
+        }
+        for (const key of forget) if (r[key] || (key === "traffic" && r.cycles) || (key === "signal" && r.carriers)) {
+          out.categories[key] = (out.categories[key] ?? 0) + 1;
+        }
+      }
+    }
   }
 
   configure(policy: HistoryPolicy, now: number, forget: readonly HistoryCategory[]): void {

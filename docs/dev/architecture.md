@@ -42,7 +42,7 @@ flowchart TD
     subgraph FengSui["「烽燧」cpe-dash 零依赖后端引擎 (Default :18384)"]
         L6["Layer 6 · 接入与安全网关层<br/>src/http-server.ts · src/http-auth.ts · src/http-static.ts · src/sse-bus.ts · src/mcp-server.ts · src/mcp-core-tools.ts · src/mcp-tool-provider.ts · src/mcp-schema.ts · src/control-input.ts<br/>(SameSite=Strict Cookie / Bearer 常量时间鉴权 / CSRF / XFF 限流 / CSP / 工具 Schema 强制校验)"]
         L5["Layer 5 · 读写服务与唯一会话出口<br/>src/cpe-monitor.ts (采集/缓存/时序) · src/cpe-controls.ts (控制写) · src/sms/service.ts<br/>src/scheduler.ts (MutexSessionScheduler：优先级队列 + 双层避让 + 熔断告警) · src/core.ts"]
-        L4["Layer 4 · 多尺度环形时序与加密持久化层<br/>src/timeseries.ts · src/timeseries-store.ts · src/state-store.ts · src/encrypted-file.ts<br/>(5s 高频环 + 60s 归档环 + scrypt/HKDF/AES-256-GCM 0600 落盘 + 数据目录进程锁)"]
+        L4["Layer 4 · 多尺度环形时序与加密持久化层<br/>src/timeseries.ts · src/timeseries-store.ts · src/state-store.ts · src/encrypted-file.ts<br/>(5 秒 / 分钟 / 小时 / 天分片 + scrypt/HKDF/AES-256-GCM 0600 落盘 + 数据目录进程锁)"]
         L3["Layer 3 · H168-383 业务领域函数与纯函数解析层<br/>src/cpe-domain.ts · src/parsers.ts · src/band-lock.ts · src/sanitize.ts"]
         L2["Layer 2 · 瞬时会话与防锁死断路器通信层<br/>src/cpe-client.ts (HuaweiCpeClient / EphemeralCpeSession / CircuitBreaker)"]
         L1["Layer 1 · 原生密码学、安全 XML 与配置基石<br/>src/crypto.ts · src/xml.ts · src/config.ts · src/i18n.ts"]
@@ -164,34 +164,17 @@ stateDiagram-v2
 - 遥测解析器支持读取可选的 `<temperature>` / `<chip_temp>` 标签（兼容未来固件升级），当固件未返回时诚实输出 `temperatureCelsius: null` 并附带能力标识 `temperatureSupported: false`；
 - 时序环形缓冲区完整保留 `temperatureCelsius: number | null` 通道（聚合时自动跳过 `null` 样本而不污染均值），确保前端图表与契约面向未来 100% 兼容。
 
-### 4.2 双层定长循环内存环形缓冲区（Dual-Tier Circular Ring Buffer）
+### 4.2 四档曲线和本机汇总
 
-为同时满足 **秒级丝滑实时曲线 (`1h`)**、**中长周期趋势分析 (`6h / 12h / 24h`)** 与 **跨天自定义时间跨度回溯 (`custom`, 最长 7 天)**，同时保持恒定 `O(1)` 写入复杂度与零磁盘磨损（保护群晖 NAS SSD/HDD 寿命），设计双层定长环形缓冲区：
+每个读数只进各档一次。5 秒、分钟、小时和日档按固定时间网格合并增量，各个通道独立保存 `sum / count / min / max`。缺失的速率不影响温度和信号，跨格平均值按总和除以样本数求得。默认保留 3 小时、7 天、13 个月和 5 年。每档独立设限，设置范围见[配置说明](../guide/zh/configuration.md)，估算与测量见[实现依据](sources.md)。
 
-| 层级 | 采样粒度 (`stepMs`) | 环形槽位数 (`capacity`) | 覆盖时间跨度 | 记录核心指标通道 | 内存占用估算 (DS923+ 32GB) |
-| :--- | :---: | :---: | :---: | :--- | :---: |
-| **Tier-1 高频明细环 (`fineRing`)** | **`5,000 ms` (5 秒)** | **`2,160` 槽** | **最近 `3 小时`** | 时间戳、下行/上行 `bps`、LTE `RSRP/SINR/RSRQ`、5G NR `RSRP/SINR/RSRQ`、温度 `°C \| null` | **`~380 KiB`** |
-| **Tier-2 分钟聚合环 (`coarseRing`)** | **`60,000 ms` (1 分钟)** | **`10,080` 槽** | **最近 `7 天 (168 小时)`** | 每分钟 `sampleCount`、上下行速率 `avg/max`、4G/5G 信号 `avg/min/max`、温度 `avg/max` | **`~2.4 MiB`** |
+`HistoryJournal` 使用守护进程的本地时间按小时和天汇总现有读数。流量使用同一来源的计数差，跨重启、计数清零或长时间观测中断时留空。设备在线明细和小区组合只进入日汇总，分别设保留期。八类开关只影响历史。关闭时可以另选清除已有记录，清除和缩短保留期都需要同一控制台会话先预览、再确认。
 
-- **总常驻内存开销**：两层合计仅 **`< 3 MiB`**（不到 DS923+ 32GB 内存的 `0.01%`），无任何 SQLite 原生 C++ 编译绑定需求，彻底规避容器跨架构 ABI 兼容问题。
-- **群晖硬盘休眠友好的异步加密快照持久化**：为避免高频写盘阻止群晖 DSM 机械硬盘休眠或同步 `fs` 阻塞事件循环，`EncryptedStateStore` 采用单队列异步写入（`fs.promises` + 临时文件 `fsync` + 原子 `rename`），仅在关键控制状态变更、低频检查点（默认 `10 分钟`）及 `SIGINT`/`SIGTERM` 优雅退出时刷盘；若恢复 `108006` 修改密码导致旧快照密钥不匹配，自动将其归档重命名为 `.unreadable-<ts>` 并平滑重建空状态，绝不引发启动崩溃循环。
-- **双层拼接与每通道独立聚合精度保证**：
-  - 每个数值通道独立维护 `{ sum, count, min, max, last }` 统计量，确保 NSA 模式下偶发休眠的 `nrRsrpDbm` 或恒为 `null` 的 `temperatureCelsius` 绝不会把均值拉向 `0`；合并桶时严格按加权 `Σsum / Σcount` 计算，严禁对均值二次求平均。
-  - 统一以已封口分钟水位线 `lastClosedMinuteMs` 无缝拼接 `coarseRing`（`< lastClosedMinuteMs`）与 `fineRing`（`>= lastClosedMinuteMs`，若刚重启 `fineRing` 为空则自动回退读取 `coarseRing`），且所有输出聚合桶对齐至固定纪元网格（`Math.floor(ts / bucketMs) * bucketMs`），确保滑动刷新时曲线零抖动。
+`EncryptedTimeSeriesStore` 把四个曲线层和两个汇总层分片，守护进程定期、退出和修改设置时保存。先固定有改动的分片，再逐片压缩加密写入新文件。未变化的分片沿用上一次索引中的文件。最后原子替换 `timeseries.json` 加密索引，才清理被替换的旧分片。格式 1 中的曲线能补出小时和天档，旧版本未记录的用量和设备活动无法补出。
 
-### 4.3 预设时间轴 (`1h / 6h / 12h / 24h`) 与自定义跨度 (`custom`) 聚合查询算法
+### 4.3 时间范围和降采样
 
-查询接口统一支持 `preset` 与任意 `[fromMs, toMs, bucketMs | maxPoints]` 自定义区间：
-
-| 查询模式 | 时间跨度 | 数据源自动路由 | 默认聚合桶宽 (`bucketMs`) | 返回点数上限 |
-| :--- | :---: | :--- | :---: | :---: |
-| `preset = "1h"` | 最近 1 小时 | **Tier-1 高频环**（5s 原始精度或按 `bucketMs` 降采样） | `10,000 ms` (10s) | `360` 点 |
-| `preset = "6h"` | 最近 6 小时 | **Tier-2 分钟环 + 当前活跃分钟桶** | `60,000 ms` (1m) | `360` 点 |
-| `preset = "12h"` | 最近 12 小时 | **Tier-2 分钟环 + 当前活跃分钟桶** | `120,000 ms` (2m) | `360` 点 |
-| `preset = "24h"` | 最近 24 小时 | **Tier-2 分钟环 + 当前活跃分钟桶** | `300,000 ms` (5m) | `288` 点 |
-| `preset = "custom"` | 任意 `[fromMs, toMs]`（最长 7d） | 若 `fromMs >= now - 3h` 且桶宽 `< 60s` 优先取 **Tier-1**；否则无缝拼接 **Tier-2 + Tier-1 尾部** | 自适应 `ceil((toMs - fromMs) / maxPoints)`（默认 `maxPoints = 360`，上限 `1,440`） | `<= 1,440` 点 |
-
-每个输出时序数据桶统一提供 `tsMs` / `tsIso` / `sampleCount`、上下行速率（`dlAvgBps` / `dlPeakBps` / `ulAvgBps` / `ulPeakBps`）、4G/5G 关键射频（`lteRsrpAvgDbm` / `lteRsrpMinDbm` / `lteSinrAvgDb` / `nrRsrpAvgDbm` / `nrRsrpMinDbm` / `nrSinrAvgDb`）及温度（`temperatureAvgCelsius` / `temperatureMaxCelsius`），使前端 ECharts / Canvas 曲线组件与 AI Agent `query_telemetry_history` 工具可直接消费，无需在客户端做二次重采样。
+`preset` 支持 `1h`、`6h`、`12h`、`24h`、`7d`、`30d`、`1y` 和 `custom`。自选 `fromMs`、`toMs` 受保留时长限制。查询选能覆盖所需时段的最细档，跨档边界避免重复计数。`maxPoints` 默认 360，上限 1,440。控制台、REST 和 MCP 共用同一查询。曲线只返回时间、样本数、上下行速率、信号和温度，设备名、MAC 地址与小区组合不进入曲线。
 
 ---
 
@@ -312,7 +295,7 @@ sequenceDiagram
 ### 7.1 Web 控制台的实际实现（与第 2 节规划的差异）
 
 - **构建**：[`scripts/build-web.ts`](../../scripts/build-web.ts) 用 esbuild 输出带内容哈希的 ES 模块（代码分割、压缩），Tailwind CSS v4 CLI + daisyUI v5（只编译用到的组件）生成样式，产物写入 `dist/web/public/`，由 [`src/http-static.ts`](../../src/http-static.ts) 托管。前端源码在 `web/`（而非第 2.1 节设想的 `public/`），由 `tsconfig.web.json` 以严格模式检查。
-- **体积**：构建报告首屏（`index.html` + `boot.js` + CSS + 入口及其静态依赖 + 较大的一份词典）是否在 80 KiB gzip 目标内（v1.0.0 为 59.8 KiB；2026-11-02 起目标由 60 KiB 放宽到 80 KiB，当时为 69.4 KiB）；首屏与懒加载合计超过 160 KiB gzip 时构建失败（同日由 120 KiB 放宽，当时合计 119.9 KiB，为多型号兼容阶段 2、3 留出余量；2026-11-11 智能体测试的提示词加上锁小区、5G 频段与路由器网页选项后合计 160.3 KiB，放宽到 176 KiB；2026-11-12 控制抽屉加上蜂窝设置后合计 175.7 KiB，放宽到 192 KiB；在线演示为 200 KiB，2026-11-12 路由器状态读数让控制台首屏多了 3 KiB、演示合计到 201.3 KiB，放宽到 210 KiB，同日蜂窝设置与它在演示里的后端让演示合计到 217.2 KiB，放宽到 226 KiB；2026-11-14 演示的路由改由操作登记生成，登记里每个操作的 MCP 说明与「API 参考」的中英说明随之进了演示，合计到 234.4 KiB，放宽到 240 KiB；2026-11-29 前端审核的修复让控制台合计超过 192 KiB（第一批修复后为 192.6 KiB），按 `docs/dev/audits.md` 22.6 主人的决定放宽到 208 KiB；2026-11-30 合入 2026-11 审核的修复时在线演示合计到 490.1 KiB（全部合入后约 511 KiB），同样按 22.6 由 490 KiB 放宽到 520 KiB，同日控制台合计到 209.3 KiB（全部合入后约 217 KiB），由 208 KiB 放宽到 224 KiB；2026-11-30 加上绑定账号登录（GitHub、Cloudflare Access、OpenID Connect）和它的设置页之后，控制台合计 223.8 KiB、在线演示合计 522.2 KiB，主人同意放宽，分别到 232 KiB 和 528 KiB；2026-12-07 #45 的 zWRT 读写让在线演示合计到 528.8 KiB，放宽到 532 KiB；2026-12-11 Telegram 在一张卡片上写短信、验证码按它旁边的说法判断之后，在线演示合计 536.9 KiB，主人同意放宽到 540 KiB，控制台仍是 232 KiB）。短信中心、控制抽屉、蜂窝设置、锁小区表单、外观面板与告警列表按需加载。
+- **体积**：构建报告首屏（`index.html` + `boot.js` + CSS + 入口及其静态依赖 + 较大的一份词典）是否在 80 KiB gzip 目标内（v1.0.0 为 59.8 KiB；2026-11-02 起目标由 60 KiB 放宽到 80 KiB，当时为 69.4 KiB）；首屏与懒加载合计超过 160 KiB gzip 时构建失败（同日由 120 KiB 放宽，当时合计 119.9 KiB，为多型号兼容阶段 2、3 留出余量；2026-11-11 智能体测试的提示词加上锁小区、5G 频段与路由器网页选项后合计 160.3 KiB，放宽到 176 KiB；2026-11-12 控制抽屉加上蜂窝设置后合计 175.7 KiB，放宽到 192 KiB；在线演示为 200 KiB，2026-11-12 路由器状态读数让控制台首屏多了 3 KiB、演示合计到 201.3 KiB，放宽到 210 KiB，同日蜂窝设置与它在演示里的后端让演示合计到 217.2 KiB，放宽到 226 KiB；2026-11-14 演示的路由改由操作登记生成，登记里每个操作的 MCP 说明与「API 参考」的中英说明随之进了演示，合计到 234.4 KiB，放宽到 240 KiB；2026-11-29 前端审核的修复让控制台合计超过 192 KiB（第一批修复后为 192.6 KiB），按 `docs/dev/audits.md` 22.6 主人的决定放宽到 208 KiB；2026-11-30 合入 2026-11 审核的修复时在线演示合计到 490.1 KiB（全部合入后约 511 KiB），同样按 22.6 由 490 KiB 放宽到 520 KiB，同日控制台合计到 209.3 KiB（全部合入后约 217 KiB），由 208 KiB 放宽到 224 KiB；2026-11-30 加上绑定账号登录（GitHub、Cloudflare Access、OpenID Connect）和它的设置页之后，控制台合计 223.8 KiB、在线演示合计 522.2 KiB，主人同意放宽，分别到 232 KiB 和 528 KiB；2026-12-07 #45 的 zWRT 读写让在线演示合计到 528.8 KiB，放宽到 532 KiB；2026-12-11 Telegram 在一张卡片上写短信、验证码按它旁边的说法判断之后，在线演示合计 536.9 KiB，主人同意放宽到 540 KiB。加入历史设置后，控制台在 Node 26.12.1 上合计 233.2 KiB，经同意调至 248 KiB，演示保持 540 KiB）。短信中心、控制抽屉、蜂窝设置、锁小区表单、外观面板与告警列表按需加载。
 - **CSP**：服务端下发 `default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`。无内联脚本（主题在首帧前由外链的 `boot.js` 应用）；源码守卫测试禁止 `innerHTML` 与任何外部源，Trusted Types 不设任何策略，字符串到不了 HTML 与脚本的接收点；内联样式只经 CSSOM 设置（`style-src` 不管 CSSOM），所以不允许任何内联样式；SVG 文件（favicon）另发 `default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'`，留住它自带的 `<style>`；浏览器测试中任何 CSP 违规都算失败。
 - **安全头**：[`src/http-headers.ts`](../../src/http-headers.ts) 在每个请求进来时统一下发 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Cross-Origin-Resource-Policy` 与 `Cross-Origin-Opener-Policy`（`same-origin`）、`Referrer-Policy: no-referrer` 和关掉摄像头、麦克风、定位、支付、USB 的 `Permissions-Policy`，JSON、SSE、`/metrics` 与 `/mcp` 都一样；这些数据响应另带 `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; sandbox`，控制台文件保留上面的 CSP。
 - **词典**：第 2.2 节计划前后端共用 `locales/*.json`。Web 端实际采用 `web/src/i18n/zh-CN.ts`（键的唯一来源）与受其键类型约束的 `en.ts`，每种语言一个懒加载 chunk：缺键或多键在 `tsc` 阶段即报错，切换语言不依赖 `/api/i18n`。`locales/*.json` 继续服务 REST、SSE、MCP 文案与 `GET /api/i18n/:locale`。

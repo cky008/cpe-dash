@@ -104,6 +104,7 @@ import type {
   WifiMacFilterRequest,
 } from "../../../src/api-contract.ts";
 import type { RouterFamilyChoice } from "../../../src/router-family.ts";
+import type { HistoryChange, HistoryReview } from "../../../src/history-retention.ts";
 import type { BehaviourOverrides } from "../../../src/behaviour-settings.ts";
 import type { TokenPermission } from "../../../src/console-policy.ts";
 import type { RestOperation } from "../../../src/operations/registry.ts";
@@ -181,6 +182,9 @@ export function createEndpoints(api: ApiClient) {
     telegramChats: () => api.get<TelegramChatsResponse>("/api/console/telegram/chats"),
     unlinkTelegramChat: (chatId: string) => api.post<TelegramChatsResponse>("/api/console/telegram/unlink", { chatId }),
     consoleSwitches: (body: { telegramReset?: boolean; metricsEnabled?: boolean | null }) => api.post<ConsoleSettingsResponse>("/api/console/switches", body),
+    consoleHistoryPreview: (change: HistoryChange) => api.post<HistoryReview>("/api/console/history", { ...change, preview: true }),
+    consoleHistory: (change: HistoryChange, reviewId?: string) =>
+      api.post<ConsoleSettingsResponse>("/api/console/history", { ...change, confirm: true, ...(reviewId ? { reviewId, confirmRemoval: true } : {}) }),
     consoleBehaviour: (body: BehaviourOverrides) => api.post<ConsoleSettingsResponse>("/api/console/behaviour", body),
     audit: (limit = 200) => call<AuditResponse>("audit", { query: `limit=${limit}` }),
     deviceProfile: () => call<DeviceProfileResponse>("deviceProfile"),

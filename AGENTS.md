@@ -33,6 +33,7 @@ cpe-dash/
 │   ├── router-status.ts    # 零依赖：路由器状态（电池、SIM 卡、飞行模式、漫游、路由器自己的负载与运行时间、固件更新、Wi-Fi 开关、按名字分开的温度传感器）的类型与共用规则（电量低、SIM 卡锁住）；各品牌的后端填同一个形状，路由器没报告的留 `null`；守护进程、控制台与在线演示共用
 │   ├── scheduler.ts        # MutexSessionScheduler：唯一的会话调度器（优先级队列、避让、熔断、写闸门）；拿到的是连接设置（地址、账号、密码、请求怎样发出）加品牌，当前连接（品牌的 RouterDriver、会话客户端、打开 RouterSession 的方式）由 drivers/connection.ts 按品牌建出；同品牌改凭据或地址在原连接上更新，换品牌在队列里换一个连接；所有品牌只有一条读路径（read）与一条写路径（control、refuse）
 │   ├── connection-pause.ts # 零依赖：暂停连接（「设置 → 路由器」）的上限、可选时长、状态与存盘记录的形状和校验；暂停本身在调度器里：到期前不开任何会话、不发任何请求（守护进程、控制台与在线演示共用）
+│   ├── http-history.ts     # 历史设置只给登录的控制台。缩短保留期或清除某类历史时，先预览影响条数，再由同一会话另行确认同一组改动。加密索引发布成功后内存才切换。
 │   ├── cpe-monitor.ts      # 读侧（只面向 RouterBackend）：后台轮询、单飞刷新、快照缓存与时序写入；启动后识别路由器一次（当时连不上则在第一次读成功后补上；不进入轮询）
 │   ├── cpe-controls.ts     # 写侧：锁频锁站、解锁、自动回滚、重启、重拨、移动数据、路由器开关、Wi-Fi、天线、访问控制与蜂窝设置，全部经 RouterBackend（不分品牌，入队前校验）
 │   ├── cellular.ts         # 零依赖：蜂窝设置的类型与入参校验（网络制式、SIM 卡槽、APN、运营商选择、流量上限、PIN 与 USSD 的格式）、PIN 什么时候不发及其说明文字、卡槽在摘要里的叫法（守护进程、控制台与在线演示同一实现）
@@ -186,7 +187,7 @@ cpe-dash/
 3. **Refactor & Gate（全量门禁校验）**：每次 Git Commit 前必须跑通 `npm run check` 且退出码为 `0`：
    - `npm run typecheck`：全仓 `src/` + `scripts/` + `test/` 零类型错误；
    - `npm run lint`：`oxlint` 带类型信息（`oxlint-tsgolint`）检查全仓，零告警零错误：没有被等待也没有标 `void` 的 Promise、等待非 Promise、联合类型没覆盖完的 `switch`、只当类型用却按值导入、模块循环引用都算失败；规则与每条关掉的规则的理由见 `.oxlintrc.json`，各目录的 `tsconfig.json`（`test/`、`scripts/`、`web/`）让它用与 `typecheck` 相同的类型；
-   - `npm run build:web`：构建 Web 控制台，首屏与按需加载合计超过 232 KiB gzip 即失败（与 CI、发版和 Docker 构建同一上限）；
+   - `npm run build:web`：构建 Web 控制台，首屏与按需加载合计超过 248 KiB gzip 即失败（与 CI、发版和 Docker 构建同一上限）；
    - `npm run test:coverage`：`c8` 语句覆盖率 `>= 90%`、行覆盖率 `>= 90%`、函数覆盖率 `>= 90%`、分支覆盖率 `>= 90%`（协议解析与错误处理的价值多在分支上）；失败的测试一条都没有被运行器漏报，测试总数不低于 `scripts/test-count-reporter.ts` 的下限；
    - `npm run test:browser`：浏览器测试（`test/ui/`，无头 Chrome，对着刚构建的控制台、真实守护进程与模拟路由器，以及先构建出来的在线演示；演示包超过它的体积上限即失败），同样核对测试数下限；本机没有 Chrome 时设 `CHROME_PATH`，不得跳过；
    - `npm run audit:secrets`：工作区与全量 Git 历史零密钥、零敏感指纹、零 `.js` 混入。

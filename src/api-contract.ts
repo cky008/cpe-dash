@@ -365,6 +365,7 @@ export interface SignInLinkStartResponse {
 
 /** `GET /api/console` (console session only): what the console manages instead of `.env`. */
 export interface ConsoleSettingsResponse {
+  history?: import("./history-retention.ts").HistorySettings;
   ok: true;
   /** The router connection; the password itself is never sent back. */
   cpe: { url: string; username: string; passwordSet: boolean; family?: RouterFamily; /** The certificate trusted for it by fingerprint (an HTTPS router with a certificate of its own). */ certFingerprint?: string } | null;

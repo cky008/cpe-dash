@@ -93,6 +93,18 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("keeps the smaller history limits in the demo service even on a direct save", async () => {
+    const page = await open("");
+    const current = await page.evaluate<Answer>(api("GET", "/api/console"));
+    const { policy, demo } = current.json["history"] as { policy: { hourMonths: number; minuteHours: number }; demo: boolean };
+    assert.ok(demo);
+    assert.equal(policy.hourMonths, 1);
+    const save = (minuteHours: number) => api("POST", "/api/console/history", { original: policy, policy: { ...policy, minuteHours }, forget: [], confirm: true });
+    assert.equal((await page.evaluate<Answer>(save(49))).status, 400);
+    assert.equal((await page.evaluate<Answer>(save(policy.minuteHours))).status, 200);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("reads a simulated router log through the same on-demand operation", async () => {
     const page = await open("?router=security");
     const result = await page.evaluate<Answer>(api("POST", "/api/lan-settings/refresh", { section: "routerLog" }));

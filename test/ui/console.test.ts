@@ -20,7 +20,7 @@ const ROOT = path.resolve(import.meta.dirname, "..", "..");
 const TOKEN = "fengsui-ui-test";
 const DESKTOP: Viewport = { width: 1280, height: 900, scale: 1, mobile: false };
 const PHONE: Viewport = { width: 390, height: 844, scale: 2, mobile: true };
-const SETTINGS_TABS = ["Router", "Device", "General", "Sign-in", "Tokens & AI", "Telegram", "Security", "Audit"] as const;
+const SETTINGS_TABS = ["Router", "Device", "General", "History", "Sign-in", "Tokens & AI", "Telegram", "Security", "Audit"] as const;
 /** Roles a person operates, which a screen reader must be able to name. */
 const CONTROL_ROLES: ReadonlySet<string> = new Set(["button", "checkbox", "switch", "textbox", "searchbox", "combobox", "listbox", "slider", "spinbutton", "radio", "link", "menuitem", "tab"]);
 
@@ -1490,6 +1490,61 @@ describe("the console in a browser", () => {
     await page.click("#confirmCancel");
     await page.waitUntil(`document.querySelector('#settingsDialog input[data-setting="smsTrashDays"]')?.value === ${literal(days)}`, "the days shown again");
     assert.equal(d.stack.settings.behaviourOverrides.smsTrashDays, undefined);
+    await closeDialogs(page);
+  });
+
+  it("validates custom history durations alongside the estimate while editing", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "History");
+    await page.click('[data-history-preset="custom"]');
+    const box = `document.querySelector('[data-history-duration="fineHours"]')`;
+    const type = (n: number) => page.evaluate(`(() => { const el=${box}; el.value="${n}"; el.dispatchEvent(new Event('input')); })()`);
+    await type(25);
+    assert.ok(await page.evaluate<boolean>(`document.querySelector('[data-history="save"]').disabled`));
+    assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).innerText`), /3 to 24/);
+    await type(20);
+    assert.equal(await page.evaluate<string | null>(`${box}.getAttribute("aria-invalid")`), null);
+    assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog').innerText"), /cannot recover detail/);
+    await page.click('[data-history="save"]');
+    await until(() => d.stack.timeseries.policy.fineHours === 20, "custom history saved");
+    await closeDialogs(page);
+  });
+
+  it("previews history reductions, keeps unsaved edits and only clears a category when asked", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "History");
+    const estimate = `document.querySelector('[data-history="estimate"]').textContent`;
+    const before = await page.evaluate<string>(estimate);
+    const original = d.stack.timeseries.policy;
+    assert.equal(original.categories.devices, true);
+    await page.click('[data-history-preset="compact"]');
+    assert.notEqual(await page.evaluate<string>(estimate), before);
+    assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog').innerText"), /year in review/i);
+    await page.click('[data-history-category="devices"]');
+    await page.click('[data-history-forget="devices"]');
+    await openSettings(page, "General");
+    await openSettings(page, "History");
+    await page.click('[data-history="save"]');
+    await page.waitUntil(isOpen("confirmDialog"), "history removal confirmation");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmBody').textContent"), /devices/i);
+    await page.click("#confirmCancel");
+    assert.deepEqual(d.stack.timeseries.policy, original);
+    await page.click('#settingsDialog button[aria-label="Close"]');
+    await page.waitUntil(isOpen("confirmDialog"), "unsaved history warning");
+    await page.click("#confirmCancel");
+    await page.click('[data-history="save"]');
+    await page.waitUntil(isOpen("confirmDialog"), "new preview");
+    await page.click("#confirmOk");
+    await until(() => !d.stack.timeseries.policy.categories.devices, "recording switched off");
+    await page.waitUntil(`document.querySelector('[data-history="save"]')?.disabled && !document.querySelector('[data-history-forget="devices"]')?.checked`, "the saved history form");
+    assert.equal(d.stack.timeseries.policy.hourMonths, 1);
+    await page.click('[data-history-preset="standard"]');
+    assert.equal(await page.evaluate<boolean>(`document.querySelector('[data-history-category="devices"]').checked`), false);
+    await page.click('[data-history="save"]');
+    await until(() => d.stack.timeseries.policy.hourMonths === 13, "longer history saved");
+    assert.equal(d.stack.timeseries.policy.categories.devices, false);
     await closeDialogs(page);
   });
 

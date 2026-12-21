@@ -102,3 +102,35 @@ export function historyEstimate(policy: HistoryPolicy, demo = false): { bytes: n
   const scale = demo ? 4 : 1;
   return { slots: fine + minute + hour + day, bytes: 16384 + Math.ceil((rates + summaries + privateRows) * scale) };
 }
+
+export interface HistorySettings {
+  demo: boolean;
+  policy: HistoryPolicy;
+  counts: HistoryCounts;
+}
+
+export interface HistoryChange {
+  original: HistoryPolicy;
+  policy: HistoryPolicy;
+  forget: HistoryCategory[];
+}
+
+export interface HistoryRemoval {
+  curves: HistoryCounts;
+  hours: number;
+  days: number;
+  devices: number;
+  cells: number;
+  /** How many saved periods or curve rows contain values of each explicitly erased category. */
+  categories: Partial<Record<HistoryCategory, number>>;
+}
+
+export interface HistoryReview {
+  ok: true;
+  reviewId: string;
+  removal: HistoryRemoval;
+}
+
+export function removesHistory({ original, policy, forget }: HistoryChange): boolean {
+  return forget.length > 0 || HISTORY_DURATIONS.some(k => policy[k] < original[k]);
+}

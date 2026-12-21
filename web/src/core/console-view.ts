@@ -184,6 +184,7 @@ const AUDIT_ACTION_KEYS: Readonly<Record<string, SettingsTextKey>> = {
   "sign-in.password": "audit_action_sign_in_password",
   "sign-in.open": "audit_action_sign_in_open",
   "router.probe": "audit_action_router_probe",
+  "settings.history": "audit_action_settings_history",
   "settings.behaviour": "audit_action_settings_behaviour",
   "settings.forwarding": "audit_action_settings_forwarding",
   "sms.forward": "audit_action_sms_forward",

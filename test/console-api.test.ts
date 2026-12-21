@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { historyPreset, HOUR, DAY, type HistoryReview } from "../src/history-retention.ts";
 import { asSent } from "./helpers/confirm.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -351,6 +352,81 @@ describe("one-time codes and the sign-in limit", () => {
     } finally {
       await fx.cleanup();
     }
+  });
+});
+
+describe("history settings from the console", () => {
+  const route = "/api/console/history";
+
+  it("reports the initial seed, previews every reduction without changing it and requires a separate, matching confirmation", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token", HISTORY_RETENTION_HOURS: "96" });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));
+      const ring = fx.stack.timeseries;
+      const now = Date.now();
+      for (const age of [2 * DAY, 10 * HOUR, 5000]) {
+        ring.push({ tsMs: now - age, downloadBps: 500, uploadBps: 100, lteRsrpDbm: -70, lteSinrDb: 20, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 });
+        ring.journal.event("received", now - age);
+      }
+      const current = async () => ((await (await fx.get("/api/console", { cookie })).json()) as ConsoleSettingsResponse).history!;
+      const before = await current();
+      assert.equal(before.policy.minuteHours, 96);
+      assert.equal(before.demo, false);
+      assert.equal(before.counts.minute, 3);
+      const policy = historyPreset("compact");
+      policy.categories.messages = false;
+      const input = { policy, original: before.policy, forget: ["messages"] };
+      const save = { ...input, confirm: true };
+      const preview = await fx.post(route, { ...input, preview: true }, cookie);
+      assert.equal(preview.status, 200);
+      const plan = (await preview.json()) as HistoryReview;
+      assert.equal(plan.removal.curves.minute, 1);
+      assert.equal(plan.removal.curves.fine, 0);
+      assert.equal(plan.removal.categories.messages, ring.journal.hours(now).length + ring.journal.days(now).length);
+      assert.ok(plan.reviewId);
+      assert.equal((await fx.post(route, save, cookie)).status, 400);
+      assert.equal((await fx.post(route, { ...save, confirmRemoval: true }, cookie)).status, 400);
+      assert.equal((await fx.post(route, { ...save, reviewId: plan.reviewId }, cookie)).status, 400);
+      const confirmed = { ...save, confirmRemoval: true, reviewId: plan.reviewId };
+      assert.equal((await fx.post(route, { ...confirmed, forget: [] }, cookie)).status, 400);
+      assert.equal((await fx.post(route, { ...confirmed, policy: { ...policy, minuteHours: 2 } }, cookie)).status, 400);
+      const other = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));
+      assert.equal((await fx.post(route, confirmed, other)).status, 400, "preview belongs to the first session");
+      assert.deepEqual((await current()).policy, before.policy);
+      assert.equal(ring.journal.days(now).reduce((n,r) => n + (r.messages?.received ?? 0), 0), 3);
+      const applied = await fx.post(route, confirmed, cookie);
+      assert.equal(applied.status, 200);
+      assert.equal((await current()).counts.minute, 2);
+      assert.deepEqual((await current()).policy, policy);
+      assert.ok(!ring.journal.days(now).some(row => row.messages));
+      assert.ok(fx.stack.audit.list().some(r => r.action === "settings.history" && r.outcome === "applied"));
+      assert.equal((await fx.post(route, confirmed, cookie)).status, 400);
+      assert.deepEqual(fx.cpe.stats.requests, []);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("keeps history private, validates all limits and flags, and lets a longer duration preserve disabled categories", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token" });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));
+      const original = fx.stack.timeseries.policy;
+      const policy = historyPreset("detailed");
+      policy.categories.devices = false;
+      const input = { policy, original, forget: [], confirm: true };
+      const bearer = await fetch(`${fx.base}${route}`, { method: "POST",
+        headers: { Authorization: "Bearer legacy_full_token", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(input) });
+      assert.equal(bearer.status, 403);
+      for (const bad of [null, {}, { ...input, confirm: false }, { ...input, forget: ["cells"] }, { ...input, forget: ["unknown"] },
+        { ...input, policy: { ...policy, dayYears: 500 } }, { ...input, policy: { ...policy, categories: { ...policy.categories, devices: 1 } } },
+        { ...input, forget: ["devices", "devices"] }, { ...input, other: 1 }]) {
+        assert.equal((await fx.post(route, bad, cookie)).status, 400);
+      }
+      assert.equal((await fx.post(route, input, cookie)).status, 200);
+      assert.deepEqual(fx.stack.timeseries.policy, policy);
+      assert.equal((await fx.post(route, input, cookie)).status, 400, "old tab");
+      assert.deepEqual(fx.cpe.stats.requests, []);
+    } finally { await fx.cleanup(); }
   });
 });
 

@@ -856,9 +856,15 @@ body {
     color: var(--color-base-content);
     box-shadow: 0 1px 3px oklch(0% 0 0 / 0.12);
   }
-  /* Seven settings tabs: tighter buttons, so the labelled row fits the dialog in both languages */
+  /* Keep the icon rail within even the narrowest settings dialog. */
+  .fs-settings-nav {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
   .fs-settings-nav button {
-    padding-inline: 0.5rem;
+    justify-content: center;
+    flex: 1 1 auto;
+    padding-inline: clamp(0.25rem, 0.95cqi, 0.5rem);
   }
 
   /* Status pills */

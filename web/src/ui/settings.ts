@@ -80,6 +80,7 @@ import { reportsConnection } from "../core/self-heal-view.ts";
 import { type RiskyChange, type Unsaved, fewAttemptsLeft, riskyChange, saveQueue, unsaved } from "../core/settings-guard.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import type { SettingsDictionary, SettingsTextKey } from "../i18n/settings.ts";
+import { historyEditor } from "./history-settings.ts";
 import { emptyState, loadingState } from "./widgets.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
@@ -87,12 +88,13 @@ import { byId, fieldError, guardedBackdrop, h, icon, modalBackdrop, mount, show 
 import { signInPanel } from "./sign-in-settings.ts";
 import { forwardingButton } from "./sms/forwarding.ts";
 
-export type SettingsTab = "router" | "device" | "general" | "login" | "tokens" | "telegram" | "security" | "audit";
+export type SettingsTab = "router" | "device" | "general" | "history" | "login" | "tokens" | "telegram" | "security" | "audit";
 
 const TABS: ReadonlyArray<{ id: SettingsTab; key: SettingsTextKey; icon: string }> = [
   { id: "router", key: "tab_router", icon: "tower" },
   { id: "device", key: "tab_device", icon: "cpu" },
   { id: "general", key: "tab_general", icon: "sliders" },
+  { id: "history", key: "tab_history", icon: "layers" },
   { id: "login", key: "tab_login", icon: "key" },
   { id: "tokens", key: "tab_tokens", icon: "bot" },
   { id: "telegram", key: "tab_telegram", icon: "send" },
@@ -113,12 +115,12 @@ const PERMISSION_TEXT: Readonly<Record<TokenPermission, { label: SettingsTextKey
 };
 type NumberSetting = "lockRollbackAfterMin" | "wanReconnectAfterMin" | "alertRsrpThresholdDbm" | "alertSinrThresholdDb" | "agentSmsSendLimitPerHour" | "smsTrashDays";
 /**
- * Tab labels follow the dialog's own width (a container query): the labelled row needs about 46rem
- * in English and 40rem in Chinese; below that the tabs show icons and the current tab's name.
+ * Tab labels follow the dialog's own width (a container query): the labelled row needs about 51rem
+ * in English and 43rem in Chinese; below that the tabs show icons and the current tab's name.
  */
 const TAB_LABEL_CLASS: Readonly<Record<"zh-CN" | "en", { label: string; heading: string }>> = {
-  "zh-CN": { label: "hidden @[40rem]:inline", heading: "fs-label @[40rem]:hidden" },
-  en: { label: "hidden @[46rem]:inline", heading: "fs-label @[46rem]:hidden" },
+  "zh-CN": { label: "hidden @[43rem]:inline", heading: "fs-label @[43rem]:hidden" },
+  en: { label: "hidden @[51rem]:inline", heading: "fs-label @[51rem]:hidden" },
 };
 const AUDIT_LIMIT = 200;
 const NOTICE_ICON: Readonly<Record<NoticeTone, readonly [string, string]>> = {
@@ -1547,10 +1549,12 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     if (next === "device") loadExperimental();
   };
 
+  const history = historyEditor(ctx, t, (s) => { summary = s; }, () => { if (dialog.open && tab === "history") render(); });
   const VIEWS: Readonly<Record<SettingsTab, () => HTMLElement>> = {
     router: routerTab,
     device: deviceTab,
     general: generalTab,
+    history: () => summary?.history ? history.view(summary.history) : notice(t("history_unavailable")),
     login: loginTab,
     tokens: tokensTab,
     telegram: telegramTab,
@@ -1577,7 +1581,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
       dialog,
       h(
         "div",
-        { class: "modal-box sm:max-w-3xl p-0 flex flex-col max-h-[90dvh]" },
+        { class: "modal-box sm:max-w-4xl p-0 flex flex-col max-h-[90dvh]" },
         h(
           "div",
           { class: "flex items-center gap-2 px-5 pt-5 pb-3" },
@@ -1599,6 +1603,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   };
 
   const UNSAVED_TEXT: Readonly<Record<Unsaved, SettingsTextKey>> = {
+    history: "unsaved_history",
     token: "unsaved_token",
     router: "unsaved_router",
     password: "unsaved_password",
@@ -1607,10 +1612,11 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   let asking = false;
   /** Close, unless that would lose a token shown once or something typed and not saved, and the owner keeps it. */
   const guardedClose = async (): Promise<void> => {
-    if (asking) return;
+    if (asking || history.busy) return;
     const token = editing ? tokens?.find((x) => x.id === editing?.id) : undefined;
     const lost = unsaved({
       minted: minted !== null,
+      history: history.dirty,
       draft,
       stored: summary?.cpe ?? null,
       password: loginDraft.current !== "" || loginDraft.next !== "" || loginDraft.repeat !== "",
@@ -1638,6 +1644,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
 
   /** A minted token, a pairing code and a typed router password live only while the dialog is open. */
   const forget = (): void => {
+    history.reset();
     minted = null;
     pairing = null;
     pairingInFlight = false;
@@ -1673,7 +1680,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
       dialog,
       h(
         "div",
-        { class: "modal-box sm:max-w-3xl p-0 flex flex-col" },
+        { class: "modal-box sm:max-w-4xl p-0 flex flex-col" },
         h(
           "div",
           { class: "flex items-center gap-2 px-5 pt-5 pb-3" },

@@ -181,6 +181,7 @@ export class FengSuiApi {
     const { core, sseBus } = options;
     const unlinkTelegram = options.unlinkTelegram ?? null;
     this.#consoleRoutes = new SettingsHttpRoutes({
+      history: core.monitor,
       settings: options.settings,
       scheduler: core.scheduler,
       audit: options.audit ?? null,

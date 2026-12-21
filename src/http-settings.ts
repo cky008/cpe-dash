@@ -1,3 +1,4 @@
+import { type HistoryControl, HistoryEdits } from "./http-history.ts";
 import { normalizeFingerprint } from "./router-trust.ts";
 import { AGENT_TEST_UNAVAILABLE_MESSAGE, noAgentTestPlan } from "./agent-test.ts";
 import { type AgentTestService, AgentTestUnavailableError } from "./agent-test-service.ts";
@@ -29,6 +30,7 @@ import type { ApiRouteContext } from "./sms/http-routes.ts";
 const CONSOLE: AuditActor = { channel: "web" };
 
 export interface SettingsRoutesOptions {
+  history?: HistoryControl;
   settings: ConsoleSettings;
   scheduler: MutexSessionScheduler;
   audit: AuditLog | null;
@@ -83,6 +85,7 @@ function text(body: Record<string, unknown>, key: string, max: number): string |
  */
 export class SettingsHttpRoutes {
   readonly #opts: SettingsRoutesOptions;
+  readonly #history = new HistoryEdits();
 
   constructor(opts: SettingsRoutesOptions) {
     this.#opts = opts;
@@ -91,6 +94,7 @@ export class SettingsHttpRoutes {
   summary(): ConsoleSettingsResponse {
     const { settings, metricsFromEnv, telegramConfigured } = this.#opts;
     const cpe = settings.cpe;
+    const ring = this.#opts.history?.timeseries;
     return {
       ok: true,
       cpe: cpe ? { url: cpe.url, username: cpe.username, passwordSet: cpe.password !== "", ...(cpe.family && cpe.family !== "huawei" ? { family: cpe.family } : {}), ...(cpe.certFingerprint ? { certFingerprint: cpe.certFingerprint } : {}) } : null,
@@ -99,6 +103,7 @@ export class SettingsHttpRoutes {
       telegram: { configured: telegramConfigured, resetEnabled: settings.telegramReset },
       metrics: { enabled: settings.metricsEnabled ?? metricsFromEnv, source: settings.metricsEnabled === null ? "env" : "console", envEnabled: metricsFromEnv },
       behaviour: describeBehaviour(this.#behaviourFromEnv(), settings.behaviourOverrides),
+      ...(ring ? { history: { policy: ring.policy, counts: ring.counts(), demo: ring.demo } } : {}),
     };
   }
 
@@ -293,6 +298,13 @@ export class SettingsHttpRoutes {
       }
       case "/api/console/agent-test": {
         this.#agentTest(ctx, await ctx.readJsonBody());
+        return true;
+      }
+      case "/api/console/history": {
+        if (!this.#opts.history) return false;
+        const preview = await this.#history.apply(this.#opts.history, await ctx.readJsonBody(), sessionId);
+        if (!preview) audit?.record({ action: "settings.history", outcome: "applied", actor: CONSOLE });
+        ctx.sendJson(200, preview ?? this.summary());
         return true;
       }
       case "/api/console/behaviour": {

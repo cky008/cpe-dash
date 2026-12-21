@@ -9,6 +9,7 @@ import type { DiscoveredEndpoint } from "./endpoint-discovery.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import type { SchedulerPriority } from "./router-contract.ts";
+import type { HistoryCategory, HistoryPolicy } from "./history-retention.ts";
 import type { TimeSeriesStore } from "./timeseries-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { ControlAuditEvent, MutexSessionScheduler } from "./scheduler.ts";
@@ -255,6 +256,15 @@ export class CpeMonitor extends EventEmitter {
     // Without a file of its own the series goes with state.json, which the scheduler's stop() flushes
     if (this.#initialized && !this.#timeseriesStore) {
       this.stateStore.update({ timeseries: this.timeseries.toSnapshot() });
+    }
+  }
+
+  async changeHistory(policy: HistoryPolicy, forget: readonly HistoryCategory[]): Promise<void> {
+    if (!this.#initialized || !this.#timeseriesStore?.changePolicy) throw new Error("The history store is not ready");
+    await this.#timeseriesStore.changePolicy(this.timeseries, policy, forget);
+    if (this.stateStore.getState().timeseries !== null) {
+      this.stateStore.update({ timeseries: null });
+      await this.stateStore.flushAsync();
     }
   }
 

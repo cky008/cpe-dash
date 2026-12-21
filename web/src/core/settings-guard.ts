@@ -78,7 +78,7 @@ export function riskyChange(key: string, next: unknown, current: unknown): Risky
 }
 
 /** What the settings dialog holds that closing it would lose, the worst first. */
-export type Unsaved = "token" | "router" | "password" | "permissions";
+export type Unsaved = "token" | "router" | "password" | "permissions" | "history";
 
 export interface DialogState {
   /** A new token on screen whose copy was not confirmed (it is never shown again). */
@@ -88,6 +88,7 @@ export interface DialogState {
   stored: ConsoleSettingsResponse["cpe"];
   /** Anything typed into the console password form. */
   password: boolean;
+  history?: boolean;
   /** A token's permissions being edited: as stored and as ticked. */
   editing: { stored: ReadonlyArray<string>; ticked: ReadonlyArray<string> } | null;
 }
@@ -103,6 +104,7 @@ export function unsaved(state: DialogState): Unsaved | null {
   if (state.minted) return "token";
   if (routerEdited(state.draft, state.stored)) return "router";
   if (state.password) return "password";
+  if (state.history) return "history";
   const edit = state.editing;
   if (edit && (edit.stored.length !== edit.ticked.length || edit.stored.some((p) => !edit.ticked.includes(p)))) return "permissions";
   return null;

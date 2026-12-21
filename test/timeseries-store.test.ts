@@ -250,6 +250,45 @@ describe("immutable encrypted history parts", () => {
     assert.equal(f.parts().length, 0);
   });
 
+  it("applies a policy only after the new index is durable, preserving fresh rows on success and the old policy on failure", async () => {
+    const f = setup();
+    const ring = ringWith(36);
+    let fail = false, overlap = false;
+    const store = f.open({ ...gzipTimeSeries, async compress(text) {
+      if (fail) throw new Error("storage interrupted");
+      if (overlap) {
+        overlap = false;
+        ring.push({ tsMs: NOW + 10000, downloadBps: 1234567, uploadBps: 1, lteRsrpDbm: -98, lteSinrDb: 15, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: null }, NOW + 10000);
+        ring.journal.event("writes", NOW + 10000);
+      }
+      return gzipTimeSeries.compress(text);
+    } });
+    ring.journal.event("received", NOW);
+    await store.saveSeries(ring, NOW);
+    const original = ring.toSnapshot(NOW);
+    const policy = historyPreset("compact");
+    policy.categories.signal = false;
+    policy.categories.messages = false;
+    fail = true;
+    await assert.rejects(store.changePolicy(ring, policy, ["signal", "messages"], NOW), /interrupted/);
+    assert.deepEqual(ring.toSnapshot(NOW), original);
+    assert.deepEqual(f.open().load()?.policy, original.policy);
+    fail = false;
+    overlap = true;
+    await store.changePolicy(ring, policy, ["signal", "messages"], NOW);
+    assert.equal(overlap, false);
+    assert.deepEqual(f.open().load()?.policy, policy);
+    assert.equal(ring.journal.days(NOW)[0]?.messages, undefined);
+    assert.equal(ring.journal.days(NOW).at(-1)?.service?.writes, 1);
+    assert.equal(ring.toSnapshot(NOW).fineSlots.at(-1)?.dl.max, 1234567);
+    assert.equal(ring.toSnapshot(NOW).fineSlots.at(-1)?.lteRsrp.count, 0);
+    await store.saveSeries(ring, NOW + 10000);
+    const restarted = new TimeSeriesRingBuffer({ retentionHours: 500 });
+    f.open().restoreSeries(restarted, null);
+    assert.deepEqual(restarted.policy, policy);
+    assertSameSeries(restarted.toSnapshot(NOW + 10000), ring.toSnapshot(NOW + 10000));
+  });
+
   it("never revives retired part references when switching series in a save queue", async () => {
     const f = setup();
     const store = f.open();

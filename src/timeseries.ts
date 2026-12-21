@@ -4,7 +4,7 @@ import type { JournalSnapshot } from "./history-period.ts";
 import { measuredTraffic } from "./traffic-measurements.ts";
 import {
   HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, DAY, HOUR, type HISTORY_WINDOWS,
-  type HistoryCategory, type HistoryCounts, type HistoryPolicy, type HistoryTier,
+  type HistoryCategory, type HistoryCounts, type HistoryRemoval, type HistoryPolicy, type HistoryTier,
   initialHistory, historyStart, readHistoryPolicy,
 } from "./history-retention.ts";
 
@@ -342,6 +342,46 @@ export class TimeSeriesRingBuffer {
     const next = this.counts(now, readHistoryPolicy(policy, this.demo));
     for (const tier of HISTORY_TIERS) current[tier] = Math.max(0, current[tier] - next[tier]);
     return current;
+  }
+
+  review(policy: HistoryPolicy, forget: readonly HistoryCategory[], now = Date.now()): HistoryRemoval {
+    const out: HistoryRemoval = { curves: this.preview(policy, now), hours: 0, days: 0, devices: 0, cells: 0, categories: {} };
+    this.journal.preview(policy, now, forget, out);
+    if (forget.length) for (const block of this.blocks(now)) {
+      const start = this.#horizon(block.tier, now);
+      for (const [at, row] of block.rows) {
+        if (at < start) continue;
+        for (const key of forget) {
+          if ((key === "signal" || key === "traffic" || key === "router") && channels[key].some(k => row[k].count)) {
+            out.categories[key] = (out.categories[key] ?? 0) + 1;
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /** For the store's synchronous capture only: reuse unaffected blocks, shallow-copy a row
+   * before removing whole channels from it. Polls continue on the live objects during IO. */
+  project(policy: HistoryPolicy, now: number, forget: readonly HistoryCategory[]): TimeSeriesRingBuffer {
+    const next = readHistoryPolicy(policy, this.demo);
+    const copy = new TimeSeriesRingBuffer({ demo: this.demo });
+    copy.#policy = this.#policy;
+    for (const tier of HISTORY_TIERS) {
+      const cutoff = Math.max(this.#horizon(tier, now), this.#horizon(tier, now, next));
+      for (const [start, block] of this.#levels[tier]) {
+        if (start + HISTORY_SHARD[tier] <= cutoff) continue;
+        if (start >= cutoff && !forget.length) copy.#levels[tier].set(start, block);
+        else {
+          const rows = new Map<number, TimeSeriesSlotRecord>();
+          for (const [at, row] of block.rows) if (at >= cutoff) rows.set(at, { ...row });
+          copy.#levels[tier].set(start, { ...block, rows });
+        }
+      }
+    }
+    this.journal.projectInto(copy.journal, next, now, forget);
+    copy.configure(next, now, forget);
+    return copy;
   }
 
   configure(policy: HistoryPolicy, now = Date.now(), forget: readonly HistoryCategory[] = []): void {

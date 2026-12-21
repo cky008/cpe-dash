@@ -128,6 +128,24 @@ See [Band and cell locking](locking.md#rollback).
 | `HISTORY_RETENTION_HOURS` | `168` | Initial retention of minute samples (7 days) on first start or upgrade. Once saved, the encrypted history policy takes precedence |
 | `STATE_FLUSH_INTERVAL_MS` | `600000` | How often state and the history series are flushed to disk (10 minutes; always flushed on shutdown). If your NAS has disk hibernation enabled and no other writes occur, you can increase this to several hours to avoid waking disks repeatedly |
 
+### History settings
+
+Open **Settings → History** and select a preset or edit each duration. The disk estimate updates as you type. On first start or upgrade, `HISTORY_RETENTION_HOURS` seeds the minute tier. Once FengSui saves history, changing the environment variable no longer overrides that choice.
+
+| Records | Compact | Standard | Detailed | Range |
+| :--- | :--- | :--- | :--- | :--- |
+| Every 5 seconds | 3 hours | 3 hours | 24 hours | 3–24 hours |
+| Every minute | 24 hours | 168 hours | 720 hours | 1–720 hours |
+| Every hour | 1 month | 13 months | 36 months | 1–36 months |
+| Daily | 1 year | 5 years | 10 years | 1–10 years |
+| Device and cell details, set separately | 1 month | 13 months | 36 months | 1–36 months, limited by daily retention |
+
+All eight categories start on. Device history includes names, MAC addresses and daily time online. Cell combinations can reveal location. SMS history tracks counts only. Turning off a category stops new records. Presets leave those switches alone. To erase existing records, turn off the category and tick its extra box. Shorter windows and erasure both show affected counts and require separate confirmation. Existing backups, messages, current readings and audit entries stay intact. Extending retention cannot bring back deleted data or detail already rolled up.
+
+Keep the standard 13 months to see individual hours through the end of the year. Compact drops earlier hours, device and cell records. Hourly and daily summaries use the daemon’s local time zone and cover observed periods only. Missing readings, paused polling and counter resets may leave gaps.
+
+Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
+
 ## Multi-instance and development
 
 | Setting | Default | Description |

@@ -43,8 +43,9 @@ const DEMO_CSP =
  */
 // The zWRT radio, neighbor and APN additions for #45 bring the Linux demo to 528.8 KiB. Writing an SMS on one
 // Telegram card and judging one-time codes by their own wording bring it to 536.9 KiB, and the owner let the limit go
-// to 540.
-const GZIP_BUDGET_BYTES = (DEMO ? 540 : 232) * 1024;
+// to 540. The history editor brings the console to 233.2 KiB (Node 26.12.1). Allow the agreed
+// extra room for the localized history and reporting panels, still counting all lazy modules.
+const GZIP_BUDGET_BYTES = (DEMO ? 540 : 248) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

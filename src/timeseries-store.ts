@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
 import { validPeriod } from "./history-journal.ts";
 import { JOURNAL_SHARD, type JournalBlock, type JournalTier, type HistoryDay } from "./history-period.ts";
-import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryTier } from "./history-retention.ts";
+import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryCategory, type HistoryTier } from "./history-retention.ts";
 import { TimeSeriesRingBuffer, type HistoryBlock, type SerializedTimeSeriesSnapshot, type TimeSeriesSlotRecord } from "./timeseries.ts";
 
 export const TIMESERIES_FORMAT = 2;
@@ -133,6 +133,7 @@ export interface TimeSeriesStore {
   load(): SerializedTimeSeriesSnapshot | null;
   save(snapshot: () => SerializedTimeSeriesSnapshot): Promise<void>;
   restoreSeries?(ring: TimeSeriesRingBuffer, legacy: SerializedTimeSeriesSnapshot | null): void;
+  changePolicy?(ring: TimeSeriesRingBuffer, policy: HistoryPolicy, forget: readonly HistoryCategory[], now?: number): Promise<void>;
   saveSeries?(ring: TimeSeriesRingBuffer, now?: number): Promise<void>;
 }
 
@@ -233,7 +234,15 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     return this.#queue(() => this.#flush(ring, now ?? Date.now()));
   }
 
-  async #flush(ring: TimeSeriesRingBuffer, now: number): Promise<void> {
+  changePolicy(ring: TimeSeriesRingBuffer, policy: HistoryPolicy, forget: readonly HistoryCategory[], now?: number): Promise<void> {
+    return this.#queue(async () => {
+      const at = now ?? Date.now();
+      const view = ring.project(policy, at, forget);
+      await this.#flush(view, at, () => ring.configure(policy, at, forget));
+    });
+  }
+
+  async #flush(ring: TimeSeriesRingBuffer, now: number, published?: () => void): Promise<void> {
     if (this.#blocked) throw invalid();
     const cipher = this.#cipher;
     const cache = new WeakMap<StoredBlock, SavedBlock>();
@@ -285,6 +294,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     this.#parts = index.parts;
     for (const { block, revision, part } of writes) cache.set(block, { part, revision });
     if (this.#cipher === cipher) this.#cache = cache;
+    published?.();
     const retained = new Set(index.parts.map(p => p.id));
     for (const p of old) if (!retained.has(p.id)) fs.rmSync(partPath(this.filePath, p.id), { force: true });
   }

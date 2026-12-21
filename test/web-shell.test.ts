@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { SmsStatusSnapshot } from "../src/api-contract.ts";
+import { historyPreset } from "../src/history-retention.ts";
 import { ApiClient, ApiError, classifyApiError, isApiErrorEnvelope } from "../web/src/core/api.ts";
 import { createEndpoints } from "../web/src/core/endpoints.ts";
 import {
@@ -186,6 +187,7 @@ describe("web core: endpoint table", () => {
   it("calls every REST route of the contract with its method, path and body", async () => {
     const { fetchImpl, calls } = fakeFetch(() => json(200, { ok: true }));
     const ep = createEndpoints(new ApiClient({ fetchImpl }));
+    const change = { original: historyPreset("standard"), policy: historyPreset("compact"), forget: [] };
     const expected: Record<keyof typeof ep, [method: string, url: string, body?: unknown]> = {
       health: ["GET", "/api/health"],
       authStatus: ["GET", "/api/auth/status"],
@@ -214,6 +216,8 @@ describe("web core: endpoint table", () => {
       telegramChats: ["GET", "/api/console/telegram/chats"],
       unlinkTelegramChat: ["POST", "/api/console/telegram/unlink", { chatId: "-1003" }],
       consoleSwitches: ["POST", "/api/console/switches", { metricsEnabled: null }],
+      consoleHistoryPreview: ["POST", "/api/console/history", { ...change, preview: true }],
+      consoleHistory: ["POST", "/api/console/history", { ...change, confirm: true, reviewId: "review", confirmRemoval: true }],
       consoleBehaviour: ["POST", "/api/console/behaviour", { agentWrites: true, lockRollbackAfterMin: null }],
       audit: ["GET", "/api/audit?limit=200"],
       deviceProfile: ["GET", "/api/device/profile"],
@@ -320,6 +324,8 @@ describe("web core: endpoint table", () => {
     await ep.telegramChats();
     await ep.unlinkTelegramChat("-1003");
     await ep.consoleSwitches({ metricsEnabled: null });
+    await ep.consoleHistoryPreview(change);
+    await ep.consoleHistory(change, "review");
     await ep.consoleBehaviour({ agentWrites: true, lockRollbackAfterMin: null });
     await ep.audit();
     await ep.deviceProfile();
