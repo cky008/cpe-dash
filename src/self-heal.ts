@@ -807,29 +807,28 @@ export class WanSelfHeal {
 
   /** A new timestamp for an older restriction must not reopen its watch on restart. */
   #settleRetainedLock(lock: PersistedLockState): void {
-    const store = this.scheduler.stateStore;
-    if (watchRecordFor(store.getState().selfHealLockWatch, lock.updatedAtIso)?.settled) return;
-    store.update({ selfHealLockWatch: { lockUpdatedAtIso: lock.updatedAtIso, settled: true } });
-    void store.flushAsync().catch(() => undefined);
+    this.#setWatch(null, null, lock.updatedAtIso);
   }
 
   /** End `watch` if it is still the open one: a newer lock may have replaced it while a rollback waited. */
-  #endWatch(watch: LockWatch): void {
-    if (this.#lockWatch === watch) this.#setWatch(null);
+  #endWatch(watch: LockWatch, recovered?: PersistedLockState): void {
+    if (this.#lockWatch !== watch) return;
+    this.#setWatch(null, null, recovered?.mode !== "unlocked" ? recovered?.updatedAtIso : undefined);
   }
 
   /**
    * Open, replace or end the lock watch, and record it in state.json at once (it changes once or
    * twice per lock), so a restart picks it up where it was.
    */
-  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null): void {
+  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null, retainedAt?: string): void {
     this.#resetLockProbe();
     const ended = this.#lockWatch;
     this.#lockWatch = next;
+    const settledAt = retainedAt ?? ended?.lockUpdatedAtIso;
     const record: SelfHealLockWatchState | null = next
       ? { lockUpdatedAtIso: next.lockUpdatedAtIso, settled: false, ...(next.minWindowMs > 0 ? { guard: true, ...savedSettingRecord(next.restore), ...(next.kind ? { kind: next.kind } : {}) } : {}) }
-      : ended
-        ? { lockUpdatedAtIso: ended.lockUpdatedAtIso, settled: true }
+      : settledAt
+        ? { lockUpdatedAtIso: settledAt, settled: true }
         : null;
     const stored = this.scheduler.stateStore.getState().selfHealLockWatch;
     if (record?.guard) {
@@ -953,7 +952,7 @@ export class WanSelfHeal {
       }
       return;
     }
-    this.#endWatch(watch);
+    this.#endWatch(watch, outcome.lockState);
     // The unlocked modem needs time to attach before a redial could help
     this.#downSinceMs = at;
     const key = outcome.restored === true ? "alerts.experiment_lock_restored"

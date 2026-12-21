@@ -4981,6 +4981,22 @@ describe("the console on routers of other brands", () => {
     } finally { await demo.close(); }
   });
 
+  it("identifies a remaining NSA-only restriction without prefilling the shared 5G field", async () => {
+    const demo = await brand("openwrt");
+    try {
+      demo.stack.stateStore.update({ lockState: {
+        mode: "band_lock", updatedAtIso: new Date().toISOString(), lteBands: "all", nrBands: [], cellLock: null,
+        bandReadback: { lteBands: "all", nrBands: "all", nrNsaBands: [78], networkMode: "auto" },
+      } });
+      await signIn(page, demo, PHONE);
+      await page.waitUntil("document.querySelector('#healthCard').textContent.includes('Band lock')", "remaining bands");
+      assert.match(await page.evaluate<string>("document.querySelector('#healthCard').textContent"), /NSA [Nn]78/);
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil("document.querySelector('#controlsDialog [data-bands=nr]')", "5G band selection");
+      assert.equal(await page.evaluate<string>("document.querySelector('#controlsDialog [data-bands=nr]').value"), "");
+    } finally { await demo.close(); }
+  });
+
   it("shows DHCP leases on OpenWrt without claiming that the clients are online or offline", async () => {
     const demo = await brand("openwrt");
     try {

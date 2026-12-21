@@ -241,7 +241,7 @@ export class CpeControlService {
       return await this.#backend.rollBackLocks(request, (outcome, restored) => {
         if (!outcome.applied || !outcome.lockState) return null;
         const key = restored ? "controls.auto_restore_applied" : kind === "cell" ? "controls.auto_cell_unlock_applied" : "controls.auto_unlock_applied";
-        return this.#commitLockState(outcome.lockState, summaryOf(key));
+        return this.#commitLockState(outcome.lockState, summaryOf(key), true);
       });
     } catch (err) {
       // Part of the locks came off: the state says what is left, still as the watched lock, so the next try goes ahead
@@ -562,8 +562,12 @@ export class CpeControlService {
   }
 
   /** Persist the applied lock state before `control:applied` is broadcast with it. */
-  #commitLockState(state: PersistedLockState, text: { zh: string; en: string }): ControlSummary {
-    this.stateStore.update({ lockState: state });
+  #commitLockState(state: PersistedLockState, text: { zh: string; en: string }, recovered = false): ControlSummary {
+    // A successful rollback may restore a narrower mask or leave a band lock
+    // beside a released cell. Persist its settled timestamp with the state.
+    this.stateStore.update({ lockState: state, ...(recovered && state.mode !== "unlocked" ? {
+      selfHealLockWatch: { lockUpdatedAtIso: state.updatedAtIso, settled: true },
+    } : {}) });
     void this.stateStore.flushAsync().catch(() => undefined);
     return { ...text, lockState: state };
   }

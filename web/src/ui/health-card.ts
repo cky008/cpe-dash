@@ -16,16 +16,21 @@ const VERIFY_KEYS: Readonly<Record<LockVerification["status"], MessageKey>> = {
 
 /** One-line description of the persisted lock (`B1+B3 · N78`, `NR N78 / 650000 / PCI 211`). */
 export function describeLock(ctx: AppContext, lock: PersistedLockState | null): string {
-  if (!lock || lock.mode === "unlocked") return ctx.t("health.lock_unlocked");
+  const read = lock?.bandReadback;
+  if (!lock || lock.mode === "unlocked") return ctx.t(read && (read.lteBands === null || read.nrBands === null || read.nrNsaBands === null)
+    ? "health.lock_incomplete" : "health.lock_unlocked");
   if (lock.mode === "cell_lock" && lock.cellLock) {
     const c = lock.cellLock;
     const kind = ctx.t(c.pci === null ? "health.lock_freq" : "health.lock_cell");
     const more = c.more && c.more.length > 0 ? ` +${c.more.length}` : "";
     return `${kind} · ${bandLabel(c.rat, c.band)} / ${c.arfcn}${c.pci === null ? "" : ` / PCI ${c.pci}`}${more}`;
   }
-  const lte = lock.lteBands === "all" ? "LTE all" : lock.lteBands.map((b) => bandLabel("LTE", b)).join("+");
-  const nr = lock.nrBands.length > 0 ? lock.nrBands.map((b) => bandLabel("NR", b)).join("+") : "";
-  return `${ctx.t("health.lock_band")} · ${[lte, nr].filter(Boolean).join(" · ")}`;
+  const lte = lock.lteBands === "all" ? read?.lteBands === null ? "" : "LTE all" : lock.lteBands.map((b) => bandLabel("LTE", b)).join("+");
+  const bands = (list: number[]) => list.map(b => bandLabel("NR", b)).join("+");
+  const nr = bands(lock.nrBands);
+  const nsa = Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : "";
+  const distinct = read?.nrNsaBands != null && nsa !== nr;
+  return `${ctx.t("health.lock_band")} · ${[lte, nr && distinct ? "SA " + nr : nr, nsa && distinct ? "NSA " + nsa : ""].filter(Boolean).join(" · ")}`;
 }
 
 /** Runtime & health: honest N/A for the temperature the firmware does not expose. */

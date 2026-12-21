@@ -100,6 +100,15 @@ describe("lockState reconciliation against what the router reports", () => {
     assert.equal(verifyLockState(lock({ mode: "band_lock", nrBands: [78] }), idleNr).status, "unknown");
   });
 
+  it("checks an LTE anchor's NR carriers against the separate NSA setting", async () => {
+    const full = await snapshot();
+    const configuration = (sa: number[], nsa: number[] | "all") => lock({ mode: "band_lock", nrBands: sa,
+      bandReadback: { lteBands: "all", nrBands: sa.length ? sa : "all", nrNsaBands: nsa, networkMode: "auto" } });
+    assert.equal(verifyLockState(configuration([41], [78]), full).status, "consistent");
+    assert.equal(verifyLockState(configuration([], [41]), full).status, "drift");
+    assert.equal(verifyLockState(configuration([], [78]), await snapshot({ noNr: true })).status, "unknown");
+  });
+
   it("takes the serving cell of a 5G SA connection as the NR cell it is, with no carrier list and no neighbour scan", async () => {
     const full = await snapshot();
     const nr = { band: 41, arfcn: 504990, pci: 211, cellId: null, tac: null, bandwidthMhz: null, rsrpDbm: -82, rsrqDb: -11, sinrDb: 20 };

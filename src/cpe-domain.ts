@@ -626,11 +626,14 @@ export function verifyLockState(
     }
   }
 
-  if (lockState.mode === "band_lock" && lockState.nrBands.length > 0) {
+  const nsa = lockState.bandReadback?.nrNsaBands;
+  if (lockState.mode === "band_lock" && (lockState.nrBands.length || Array.isArray(nsa))) {
+    // When the primary cell is LTE, an NR secondary carrier uses the NSA list.
+    const allowed = serving.rat === "LTE" && nsa != null ? nsa === "all" ? [] : nsa : lockState.nrBands;
     const servedNr = [...new Set(nrCarriers.map((c) => c.band).filter((b): b is number => b !== null))];
-    if (servedNr.length === 0) undecided = true;
-    for (const band of servedNr.filter((b) => !lockState.nrBands.includes(b))) {
-      issues.push(`NR carrier N${band} is outside the locked NR bands (${bandList("N", lockState.nrBands)})`);
+    if (servedNr.length === 0 || !allowed.length || (nsa != null && serving.band === null)) undecided = true;
+    else for (const band of servedNr.filter((b) => !allowed.includes(b))) {
+      issues.push(`NR carrier N${band} is outside the locked NR bands (${bandList("N", allowed)})`);
     }
   }
 

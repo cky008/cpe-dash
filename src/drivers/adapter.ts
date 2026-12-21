@@ -455,7 +455,7 @@ export class DriverRouterSession implements RouterSession {
           (Array.isArray(left.nrNsaBands) && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa));
         if (lteChanged || nrChanged) {
           const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
-          const state = { ...driverBandLockState(applied, left), ...configuredBands(write.check) };
+          const state = driverBandLockState(applied, left, write.check);
           ctx.partlyApplied?.({ state, saved: savedBandSetting(applied, before, true), experimental: true });
         }
       }
@@ -464,9 +464,9 @@ export class DriverRouterSession implements RouterSession {
     const previous = ctx.previousLock();
     const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") && target.networkMode === null;
     const state = widening && cellStillLocked(write.check, previous)
-      ? { ...previous, updatedAtIso: new Date().toISOString() }
-      : driverBandLockState({ ...target, lte }, before);
-    return { state: { ...state, ...configuredBands(write.check) }, experimental: true, saved };
+      ? { ...previous, ...configuredBands(write.check), updatedAtIso: new Date().toISOString() }
+      : driverBandLockState({ ...target, lte }, before, write.check);
+    return { state, experimental: true, saved };
   }
 
   /**
@@ -569,7 +569,7 @@ export class DriverRouterSession implements RouterSession {
             await this.#session.setBandLock({ ...remaining, restore }, write.check);
             verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-            return { outcome: { applied: true, lockState: { ...driverBandLockState(saved, after), ...configuredBands(write.check) } }, restored: true };
+            return { outcome: { applied: true, lockState: driverBandLockState(saved, after, write.check) }, restored: true };
           } catch (err) {
             // Only a form rejected before any command can fall back to unlocking.
             if (!(err instanceof CpeControlValidationError) || write.check.endpoints.length) throw err;
@@ -582,9 +582,7 @@ export class DriverRouterSession implements RouterSession {
         }
         await this.#session.unlockAll(write.check, restore, preserveMode ? () => false : this.#unlockMode(write));
         verifyOutcome();
-        const lockState = cells
-          ? { ...genericLockState(current.lteBands ?? watched.lteBands, Array.isArray(current.nrBands) ? current.nrBands : current.nrBands === "all" ? [] : watched.nrBands), ...configuredBands(write.check) }
-          : genericLockState("all");
+        const lockState = cells ? driverBandLockState(null, current, write.check) : genericLockState("all");
         return { outcome: { applied: true, lockState }, restored: false };
       } catch (error) {
         const left = await lockProgress(write.check, current, target, () => this.#session.lockState());
@@ -794,18 +792,14 @@ function bandLockOfSaved(saved: SavedBandSetting): DriverBandLockTarget | null {
   return result;
 }
 
-/**
- * The lock state after a driver band lock: the LTE bands it set, the NR bands it set or (left out)
- * the ones the router reported before it; `unlocked` only when neither RAT keeps a band list.
- */
-function driverBandLockState(target: DriverBandLockRequest & { lte: number[] | "all" }, before: DriverLockState | null): PersistedLockState {
-  const nr = target.nr ?? before?.nrBands ?? "all";
-  const nrBands = nr === "all" ? [] : [...nr];
-  return {
-    mode: target.lte === "all" && nrBands.length === 0 ? "unlocked" : "band_lock",
-    updatedAtIso: new Date().toISOString(),
-    lteBands: target.lte === "all" ? "all" : [...target.lte],
-    nrBands,
-    cellLock: null,
-  };
+/** A cell release has no band target. Keep the bands the module actually reported,
+ * never the serving cell's band. The separate NSA list is not a shared 5G setting. */
+function driverBandLockState(target: DriverBandLockTarget | null, before: DriverLockState | null, check: WriteCheck): PersistedLockState {
+  const evidence = configuredBands(check);
+  const read = evidence.bandReadback;
+  const lte = target?.lte ?? read?.lteBands ?? before?.lteBands ?? "all";
+  const nr = target?.nr ?? read?.nrBands ?? before?.nrBands ?? "all";
+  const state = genericLockState(lte === "all" ? "all" : [...lte], nr === "all" ? [] : [...nr]);
+  if (Array.isArray(read?.nrNsaBands) && read.nrNsaBands.length) state.mode = "band_lock";
+  return { ...state, ...evidence };
 }
