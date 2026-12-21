@@ -85,6 +85,16 @@ export function readPorts(s: string): string {
 }
 
 /** URL provides one spelling for equivalent literals, including in the offline demo. */
+/** Addresses eligible for the device selector in IP and forwarding rules. */
+export function ruleAddresses(ipv4: string, ipv6: readonly string[]): string[] {
+  const addresses = isHostIp(ipv4) ? [ipv4] : [];
+  for (const raw of ipv6) {
+    const ip = globalV6(raw);
+    if (ip) addresses.push(ip);
+  }
+  return addresses;
+}
+
 function globalV6(s: string): string | null {
   if (!/^[23][\da-f]{3}:[\da-f:]+$/i.test(s)) return null;
   try { return new URL(`http://[${s}]/`).hostname.slice(1, -1); } catch { return null; }

@@ -629,6 +629,35 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("offers only identifiable online devices when binding an address for forwarding or filtering", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const current = await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+      const host = current?.hosts.find(h => h.active && h.ipv4Address && h.macAddress);
+      assert.ok(current && host);
+      current.hosts.push(
+        { ...host, displayName: "no-address", ipv4Address: "0.0.0.0", ipv6Addresses: ["2001:invalid"], macAddress: "02:00:5E:10:01:01" },
+        { ...host, displayName: "no-id", ipv4Address: "192.168.8.89", ipv6Addresses: ["2001:db8::89"], macAddress: "" },
+        { ...host, displayName: "invalid-id", ipv4Address: "192.168.8.90", macAddress: "00:00:00:00:00:00" });
+      await signIn(page, d, PHONE);
+      const act = async (id: string) => {
+        const button = "#lanDialog [data-action=" + id + "]";
+        await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
+        await page.click(button);
+      };
+      await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('no-id')", "incomplete host is visible", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      for (const section of ["ipFilter", "portForward"]) {
+        await act(section);
+        await act("add");
+        const choices = await page.evaluate<string>("document.querySelector('#lanDialog select[name=host]').textContent");
+        assert.match(choices, /studio-mac/);
+        assert.doesNotMatch(choices, /no-id|invalid-id|no-address/);
+      }
+      await closeDialogs(page);
+    } finally { await d.close(); }
+  });
+
   it("shows a private WAN and reserved ports, starts a new forward disabled and confirms enabling it", async () => {
     const d = await world({ scenario: "security" });
     try {

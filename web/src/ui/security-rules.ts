@@ -1,6 +1,6 @@
 import type { LanChangeResponse, WriteFeature } from "../../../src/api-contract.ts";
 import { normalizeMac } from "../../../src/access-state.ts";
-import { IP_PROTOCOLS, type Forward, type DomainRule, type IpRule, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
+import { ruleAddresses, IP_PROTOCOLS, type Forward, type DomainRule, type IpRule, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
 import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
@@ -125,15 +125,21 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
 function hostChoice(ctx: AppContext, fill: (ip: string, mac: string) => void, ipv6: boolean): HTMLElement {
   const { t, store } = ctx;
   const pick = select("host", [t("lan.choose")], t("lan.choose"));
-  const hosts = (store.state.topology?.hosts ?? []).filter(h => h.active).flatMap(host =>
-    [host.ipv4Address, ...(ipv6 ? host.ipv6Addresses.filter(a => /^[23]/.test(a)) : [])].filter(Boolean).map(ip => ({ host, ip })));
+  const hosts = (store.state.topology?.hosts ?? []).flatMap(host => {
+    const mac = normalizeMac(host.macAddress);
+    // A picked address must remain bound to a device through the write. Only typed
+    // addresses are allowed to proceed without a MAC verification in the session.
+    if (!host.active || !mac) return [];
+    const addresses = ruleAddresses(host.ipv4Address, ipv6 ? host.ipv6Addresses : []);
+    return addresses.map(ip => ({ host, mac, ip }));
+  });
   hosts.forEach(({ host, ip }, i) => {
     const value = displayValue("ip", ip, ctx.privacy.isMasked("topology"));
     pick.append(h("option", { attrs: { value: String(i) } }, (visibleDeviceName(ctx, host.displayName) || t("topo.unnamed")) + " · " + value));
   });
   pick.addEventListener("change", () => {
     const selected = hosts[pick.selectedIndex - 1];
-    if (selected) fill(selected.ip, selected.host.macAddress);
+    if (selected) fill(selected.ip, selected.mac);
     pick.selectedIndex = 0;
   });
   return field(t("lan.choose"), pick);
