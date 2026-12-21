@@ -264,6 +264,50 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
   return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields } };
 }
 
+type BandEvidence = NonNullable<PersistedLockState["bandReadback"]>;
+const selections = ["lteBands", "nrBands", "nrNsaBands"] as const;
+
+/** Keep comparison evidence separate from the write verdict. Unchanged
+ * fields carry their earlier reading. For a silent submitted field only
+ * its original and requested values remain possible until read again. */
+function completeEvidence(
+  next: BandEvidence, after: DriverLockState | undefined, previous: PersistedLockState,
+  before?: DriverLockState | null, target?: DriverBandLockTarget
+): void {
+  const prior = previous.bandReadback;
+  const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
+  for (const key of selections) {
+    if (after?.[key]?.length) continue;
+    const original = before?.[key]?.length ? before[key] : prior?.[key];
+    if (!original?.length) continue;
+    next[key] = original;
+    const wanted = !target ? null : key === "lteBands" ? (target.keepLte ? null : target.lte)
+      : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
+    if (wanted != null) pending[key] = wanted;
+    else if (!before?.[key]?.length && prior?.unconfirmed?.[key]) pending[key] = prior.unconfirmed[key];
+  }
+  if (after?.networkMode == null) {
+    const original = before?.networkMode ?? prior?.networkMode;
+    if (original != null) {
+      next.networkMode = original;
+      if (target?.networkMode != null) pending.networkMode = target.networkMode;
+      else if (before?.networkMode == null && prior?.unconfirmed?.networkMode) pending.networkMode = prior.unconfirmed.networkMode;
+    }
+  }
+  if (Object.keys(pending).length) next.unconfirmed = pending;
+  else delete next.unconfirmed;
+}
+
+export function completeBandReadback(
+  check: WriteCheck, state: PersistedLockState, previous: PersistedLockState, before: DriverLockState | null,
+  target: DriverBandLockTarget
+): void {
+  const after = incomplete.get(check) ?? configuredLocks.get(check);
+  if (!state.bandReadback && !before && !previous.bandReadback) return;
+  const next = state.bandReadback ??= { lteBands: null, nrBands: null, networkMode: null };
+  completeEvidence(next, after, previous, before, target);
+}
+
 // Module commands identify the fields their readback must confirm even
 // when the very first query fails. Keep them distinct from the write result.
 const requiredCell = new WeakMap<WriteCheck, { side: "lteCell" | "nrCell"; tuned: boolean }>();
@@ -271,8 +315,10 @@ const requiredCell = new WeakMap<WriteCheck, { side: "lteCell" | "nrCell"; tuned
 export function cellReadback(check: WriteCheck, previous: PersistedLockState): Pick<PersistedLockState, "bandReadback"> {
   const { bandReadback } = configuredBands(check);
   const required = requiredCell.get(check);
-  if (!required && !previous.bandReadback?.cellFields) return bandReadback ? { bandReadback } : {};
+  const prior = previous.bandReadback;
+  if (!required && !prior) return bandReadback ? { bandReadback } : {};
   const next = bandReadback ?? { lteBands: null, nrBands: null, networkMode: null };
+  completeEvidence(next, configuredLocks.get(check), previous);
   const fields = next.cellFields ??= {};
   for (const side of ["lteCell", "nrCell"] as const) {
     const known = previous.bandReadback?.cellFields?.[side];
@@ -350,16 +396,28 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
     const now = current[key];
     if (!now?.length) continue;
     const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa;
+    const pending = saved?.unconfirmed?.[key];
+    if (pending && sameBands(pending, now, supported)) continue;
     if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
   }
-  return (!!saved || !!lock.cellLock) && current.networkMode !== null && current.networkMode !== (saved?.networkMode ?? "auto");
+  return (!!saved || !!lock.cellLock) && current.networkMode !== null &&
+    current.networkMode !== saved?.unconfirmed?.networkMode && current.networkMode !== (saved?.networkMode ?? "auto");
 }
 
-/** A cell command also reads back independent band and mode selections.
- * Compare those settings with the last lock before merging the two watches. */
-export function cellLockReplacedBands(check: WriteCheck, previous: PersistedLockState): boolean {
+/** A single-slot modem releases its previous selection when the RAT
+ * changes. A dual-slot modem may keep it. Only a positive release can
+ * forget a watched side. A different target belongs to the owner. */
+export function cellLockChanges(
+  check: WriteCheck, previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], rat: "LTE" | "NR"
+): { previousChanged?: true; clearedCells?: ("LTE" | "NR")[] } {
   const read = configuredLocks.get(check);
-  return previous.mode !== "unlocked" && !!read && bandsEdited(previous, read);
+  if (!read || previous.mode === "unlocked") return {};
+  const other = rat === "NR" ? "LTE" : "NR";
+  const peer = other === "LTE" ? read.lteCell : read.nrCell;
+  const earlier = [previous.cellLock, guarded?.[other], guarded?.retained, guarded?.retainedPeer]
+    .find(c => c?.rat === other);
+  const changes = bandsEdited(previous, read) || (earlier && peer?.locked && comparePeer(earlier, read) === false);
+  return { ...(changes ? { previousChanged: true } : {}), ...(earlier && peer?.locked === false ? { clearedCells: [other] } : {}) };
 }
 
 /** A replacement can be visible even when the next command is ignored or
@@ -367,10 +425,10 @@ export function cellLockReplacedBands(check: WriteCheck, previous: PersistedLock
  * Missing readings alone cannot retire a watch. */
 export function recordDriverEdit(
   previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], reading: DriverLockState | WriteCheck | null,
-  observedRelease: UnlockContext["observedRelease"]
+  observedRelease: UnlockContext["observedRelease"], submitted?: DriverBandLockTarget
 ): PersistedLockState | undefined {
   if (!reading || previous.mode === "unlocked") return;
-  const current = "endpoints" in reading ? configuredLocks.get(reading) : reading;
+  const current = "endpoints" in reading ? (incomplete.get(reading) ?? configuredLocks.get(reading)) : reading;
   if (!current) return;
   const targets = [previous.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer];
   const replaced = targets.some(target => {
@@ -381,7 +439,15 @@ export function recordDriverEdit(
     if (!cell.locked) return true;
     return comparePeer(target, current) === false;
   });
-  if (!replaced && !bandsEdited(previous, current)) return;
+  // A setting left out of the command may be legible for the first
+  // time after the write. It must not be adopted as our own restriction.
+  const untouched = submitted ? {
+    ...current,
+    ...(!submitted.keepLte ? { lteBands: null } : {}),
+    ...(submitted.nr !== null ? { nrBands: null, nrNsaBands: null } : {}),
+    ...(submitted.networkMode !== null ? { networkMode: null } : {}),
+  } : current;
+  if (!replaced && !bandsEdited(previous, untouched)) return;
   const lte = current.lteBands ?? "all";
   const nr = current.nrBands;
   const state = genericLockState(lte, Array.isArray(nr) ? nr : []);

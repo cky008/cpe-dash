@@ -372,6 +372,14 @@ export interface PersistedLockState {
     nrBands: number[] | "all" | null;
     nrNsaBands?: number[] | "all" | null;
     networkMode: DriverNetworkMode | null;
+    /** A submitted field whose post-write query was silent. A fresh
+     * reading may confirm the target or leave the original in place. */
+    unconfirmed?: {
+      lteBands?: number[] | "all";
+      nrBands?: number[] | "all";
+      nrNsaBands?: number[] | "all";
+      networkMode?: DriverNetworkMode;
+    };
     /** Fields reported during the watch or required by the cell command. Missing data cannot confirm an unchanged lock. */
     cellFields?: Partial<Record<"lteCell" | "nrCell", ("arfcn" | "pci" | "band" | "scsKhz")[]>>;
   };

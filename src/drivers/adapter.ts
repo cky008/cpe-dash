@@ -64,7 +64,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, cellLockReplacedBands, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -442,8 +442,8 @@ export class DriverRouterSession implements RouterSession {
     const before = await this.#session.lockState().catch((): DriverLockState | null => null);
     const previous = ctx.previousLock();
     const watched = ctx.guardedCells?.(previous.updatedAtIso);
-    const edited = recordDriverEdit(previous, watched, before, ctx.observedRelease);
-    const changed = edited ? { previousChanged: true as const } : {};
+    let edited = recordDriverEdit(previous, watched, before, ctx.observedRelease);
+    const changed: { previousChanged?: true } = edited ? { previousChanged: true } : {};
     // The bands a command leaves out are the router's to keep: unread, they would be overwritten with a guess
     // (a list of none is no reading either: written back, it would leave the router no LTE band at all)
     const lteRead = before?.lteBands ?? null;
@@ -456,7 +456,7 @@ export class DriverRouterSession implements RouterSession {
     const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode };
     const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") &&
       (target.networkMode === null || target.networkMode === "auto");
-    const pending = changed.previousChanged ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
+    let pending = changed.previousChanged ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
     if (!widening && ((pending && !saved && !previous.cellLock) ||
         (target.networkMode !== null && before?.networkMode == null && before?.supportedNrNsa !== undefined))) {
       throw new CpeControlValidationError("Cannot confirm the current radio settings before changing the lock. Nothing was written.");
@@ -465,7 +465,9 @@ export class DriverRouterSession implements RouterSession {
       // A repeated "all bands" command need not have released the mode.
       if (guardedBands.networkMode) bands.mode = "band_lock";
       const kept = retainedCellLock(write.check, previous, before, watched);
-      return kept ? { ...kept, separateBandLock: true, lteBands: bands.lteBands, nrBands: bands.nrBands } : bands;
+      const state = kept ? { ...kept, separateBandLock: true as const, lteBands: bands.lteBands, nrBands: bands.nrBands } : bands;
+      completeBandReadback(write.check, state, previous, before, requested);
+      return state;
     };
     const retainedAfterEdit = (state: PersistedLockState) => {
       if (!edited || !state.cellLock) return {};
@@ -500,8 +502,13 @@ export class DriverRouterSession implements RouterSession {
       if (partial) ctx.partlyApplied?.(partial);
       throw error;
     }
+    edited ??= recordDriverEdit(previous, watched, write.check, ctx.observedRelease, requested);
+    if (edited) {
+      changed.previousChanged = true;
+      pending = undefined;
+    }
     const matched = write.check.readback === "match";
-    if (!matched && before) {
+    if (before && (write.check.readback === "mismatch" || (widening && !matched))) {
       const partial = progress(partialBands(write.check, before, requested));
       if (partial) return partial;
       if (ignoredBands(write.check, before, requested)) {
@@ -550,18 +557,18 @@ export class DriverRouterSession implements RouterSession {
 
   async #applyCellLock(command: CellLockCommand, write: WriteContext, previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], observedRelease: LockContext["observedRelease"]): Promise<LockOutcome> {
     const outcome = (state: PersistedLockState): LockOutcome => {
-      const changed = cellLockReplacedBands(write.check, previous);
       if (write.check.readback === "mismatch") {
         const edited = recordDriverEdit(previous, guarded, write.check, observedRelease);
         return { state: edited ?? previous, experimental: true, unchanged: true, ...(edited ? { previousChanged: true } : {}) };
       }
-      if (!changed) Object.assign(state, cellReadback(write.check, previous));
-      if (!changed && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {
+      const changes = cellLockChanges(write.check, previous, guarded, state.cellLock!.rat);
+      Object.assign(state, cellReadback(write.check, previous));
+      if (!changes.previousChanged && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {
         state.separateBandLock = true;
         state.lteBands = previous.lteBands;
         state.nrBands = previous.nrBands;
       }
-      return { state, experimental: true, ...(changed ? { previousChanged: true } : {}) };
+      return { state, experimental: true, ...changes };
     };
     if (command.more && command.more.length > 0) {
       const targets = readDriverCellLockTargets(command, ROUTER_FAMILY_FACTS[this.family]);

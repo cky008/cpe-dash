@@ -67,6 +67,8 @@ You have three recovery options, from fastest to slowest:
 
 For an experimental cell lock on its own, FengSui asks the router to release the watched cells and keep the band selection and network mode. Some routers can only clear a 5G cell by resetting the bands too. When that could erase a separate selection, FengSui stops and alerts you. Check the router locally. Combining band and cell changes during the same watch can require a full unlock.
 
+Some modems lock only one radio at a time. If you lock 4G and then 5G, FengSui watches only 5G once the router confirms the 4G release. It watches both when both remain locked. If a reading was missing after the write, FengSui checks it again before recovery. It keeps a different selection you made in the meantime.
+
 Some ZTE zWRT recovery commands reset all bands. If that could erase a separate 5G NSA restriction, FengSui stops the automatic recovery and alerts you to check the bands on the router.
 
 On OpenWrt, a rollback tries to restore the previous settings for a combined change. If you later release a restriction separately and the router confirms the full change, it stays released. For example, lock both 4G and 5G bands, then release 4G. A subsequent 5G rollback leaves 4G unrestricted. Check the router admin page if a reading is incomplete or a release fails.

@@ -2063,6 +2063,228 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   }
 
+  for (const [command, key] of [
+    ["lte_band", "lteBand"], ["nr5g_band", "nrBand"], ["nsa_nr5g_band", "nsaBand"], ["mode_pref", "modePref"],
+  ] as const) {
+    for (const stage of ["other", "cell", "both", "edit", "same"] as const) {
+      it(`carries forward an unanswered ${command} query after a ${stage} lock`, async () => {
+        let skip = 0;
+        const fx = runtimeFixture({ refuseCommand: s => s === `AT+QNWPREFCFG="${command}"` && skip > 0 && --skip === 0 });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          fx.state.modePref = "LTE";
+          const snapshot = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref];
+          const original = snapshot();
+          const isNr = key === "nrBand" || key === "nsaBand";
+          const fields = key === "modePref" ? { lteBands: [3], networkMode: "08" as const } :
+            { lteBands: [3], nrBands: [78] };
+          const other = key === "lteBand" ? { nrBands: [78] } : { lteBands: [3] };
+          if (stage === "cell") await controls.lockCell(firstLte);
+          skip = stage === "cell" ? 1 : 2;
+          const lock = stage === "cell" ? await controls.lockCell(firstNr) :
+            await controls.lockBands(stage === "other" ? other : fields);
+          assert.equal(skip, 0);
+          if (stage === "edit" || stage === "same") {
+            fx.state[key] = stage === "edit" ? (isNr ? "41" : key === "lteBand" ? "7" : "AUTO") :
+              (key === "nrBand" ? "41:78" : key === "nsaBand" ? "28:78" : key === "lteBand" ? "1:3:7" : "LTE");
+          }
+          const current = snapshot();
+          await net.downAfter(lock, 3);
+          if (stage === "edit") {
+            assert.equal(net.rolledBack(), "");
+            assert.deepEqual(snapshot(), current);
+          } else {
+            assert.ok(net.rolledBack());
+            assert.deepEqual(snapshot(), original);
+            assert.deepEqual([fx.state.lock4g, fx.state.lock5g], ["0", "0"]);
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const nsa of [true, false]) {
+    it(`observes a late owner edit to the independent ${nsa ? "NSA" : "SA"} choice after a successful LTE write`, async () => {
+      let blind = false;
+      const read = `AT+QNWPREFCFG="${nsa ? "nsa_nr5g_band" : "nr5g_band"}"`;
+      const fx = runtimeFixture({ refuseCommand: s => {
+        if (!blind || s !== read) return false;
+        blind = false;
+        return true;
+      } });
+      try {
+        const net = safetyNet(fx);
+        await fx.core.controls.lockBands({ nrBands: [78] });
+        if (nsa) fx.state.nsaBand = "28";
+        else fx.state.nrBand = "41";
+        const prior = [fx.state.nrBand, fx.state.nsaBand];
+        blind = true;
+        const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+        assert.equal(blind, false);
+        assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+        await net.downAfter(lock, 3);
+        assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], prior);
+        assert.equal(fx.state.lteBand, "1:3:7");
+        assert.ok(net.rolledBack());
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  const firstLte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+  const firstNr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+  const fibocomFixture = { brand: "fibocom", qmodem: true, ati: "Fibocom Wireless Inc.\nFM160-EAU\n\nOK\n" } as const;
+  for (const rat of ["LTE", "NR"] as const) {
+    for (const fibocom of [false, true]) {
+      it(`merges only the remaining cell after a ${rat} lock on ${fibocom ? "Fibocom" : "Quectel"}`, async () => {
+        const fx = runtimeFixture(fibocom ? fibocomFixture : {});
+        try {
+          fx.state.dial.up = false;
+          const net = safetyNet(fx);
+          await fx.core.controls.lockCell(rat === "LTE" ? firstLte : firstNr);
+          const lock = await fx.core.controls.lockCell(rat === "LTE" ? firstNr : firstLte);
+          const watch = fx.stateStore.getState().selfHealLockWatch;
+          assert.equal(!!watch?.guardedCells?.[rat], !fibocom);
+          await net.downAfter(lock, 3);
+          assert.ok(net.rolledBack());
+          if (fibocom) assert.equal(fx.state.fibocomCellLock, "0");
+          else assert.deepEqual([fx.state.lock4g, fx.state.lock5g], ["0", "0"]);
+        } finally { await fx.cleanup(); }
+      });
+
+      for (const manual of [true, false]) {
+        it(`keeps new ${rat} proof requirements after a manual band edit (Fibocom ${fibocom}, manual release ${manual})`, async () => {
+          const read = fibocom ? "AT+GTCELLLOCK?" : `AT+QNWLOCK="common/${rat === "LTE" ? 4 : 5}g"`;
+          const clear = fibocom ? "AT+GTCELLLOCK=0" : `${read},0`;
+          let blind = false, clearing = 0;
+          const fx = runtimeFixture({ ...(fibocom ? fibocomFixture : {}), refuseCommand: s => {
+            if (s === clear) clearing++;
+            return blind && (s === read || (manual && s === clear));
+          } });
+          try {
+            fx.state.dial.up = false;
+            const net = safetyNet(fx);
+            const { controls } = fx.core;
+            await controls.lockBands({ lteBands: [3] });
+            if (fibocom) fx.state.fibocomAct = "17,6,2,101,541,578";
+            else fx.state.lteBand = "7";
+            blind = true;
+            const lock = await controls.lockCell(rat === "LTE" ? firstLte : firstNr);
+            assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+            const key = fibocom ? "fibocomCellLock" : rat === "LTE" ? "lock4g" : "lock5g";
+            fx.state[key] = fx.state[key].replace("211", "209").replace("142", "139");
+            const current = fx.state[key];
+            if (manual) {
+              const result = await controls.unlockAllLocks().catch(() => null);
+              assert.notEqual(result?.mode, "unlocked");
+              assert.notEqual(fx.applied.at(-1)?.check?.readback, "match");
+            } else {
+              await net.downAfter(lock, 3);
+              assert.equal(clearing, 0);
+              assert.equal(net.rolledBack(), "");
+            }
+            assert.equal(fx.state[key], current);
+          } finally { await fx.cleanup(); }
+        });
+      }
+    }
+
+    for (const changed of ["edit", "clear"] as const) {
+      for (const action of ["another cell", "bands"] as const) {
+        it(`retires the observed ${rat} ${changed} across a successful lock of ${action}`, async () => {
+          const field = rat === "LTE" ? "lock4g" : "lock5g";
+          const read = `AT+QNWLOCK="common/${rat === "LTE" ? 4 : 5}g"`;
+          let blind = false;
+          const fx = runtimeFixture({ refuseCommand: s => {
+            if (!blind || s !== read) return false;
+            blind = false;
+            return true;
+          } });
+          try {
+            const net = safetyNet(fx);
+            const { controls } = fx.core;
+            await controls.lockCell(rat === "LTE" ? firstLte : firstNr);
+            const original = fx.state[field];
+            fx.state[field] = changed === "clear" ? "0" : original.replace("211", "209").replace("142", "139");
+            blind = action === "bands";
+            const lock = action === "bands" ? await controls.lockBands({ lteBands: [3] }) :
+              await controls.lockCell(rat === "LTE" ? firstNr : firstLte);
+            assert.equal(blind, false);
+            assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+            fx.state[field] = original;
+            await net.downAfter(lock, 3);
+            assert.equal(fx.state[field], original);
+            assert.equal(net.rolledBack(), "");
+          } finally { await fx.cleanup(); }
+        });
+      }
+    }
+  }
+
+  for (const family of ["fiberhome", "pinsu"] as const) {
+    for (const rat of ["LTE", "NR"] as const) {
+      it(`merges only the remaining cell on ${family} after switching from ${rat}`, async () => {
+        const fixture = family === "fiberhome"
+          ? { router: fiberhomeRouter({ header: null }), url: FIBERHOME_URL, password: FIBERHOME_PASSWORD }
+          : { router: pinsuRouter(), url: PINSU_URL, password: PINSU_PASSWORD };
+        const fx = runtimeFixture({ family, fetchImpl: fixture.router.mock.fetchImpl, url: fixture.url, username: "admin", password: fixture.password });
+        try {
+          safetyNet(fx);
+          const { controls } = fx.core;
+          await controls.lockCell(rat === "LTE" ? firstLte : firstNr);
+          const lock = await controls.lockCell(rat === "LTE" ? firstNr : firstLte);
+          assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.guardedCells?.[rat], undefined);
+          const rollback = await controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true);
+          assert.equal(rollback.applied, true);
+          assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const field of ["lte_band", "nr5g_band", "nsa_nr5g_band", "mode_pref"] as const) {
+    for (const recovery of ["confirmed", "edited", "missing"] as const) {
+      it(`accounts for a submitted ${field} choice after restart (${recovery})`, async () => {
+        const dir = tempDir("fengsui-reading-");
+        const query = `AT+QNWPREFCFG="${field}"`;
+        let remaining = 2;
+        let fx = runtimeFixture({ dir, refuseCommand: s => s === query && --remaining === 0 });
+        let clock = Date.now();
+        const recoveryService = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+          lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+        let heal = recoveryService();
+        try {
+          fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+          fx.state.modePref = "LTE";
+          const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78], networkMode: "08" });
+          const { lteBand, nrBand, nsaBand, modePref, nrDisableMode } = fx.state;
+          assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = runtimeFixture({ dir, refuseCommand: s => recovery === "missing" && s === query });
+          Object.assign(fx.state, { lteBand, nrBand, nsaBand, modePref, nrDisableMode, serving: "none" });
+          if (recovery === "edited") {
+            if (field === "lte_band") fx.state.lteBand = "7";
+            if (field === "nr5g_band") fx.state.nrBand = "41";
+            if (field === "nsa_nr5g_band") fx.state.nsaBand = "28";
+            if (field === "mode_pref") fx.state.modePref = "AUTO";
+          }
+          const snapshot = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref];
+          const before = snapshot();
+          const snap = await fx.core.monitor.refreshTelemetry();
+          assert.ok(snap);
+          heal = recoveryService();
+          heal.start();
+          clock = Date.parse(lock.updatedAtIso) + 3 * 60_000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          assert.deepEqual(snapshot(), recovery === "confirmed" ? ["1:3:7", "41:78", "28:78", "LTE"] : before);
+          if (recovery !== "confirmed") assert.equal(fx.state.executedCommands.some(s => /^AT\+QNWPREFCFG="\w+",/.test(s)), false);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const released of ["LTE", "NR", "mode"] as const) {
     for (const next of ["stop", "relock", "together"] as const) {
       it(`preserves the confirmed ${released} release during an independent rollback (${next})`, async () => {
