@@ -7,7 +7,7 @@ import { type WriteCheck, settleAccepted, settleCheck } from "../../device-acces
 import { type BatteryStatus, type SimCardStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { bandLockOf, bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands, maskOrListToBands } from "../bands.ts";
+import { bandLockOf, bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands, maskOrListToBands, spacingOf } from "../bands.ts";
 import { hexToBands } from "../../band-mask.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { emptyUssd, settleUssd } from "../../protocols/ussd.ts";
@@ -819,7 +819,7 @@ function packedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
   const arfcn = intOf(packed[1]);
   if (arfcn === null || arfcn < 0) return null;
   if (unlockedChannel(arfcn)) return { locked: false };
-  return { locked: true, pci: pciOf(packed[0], "NR"), arfcn, band: bandOf(packed[2]) };
+  return { locked: true, pci: pciOf(packed[0], "NR"), arfcn, band: bandOf(packed[2]), scsKhz: spacingOf(packed[3]) };
 }
 
 function mergedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
@@ -827,7 +827,8 @@ function mergedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
   const arfcn = intOf(raw["Z5g_lockcell_arfcn"]);
   if (arfcn === null || arfcn < 0) return null;
   if (unlockedChannel(arfcn)) return { locked: false };
-  return { locked: true, pci: pciOf(raw["Z5g_lockcell_pci"], "NR"), arfcn, band: bandOf(raw["Z5g_lockcell_band"]) };
+  return { locked: true, pci: pciOf(raw["Z5g_lockcell_pci"], "NR"), arfcn, band: bandOf(raw["Z5g_lockcell_band"]),
+    ...("Z5g_lockcell_scs" in raw && { scsKhz: spacingOf(raw["Z5g_lockcell_scs"]) }) };
 }
 
 /**
@@ -1080,7 +1081,9 @@ class ZteGoformSession implements DriverSessionHandle {
     const form = zteCellForm(this.#branch, checked);
     await this.#ensureDeveloperMode(check);
     await this.#post(check, form.goformId, form.fields);
-    settleCellLock(check, checked, await this.lockState().catch(() => null));
+    // LOCK_KEYS supplies band but not spacing for the merged form.
+    const expected = checked.rat === "LTE" ? "pair" : this.#branch === 2 ? "band" : "tuned";
+    settleCellLock(check, checked, await this.lockState().catch(() => null), expected);
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {

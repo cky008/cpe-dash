@@ -402,10 +402,10 @@ describe("zte-goform: locks", () => {
   it("reads an MC888's NR cell lock from the fields it locks with", () => {
     // The merged firmware locks with Z5g_lockcell_* (notes library A, its read-back package C names them); the packed field may stay as it was
     const raw = { nr5g_cell_lock: "0,0,0,0", Z5g_lockcell_pci: "142", Z5g_lockcell_arfcn: "650000", Z5g_lockcell_band: "78", Z5g_lockcell_scs: "30" };
-    assert.deepEqual(parseZteLockState(raw, 2).nrCell, { locked: true, pci: 142, arfcn: 650000, band: 78 });
+    assert.deepEqual(parseZteLockState(raw, 2).nrCell, { locked: true, pci: 142, arfcn: 650000, band: 78, scsKhz: 30 });
     assert.deepEqual(parseZteLockState({ ...raw, Z5g_lockcell_arfcn: "0" }, 2).nrCell, { locked: false });
     // Without those fields, the packed one
-    assert.deepEqual(parseZteLockState({ nr5g_cell_lock: "142,650000,78,30" }, 2).nrCell, { locked: true, pci: 142, arfcn: 650000, band: 78 });
+    assert.deepEqual(parseZteLockState({ nr5g_cell_lock: "142,650000,78,30" }, 2).nrCell, { locked: true, pci: 142, arfcn: 650000, band: 78, scsKhz: 30 });
     // The standard firmware's packed field first, as before
     assert.deepEqual(parseZteLockState(raw, 1).nrCell, { locked: false });
   });

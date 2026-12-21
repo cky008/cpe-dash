@@ -1619,7 +1619,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     }
   }
 
-  for (const change of ["first identifier", "missing model", "missing both", "missing identifier", "replacement", "missing info transport", "missing model transport"] as const) {
+  for (const change of ["first identifier", "missing model", "missing both", "missing identifier", "replacement", "missing info transport", "missing model transport", "missing model HTTP", "missing info HTTP"] as const) {
     it(`rechecks nickname ownership after the write preflight reports a ${change}`, async () => {
       let refuse = true;
       let changed = false;
@@ -1627,6 +1627,8 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       const { stack, cpe, close } = await startAccessStack({}, true, p => {
         if (p === nicknamePath && refuse) return { cpeError: "100002" };
         if (p === hostListPath) return hostList({ ...labelRow, ActualName: actual });
+        if (p === "/api/device/basic_information" && changed && change === "missing model HTTP") return { httpStatus: 404 };
+        if (p === "/api/device/information" && changed && change === "missing info HTTP") return { httpStatus: 503 };
         if (p === "/api/device/basic_information" && changed) return change === "missing model transport" ? "transport" : { body: "<response/>" };
         if (p === "/api/device/information") {
           if (changed && change === "missing info transport") return "transport";

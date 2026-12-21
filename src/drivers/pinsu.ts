@@ -3,7 +3,7 @@ import { CpeAnswerFormatError, CpeApiError } from "../session-errors.ts";
 import { SectionUnavailableError } from "../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../device-access.ts";
 import type { WcdmaSignal } from "../cpe-domain.ts";
-import { checkCellLock, checkLockBands } from "./bands.ts";
+import { checkCellLock, checkLockBands, spacingOf } from "./bands.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverSessionClosedError, hmacMd5Hex, loginLocked, loginUnplaced, wrongPassword } from "./login.ts";
 import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
@@ -241,7 +241,7 @@ function cellOf(parts: string[] | undefined, rat: "LTE" | "NR"): CellLockState |
     return empty ? { locked: false } : null;
   }
   if (arfcn === 0) return { locked: false };
-  return { locked: true, arfcn, pci, band: rat === "NR" ? bandOf(parts[2]) : null };
+  return { locked: true, arfcn, pci, band: rat === "NR" ? bandOf(parts[2]) : null, ...(rat === "NR" && { scsKhz: spacingOf(parts[3]) }) };
 }
 
 export function parsePinsuLockState(raw: Record<string, unknown>): DriverLockState {
@@ -372,7 +372,7 @@ class PinsuSession implements DriverSessionHandle {
         mnet_cell_lock_type: "1",
       });
     }
-    settleCellLock(check, t, await this.lockState().catch(() => null));
+    settleCellLock(check, t, await this.lockState().catch(() => null), t.rat === "NR" ? "tuned" : "pair");
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {

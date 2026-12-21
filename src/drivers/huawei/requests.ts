@@ -126,6 +126,13 @@ export function parseWifi7DbhoJson(rawJson: string): { mloEnable: boolean; dbhoE
   return { mloEnable: mlo, dbhoEnable: dbho };
 }
 
+interface TelemetryOptions {
+  includeSmsCounters?: boolean;
+  tolerant?: boolean;
+  /** A poll that fails still names the model that answered it (say, a router replaced by one the strict reads do not fit). */
+  onFailedPollModel?: (model: string | null, softwareVersion: string | null, identifier?: string) => void;
+}
+
 /**
  * Fetch a complete, JSON-serializable 5G/4G RF + 3CA + 256QAM MCS + MIMO + Dual-Stack WAN + Dual-Period Traffic
  * snapshot within a single ephemeral CPE session (~130–220ms). With `includeSmsCounters`, the SMS
@@ -136,12 +143,25 @@ export function parseWifi7DbhoJson(rawJson: string): { mloEnable: boolean; dbhoE
  */
 export async function fetchGlobalTelemetry(
   session: EphemeralCpeSession,
-  options: {
-    includeSmsCounters?: boolean;
-    tolerant?: boolean;
-    /** A poll that fails still names the model that answered it (say, a router replaced by one the strict reads do not fit). */
-    onFailedPollModel?: (model: string | null, softwareVersion: string | null, identifier?: string) => void;
-  } = {}
+  options: TelemetryOptions = {}
+): Promise<GlobalTelemetrySnapshot> {
+  // The two answers that name the model, kept apart (in place: every GET still goes out in this order)
+  const naming: Array<Promise<string>> = [];
+  try {
+    return await collectTelemetry(session, options, naming);
+  } catch (err) {
+    // Whatever failed, the router may have named its model: wait for those two answers (nothing more is sent)
+    if (options.onFailedPollModel) {
+      const [info = "", basic = ""] = await Promise.all(naming.map((answer) => answer.catch(() => "")));
+      const named = routerModelIn(info, basic);
+      options.onFailedPollModel(named?.model ?? null, named?.softwareVersion ?? null, getXmlTag(info, "Imei")?.trim() || undefined);
+    }
+    throw err;
+  }
+}
+
+async function collectTelemetry(
+  session: EphemeralCpeSession, options: TelemetryOptions, naming: Array<Promise<string>>
 ): Promise<GlobalTelemetrySnapshot> {
   // `tolerant` (a model nobody verified): a core part the router answers with an error code is left
   // out and listed in `unavailable`, so one odd endpoint never costs the rest of the poll
@@ -156,13 +176,11 @@ export async function fetchGlobalTelemetry(
       return "";
     }
   };
-  // The two answers that name the model, kept apart (in place: every GET still goes out in this order)
-  const naming: Array<Promise<string>> = [];
   const names = (answer: Promise<string>): Promise<string> => {
     naming.push(answer);
     return answer;
   };
-  const reads = Promise.all([
+  const answers = await Promise.all([
     part("signal", "/api/device/signal"),
     optionalGet(session, "/api/device/seccellinfo"),
     optionalGet(session, "/api/device/ri"),
@@ -177,18 +195,6 @@ export async function fetchGlobalTelemetry(
     optionalGet(session, "/api/monitoring/start_date"),
     options.includeSmsCounters ? optionalGet(session, "/api/sms/sms-count") : Promise.resolve(""),
   ]);
-  let answers: Awaited<typeof reads>;
-  try {
-    answers = await reads;
-  } catch (err) {
-    // Whatever failed, the router may have named its model: wait for those two answers (nothing more is sent)
-    if (options.onFailedPollModel) {
-      const [info = "", basic = ""] = await Promise.all(naming.map((answer) => answer.catch(() => "")));
-      const named = routerModelIn(info, basic);
-      options.onFailedPollModel(named?.model ?? null, named?.softwareVersion ?? null, getXmlTag(info, "Imei")?.trim() || undefined);
-    }
-    throw err;
-  }
   const [
     signalXml,
     secCellXml,
@@ -425,10 +431,17 @@ export function hilinkRouterStatus(statusXml: string, pinXml = ""): RouterStatus
  * anything. Keep the identifier inside the session for an active rollback's target check.
  * Router error codes are tolerated, a broken session is not.
  */
-export async function readRouterIdentity(session: EphemeralCpeSession) {
-  const info = await optionalGet(session, "/api/device/information");
-  const reported = routerModelIn(info, "") ?? routerModelIn("", await optionalGet(session, "/api/device/basic_information"));
-  return { reported, imei: getXmlTag(info, "Imei")?.trim() || null, wan: getXmlTag(info, "WanIPAddress") ?? "" };
+export async function readRouterIdentity(session: EphemeralCpeSession, onIncomplete?: (imei: string | null) => void) {
+  let imei: string | null = null;
+  try {
+    const info = await optionalGet(session, "/api/device/information");
+    imei = getXmlTag(info, "Imei")?.trim() || null;
+    const reported = routerModelIn(info, "") ?? routerModelIn("", await optionalGet(session, "/api/device/basic_information"));
+    return { reported, imei, wan: getXmlTag(info, "WanIPAddress") ?? "" };
+  } catch (error) {
+    onIncomplete?.(imei);
+    throw error;
+  }
 }
 
 /** The model and firmware `device/information` names, else the model `device/basic_information` names. */

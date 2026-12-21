@@ -2,7 +2,7 @@ import { PartialRollbackConflict } from "./control-error.ts";
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
 import { reportedWan } from "./router-status.ts";
-import { LOCK_SETTLE_MS, confirmLteMaskRelease, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
+import { LOCK_SETTLE_MS, bandsAfterReleases, confirmLteMaskRelease, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { runAsActor } from "./audit-log.ts";
@@ -461,10 +461,12 @@ export class WanSelfHeal {
         }
       }
       // Mixed kinds, or nothing saved: every lock comes off ("band"); two cell locks: the cell locks only
-      const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
+      const narrowed = change.cell && change.releasedBands ? bandsAfterReleases(prior, change.releasedBands) : undefined;
+      const cellsOnly = retainedCell || (narrowed && !Object.keys(narrowed).length);
+      const merged = !cellsOnly && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore: afterReleases(restore, change.releasedBands, change.guardedBands), kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: change.guardedBands });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore: afterReleases(restore, change.releasedBands, change.guardedBands), kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: narrowed ?? change.guardedBands });
       return;
     }
     if (change.widensOnly) {

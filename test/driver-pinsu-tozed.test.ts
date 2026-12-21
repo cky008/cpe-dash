@@ -132,7 +132,7 @@ describe("pinsu: readings and locks", () => {
     assert.deepEqual(state.lteBands, [1, 3]);
     assert.equal(state.nrBands, "all");
     assert.deepEqual(state.lteCell, { locked: true, arfcn: 300, pci: 211, band: null });
-    assert.deepEqual(state.nrCell, { locked: true, arfcn: 650000, pci: 142, band: 78 });
+    assert.deepEqual(state.nrCell, { locked: true, arfcn: 650000, pci: 142, band: 78, scsKhz: 30 });
     assert.equal(state.networkMode, "nr_sa");
     assert.deepEqual(state.supportedNr, [78]);
     const open = parsePinsuLockState({ mnet_band_lock_type: "lock,odd", mnet_cell_lock_info: "lte,,;nr5g,,,," });

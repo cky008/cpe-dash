@@ -41,6 +41,8 @@ export interface PersistedRuntimeState {
   latestSettings: RouterSettingsSnapshot | null;
   accessTimers: AccessTimerState;
   localNicknames: LocalNickname[];
+  /** Connection/model hashes that have supplied a hardware identifier, even if a later poll omitted it. */
+  identifiedRouters: string[];
   latestAccessControl: AccessControlSnapshot | null;
   /** A verified write may arrive before the first full access snapshot. */
   pendingFirewall: FirewallJournal | null;
@@ -167,6 +169,18 @@ export function guardedCellsFor(watch: SelfHealLockWatchState | null, at: string
 /** How many generic write results the state keeps (the device report shows them). */
 export const MAX_GENERIC_WRITES = 20;
 
+export const MAX_IDENTIFIED_ROUTERS = 512;
+
+function identifiedRouters(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const keys = new Set<string>();
+  for (const key of value) {
+    if (typeof key === "string" && /^[a-f0-9]{64}$/.test(key)) keys.add(key);
+    if (keys.size >= MAX_IDENTIFIED_ROUTERS) break;
+  }
+  return [...keys];
+}
+
 function createDefaultState(): PersistedRuntimeState {
   return {
     schemaVersion: 1,
@@ -193,6 +207,7 @@ function createDefaultState(): PersistedRuntimeState {
     latestSettings: null,
     accessTimers: { jobs: [], starts: [] },
     localNicknames: [],
+    identifiedRouters: [],
     latestAccessControl: null,
     pendingFirewall: null,
     recentAlerts: [],
@@ -288,6 +303,7 @@ export class EncryptedStateStore {
         latestTelemetry: upgradeTelemetry(loaded.latestTelemetry ?? null),
         accessTimers: restoreAccessTimers(loaded.accessTimers),
         localNicknames: restoreLocalNicknames(loaded.localNicknames),
+        identifiedRouters: identifiedRouters(loaded.identifiedRouters),
         latestTopology: upgradeTopology(loaded.latestTopology ?? null),
         deviceProbe: isDeviceProbeResult(loaded.deviceProbe) ? loaded.deviceProbe : null,
         knownLoginScheme: KNOWN_LOGIN_SCHEMES.has(loaded.knownLoginScheme) ? (loaded.knownLoginScheme ?? null) : null,

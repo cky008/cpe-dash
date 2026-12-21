@@ -174,8 +174,12 @@ export class HilinkRouterSession implements RouterSession {
     return this.#session;
   }
 
+  #readIdentity() {
+    return readRouterIdentity(this.#session, (imei) => this.#ctx.noteRouterModel(null, null, imei ?? undefined, true));
+  }
+
   async readModel() {
-    const { reported, imei } = await readRouterIdentity(this.#session);
+    const { reported, imei } = await this.#readIdentity();
     if (!reported) this.#ctx.noteRouterModel(null, null, imei ?? "", true);
     return reported ? { ...reported, variant: null, ...(imei && { identifier: imei }) } : null;
   }
@@ -278,7 +282,7 @@ export class HilinkRouterSession implements RouterSession {
     // Check this session before using an experimental write or a saved draft.
     const expected = this.#ctx.device.current?.model;
     const modem = this.#ctx.observedModem?.() ?? this.#ctx.latestTelemetry()?.device.imei;
-    const identity = await readRouterIdentity(this.#session);
+    const identity = await this.#readIdentity();
     this.#observeIdentity(identity);
     const { reported, imei, wan } = identity;
     if (!reported || (modem && !imei) || this.#ctx.accessObservation?.() === null) throw new RouterIdentityUnavailableError();
@@ -1033,7 +1037,7 @@ export class HilinkRouterSession implements RouterSession {
     if (skipped) return { outcome: { applied: false, skipped }, restored: false };
     return await checkedRollback(request, write.check, (verify) => this.#session.withFirstPostCheck(verify, async () => {
       if (write.generic && request.checkIdentity) {
-        const identity = await readRouterIdentity(this.#session);
+        const identity = await this.#readIdentity();
         // Decide against the original watch before notifying other consumers.
         const reason = request.checkIdentity(identity.reported?.model ?? null, identity.imei);
         this.#observeIdentity(identity);

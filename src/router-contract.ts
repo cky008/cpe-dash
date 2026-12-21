@@ -124,6 +124,8 @@ export interface UnlockContext {
 }
 
 export interface LockOutcome {
+  /** Independent releases confirmed by this or a later reading. */
+  releasedBands?: GuardedBands;
   /** No new restrictive setting compared with the pre-write reading. */
   widensOnly?: true;
   /** A mismatch confirmed that the router kept the old selection. Leave its existing watch untouched. */
@@ -146,8 +148,6 @@ export interface BandLockOutcome extends LockOutcome {
   /** A separate band mask may leave two existing owner cells unchanged. */
   retainedPeer?: NonNullable<PersistedLockState["cellLock"]>;
   guardedBands?: GuardedBands;
-  /** Independent releases confirmed by the entire command, never by a partial reply. */
-  releasedBands?: GuardedBands;
   /** The command released all remaining band and mode targets from this watch. */
   onlyCells?: true;
   /** The band setting the router had right before the lock (`null`: none to write back), what that undo writes back. */

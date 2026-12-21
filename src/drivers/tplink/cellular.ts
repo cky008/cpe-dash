@@ -3,7 +3,7 @@ import { CpeControlValidationError } from "../../control-error.ts";
 import { MAX_SCAN_ROWS, operatorChoice } from "../../protocols/at/common.ts";
 import type { CellLockState, DriverNetworkMode } from "../../protocols/readings.ts";
 import { arfcnOf, intOf, nonNegativeOf, pciOf, textOf } from "../../protocols/values.ts";
-import { lteBandOfIndex } from "../bands.ts";
+import { lteBandOfIndex, spacingOf } from "../bands.ts";
 import { longTextOf } from "../cellular.ts";
 import type { DriverLockState } from "../types.ts";
 
@@ -57,12 +57,12 @@ export function bandsOfMask(low: unknown, high: unknown): number[] | null {
   return bands;
 }
 
-function cellLock(on: unknown, arfcn: unknown, pci: unknown, band: unknown, rat: "LTE" | "NR"): CellLockState | null {
+function cellLock(on: unknown, arfcn: unknown, pci: unknown, band: unknown, rat: "LTE" | "NR", scs?: unknown): CellLockState | null {
   const flag = intOf(on);
   if (flag === null) return null;
   if (flag !== 1) return { locked: false };
   const b = intOf(band);
-  return { locked: true, arfcn: arfcnOf(arfcn, rat), pci: pciOf(pci, rat), band: b !== null && b > 0 ? b : null };
+  return { locked: true, arfcn: arfcnOf(arfcn, rat), pci: pciOf(pci, rat), band: b !== null && b > 0 ? b : null, ...(rat === "NR" && { scsKhz: spacingOf(scs) }) };
 }
 
 /** `networkPreferredMode` of the MR series: 3 4G with 3G behind it (the widest it has), 2 4G only, 1 3G only. */
@@ -203,7 +203,7 @@ export function nxLockState(search: Record<string, string> | null, lteCell: Reco
     lteBands: bandsOf(selected?.lte ?? null, supported?.lte ?? null),
     nrBands: supportedNr !== null && supportedNr.length === 0 ? null : bandsOf(selected === null ? null : union(selected.nrSa, selected.nrNsa), supportedNr),
     lteCell: lteCell === null ? null : cellLock(lteCell["lteCelllockEnable"], lteCell["EARFCN"], lteCell["pci"], lteCell["band"], "LTE"),
-    nrCell: nrCell === null ? null : cellLock(nrCell["nrCelllockEnable"], nrCell["NRARFCN"], nrCell["pci"], nrCell["band"], "NR"),
+    nrCell: nrCell === null ? null : cellLock(nrCell["nrCelllockEnable"], nrCell["NRARFCN"], nrCell["pci"], nrCell["band"], "NR", nrCell["scs"]),
     networkMode: lockMode(nxModeOf(cfg?.["networkPreferredModeSelected"], cfg?.["networkPreferredModeOptionList"])),
     supportedLte: supported === null || supported.lte.length === 0 ? null : supported.lte,
     supportedNr: supportedNr === null || supportedNr.length === 0 ? null : supportedNr,

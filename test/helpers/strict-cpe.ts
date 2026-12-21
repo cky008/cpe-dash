@@ -22,7 +22,7 @@ import { jsonToXml, getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../sr
  * `transport`: connection failure without a socket cause; `stale-socket`: the router closed a reused
  * keep-alive connection (undici `UND_ERR_SOCKET: other side closed`, seen on the real H168-383).
  */
-export type StrictFault = "transport" | "stale-socket" | "timeout" | { cpeError: string } | { body: string };
+export type StrictFault = "transport" | "stale-socket" | "timeout" | { cpeError: string } | { body: string } | { httpStatus: number };
 
 export interface StrictCpeOptions {
   password?: string;
@@ -243,6 +243,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
     };
     const xmlError = (code: string, extraTags = ""): Response => reply(`<error><code>${code}</code><message></message>${extraTags}</error>`);
     if (fault !== undefined && typeof fault === "object" && "cpeError" in fault) return xmlError(fault.cpeError);
+    if (fault !== undefined && typeof fault === "object" && "httpStatus" in fault) return reply("", { status: fault.httpStatus });
     if (fault !== undefined && typeof fault === "object" && "body" in fault) return reply(fault.body);
 
     if (p === "/api/user/state-login") {

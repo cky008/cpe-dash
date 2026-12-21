@@ -580,7 +580,7 @@ class TplinkSession implements DriverSessionHandle {
           : { pci: String(t.pci), NRARFCN: String(t.arfcn), band: String(t.band), scs: String(t.scsKhz), nrCelllockEnable: "1" };
       await this.#write(check, `${oid}.set`, [{ operation: "set", oid, stack: this.#lte, attrs }]);
     }
-    settleCellLock(check, t, await this.lockState().catch(() => null));
+    settleCellLock(check, t, await this.lockState().catch(() => null), t.rat === "NR" ? "tuned" : "pair");
   }
 
   /** Each lock that is on is switched off the way its form does it; one that is off already is left alone. */

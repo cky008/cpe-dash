@@ -405,6 +405,13 @@ export interface PersistedLockState {
 /** Independent restrictions made during the current watch, excluding earlier settings. */
 export type GuardedBands = Partial<Record<"lte" | "nr" | "networkMode", true>>;
 
+export function bandsAfterReleases(guarded: GuardedBands | undefined, released: GuardedBands): GuardedBands | undefined {
+  if (!guarded) return;
+  const left = { ...guarded };
+  for (const key of ["lte", "nr", "networkMode"] as const) if (released[key]) delete left[key];
+  return left;
+}
+
 /** Targets actually requested during a single experimental lock watch. */
 export type GuardedCells = Partial<Record<"LTE" | "NR", NonNullable<PersistedLockState["cellLock"]>>> & {
   /** A settled cell carried into a new watch. Compare it, never release it. */

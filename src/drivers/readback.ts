@@ -6,7 +6,7 @@ import type { RollbackRequest, UnlockContext, WanRepairOutcome } from "../router
 import type { DriverFamily } from "../router-family.ts";
 import type { DriverBandLockTarget, DriverCellLockTarget, DriverFrequencyLockTarget, DriverLockState, DriverWait } from "./types.ts";
 import type { CellLockState } from "../protocols/readings.ts";
-import { remainingCells, type PersistedLockState } from "../cpe-domain.ts";
+import { remainingCells, type GuardedBands, type PersistedLockState } from "../cpe-domain.ts";
 
 /**
  * What a driver write records (the command names it sent, never a value) and how it reads the write
@@ -267,6 +267,20 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
 type BandEvidence = NonNullable<PersistedLockState["bandReadback"]>;
 const selections = ["lteBands", "nrBands", "nrNsaBands"] as const;
 
+/** A later release may only become readable at the deadline. Keep
+ * that selection open without losing the other half of the rollback. */
+export function delayedReleases(lock: PersistedLockState, reading: DriverLockState | WriteCheck | null): GuardedBands {
+  const current = reading && "endpoints" in reading ? incomplete.get(reading) ?? configuredLocks.get(reading) : reading;
+  const pending = lock.bandReadback?.unconfirmed?.releases;
+  const released: GuardedBands = {};
+  if (!pending || !current) return released;
+  if (pending.lte && sameBands("all", current.lteBands, current.supportedLte)) released.lte = true;
+  if (pending.nr && sameBands("all", current.nrBands, current.supportedNr) &&
+      (current.nrNsaBands === undefined || sameBands("all", current.nrNsaBands, current.supportedNrNsa))) released.nr = true;
+  if (pending.networkMode && current.networkMode === "auto") released.networkMode = true;
+  return released;
+}
+
 /** Keep comparison evidence separate from the write verdict. Unchanged
  * fields carry their earlier reading. For a silent submitted field only
  * its original and requested values remain possible until read again. */
@@ -294,12 +308,14 @@ function completeEvidence(
       else if (before?.networkMode == null && prior?.unconfirmed?.networkMode) pending.networkMode = prior.unconfirmed.networkMode;
     }
   }
+  // An unrelated missing field makes the whole readback incomplete.
+  // Remember every explicitly released side until a later observation
+  // confirms it, including a release for which both NR lists were visible.
   const older = prior?.unconfirmed?.releases;
-  const releases = {
-    ...(pending.lteBands === "all" && (separate && !target?.keepLte || older?.lte) ? { lte: true as const } : {}),
-    ...((pending.nrBands === "all" || pending.nrNsaBands === "all") && (separate && target?.nr != null || older?.nr) ? { nr: true as const } : {}),
-    ...(pending.networkMode === "auto" && (separate && target?.networkMode != null || older?.networkMode) ? { networkMode: true as const } : {}),
-  };
+  const releases: GuardedBands = {};
+  if (target && !target.keepLte ? separate && target.lte === "all" : older?.lte && pending.lteBands === "all") releases.lte = true;
+  if (target?.nr != null ? separate && target.nr === "all" : older?.nr && (pending.nrBands === "all" || pending.nrNsaBands === "all")) releases.nr = true;
+  if (target?.networkMode != null ? separate && target.networkMode === "auto" : older?.networkMode && pending.networkMode === "auto") releases.networkMode = true;
   if (Object.keys(releases).length) pending.releases = releases;
   if (Object.keys(pending).length) next.unconfirmed = pending;
   else delete next.unconfirmed;
@@ -312,12 +328,12 @@ export function completeBandReadback(
   const after = incomplete.get(check) ?? configuredLocks.get(check);
   if (!state.bandReadback && !before && !previous.bandReadback) return;
   const next = state.bandReadback ??= { lteBands: null, nrBands: null, networkMode: null };
-  completeEvidence(next, after, previous, before, target, separate);
+  completeEvidence(next, after, previous, before, target, separate && check.readback === "unknown");
 }
 
 // Module commands identify the fields their readback must confirm even
 // when the very first query fails. Keep them distinct from the write result.
-const requiredCell = new WeakMap<WriteCheck, { side: "lteCell" | "nrCell"; tuned: boolean }>();
+const requiredCell = new WeakMap<WriteCheck, { side: "lteCell" | "nrCell"; fields: "pair" | "band" | "tuned" }>();
 
 export function cellReadback(check: WriteCheck, previous: PersistedLockState): Pick<PersistedLockState, "bandReadback"> {
   const { bandReadback } = configuredBands(check);
@@ -334,7 +350,8 @@ export function cellReadback(check: WriteCheck, previous: PersistedLockState): P
   if (required) {
     const expected = fields[required.side] ??= [];
     expected.push("arfcn", "pci");
-    if (required.tuned) expected.push("band", "scsKhz");
+    if (required.fields !== "pair") expected.push("band");
+    if (required.fields === "tuned") expected.push("scsKhz");
     fields[required.side] = [...new Set(expected)];
   }
   return { bandReadback: next };
@@ -492,13 +509,17 @@ export function recordDriverEdit(
  * When it is present, require complete evidence, including every candidate. */
 export function confirmedPeer(cell: NonNullable<PersistedLockState["cellLock"]>, reading: DriverLockState | WriteCheck): boolean {
   const state = "endpoints" in reading ? configuredLocks.get(reading) : reading;
-  return !!state && comparePeer(cell, state) === true;
+  return !!state && comparePeer(cell, state, true) === true;
 }
 
-function comparePeer(cell: NonNullable<PersistedLockState["cellLock"]>, state: DriverLockState): boolean | null {
+function comparePeer(cell: NonNullable<PersistedLockState["cellLock"]>, state: DriverLockState, retained = false): boolean | null {
   const reported = cell.rat === "LTE" ? state.lteCell : state.nrCell;
   if (!reported || (cell.more !== undefined && (!Array.isArray(cell.more) || cell.more.some(c => !c)))) return null;
   if (!reported.locked) return false;
+  // Older watches predate the spacing field on some routers. A newly
+  // reported spacing on a protected peer does not prevent an independent
+  // edit to the other radio. Never infer it for a lock we may release.
+  if (retained && cell.scsKhz === undefined && reported.scsKhz != null) cell = { ...cell, scsKhz: reported.scsKhz };
   // A candidate with an incompatible known field proves an edit even
   // if its other fields or the opposite radio could not be read. In a
   // partial list, ordering and absent candidates alone prove nothing.
@@ -523,7 +544,7 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
     if (!cell) continue;
     const target = lock.cellLock?.rat === rat ? lock.cellLock : watched?.[rat] ??
       [watched?.retained, watched?.retainedPeer].find(c => c?.rat === rat);
-    if (!target ? cell.locked : comparePeer(target, current) === false) return true;
+    if (!target ? cell.locked : comparePeer(target, current, target === watched?.retained || target === watched?.retainedPeer) === false) return true;
   }
   return false;
 }
@@ -562,10 +583,10 @@ export function configuredSpacing(check: WriteCheck): { scsKhz?: number } {
 }
 
 /** A cell lock read back, including the NR tuning fields where the module supplies them. */
-export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null, required: "pair" | "tuned" | "unreported" = "pair"): void {
+export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null, required: "pair" | "band" | "tuned" | "unreported" = "pair"): void {
   rememberConfiguredBands(check, after);
   if (required !== "unreported") {
-    requiredCell.set(check, { side: target.rat === "LTE" ? "lteCell" : "nrCell", tuned: required === "tuned" });
+    requiredCell.set(check, { side: target.rat === "LTE" ? "lteCell" : "nrCell", fields: required });
     if (required === "tuned" && "scsKhz" in target && target.scsKhz !== null) requestedSpacing.set(check, target.scsKhz);
   }
   const cell: CellLockState | null = after ? (target.rat === "LTE" ? after.lteCell : after.nrCell) : null;
@@ -577,6 +598,7 @@ export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget |
   const results: Array<boolean | null> = [cell.arfcn === null ? null : cell.arfcn === target.arfcn];
   if ("pci" in target) results.push(cell.pci === null ? null : cell.pci === target.pci);
   if (cell.band !== null) results.push(cell.band === target.band);
+  if (required === "band" && cell.band === null) results.push(null);
   if (required === "tuned" && (cell.band === null || cell.scsKhz == null)) results.push(null);
   else if (cell.scsKhz !== undefined && target.scsKhz !== null) {
     // Keep what was requested, never adopt a conflicting readback as our own.

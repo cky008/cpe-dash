@@ -908,6 +908,171 @@ describe("console-owned access schedules", () => {
     }
   }
 
+  for (const source of ["full poll", "identification", "failed poll", "always known", "always anonymous", "interrupted replacement", "replacement identification", "replacement poll"] as const) {
+    for (const task of ["name", "cancel"] as const) {
+      it(`preserves a stronger access identity across a restart during an identifier gap (${source}, ${task})`, async () => {
+        let identity = source === "always known" ? "test-radio-A" : "";
+        let replacement = false;
+        let partial = false;
+        const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+          fault: (p, method) => {
+            if (method !== "GET") return;
+            if (p === "/api/system/HostInfo") return { body: hostList };
+            if (p === "/api/device/signal" && partial) return { cpeError: "100003" };
+            if (replacement && p === "/api/device/basic_information") return { body: "<response/>" };
+            if (replacement && p === "/api/device/information") return { body: "<response><Imei>test-radio-B</Imei></response>" };
+            if (p === "/api/device/information") return {
+              body: `<response><DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${identity}</Imei></response>`,
+            };
+            return;
+          },
+        });
+        let restart: FengSuiRuntimeStack | undefined;
+        try {
+          const { scheduler, monitor, stateStore } = fx.stack;
+          await monitor.identifyDevice();
+          assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+          const scope = scheduler.nicknameScope;
+          assert.ok(scope);
+          await stateStore.saveNicknames([{ router: scope, mac: macAddress, name: "Study" }]);
+          if (task === "cancel") {
+            fx.cpe.router.macFilter.enable = "1";
+            fx.cpe.router.macFilter.ssids[0]!.deny = [[macAddress, "Example"]];
+            const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+            // A confirmed change of model permanently disarms old jobs.
+            // Verify that a new grant is possible when the old model returns.
+            if (!source.includes("replacement")) assert.equal((await fx.post(route, { ...body, kind: "grant" }, cookie)).status, 200);
+          }
+          const anonymous = source === "always anonymous" || source.includes("replacement");
+          if (source.includes("replacement")) {
+            replacement = true;
+            partial = source === "interrupted replacement";
+            if (source === "replacement identification") await monitor.identifyDevice();
+            else await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
+            assert.equal(scheduler.nicknameScope, null);
+            scheduler.noteRouterModel("Other lab", "1.0", "test-radio-B");
+            partial = replacement = false;
+            assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+          } else if (!anonymous) {
+            identity = "test-radio-A";
+            partial = source === "failed poll";
+            if (source === "identification") assert.ok(await monitor.identifyDevice());
+            else await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
+            partial = false;
+            identity = "";
+            assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+            assert.equal(scheduler.nicknameScope, null);
+          }
+          await stateStore.flushAsync();
+          await fx.stack.close();
+          const envPath = fx.envPath;
+          restart = createFengSuiRuntime({ config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: fx.cpe.fetchImpl, log: () => undefined });
+          await restart.monitor.identifyDevice();
+          assert.ok(await restart.monitor.refreshTelemetry({ ignoreCooldown: true }));
+          if (task === "cancel") {
+            const bound = await restart.httpServer.listen();
+            const origin = `http://${bound.host}:${bound.port}`;
+            const post = (url: string, value: unknown, cookie = "") => fetch(origin + url, {
+              method: "POST", headers: { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: origin, ...(cookie ? { Cookie: cookie } : {}) },
+              body: JSON.stringify(asSent("POST", url, value)),
+            });
+            const auth = await post("/api/auth/login", { password: token });
+            assert.equal(auth.status, 200);
+            const cookie = fx.cookieOf(auth);
+            if (source.includes("replacement")) assert.equal((await post(route, { ...body, kind: "grant" }, cookie)).status, 200);
+            const job = restart.stateStore.getState().accessTimers.jobs[0]!;
+            const count = fx.cpe.stats.writes.length;
+            await post(route, { action: "cancel", id: job.id, confirm: true }, cookie);
+            assert.equal(fx.cpe.stats.writes.length, count + Number(anonymous));
+            assert.equal(restart.stateStore.getState().accessTimers.jobs.length, anonymous ? 0 : 1);
+          } else {
+            const snapshot = await restart.monitor.refreshTopology({ ignoreCooldown: true });
+            const row = snapshot?.hosts.find(h => h.macAddress === macAddress);
+            assert.ok(row);
+            assert.equal(row.displayName, anonymous ? "Study" : "Test client 03");
+            assert.equal(!!row.nickname, anonymous);
+          }
+          assert.equal(restart.scheduler.nicknameScope, anonymous ? scope : null);
+          if (!anonymous) {
+            identity = "test-radio-A";
+            assert.ok(await restart.monitor.refreshTelemetry({ ignoreCooldown: true }));
+            const row = (await restart.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts.find(h => h.macAddress === macAddress);
+            assert.ok(row);
+            if (source === "always known") assert.equal(row.displayName, "Study");
+            else assert.equal(row.nickname?.needsBinding, true);
+          }
+        } finally { await restart?.close(); await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const stage of ["core unavailable", "carrier error", "complete"] as const) {
+    for (const scenario of ["same label", "same model", "different model", "unchanged"] as const) {
+      it(`consumes the identity before a late poll exit (${stage}, ${scenario})`, async () => {
+        let late = false;
+        let polling = false;
+        let failure = false;
+        const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+          fault: (p, method) => {
+            if (method !== "GET") return;
+            if (p === "/api/system/HostInfo") return { body: hostList };
+            if (p === "/api/device/information") {
+              const model = late && scenario === "different model" ? "Other lab" : "HiLink Lab";
+              const modem = late && scenario !== "unchanged" ? "test-radio-B" : "test-radio-A";
+              return { body: `<response><DeviceName>${model}</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${modem}</Imei></response>` };
+            }
+            if (!polling) return;
+            // The login status check precedes the poll and still succeeds.
+            if (p === "/api/monitoring/status" && !failure) return;
+            if (stage === "core unavailable" && ["/api/device/signal", "/api/monitoring/status", "/api/monitoring/traffic-statistics", "/api/monitoring/month_statistics"].includes(p)) {
+              failure = true;
+              return { cpeError: "100002" };
+            }
+            if (stage === "carrier error") {
+              if (p === "/api/device/seccellinfo") return { body: "<response/>" };
+              if (p === "/api/net/ca-scell-info") {
+                failure = true;
+                return { httpStatus: 404 };
+              }
+            }
+            return;
+          },
+        });
+        try {
+          const { scheduler, stateStore, monitor } = fx.stack;
+          await monitor.identifyDevice();
+          assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+          const scope = scheduler.nicknameScope;
+          assert.ok(scope);
+          fx.cpe.router.macFilter.enable = "1";
+          const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+          assert.equal((await fx.post(route, body, cookie)).status, 200);
+          const writes = fx.cpe.stats.writes.length;
+          const name = scenario === "same label" ? "Test client 03" : "Study";
+          await stateStore.saveNicknames([{ router: scope, mac: macAddress, name }]);
+          late = polling = true;
+          const snap = await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
+          assert.equal(failure, stage !== "complete");
+          assert.equal(!!snap, stage === "complete");
+          polling = false;
+          const row = (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts.find(h => h.macAddress === macAddress);
+          assert.ok(row);
+          const same = scenario === "unchanged";
+          assert.equal(row.displayName, same ? "Study" : "Test client 03");
+          assert.equal(scheduler.nicknameScope === scope, same);
+          assert.equal(stateStore.getState().localNicknames.length, 1);
+          late = false;
+          assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+          assert.equal(scheduler.nicknameScope, scope);
+          const job = stateStore.getState().accessTimers.jobs[0]!;
+          await fx.post(route, { action: "cancel", id: job.id, confirm: true }, cookie);
+          assert.equal(fx.cpe.stats.writes.length, writes + Number(same));
+          assert.equal(stateStore.getState().accessTimers.jobs.length, same ? 0 : 1);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const source of ["failed poll", "identification", "write preflight"] as const) {
     for (const task of ["draft", "cancel", "plan"] as const) {
       it(`retires the anonymous access binding before a ${task} when the first identifier comes from ${source}`, async () => {

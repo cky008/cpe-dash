@@ -1,4 +1,5 @@
 import { CpeControlValidationError } from "../control-error.ts";
+import { intOf } from "../protocols/values.ts";
 import { LTE_BANDS, NR_BANDS, lteBandInfo, nrBandInfo } from "../rf-math.ts";
 import type { DriverCellLockTarget } from "./types.ts";
 import type { DriverRat, SubcarrierSpacingKhz } from "../protocols/readings.ts";
@@ -90,6 +91,12 @@ export function checkLockBands(rat: DriverRat, bands: ReadonlyArray<number>, sup
     out.add(band);
   }
   return [...out].sort((a, b) => a - b);
+}
+
+/** A spacing reported in kHz. A missing or malformed field must not select the default. */
+export function spacingOf(raw: unknown): SubcarrierSpacingKhz | null {
+  const value = intOf(raw);
+  return isSubcarrierSpacing(value) ? value : null;
 }
 
 const SPACINGS: ReadonlyArray<SubcarrierSpacingKhz> = [15, 30, 60, 120, 240];

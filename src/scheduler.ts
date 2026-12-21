@@ -19,7 +19,7 @@ import type { RouterCertificate } from "./router-trust.ts";
 import type { ControlSummary, PublicProbePath, SchedulerPriority, WriteContext } from "./router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext } from "./router-session.ts";
 import type { SessionClient } from "./session-client.ts";
-import { type AlertEventRecord, type EncryptedStateStore, MAX_GENERIC_WRITES } from "./state-store.ts";
+import { type AlertEventRecord, type EncryptedStateStore, MAX_GENERIC_WRITES, MAX_IDENTIFIED_ROUTERS } from "./state-store.ts";
 import type { CircuitBreakerState, CpeLoginState, SessionExecutionOutcome } from "./types.ts";
 
 export type SchedulerMode =
@@ -879,12 +879,21 @@ export class MutexSessionScheduler extends EventEmitter {
       this.#anonymousRouter = null;
     }
     const current = this.device.current;
-    const fallback = current && !this.#lastModem ? this.routerKey(current.model) : null;
+    const binding = current ? this.routerKey(current.model) : null;
+    // A restart during an identifier gap must not revive the former
+    // model-only scope. Store only the hash without the hardware ID.
+    // If the bounded set fills, never evict a known binding to admit another.
+    const known = this.stateStore.getState().identifiedRouters;
+    const needsId = known.length >= MAX_IDENTIFIED_ROUTERS || (!!binding && known.includes(binding));
+    // current can be the preceding router if the new one has only
+    // reported an identifier so far. Only persist a pair observed together.
+    if (binding && model?.trim() && identifier && !needsId) this.stateStore.update({ identifiedRouters: [...known, binding] });
+    const fallback = !needsId && !this.#lastModem ? binding : null;
     if (anonymous && fallback && this.device.confirmed) this.#anonymousRouter = fallback;
     // A cached poll cannot authorize a list change during a gap. A
     // partial poll may identify a replacement but never prove that a
     // device has no identifier. Invalidate drafts across the gap too.
-    const pending = !model?.trim() || (!identifier && (partial || !!this.#lastModem || (this.#identityPending && !anonymous)));
+    const pending = !model?.trim() || (!identifier && (partial || needsId || !!this.#lastModem || (this.#identityPending && !anonymous)));
     if (pending && !this.#identityPending) this.#accessGeneration++;
     this.#identityPending = pending;
     // The historical modem is useful for detecting a replacement, but can

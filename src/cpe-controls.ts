@@ -242,7 +242,7 @@ export class CpeControlService {
   }
 
   async lockCell(command: CellLockCommand): Promise<PersistedLockState> {
-    const { state, experimental, unchanged, previousChanged, clearedCells, retainedCell, widensOnly } = await this.#backend.lockCell(command, (state, ignored) => {
+    const { state, experimental, unchanged, previousChanged, clearedCells, retainedCell, widensOnly, releasedBands } = await this.#backend.lockCell(command, (state, ignored) => {
       if (ignored) return summaryOf("controls.lock_unchanged");
       const params = { rat: state.cellLock?.rat ?? command.rat, band: String(state.cellLock?.band ?? command.band), arfcn: state.cellLock?.arfcn ?? command.arfcn };
       return this.#commitLockState(state, {
@@ -251,7 +251,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved: null, ...(widensOnly ? { widensOnly } : { cell: true }), ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved: null, ...(releasedBands ? { releasedBands } : {}), ...(widensOnly ? { widensOnly } : { cell: true }), ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
