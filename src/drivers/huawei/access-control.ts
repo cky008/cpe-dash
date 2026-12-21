@@ -1,6 +1,6 @@
-import { accessHosts } from "../../access-state.ts";
+import { accessHosts, firewallDenies, isDeviceBlocked } from "../../access-state.ts";
 import { versionedLan } from "./security-rules.ts";
-import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
+import { checkScheduledConflicts, checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
 import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts, onlineHost } from "../../access-control.ts";
 import {
   type AccessGuard,
@@ -79,6 +79,16 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
           hosts.some(h => h.active && normalizeMac(h.macAddress) === macAddress && !h.medium.startsWith("WIFI_")))) {
       throw new CpeControlValidationError("Check the scheduled device and its connection");
     }
+    const schedule = ctx.schedule;
+    const restoring = !!schedule.restoring;
+    const other: Partial<Pick<AccessControlSnapshot, "firewallMacFilter" | "wifiMacFilter">> = {};
+    if (!restoring && layer === "wifi" && schedule.checkFirewall) other.firewallMacFilter = await readFirewall(session);
+    if (!restoring && layer === "firewall") {
+      const [xml, features] = await Promise.all([optionalGet(session, WIFI_FILTER_READ), optionalGet(session, WIFI_FEATURES)]);
+      const { state } = parseWifiMacFilter(xml, features);
+      if (xml && completeWifiList(xml, state)) other.wifiMacFilter = state;
+    }
+    checkScheduledConflicts(schedule.target, await readTimeRules(session), hosts, restoring, !!schedule.preferNative, other);
   }
   const byMac = accessHosts(hosts);
   const nonWifi = (mac: string) => byMac.get(normalizeMac(mac) ?? "")?.medium.startsWith("WIFI_") === false;
@@ -145,6 +155,7 @@ export async function checkFirewallActivation(
   if (!table) throw new CpeControlValidationError("Could not check the firewall MAC list. Nothing was written.");
   checkRevision(ctx, firewallVersion(session, { ...table, mainSwitch: switches.mainSwitch, macFilterSwitch: switches.macFilterSwitch }));
   if (!guard) return;
+  ctx.protectSchedules?.(mac => firewallDenies(table, mac));
   try {
     planFirewallChange(table, { kind: "entries" }, guard);
   } catch {
@@ -187,6 +198,9 @@ export async function applyFirewallChange(
     throw asValidationError(error);
   }
   if (!planned) return { before, after: before, changed: false, verified: true };
+  if (before.mainSwitch !== false && before.macFilterSwitch !== false) {
+    ctx.protectSchedules?.(mac => !firewallDenies(before, mac) && firewallDenies(planned, mac));
+  }
   await postAccessList(session, ctx, check, FIREWALL_FILTER, buildFirewallMacFilterRequest(planned));
   const xml = await readBackOrNull(session, FIREWALL_FILTER, check);
   const table = xml === null ? null : parseFirewallMacFilter(xml);
@@ -196,15 +210,19 @@ export async function applyFirewallChange(
   return { before, after, changed: verified, verified };
 }
 
+function readTimeRules(session: EphemeralCpeSession): Promise<TimeRulesState> {
+  return session.get(TIME_RULES).then(parseTimeRules, (err: unknown): TimeRulesState => {
+    if (!(err instanceof CpeApiError)) throw err;
+    return { supported: false, maxRules: 0, rules: [], ...(err.code === "100002" ? { knownAbsent: true } : {}) };
+  });
+}
+
 /** Read the Wi-Fi MAC filter and the internet time rules in one session (3 GETs). */
 export async function fetchAccessControl(session: EphemeralCpeSession, firewall = false): Promise<AccessControlSnapshot> {
   const [exXml, featureXml, timeRules] = await Promise.all([
     firewall ? optionalGet(session, WIFI_FILTER_READ) : session.get(WIFI_FILTER_READ),
     optionalGet(session, WIFI_FEATURES),
-    session.get(TIME_RULES).then(parseTimeRules, (err: unknown): TimeRulesState => {
-      if (!(err instanceof CpeApiError)) throw err;
-      return { supported: false, maxRules: 0, rules: [], ...(err.code === "100002" ? { knownAbsent: true } : {}) };
-    }),
+    readTimeRules(session),
   ]);
   const wifi = parseWifiMacFilter(exXml, featureXml).state;
   const extra = firewall ? { firewallMacFilter: await readFirewall(session) } : {};
@@ -263,6 +281,8 @@ export async function applyWifiAccessChange(
     }
   }
 
+  const next = { ...current.state, ...plan.expected, [selected === "allow" ? "allowList" : "denyList"]: plan.write.entries };
+  ctx.protectSchedules?.(mac => !guard.nonWifi(mac) && !isDeviceBlocked(current.state, mac) && isDeviceBlocked(next, mac));
   await postAccessList(session, ctx, check, WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[selected]));
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);

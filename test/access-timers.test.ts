@@ -82,6 +82,30 @@ function setup() {
 }
 
 describe("access schedules in encrypted state", () => {
+  it("never starts a Wi-Fi plan after losing firewall visibility and still ends one already in force", async () => {
+    const { rig, service, create, ac, writes } = setup();
+    const fw = ac.firewallMacFilter;
+    ac.wifiMacFilter.denyList.push({ macAddress: target, name: "Example" });
+    ac.firewallMacFilter = null;
+    await assert.rejects(create({ ...pause, layer: "wifi", timing: { kind: "grant", minutes: 30 } }), /firewall/);
+    assert.deepEqual(service.list(), []);
+    ac.firewallMacFilter = fw;
+    await create({ ...pause, layer: "wifi", timing: { kind: "grant", minutes: 30 } });
+    ac.firewallMacFilter = null;
+    rig.at += 30 * minute;
+    await service.tick();
+    assert.deepEqual(writes, ["wifi/unblock", "wifi/block"]);
+    assert.deepEqual(service.list(), []);
+    ac.wifiMacFilter.denyList = [];
+    ac.firewallMacFilter = fw;
+    await create({ ...pause, layer: "wifi", timing: bedtime });
+    ac.firewallMacFilter = null;
+    rig.at = at(5, 23);
+    await service.tick();
+    assert.equal(service.list()[0]?.issue, "conflict");
+    assert.deepEqual(writes, ["wifi/unblock", "wifi/block"]);
+  });
+
   it("persists before a one-hour pause, restores once after a missed expiry and preserves every other row", async () => {
     const { service, rig, ac, create, writes, filePath, load, options } = setup();
     await create();

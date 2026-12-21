@@ -3,7 +3,7 @@ import net from "node:net";
 import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
 import { accessHosts } from "./access-state.ts";
 import { completeAccessGuard, cleanDeviceName, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
-import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
+import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, nativeWindow, temporaryActive } from "./access-schedule.ts";
 import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, ownsAccess, restoreSlots } from "./access-timer-state.ts";
 import { RouterIdentityUnavailableError } from "./control-error.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
@@ -252,7 +252,8 @@ export class AccessTimers {
     try {
       const result = await this.#opts.apply(job.layer, transition(job, next), {
         requesterIp: job.endingPeer ?? job.requesterIp, confirm: true,
-        schedule: { target: job, restoring: !next, originalRequesterIp: job.requesterIp, expected: live, prepare, checkBeforeSend },
+        schedule: { target: job, restoring: !next, originalRequesterIp: job.requesterIp, expected: live, prepare, checkBeforeSend,
+          checkFirewall: ac.firewallMacFilter !== undefined, preferNative: nativeWindow(job.timing) !== null },
       });
       confirmed = reserved && result.verified === true && result.changed;
     } catch (error) {

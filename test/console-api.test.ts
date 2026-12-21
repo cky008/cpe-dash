@@ -372,6 +372,110 @@ describe("console-owned access schedules", () => {
   const start = () => startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token, TRUSTED_PROXIES: "127.0.0.1" },
     { fault: (p, method) => p === "/api/system/HostInfo" && method === "GET" ? { body: hostList } : undefined });
 
+  async function scheduleLab(layer: "wifi" | "firewall") {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+      lan: true, fault: (p, method) => {
+        if (method !== "GET") return;
+        if (p === "/api/system/HostInfo") return { body: hostList };
+        if (p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
+        if (p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
+        return;
+      },
+    });
+    const { monitor, controls, stateStore } = fx.stack;
+    const router = fx.cpe.router;
+    router.macFilter.enable = "1";
+    router.firewall.macFilter = 1;
+    const restrict = (side: "wifi" | "firewall") => {
+      if (side === "wifi") router.macFilter.ssids[0]!.deny = [[macAddress, "Example"]];
+      else router.firewallList.rows = [{ value: macAddress, status: "1" }];
+    };
+    restrict(layer);
+    let at = Date.now();
+    const ip = "192.168.8.40";
+    const grant = async (before?: () => void) => {
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const timers = new AccessTimers({
+        stateStore, now: () => at, connection: () => ({ key: "a".repeat(64), available: true }),
+        prepareSchedule: work => controls.prepareAccessSchedule(work),
+        readAccess: () => monitor.refreshAccessControl({ ignoreCooldown: true }),
+        readHosts: async () => (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts ?? null,
+        apply(side, change, ctx) {
+          before?.();
+          return side === "wifi" ? controls.setWifiAccess(change, ctx) : controls.setFirewallMacFilter(change, ctx);
+        },
+        notify: () => {},
+      });
+      await timers.change({ action: "create", layer, macAddress, policy: "deny", timing: { kind: "grant", minutes: 1 } }, ip);
+      return timers;
+    };
+    const expire = () => { at += 61_000; };
+    return { fx, router, grant, expire, restrict, controls, ip };
+  }
+
+  for (const layer of ["wifi", "firewall"] as const) {
+    for (const late of ["native", "other"] as const) {
+      it(`rechecks a late ${late} restriction inside a ${layer} grant before spending a start`, async () => {
+        const { fx, grant, router, restrict } = await scheduleLab(layer);
+        try {
+          const timers = await grant(() => {
+            if (late === "native") router.timeRules.rules.push({ ID: "1", Enable: "1", TimeMode: "0", WeekEnable: "1111111",
+              StartTime: "08:00", EndTime: "22:00", names: ["Example"], macs: [macAddress] });
+            else restrict(layer === "wifi" ? "firewall" : "wifi");
+          });
+          assert.equal(timers.list()[0]?.issue, "conflict");
+          assert.equal(timers.list()[0]?.applied, false);
+          assert.deepEqual(fx.cpe.stats.writes, []);
+          assert.deepEqual(fx.stack.stateStore.getState().accessTimers.starts, []);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const layer of ["wifi", "firewall"] as const) {
+    for (const mode of ["allow", "deny"] as const) {
+      it(`checks the effect of replacing the opposite ${mode} list during a ${layer} grant`, async () => {
+        const { fx, grant, router, expire, controls, ip } = await scheduleLab(layer);
+        try {
+          const timers = await grant();
+          assert.equal(timers.list()[0]?.applied, true);
+          const change = (include: boolean) => {
+            const entries = (mode === "allow" ? ["00:00:5E:00:53:01", "00:00:5E:00:53:04", "00:00:5E:00:53:05"] : [])
+              .concat(include ? [macAddress] : []).map(macAddress => ({ macAddress, name: "Example" }));
+            const ctx = { requesterIp: ip, confirm: true };
+            return layer === "wifi" ? controls.setFirewallMacFilter({ kind: "mode", mode, entries }, ctx)
+              : controls.setWifiAccess({ kind: "mode", mode, entries: entries.filter(e => !["01", "04"].includes(e.macAddress.slice(-2))) }, ctx);
+          };
+          const before = fx.cpe.stats.writes.length;
+          await assert.rejects(change(mode === "deny"), /schedule/i);
+          assert.equal(fx.cpe.stats.writes.length, before);
+          assert.equal((await change(mode === "allow")).verified, true);
+          assert.equal(timers.list()[0]?.applied, true);
+          expire();
+          await timers.tick();
+          assert.deepEqual(timers.list(), []);
+          if (layer === "wifi") assert.equal(fx.cpe.isWifiBlocked(macAddress), true);
+          else assert.equal(router.firewallList.rows[0]?.value, macAddress);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  it("does not activate a stored firewall restriction during a Wi-Fi grant", async () => {
+    const { fx, router, grant, controls, restrict } = await scheduleLab("wifi");
+    try {
+      router.firewall.macFilter = 0;
+      restrict("firewall");
+      const timers = await grant();
+      assert.equal(timers.list()[0]?.applied, true);
+      const before = fx.cpe.stats.writes.length;
+      await assert.rejects(controls.setSecuritySwitches({ firewall: { macFilterSwitch: true } }), /schedule/i);
+      assert.equal(fx.cpe.stats.writes.length, before);
+      assert.equal(router.firewall.macFilter, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   for (const ending of ["expiry", "cancel"] as const) {
     it(`preserves unrelated Wi-Fi labels during a temporary grant and at ${ending}`, async () => {
       const fx = await start();

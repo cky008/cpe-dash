@@ -88,6 +88,8 @@ export interface AccessRequestContext {
   schedule?: ScheduledWrite;
   /** Evaluate inside the queued session. A previous edit may have removed a row while this one waited. */
   restoreSlots?: () => AccessGuard["restoreSlots"];
+  /** Check the effect of this edit on schedules owned by the other list. */
+  protectSchedules?: (wouldRestrict: (macAddress: string) => boolean) => void;
 }
 
 export interface ScheduledTarget {
@@ -102,6 +104,9 @@ export interface ScheduledWrite {
   /** Restore the original row even if the device has left this Wi-Fi network. */
   restoring?: boolean;
   target: ScheduledTarget;
+  /** Repeat the preflight checks in the final session without querying an unsupported list. */
+  checkFirewall?: boolean;
+  preferNative?: boolean;
   originalRequesterIp?: string;
   expected: ListPosition;
   prepare(): Promise<void>;

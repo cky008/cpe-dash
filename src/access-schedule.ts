@@ -103,31 +103,46 @@ export function firewallPosition(list: FirewallView, { macAddress, policy }: Sch
   return { blocked: firewallDenies(list, macAddress), name: "" };
 }
 
-export function checkScheduledList(
-  ac: AccessControlSnapshot, plan: AccessPlan, hosts: readonly { macAddress: string; medium: string; active?: boolean }[] = [],
-  restoring = false,
-): ListPosition {
-  const { timeRules: rules, firewallMacFilter: fw, wifiMacFilter: wifi } = ac;
+type ScheduleHosts = readonly { macAddress: string; medium: string; active?: boolean }[];
+
+/** Recheck both the native rules and the opposite layer before the final list replacement. */
+export function checkScheduledConflicts(
+  plan: ScheduledTarget, rules: AccessControlSnapshot["timeRules"], hosts: ScheduleHosts, restoring: boolean, preferNative: boolean,
+  other: Partial<Pick<AccessControlSnapshot, "firewallMacFilter" | "wifiMacFilter" | "wifiUnavailable">>,
+): void {
   if (!rules.supported && !rules.knownAbsent) invalidSchedule("Cannot check the router's time rules");
   // A router that gained native windows still needs the old local change undone.
-  if (!restoring && rules.supported && nativeWindow(plan.timing)) invalidSchedule("Use the router's own time window for this schedule");
+  if (!restoring && rules.supported && preferNative) invalidSchedule("Use the router's own time window for this schedule");
   if (rules.rules.some(rule => rule.enabled && (!rule.devices.length ||
       rule.devices.some(d => !normalizeMac(d.macAddress) || normalizeMac(d.macAddress) === plan.macAddress)))) {
     invalidSchedule("Check the router's existing time rules for this device");
   }
-  // End the scheduled edit on its own list even when the host is offline or
-  // the other list changed. Still verify the mode, switches, row and owner.
+  if (restoring) return;
   if (plan.layer === "wifi") {
-    if (ac.wifiUnavailable || (!restoring && fw?.mainSwitch && fw.macFilterSwitch && firewallDenies(fw, plan.macAddress))) {
+    // undefined means this router has no supported firewall list.
+    const fw = other.firewallMacFilter;
+    if (fw === null || (fw !== undefined && fw.mainSwitch !== false && fw.macFilterSwitch !== false && firewallDenies(fw, plan.macAddress))) {
       invalidSchedule("Check Wi-Fi and the firewall restriction first");
     }
-    return wifiPosition(wifi, plan);
+    return;
   }
   const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
   const online = target.filter(h => h.active);
   const wired = target.length > 0 && (online.length ? online : target).every(h => h.medium.startsWith("LAN_"));
-  if (!fw || (!restoring && !wired && (ac.wifiUnavailable || isDeviceBlocked(wifi, plan.macAddress)))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
-  return firewallPosition(fw, plan);
+  if (!wired && (other.wifiUnavailable || !other.wifiMacFilter || isDeviceBlocked(other.wifiMacFilter, plan.macAddress))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
+}
+
+export function checkScheduledList(
+  ac: AccessControlSnapshot, plan: AccessPlan, hosts: ScheduleHosts = [], restoring = false,
+): ListPosition {
+  const { timeRules, firewallMacFilter, wifiMacFilter, wifiUnavailable } = ac;
+  checkScheduledConflicts(plan, timeRules, hosts, restoring, nativeWindow(plan.timing) !== null, ac);
+  if (plan.layer === "wifi") {
+    if (wifiUnavailable) invalidSchedule("Check Wi-Fi and the firewall restriction first");
+    return wifiPosition(wifiMacFilter, plan);
+  }
+  if (!firewallMacFilter) invalidSchedule("Check the firewall and Wi-Fi restriction first");
+  return firewallPosition(firewallMacFilter, plan);
 }
 
 /** A manually changed row never becomes a timer's to undo. A no-op is also a conflict here. */

@@ -307,7 +307,15 @@ export class CpeControlService {
   }
 
   #listContext(layer: "wifi" | "firewall", ctx: AccessRequestContext): AccessRequestContext {
-    return { ...ctx, restoreSlots: () => restoreSlots(this.stateStore.getState().accessTimers.jobs, layer, ctx.schedule?.target.macAddress) };
+    return {
+      ...ctx,
+      restoreSlots: () => restoreSlots(this.stateStore.getState().accessTimers.jobs, layer, ctx.schedule?.target.macAddress),
+      protectSchedules: wouldRestrict => {
+        if (this.stateStore.getState().accessTimers.jobs.some(job => job.layer !== layer && ownsAccess(job) && wouldRestrict(job.macAddress))) {
+          throw new CpeControlValidationError("End this device's access schedule before restricting it on the other list");
+        }
+      },
+    };
   }
 
   /** A timer owns only its selected device. Finish it or explicitly leave the list as
@@ -316,8 +324,9 @@ export class CpeControlService {
     const timers = this.stateStore.getState().accessTimers.jobs.filter(ownsAccess);
     if (!timers.length) return;
     const involved = (raw: string) => timers.some(job => job.macAddress === normalizeMac(raw));
-    const conflict = change.kind === "mode" ? timers.some(job => job.layer === layer) ||
-        change.entries?.some(e => involved(e.macAddress)) :
+    // A replacement may cut off a device by omitting it. Compare its
+    // effect on the other layer in the session with the actual lists.
+    const conflict = change.kind === "mode" ? timers.some(job => job.layer === layer) :
       change.kind === "entries" ? change.add?.some(e => involved(e.macAddress)) || change.remove?.some(involved) :
         involved(change.macAddress);
     if (conflict) throw new CpeControlValidationError("End this device's access schedule before editing its access manually");
@@ -330,7 +339,8 @@ export class CpeControlService {
         this.stateStore.getState().accessTimers.jobs.some(job => ownsAccess(job) && job.layer === "firewall")) {
       throw new CpeControlValidationError("End the firewall schedules before changing these switches");
     }
-    const write = () => this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { expectedRouter, expectedRevision, requesterIp: currentRequesterIp() });
+    const write = () => this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"),
+      this.#listContext("firewall", { expectedRouter, expectedRevision, requesterIp: currentRequesterIp() }));
     if (command.firewall) await this.#accessEdit(false, write);
     else await write();
     const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });

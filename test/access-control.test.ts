@@ -691,6 +691,35 @@ describe("firewall MAC list on a router offering the feature", () => {
     assert.doesNotThrow(() => checkScheduledList(ac, plan, [{ macAddress: PHONE, medium: "LAN_1000M" }]));
   });
 
+  for (const gap of ["table", "main", "filter"] as const) {
+    it(`blocks a Wi-Fi grant with an unresolved firewall conflict when the ${gap} read is incomplete`, async () => {
+      const { run, cpe } = setup(p => {
+        if (p === path) return { body: gap === "table" ? "<error><code>100003</code></error>" :
+          `<response><policy>2</policy><macfilters><macfilter><status>1</status><value>${PHONE}</value></macfilter></macfilters></response>` };
+        if (p === "/api/security/firewall-switch" && gap !== "table") return { body: gap === "main"
+          ? "<response><firewallmacfilterswitch>1</firewallmacfilterswitch></response>"
+          : "<response><FirewallMainSwitch>1</FirewallMainSwitch></response>" };
+        return undefined;
+      });
+      const ac = await run(s => fetchAccessControl(s, true));
+      ac.wifiMacFilter.enabled = true;
+      ac.wifiMacFilter.policy = "deny";
+      ac.wifiMacFilter.denyList = [{ macAddress: PHONE, name: "Example" }];
+      const plan = { macAddress: PHONE, layer: "wifi", policy: "deny", timing: { kind: "grant", minutes: 60 } } as const;
+      assert.equal(ac.firewallMacFilter === null, gap === "table");
+      assert.throws(() => checkScheduledList(ac, plan), /firewall/);
+      assert.equal(checkScheduledList(ac, plan, [], true).blocked, true);
+      if (ac.firewallMacFilter) {
+        if (gap === "main") ac.firewallMacFilter.macFilterSwitch = false;
+        else ac.firewallMacFilter.mainSwitch = false;
+        assert.equal(checkScheduledList(ac, plan).blocked, true);
+      }
+      delete ac.firewallMacFilter;
+      assert.equal(checkScheduledList(ac, plan).blocked, true);
+      assert.equal(cpe.stats.writes.length, 0);
+    });
+  }
+
   it("can still read the firewall if the router has no Wi-Fi MAC list", async () => {
     const { run } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ? { body: "<error><code>100002</code></error>" } : undefined);
     const read = await run(s => fetchAccessControl(s, true));
