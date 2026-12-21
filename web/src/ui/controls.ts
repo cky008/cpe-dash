@@ -6,7 +6,7 @@ import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
 import { type ControlsBlock, controlsBlock } from "../core/controls-block.ts";
-import { experimentalWrites, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
+import { experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -694,6 +694,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
       try { (await import("./lan.ts")).openLan(ctx, "upnpMappings"); }
       catch (err) { fail(err); }
     }));
+    const editor = firewallEditor(ctx.store.state.scheduler);
+    const macHint = editor === "disabled" ? "ctl.fw_mac_disabled" : editor === "local" ? "ctl.fw_mac_local" : "ctl.fw_mac_hint";
     const securitySection = section(
       ctx.t("ctl.security"),
       noSettings
@@ -757,7 +759,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
               });
           }),
           // What the firewall MAC list does, and where it is edited (not the Wi-Fi list)
-          key === "macFilterSwitch" ? ctx.t(ctx.store.state.accessControl?.firewallMacFilter ? "ctl.fw_mac_local" : "ctl.fw_mac_hint") : undefined
+          key === "macFilterSwitch" ? ctx.t(macHint) : undefined
         );
       }),
       h("div", { class: "fs-notice", data: { tone: "pending" } }, icon("info", "text-warning mt-0.5"), h("span", { class: "text-xs" }, ctx.t("ctl.ddos_note")))

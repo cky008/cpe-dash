@@ -1,3 +1,4 @@
+import { accessHosts } from "../../access-state.ts";
 import { versionedLan } from "./security-rules.ts";
 import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
 import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts, onlineHost } from "../../access-control.ts";
@@ -58,7 +59,7 @@ async function optionalGet(session: EphemeralCpeSession, apiPath: string): Promi
  * did not parse, came back empty, lacks the mark or marks a host without a valid MAC would otherwise
  * leave nothing protected. Restoring access needs no guard.
  */
-async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext, canCutOff: boolean): Promise<AccessGuard> {
+async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext, canCutOff: boolean): Promise<AccessGuard & { wired: (mac: string) => boolean }> {
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
   const guard = accessGuardFromHosts(hosts, ctx.requesterIp, ctx.schedule?.originalRequesterIp);
   if ((canCutOff || ctx.schedule) && !completeAccessGuard(guard)) {
@@ -80,7 +81,9 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
       throw new CpeControlValidationError("Check the scheduled device and its connection");
     }
   }
-  return { ...guard, restoreSlots: ctx.restoreSlots?.() };
+  const byMac = accessHosts(hosts);
+  const wired = (mac: string) => byMac.get(normalizeMac(mac) ?? "")?.medium.startsWith("LAN_") === true;
+  return { ...guard, wired, restoreSlots: ctx.restoreSlots?.() };
 }
 
 /**
@@ -253,6 +256,16 @@ export async function applyWifiAccessChange(
   }
   if (!plan.write) return { wifiMacFilter: reviewed, plan, verified: true };
 
+  // Check the medium from this session even when the list revision still matches.
+  // Leave existing rows editable and let a verified timer restore the original state.
+  if (!ctx.schedule && !restoresAccessOnly(change)) {
+    const before = selected === "allow" ? current.state.allowList : current.state.denyList;
+    if ((change.kind === "block" && guard.wired(change.macAddress)) ||
+        plan.write.entries.some(e => !before.some(row => row.macAddress === e.macAddress) && guard.wired(e.macAddress))) {
+      throw new CpeControlValidationError("This device uses a wired connection. Use the firewall MAC list for internet access.");
+    }
+  }
+
   await postAccessList(session, ctx, check, WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[selected]));
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
@@ -261,11 +274,13 @@ export async function applyWifiAccessChange(
   const after = parseWifiMacFilter(afterXml, featureXml).state;
   const list = selected === "allow" ? after.allowList : after.denyList;
   const complete = completeWifiList(afterXml, after);
+  const submitted = plan.write.entries;
   const applied =
-    complete && (after.policy === selected || completeWifiList(afterXml, after, selected)) && (!ctx.schedule || list.every((e, i) => e.name === plan.write?.entries[i]?.name)) &&
+    complete && (after.policy === selected || completeWifiList(afterXml, after, selected)) &&
     after.enabled === plan.expected.enabled &&
     (!after.enabled || after.policy === plan.expected.policy) &&
-    list.map((e) => e.macAddress).join(",") === plan.write.entries.map((e) => e.macAddress).join(",");
+    list.length === submitted.length &&
+    list.every((e, i) => e.macAddress === submitted[i]?.macAddress && e.name === submitted[i]?.name);
   if (check) settleCheck(check, applied);
   else if (!applied) {
     throw new Error("The router acknowledged the Wi-Fi MAC filter change but did not apply it (read-back differs)");

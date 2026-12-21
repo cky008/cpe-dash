@@ -59,6 +59,12 @@ export function writeState(scheduler: SchedulerStatusSnapshot | null, feature: W
   return scheduler?.device.features?.[feature] ?? "unknown";
 }
 
+/** A readable list can still be active after its owner disables edits. */
+export function firewallEditor(scheduler: SchedulerStatusSnapshot | null): "local" | "disabled" | "router" {
+  const state = writeState(scheduler, "firewallMacFilter");
+  return state === "enabled" || state === "verified" ? "local" : state === "disabled" ? "disabled" : "router";
+}
+
 /** The console may offer this write: verified, open as an experimental write, or no model yet (the daemon checks it then). */
 export function canWrite(scheduler: SchedulerStatusSnapshot | null, feature: WriteFeature): boolean {
   const state = writeState(scheduler, feature);

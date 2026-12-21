@@ -119,11 +119,16 @@ export function cleanDeviceName(raw: string): string {
     .trimEnd();
 }
 
-function normalizeEntries(entries: ReadonlyArray<MacFilterEntry>): MacFilterEntry[] {
+/** A Wi-Fi write replaces the whole list. Clean only labels supplied or changed
+ * by this edit. Reformatting a different device's label changes its saved row. */
+function normalizeEntries(entries: ReadonlyArray<MacFilterEntry>, stored: ReadonlyArray<MacFilterEntry>): MacFilterEntry[] {
+  const prior = new Map(stored.map(e => [e.macAddress, e.name]));
   const out: MacFilterEntry[] = [];
   for (const entry of entries) {
     const macAddress = requireMac(entry.macAddress);
-    if (!out.some((e) => e.macAddress === macAddress)) out.push({ macAddress, name: cleanDeviceName(entry.name) });
+    if (out.some((e) => e.macAddress === macAddress)) continue;
+    const name = prior.get(macAddress) === entry.name ? entry.name : cleanDeviceName(entry.name);
+    out.push({ macAddress, name });
   }
   return out;
 }
@@ -281,7 +286,7 @@ export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAcce
         return { ...allow(rest), alsoBlocked: [] };
       }
       if (state.enabled && state.denyList.some((e) => e.macAddress === mac)) return unchanged;
-      const entries = normalizeEntries([...state.denyList, { macAddress: mac, name: change.name }]);
+      const entries = normalizeEntries([...state.denyList, { macAddress: mac, name: change.name }], state.denyList);
       const stale = state.enabled ? [] : state.denyList.map((e) => e.macAddress).filter((m) => m !== mac);
       return deny(entries, stale);
     }
@@ -293,7 +298,7 @@ export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAcce
         return deny(state.denyList.filter((e) => e.macAddress !== mac), []);
       }
       if (state.allowList.some((e) => e.macAddress === mac)) return unchanged;
-      return { ...allow(normalizeEntries([...state.allowList, { macAddress: mac, name: change.name ?? "" }])), alsoBlocked: [] };
+      return { ...allow(normalizeEntries([...state.allowList, { macAddress: mac, name: change.name ?? "" }], state.allowList)), alsoBlocked: [] };
     }
     case "mode": {
       if (change.mode === "off") {
@@ -302,11 +307,11 @@ export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAcce
         return { write: { status: "0", entries: [...kept] }, expected: { enabled: false, policy: state.policy }, alsoBlocked: [] };
       }
       if (change.mode === "deny") {
-        const entries = normalizeEntries(change.entries ?? state.denyList);
+        const entries = normalizeEntries(change.entries ?? state.denyList, state.denyList);
         const before = blockedBy(state);
         return deny(entries, entries.map((e) => e.macAddress).filter((m) => !before.has(m)));
       }
-      return allow(normalizeEntries(change.entries ?? state.allowList));
+      return allow(normalizeEntries(change.entries ?? state.allowList, state.allowList));
     }
     case "entries": {
       if (!state.enabled) {
@@ -314,7 +319,7 @@ export function planWifiAccessChange(state: WifiMacFilterState, change: WifiAcce
       }
       const removals = new Set((change.remove ?? []).map(requireMac));
       const current = state.policy === "deny" ? state.denyList : state.allowList;
-      const entries = normalizeEntries([...current.filter((e) => !removals.has(e.macAddress)), ...(change.add ?? [])]);
+      const entries = normalizeEntries([...current.filter((e) => !removals.has(e.macAddress)), ...(change.add ?? [])], current);
       if (state.policy === "deny") {
         const before = new Set(current.map((e) => e.macAddress));
         return deny(entries, entries.map((e) => e.macAddress).filter((m) => !before.has(m)));
@@ -435,9 +440,12 @@ function guardTimeRemoval(rules: ReadonlyArray<TimeRule>, existing: TimeRule, gu
   if (!existing.enabled) return;
   for (const member of existing.devices) {
     const mac = requireMac(member.macAddress);
-    const remaining = rules.filter(r => r.enabled && r.id !== existing.id && r.devices.some(d => normalizeMac(d.macAddress) === mac))
-      .flatMap(weeklyWindows).sort(([a], [b]) => a - b);
-    if (!remaining.length) continue;
+    const others = rules.filter(r => r.enabled && r.id !== existing.id && r.devices.some(d => normalizeMac(d.macAddress) === mac));
+    if (!others.length) continue;
+    if (others.some(r => !r.weekMask.includes("1"))) {
+      throw new AccessPlanError("NO_DAYS", "Check the enabled rule with no selected days before changing this window.");
+    }
+    const remaining = others.flatMap(weeklyWindows).sort(([a], [b]) => a - b);
     const reduced = weeklyWindows(existing).some(([start, end]) => {
       let covered = start;
       for (const [from, to] of remaining) {

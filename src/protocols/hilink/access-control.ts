@@ -68,7 +68,7 @@ function parseSlots(container: string): { entries: MacFilterEntry[]; slots: numb
     if (!macAddress) continue;
     slots = Math.max(slots, slot + 1);
     if (!entries.some((e) => e.macAddress === macAddress)) {
-      entries.push({ macAddress, name: huaweiXssDecode(names.get(slot) ?? "").trim() });
+      entries.push({ macAddress, name: huaweiXssDecode(names.get(slot) ?? "") });
     }
   }
   return { entries, slots };
@@ -123,7 +123,8 @@ export function completeWifiList(xml: string, state: WifiMacFilterState, policy 
       count++;
     }
   }
-  return count === (allow ? state.allowList : state.denyList).length;
+  const entries = allow ? state.allowList : state.denyList;
+  return count === entries.length && entries.every(e => !/[\u0000-\u001f\u007f\ud800-\udfff\ufffe\uffff]/u.test(e.name));
 }
 
 /** Missing, damaged and ambiguous reads cannot establish that a device has no time restriction.
@@ -148,7 +149,8 @@ export function parseTimeRules(xml: string): TimeRulesState {
     const time = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;
     const macs = row?.get("DevicesMACs");
     if (item.tag !== "TimeControlRule" || !id || ids.has(id) || (enabled !== "0" && enabled !== "1") ||
-        !/^[01]{7}$/.test(weekMask) || !time.test(startTime) || !time.test(endTime) || !macs?.children.length) return unreadable;
+        !/^[01]{7}$/.test(weekMask) || (enabled === "1" && weekMask === "0000000") ||
+        !time.test(startTime) || !time.test(endTime) || !macs?.children.length) return unreadable;
     ids.add(id);
     const names = row?.get("DevicesNames")?.children ?? [];
     const devices: TimeRule["devices"] = [];

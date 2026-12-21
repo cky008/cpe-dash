@@ -148,6 +148,30 @@ describe("guarding scheduled writes at the last router read", () => {
   const wifi = "/api/wlan/multi-macfilter-settings";
   const ctx = { requesterIp: "192.168.8.20" };
 
+  for (const duplicate of [false, true]) {
+    it(`stops a Wi-Fi block on a new wired connection${duplicate ? " even with a second wireless record" : ""}`, async () => {
+      let body = HOSTS;
+      const { run, writes } = setup(p => p === "/api/system/HostInfo" ? { body } : undefined);
+      const phone = { macAddress: PHONE, name: "Study" };
+      const revision = (await run(s => fetchAccessControl(s))).wifiMacFilter.revision;
+      const rows = JSON.parse(HOSTS) as { MACAddress: string; InterfaceType: string }[];
+      const wired = { ...rows.find(h => h.MACAddress === PHONE)!, InterfaceType: "Ethernet" };
+      body = JSON.stringify([...(duplicate ? rows : rows.filter(h => h.MACAddress !== PHONE)), wired]);
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "block", ...phone, expectedMode: "off" },
+        { ...ctx, expectedRevision: revision })), CpeControlValidationError);
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "mode", mode: "deny", entries: [phone] }, ctx)), CpeControlValidationError);
+      assert.equal(writes(wifi).length, 0);
+      body = HOSTS;
+      await run(s => applyWifiAccessChange(s, { kind: "mode", mode: "allow", entries: [phone, { macAddress: LAPTOP, name: "Owner" }] }, ctx));
+      body = JSON.stringify([...rows, wired]);
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "block", ...phone, expectedMode: "allow" }, ctx)), CpeControlValidationError);
+      await run(s => applyWifiAccessChange(s, { kind: "entries", remove: [PHONE] }, ctx));
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "entries", add: [phone] }, ctx)), CpeControlValidationError);
+      assert.equal((await run(s => applyWifiAccessChange(s, { kind: "unblock", ...phone }, ctx))).verified, true);
+      assert.equal(writes(wifi).length, 3);
+    });
+  }
+
   it("rejects manual Wi-Fi edits that would silently drop a malformed slot or an entire stored list", async () => {
     for (const body of [`<wifimacwhitelist><WifiMacFilterMac0>${LAPTOP}</WifiMacFilterMac0><WifiMacFilterMac1>broken</WifiMacFilterMac1><WifiMacFilterMac2>${PHONE}</WifiMacFilterMac2></wifimacwhitelist>`, ""]) {
       const { run, writes } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ?
@@ -170,6 +194,21 @@ describe("guarding scheduled writes at the last router read", () => {
       await assert.rejects(run(s => applyTimeRuleChange(s, { kind: "delete", id: "1" }, ctx)), CpeControlValidationError);
       assert.equal(writes(path).length, 0);
     }
+  });
+
+  it("leaves an administrator's other windows alone when an enabled rule has no weekdays", async () => {
+    const path = "/api/timerule/timerule";
+    const row = (id: string, days: string, enabled: number) =>
+      `<TimeControlRule><ID>${id}</ID><Enable>${enabled}</Enable><DevicesMACs><DevicesMAC>${NAS}</DevicesMAC></DevicesMACs><StartTime>07:00</StartTime><EndTime>20:00</EndTime><WeekEnable>${days}</WeekEnable></TimeControlRule>`;
+    const table = (enabled: number) => `<response><TimeRuleMaxNum>16</TimeRuleMaxNum><TimeControlRules>${row("1", "1111111", 1)}${row("2", "0000000", enabled)}</TimeControlRules></response>`;
+    assert.equal(parseTimeRules(table(0)).supported, true);
+    const { run, writes } = setup((p, m) => p === path && m === "GET" ? { body: table(1) } : undefined);
+    const rule = { macAddress: PHONE, name: "Study", weekMask: "1000000", startTime: "08:00", endTime: "09:00" };
+    for (const change of [{ kind: "delete", id: "1" }, { kind: "update", id: "1", rule }] as const) {
+      await assert.rejects(run(s => applyTimeRuleChange(s, change, ctx)), CpeControlValidationError);
+      assert.equal(writes(path).length, 0);
+    }
+    assert.equal(parseTimeRules(table(1)).supported, false);
   });
 
   it("recognizes unpadded router hours on read-back without changing the submitted time", async () => {
@@ -410,6 +449,47 @@ describe("access-control: Wi-Fi MAC filter writes", () => {
     const again = await run((session) => applyWifiAccessChange(session, { kind: "unblock", macAddress: PHONE }, { requesterIp: null }));
     assert.equal(again.plan.write, null);
     assert.equal(writes("/api/wlan/multi-macfilter-settings").length, 2, "nothing to write, nothing written");
+  });
+
+  for (const policy of ["deny", "allow"] as const) {
+    it(`preserves labels of untouched entries across ${policy} list edits and reads them back`, async () => {
+      const { run, cpe } = setup();
+      const filter = cpe.router.macFilter;
+      filter.enable = "1";
+      filter.status = policy === "deny" ? "2" : "1";
+      const entries = filter.ssids[0]![policy];
+      const label = "  Example  label ";
+      entries.push([TABLET, label]);
+      const ctx = { requesterIp: null };
+      const kind = policy === "deny" ? "block" : "unblock";
+      const result = await run(s => applyWifiAccessChange(s, { kind, macAddress: PHONE, name: "  Study   phone " }, ctx));
+      assert.equal(result.verified, true);
+      assert.deepEqual(entries, [[TABLET, label], [PHONE, "Study phone"]]);
+      await run(s => applyWifiAccessChange(s, { kind: "entries", add: [{ macAddress: LAPTOP, name: "  New  label" }] }, ctx));
+      assert.deepEqual(entries[0], [TABLET, label]);
+      assert.deepEqual(entries[2], [LAPTOP, "New label"]);
+      await run(s => applyWifiAccessChange(s, { kind: "mode", mode: policy }, ctx));
+      assert.deepEqual(entries[0], [TABLET, label]);
+    });
+  }
+
+  it("refuses an unsafe stored label and flags a changed label on read-back", async () => {
+    let written = false;
+    const { run, cpe, writes } = setup((p, m) => {
+      if (p === "/api/wlan/multi-macfilter-settings" && m === "POST") written = true;
+      if (p === "/api/wlan/multi-macfilter-settings-ex" && written) {
+        return { body: `<response><Ssids><Ssid><Index>0</Index><wifimacblacklist><WifiMacFilterMac0>${TABLET}</WifiMacFilterMac0><wifihostname0>Changed</wifihostname0><WifiMacFilterMac1>${PHONE}</WifiMacFilterMac1><wifihostname1>Phone</wifihostname1></wifimacblacklist></Ssid></Ssids><enable>1</enable><wifimacfilterstatus>2</wifimacfilterstatus></response>` };
+      }
+      return undefined;
+    });
+    const deny = cpe.router.macFilter.ssids[0]!.deny;
+    deny.push([TABLET, "Broken&#0;label"]);
+    const block = () => run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "Phone" }, { requesterIp: null }, newWriteCheck()));
+    await assert.rejects(block(), CpeControlValidationError);
+    assert.equal(written, false);
+    deny[0] = [TABLET, "Original"];
+    assert.equal((await block()).verified, false);
+    assert.equal(writes("/api/wlan/multi-macfilter-settings").length, 1);
   });
 
   it("clears every slot a shorter list no longer uses", async () => {

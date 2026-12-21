@@ -15,7 +15,7 @@ import {
   wifiFilterMode,
 } from "../../../src/access-plan.ts";
 import { accessHosts, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
-import { canWrite, unconfirmedWrite, writeState } from "../core/device-access-view.ts";
+import { canWrite, firewallEditor, unconfirmedWrite } from "../core/device-access-view.ts";
 import type { AccessControlChangeResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
@@ -129,8 +129,7 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
 }
 
 function firewallAvailable(ctx: AppContext): boolean {
-  const state = writeState(ctx.store.state.scheduler, "firewallMacFilter");
-  return state === "enabled" || state === "verified";
+  return firewallEditor(ctx.store.state.scheduler) === "local";
 }
 
 function enforcement(ctx: AppContext): "on" | "off" | "unknown" {

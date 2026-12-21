@@ -369,7 +369,7 @@ sequenceDiagram
 | 规划 | [`src/access-plan.ts`](../../src/access-plan.ts) | 零依赖（仅依赖 access-state）：拉黑 / 恢复 / 模式切换 / 名单编辑的写入规划、上网时段校验与冲突检测、受保护设备规则；守护进程执行、前端预览共用同一份代码 |
 | 协议 | `src/protocols/hilink/access-control.ts` 与 `src/drivers/huawei/access-control.ts` | 解析和构造报文。在同一控制会话读设备、读当前状态、规划、写入并回读 |
 | 调度 | `CpeControlService.setFirewallMacFilter` / `setWifiAccess` / `manageTimeRule` | 通过后端动词排队，强制 `confirm: true`，写后更新缓存并推送 SSE `access-control` |
-| 读侧 | `CpeMonitor.refreshAccessControl` | 低优先级，随拓扑刷新。识别后仅在支持且启用了断外网的机型上加读名单、容量与开关 |
+| 读侧 | `CpeMonitor.refreshAccessControl` | 低优先级，随拓扑刷新。确认机型支持断外网后加读名单、容量与开关。用户关闭名单写入后仍会读取，以显示设备的限制并检查定时计划冲突 |
 | 适配 | REST（2.7 节）、SSE、MCP（4.5 节） | Bearer / MCP 输出按 `REDACT_SENSITIVE_IN_API` 脱敏；MCP 写工具默认不暴露（`MCP_ALLOW_ACCESS_CONTROL=false`） |
 | 界面 | `web/src/ui/access.ts`（按需加载） | 拓扑行操作、访问控制抽屉、两份名单与时段编辑 |
 

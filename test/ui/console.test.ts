@@ -1068,6 +1068,31 @@ describe("the console in a browser", () => {
     } finally { await closeDialogs(page); await d.close(); }
   });
 
+  it("shows restrictions without directing users to a hidden editor when both list writes are disabled", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      cpe.router.firewall.macFilter = 1;
+      cpe.router.firewallList.rows = [{ value: "02:00:5E:10:00:05", status: "1" }];
+      const device = d.stack.scheduler.device;
+      const model = device.current!.model;
+      device.setDisabledWrites([{ model, feature: "firewallMacFilter" }, { model, feature: "accessControl" }]);
+      const ac = await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(ac?.firewallMacFilter?.macFilterSwitch, true);
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Internet blocked by firewall')", "firewall status");
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#topologyCard').textContent"), /Access control/);
+      await page.click('[data-action="open-controls"]');
+      const fw = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))";
+      await page.waitUntil(`Boolean(${fw})`, "MAC switch");
+      const hint = await page.evaluate<string>(`${fw}.textContent`);
+      assert.match(hint, /editing.*disabled.*Settings → Device/i);
+      assert.doesNotMatch(hint, /Connected devices → Access control/);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 0);
+    } finally { await closeDialogs(page); await d.close(); }
+  });
+
   it("keeps both active restrictions visible and rejects a conflicting Wi-Fi grant after a firewall write opt-out", async () => {
     const d = await world({ scenario: "security" });
     try {

@@ -229,6 +229,16 @@ describe("access-plan: internet time rule changes", () => {
     assert.deepEqual(deletion.devices, shared.devices);
   });
 
+  it("distinguishes no other active rules from an active rule without any selected days", () => {
+    const admin = { ...existing[0]!, devices: [{ macAddress: NAS, name: "Server" }] };
+    const ambiguous = { ...admin, id: "4", weekMask: "0000000" };
+    const changes = [{ kind: "delete", id: admin.id }, { kind: "update", id: admin.id, rule: input }] as const;
+    for (const change of changes) {
+      planError(() => planTimeRuleChange([admin, ambiguous], 16, change, GUARD), "NO_DAYS");
+      assert.equal(planTimeRuleChange([admin, { ...ambiguous, enabled: false }], 16, change, GUARD).action, change.kind);
+    }
+  });
+
   it("protects each original member if removal would shrink the set of permitted times", () => {
     const devices = [{ macAddress: NAS, name: "Server" }, { macAddress: LAPTOP, name: "Laptop" }];
     const shared = { ...existing[0]!, devices: [...existing[0]!.devices, ...devices] };
