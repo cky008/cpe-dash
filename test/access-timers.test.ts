@@ -7,7 +7,7 @@ import type { AccessControlSnapshot } from "../src/access-control.ts";
 import { type AccessPlanChange } from "../src/access-schedule.ts";
 import { restoreSlots } from "../src/access-timer-state.ts";
 import { AccessTimers, type AccessTimersOptions } from "../src/access-timers.ts";
-import { BrowserSessionYieldedError } from "../src/scheduler.ts";
+import { BrowserSessionYieldedError, DeviceWriteDisabledError } from "../src/scheduler.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { parseHostInfoJson } from "../src/protocols/hilink/parsers.ts";
 import { planFirewallChange, planWifiAccessChange } from "../src/access-plan.ts";
@@ -209,6 +209,23 @@ describe("access schedules in encrypted state", () => {
     await service.tick();
     assert.equal(writes.length, 0);
     assert.ok(service.list()[0]!.issue);
+  });
+
+  it("releases the reservation when a last-moment opt-out proves no timer write was sent", async () => {
+    const { options, rig, writes } = setup();
+    const service = new AccessTimers({ ...options, apply: async (_layer, _change, ctx) => {
+      await ctx.schedule.prepare();
+      rig.available = false;
+      throw new DeviceWriteDisabledError("Lab", "firewallMacFilter");
+    } });
+    await service.change(pause, client);
+    assert.deepEqual(service.list().map(j => [j.issue, j.pending, j.applied]), [["disabled", false, false]]);
+    assert.equal(options.stateStore.getState().accessTimers.starts.length, 0);
+    rig.available = true;
+    await service.tick();
+    assert.equal(writes.length, 0);
+    await service.change({ action: "cancel", id: service.list()[0]!.id }, client);
+    assert.equal(service.list().length, 0);
   });
 
   it("never resends a write with an unknown outcome and lets its owner request an explicit restore", async () => {

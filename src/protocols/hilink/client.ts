@@ -376,11 +376,13 @@ export class EphemeralCpeSession {
 
   /** A time-sensitive write can be cancelled until the first POST actually goes out. Never guard logout. */
   async withFirstPostCheck<T>(verify: (() => void) | undefined, work: () => Promise<T>): Promise<T> {
-    this.#beforePost = verify ?? null;
+    const previous = this.#beforePost;
+    const check = () => { verify?.(); previous?.(); };
+    this.#beforePost = check;
     try {
       return await work();
     } finally {
-      this.#beforePost = null;
+      if (this.#beforePost === check) this.#beforePost = previous;
     }
   }
 

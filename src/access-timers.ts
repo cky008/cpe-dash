@@ -5,7 +5,7 @@ import { cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
 import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, restoreSlots } from "./access-timer-state.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
-import { BrowserSessionYieldedError, ConnectionPausedError, PeerDaemonStandbyError, SchedulerQueueFullError, SchedulerStoppedError } from "./scheduler.ts";
+import { BrowserSessionYieldedError, ConnectionPausedError, DeviceWriteDisabledError, PeerDaemonStandbyError, SchedulerQueueFullError, SchedulerStoppedError } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 
 type Change = { kind: "block" | "unblock"; name: string; macAddress: string; expectedMode: AccessPlan["policy"] };
@@ -219,6 +219,7 @@ export class AccessTimers {
     if (next === job.applied) return;
     if (next && this.#starts(this.#now()).length >= MAX_ACCESS_STARTS) return this.#hold(job, "limit");
 
+    const previousStarts = this.#state.starts;
     let reserved = false;
     const stillDue = (): boolean => {
       const current = this.#opts.connection(job.layer);
@@ -232,7 +233,7 @@ export class AccessTimers {
       if (next) starts.push(at);
       await this.#put({ ...job, pending: true }, starts);
       if (!stillDue()) {
-        await this.#put(job);
+        await this.#put(job, previousStarts);
         invalidSchedule("The scheduled edit is no longer due");
       }
       reserved = true;
@@ -245,6 +246,13 @@ export class AccessTimers {
       });
       confirmed = reserved && result.verified === true && result.changed;
     } catch (error) {
+      // An explicit refusal at the first command guarantees that nothing went out.
+      // Keep the plan on hold, without spending a start or recording an uncertain write.
+      if (error instanceof DeviceWriteDisabledError) {
+        await this.#put({ ...job, pending: false, issue: "disabled" }, previousStarts);
+        this.#opts.notify("disabled");
+        return;
+      }
       // Before reservation a busy router may delay an operation. After it, never resend.
       if (!reserved) {
         if (error instanceof BrowserSessionYieldedError || error instanceof ConnectionPausedError ||

@@ -16,6 +16,21 @@ const COMMAND = /^[A-Za-z0-9_.+=/-]{1,64}$/;
 type RollbackResult = { outcome: WanRepairOutcome; restored: boolean };
 const firstCommand = new WeakMap<WriteCheck, () => void>();
 
+/** A rollback can also install its time-sensitive test. Both checks run at
+ * the first command, before the driver records it as sent. */
+export async function guardCommand<T>(check: WriteCheck, verify: () => void, work: () => Promise<T>): Promise<T> {
+  const prior = firstCommand.get(check);
+  const guard = () => { verify(); prior?.(); };
+  firstCommand.set(check, guard);
+  try { return await work(); }
+  finally {
+    if (firstCommand.get(check) === guard) {
+      if (prior) firstCommand.set(check, prior);
+      else firstCommand.delete(check);
+    }
+  }
+}
+
 /** This is a cancellation. A driver must not fall back to another unlock on this error. */
 export class RollbackExpired extends Error {
   readonly reason: "lock_changed" | "check_expired";
@@ -42,15 +57,12 @@ export async function checkedRollback(
   };
   try {
     verify();
-    firstCommand.set(check, verify);
-    return await apply(verify);
+    return await guardCommand(check, verify, () => apply(verify));
   } catch (err) {
     if (!(err instanceof RollbackExpired)) throw err;
     // HiLink records the planned paths before acquiring a token. None of those writes went out.
     Object.assign(check, newWriteCheck());
     return { outcome: { applied: false, skipped: err.reason }, restored: false };
-  } finally {
-    firstCommand.delete(check);
   }
 }
 

@@ -135,6 +135,10 @@ export class HilinkRouterSession implements RouterSession {
     this.#ctx = ctx;
   }
 
+  guardWrite<T>(_write: WriteContext, verify: () => void, work: () => Promise<T>): Promise<T> {
+    return this.#session.withFirstPostCheck(verify, work);
+  }
+
   get #usesH165Controls(): boolean {
     return this.#ctx.device.confirmed && this.#ctx.device.current?.model === "H165-383";
   }
@@ -663,6 +667,7 @@ export class HilinkRouterSession implements RouterSession {
           (section !== "firewallMacFilter" && !this.#ctx.device.lanSections.includes(section))) {
         throw new CpeControlValidationError("Cannot check a dormant firewall list. Leave that filter off when enabling the firewall.");
       }
+      write.requireFeature?.(section);
       if (section === "firewallMacFilter") await checkFirewallActivation(this.#session, ctx);
       else await checkSecurityActivation(this.#session, section, ctx);
     });

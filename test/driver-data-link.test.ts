@@ -9,6 +9,7 @@ import type { RouterFamily } from "../src/router-family.ts";
 import type { ControlAppliedEvent, ControlAuditEvent } from "../src/scheduler.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { nradioRouter as nradioWithBands } from "./helpers/nradio-router.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
 import { OPENWRT_PASSWORD, openwrtRouter } from "./helpers/openwrt-router.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
@@ -217,6 +218,27 @@ function nradioRouter() {
 }
 
 describe("nradio: the data connection", () => {
+  it("honours a switch-off during the preparatory read even for command-based drivers", async () => {
+    const router = nradioWithBands();
+    let off: (() => void) | null = null;
+    const fx = daemonOn("nradio", async (input, init) => {
+      if (String(input).includes("/api/net/net-mode") && init?.method === "GET") off?.();
+      return router.mock.fetchImpl(input, init);
+    }, "http://192.168.66.1", "test-password", "root");
+    try {
+      off = () => {
+        off = null;
+        const device = fx.core.scheduler.device;
+        device.setDisabledWrites([{ model: device.current!.model, feature: "bandLock" }]);
+      };
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [3] }), { name: "DeviceWriteDisabledError" });
+      assert.equal(off, null);
+      assert.equal(fx.audits.at(-1)?.outcome, "refused");
+      assert.equal(router.state.posts.length, 0);
+      assert.equal(fx.core.scheduler.genericWrites.length, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   it("toggles the module's data switch with the page's token, reads it back, and redials as off then on", async () => {
     const router = nradioRouter();
     const fx = daemonOn("nradio", router.mock.fetchImpl, "http://192.168.66.1", "test-password", "root");

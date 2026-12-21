@@ -62,6 +62,9 @@ import type { PreparedSmsSubmission, SubmitSmsOptions } from "./sms/submission.t
  */
 export interface RouterSession {
   readonly family: RouterFamily;
+  /** Recheck a user's opt-out after any preparatory reads. Once started,
+   * a multi-step command must complete (including a reconnect). */
+  guardWrite<T>(write: WriteContext, verify: () => void, work: () => Promise<T>): Promise<T>;
   /** GETs for an agent's read-only endpoint discovery, where the brand's interface has them (`probe_router_endpoints`). */
   readonly discovery?: DiscoverySession;
   /** Who the router says it is (`null`: it did not say): a write confirms the model in its own session. */

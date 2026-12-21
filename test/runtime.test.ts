@@ -1604,6 +1604,43 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("checks a mid-session opt-out at the first device command, including dormant list activation", async () => {
+    let interrupt: (() => void) | null = null;
+    const { stack, cpe, base, close } = await startAccessStack({}, true, (p, method) => {
+      if (method === "GET" && p === "/api/system/HostInfo") interrupt?.();
+      return undefined;
+    });
+    try {
+      const macAddress = "00:00:5E:00:53:03";
+      cpe.router.firewall.macFilter = 0;
+      const enable = { upnpEnabled: true, firewall: { mainSwitch: true, macFilterSwitch: true } };
+      for (const [part, feature, change] of [
+        ["firewall-device-access", "firewallMacFilter", { action: "block", macAddress }],
+        ["wifi-access", "accessControl", { action: "block", macAddress }],
+        ["time-rule", "accessControl", { action: "create", rule: { macAddress, startTime: "08:00", endTime: "22:00", weekMask: "1111111" } }],
+        ["security", "firewallMacFilter", enable],
+        ["security", "securitySwitches", enable],
+      ] as const) {
+        const prior = stack.scheduler.genericWrites.length;
+        interrupt = () => {
+          interrupt = null;
+          stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature }]);
+        };
+        const res = await fetch(base + "/api/control/" + part, {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: JSON.stringify({ ...change, confirm: true }),
+        });
+        assert.equal(interrupt, null, part);
+        assert.equal(res.status, 409, part);
+        assert.match(await res.text(), /DEVICE_WRITE_DISABLED/);
+        assert.equal(cpe.stats.writes.length, 0, part);
+        assert.equal(stack.scheduler.genericWrites.length, prior, "no command was sent");
+        assert.ok(!cpe.isSlotTaken());
+        stack.scheduler.device.setDisabledWrites([]);
+      }
+    } finally { await close(); }
+  });
+
   it("checks dormant IP rules and explicit opt-outs before any combined switch write", async () => {
     const { cpe, stack, base, close } = await startAccessStack({}, true);
     try {

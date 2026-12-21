@@ -1284,9 +1284,24 @@ export class MutexSessionScheduler extends EventEmitter {
           else await this.#confirmModel(session, gateAction);
           // A brand with no verified model writes experimentally on every model (no LTE band list to go by)
           const verified = connection.driver.hasVerifiedModel;
-          const write: WriteContext = { generic: verified ? this.device.generic : true, lteBands: verified ? this.device.experimentalLteBands : null, check: newWriteCheck() };
+          const related = new Set<WriteFeature>();
+          const write: WriteContext = {
+            generic: verified ? this.device.generic : true, lteBands: verified ? this.device.experimentalLteBands : null,
+            check: newWriteCheck(), requireFeature: feature => related.add(feature),
+          };
           gate.write = write;
-          return await fn(session, write);
+          if (!write.generic) return await fn(session, write);
+          const verify = () => {
+            const device = this.device.current;
+            if (!device || !this.device.confirmed) throw new DeviceNotIdentifiedError();
+            this.#assertWritable(gateAction);
+            for (const other of related) {
+              const access = this.device.writeAccess(other);
+              if (access === "disabled") throw new DeviceWriteDisabledError(modelLabel(device.model), other);
+              if (access !== "allowed" && access !== "experimental") throw new DeviceReadOnlyError(modelLabel(device.model), other);
+            }
+          };
+          return await session.guardWrite(write, verify, () => fn(session, write));
         },
         { retriesOnOccupied: 0, ...(CONTROL_HOLD_MS[actionName] === undefined ? {} : { maxHoldMs: CONTROL_HOLD_MS[actionName] }) }
       )
@@ -1359,7 +1374,8 @@ export class MutexSessionScheduler extends EventEmitter {
       } catch (err) {
         // A generic write that failed in its session: what it tried and the router's code are recorded
         const tried = gate.write;
-        if (tried?.generic && (tried.check.endpoints.length > 0 || err instanceof CpeApiError)) {
+        if (tried?.generic && !(err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError) &&
+            (tried.check.endpoints.length > 0 || err instanceof CpeApiError)) {
           this.#recordGenericWrite(actionName, feature, { ...tried.check, readback: "none", reason: null }, "failed", err instanceof CpeApiError ? err.code : null);
         }
         if (err instanceof BrowserSessionYieldedError) {

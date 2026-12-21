@@ -60,7 +60,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { configuredBands, changedDriverLock, checkedRollback, settleRestart } from "./readback.ts";
+import { configuredBands, changedDriverLock, checkedRollback, guardCommand, settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -92,6 +92,10 @@ export class DriverRouterSession implements RouterSession {
     const transport = sessionTransport(session);
     this.#transport = transport;
     this.#wait = { sleep: (ms) => (transport ? transport.sleep(ms) : timerSleep(ms)) };
+  }
+
+  guardWrite<T>(write: WriteContext, verify: () => void, work: () => Promise<T>): Promise<T> {
+    return guardCommand(write.check, verify, work);
   }
 
   get family(): DriverFamily {

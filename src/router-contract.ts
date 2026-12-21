@@ -1,5 +1,6 @@
 import type { FiveGOption, NetworkMode } from "./cellular.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
+import type { WriteFeature } from "./features.ts";
 import type { WriteCheck } from "./device-access.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { SmsAbilities, SmsFetchResult, SmsSendResult, SmsWireMessage } from "./sms/types.ts";
@@ -23,6 +24,8 @@ export interface WriteContext {
   readonly generic: boolean;
   readonly lteBands: ReadonlyArray<number> | null;
   readonly check: WriteCheck;
+  /** A switch may also activate a dormant list with its own opt-out. */
+  readonly requireFeature?: (feature: WriteFeature) => void;
 }
 
 export interface ControlSummary {
