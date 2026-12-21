@@ -8,7 +8,7 @@ import type { DriverHost } from "../src/drivers/types.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
-import { openwrtRouter } from "./helpers/openwrt-router.ts";
+import { OPENWRT_PASSWORD, openwrtRouter } from "./helpers/openwrt-router.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { ZTE_PASSWORD, zteRouter } from "./helpers/zte-goform-router.ts";
 import { mockConnection } from "./helpers/connection.ts";
@@ -152,6 +152,32 @@ describe("openwrt: connected devices", () => {
       [MAC_B, null, "192.168.1.10", [], null, null],
       [MAC_C, "v6only", null, ["2001:db8::30"], null, null],
     ]);
+  });
+
+  it("distinguishes DHCP leases from confirmed connections even when the lease list is empty", async () => {
+    for (const leases of [[], [{ macaddr: MAC_A, expires: 3600, ipaddr: "192.168.1.20" }]]) {
+      const { mock } = openwrtRouter({ leases: { dhcp_leases: leases } });
+      const dir = tempDir("fengsui-leases-");
+      const timeseries = new TimeSeriesRingBuffer();
+      const core = createFengSuiCore({
+        connection: mockConnection({ password: OPENWRT_PASSWORD, fetchImpl: mock.fetchImpl }, { cpeUrl: "http://192.168.1.1", cpeUsername: "root", requestTimeoutMs: 2000 }),
+        stateStore: new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "hosts_key" }),
+        timeseries, family: "openwrt", pollIntervalMs: 600_000, neighborScanIntervalMs: 60_000,
+      });
+      core.monitor.init();
+      try {
+        const snap = await core.monitor.refreshTopology({ ignoreCooldown: true });
+        assert.ok(snap);
+        assert.equal(snap.source, "dhcp-leases");
+        assert.equal(snap.hosts.length, leases.length);
+        assert.ok(snap.hosts.every(h => !h.active));
+        assert.equal(snap.summary.totalActiveNodes, 0);
+        assert.equal(timeseries.journal.days(snap.capturedAtMs)[0]?.devices, undefined);
+      } finally {
+        await stopFengSuiCore(core);
+        removeTempDir(dir);
+      }
+    }
   });
 
   it("says the list is not there on a router without LuCI's lease list", async () => {

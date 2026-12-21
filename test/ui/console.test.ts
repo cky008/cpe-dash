@@ -4856,6 +4856,21 @@ describe("the console on routers of other brands", () => {
     }
   });
 
+  it("shows DHCP leases on OpenWrt without claiming that the clients are online or offline", async () => {
+    const demo = await brand("openwrt");
+    try {
+      await signIn(page, demo, PHONE);
+      await page.waitUntil("!!document.querySelector('#topologyCard tbody tr')", "a leased address");
+      const text = await page.evaluate<string>("document.querySelector('#topologyCard').innerText");
+      assert.match(text, /DHCP leases/);
+      assert.match(text, /printer/);
+      assert.doesNotMatch(text, /\d+ online|offline/i);
+      assert.match(await page.evaluate<string>("document.querySelector('#healthCard').textContent"), /Devices online\s*—/);
+      assert.equal(await page.evaluate("document.querySelector('#topologyCard [role=switch]') === null"), true);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await demo.close(); }
+  });
+
   it("says on the dashboard that the router is restarting once a reboot goes out", async () => {
     const demo = await brand("openwrt");
     try {

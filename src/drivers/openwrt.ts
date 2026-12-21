@@ -298,6 +298,7 @@ export function qmodemText(answer: unknown): string {
 
 export class OpenwrtSession implements DriverSessionHandle {
   readonly family = FAMILY;
+  readonly hostSource = "dhcp-leases";
   readonly #ubus: OpenwrtUbusClient;
   #brand: ModemBrand = "quectel";
   #identity: DriverIdentity | null = null;

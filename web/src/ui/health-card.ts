@@ -46,7 +46,7 @@ export function mountHealthCard(ctx: AppContext): void {
     const uptime = uptimeNow();
     uptimeEl = h("span", { class: "num" }, uptime === null ? DASH : formatDuration(uptime, ctx.tr.locale));
     // countsByMedium counts active HostInfo clients; summary.* describes the mesh tree only
-    const active = topology ? Object.values(topology.countsByMedium).reduce((n, c) => n + c, 0) : undefined;
+    const active = topology && topology.source !== "dhcp-leases" ? Object.values(topology.countsByMedium).reduce((n, c) => n + c, 0) : undefined;
     const verify = lockVerification ? ctx.t(VERIFY_KEYS[lockVerification.status]) : "";
     const verifyTone = lockVerification?.status === "drift" ? "text-warning" : lockVerification?.status === "consistent" ? "text-success" : "faint";
     const status = telemetry?.status ?? null;

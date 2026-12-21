@@ -746,6 +746,23 @@ describe("calendar history from observed samples", () => {
     assert.doesNotMatch(JSON.stringify(journal.hours(T)), /650000/);
   });
 
+  it("keeps DHCP leases out of online counts and does not bridge real connections through them", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const leases = (at: number) => ({ ...hosts(at, [desk]), source: "dhcp-leases" as const });
+    const report = (now: number) => buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+    ring.journal.topology(leases(T));
+    ring.journal.topology(leases(T + 60_000));
+    assert.equal(report(T + 60_000).devices, null);
+    ring.journal.topology(hosts(T + 90_000, [desk]));
+    ring.journal.topology(leases(T + 105_000));
+    ring.journal.topology(hosts(T + 120_000, [desk]));
+    ring.journal.topology(hosts(T + 150_000, [desk]));
+    ring.journal.topology(hosts(T + 180_000, []));
+    const data = report(T + 180_000);
+    assert.equal(data.devices?.average, 0.75);
+    assert.equal(data.devices?.top[0]?.onlineMs, 30_000);
+  });
+
   it("deduplicates devices by MAC and counts only adjacent, active observations, with a bounded daily list", () => {
     const { journal } = new TimeSeriesRingBuffer();
     journal.topology(hosts(T, [desk, desk, radio]));

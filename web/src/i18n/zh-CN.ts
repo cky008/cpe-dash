@@ -388,6 +388,9 @@ export const zhCN = {
   "cl.err_more": "第 {n} 个候选小区：{reason}",
   "cl.err_dup": "同一个小区填了两次",
 
+  "topo.leases": "DHCP 租约",
+  "topo.lease_only": "租约不能证明设备仍在线。烽燧不会用租约统计在线设备数或在线时长。",
+  "topo.no_leases": "暂无租约",
   "topo.title": "已连接设备",
   "topo.refresh": "刷新",
   "topo.device": "设备",

@@ -280,7 +280,9 @@ export interface DriverSession {
   readonly sms?: DriverSms;
   /** The cellular data connection, on a family whose notes define a way to switch it. */
   readonly data?: DriverDataLink;
-  /** The devices connected to the router, on a family whose notes define a device list. */
+  /** Identifies lease-only lists, even when they contain no addresses. */
+  readonly hostSource?: "dhcp-leases";
+  /** The devices listed by the router, on a family whose notes define a device list. */
   hosts?(): Promise<DriverHost[]>;
   /** Switch the antenna (automatic, internal, external, both), on a family whose notes define it; resolves the code it wrote. */
   setAntennaMode?(mode: AntennaModeName, check: WriteCheck): Promise<number>;

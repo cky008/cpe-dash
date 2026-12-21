@@ -390,6 +390,9 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "cl.applied": "Locked",
   "cl.applying": "Locking…",
 
+  "topo.leases": "DHCP leases",
+  "topo.lease_only": "A lease can outlast a connection. FengSui excludes these leases from online counts and time online.",
+  "topo.no_leases": "No leases",
   "topo.title": "Connected devices",
   "topo.refresh": "Refresh",
   "topo.device": "Device",

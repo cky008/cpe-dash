@@ -108,7 +108,7 @@ export const READ_OPERATIONS = {
     mcp: {
       tool: "list_terminal_topology",
       title: "List Connected Devices",
-      description: "List the devices connected to the router, wired and Wi-Fi: each one's name, MAC and IP addresses, how it is connected (cable, or the Wi-Fi band), its link rate and the DHCP lease time left, as far as the router reports them. Use it to find the device the user means, by its MAC or IP address, before changing its internet access.",
+      description: "List the devices connected to the router, wired and Wi-Fi: each one's name, MAC and IP addresses, how it is connected (cable, or the Wi-Fi band), its link rate and the DHCP lease time left, as far as the router reports them. A dhcp-leases source lists addresses only. Online status is unknown for those devices. Use a confirmed connection to identify the device before changing its internet access.",
       annotations: READ_ONLY,
       properties: { refresh: { type: "boolean", description: "true: read the list from the router now. Omitted or false: the last list FengSui read." } },
       input: flag("refresh"),

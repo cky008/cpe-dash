@@ -58,7 +58,8 @@ export function mountTopology(ctx: AppContext): void {
     return button;
   };
 
-  const hostRow = (host: TerminalHostEntry, capturedAtMs: number, locked: boolean): HTMLElement => {
+  const hostRow = (host: TerminalHostEntry, capturedAtMs: number, locked: boolean, leases: boolean): HTMLElement => {
+    const offline = !leases && !host.active;
     const medium = MEDIUM[host.medium];
     const blocked = access?.isBlocked(ctx, host) ?? false;
     const ipv6 = host.ipv6Addresses.find((a) => !a.toLowerCase().startsWith("fe80")) ?? host.ipv6Addresses[0] ?? "";
@@ -71,7 +72,7 @@ export function mountTopology(ctx: AppContext): void {
     }
     return h(
       "tr",
-      { class: host.active ? "" : "is-offline" },
+      { class: offline ? "is-offline" : "" },
       h(
         "td",
         { class: "max-w-[14rem]" },
@@ -95,7 +96,7 @@ export function mountTopology(ctx: AppContext): void {
         "td",
         null,
         h("span", { class: "fs-badge", data: { kind: medium.kind } }, icon(medium.icon), h("span", { class: "hidden sm:inline" }, ctx.t(medium.key)), h("span", { class: "sm:hidden" }, medium.short)),
-        blocked && access ? access.badge(ctx, host) : host.active ? null : h("span", { class: "fs-badge ml-1" }, ctx.t("topo.offline"))
+        blocked && access ? access.badge(ctx, host) : offline ? h("span", { class: "fs-badge ml-1" }, ctx.t("topo.offline")) : null
       ),
       h(
         "td",
@@ -116,6 +117,8 @@ export function mountTopology(ctx: AppContext): void {
 
   const render = (): void => {
     const topology = ctx.store.state.topology;
+    const leases = topology?.source === "dhcp-leases";
+    const title = ctx.t(leases ? "topo.leases" : "topo.title");
     const locked = !canWrite(ctx.store.state.scheduler, "accessControl") && !canWrite(ctx.store.state.scheduler, "firewallMacFilter");
     const missing = unavailableSection(ctx.store.state.scheduler, "topology");
     leaseCells = [];
@@ -146,23 +149,23 @@ export function mountTopology(ctx: AppContext): void {
     } else {
       const hosts = topology.hosts
         // Blocked devices drop offline; keep them listed so they can be restored
-        .filter((host) => showOffline || host.active || (access?.isBlocked(ctx, host) ?? false))
+        .filter((host) => leases || showOffline || host.active || (access?.isBlocked(ctx, host) ?? false))
         .sort((a, b) => Number(b.active) - Number(a.active) || a.medium.localeCompare(b.medium) || a.displayName.localeCompare(b.displayName));
       const wired = Object.entries(topology.countsByMedium).reduce((n, [m, c]) => n + (m.startsWith("LAN") ? c : 0), 0);
       const wireless = Object.entries(topology.countsByMedium).reduce((n, [m, c]) => n + (m.startsWith("WIFI") ? c : 0), 0);
       body = h(
         "div",
         { class: "space-y-2" },
-        h("div", { class: "text-xs muted" }, ctx.t("topo.summary", { active: wired + wireless, eth: wired, wifi: wireless }), topology.source === "wlan/host-list" ? h("span", { class: "faint" }, ` · ${ctx.t("dev.wifi_only")}`) : null),
+        h("div", { class: "text-xs muted" }, leases ? ctx.t("topo.lease_only") : ctx.t("topo.summary", { active: wired + wireless + topology.countsByMedium.UNKNOWN, eth: wired, wifi: wireless }), topology.source === "wlan/host-list" ? h("span", { class: "faint" }, ` · ${ctx.t("dev.wifi_only")}`) : null),
         hosts.length === 0
-          ? emptyState("network", ctx.t("topo.empty"))
+          ? emptyState("network", ctx.t(leases ? "topo.no_leases" : "topo.empty"))
           : h(
               "div",
               { class: "overflow-x-auto max-h-[26rem] overflow-y-auto @container/topology", data: { keepScroll: "" } },
               h(
                 "table",
                 { class: "fs-table" },
-                h("caption", { class: "sr-only" }, ctx.t("topo.title")),
+                h("caption", { class: "sr-only" }, title),
                 h(
                   "thead",
                   null,
@@ -174,7 +177,7 @@ export function mountTopology(ctx: AppContext): void {
                     )
                   )
                 ),
-                h("tbody", null, ...hosts.map((host) => hostRow(host, topology.capturedAtMs, locked)))
+                h("tbody", null, ...hosts.map((host) => hostRow(host, topology.capturedAtMs, locked, leases)))
               )
             )
       );
@@ -182,7 +185,7 @@ export function mountTopology(ctx: AppContext): void {
 
     mount(
       root,
-      cardHead(ctx.t("topo.title"), agoLabel, h("label", { class: "inline-flex items-center gap-1.5 text-xs muted cursor-pointer" }, offlineToggle, ctx.t("topo.show_offline")), lanButton(), locked ? null : accessBtn, refreshBtn),
+      cardHead(title, agoLabel, leases ? null : h("label", { class: "inline-flex items-center gap-1.5 text-xs muted cursor-pointer" }, offlineToggle, ctx.t("topo.show_offline")), lanButton(), locked ? null : accessBtn, refreshBtn),
       h("div", { class: "fs-card-body pt-1" }, body)
     );
     tick();

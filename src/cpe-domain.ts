@@ -290,15 +290,15 @@ export interface NeighborScanSnapshot {
   totalCount: number;
 }
 
-/** Where a model nobody verified listed its devices when `system/HostInfo` gave nothing (appendix A.10). */
-export type HostListSource = "lan/HostInfo" | "wlan/host-list";
+/** Alternatives to the main device list. DHCP leases do not establish online status. */
+export type HostListSource = "lan/HostInfo" | "wlan/host-list" | "dhcp-leases";
 
 export interface TerminalTopologySnapshot {
   /** Matches access-control snapshots read from the same router observation. */
   routerRevision?: string;
   capturedAtIso: string;
   capturedAtMs: number;
-  /** Only when the list came from another endpoint than the H168-383's; `wlan/host-list` holds Wi-Fi clients only. */
+  /** `wlan/host-list` holds Wi-Fi clients only. For `dhcp-leases`, active=false means unknown. */
   source?: HostListSource;
   hosts: TerminalHostEntry[];
   summary: TopologySummary;

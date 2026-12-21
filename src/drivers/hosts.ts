@@ -25,14 +25,14 @@ function nameOf(raw: string | null): string {
   return name === "*" ? "" : name;
 }
 
-function entryOf(host: DriverHost, mac: string): TerminalHostEntry {
+function entryOf(host: DriverHost, mac: string, active: boolean): TerminalHostEntry {
   const medium = host.link === null ? "UNKNOWN" : MEDIUM[host.link];
   const ipv6 = host.ipv6.map((address) => ipv6Of(address)).filter((address): address is string => address !== null).slice(0, 8);
   const wifi = medium === "WIFI_2_4G" || medium === "WIFI_5G" || medium === "WIFI_OTHER";
   return {
     macAddress: mac,
     displayName: nameOf(host.name),
-    active: true,
+    active,
     interfaceType: host.link === null ? "" : wifi ? "Wireless" : "Ethernet",
     layer2Interface: "",
     frequency: medium === "WIFI_2_4G" ? "2.4GHz" : medium === "WIFI_5G" ? "5GHz" : "",
@@ -49,16 +49,20 @@ function entryOf(host: DriverHost, mac: string): TerminalHostEntry {
   };
 }
 
-/** The topology snapshot of the devices a driver listed (every one of them counts as connected). */
-export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>): TerminalTopologySnapshot {
+/** A DHCP lease can outlast the connection. Keep its addresses without claiming a live link. */
+export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>, source?: "dhcp-leases"): TerminalTopologySnapshot {
   const seen = new Set<string>();
   const entries: TerminalHostEntry[] = [];
   for (const host of hosts) {
     const mac = normalizeMac(host.mac);
     if (mac === null || seen.has(mac)) continue;
     seen.add(mac);
-    entries.push(entryOf(host, mac));
+    entries.push(entryOf(host, mac, source !== "dhcp-leases"));
     if (entries.length >= MAX_HOSTS) break;
+  }
+  if (source === "dhcp-leases") {
+    const snapshot = topologySnapshot(entries, { topLevelNodes: entries.length, totalActiveNodes: 0, meshChildNodes: 0, ethernetNodes: 0, wirelessNodes: 0 });
+    return { ...snapshot, source };
   }
   const wired = entries.filter((e) => e.medium.startsWith("LAN_")).length;
   const wireless = entries.filter((e) => e.medium.startsWith("WIFI_")).length;

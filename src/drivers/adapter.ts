@@ -156,7 +156,7 @@ export class DriverRouterSession implements RouterSession {
 
   async readTopology(): Promise<TerminalTopologySnapshot> {
     if (!this.#session.hosts) throw new SectionUnavailableError("The device list", null);
-    return driverTopologySnapshot(await this.#session.hosts());
+    return driverTopologySnapshot(await this.#session.hosts(), this.#session.hostSource);
   }
 
   readSettings(): Promise<RouterSettingsSnapshot> {

@@ -462,6 +462,7 @@ export type AlertCode =
   - `ipv6Addresses`：原值；Bearer / MCP 脱敏副本留前两组（"2001:db8:****"）
 - **`TerminalTopologySnapshot`**
   - `source`：只在未验证型号上、列表来自 system/HostInfo 以外的接口时出现；"wlan/host-list" 只含 Wi-Fi 设备（协议附录 A.10）
+  - `source` 为 `"dhcp-leases"` 时，列表只表示 DHCP 租约。在线状态未知，`active` 为 false，`totalActiveNodes` 和 `countsByMedium` 为 0。空租约表也不能推断在线设备数。烽燧不将这种列表计入在线人数或时长
   - `countsByMedium`：仅统计 active 终端
 - **`TopologyEndpointResponse`**：GET 与 POST 响应结构相同
 

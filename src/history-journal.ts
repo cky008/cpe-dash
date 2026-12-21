@@ -361,6 +361,11 @@ export class HistoryJournal {
     if (!this.#policy.categories.devices) return;
     const at = s.capturedAtMs;
     if (this.#lastHosts && at <= this.#lastHosts.at) return;
+    if (s.source === "dhcp-leases") {
+      // Neither a valid lease nor an empty table establishes who was online.
+      this.#lastHosts = null;
+      return;
+    }
     const active = new Map<string, TerminalHostEntry>();
     let unidentified = 0;
     for (const host of s.hosts) {

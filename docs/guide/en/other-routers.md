@@ -69,7 +69,7 @@ USSD is available only when the router reports its USSD module enabled. For gene
 - Cellular settings: the network mode (ZTE, Pinsu, Tozed, FiberHome, NRadio, D-Link, TP-Link, OpenWrt), operator selection (ZTE, TP-Link, OpenWrt), the access point (ZTE, D-Link, TP-Link, OpenWrt), the SIM slot (ZTE), data roaming, the data limit and clearing the traffic counters (ZTE, TP-Link), the SIM PIN (ZTE, TP-Link, and Quectel modules on OpenWrt), airplane mode (FiberHome, OpenWrt), USSD (ZTE goform, Tozed, D-Link, TP-Link). The Deco has none of TP-Link's. What each one does and what to watch for is under [Cellular settings](router-switches.md#cellular-settings)
 - SMS: ZTE, OpenWrt, Tozed, FiberHome, D-Link and TP-Link. What each brand can do differs (some cannot delete, some send with a condition); see [SMS](sms.md#other-brands)
 
-Connected devices show on ZTE (goform and zWRT), NRadio, D-Link, TP-Link and OpenWrt routers. OpenWrt lists its DHCP leases, which do not say whether a device is wired or on Wi-Fi, so the console shows "Link not reported".
+Connected devices show on ZTE (goform and zWRT), NRadio, D-Link, TP-Link and OpenWrt routers. OpenWrt lists DHCP leases. A lease can outlast the connection and gives no wired or Wi-Fi status. FengSui shows the leases and leaves online counts and time online blank.
 
 Router switches (UPnP, DMZ, firewall) and access control are not in the other brands' interface notes, so FengSui does not do them there; Pinsu and NRadio have no SMS, and the notes on D-Link and TP-Link have no nearby cells, band lock or cell lock, so those parts of the console stay empty. What is particular to each brand is under [Supported devices](supported-devices.md#brands).
 
