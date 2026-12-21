@@ -3,6 +3,7 @@ import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../acces
 import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts, onlineHost } from "../../access-control.ts";
 import {
   type AccessGuard,
+  completeAccessGuard,
   type FirewallChange,
   planFirewallChange,
   sameFirewallTable,
@@ -59,9 +60,10 @@ async function optionalGet(session: EphemeralCpeSession, apiPath: string): Promi
  */
 async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext, canCutOff: boolean): Promise<AccessGuard> {
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
-  if ((canCutOff || ctx.schedule) && !hosts.some((host) => host.isLocalDevice && normalizeMac(host.macAddress) !== null)) {
+  const guard = accessGuardFromHosts(hosts, ctx.requesterIp, ctx.schedule?.originalRequesterIp);
+  if ((canCutOff || ctx.schedule) && !completeAccessGuard(guard)) {
     throw new CpeControlValidationError(
-      "The router's host list does not identify the machine running FengSui (IsLocalDevice), so this change cannot be checked against cutting it off; nothing was written"
+      "The router's host list cannot protect the machine running FengSui (IsLocalDevice) and the requester. Nothing was written."
     );
   }
   if (ctx.expectedHost) {
@@ -70,13 +72,8 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
       throw new CpeControlValidationError("The device at this address changed. Refresh the connected devices and confirm again.");
     }
   }
-  const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
   if (ctx.schedule) {
     const { macAddress, layer } = ctx.schedule.target;
-    const creator = ctx.schedule.originalRequesterIp;
-    if (creator && creator !== ctx.requesterIp) {
-      guard.protectedDevices = [...guard.protectedDevices, ...accessGuardFromHosts(hosts, creator).protectedDevices];
-    }
     if (guard.protectedDevices.some(d => d.macAddress === macAddress) ||
         (layer === "wifi" && hosts.some(h => h.active && normalizeMac(h.macAddress) === macAddress && !h.medium.startsWith("WIFI_")))) {
       throw new CpeControlValidationError("Check the scheduled device and its connection");
@@ -192,14 +189,15 @@ export async function fetchAccessControl(session: EphemeralCpeSession, firewall 
       return { supported: false, maxRules: 0, rules: [], ...(err.code === "100002" ? { knownAbsent: true } : {}) };
     }),
   ]);
+  const wifi = parseWifiMacFilter(exXml, featureXml).state;
   const extra = firewall ? { firewallMacFilter: await readFirewall(session) } : {};
   const nowMs = Date.now();
   return {
     capturedAtIso: new Date(nowMs).toISOString(),
     capturedAtMs: nowMs,
     ...extra,
-    ...(exXml ? {} : { wifiUnavailable: true }),
-    wifiMacFilter: versionedLan(session, "access/wifi", parseWifiMacFilter(exXml, featureXml).state),
+    ...(exXml && completeWifiList(exXml, wifi) ? {} : { wifiUnavailable: true }),
+    wifiMacFilter: versionedLan(session, "access/wifi", wifi),
     timeRules: versionedLan(session, "access/time", timeRules),
   };
 }
@@ -246,11 +244,12 @@ export async function applyWifiAccessChange(
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
   // Another model's write the router took is not failed by a read-back that did not come
-  if (afterXml === null) return { wifiMacFilter: reviewed, plan, verified: false };
+  if (afterXml === null) return { wifiMacFilter: reviewed, wifiUnavailable: true, plan, verified: false };
   const after = parseWifiMacFilter(afterXml, featureXml).state;
   const list = selected === "allow" ? after.allowList : after.denyList;
+  const complete = completeWifiList(afterXml, after);
   const applied =
-    completeWifiList(afterXml, after, selected) && (!ctx.schedule || list.every((e, i) => e.name === plan.write?.entries[i]?.name)) &&
+    complete && (after.policy === selected || completeWifiList(afterXml, after, selected)) && (!ctx.schedule || list.every((e, i) => e.name === plan.write?.entries[i]?.name)) &&
     after.enabled === plan.expected.enabled &&
     (!after.enabled || after.policy === plan.expected.policy) &&
     list.map((e) => e.macAddress).join(",") === plan.write.entries.map((e) => e.macAddress).join(",");
@@ -258,7 +257,7 @@ export async function applyWifiAccessChange(
   else if (!applied) {
     throw new Error("The router acknowledged the Wi-Fi MAC filter change but did not apply it (read-back differs)");
   }
-  return { wifiMacFilter: versionedLan(session, "access/wifi", after), plan, verified: applied };
+  return { wifiMacFilter: versionedLan(session, "access/wifi", after), ...(!complete ? { wifiUnavailable: true } : {}), plan, verified: applied };
 }
 
 function sameRule(rule: TimeRule, write: TimeRuleWrite): boolean {

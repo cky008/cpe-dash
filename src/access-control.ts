@@ -137,24 +137,27 @@ export function uniqueAddressOwner(hosts: readonly TerminalHostEntry[], address:
  * (`IsLocalDevice`), which for FengSui is the machine running the daemon; the request's client
  * address identifies the sender's device when it is a LAN host (not behind a proxy or Tailscale).
  */
-export function accessGuardFromHosts(hosts: ReadonlyArray<TerminalHostEntry>, requesterIp: string | null): AccessGuard {
+export function accessGuardFromHosts(hosts: ReadonlyArray<TerminalHostEntry>, requesterIp: string | null, otherPeer?: string): AccessGuard {
   const protectedDevices: ProtectedDevice[] = [];
   const wireless = new Set(hosts.filter(isWireless).map(h => normalizeMac(h.macAddress)));
-  const add = (host: TerminalHostEntry | undefined, reason: ProtectedDevice["reason"]): void => {
-    const macAddress = host ? normalizeMac(host.macAddress) : null;
-    if (host && macAddress && !protectedDevices.some((d) => d.macAddress === macAddress)) {
+  let unresolved = false;
+  const add = (host: TerminalHostEntry, reason: ProtectedDevice["reason"]): void => {
+    const macAddress = normalizeMac(host.macAddress);
+    if (!macAddress) unresolved = true;
+    else if (!protectedDevices.some((d) => d.macAddress === macAddress)) {
       protectedDevices.push({ macAddress, reason, wireless: wireless.has(macAddress) });
     }
   };
   for (const host of hosts) if (host.isLocalDevice) add(host, "daemon-host");
-  if (requesterIp && net.isIP(requesterIp) !== 0) {
+  for (const address of new Set([requesterIp, otherPeer])) {
+    if (!address || !net.isIP(address)) continue;
     for (const h of hosts) {
-      if (sameAddress(h.ipv4Address, requesterIp) || h.ipv6Addresses.some((ip) => sameAddress(ip, requesterIp))) add(h, "requester");
+      if (sameAddress(h.ipv4Address, address) || h.ipv6Addresses.some((ip) => sameAddress(ip, address))) add(h, "requester");
     }
   }
   const onlineWifiMacs = hosts
     .filter((h) => h.active && isWireless(h))
     .map((h) => normalizeMac(h.macAddress))
     .filter((mac): mac is string => mac !== null);
-  return { protectedDevices, onlineWifiMacs };
+  return { protectedDevices, onlineWifiMacs, ...(unresolved ? { unresolved: true } : {}) };
 }

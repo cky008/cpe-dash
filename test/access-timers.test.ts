@@ -8,6 +8,7 @@ import { type AccessPlanChange } from "../src/access-schedule.ts";
 import { restoreSlots } from "../src/access-timer-state.ts";
 import { AccessTimers, type AccessTimersOptions } from "../src/access-timers.ts";
 import { BrowserSessionYieldedError, DeviceWriteDisabledError } from "../src/scheduler.ts";
+import { onStorageWriteFailure } from "../src/encrypted-file.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { parseHostInfoJson } from "../src/protocols/hilink/parsers.ts";
 import { planFirewallChange, planWifiAccessChange } from "../src/access-plan.ts";
@@ -382,6 +383,54 @@ describe("access schedules in encrypted state", () => {
     rig.available = true;
     await create({ action: "cancel", id: service.list()[0]!.id });
     assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+  });
+
+  it("does not persist a rejected creation or forget through the storage failure alert", async () => {
+    for (const forget of [false, true]) {
+      const { options, filePath, create, service, writes, load } = setup();
+      if (forget) await create();
+      const before = service.list();
+      if (fs.existsSync(filePath)) fs.renameSync(filePath, filePath + ".original");
+      fs.mkdirSync(filePath);
+      const writesAtFailure: Promise<void>[] = [];
+      const off = onStorageWriteFailure(file => {
+        if (file !== filePath || writesAtFailure.length) return;
+        // The volume is writable again when the alert triggers a second save.
+        fs.rmdirSync(file);
+        writesAtFailure.push(options.stateStore.flushAsync());
+      });
+      try {
+        await assert.rejects(forget ? create({ action: "forget", id: before[0]!.id }) : create());
+        assert.equal(writesAtFailure.length, 1);
+        await Promise.all(writesAtFailure);
+        assert.deepEqual(service.list(), before);
+        const rebooted = new AccessTimers({ ...options, stateStore: load() });
+        assert.deepEqual(rebooted.list(), before);
+        await rebooted.tick();
+        assert.deepEqual(writes, forget ? ["firewall/block"] : []);
+      } finally { off(); }
+    }
+  });
+
+  it("keeps a successful new plan when another state save follows its disk write", async (t) => {
+    const { options, filePath, create, service, load } = setup();
+    const followup: Promise<void>[] = [];
+    const rename = fs.promises.rename;
+    t.mock.method(fs.promises, "rename", async (from: fs.PathLike, to: fs.PathLike) => {
+      if (to === filePath && !followup.length) {
+        assert.equal(service.list().length, 0, "a plan is not active before commit");
+        options.stateStore.update({ eccSigned: true });
+        followup.push(options.stateStore.flushAsync());
+      }
+      await rename(from, to);
+    });
+    await create({ ...pause, timing: bedtime });
+    await Promise.all(followup);
+    assert.equal(followup.length, 1);
+    assert.equal(service.list().length, 1);
+    const saved = load().getState();
+    assert.equal(saved.eccSigned, true);
+    assert.deepEqual(saved.accessTimers, options.stateStore.getState().accessTimers);
   });
 
   it("does not adopt a timer when the initial snapshot cannot be saved", async () => {

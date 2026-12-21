@@ -548,11 +548,12 @@ export class CpeMonitor extends EventEmitter {
     this.#cellular = { ...this.#cellular, snapshot: { ...cached, dataRoaming, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() } };
   }
 
-  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): boolean {
+  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): boolean {
     const current = this.stateStore.getState().latestAccessControl;
     if (!current) return false;
     const nowMs = Date.now();
     const next: AccessControlSnapshot = { ...current, ...patch, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() };
+    if (!next.wifiUnavailable) delete next.wifiUnavailable;
     this.stateStore.update({ latestAccessControl: next });
     this.#safeEmit("access-control", next);
     return true;

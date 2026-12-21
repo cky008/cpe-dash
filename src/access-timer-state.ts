@@ -1,13 +1,11 @@
 import net from "node:net";
 import type { AccessPlan } from "./access-schedule.ts";
-import { parseAccessPlan } from "./access-schedule.ts";
+import { parseAccessPlan, ownsAccess, ISSUES, type TimerIssue } from "./access-schedule.ts";
+export { ownsAccess, type TimerIssue } from "./access-schedule.ts";
 import { cleanDeviceName, MAX_DEVICE_NAME_LENGTH } from "./access-plan.ts";
 
 export const MAX_ACCESS_TIMERS = 8;
 export const MAX_ACCESS_STARTS = 12;
-const ISSUES = ["connection", "disabled", "conflict", "protected", "unverified", "limit"] as const;
-export type TimerIssue = (typeof ISSUES)[number];
-
 /** Console-only. Neither the connection binding nor the creating peer is a display field. */
 export interface AccessTimerView extends AccessPlan {
   id: string;
@@ -31,12 +29,6 @@ export interface AccessTimerState {
   jobs: SavedAccessTimer[];
   /** Starts only. A matching restore never needs to borrow a future start. */
   starts: number[];
-}
-
-/** Once disconnected, a schedule is kept only for the owner to inspect
- * or forget. All other issues can still require an explicit recovery. */
-export function ownsAccess(job: AccessTimerView): boolean {
-  return job.issue !== "connection";
 }
 
 /** A grant takes a row out of a deny list, a pause out of an allow list. Recovering a

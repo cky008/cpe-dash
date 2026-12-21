@@ -224,7 +224,7 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
 
 function wifiBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
   const filter = ctx.store.state.accessControl?.wifiMacFilter;
-  return host.medium.startsWith("WIFI") && !!filter && isDeviceBlocked(filter, host.macAddress);
+  return !ctx.store.state.accessControl?.wifiUnavailable && host.medium.startsWith("WIFI") && !!filter && isDeviceBlocked(filter, host.macAddress);
 }
 
 function internetBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
@@ -277,7 +277,7 @@ export const topologyAccess = {
     if (!fw && hostLink(host) === "wired") {
       return h("td", { class: "text-right" }, h("span", { class: "text-[0.6875rem] faint", title: t("wired_cell_title") }, t("wired_cell")), helpMark(ctx, "fw-mac"));
     }
-    if (!fw && !host.medium.startsWith("WIFI")) return h("td", { class: "text-right faint" }, DASH);
+    if (!fw && (ctx.store.state.accessControl.wifiUnavailable || !host.medium.startsWith("WIFI"))) return h("td", { class: "text-right faint" }, DASH);
     const blocked = fw && f ? firewallDenies(f, host.macAddress) : wifiBlocked(ctx, host);
     const guard = ctx.store.state.accessGuard;
     const mac = normalizeMac(host.macAddress);

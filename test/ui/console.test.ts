@@ -900,6 +900,29 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("leaves a retired schedule visible while allowing the same device on the new router", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const macAddress = "02:00:5E:10:00:03";
+      d.stack.stateStore.update({ accessTimers: { starts: [], jobs: [{
+        macAddress, layer: "wifi", policy: "deny", timing: { kind: "pause", minutes: 45 },
+        id: "a".repeat(32), name: "Retired device", createdAt: Date.now(), applied: true, pending: false,
+        ending: false, issue: "connection", connection: "b".repeat(64), requesterIp: "192.168.8.20", entryName: "",
+      }] } });
+      await signIn(page, d, PHONE);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      await page.click("#accessDialog [data-action=open-schedules]");
+      const get = (k: string) => `document.querySelector('#scheduleDialog [data-schedule="${k}"]')`;
+      await page.waitUntil(get("device"), "current device picker");
+      assert.match(await page.evaluate<string>("document.getElementById('scheduleDialog').textContent"), /Retired device/);
+      for (const [k,v] of [["device", macAddress], ["kind", "bedtime"]] as const) {
+        await page.evaluate(`(() => {const e=${get(k)};e.value=${literal(v)};e.dispatchEvent(new Event('change'));return true;})()`);
+        assert.equal(await page.evaluate<boolean>(get("save") + ".disabled"), false, v);
+      }
+    } finally { await d.close(); }
+  });
+
   it("previews a Wi-Fi pause on a phone, restores it, and sends a daily bedtime to the router", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1069,6 +1092,24 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("keeps confirmed internet restrictions visible without guessing the state of an incomplete Wi-Fi list", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe!;
+      cpe.router.firewall.macFilter = 1;
+      cpe.router.firewallList.rows = [{ value: "02:00:5E:10:00:03", status: "1" }];
+      const ac = await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.ok(ac);
+      ac.wifiUnavailable = true;
+      ac.wifiMacFilter = { ...ac.wifiMacFilter, enabled: true, policy: "allow", allowList: [] };
+      await signIn(page, d, PHONE);
+      const badges = (name: string) => `[...document.querySelectorAll('#topologyCard tbody tr')].find(t=>t.textContent.includes('${name}'))?.querySelectorAll('.fs-badge.text-error').length`;
+      await page.waitUntil(badges("living-room-tv") + " > 0", "the firewall restriction");
+      assert.equal(await page.evaluate<number>(badges("living-room-tv")), 1);
+      assert.equal(await page.evaluate<number>(badges("phone-wifi7")), 0);
+    } finally { await d.close(); }
+  });
+
   it("distinguishes two devices with the same name and MAC prefix before confirming a list or time window", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1129,6 +1170,7 @@ describe("the console in a browser", () => {
       const mac = "02:00:5E:10:00:27";
       rule.macs = [mac];
       rule.names = ["Workshop"];
+      rule.StartTime = "7:00";
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
@@ -1137,6 +1179,8 @@ describe("the console in a browser", () => {
       await page.click(button);
       const selected = await page.evaluate<string>(`document.querySelector('#accessDialog select[aria-label="Choose a device…"]').selectedOptions[0]?.textContent || ""`);
       assert.match(selected, /Workshop.*[*]/);
+      assert.ok(await page.evaluate<boolean>("document.getElementById('accessDialog').textContent.includes('07:00–21:30')"));
+      assert.ok(await page.evaluate<boolean>("[...document.querySelectorAll('#accessDialog select')].some(s=>s.value==='07:00')"));
       assert.ok(!selected.includes(mac));
       await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Save').click();true");
       await page.waitUntil(isOpen("confirmDialog"), "device confirmation");

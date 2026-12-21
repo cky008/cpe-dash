@@ -363,7 +363,7 @@ export class CpeControlService {
       this.#backend.setWifiAccess(change, this.#listContext("wifi", ctx), r =>
         !r.verified ? summaryOf("controls.access_submitted") : r.plan.write ? wifiAccessSummary(change) : null));
     return {
-      accessControl: await this.#foldAccessControl({ wifiMacFilter: result.wifiMacFilter }),
+      accessControl: await this.#foldAccessControl({ wifiMacFilter: result.wifiMacFilter, wifiUnavailable: !!result.wifiUnavailable }),
       changed: result.verified && result.plan.write !== null,
       verified: result.verified,
       alsoBlocked: result.plan.alsoBlocked,
@@ -532,7 +532,7 @@ export class CpeControlService {
     return await this.#backend.sendUssd(request, summaryOf(request.kind === "cancel" ? "controls.ussd_cancelled" : "controls.ussd_sent"));
   }
 
-  async #foldAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): Promise<AccessControlSnapshot | null> {
+  async #foldAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): Promise<AccessControlSnapshot | null> {
     if (this.monitor.patchCachedAccessControl(patch)) return this.monitor.getCachedAccessControl();
     const refreshed = await this.monitor.refreshAccessControl({ ignoreCooldown: true });
     if (patch.firewallHistory && refreshed) {

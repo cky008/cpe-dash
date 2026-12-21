@@ -6,7 +6,7 @@ import { DHCP_POOL, SIP_ALG, parseSip, parseDhcpPool } from "../../protocols/hil
 import { VIRTUAL_SERVERS, buildForwards, parseForwards } from "../../protocols/hilink/port-forwarding.ts";
 import { createHmac, randomBytes } from "node:crypto";
 import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress, uniqueAddressOwner } from "../../access-control.ts";
-import { normalizeMac } from "../../access-state.ts";
+import { completeAccessGuard, normalizeMac } from "../../access-plan.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { LanResult } from "../../lan-settings.ts";
 import { type SipSettings, type SipChange, type ForwardChange, type PortForwards, planForwards, sameRules, type DomainRules, type IpRules, type IpChange, type SecurityChange, checkDomainAccess, checkIpAccess, invalidRule, planDomainRules, planIpRules } from "../../network-rules.ts";
@@ -52,9 +52,9 @@ async function filterState(session: EphemeralCpeSession, tag: string) {
 
 async function ruleHosts(session: EphemeralCpeSession, ctx: AccessRequestContext, ipv6: boolean) {
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
-  const { protectedDevices } = accessGuardFromHosts(hosts, ctx.requesterIp);
-  if (!protectedDevices.some(d => d.reason === "daemon-host")) invalidRule("The host list does not identify the machine running FengSui");
-  const protectedRows = protectedDevices.flatMap(({ macAddress }) => hosts.filter(h => normalizeMac(h.macAddress) === macAddress).map(h => ({
+  const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
+  if (!completeAccessGuard(guard)) invalidRule("The host list cannot protect the requester and the machine running FengSui");
+  const protectedRows = guard.protectedDevices.flatMap(({ macAddress }) => hosts.filter(h => normalizeMac(h.macAddress) === macAddress).map(h => ({
     macAddress, ipv4Address: h.ipv4Address, ipv6Addresses: h.ipv6Addresses,
   })));
   // A directly known caller need not have a lease or even appear in HostInfo. Never

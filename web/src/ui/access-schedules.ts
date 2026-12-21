@@ -1,6 +1,6 @@
 import type { AccessScheduleResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { cleanDeviceName, findTimeRuleConflicts, normalizeMac } from "../../../src/access-plan.ts";
-import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledList, nativeWindow } from "../../../src/access-schedule.ts";
+import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledList, nativeWindow, ownsAccess } from "../../../src/access-schedule.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { dayNames, formatWeekMask, hostLink } from "../core/access-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
@@ -140,7 +140,7 @@ export function openSchedules(ctx: AppContext): void {
     const plan: AccessPlan = { timing, layer, policy: layer === "wifi" ? wifi.policy : fw?.policy ?? "deny", macAddress: mac };
     const lines: string[] = [];
     let problem = "";
-    if (jobs?.some(j => j.macAddress === mac)) problem = t("one");
+    if (jobs?.some(j => ownsAccess(j) && j.macAddress === mac)) problem = t("one");
     else if ("minutes" in timing ? !Number.isInteger(minutes) || minutes < 1 || minutes > 1440
       : !weekMask.includes("1") || !startTime || !endTime || startTime === endTime) problem = "minutes" in timing ? t("minutes") : t("invalid");
     else if (rule) {

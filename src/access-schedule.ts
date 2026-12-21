@@ -13,6 +13,15 @@ export interface AccessPlan extends ScheduledTarget {
 }
 export type AccessPlanChange = (AccessPlan & { action: "create"; expectedRouter?: string }) | { action: "cancel" | "forget"; id: string };
 
+export const ISSUES = ["connection", "disabled", "conflict", "protected", "unverified", "limit"] as const;
+export type TimerIssue = (typeof ISSUES)[number];
+
+/** Once disconnected, a schedule is kept only for the owner to inspect
+ * or forget. All other issues can still require an explicit recovery. */
+export function ownsAccess(job: { issue: TimerIssue | null }): boolean {
+  return job.issue !== "connection";
+}
+
 export function invalidSchedule(message: string): never {
   throw new CpeControlValidationError(message);
 }
@@ -115,7 +124,7 @@ export function checkScheduledList(
   }
   const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
   const wired = target.length > 0 && target.every(h => h.medium.startsWith("LAN_"));
-  if (!fw || (!restoring && !wired && isDeviceBlocked(wifi, plan.macAddress))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
+  if (!fw || (!restoring && !wired && (ac.wifiUnavailable || isDeviceBlocked(wifi, plan.macAddress)))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
   return firewallPosition(fw, plan);
 }
 

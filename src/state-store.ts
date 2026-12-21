@@ -230,6 +230,7 @@ export class EncryptedStateStore {
   #cipher: StorageCipher;
   #state: PersistedRuntimeState;
   #writer: AtomicFileWriter;
+  #savingTimers: Promise<void> | null = null;
 
   /** Throws on an empty key: runtime state (WAN IPs, locks, breaker) is never written unencrypted. */
   constructor(opts: { filePath: string; encryptionKey: string }) {
@@ -308,7 +309,18 @@ export class EncryptedStateStore {
    * Enqueue an asynchronous crash-safe atomic write (`0600` + `fsync` + `rename`). The state is read
    * when the write starts, so saves asked for while one runs become one write of the newest state.
    */
-  async flushAsync(): Promise<void> {
-    await this.#writer.write(() => this.#cipher.serializeJson({ ...this.#state, savedAtIso: new Date().toISOString() }));
+  async flushAsync(accessTimers?: AccessTimerState): Promise<void> {
+    // A proposed schedule is private to one write. Do not let a coalesced save
+    // replace its serializer or let a storage-failure alert serialize the proposal.
+    while (this.#savingTimers) await this.#savingTimers.catch(() => undefined);
+    const write = this.#writer.write(() => this.#cipher.serializeJson({
+      ...this.#state, accessTimers: accessTimers ?? this.#state.accessTimers, savedAtIso: new Date().toISOString(),
+    }));
+    if (!accessTimers) return write;
+    this.#savingTimers = write;
+    try {
+      await write;
+      this.update({ accessTimers });
+    } finally { this.#savingTimers = null; }
   }
 }

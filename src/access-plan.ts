@@ -22,10 +22,16 @@ export interface ProtectedDevice {
 
 export interface AccessGuard {
   protectedDevices: ReadonlyArray<ProtectedDevice>;
+  /** A known local host or requester was reported without a usable MAC. */
+  unresolved?: true;
   /** Wi-Fi devices online right now, to report who a whitelist would disconnect. */
   onlineWifiMacs: ReadonlyArray<string>;
   /** Rows to put back, or temporary allow entries that must be removable at expiry. */
   restoreSlots?: readonly { macAddress: string; policy: WifiFilterPolicy; temporary?: boolean }[];
+}
+
+export function completeAccessGuard(guard: AccessGuard): boolean {
+  return !guard.unresolved && guard.protectedDevices.some(d => d.reason === "daemon-host");
 }
 
 type DeviceChange<Mode extends WifiFilterMode> =
@@ -45,6 +51,7 @@ export type FirewallChange =
   | { kind: "mode"; mode: WifiFilterPolicy; entries: ReadonlyArray<MacFilterEntry> };
 
 export interface WifiWriteResult {
+  wifiUnavailable?: true;
   wifiMacFilter: WifiMacFilterState;
   plan: WifiFilterPlan;
   verified: boolean;
@@ -442,8 +449,8 @@ function guardTimeRemoval(rules: ReadonlyArray<TimeRule>, existing: TimeRule, gu
     if (!reduced) continue;
     const device = protectedFor(guard, mac);
     if (device) throw protectedError(device);
-    if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) {
-      throw new AccessPlanError("PROTECTED_DEVICE", "The host list does not identify the machine running FengSui. Removing this window could cut it off.");
+    if (!completeAccessGuard(guard)) {
+      throw new AccessPlanError("PROTECTED_DEVICE", "The host list cannot protect the requester and the machine running FengSui. Removing this window could cut one off.");
     }
   }
 }

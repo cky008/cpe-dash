@@ -157,7 +157,7 @@ export function parseTimeRules(xml: string): TimeRulesState {
     }
     // The H168-383 repeats the first MAC outside the container.
     if (row?.has("DevicesMAC") && normalizeMac(leaf(row, "DevicesMAC") ?? "") !== devices[0]?.macAddress) return unreadable;
-    rules.push({ id, enabled: enabled === "1", devices, weekMask, startTime, endTime });
+    rules.push({ id, enabled: enabled === "1", devices, weekMask, startTime: startTime.padStart(5, "0"), endTime: endTime.padStart(5, "0") });
   }
   return { supported: true, maxRules: Number(maximum), rules };
 }

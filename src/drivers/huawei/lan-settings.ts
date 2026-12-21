@@ -1,7 +1,7 @@
 import { globalMenu } from "../../device-profile.ts";
 import { readSip, readPortForwards, readSecurityRules, versionedLan } from "./security-rules.ts";
 import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress, onlineHost } from "../../access-control.ts";
-import { normalizeMac } from "../../access-state.ts";
+import { completeAccessGuard, normalizeMac } from "../../access-plan.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import { type DhcpSettings, type LanResult, type LanSection, type LanSettings, type ReservationChange, planReservation, sameReservations } from "../../lan-settings.ts";
@@ -73,7 +73,7 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
   if (!before.pool || !before.reservations) throw new CpeControlValidationError("Could not read the complete DHCP configuration");
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
   const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
-  if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) throw new CpeControlValidationError("The host list does not identify the machine running FengSui");
+  if (!completeAccessGuard(guard)) throw new CpeControlValidationError("The host list cannot protect the requester and the machine running FengSui");
   if (change.action === "reserve") {
     const { ipAddress, macAddress } = change;
     const peer = canonicalAddress(ctx.requesterIp ?? "");

@@ -7,7 +7,7 @@ import { newWriteCheck } from "../src/device-access.ts";
 import { readDomainChange, readSipChange, readForwardChange, readIpChange } from "../src/network-rules.ts";
 import { applySecurityRules } from "../src/drivers/huawei/security-rules.ts";
 import { applyReservation, fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
-import { applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
+import { checkFirewallActivation, applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "../src/drivers/huawei/access-control.ts";
 import { parseTimeRules, parseWifiMacFilter } from "../src/protocols/hilink/access-control.ts";
 import { HuaweiCpeClient, type EphemeralCpeSession } from "../src/protocols/hilink/client.ts";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
@@ -172,6 +172,20 @@ describe("guarding scheduled writes at the last router read", () => {
     }
   });
 
+  it("recognizes unpadded router hours on read-back without changing the submitted time", async () => {
+    let written = false;
+    const { run, writes } = setup((p, m) => {
+      if (p !== "/api/timerule/timerule") return undefined;
+      if (m === "POST") written = true;
+      else if (written) return { body: `<response><TimeRuleMaxNum>16</TimeRuleMaxNum><TimeControlRules><TimeControlRule><ID>1</ID><Enable>1</Enable><WeekEnable>1000000</WeekEnable><StartTime>7:00</StartTime><EndTime>8:00</EndTime><DevicesMACs><DevicesMAC>${PHONE}</DevicesMAC></DevicesMACs><DevicesNames><DevicesName>Lab</DevicesName></DevicesNames></TimeControlRule></TimeControlRules></response>` };
+      return undefined;
+    });
+    const res = await run(s => applyTimeRuleChange(s, { kind: "create", rule: { macAddress: PHONE, name: "Lab", weekMask: "1000000", startTime: "07:00", endTime: "08:00" } }, ctx, newWriteCheck()));
+    assert.equal(res.verified, true);
+    assert.deepEqual(res.rules.map(r => [r.startTime, r.endTime]), [["07:00", "08:00"]]);
+    assert.match(writes("/api/timerule/timerule")[0]!, /<StartTime>07:00/);
+  });
+
   it("requires a complete native table before confirming a deletion", async () => {
     let posts = 0;
     const { run } = setup((p, m) => {
@@ -249,6 +263,45 @@ describe("guarding scheduled writes at the last router read", () => {
       originalRequesterIp: "192.168.8.30", prepare: async () => undefined };
     await assert.rejects(run(s => applyFirewallChange(s, { kind: "block", macAddress: PHONE, name: "" }, { ...ctx, schedule }, newWriteCheck())), CpeControlValidationError);
     assert.deepEqual(writes("/api/security/mac-filter"), []);
+  });
+
+  it("refuses narrowing access when any identified peer or local host lacks a usable MAC", async () => {
+    for (const [body, requesterIp] of [
+      [HOSTS.replace(LAPTOP, ""), "::ffff:192.168.8.20"],
+      [HOSTS.replace(LAPTOP, "00:00:00:00:00:00"), "2001:0db8::20"],
+      [HOSTS.replace(LAPTOP, "").replace('"laptop"', '"laptop","IsLocalDevice":true'), "100.64.0.7"],
+    ] as const) {
+      const { run, writes, cpe } = setup(p => p === "/api/system/HostInfo" ? { body } : undefined);
+      cpe.router.firewall.macFilter = 1;
+      const peer = { requesterIp };
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "mode", mode: "allow", entries: [{ macAddress: PHONE, name: "p" }] }, peer)), CpeControlValidationError);
+      await assert.rejects(run(s => applyFirewallChange(s, { kind: "mode", mode: "allow", entries: [{ macAddress: NAS, name: "n" }] }, peer, newWriteCheck())), CpeControlValidationError);
+      await assert.rejects(run(s => checkFirewallActivation(s, peer, { mainSwitch: true, macFilterSwitch: false }, true)), CpeControlValidationError);
+      await assert.rejects(run(s => applyTimeRuleChange(s, { kind: "create", rule: { macAddress: PHONE, name: "p", weekMask: "1111111", startTime: "07:00", endTime: "21:00" } }, peer)), CpeControlValidationError);
+      assert.equal(writes(wifi).length + writes("/api/security/mac-filter").length + writes("/api/timerule/timerule").length, 0);
+    }
+  });
+
+  it("protects an unresolved original schedule owner and still permits direct restoration", async () => {
+    const { run, writes, cpe } = setup(p => p === "/api/system/HostInfo" ? { body: HOSTS.replace(LAPTOP, "") } : undefined);
+    cpe.router.firewall.macFilter = 1;
+    const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" },
+      originalRequesterIp: ctx.requesterIp, prepare: async () => undefined };
+    const proxy = { requesterIp: "100.64.0.7" };
+    const block = { kind: "block", macAddress: PHONE, name: "" } as const;
+    await assert.rejects(run(s => applyFirewallChange(s, block, { ...proxy, schedule }, newWriteCheck())), CpeControlValidationError);
+    assert.equal(writes("/api/security/mac-filter").length, 0);
+    await run(s => applyFirewallChange(s, block, proxy, newWriteCheck()));
+    assert.ok((await run(s => applyFirewallChange(s, { kind: "unblock", macAddress: PHONE }, ctx, newWriteCheck()))).verified);
+  });
+
+  it("never treats an unreadable Wi-Fi allow list as blocking every device", async () => {
+    const { run } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ?
+      { body: "<response><Ssids><Ssid><Index>0</Index></Ssid></Ssids><enable>1</enable><wifimacfilterstatus>1</wifimacfilterstatus></response>" } : undefined);
+    const ac = await run(s => fetchAccessControl(s, true));
+    assert.equal(ac.wifiUnavailable, true);
+    assert.equal(ac.firewallMacFilter?.policy, "deny");
+    assert.ok(ac.timeRules.supported);
   });
 
   it("protects every host matching the daemon flag or requester address, even with ambiguous DHCP records", async () => {
@@ -376,6 +429,8 @@ describe("access-control: internet time rules", () => {
     const remove = { kind: "delete", id } as const;
     await assert.rejects(run(s => applyTimeRuleChange(s, remove, { requesterIp })), /device sending this request/);
     await assert.rejects(run(s => applyTimeRuleChange(s, { kind: "update", id, rule: { ...morning, macAddress: TABLET } }, { requesterIp })), /device sending this request/);
+    hostInfo = HOSTS.replace(PHONE, "");
+    await assert.rejects(run(s => applyTimeRuleChange(s, remove, { requesterIp })), CpeControlValidationError);
     hostInfo = "[]";
     await assert.rejects(run(s => applyTimeRuleChange(s, remove, { requesterIp: null })), /machine running FengSui/);
     assert.equal(writes("/api/timerule/timerule").length, 2);
@@ -432,6 +487,21 @@ describe("firewall MAC list on a router offering the feature", () => {
   const path = "/api/security/mac-filter";
   const ctx = { requesterIp: "192.168.8.20" };
   const block = { kind: "block", macAddress: PHONE, name: "Example" } as const;
+
+  it("keeps an unreadable list after a Wi-Fi write out of device status and new wireless plans", async () => {
+    let calls = 0;
+    const { run, cpe } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" && ++calls > 1 ?
+      { body: "<response><Ssids><Ssid><Index>0</Index></Ssid></Ssids><enable>1</enable><wifimacfilterstatus>1</wifimacfilterstatus></response>" } : undefined);
+    cpe.router.firewall.macFilter = 1;
+    const res = await run(s => applyWifiAccessChange(s, block, ctx, newWriteCheck()));
+    assert.equal(res.verified, false);
+    assert.equal(res.wifiUnavailable, true);
+    const ac = await run(s => fetchAccessControl(s, true));
+    const plan = { macAddress: PHONE, layer: "firewall", policy: "deny", timing: { kind: "pause", minutes: 30 } } as const;
+    ac.wifiMacFilter.enabled = false;
+    assert.throws(() => checkScheduledList(ac, plan, [{ macAddress: PHONE, medium: "WIFI_5G" }]), /Wi-Fi/);
+    assert.doesNotThrow(() => checkScheduledList(ac, plan, [{ macAddress: PHONE, medium: "LAN_1000M" }]));
+  });
 
   it("can still read the firewall if the router has no Wi-Fi MAC list", async () => {
     const { run } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ? { body: "<error><code>100002</code></error>" } : undefined);

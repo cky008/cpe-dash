@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import net from "node:net";
 import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
-import { cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
+import { completeAccessGuard, cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
 import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, ownsAccess, restoreSlots } from "./access-timer-state.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
@@ -39,11 +39,8 @@ function transition(job: SavedAccessTimer, applied: boolean): Change {
 }
 
 function guardFor(hosts: readonly TerminalHostEntry[], plan: AccessPlan, requesterIp: string, extraPeer?: string) {
-  const guard = accessGuardFromHosts(hosts, requesterIp);
-  if (extraPeer && extraPeer !== requesterIp) {
-    guard.protectedDevices = [...guard.protectedDevices, ...accessGuardFromHosts(hosts, extraPeer).protectedDevices];
-  }
-  if (!guard.protectedDevices.some(d => d.reason === "daemon-host") ||
+  const guard = accessGuardFromHosts(hosts, requesterIp, extraPeer);
+  if (!completeAccessGuard(guard) ||
       guard.protectedDevices.some(d => d.macAddress === plan.macAddress)) invalidSchedule("Cannot protect the host and requester for this schedule");
   const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
   if (plan.layer === "wifi" && target.some(h => h.active && !h.medium.startsWith("WIFI_"))) {
@@ -86,15 +83,8 @@ export class AccessTimers {
     return next;
   }
 
-  async #save(next: AccessTimerState): Promise<void> {
-    const store = this.#opts.stateStore;
-    const before = this.#state;
-    store.update({ accessTimers: next });
-    try { await store.flushAsync(); }
-    catch (error) {
-      store.update({ accessTimers: before });
-      throw error;
-    }
+  #save(next: AccessTimerState): Promise<void> {
+    return this.#opts.stateStore.flushAsync(next);
   }
 
   #put(job: SavedAccessTimer, starts = this.#state.starts): Promise<void> {
