@@ -54,7 +54,7 @@ export function selfHealRows(status: SelfHealStatus | null, t: Text, clock: (ms:
  * watch. Before the first reading, taken as yes.
  */
 export function reportsConnection(telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null): boolean {
-  return telemetry === null || telemetry.device.connectionStatus !== "";
+  return telemetry === null || (!telemetry.device.connectionInferred && telemetry.device.connectionStatus !== "");
 }
 
 /**

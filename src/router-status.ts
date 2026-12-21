@@ -133,3 +133,8 @@ export function simIsLocked(sim: SimCardStatus | null): boolean | null {
   if (!sim || sim.state === null) return null;
   return sim.state === "pin_required" || sim.state === "puk_required";
 }
+
+/** Only a reported WAN state can prove a data connection. */
+export function reportedWan(device: { connectionStatus: string; connectionInferred?: boolean }): string {
+  return device.connectionInferred ? "" : device.connectionStatus;
+}

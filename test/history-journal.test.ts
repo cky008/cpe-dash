@@ -692,6 +692,17 @@ describe("calendar history from observed samples", () => {
     assert.doesNotMatch(JSON.stringify(day), /Example desk|02:00:5E|B1@300/);
   });
 
+  it("leaves WAN duration unknown while only a serving cell is reported", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    const row = sample(T + 5000);
+    row.device.connectionInferred = true;
+    for (const reading of [sample(T), row, sample(T + 10000)]) journal.telemetry(reading);
+    const day = journal.days(T + 10000)[0]!;
+    assert.equal(day.connection?.statusReads, 2);
+    assert.equal(day.connection?.onlineMs, undefined);
+    assert.equal(day.signal?.modeMs?.LTE, 10000);
+  });
+
   it("keeps a running outage, throughput, topology and heartbeat across unrelated retention edits", () => {
     const ring = new TimeSeriesRingBuffer();
     const j = ring.journal;

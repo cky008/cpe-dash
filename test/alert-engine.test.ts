@@ -125,6 +125,10 @@ describe("AlertEngine telemetry rules", () => {
     assert.deepEqual(fx.codes(), ["WAN_DOWN"]);
     assert.equal(fx.alerts[0]?.severity, "warning");
     assert.match(fx.alerts[0]?.messageEn ?? "", /over 60s \(status 902\)/);
+    const radioOnly = sample({ t: 68_000 });
+    radioOnly.device.connectionInferred = true;
+    fx.engine.ingestTelemetry(radioOnly);
+    assert.deepEqual(fx.codes(), ["WAN_DOWN"]);
     fx.engine.ingestTelemetry(sample({ t: 70_000, connectionStatus: "" }));
     fx.engine.ingestTelemetry(sample({ t: 75_000, connectionStatus: "901" }));
     assert.deepEqual(fx.codes(), ["WAN_DOWN", "WAN_UP"]);

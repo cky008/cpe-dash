@@ -64,7 +64,7 @@ import { CpeApiError } from "../../session-errors.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
-import { checkedRollback, RollbackExpired } from "../readback.ts";
+import { checkedRollback, RollbackExpired, verifyRollbackReadback } from "../readback.ts";
 import { genericLockState } from "../lock-state.ts";
 import { applyReservation, fetchLanSettings } from "./lan-settings.ts";
 import { checkFirewallActivation, applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
@@ -530,6 +530,7 @@ export class HilinkRouterSession implements RouterSession {
           if (!lockFreq || err instanceof RollbackExpired) throw err;
           netModeError = err;
         }
+        if (rollback && netModeError === null) verifyRollbackReadback(netModePart);
       }
       if (lockFreq) {
         const part = newWriteCheck();
@@ -538,6 +539,7 @@ export class HilinkRouterSession implements RouterSession {
         if (lte) {
           try {
             await checkedLockFreqUnlock(this.#session, part, this.#lockRats, guard);
+            if (rollback && netModeError === null) verifyRollbackReadback(part);
           } catch (error) {
             if (rollback && netModePart?.readback === "match") {
               rollback.partlyUndone?.({ ...rollback.currentLock(), lteBands: bands, explicitLteMask: true });
@@ -578,6 +580,7 @@ export class HilinkRouterSession implements RouterSession {
     if (skipped) return { outcome: { applied: false, skipped }, restored: false };
     return await checkedRollback(request, write.check, (verify) => this.#session.withFirstPostCheck(verify, async () => {
       const lockState = write.generic ? await this.#genericRollback(request, write) : await unlockAllRfLocks(this.#session, this.#modeKeep());
+      if (write.generic) verifyRollbackReadback(write.check);
       return { outcome: { applied: true, lockState }, restored: write.generic && restore !== undefined };
     }));
   }
@@ -616,12 +619,14 @@ export class HilinkRouterSession implements RouterSession {
       const ltePart = newWriteCheck();
       parts.push(ltePart);
       lteBands = (await genericBandLock(this.#session, ltePart, { savedMask: restore.lteMask, keepMatching: restore.nrMask !== undefined && this.#lockRats.includes("NR") }, write.lteBands ?? [], this.#guardMask(request, write))).bands;
+      verifyRollbackReadback(ltePart);
       if (restore.nrMask !== undefined && this.#lockRats.includes("NR")) {
         const nrPart = newWriteCheck();
         parts.push(nrPart);
         nrBands = restore.nrMask === "all" ? [] : (hexToBands(restore.nrMask) ?? []);
         try {
           await checkedNrBandLock(this.#session, nrPart, nrBands.length > 0 ? nrBands : "all", this.#hilinkBands(write), guard);
+          verifyRollbackReadback(nrPart);
         } catch (error) {
           if (ltePart.readback === "match") request.partlyUndone?.(genericLockState(lteBands, lock.nrBands));
           if (ltePart.endpoints.length && error instanceof RollbackExpired && error.reason === "lock_changed") throw new PartialRollbackConflict();

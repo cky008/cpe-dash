@@ -1251,6 +1251,36 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     } finally { await fx.cleanup(); }
   });
 
+  for (const brand of ["quectel", "fibocom"] as const) {
+    it(`checks the host route on ${brand} with a serving cell and no WAN reading, but trusts explicit QModem status`, async () => {
+      for (const qmodem of [false, true]) {
+        const fx = runtimeFixture({ brand, qmodem });
+        let clock = Date.now(), probes = 0;
+        const { scheduler, monitor, controls } = fx.core;
+        const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+          now: () => clock, log: () => undefined, lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        try {
+          fx.state.dial.up = true;
+          const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+          const snap = await monitor.refreshTelemetry();
+          assert.ok(snap);
+          assert.equal(snap.device.connectionStatus, "901");
+          assert.equal(snap.device.connectionInferred === true, !qmodem);
+          for (const sec of [120, 150, 180]) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          }
+          assert.equal(probes, qmodem ? 0 : 9);
+          assert.equal(fx.applied.filter(e => e.action === "auto_unlock_rf_locks").length, qmodem ? 0 : 1);
+          if (qmodem) {
+            assert.deepEqual(await controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true), { applied: false, skipped: "wan_up" });
+          }
+        } finally { await heal.stop(); await fx.cleanup(); }
+      }
+    });
+  }
+
   it("removes only the watched cell even with the band and mode switches disabled", async () => {
     const zte = zteRouter();
     Object.assign(zte.state.values, { lte_band_lock: "0x5", nr5g_band_mask: "41,78", net_select: "Only_LTE" });

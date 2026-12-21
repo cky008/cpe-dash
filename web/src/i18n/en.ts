@@ -147,6 +147,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "op.sim_invalid": "Invalid",
   "op.sim_absent": "No SIM",
   "op.connection": "Data",
+  "op.serving_only": "Serving cell found, WAN unconfirmed",
   "op.connected": "Connected",
   "op.disconnected": "Disconnected ({code})",
   "op.disconnected_plain": "Disconnected",

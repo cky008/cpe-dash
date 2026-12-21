@@ -1,3 +1,4 @@
+import { PartialRollbackConflict } from "../control-error.ts";
 import { newWriteCheck, type WriteCheck } from "../device-access.ts";
 import type { RollbackRequest, WanRepairOutcome } from "../router-contract.ts";
 import type { DriverFamily } from "../router-family.ts";
@@ -28,6 +29,13 @@ export async function guardCommand<T>(check: WriteCheck, verify: () => void, wor
       if (prior) firstCommand.set(check, prior);
       else firstCommand.delete(check);
     }
+  }
+}
+
+/** A positive reply to the write cannot overrule the modem's own readback. */
+export function verifyRollbackReadback(check: WriteCheck, requireMatch = false): void {
+  if (check.readback === "mismatch" || (requireMatch && check.readback !== "match")) {
+    throw new PartialRollbackConflict("The router did not confirm the entire rollback. Check the settings on the router.");
   }
 }
 

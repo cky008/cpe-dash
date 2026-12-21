@@ -1089,6 +1089,42 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     } finally { await fx.cleanup(); }
   });
 
+  for (const step of ["lte", "cell", "first", "last", "unlock"] as const) {
+    it(`stops a HiLink rollback on a confirmed ${step} mismatch even when the POST was accepted`, async () => {
+      const lte = step === "lte" || step === "first";
+      const sent: string[] = [];
+      let undo = false;
+      const { cpe, fx } = await h165({}, f => async (input, init) => {
+        const path = new URL(input instanceof Request ? input.url : input).pathname;
+        if (undo && path === "/api/monitoring/status" && !new Headers(init?.headers).has("Update-Cookie")) {
+          return new Response("<error><code>100002</code></error>");
+        }
+        if (undo && init?.method === "POST" && path.startsWith("/api/net/")) {
+          sent.push(path);
+          if (path === (lte ? "/api/net/net-mode" : "/api/net/lock-freq")) return new Response("<response>OK</response>");
+        }
+        return await f(input, init);
+      });
+      const { controls } = fx.core;
+      try {
+        cpe.settings.netMode.LTEBand = "5";
+        const lock = step === "cell" ? await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 })
+          : await controls.lockBands({ lteBands: [3], ...(step === "lte" ? {} : { nrBands: [78] }) });
+        undo = true;
+        const saved = step === "cell" || step === "unlock" ? undefined : { lteMask: "5", ...(step === "lte" ? {} : { nrMask: "all" as const }) };
+        await assert.rejects(controls.rollBackLocks(lock.updatedAtIso, saved, step === "cell" ? "cell" : "band", () => true, true),
+          (err: unknown) => err instanceof Error && err.name === "PartialRollbackConflict");
+        assert.deepEqual(sent, step === "cell" ? ["/api/net/lock-freq"] : lte ? ["/api/net/net-mode"] : ["/api/net/net-mode", "/api/net/lock-freq"]);
+        const left = controls.getPersistedLockState();
+        assert.equal(left.updatedAtIso, lock.updatedAtIso);
+        assert.deepEqual(left.lteBands, step === "last" ? [1, 3] : step === "unlock" ? "all" : lock.lteBands);
+        assert.deepEqual([left.nrBands, left.cellLock], [lock.nrBands, lock.cellLock]);
+        assert.equal(fx.applied.some(e => e.action === "auto_unlock_rf_locks"), false);
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.outcome, "failed");
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("accepts only an explicitly unsupported WAN read with live evidence and still checks mobile data", async () => {
     let code = "";
     let disabled = false;

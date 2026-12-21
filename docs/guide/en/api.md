@@ -235,7 +235,7 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 | :--- | :--- |
 | `hello` | First, on connecting: the current state, signal, locks and SMS counts |
 | `speed` | Rates when available (every 5 seconds by default). For a direction listed in `unreportedRates` (`download` or `upload`), zero is a placeholder for older clients |
-| `telemetry` | Same as `telemetry` in `GET /api/telemetry`. Sent even when both rates are missing. For fields listed in `traffic.unreportedUsage` (`today`, `month`, `monthDownload` or `monthUpload`), zero is a placeholder for older clients |
+| `telemetry` | Same as `telemetry` in `GET /api/telemetry`. Sent even when both rates are missing. When `device.connectionInferred` is true, the serving cell alone does not confirm internet access. For fields listed in `traffic.unreportedUsage` (`today`, `month`, `monthDownload` or `monthUpload`), zero is a placeholder for older clients |
 | `neighbors` | A scan for nearby cells finished (every 60 seconds by default) |
 | `topology` | The connected devices were read (every 60 seconds by default) |
 | `settings` | The router settings were read or changed (never on a timer) |

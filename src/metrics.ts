@@ -1,6 +1,6 @@
 import { monitorEventLoopDelay } from "node:perf_hooks";
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
-import { simIsLocked } from "./router-status.ts";
+import { reportedWan, simIsLocked } from "./router-status.ts";
 import type { SchedulerMode, SchedulerStatusSnapshot } from "./scheduler.ts";
 
 /**
@@ -138,6 +138,7 @@ function statusFamilies(telemetry: GlobalTelemetrySnapshot | null): string[] {
 
 export function renderMetrics(input: MetricsInput): string {
   const { scheduler, telemetry } = input;
+  const wan = telemetry && reportedWan(telemetry.device);
   const rf = telemetry?.rf;
   const traffic = telemetry?.traffic;
   const sms = telemetry?.sms ?? null;
@@ -151,7 +152,7 @@ export function renderMetrics(input: MetricsInput): string {
     ...family("fengsui_cpe_browser_yields_total", "counter", "Times the daemon yielded to a person on the router's web page.", [{ value: scheduler.browserYieldCount }]),
     ...family("fengsui_cpe_session_hold_milliseconds", "gauge", "How long the last router session held the admin slot.", [{ value: scheduler.lastSessionHoldMs }]),
     ...family("fengsui_telemetry_timestamp_seconds", "gauge", "When the cached telemetry was captured (Unix time).", [{ value: telemetry ? telemetry.capturedAtMs / 1000 : null }]),
-    ...family("fengsui_wan_connected", "gauge", "1 while the cellular data connection is up.", [{ value: telemetry ? (telemetry.device.connectionStatus === "901" ? 1 : 0) : null }]),
+    ...family("fengsui_wan_connected", "gauge", "1 while the cellular data connection is up.", [{ value: wan ? (wan === "901" ? 1 : 0) : null }]),
     // A router that reports no uptime of its own has none here (never one that just started)
     ...family("fengsui_router_uptime_seconds", "gauge", "Router uptime.", [{ value: telemetry && !telemetry.unavailable?.includes("uptime") ? telemetry.device.uptimeSec : null }]),
     ...statusFamilies(telemetry),

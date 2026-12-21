@@ -1,6 +1,7 @@
 import { PartialRollbackConflict } from "./control-error.ts";
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
+import { reportedWan } from "./router-status.ts";
 import { LOCK_SETTLE_MS, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
@@ -661,15 +662,15 @@ export class WanSelfHeal {
 
   /** Evaluate one telemetry snapshot; resolves once any write it started has finished. */
   async ingestTelemetry(snap: GlobalTelemetrySnapshot): Promise<void> {
-    const status = snap.device.connectionStatus;
     const at = snap.capturedAtMs;
     if (!Number.isFinite(at) || this.#now() - at > STALE_SNAPSHOT_MS) return;
     const lock = this.#lockWatch;
+    const status = lock ? reportedWan(snap.device) : snap.device.connectionStatus;
     const watching = lock !== null || this.#linkWatches.size > 0;
     if ((watching || this.scheduler.stateStore.getState().selfHealTarget?.disconnected) && !this.#acceptRouter(snap, at)) return;
     const manual = snap.status?.airplaneMode === true;
     const up = status === "901" && !this.#internetDown();
-    if (this.#stillDisconnected(at, up && !manual)) {
+    if (this.#stillDisconnected(at, up && !manual && !snap.device.connectionInferred)) {
       if (lock) this.#endWatch(lock);
       for (const link of this.#linkWatches.values()) this.#endLinkWatch(link);
       return;

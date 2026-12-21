@@ -37,7 +37,7 @@ export interface DriverTelemetry extends DriverIdentity {
   /** The NR serving cell (SA) or the NR leg of EN-DC. */
   nr: DriverCell | null;
   carriers: DriverCarrier[];
-  wan: { connected: boolean | null; ipv4: string | null; ipv6: string | null; uptimeSec: number | null };
+  wan: { connected: boolean | null; inferred?: true; ipv4: string | null; ipv6: string | null; uptimeSec: number | null };
   /** `null`: the router has no traffic counters FengSui reads. */
   traffic: DriverTraffic | null;
   /** The hottest temperature the router reports. */

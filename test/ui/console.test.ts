@@ -4565,6 +4565,7 @@ describe("the console on routers of other brands", () => {
     const demo = await brand("openwrt");
     try {
       await signIn(page, demo);
+      await page.waitUntil("/Serving cell.*WAN unconfirmed/.test(document.querySelector('#operatorCard')?.textContent ?? '')", "the radio does not confirm the WAN");
       await page.waitUntil(`[...document.querySelectorAll('#neighborsCard button')].some((b) => b.textContent.includes('Manual lock'))`, "the manual lock button");
       await page.evaluate(`[...document.querySelectorAll('#neighborsCard button')].find((b) => b.textContent.includes('Manual lock')).click(); true`);
       await page.waitUntil(isOpen("cellLockDialog"), "the cell lock dialog");

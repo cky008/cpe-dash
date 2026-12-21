@@ -145,6 +145,7 @@ export const zhCN = {
   "op.sim_invalid": "无效",
   "op.sim_absent": "未插卡",
   "op.connection": "数据连接",
+  "op.serving_only": "已连上小区，外网状态未知",
   "op.connected": "已连接",
   "op.disconnected": "未连接（{code}）",
   "op.disconnected_plain": "未连接",

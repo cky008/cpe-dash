@@ -61,7 +61,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, configuredBands, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart } from "./readback.ts";
+import { RollbackExpired, configuredBands, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -511,7 +511,10 @@ export class DriverRouterSession implements RouterSession {
     const restoring = saved !== null;
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: restoring };
     const telemetry = await this.#session.telemetry();
-    if (telemetry.wan.connected === true) return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
+    const hostChecked = request.hostChecked === true && request.checkCurrent !== undefined;
+    if (telemetry.wan.connected === true && !(hostChecked && telemetry.wan.inferred)) {
+      return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
+    }
     if (telemetry.status?.airplaneMode === true) return { outcome: { applied: false, skipped: "airplane_mode" }, restored: restoring };
     if (await this.#session.data?.enabled() === false) return { outcome: { applied: false, skipped: "mobile_data_off" }, restored: restoring };
     return await checkedRollback(request, write.check, async () => {
@@ -533,11 +536,7 @@ export class DriverRouterSession implements RouterSession {
       // A transport failure is not an empty set of locks. Defer until a fresh reading.
       const current = await this.#session.lockState();
       restore.recheck(current);
-      const verifyOutcome = () => {
-        if (write.check.readback === "mismatch" || (current?.supportedNrNsa !== undefined && write.check.readback !== "match")) {
-          throw new PartialRollbackConflict("The router did not confirm the entire rollback. Check the settings on the router.");
-        }
-      };
+      const verifyOutcome = () => verifyRollbackReadback(write.check, current.supportedNrNsa !== undefined);
       let target = saved;
       try {
         if (saved) {

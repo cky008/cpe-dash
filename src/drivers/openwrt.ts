@@ -402,8 +402,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       lte: serving.lte,
       nr: serving.nr,
       carriers,
-      // QModem knows whether the data connection is up; without it, a serving cell is the best there is
-      wan: { connected: (await this.#dataUp().catch((): boolean | null => null)) ?? serving.mode !== "NONE", ipv4: null, ipv6: null, uptimeSec: null },
+      wan: await this.#wanStatus(serving.mode !== "NONE"),
       traffic: counter && counterCmd ? counterTraffic(counter, counterCmd.command) : null,
       temperatureC: temp,
       signalBars: null,
@@ -470,7 +469,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       lte: cc.lte,
       nr: cc.nr,
       carriers,
-      wan: { connected: (await this.#dataUp().catch((): boolean | null => null)) ?? cc.mode !== "NONE", ipv4: null, ipv6: null, uptimeSec: null },
+      wan: await this.#wanStatus(cc.mode !== "NONE"),
       traffic: null,
       temperatureC: temp,
       signalBars: null,
@@ -805,6 +804,14 @@ export class OpenwrtSession implements DriverSessionHandle {
     if (section === null) return null;
     const running = textOf(fieldOf(await this.#ubus.call("qmodem", "dial_status", { config_section: section }), "running"));
     return running === "true" ? true : running === "false" ? false : null;
+  }
+
+  /** Keep the radio-based fallback for old displays, but mark it so it
+   * cannot establish that the WAN has recovered after a lock. */
+  async #wanStatus(serving: boolean): Promise<DriverTelemetry["wan"]> {
+    const connected = await this.#dataUp().catch(() => null);
+    return { connected: connected ?? serving, ...(connected === null && serving ? { inferred: true } : {}),
+      ipv4: null, ipv6: null, uptimeSec: null };
   }
 
   /** Whether QModem reports the data connection up (`null`: no QModem, or it did not say). */

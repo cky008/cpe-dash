@@ -179,6 +179,8 @@ export interface DeviceIdentitySnapshot {
   wanIpv6: string;
   wanDnsV6: string[];
   connectionStatus: string;
+  /** A serving cell is not evidence that the data connection works. */
+  connectionInferred?: true;
   signalIconBars: number;
   simStatus: string;
   /** `<Imei>` of `/api/device/information`; `""` when the firmware omits it. */

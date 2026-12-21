@@ -245,6 +245,7 @@ export function driverTelemetrySnapshot(t: DriverTelemetry, nowMs: number = Date
       wanIpv6: t.wan.ipv6 ?? "",
       wanDnsV6: [],
       connectionStatus: t.wan.connected === null ? "" : t.wan.connected ? CONNECTED : DISCONNECTED,
+      ...(t.wan.inferred ? { connectionInferred: true as const } : {}),
       signalIconBars: t.signalBars ?? 0,
       simStatus: "",
       imei: t.ids?.imei ?? "",

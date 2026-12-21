@@ -6,7 +6,7 @@ import {
   journalStart, localMonthsBefore, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
-import { reportedSlot } from "./router-status.ts";
+import { reportedWan, reportedSlot } from "./router-status.ts";
 import { recoverDay } from "./history-recovery.ts";
 import { measuredTraffic, measurementGap, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
 
@@ -410,7 +410,7 @@ export class HistoryJournal {
     }
     const m = c.traffic ? measuredTraffic(s.traffic) : null;
     const cycle = m ? cycleReading(s, m) : null;
-    const status = s.device.connectionStatus;
+    const status = reportedWan(s.device);
     const now: Previous = {
       at, offset: offsetAt(at), day: calendarDate(new Date(at)), uptime: uptimeOf(s), observeRouter: c.router, traffic: m, cycle: cycle?.start ?? null,
       connected: !c.connection ? null : status === "901" ? true : status === "902" ? false : null,

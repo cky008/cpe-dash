@@ -5,7 +5,7 @@ import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { firmwareFingerprint, inertRouterText, isVerifiedFirmware, isVerifiedModel, verifiedFirmwareLabel, verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
-import { DEFAULT_BATTERY_LOW_PERCENT, batteryIsLow, simIsLocked } from "./router-status.ts";
+import { reportedWan, DEFAULT_BATTERY_LOW_PERCENT, batteryIsLow, simIsLocked } from "./router-status.ts";
 import { sanitizeFreeText } from "./sanitize.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { AlertEventRecord } from "./state-store.ts";
@@ -279,7 +279,7 @@ export class AlertEngine {
   }
 
   #evaluateWan(snap: GlobalTelemetrySnapshot, nowMs: number): void {
-    const status = snap.device.connectionStatus;
+    const status = reportedWan(snap.device);
     const sinceMs = this.#wan.sinceMs;
     const action = this.#wan.update(status ? status !== "901" : null, nowMs, this.wanDownAfterMs);
     if (action === "fire") {

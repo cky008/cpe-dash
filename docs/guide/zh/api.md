@@ -235,7 +235,7 @@ curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 | :--- | :--- |
 | `hello` | 连上时先发一次：当前的状态、信号、锁定和短信计数 |
 | `speed` | 有速率读数时发送（默认每 5 秒）。缺测的方向列在 `unreportedRates`（`download` 或 `upload`）里，对应的数值 0 仅为兼容旧客户端 |
-| `telemetry` | 与 `GET /api/telemetry` 的 `telemetry` 相同。两向速率均缺测时也会发送。`traffic.unreportedUsage` 标明缺测的 `today`、`month`、`monthDownload` 或 `monthUpload`，这些项的数值 0 仅用于兼容 |
+| `telemetry` | 与 `GET /api/telemetry` 的 `telemetry` 相同。即使两向速率均缺测也会发送。`device.connectionInferred` 为真时，只能确认驻留小区，尚未确认外网连通。`traffic.unreportedUsage` 标明缺测的 `today`、`month`、`monthDownload` 或 `monthUpload`，这些项的数值 0 仅用于兼容 |
 | `neighbors` | 附近的小区扫描完成（默认每 60 秒） |
 | `topology` | 已连接设备读完（默认每 60 秒） |
 | `settings` | 路由器设置读完或改动之后（没有定时推送） |

@@ -32,6 +32,9 @@ describe("web core: WAN self-healing in the controls drawer", () => {
     assert.equal(reportsConnection(null), true, "before the first reading");
     assert.equal(reportsConnection(reading("902")), true);
     assert.equal(reportsConnection(reading("")), false);
+    const inferred = reading("901")!;
+    inferred.device.connectionInferred = true;
+    assert.equal(reportsConnection(inferred), false);
     // No host check available from these daemons.
     for (const status of [ON, SELF_HEAL_OFF, null]) {
       assert.match(lockRollbackNote(status, tEn, reading("")) ?? "", /does not report whether it is connected[\s\S]*does not undo it/);
