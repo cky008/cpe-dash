@@ -324,7 +324,7 @@ export class SessionBackend implements RouterBackend {
 
   lockCell(command: CellLockCommand, summary: LockSummary): Promise<LockOutcome> {
     this.checkCellLock(command);
-    return this.#write("lock_cell", (session, write) => session.lockCell(command, write), (outcome) => summary(outcome.state));
+    return this.#write("lock_cell", (session, write) => session.lockCell(command, write, this.#scheduler.stateStore.getState().lockState), (outcome) => summary(outcome.state));
   }
 
   unlockAll(summary: LockSummary): Promise<PersistedLockState> {

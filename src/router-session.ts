@@ -83,7 +83,7 @@ export interface RouterSession {
   readCellular(): Promise<CellularSettingsSnapshot | null>;
 
   lockBands(command: BandLockCommand, ctx: LockContext, write: WriteContext): Promise<BandLockOutcome>;
-  lockCell(command: CellLockCommand, write: WriteContext): Promise<LockOutcome>;
+  lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState): Promise<LockOutcome>;
   unlockAll(write: WriteContext): Promise<PersistedLockState>;
   /** `restored`: the saved bands were written back (rather than every lock cleared). */
   rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }>;

@@ -84,6 +84,8 @@ export interface ExperimentalLockChange {
   cell?: boolean;
   /** A band request that only takes locks off (every band it names is "all"): it carries an open watch on, and opens none. */
   widensOnly?: boolean;
+  /** A setting changed outside this sequence. Do not recover from the earlier snapshot. */
+  previousChanged?: true;
 }
 
 /**
@@ -157,16 +159,16 @@ export class CpeControlService {
       (command.nrBands === undefined || command.nrBands === "all") &&
       (command.networkMode === undefined || command.networkMode === "00");
     const release = widensOnly ? { widensOnly: true as const } : {};
-    const { state, experimental, saved } = await this.#backend.lockBands(
+    const { state, experimental, saved, previousChanged } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => this.getPersistedLockState(),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
-        partlyApplied: ({ state, saved }) => {
+        partlyApplied: ({ state, saved, previousChanged }) => {
           // The original error still reaches the caller and audit. Only a
           // confirmed restriction enters the fallback watch.
           this.stateStore.update({ lockState: state });
-          this.onExperimentalLock?.({ lock: state, saved, ...release });
+          this.onExperimentalLock?.({ lock: state, saved, ...release, ...(previousChanged ? { previousChanged } : {}) });
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
@@ -180,7 +182,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -190,7 +192,7 @@ export class CpeControlService {
   }
 
   async lockCell(command: CellLockCommand): Promise<PersistedLockState> {
-    const { state, experimental } = await this.#backend.lockCell(command, (state) => {
+    const { state, experimental, previousChanged } = await this.#backend.lockCell(command, (state) => {
       const params = { rat: state.cellLock?.rat ?? command.rat, band: String(state.cellLock?.band ?? command.band), arfcn: state.cellLock?.arfcn ?? command.arfcn };
       return this.#commitLockState(state, {
         zh: t("zh-CN", "controls.cell_lock_applied", params),
@@ -198,7 +200,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 

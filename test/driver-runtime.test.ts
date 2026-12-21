@@ -921,6 +921,77 @@ describe("driver runtime: what an agent is told on another brand's router", () =
 });
 
 describe("driver runtime: the 3-minute rollback of a band lock", () => {
+  for (const [manual, widen] of [[true, false], [true, true], [false, false], [false, true]] as const) {
+    it(`honors the LTE owner between locks when NR is ${widen ? "released" : "restricted"} and LTE is ${manual ? "changed" : "untouched"}`, async () => {
+      const fx = runtimeFixture();
+      const net = safetyNet(fx);
+      try {
+        fx.state.lteBand = "1:3";
+        await fx.core.controls.lockBands({ lteBands: [3] });
+        if (manual) fx.state.lteBand = "7";
+        const lock = await fx.core.controls.lockBands({ nrBands: widen ? "all" : [78] });
+        const { nrBand, nsaBand } = fx.state;
+        fx.state.executedCommands.length = 0;
+        await net.downAfter(lock, 3);
+        assert.equal(fx.state.lteBand, manual ? "7" : "1:3");
+        assert.equal(!!net.rolledBack(), !(manual && widen));
+        if (manual && widen) assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], [nrBand, nsaBand]);
+        if (!widen) assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], ["41:78", "28:78"]);
+        if (manual) assert.ok(!fx.state.executedCommands.some(c => c.startsWith('AT+QNWPREFCFG="lte_band",')));
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const edit of ["lte", "nsa", "mode", "multiple", "none"] as const) {
+    it(`honors manual ${edit} changes between a band and a cell request on Quectel`, async () => {
+      const fx = runtimeFixture();
+      const net = safetyNet(fx);
+      try {
+        await fx.core.controls.lockBands({ lteBands: [1] });
+        if (edit === "lte" || edit === "multiple") fx.state.lteBand = "7";
+        if (edit === "nsa") fx.state.nsaBand = "28";
+        if (edit === "mode") fx.state.modePref = "LTE";
+        const { lteBand, nrBand, nsaBand, modePref } = fx.state;
+        const lock = await fx.core.controls.lockCell(edit === "multiple"
+          ? { rat: "LTE", band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] }
+          : { rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+        const key = edit === "multiple" ? "lock4g" : "lock5g";
+        assert.notEqual(fx.state[key], "0");
+        await net.downAfter(lock, 3);
+        assert.equal(fx.state[key], "0");
+        if (edit === "none") assert.notEqual(fx.state.lteBand, "1");
+        else assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref], [lteBand, nrBand, nsaBand, modePref]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("keeps a replacement NR mask between locks across a restart", async () => {
+    const dir = tempDir("fengsui-band-edit-");
+    let fx = runtimeFixture({ dir });
+    try {
+      safetyNet(fx);
+      fx.state.lteBand = "1:3";
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      fx.state.nrBand = "41";
+      fx.state.nsaBand = "28";
+      const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+      const { lteBand, nrBand, nsaBand } = fx.state;
+      await fx.cleanup(true);
+      fx = runtimeFixture({ dir });
+      Object.assign(fx.state, { lteBand, nrBand, nsaBand, serving: "none" });
+      const clock = Date.parse(lock.updatedAtIso) + 180_000;
+      const heal = new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+        lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+      heal.start();
+      try {
+        const snap = await fx.core.monitor.refreshTelemetry();
+        assert.ok(snap);
+        await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand], ["1:3", "41", "28"]);
+      } finally { await heal.stop(); }
+    } finally { await fx.cleanup(); }
+  });
+
   it("an NR band lock is rolled back to the NR bands read before it", async () => {
     const fx = runtimeFixture();
     const net = safetyNet(fx);
@@ -1101,6 +1172,60 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         } finally { await heal.stop(); await fx.cleanup(); }
       });
     }
+  }
+
+  for (const [change, both, restart] of [
+    ["missing", false, false], ["missing", true, true], ["still missing", false, true],
+    ["unlocked", false, false], ["replaced", false, true], ["unlocked", true, true],
+  ] as const) {
+    it(`keeps a cell-only watch scoped when widening ${both ? "both radios" : "NR"} with the LTE cell ${change}${restart ? " across restart" : ""}`, async () => {
+      const dir = tempDir("fengsui-cell-proof-");
+      const errors: string[] = [];
+      const open = () => runtimeFixture({ dir, atErrors: errors });
+      let fx = open();
+      let clock = Date.now(), probes = 0;
+      const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+        lockRollbackAfterMs: 180_000, reconnectAfterMs: 0, now: () => clock, log: () => undefined,
+        lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+      let heal = recovery();
+      try {
+        fx.state.lteBand = "1:3";
+        fx.state.modePref = "LTE";
+        fx.state.serving = "none";
+        const snap = await fx.core.monitor.refreshTelemetry();
+        assert.ok(snap);
+        fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        heal.start();
+        const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+        const missing = change === "missing" || change === "still missing";
+        if (missing) errors.push('AT+QNWLOCK="common/4g"');
+        else fx.state.lock4g = change === "unlocked" ? "0" : "1,300,142";
+        const lock = await fx.core.controls.lockBands(both ? { lteBands: "all", nrBands: "all" } : { nrBands: "all" });
+        if (change !== "still missing") errors.length = 0;
+        const { lteBand, nrBand, nsaBand, lock4g, modePref } = fx.state;
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = open();
+          Object.assign(fx.state, { lteBand, nrBand, nsaBand, lock4g, modePref, serving: "none" });
+          heal = recovery();
+          heal.start();
+        }
+        fx.state.executedCommands.length = 0;
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+        assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref], [lteBand, nrBand, nsaBand, "LTE"]);
+        assert.deepEqual(lock.cellLock, missing ? cell.cellLock : null);
+        assert.equal(probes > 0, missing);
+        const applied = change === "missing";
+        assert.equal(fx.state.lock4g, applied ? "0" : lock4g);
+        assert.deepEqual(fx.state.executedCommands.filter(c => /^AT\+(?:QNWLOCK|QNWPREFCFG)="[^"]+",/.test(c)),
+          applied ? ['AT+QNWLOCK="common/4g",0'] : []);
+        assert.equal(heal.lockDeadlineMs !== null, change === "still missing");
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
   }
 
   it("does not adopt a cell the owner replaced outside FengSui while widening bands", async () => {

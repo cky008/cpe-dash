@@ -180,16 +180,31 @@ export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "ba
   return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields } };
 }
 
-/** Band selection and cell locking can be independent. Carry only the exact
- * previously requested target that the band command's own readback confirms. */
-export function cellStillLocked(check: WriteCheck, previous: PersistedLockState): boolean {
+/** Widening a band selection need not clear a cell lock. Keep the original
+ * target unless the readings prove otherwise. A temporarily missing field
+ * must still be checked before the watch can release that cell. */
+export function retainedCellLock(check: WriteCheck, previous: PersistedLockState, before: DriverLockState | null): PersistedLockState | null {
   const target = previous.cellLock;
-  const after = configuredLocks.get(check);
-  if (previous.mode !== "cell_lock" || !target || !after) return false;
-  const cell = target.rat === "LTE" ? after.lteCell : after.nrCell;
-  if (!cell?.locked) return false;
-  if (target.pci === null) return cell.pci === null && cell.arfcn === target.arfcn && !cell.others?.length && sameTuning(target, cell);
-  return sameCells([target, ...(target.more ?? [])], [cell, ...(cell.others ?? [])]) === true;
+  if (previous.mode !== "cell_lock" || !target) return null;
+  const key = target.rat === "LTE" ? "lteCell" : "nrCell";
+  const required = previous.bandReadback?.cellFields?.[key];
+  for (const reading of [before, configuredLocks.get(check)]) {
+    const cell = reading?.[key];
+    if (!cell) continue;
+    if (!cell.locked) return null;
+    if (required?.some(field => cell[field] == null)) continue;
+    if (target.pci === null) {
+      if (cell.pci !== null || (cell.arfcn !== null && cell.arfcn !== target.arfcn) || cell.others?.length || !sameTuning(target, cell)) return null;
+    } else if (sameCells([target, ...(target.more ?? [])], [cell, ...(cell.others ?? [])]) === false) return null;
+  }
+  const { bandReadback } = configuredBands(check);
+  if (bandReadback?.cellFields) {
+    for (const side of ["lteCell", "nrCell"] as const) {
+      const fields = previous.bandReadback?.cellFields?.[side];
+      if (fields) bandReadback.cellFields[side] = [...new Set([...fields, ...(bandReadback.cellFields[side] ?? [])])];
+    }
+  }
+  return { ...previous, ...(bandReadback ? { bandReadback } : {}), updatedAtIso: new Date().toISOString() };
 }
 
 /** Require only fields the driver previously reported. An explicit unlock is a
@@ -210,7 +225,7 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
   return false;
 }
 
-function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolean {
+export function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolean {
   const saved = lock.bandReadback;
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
     // Readback may expand "all" into a model-specific list. Only fall back to
@@ -224,6 +239,13 @@ function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolea
     if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
   }
   return (!!saved || !!lock.cellLock) && current.networkMode !== null && current.networkMode !== (saved?.networkMode ?? "auto");
+}
+
+/** A cell command also reads back independent band and mode selections.
+ * Compare those settings with the last lock before merging the two watches. */
+export function cellLockReplacedBands(check: WriteCheck, previous: PersistedLockState): boolean {
+  const read = configuredLocks.get(check);
+  return previous.mode !== "unlocked" && !!read && bandsEdited(previous, read);
 }
 
 /** Compare only what the driver reads as a configured lock. Serving cells and

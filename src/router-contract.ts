@@ -111,6 +111,8 @@ export interface LockContext {
 
 export interface LockOutcome {
   state: PersistedLockState;
+  /** A setting read in this session no longer agrees with the previous lock. */
+  previousChanged?: true;
   /**
    * The lock went out as an experimental write (a router nobody verified): whoever asked for it, it
    * is watched, and undone if the WAN stays down.

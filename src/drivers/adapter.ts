@@ -61,7 +61,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, cellStillLocked, configuredBands, configuredSpacing, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -442,6 +442,9 @@ export class DriverRouterSession implements RouterSession {
     }
     const lte = target.lte ?? before?.lteBands ?? "all";
     const saved = savedBandSetting(target, before);
+    const previous = ctx.previousLock();
+    const changed = previous.mode !== "unlocked" && before && bandsEdited(previous, before)
+      ? { previousChanged: true as const } : {};
     const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode };
     try {
       await this.#session.setBandLock(requested, write.check);
@@ -456,24 +459,26 @@ export class DriverRouterSession implements RouterSession {
         if (lteChanged || nrChanged) {
           const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
           const state = driverBandLockState(applied, left, write.check);
-          ctx.partlyApplied?.({ state, saved: savedBandSetting(applied, before, true), experimental: true });
+          ctx.partlyApplied?.({ state, saved: savedBandSetting(applied, before, true), experimental: true, ...changed });
         }
       }
       throw error;
     }
-    const previous = ctx.previousLock();
     const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") && target.networkMode === null;
-    const state = widening && cellStillLocked(write.check, previous)
-      ? { ...previous, ...configuredBands(write.check), updatedAtIso: new Date().toISOString() }
-      : driverBandLockState({ ...target, lte }, before, write.check);
-    return { state, experimental: true, saved };
+    const retained = widening ? retainedCellLock(write.check, previous, before) : null;
+    const state = retained ?? driverBandLockState({ ...target, lte }, before, write.check);
+    return { state, experimental: true, saved, ...changed };
   }
 
   /**
    * Band, channel and PCI, read back in the session; without a PCI, the channel alone where the
    * family's notes define that lock; with `more`, several candidate cells at once where they define that.
    */
-  async lockCell(command: CellLockCommand, write: WriteContext): Promise<LockOutcome> {
+  async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState): Promise<LockOutcome> {
+    const outcome = (state: PersistedLockState): LockOutcome => ({
+      state, experimental: true,
+      ...(cellLockReplacedBands(write.check, previous) ? { previousChanged: true } : {}),
+    });
     if (command.more && command.more.length > 0) {
       const targets = readDriverCellLockTargets(command, ROUTER_FAMILY_FACTS[this.family]);
       if (!this.#session.setCellLocks) throw noWrite("lock several cells at once");
@@ -488,7 +493,7 @@ export class DriverRouterSession implements RouterSession {
         nrBands: first.rat === "NR" ? [...new Set(targets.map((t) => t.band))] : [],
         cellLock: { rat: first.rat, band: first.band, arfcn: first.arfcn, pci: first.pci, more: rest.map(({ band, arfcn, pci }) => ({ band, arfcn, pci })) },
       };
-      return { state, experimental: true };
+      return outcome(state);
     }
     const target = readDriverCellLockTarget(command, ROUTER_FAMILY_FACTS[this.family]);
     const { pci, ...channel } = target;
@@ -503,7 +508,7 @@ export class DriverRouterSession implements RouterSession {
       nrBands: target.rat === "NR" ? [target.band] : [],
       cellLock: { rat: target.rat, band: target.band, arfcn: target.arfcn, pci: target.pci, ...configuredSpacing(write.check) },
     };
-    return { state, experimental: true };
+    return outcome(state);
   }
 
   /** Keep a disabled mode intact, including when a driver cannot read it.

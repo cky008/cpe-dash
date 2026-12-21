@@ -384,11 +384,26 @@ export class WanSelfHeal {
    * rollback. Never a reboot.
    */
   guardExperimentalLock(change: ExperimentalLockChange): void {
-    if (change.lock.mode === "unlocked") return;
+    if (change.lock.mode === "unlocked") {
+      if (this.#lockWatch) this.#setWatch(null);
+      return;
+    }
     this.#bindChange(true);
+    // Releasing bands cannot turn a superseded cell-only watch into
+    // permission to clear every remaining band and the network mode.
+    if (change.widensOnly && this.#lockWatch?.kind === "cell") {
+      const prior = watchRecordFor(this.scheduler.stateStore.getState().selfHealLockWatch, this.#lockWatch.lockUpdatedAtIso);
+      if (change.previousChanged || change.lock.mode !== "cell_lock" || !retainsGuardedCell(prior, change.lock.cellLock)) {
+        this.#settleRetainedLock(change.lock);
+        return;
+      }
+    }
     const appliedMs = Date.parse(change.lock.updatedAtIso);
     const at = Number.isFinite(appliedMs) ? appliedMs : this.#now();
     const retainedCell = change.widensOnly && change.lock.mode === "cell_lock" && this.#lockWatch?.kind === "cell";
+    // A replacement made outside FengSui ends the old recovery chain.
+    // The following restriction may start a fresh watch from its own snapshot.
+    if (change.previousChanged && this.#lockWatch) this.#setWatch(null);
     const kind = change.cell || retainedCell ? ("cell" as const) : ("band" as const);
     // A watch still open from an earlier experimental lock: the WAN has not proved that lock, so what the
     // rollback puts back stays the setting from before it (read right after it, the new one would restore it)
@@ -1087,6 +1102,19 @@ function differentTarget(saved: SelfHealTarget, current: SelfHealTarget): boolea
 /** The saved watch record when it is about the lock `lockUpdatedAtIso` and reads as one (state.json is input). */
 function watchRecordFor(saved: SelfHealLockWatchState | null, lockUpdatedAtIso: string): SelfHealLockWatchState | null {
   return saved !== null && typeof saved === "object" && saved.lockUpdatedAtIso === lockUpdatedAtIso && typeof saved.settled === "boolean" ? saved : null;
+}
+
+/** A router may have kept a cell set outside FengSui. A band release does
+ * not authorize adopting it as the target of an earlier cell-only watch. */
+function retainsGuardedCell(record: SelfHealLockWatchState | null, cell: PersistedLockState["cellLock"]): boolean {
+  if (!cell || !record?.guard || record.settled) return false;
+  const prior = record.guardedCells?.[cell.rat];
+  if (!prior || prior.rat !== cell.rat || prior.arfcn !== cell.arfcn || prior.band !== cell.band ||
+      prior.pci !== cell.pci || prior.scsKhz !== cell.scsKhz) return false;
+  const before = prior.more ?? [];
+  const after = cell.more ?? [];
+  return Array.isArray(before) && Array.isArray(after) && before.length === after.length &&
+    before.every((row, i) => row && row.arfcn === after[i]?.arfcn && row.band === after[i]?.band && row.pci === after[i]?.pci);
 }
 
 /** Every network mode a saved band setting may name (state.json is input: anything else is not one). */

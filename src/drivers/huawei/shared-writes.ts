@@ -114,7 +114,8 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
       const prior = watched?.[rat];
       const entry = other.entries[0];
       if (prior?.rat !== rat || prior.more?.length || other.entries.length !== 1 || !entry ||
-          prior.band !== entry.band || prior.arfcn !== entry.freq || other.mode !== (prior.pci === null ? 1 : 2) ||
+          !allBandsAgree(other.allBands, [prior.band]) || prior.band !== entry.band || prior.arfcn !== entry.freq ||
+          other.mode !== (prior.pci === null ? 1 : 2) ||
           (prior.pci !== null && prior.pci !== entry.pci)) return true;
     } else if (restoringBands) {
       const edited = target.rat === "LTE" ? changed(state.nr, lock.nrBands)
@@ -122,6 +123,7 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
       if (edited) return true;
     }
     const side = target.rat === "LTE" ? state.lte : state.nr;
+    if (side && !allBandsAgree(side.allBands, [target.band])) return true;
     if (side?.mode == null) return false;
     const entry = side.entries[0];
     return side.mode !== (target.pci === null ? 1 : 2) || side.entries.length > 1 ||
@@ -231,8 +233,9 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
  * Lock a cell (`lock_mode` 2), or a channel without a PCI (`lock_mode` 1), with the H168-383's payload
  * and bands checked as above; the lock read back must name exactly that cell.
  */
-export async function checkedCellLock(session: EphemeralCpeSession, check: WriteCheck, command: CellLockCommand, bands: LockBandCheck): Promise<PersistedLockState> {
+export async function checkedCellLock(session: EphemeralCpeSession, check: WriteCheck, command: CellLockCommand, bands: LockBandCheck, inspect?: LockFreqGuard): Promise<PersistedLockState> {
   const before = await lockFreqBefore(session, command.rat);
+  inspect?.(before);
   check.endpoints.push(LOCK_FREQ);
   const locked = await applyCellLock(session, command, bands);
   const after = await lockFreqOrNull(session);
@@ -282,12 +285,14 @@ function sideXml(side: SideWrite): Record<string, unknown> {
   return { lock_mode: side.mode, freq_infos: side.entries.length === 0 ? "" : { freq_info: side.entries.map((e) => ({ ...e })) }, all_bands: side.allBands };
 }
 
-/** Whether a side read back is the one written: a band lock by its bands and `all_bands`, any other by mode and entries. */
-function sideWritten(read: LockFreqSide | null, written: SideWrite, banded: boolean): boolean {
+/** Check `all_bands` for every requested restriction. The opposite side
+ * copied verbatim may use a mask we cannot interpret. */
+function sideWritten(read: LockFreqSide | null, written: SideWrite, checkBands: boolean): boolean {
   if (read === null || read.mode !== written.mode) return false;
-  if (banded && written.mode === 3) {
+  if (checkBands) {
     const want = written.entries.map((e) => e.band);
-    return sideBands(read)?.join(",") === want.join(",") && allBandsAgree(read.allBands, want);
+    if (!allBandsAgree(read.allBands, want)) return false;
+    if (written.mode === 3) return sideBands(read)?.join(",") === want.join(",");
   }
   const key = (e: { band: number | null; freq?: number | null; pci?: number | null }): string => `${e.band}/${e.freq ?? ""}/${e.pci ?? ""}`;
   return read.entries.map(key).join(";") === written.entries.map(key).join(";");
@@ -311,7 +316,7 @@ async function writeLockFreqSides(
   await session.postRaw(LOCK_FREQ, buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }));
   const after = await lockFreqOrNull(session);
   if (after === null) settleCheck(check, null);
-  else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, targets.lte?.banded === true)) && (nr === undefined || sideWritten(after.nr, nr, targets.nr?.banded === true)));
+  else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, targets.lte?.checkBands === true)) && (nr === undefined || sideWritten(after.nr, nr, targets.nr?.checkBands === true)));
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */
@@ -326,20 +331,20 @@ async function lockFreqWithSides(session: EphemeralCpeSession, sides: ReadonlyAr
   return before;
 }
 
-/** A side to write, and whether it is a band lock to read back by its bands (a side written back as read is read back by its entries). */
+/** Check the bands we selected. Compare a preserved side by its mode and entries. */
 interface SideTarget {
   side: SideWrite;
-  banded: boolean;
+  checkBands: boolean;
 }
 
 function bandTarget(target: LockFreqBandTarget, side: LockFreqSide, rat: RatName, check: LockBandCheck): SideTarget {
   if (target === "cells") {
-    if (side.mode === 1 || side.mode === 2) return { side: bandSide("all", check), banded: false };
+    if (side.mode === 1 || side.mode === 2) return { side: bandSide("all", check), checkBands: false };
     // A band lock kept on a model that writes all_bands in hexadecimal goes back in that form: its read form is not known
     const whole = check.allBands === "decimal" ? null : wholeSideBands(side);
-    return whole ? { side: bandSide(whole, check), banded: true } : { side: sideAsRead(side, rat), banded: false };
+    return whole ? { side: bandSide(whole, check), checkBands: true } : { side: sideAsRead(side, rat), checkBands: false };
   }
-  return { side: bandSide(target === "all" ? "all" : target.map((band) => (rat === "LTE" ? check.lte(band) : check.nr(band))), check), banded: Array.isArray(target) };
+  return { side: bandSide(target === "all" ? "all" : target.map((band) => (rat === "LTE" ? check.lte(band) : check.nr(band))), check), checkBands: Array.isArray(target) };
 }
 
 /** What one side holds: a band lock's bands, a channel or cell lock, or neither. */
@@ -436,7 +441,7 @@ export async function checkedLockFreqCell(
   const pci = command.pci === undefined ? undefined : validatePci(rat, command.pci);
   const side: SideWrite = { mode: pci === undefined ? 1 : 2, entries: [{ band, freq, ...(pci === undefined ? {} : { pci }) }], allBands: allBandsText([band], bands) };
   const before = await lockFreqWithSides(session, [rat]);
-  await writeLockFreqSides(session, check, before, rat === "LTE" ? { lte: { side, banded: false } } : { nr: { side, banded: false } }, opts);
+  await writeLockFreqSides(session, check, before, rat === "LTE" ? { lte: { side, checkBands: true } } : { nr: { side, checkBands: true } }, opts);
   return { before, band };
 }
 
