@@ -69,6 +69,7 @@ export type Topic =
   | "smsMessages"
   | "contacts"
   | "alerts"
+  | "history"
   | "live";
 
 export const MAX_ALERTS = 100;
@@ -190,6 +191,8 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
       return { patch: { topology: event.data }, topics: ["topology"] };
     case "settings":
       return { patch: { settings: event.data }, topics: ["settings"] };
+    case "history:changed":
+      return event.data.clearLive ? { patch: { live: [] }, topics: ["history", "live"] } : { patch: {}, topics: ["history"] };
     case "router:changed":
       return {
         patch: {

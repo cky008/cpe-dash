@@ -382,6 +382,7 @@ export function backupDataDir(
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const files: BackupManifest["files"] = [];
+  let embedded = false;
   const manifest: BackupManifest = { format: 1, createdAtIso: new Date(now).toISOString(), fengsuiVersion: FENGSUI_VERSION, files };
   const cipher = new StorageCipher(config.dataEncryptionKey);
   const copy = (from: string): string => {
@@ -403,7 +404,7 @@ export function backupDataDir(
           const data = cipher.readJsonFile(target);
           if (!data) throw new Error("Cannot verify a store for backup retention");
           assertKnownDataFormat(target, formatOf(data, file.formatKey), file.supported);
-          if (file.path === config.stateFile) embeddedHistory(data);
+          if (file.path === config.stateFile) embedded = embeddedHistory(data);
           if (file.path === config.yearReportsFile) verifyYearArchive(data, fs.statSync(target).size, gzipTimeSeries);
         }
         continue;
@@ -442,13 +443,23 @@ export function backupDataDir(
       if (previous.length >= opts.keep) {
         if (previous[opts.keep - 1]! > path.basename(dir)) throw new Error("Check the clock before pruning newer backups.");
         // A missing archive is not the same as an explicitly emptied one.
-        // Look past intervening partial backups and compare only store names,
-        // never the names of individual parts, which change with each save.
+        // Look past intervening partial backups. Compare store names, never
+        // individual parts (whose names change with each save). Older backups
+        // may carry their only history inside the state file.
         const names = new Set(files.map(f => f.name));
         const missing = dataFiles(config).map(f => path.basename(f.path)).filter(name => !names.has(name));
+        const noHistory = !embedded && !names.has(path.basename(config.timeseriesFile));
         for (const backup of previous.slice(opts.keep - 1)) {
           if (missing.some(name => fs.existsSync(path.join(outDir, backup, name)))) {
             throw new Error("A data file in an earlier backup is missing. Check the data directory, or omit --keep.");
+          }
+          if (noHistory) {
+            const file = path.join(outDir, backup, path.basename(config.stateFile));
+            if (!fs.existsSync(file)) continue;
+            const old = tryRead(cipher, file);
+            if (!old.ok || !old.data || embeddedHistory(old.data)) {
+              throw new Error("Cannot rule out lost embedded history in an earlier backup. Check the data directory, or omit --keep.");
+            }
           }
         }
       }
@@ -660,7 +671,12 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
     // index takes precedence over samples in an older, recovered state file.
     // Never choose between two independent histories on the owner's behalf.
     let embedded: SerializedTimeSeriesSnapshot | undefined;
-    if ("data" in state && state.action !== "already-current" && embeddedHistory(state.data)) {
+    if (history.plan.action === "missing" && hasHistoryParts(config.timeseriesFile)) {
+      if (!("data" in state) || !embeddedHistory(state.data)) {
+        throw new Error("Missing history index with parts still on disk. Keep the files together and check recovery before rekeying.");
+      }
+      embedded = state.data.timeseries;
+    } else if ("data" in state && state.action !== "already-current" && embeddedHistory(state.data)) {
       if (history.plan.action === "already-current") {
         const index = history.plan.data as { format?: number; retired?: unknown[]; snapshot?: unknown } | null;
         if (index?.format === TIMESERIES_FORMAT && !history.files.length && !index.retired?.length) embedded = state.data.timeseries;

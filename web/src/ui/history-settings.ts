@@ -37,6 +37,10 @@ export function historyEditor(ctx: AppContext, t: Text, updated: (s: ConsoleSett
     }
     const next = await ctx.api.consoleHistory(change, reviewId);
     updated(next);
+    if (ctx.store.state.sse.state !== "live") {
+      if (change.forget.includes("traffic")) ctx.store.update({ live: [] }, ["history", "live"]);
+      else ctx.store.update({}, ["history"]);
+    }
     reset();
     ctx.toast(t("switch_saved"), "success");
     return true;

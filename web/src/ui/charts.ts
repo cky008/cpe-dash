@@ -12,7 +12,7 @@ import { cardHead } from "./widgets.ts";
 const LIVE_WINDOW_MS = 15 * 60_000;
 const HISTORY_REFRESH_MS = 60_000;
 
-type Metric = "throughput" | "signal";
+type Metric = "throughput" | "signal" | "temperature";
 
 const RANGE_ERRORS: Readonly<Record<"invalid" | "order" | "future" | "too_old" | "too_short", MessageKey>> = {
   invalid: "chart.range_invalid",
@@ -47,6 +47,8 @@ export function mountCharts(ctx: AppContext): void {
   let base: { retainedFromMs: number; fromMs: number; toMs: number; points: TimeSeriesBucketPoint[]; bucketMs: number } | null = null;
   let zoomed: { fromMs: number; toMs: number; points: TimeSeriesBucketPoint[]; bucketMs: number } | null = null;
   let requestSeq = 0;
+  let historyVersion = 0;
+  let hasTemperature = false;
 
   const liveNow = h("div", { class: "flex items-center gap-4 text-sm" });
   // Polite: a zoom or a new range changes it, and that is how a screen reader learns what the chart now shows
@@ -80,7 +82,15 @@ export function mountCharts(ctx: AppContext): void {
     { key: "lteRsrp", label: ctx.t("chart.lte_rsrp"), cls: "is-lte", value: (p) => p.lteRsrpAvgDbm },
   ];
 
+  // A hot reading must remain on the scale even when the average is much
+  // lower. Draw both lines at full scale, with a fill below the average.
+  const temperatureSeries = (): ReadonlyArray<Series<TimeSeriesBucketPoint>> => [
+    { key: "meanTemp", label: ctx.t("chart.average_area", { series: ctx.t("health.temperature") }), cls: "text-accent", value: p => p.temperatureAvgCelsius, area: true },
+    { key: "maxTemp", label: `${ctx.t("health.temperature")} ${ctx.t("chart.peak")}`, cls: "text-error", value: p => p.temperatureMaxCelsius },
+  ];
+
   const historyTooltip = (p: TimeSeriesBucketPoint): ReadonlyArray<[string, string, string]> =>
+    metric === "temperature" ? temperatureSeries().map(s => [s.label, formatSigned(s.value(p), "°C", 1), s.cls]) :
     metric === "throughput"
       ? [
           [ctx.t("chart.download"), `${rate(p.dlAvgBps)} · ${ctx.t("chart.peak")} ${rate(p.dlPeakBps)}`, "is-dl"],
@@ -93,22 +103,20 @@ export function mountCharts(ctx: AppContext): void {
           [ctx.t("chart.lte_sinr"), formatSigned(p.lteSinrAvgDb, "dB", 1), "is-lte"],
         ];
 
-  // What the history chart's lines are: a filled average and a dashed peak per direction, or one line per network
+  // The legend follows the same series and colours as the plot.
   const legend = h("ul", { class: "fs-legend", attrs: { "aria-label": ctx.t("chart.legend") } });
   const legendItem = (cls: string, label: string, dashed = false): HTMLElement =>
     h("li", null, h("i", { class: `fs-legend-swatch ${cls}${dashed ? " is-dashed" : ""}`, attrs: { "aria-hidden": "true" } }), label);
   const renderLegend = (): void => {
-    mount(
-      legend,
-      ...(metric === "throughput"
-        ? [
-            legendItem("is-dl", ctx.t("chart.average_area", { series: ctx.t("chart.download") })),
-            legendItem("is-dl", `${ctx.t("chart.download")} ${ctx.t("chart.peak")}`, true),
-            legendItem("is-ul", ctx.t("chart.average_area", { series: ctx.t("chart.upload") })),
-            legendItem("is-ul", `${ctx.t("chart.upload")} ${ctx.t("chart.peak")}`, true),
-          ]
-        : [legendItem("is-nr", ctx.t("chart.nr_rsrp")), legendItem("is-lte", ctx.t("chart.lte_rsrp"))])
-    );
+    if (metric !== "throughput") {
+      const lines = metric === "signal" ? signalSeries() : temperatureSeries();
+      mount(legend, ...lines.map(s => legendItem(s.cls, s.label)));
+      return;
+    }
+    mount(legend, ...throughputSeries(false).flatMap(s => [
+      legendItem(s.cls, ctx.t("chart.average_area", { series: s.label })),
+      legendItem(s.cls, `${s.label} ${ctx.t("chart.peak")}`, true),
+    ]));
   };
 
   const drawHistory = (): void => {
@@ -119,10 +127,10 @@ export function mountCharts(ctx: AppContext): void {
       items: shown.points,
       fromMs: shown.fromMs,
       toMs: shown.toMs,
-      series: metric === "throughput" ? throughputSeries(true) : signalSeries(),
+      series: metric === "throughput" ? throughputSeries(true) : metric === "signal" ? signalSeries() : temperatureSeries(),
       maxGapMs: shown.bucketMs * 2.5,
       zeroBased: metric === "throughput",
-      formatY: metric === "throughput" ? mbpsTick : (v, top) => (top ? `${tickNumber(v)} dBm` : tickNumber(v)),
+      formatY: metric === "throughput" ? mbpsTick : (v, top) => (top ? `${tickNumber(v)} ${metric === "temperature" ? "°C" : "dBm"}` : tickNumber(v)),
       formatTooltip: historyTooltip,
       emptyText: ctx.t("chart.empty"),
       summarize,
@@ -132,9 +140,9 @@ export function mountCharts(ctx: AppContext): void {
         items: base.points,
         fromMs: base.fromMs,
         toMs: base.toMs,
-        series: throughputSeries(false).slice(0, 1),
+        series: (metric === "temperature" ? temperatureSeries() : metric === "signal" ? signalSeries() : throughputSeries(false)).slice(0, metric === "signal" ? 2 : 1),
         maxGapMs: base.bucketMs * 2.5,
-        zeroBased: true,
+        zeroBased: metric === "throughput",
         formatY: () => "",
         formatTooltip: () => [],
         emptyText: "",
@@ -151,9 +159,14 @@ export function mountCharts(ctx: AppContext): void {
   const loadBase = async (background = false): Promise<void> => {
     const seq = ++requestSeq;
     try {
-      const res = await ctx.api.timeseries(timeseriesQuery(preset, custom, maxPoints()), background ? { priority: "low" } : undefined);
+      const res = await ctx.api.timeseries(timeseriesQuery(preset === "custom" && !custom ? "1h" : preset, custom, maxPoints()), background ? { priority: "low" } : undefined);
       if (seq !== requestSeq) return;
       base = { retainedFromMs: res.retainedFromMs, fromMs: res.fromMs, toMs: res.toMs, points: res.points, bucketMs: res.bucketMs };
+      const available = base.points.some(p => p.temperatureAvgCelsius != null);
+      if (hasTemperature !== available) {
+        hasTemperature = available;
+        renderControls();
+      }
       brush.refresh();
       if (brush.window) await loadZoom(brush.window);
       else zoomed = null;
@@ -177,15 +190,18 @@ export function mountCharts(ctx: AppContext): void {
     }
   };
 
-  const zoomLater = debounce((win: BrushWindow) => void loadZoom(win), 250);
+  const zoomLater = debounce((win: BrushWindow, seq: number) => {
+    if (seq === requestSeq) void loadZoom(win);
+  }, 250);
   const onBrush = (win: BrushWindow | null): void => {
+    ++requestSeq;
     if (!win || win.end - win.start >= 0.999) {
       brush.reset();
       zoomed = null;
       drawHistory();
       return;
     }
-    zoomLater(win);
+    zoomLater(win, requestSeq);
   };
 
   const drawLive = (): void => {
@@ -226,6 +242,7 @@ export function mountCharts(ctx: AppContext): void {
       ...[...FIXED_PRESETS, "custom" as const].map((p) => {
         const button = h("button", { class: `btn btn-xs ${p === preset ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(p === preset) } }, p === "custom" ? ctx.t("chart.custom") : p);
         button.addEventListener("click", () => {
+          ++requestSeq;
           preset = p;
           customRow.classList.toggle("hidden", p !== "custom");
           brush.reset();
@@ -243,8 +260,8 @@ export function mountCharts(ctx: AppContext): void {
     );
     mount(
       metricBar,
-      ...(["throughput", "signal"] as const).map((m) => {
-        const button = h("button", { class: `btn btn-xs ${m === metric ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(m === metric) } }, ctx.t(m === "throughput" ? "chart.metric_throughput" : "chart.metric_signal"));
+      ...(["throughput", "signal", "temperature"] as const).filter(m => m !== "temperature" || hasTemperature || metric === m).map((m) => {
+        const button = h("button", { class: `btn btn-xs ${m === metric ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(m === metric) } }, ctx.t(m === "throughput" ? "chart.metric_throughput" : m === "signal" ? "chart.metric_signal" : "health.temperature"));
         button.addEventListener("click", () => {
           metric = m;
           renderControls();
@@ -308,15 +325,29 @@ export function mountCharts(ctx: AppContext): void {
   const seedLiveChart = async (): Promise<void> => {
     const toMs = ctx.now();
     const epoch = ctx.store.state.routerEpoch;
+    const version = historyVersion;
     try {
       const res = await ctx.api.timeseries(timeseriesQuery("custom", { fromMs: toMs - LIVE_WINDOW_MS, toMs }, LIVE_WINDOW_MS / 5_000));
-      if (epoch !== ctx.store.state.routerEpoch) return;
+      if (epoch !== ctx.store.state.routerEpoch || version !== historyVersion) return;
       ctx.store.update({ live: seedLive(ctx.store.state.live, res.points, res.bucketMs) }, ["live"]);
     } catch {
       // Nothing lost: the chart keeps filling from the stream
     }
   };
 
+  ctx.store.subscribe("history", () => {
+    // Drop erased samples before querying. A failed refresh or a queued
+    // brush must never bring back an earlier copy.
+    ++historyVersion;
+    base = zoomed = null;
+    brush.reset();
+    resetZoom.classList.add("hidden");
+    setText(statusLine, "");
+    if (ctx.store.state.live.length === 0) liveChart.clear();
+    historyChart.clear();
+    overview.clear();
+    void loadBase();
+  });
   ctx.store.subscribe(["live", "telemetry"], drawLive);
   ctx.tr.onChange(render);
   setInterval(() => {

@@ -476,6 +476,32 @@ describe("the console in a browser", () => {
     await page.viewport(DESKTOP);
   });
 
+  it("charts recorded mean and maximum temperatures without fabricating a sensor", async () => {
+    const d = await world();
+    try {
+      const now = Math.floor(Date.now() / 60_000) * 60_000;
+      for (let i = 12; i >= 2; i--) {
+        for (const [at, temp] of [[0, 32], [1000, 47]] as const) {
+          d.stack.timeseries.push({ tsMs: now - i * 60_000 + at, downloadBps: null, uploadBps: null, lteRsrpDbm: null,
+            lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: temp });
+        }
+      }
+      await signIn(page, d, PHONE);
+      await page.waitUntil("[...document.querySelectorAll('#chartsCard button')].some(b=>b.textContent === 'Temperature' && b.offsetWidth)", "temperature history", 3000);
+      await page.clickText("#chartsCard button", "Temperature");
+      const history = "document.querySelector('#chartsCard .fs-chart.h-56')";
+      await page.waitUntil(`${history}.getAttribute('aria-label')?.includes('Temperature (average): now 39.5 °C') && ${history}.getAttribute('aria-label')?.includes('Temperature peak: now 47 °C')`, "both averages and maxima");
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('#chartsCard .fs-legend li')].map(e=>e.textContent)"), ["Temperature (average)", "Temperature peak"]);
+      await page.clickText("#chartsCard button", "1y");
+      await page.waitUntil(`${history}?.textContent?.includes("°C")`, "Celsius unit");
+      assert.equal(await sidewaysOverflow(page), 0);
+      await d.stack.monitor.changeHistory({ ...d.stack.timeseries.policy, categories: { ...d.stack.timeseries.policy.categories, router: false } }, ["router"]);
+      await page.waitUntil(`${history}.getAttribute('aria-label') === 'No samples in this range'`, "empty temperature range");
+      await page.clickText("#chartsCard button", "Signal");
+      await page.waitUntil("![...document.querySelectorAll('#chartsCard button')].some(b=>b.textContent==='Temperature' && b.offsetWidth)", "no sensor to show");
+    } finally { await d.close(); }
+  });
+
   it("writes the history chart's y axis once with its unit, without trailing zeros, on a plate over the plot", async () => {
     await signIn(page, live());
     const labels = "[...document.querySelectorAll('#chartsCard .fs-chart.h-56 .fs-axis.is-y')].map((el) => el.textContent)";
@@ -2392,6 +2418,51 @@ describe("the console in a browser", () => {
     await until(() => d.stack.timeseries.policy.fineHours === 20, "custom history saved");
     await closeDialogs(page);
   });
+
+  for (const range of ["custom", "brush"] as const) {
+    it(`drops an erased signal series from the ${range} view even while periodic refresh is suspended`, async () => {
+      const d = await world();
+      try {
+        const { timeseries, monitor } = d.stack;
+        const now = Date.now();
+        for (let i = 12; i >= 2; i--) {
+          timeseries.push({ tsMs: now - i * 60_000, downloadBps: 1e6, uploadBps: 0, lteRsrpDbm: -89,
+            lteSinrDb: 20, nrRsrpDbm: -73, nrSinrDb: 25, temperatureCelsius: 40 });
+        }
+        await signIn(page, d);
+        const label = "document.querySelector('#chartsCard .fs-chart.h-56')?.getAttribute('aria-label')";
+        await page.waitUntil(`${label}?.includes("Down: now")`, "recorded throughput");
+        await page.clickText("#chartsCard button", "Signal");
+        if (range === "custom") {
+          await page.clickText("#chartsCard button", "Custom");
+          await page.clickText("#chartsCard button", "Apply");
+        } else {
+          await page.evaluate("document.querySelector('#chartsCard .handle[data-edge=start]').dispatchEvent(new KeyboardEvent('keydown', {key:'PageUp', bubbles:true}));true");
+          await page.waitUntil("/Zoomed /.test(document.getElementById('chartsCard').textContent)", "the zoomed history");
+        }
+        await page.waitUntil(`${label}?.includes('RSRP: now')`, "a signal measurement");
+        if (range === "custom") {
+          await openSettings(page, "History");
+          await page.click('[data-history-category="signal"]');
+          await page.click('[data-history-forget="signal"]');
+          await page.click('[data-history="save"]');
+          await page.waitUntil(isOpen("confirmDialog"), "history removal confirmation");
+          await page.click("#confirmOk");
+          await until(() => !timeseries.policy.categories.signal, "signal erased");
+          await closeDialogs(page);
+        } else {
+          // A second console changes the same history.
+          const policy = timeseries.policy;
+          await monitor.changeHistory({ ...policy, categories: { ...policy.categories, signal: false } }, ["signal"]);
+        }
+        await page.waitUntil(`${label} === 'No samples in this range' && !document.getElementById('chartsCard').textContent.includes('Zoomed ')`, "signal and zoom cleared", 3000);
+        await page.clickText("#chartsCard button", "Throughput");
+        await page.waitUntil(`${label}?.includes('Down: now')`, "a fresh query keeps recorded throughput");
+        await page.clickText("#chartsCard button", "Signal");
+        assert.equal(await page.evaluate(label), "No samples in this range");
+      } finally { await d.close(); }
+    });
+  }
 
   it("previews history reductions, keeps unsaved edits and only clears a category when asked", async () => {
     const d = live();

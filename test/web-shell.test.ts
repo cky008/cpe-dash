@@ -482,7 +482,8 @@ const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve)
 
 describe("web core: SSE reconnect state machine", () => {
   it("lists the 18 contract events and backs off with capped jitter", () => {
-    assert.equal(SSE_EVENT_NAMES.length, 18);
+    assert.equal(SSE_EVENT_NAMES.length, 19);
+    assert.ok(SSE_EVENT_NAMES.includes("history:changed"));
     assert.ok(SSE_EVENT_NAMES.includes("router:changed"));
     assert.equal(backoffDelayMs(0, () => 0), 500);
     assert.equal(backoffDelayMs(0, () => 1), 1000);

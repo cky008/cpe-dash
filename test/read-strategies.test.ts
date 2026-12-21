@@ -89,7 +89,7 @@ describe("read strategies on models nobody verified", () => {
 
           const telemetry = await fx.core.monitor.refreshTelemetry();
           assert.ok(telemetry, label);
-          assert.deepEqual(telemetry.unavailable, [], `${label}: every core part answered`);
+          assert.deepEqual(telemetry.unavailable, ["uptime"], `${label}: every core part answered, no router uptime reported`);
           assert.deepEqual(
             [telemetry.device.deviceName, telemetry.rf.lteRsrpDbm, telemetry.rf.lteSinrDb, telemetry.rf.pci, telemetry.rf.nrRsrpDbm, telemetry.rf.nrSinrDb],
             ["B535-232", -97, 11, 25, null, null],
@@ -145,7 +145,7 @@ describe("read strategies on models nobody verified", () => {
       await fx.core.monitor.identifyDevice();
       const snap = await fx.core.monitor.refreshTelemetry();
       assert.ok(snap);
-      assert.deepEqual(snap.unavailable, ["month"]);
+      assert.deepEqual(snap.unavailable, ["month", "uptime"]);
       assert.deepEqual([snap.rf.lteRsrpDbm, snap.rf.lteSinrDb, snap.rf.pci, snap.traffic.downloadBytesPerSec], [null, 11, 25, 250000], "an odd value is null, its neighbours stay");
       assert.equal(fx.core.monitor.queryTimeSeries({ preset: "1h" }).points.length > 0, true, "the sample is kept");
     } finally {
@@ -160,7 +160,7 @@ describe("read strategies on models nobody verified", () => {
     try {
       await fy.core.monitor.identifyDevice();
       const snap = await fy.core.monitor.refreshTelemetry();
-      assert.deepEqual(snap?.unavailable, ["traffic"]);
+      assert.deepEqual(snap?.unavailable, ["traffic", "uptime"]);
       const point = fy.core.monitor.queryTimeSeries({ preset: "1h" }).points[0];
       assert.deepEqual([point?.dlAvgBps, point?.ulPeakBps, point?.lteRsrpAvgDbm, speed.length], [null, null, -97, 0]);
     } finally {
@@ -173,7 +173,7 @@ describe("read strategies on models nobody verified", () => {
     try {
       await fz.core.monitor.identifyDevice();
       const snap = await fz.core.monitor.refreshTelemetry();
-      assert.deepEqual([snap?.unavailable, snap?.device.connectionStatus], [["signal", "traffic", "month"], "901"]);
+      assert.deepEqual([snap?.unavailable, snap?.device.connectionStatus], [["signal", "traffic", "month", "uptime"], "901"]);
       assert.equal(fz.reads()["telemetry"], "available");
     } finally {
       await fz.cleanup();

@@ -285,9 +285,8 @@ export async function fetchGlobalTelemetry(
   }
 
   const deviceTag = (tag: string): string => (getXmlTag(deviceInfoXml, tag) ?? "").trim();
-  const rawUptime = deviceTag("uptime");
-  const uptime = smallIntOf(rawUptime, Number.MAX_SAFE_INTEGER);
-  if (rawUptime && uptime === null) unavailable.push("uptime");
+  const uptime = smallIntOf(deviceTag("uptime"), Number.MAX_SAFE_INTEGER);
+  if (uptime === null) unavailable.push("uptime");
   const rawImei = deviceTag("Imei");
   const rawImsi = deviceTag("Imsi");
   const rawMsisdn = deviceTag("Msisdn");

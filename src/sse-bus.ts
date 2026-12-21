@@ -14,6 +14,7 @@ export type SseEventName =
   | "settings"
   | "access-control"
   | "router:changed"
+  | "history:changed"
   | "session:avoidance"
   | "session:pause"
   | "alert"
@@ -150,6 +151,7 @@ export class SseEventBus {
     const onNeighbors = (data: unknown) => this.broadcast("neighbors", data);
     const onTopology = (data: TerminalTopologySnapshot) => this.broadcast("topology", data, redactTopology);
     const onSettings = (data: unknown) => this.broadcast("settings", data);
+    const onHistory = (data: { clearLive: boolean }) => this.broadcast("history:changed", data);
     const onRouter = () => this.broadcast("router:changed", {});
     const onAccessControl = (data: AccessControlSnapshot) => this.broadcast("access-control", data, redactAccessControl);
     const onAvoidance = (data: unknown) => this.broadcast("session:avoidance", data);
@@ -157,6 +159,7 @@ export class SseEventBus {
     const onAlert = (data: unknown) => this.broadcast("alert", data);
     const onControl = (data: unknown) => this.broadcast("control:applied", data);
 
+    monitor.on("history:changed", onHistory);
     monitor.on("telemetry", onTelemetry);
     monitor.on("speed", onSpeed);
     monitor.on("neighbors", onNeighbors);
@@ -171,6 +174,7 @@ export class SseEventBus {
     scheduler.on("control:applied", onControl);
 
     this.#detachScheduler = () => {
+      monitor.off("history:changed", onHistory);
       monitor.off("telemetry", onTelemetry);
       monitor.off("speed", onSpeed);
       monitor.off("neighbors", onNeighbors);

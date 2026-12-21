@@ -1020,6 +1020,7 @@ export interface SseEventPayloads {
   "access-control": AccessControlSnapshot;
   /** The connection or router changed. Discard device lists and settings read from its predecessor. */
   "router:changed": Record<string, never>;
+  "history:changed": { clearLive: boolean };
   "session:avoidance": AvoidanceBroadcastPayload;
   /** The connection was paused, or the pause ended (asked for, or its time was up). */
   "session:pause": ConnectionPauseStatus;

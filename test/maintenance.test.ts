@@ -930,6 +930,72 @@ describe("maintenance of an encrypted history index", () => {
     } finally { source.cleanup(); dest.cleanup(); }
   });
 
+  it("retains a legacy backup if a new state lost its embedded history without an index", async () => {
+    const f = history();
+    try {
+      await f.add(23);
+      const samples = f.ring.toSnapshot();
+      const parts = f.files();
+      fs.rmSync(f.filePath);
+      for (const part of parts) fs.rmSync(part);
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1, timeseries: samples });
+      const first = backupDataDir(f.config, { now: () => 10_000 });
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1, timeseries: null });
+      const partial = backupDataDir(f.config, { now: () => 20_000 });
+      assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 30_000 }), /embedded history/i);
+      assert.ok(fs.existsSync(first.dir) && fs.existsSync(partial.dir));
+      const replacement = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const target = new StorageCipher(replacement.dataEncryptionKey);
+      target.writeJsonFile(f.config.stateFile, { schemaVersion: 1, timeseries: null });
+      assert.throws(() => backupDataDir(replacement, { keep: 1, now: () => 40_000 }), /embedded history/i);
+      assert.ok(fs.existsSync(first.dir));
+      await f.open(target).saveSeries(new TimeSeriesRingBuffer(), Date.now());
+      const complete = backupDataDir(replacement, { keep: 1, now: () => 50_000 });
+      assert.equal(complete.pruned.length, 2);
+      assert.ok(!fs.existsSync(first.dir));
+    } finally { f.cleanup(); }
+  });
+
+  it("can reload recovered embedded history beside unindexed parts after rekey", async () => {
+    const f = history();
+    try {
+      await f.add(23);
+      const parts = f.files().map(p => [p, fs.readFileSync(p)] as const);
+      assert.ok(parts.length > 0);
+      fs.rmSync(f.filePath);
+      const config = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const next = new StorageCipher(config.dataEncryptionKey);
+      next.writeJsonFile(config.stateFile, { schemaVersion: 1, timeseries: null });
+      const source = config.stateFile + ".unreadable-3000";
+      f.cipher.writeJsonFile(source, { schemaVersion: 1, timeseries: f.ring.toSnapshot() });
+      const actions = rekeyDataDir(config, f.config.dataEncryptionKey, { now: () => 4000 });
+      assert.equal(actions.find(a => a.name === "timeseries.json")?.action, "recovered");
+      const store = f.open(next);
+      const restored = new TimeSeriesRingBuffer();
+      store.restoreSeries(restored, null);
+      assert.equal(restored.toSnapshot().fineSlots[0]?.dl.max, 23);
+      await store.saveSeries(restored);
+      assert.equal(f.open(next).load()?.fineSlots[0]?.dl.max, 23);
+      for (const [file, bytes] of parts) assert.deepEqual(fs.readFileSync(file), bytes);
+    } finally { f.cleanup(); }
+  });
+
+  it("does not consume a quarantined state during rekey if orphan parts have no replacement history", async () => {
+    const f = history();
+    try {
+      await f.add(23);
+      fs.rmSync(f.filePath);
+      const config = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const target = new StorageCipher(config.dataEncryptionKey);
+      target.writeJsonFile(config.stateFile, { schemaVersion: 1, timeseries: null });
+      const source = config.stateFile + ".unreadable-3000";
+      f.cipher.writeJsonFile(source, { schemaVersion: 1, timeseries: null });
+      const before = [source, config.stateFile].map(p => fs.readFileSync(p));
+      assert.throws(() => rekeyDataDir(config, f.config.dataEncryptionKey), /missing history index/i);
+      assert.deepEqual([source, config.stateFile].map(p => fs.readFileSync(p)), before);
+    } finally { f.cleanup(); }
+  });
+
   it("recovers embedded samples despite an empty replacement index and retains them through save and restart", async () => {
     const f = history();
     try {

@@ -107,6 +107,13 @@ export class TimeChart<T extends { tsMs: number }> {
     }
   }
 
+  clear(): void {
+    this.#pinned = false;
+    this.#hideHover();
+    this.#tooltip.replaceChildren();
+    if (this.#last) this.update({ ...this.#last, items: [] });
+  }
+
   update(spec: ChartUpdate<T>): void {
     this.#last = spec;
     this.#hoverIndex = -1;

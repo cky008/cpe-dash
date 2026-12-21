@@ -274,6 +274,7 @@ export class CpeMonitor extends EventEmitter {
     // state rewrite must be retried even if the in-memory copy is already null.
     if (this.#legacyStatePending || this.stateStore.getState().timeseries !== null) await this.flushTimeseries();
     await this.#timeseriesStore.changePolicy(this.timeseries, policy, forget);
+    this.#safeEmit("history:changed", { clearLive: forget.includes("traffic") });
   }
 
   /**

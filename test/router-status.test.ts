@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { renderMetrics } from "../src/metrics.ts";
+import { routerUptimeSec } from "../web/src/core/status-view.ts";
 import { describe, it } from "node:test";
 import { fetchGlobalTelemetry, hilinkRouterStatus } from "../src/drivers/huawei/requests.ts";
 import { driverRouterStatus, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
@@ -126,13 +128,20 @@ describe("router status: HiLink (from answers the poll reads anyway)", () => {
   });
 
   it("drops invalid uptime readings before they can enter status, charts and history", async () => {
-    for (const raw of ["1234", "-1", "99x", "9".repeat(340)]) {
+    for (const raw of ["1234", "0", null, "", " ", "-1", "99x", "9".repeat(340)]) {
+      const tag = raw === null ? "" : `<uptime>${raw}</uptime>`;
       const cpe = createStrictCpe({ fault: p => p === "/api/device/information" ?
-        { body: `<response><DeviceName>H168-383</DeviceName><uptime>${raw}</uptime></response>` } : undefined });
+        { body: `<response><DeviceName>H168-383</DeviceName>${tag}</response>` } : undefined });
       const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl });
       const snap = await client.withSession(s => fetchGlobalTelemetry(s));
       assert.equal(snap?.device.uptimeSec, raw === "1234" ? 1234 : 0);
-      assert.equal(!!snap?.unavailable?.includes("uptime"), raw !== "1234");
+      assert.ok(snap);
+      const measured = raw === "1234" || raw === "0";
+      assert.equal(!!snap.unavailable?.includes("uptime"), !measured);
+      assert.equal(routerUptimeSec(snap, snap.capturedAtMs + 3000), measured ? Number(raw) + 3 : null);
+      const scheduler = { mode: "idle", queueDepth: 0, circuitBreaker: { tripped: false } } as unknown as Parameters<typeof renderMetrics>[0]["scheduler"];
+      const text = renderMetrics({ version: "1.11.7", daemonUptimeSec: 5, scheduler, telemetry: snap });
+      assert.equal(/^fengsui_router_uptime_seconds (\d+)/m.exec(text)?.[1], measured ? raw : undefined);
     }
   });
 
