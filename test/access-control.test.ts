@@ -226,6 +226,23 @@ describe("guarding scheduled writes at the last router read", () => {
     assert.equal(parseTimeRules(table(1)).supported, false);
   });
 
+  it("never treats equal start and end times as a full day of remaining access", async () => {
+    const path = "/api/timerule/timerule";
+    const row = (id: string, end: string, enabled: number) =>
+      `<TimeControlRule><ID>${id}</ID><Enable>${enabled}</Enable><DevicesMACs><DevicesMAC>${NAS}</DevicesMAC></DevicesMACs><StartTime>07:00</StartTime><EndTime>${end}</EndTime><WeekEnable>1111111</WeekEnable></TimeControlRule>`;
+    for (const end of ["7:00", "07:00"]) {
+      const table = (enabled: number) => `<response><TimeRuleMaxNum>16</TimeRuleMaxNum><TimeControlRules>${row("1", "12:00", 1)}${row("2", end, enabled)}</TimeControlRules></response>`;
+      assert.equal(parseTimeRules(table(0)).supported, true);
+      const { run, writes } = setup((p, m) => p === path && m === "GET" ? { body: table(1) } : undefined);
+      const rule = { macAddress: PHONE, name: "Study", weekMask: "1000000", startTime: "08:00", endTime: "09:00" };
+      for (const change of [{ kind: "delete", id: "1" }, { kind: "update", id: "1", rule }] as const) {
+        await assert.rejects(run(s => applyTimeRuleChange(s, change, ctx)), CpeControlValidationError);
+        assert.equal(writes(path).length, 0);
+      }
+      assert.equal(parseTimeRules(table(1)).supported, false);
+    }
+  });
+
   it("recognizes unpadded router hours on read-back without changing the submitted time", async () => {
     let written = false;
     const { run, writes } = setup((p, m) => {

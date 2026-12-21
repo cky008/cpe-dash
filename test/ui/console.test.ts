@@ -1276,6 +1276,43 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  for (const enabled of [true, false]) {
+    it(`explains how a ${enabled ? "second" : "paused"} time window affects the device in the confirmation`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const rule = d.router.cpe!.router.timeRules.rules[0]!;
+        rule.macs = ["02:00:5E:10:00:03"];
+        rule.Enable = enabled ? "1" : "0";
+        rule.StartTime = "07:00";
+        rule.EndTime = "09:00";
+        await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+        await signIn(page, d, PHONE);
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+        const edit = '#accessDialog button[aria-label="Edit"]';
+        await page.waitUntil(`document.querySelector(${literal(edit)})`, "router schedule");
+        if (enabled) {
+          await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Add window').click();true");
+          await page.evaluate(`(() => {
+            for (const [i, value] of ["02:00:5E:10:00:03", "18:00", "19:00"].entries()) {
+              const el = document.querySelector('#accessDialog select[aria-label="Choose a device…"]').closest('section').querySelectorAll('select')[i];
+              el.value = value;
+              el.dispatchEvent(new Event('change'));
+            }
+            return true;
+          })()`);
+        } else await page.click(edit);
+        await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Save').click();true");
+        await page.waitUntil(isOpen("confirmDialog"), "time window confirmation", 3000);
+        const body = await page.evaluate<string>("document.getElementById('confirmBody').textContent");
+        assert.match(body, enabled ? /18:00–19:00.*Enabled/ : /07:00–09:00.*Paused/);
+        assert.match(body, /all enabled windows/i);
+        assert.doesNotMatch(body, /cut off at all other times/);
+        await page.click("#confirmCancel");
+        assert.equal(d.router.cpe!.count("/api/timerule/timerule", "POST"), 0);
+      } finally { await d.close(); }
+    });
+  }
+
   it("keeps the name and masked identity of an offline window owner in the editor and confirmation", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1559,6 +1596,41 @@ describe("the console in a browser", () => {
       assert.equal(cpe.router.firewallList.policy, "1");
     } finally { await d.close(); }
   });
+
+  for (const locale of ["zh-CN", "en"] as const) {
+    it(`explains which Wi-Fi restriction remains on a firewall-only change in ${locale}`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const cpe = d.router.cpe;
+        assert.ok(cpe);
+        cpe.router.firewall.macFilter = 1;
+        cpe.router.firewallList.rows = [{ value: "02:00:5E:10:00:05", status: "1" }];
+        await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+        await signIn(page, d, PHONE);
+        if (locale === "zh-CN") {
+          await page.evaluate('localStorage.setItem("fengsui.locale","zh-CN");true');
+          await page.goto(`${d.baseUrl}/`);
+        }
+        const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('smart-plug'))";
+        const open = async () => {
+          await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "device button", 5000);
+          await page.evaluate(row + ".lastElementChild.querySelector('button').click();true");
+          await page.waitUntil(isOpen("confirmDialog"), "firewall confirmation");
+          const text = await page.evaluate<string>("document.querySelector('#confirmDialog').innerText");
+          assert.doesNotMatch(text, /仍可连接 Wi-Fi|Restore internet for/i);
+          assert.match(text, locale === "zh-CN" ? /Wi-Fi 名单仍会拦截/ : /Wi-Fi list still blocks/i);
+          assert.equal(await sidewaysOverflow(page), 0);
+          return text;
+        };
+        assert.match(await open(), locale === "zh-CN" ? /不勾选/ : /unchecked/i);
+        await page.click("#confirmOk");
+        await page.waitUntil(row + ".lastElementChild.querySelector('button').textContent.includes(" + literal(locale === "zh-CN" ? "断外网" : "Block internet") + ")", "firewall cleared");
+        assert.doesNotMatch(await open(), /不勾选|unchecked/i);
+        await page.click("#confirmCancel");
+        assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);
+      } finally { await d.close(); }
+    });
+  }
 
   it("offers a second Wi-Fi block only on request, labels both causes and lets either one stand", async () => {
     const d = await world({ scenario: "security" });

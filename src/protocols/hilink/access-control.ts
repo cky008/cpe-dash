@@ -151,6 +151,9 @@ export function parseTimeRules(xml: string): TimeRulesState {
     if (item.tag !== "TimeControlRule" || !id || ids.has(id) || (enabled !== "0" && enabled !== "1") ||
         !/^[01]{7}$/.test(weekMask) || (enabled === "1" && weekMask === "0000000") ||
         !time.test(startTime) || !time.test(endTime) || !macs?.children.length) return unreadable;
+    const start = startTime.padStart(5, "0");
+    const end = endTime.padStart(5, "0");
+    if (enabled === "1" && start === end) return unreadable;
     ids.add(id);
     const names = row?.get("DevicesNames")?.children ?? [];
     const devices: TimeRule["devices"] = [];
@@ -161,7 +164,7 @@ export function parseTimeRules(xml: string): TimeRulesState {
     }
     // The H168-383 repeats the first MAC outside the container.
     if (row?.has("DevicesMAC") && normalizeMac(leaf(row, "DevicesMAC") ?? "") !== devices[0]?.macAddress) return unreadable;
-    rules.push({ id, enabled: enabled === "1", devices, weekMask, startTime: startTime.padStart(5, "0"), endTime: endTime.padStart(5, "0") });
+    rules.push({ id, enabled: enabled === "1", devices, weekMask, startTime: start, endTime: end });
   }
   return { supported: true, maxRules: Number(maximum), rules };
 }

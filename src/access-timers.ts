@@ -65,7 +65,7 @@ export class AccessTimers {
   #busy = false;
   #stopped = false;
   #generation = 0;
-  #retryAt = 0;
+  #failedAt: number | null = null;
 
   constructor(options: AccessTimersOptions) {
     this.#opts = options;
@@ -183,9 +183,9 @@ export class AccessTimers {
     try {
       ac = readings?.ac ?? await this.#opts.readAccess();
       hosts = ac && (readings?.hosts ?? await this.#opts.readHosts());
-    } catch { this.#retryAt = now + 60_000; return; }
+    } catch { this.#failedAt = now; return; }
     if (this.#stopped) return;
-    if (!ac || !hosts) { this.#retryAt = now + 60_000; return; }
+    if (!ac || !hosts) { this.#failedAt = now; return; }
     if (generation !== this.#generation) return this.#hold(job, "connection");
     const restoring = !desired(job, this.#now());
     try { guardFor(hosts, job, job.requesterIp, job.endingPeer, restoring); }
@@ -198,6 +198,9 @@ export class AccessTimers {
       // A crash could fall on either side of the router's POST. Resolve from the live row.
       // Never replay the same transition when it isn't there.
       if (matches(live, position(job, !job.applied))) {
+        // A confirmed restore consumes a one-time plan, even if the host
+        // clock has moved back inside the window since the reservation.
+        if (job.applied && ("minutes" in job.timing || job.ending)) return this.#remove(job.id);
         job = { ...job, applied: !job.applied, pending: false };
         await this.#put(job);
       } else if (finished(job, this.#now()) && matches(live, position(job, false))) {
@@ -215,6 +218,7 @@ export class AccessTimers {
 
     const previousStarts = this.#state.starts;
     let reserved = false;
+    let atLimit = false;
     const stillDue = (): boolean => {
       const current = this.#opts.connection(job.layer);
       return !this.#stopped && generation === this.#generation && current?.key === job.connection && current.available &&
@@ -224,6 +228,12 @@ export class AccessTimers {
       if (reserved || !stillDue()) invalidSchedule("The scheduled edit is no longer due");
       const at = this.#now();
       const starts = this.#starts(at);
+      // The clock may have moved backwards while the command was queued.
+      // Charge the same instant at which the rolling quota was checked.
+      if (next && starts.length >= MAX_ACCESS_STARTS) {
+        atLimit = true;
+        invalidSchedule("Hourly access schedule limit reached");
+      }
       if (next) starts.push(at);
       await this.#put({ ...job, pending: true }, starts);
       if (!stillDue()) {
@@ -263,9 +273,10 @@ export class AccessTimers {
       // Before reservation wait for a busy router or an inconclusive identity
       // check. After reservation never resend an uncertain command.
       if (!reserved) {
+        if (atLimit) return this.#hold(job, "limit");
         if (error instanceof RouterIdentityUnavailableError || error instanceof BrowserSessionYieldedError || error instanceof ConnectionPausedError ||
             error instanceof PeerDaemonStandbyError || error instanceof SchedulerQueueFullError || error instanceof SchedulerStoppedError) {
-          this.#retryAt = this.#now() + 60_000;
+          this.#failedAt = this.#now();
           return;
         }
         if (generation !== this.#generation) return this.#hold(job, "connection");
@@ -275,19 +286,29 @@ export class AccessTimers {
       }
     }
     if (!confirmed) return this.#hold({ ...job, pending: reserved }, reserved ? "unverified" : "conflict");
-    if (!next && finished(job, this.#now())) return this.#remove(job.id);
+    if (!next && ("minutes" in job.timing || job.ending)) return this.#remove(job.id);
     await this.#put({ ...job, applied: next, pending: false });
+  }
+
+  /** A clock correction can put a failed read in the future. In that case
+   * recheck the router instead of extending a one-minute wait indefinitely. */
+  #waiting(): boolean {
+    if (this.#failedAt === null) return false;
+    const elapsed = this.#now() - this.#failedAt;
+    if (elapsed >= 0 && elapsed < 60_000) return true;
+    this.#failedAt = null;
+    return false;
   }
 
   /** Process one pass at a time. Waiting has no network cost. A missed window never
    * produces a burst of past changes. Overdue restorations go first. */
   tick(): Promise<void> {
-    if (this.#busy || this.#stopped || !this.#state.jobs.length || this.#retryAt > this.#now()) return Promise.resolve();
+    if (this.#busy || this.#stopped || !this.#state.jobs.length || this.#waiting()) return Promise.resolve();
     this.#busy = true;
     return this.#serial(async () => {
       const jobs = [...this.#state.jobs].sort((a, b) => Number(b.applied) - Number(a.applied));
       for (const job of jobs) {
-        if (this.#stopped || this.#retryAt > this.#now()) break;
+        if (this.#stopped || this.#waiting()) break;
         await this.#step(job);
       }
     }).finally(() => { this.#busy = false; });
@@ -303,7 +324,7 @@ export class AccessTimers {
 
   start(): void {
     if (this.#timer || this.#stopped) return;
-    const sweep = () => { void this.tick().catch(() => { this.#retryAt = this.#now() + 60_000; }); };
+    const sweep = () => { void this.tick().catch(() => { this.#failedAt = this.#now(); }); };
     this.#timer = setInterval(sweep, 5_000);
     this.#timer.unref?.();
     sweep();

@@ -193,7 +193,8 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
     }
     const body = [detail ?? t("fw_desc"), ...firewallImpact(ctx, next)];
     const wifi = host && (change.kind === "block" || change.kind === "unblock") ? wifiOption(ctx, host, change.kind, body) : undefined;
-    body.push(t(wifi ? "fw_both" : "fw_other"));
+    if (host && wifiBlocked(ctx, host)) body.push(t(wifi ? "fw_wifi_optional" : "fw_wifi_remains"));
+    else body.push(t(wifi ? "fw_both" : "fw_other"));
     if (enforcement(ctx) !== "on") body.push(t(enforcement(ctx) === "off" ? "fw_off" : "fw_unknown"));
     if (change.kind !== "unblock") body.push(t("fw_warn"));
     if (unconfirmedWrite(ctx.store.state.scheduler, ["firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
@@ -740,7 +741,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         const ok = await sendRule(
           current.id === null ? { action: "create", rule: input, confirm: true } : { action: "update", id: current.id, rule: input, confirm: true },
           t("rule_save_title"),
-          [t("rule_save_body", { name: labelFor(ctx, current.macAddress, input.name), days: formatWeekMask(input.weekMask, ctx.tr.locale), range: ruleRange(input) })],
+          [t("rule_save_body", { name: labelFor(ctx, current.macAddress, input.name), days: formatWeekMask(input.weekMask, ctx.tr.locale), range: ruleRange(input), status: t(current.enabled ? "enabled" : "disabled") })],
           t("save")
         );
         if (ok) {

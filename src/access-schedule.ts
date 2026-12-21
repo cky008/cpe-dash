@@ -109,7 +109,8 @@ export function checkScheduledList(
 ): ListPosition {
   const { timeRules: rules, firewallMacFilter: fw, wifiMacFilter: wifi } = ac;
   if (!rules.supported && !rules.knownAbsent) invalidSchedule("Cannot check the router's time rules");
-  if (rules.supported && nativeWindow(plan.timing)) invalidSchedule("Use the router's own time window for this schedule");
+  // A router that gained native windows still needs the old local change undone.
+  if (!restoring && rules.supported && nativeWindow(plan.timing)) invalidSchedule("Use the router's own time window for this schedule");
   if (rules.rules.some(rule => rule.enabled && (!rule.devices.length ||
       rule.devices.some(d => !normalizeMac(d.macAddress) || normalizeMac(d.macAddress) === plan.macAddress)))) {
     invalidSchedule("Check the router's existing time rules for this device");

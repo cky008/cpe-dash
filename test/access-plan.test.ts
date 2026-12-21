@@ -239,6 +239,17 @@ describe("access-plan: internet time rule changes", () => {
     }
   });
 
+  it("rejects ambiguous equal-time coverage even if a rule did not come through the parser", () => {
+    for (const macAddress of [NAS, LAPTOP]) {
+      const admin = { ...existing[0]!, devices: [{ macAddress, name: "Admin" }] };
+      const ambiguous = { ...admin, id: "4", startTime: "07:00", endTime: "7:00", weekMask: "1111111" };
+      for (const change of [{ kind: "delete", id: admin.id }, { kind: "update", id: admin.id, rule: input }] as const) {
+        planError(() => planTimeRuleChange([admin, ambiguous], 16, change, GUARD), "SAME_TIME");
+        assert.equal(planTimeRuleChange([admin, { ...ambiguous, enabled: false }], 16, change, GUARD).action, change.kind);
+      }
+    }
+  });
+
   it("protects each original member if removal would shrink the set of permitted times", () => {
     const devices = [{ macAddress: NAS, name: "Server" }, { macAddress: LAPTOP, name: "Laptop" }];
     const shared = { ...existing[0]!, devices: [...existing[0]!.devices, ...devices] };

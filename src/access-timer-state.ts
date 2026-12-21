@@ -82,8 +82,13 @@ function saved(value: unknown): SavedAccessTimer | null {
 export function restoreAccessTimers(value: unknown): AccessTimerState {
   const empty = { jobs: [], starts: [] };
   if (!value || typeof value !== "object") return empty;
-  const { jobs, starts } = value as Partial<AccessTimerState>;
-  if (!Array.isArray(starts) || starts.length > MAX_ACCESS_STARTS || !starts.every(stamp)) return empty;
+  const { jobs, starts: savedStarts } = value as Partial<AccessTimerState>;
+  // Preserve independently valid restorations. Keep the latest full quota
+  // after a clock rewind. With unreadable timing, reserve all slots for an
+  // hour from recovery so a damaged quota cannot authorize extra starts.
+  const starts = Array.isArray(savedStarts) && savedStarts.every(stamp)
+    ? savedStarts.length > MAX_ACCESS_STARTS ? [...savedStarts].sort((a, b) => a - b).slice(-MAX_ACCESS_STARTS) : savedStarts
+    : Array<number>(MAX_ACCESS_STARTS).fill(Date.now());
   if (!Array.isArray(jobs) || jobs.length > MAX_ACCESS_TIMERS) return { jobs: [], starts };
   const valid = jobs.map(saved).filter((job): job is SavedAccessTimer => !!job);
   // IDs must be unique even for retired records. Only live schedules

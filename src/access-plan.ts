@@ -445,6 +445,9 @@ function guardTimeRemoval(rules: ReadonlyArray<TimeRule>, existing: TimeRule, gu
     if (others.some(r => !r.weekMask.includes("1"))) {
       throw new AccessPlanError("NO_DAYS", "Check the enabled rule with no selected days before changing this window.");
     }
+    if ([existing, ...others].some(r => toMinutes(r.startTime) === toMinutes(r.endTime))) {
+      throw new AccessPlanError("SAME_TIME", "Check the enabled rule with equal start and end times before changing this window.");
+    }
     const remaining = others.flatMap(weeklyWindows).sort(([a], [b]) => a - b);
     const reduced = weeklyWindows(existing).some(([start, end]) => {
       let covered = start;

@@ -193,6 +193,32 @@ describe("access schedules in encrypted state", () => {
     assert.equal(service.list().length, 0);
   });
 
+  for (const end of ["expiry", "cancel", "unknown", "conflict"] as const) {
+    it(`rechecks a newly readable native schedule before a local bedtime ends (${end})`, async () => {
+      const { rig, ac, create, service, writes } = setup();
+      rig.at = at(5, 23);
+      ac.timeRules = { supported: false, knownAbsent: true, maxRules: 0, rules: [] };
+      const timing = { ...bedtime, weekMask: "1111111", startTime: "22:00", endTime: "07:00" };
+      await create({ ...pause, timing });
+      assert.deepEqual(writes, ["firewall/block"]);
+      ac.timeRules = { supported: end !== "unknown", maxRules: 16, rules: [] };
+      if (end === "conflict") ac.timeRules.rules.push({ id: "1", enabled: true, devices: [{ macAddress: target, name: "" }], ...bedtime });
+      if (end === "cancel") await service.change({ action: "cancel", id: service.list()[0]!.id }, client);
+      else rig.at = at(6, 7);
+      await service.tick();
+      await service.tick();
+      if (end === "unknown" || end === "conflict") {
+        assert.equal(service.list()[0]?.issue, "conflict");
+        assert.deepEqual(writes, ["firewall/block"]);
+      } else {
+        assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+        assert.equal(ac.firewallMacFilter?.entries.length, 0);
+        assert.equal(service.list().length, end === "cancel" ? 0 : 1);
+        assert.deepEqual(ac.timeRules.rules, []);
+      }
+    });
+  }
+
   it("never replays missed windows and restores a weekly rule only at the next actual edge", async () => {
     const { rig, ac, create, service, writes } = setup();
     ac.timeRules = { supported: false, knownAbsent: true, maxRules: 0, rules: [] };
@@ -361,6 +387,54 @@ describe("access schedules in encrypted state", () => {
     });
   }
 
+  for (const kind of ["pause", "grant"] as const) {
+    for (const scenario of ["clock rewind", "restart during restore", "cancel"] as const) {
+      it(`retires a one-time ${kind} after a confirmed restore despite ${scenario}`, async () => {
+        for (const layer of ["firewall", "wifi"] as const) {
+          for (const policy of ["deny", "allow"] as const) {
+            const { service, ac, rig, create, options, writes, load } = setup();
+            const listed = (kind === "grant") === (policy === "deny");
+            const members = policy === "allow" ? [nas, author] : [];
+            if (listed) members.push(target);
+            if (layer === "firewall") {
+              ac.firewallMacFilter!.policy = policy;
+              ac.firewallMacFilter!.entries = members.map(macAddress => ({ macAddress, active: true }));
+            } else {
+              ac.wifiMacFilter.policy = policy;
+              ac.wifiMacFilter[policy === "deny" ? "denyList" : "allowList"] = members.map(macAddress => ({ macAddress, name: "Study" }));
+            }
+            const start = rig.at;
+            await create({ ...pause, policy, layer, timing: { kind, minutes: 60 } });
+            const saved = load().getState().accessTimers;
+            assert.equal(saved.jobs[0]?.applied, true);
+            rig.at = scenario === "restart during restore" ? start + 60 * minute : start - 15_000;
+            if (scenario === "cancel") await service.change({ action: "cancel", id: service.list()[0]!.id }, client);
+            else await service.tick();
+            assert.equal(writes.length, 2);
+            await service.stop();
+            if (scenario === "restart during restore") {
+              // Restore reached the router. A crash left just the reservation on disk.
+              saved.jobs[0]!.pending = true;
+              await load().flushAsync(saved);
+              rig.at -= 10_000;
+            }
+            const resumed = new AccessTimers({ ...options, stateStore: load(),
+              apply: async () => { writes.push("replayed"); return { changed: false, verified: false }; } });
+            await resumed.tick();
+            rig.at = Math.max(start, rig.at);
+            await resumed.tick();
+            rig.at = start + 60 * minute;
+            await resumed.tick();
+            assert.deepEqual(writes, kind === "pause" ? [layer + "/block", layer + "/unblock"] : [layer + "/unblock", layer + "/block"]);
+            assert.deepEqual(resumed.list(), []);
+            assert.deepEqual(load().getState().accessTimers.jobs, []);
+            await resumed.stop();
+          }
+        }
+      });
+    }
+  }
+
   it("recovers a crash between a durable reservation and confirmation by reading first", async () => {
     const { rig, options, create, service, writes, load } = setup();
     await create();
@@ -388,6 +462,51 @@ describe("access schedules in encrypted state", () => {
     assert.equal(service.list().length, 0);
   });
 
+  it("rechecks the hourly quota at reservation if the clock moves back in the queue", async () => {
+    const { rig, service, writes, create, options, load } = setup();
+    rig.at = at(5, 14);
+    for (let i = 0; i < 12; i++) {
+      await create({ ...pause, timing: { kind: "pause", minutes: 1 } });
+      rig.at += minute;
+      await service.tick();
+    }
+    await create({ ...pause, timing: { ...bedtime, startTime: "14:59", endTime: "17:00" } });
+    rig.at = at(5, 15) + 500;
+    const apply = options.apply;
+    options.apply = async (...args) => { rig.at -= 1000; return apply(...args); };
+    await service.tick();
+    assert.equal(writes.length, 24);
+    const saved = load().getState().accessTimers;
+    assert.equal(saved.starts.length, 12);
+    assert.deepEqual(saved.jobs.map(j => [j.applied, j.pending, j.issue]), [[false, false, "limit"]]);
+  });
+
+  for (const damaged of [false, true]) {
+    it(`keeps a confirmed restore with ${damaged ? "damaged" : "too many"} quota timestamps after a restart`, async () => {
+      const { rig, service, writes, create, options, load } = setup();
+      await create({ ...pause, timing: { kind: "pause", minutes: 1 } });
+      await service.stop();
+      const saved = load().getState().accessTimers;
+      const latest = Array.from({ length: 12 }, (_, i) => rig.at - 11 + i);
+      saved.starts = [...latest, damaged ? -1 : rig.at - 50];
+      await load().flushAsync(saved);
+      const store = load(), restored = store.getState().accessTimers;
+      assert.equal(restored.jobs.length, 1);
+      assert.equal(restored.starts.length, 12);
+      if (!damaged) assert.deepEqual(restored.starts, latest);
+      const resumed = new AccessTimers({ ...options, stateStore: store,
+        apply: async (layer, change, ctx) => {
+          await ctx.schedule.prepare();
+          writes.push(layer + "/" + change.kind);
+          return { changed: true, verified: true };
+        } });
+      rig.at += 2 * minute;
+      await resumed.tick();
+      assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+      assert.deepEqual(resumed.list(), []);
+    });
+  }
+
   it("caps how many periods can start in a rolling hour without spending the capacity needed to restore", async () => {
     const { rig, service, writes, create } = setup();
     for (let i = 0; i < 12; i++) {
@@ -403,6 +522,31 @@ describe("access schedules in encrypted state", () => {
     await create();
     assert.equal(writes.length, 25);
   });
+
+  for (const failed of ["null", "exception", "yield"] as const) {
+    it(`does not extend the retry delay across a clock correction after ${failed}`, async () => {
+      const { rig, options, create, service, writes, ac } = setup();
+      rig.at = at(5, 14);
+      ac.firewallMacFilter!.entries = [{ macAddress: target, active: true }];
+      await create({ ...pause, timing: { kind: "grant", minutes: 1 } });
+      const { apply, readAccess } = options;
+      rig.at = at(5, 20);
+      if (failed === "yield") options.apply = async () => { throw new BrowserSessionYieldedError(); };
+      else options.readAccess = async () => {
+        if (failed === "exception") throw new Error("offline");
+        return null;
+      };
+      await service.tick();
+      Object.assign(options, { apply, readAccess });
+      rig.at += 20_000;
+      await service.tick();
+      assert.deepEqual(writes, ["firewall/unblock"]);
+      rig.at = at(5, 14, 2);
+      await service.tick();
+      assert.deepEqual(writes, ["firewall/unblock", "firewall/block"]);
+      assert.deepEqual(service.list(), []);
+    });
+  }
 
   it("defers a pre-write yield, never resends an ambiguous POST and checks expiry while waiting", async () => {
     const { rig, options, create, service, writes } = setup();
