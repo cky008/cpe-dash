@@ -40,7 +40,7 @@ async function readBack(session: EphemeralCpeSession, apiPath: string, tag: stri
  * What a band lock writes: these LTE bands, every band (`"all"`), or a mask saved before an AI
  * agent's test, written back as it was.
  */
-export type GenericBandTarget = ReadonlyArray<number> | "all" | { savedMask: string };
+export type GenericBandTarget = ReadonlyArray<number> | "all" | { savedMask: string; keepMatching?: boolean };
 
 export interface GenericBandLockResult {
   /** The bands locked now (`"all"`: unlocked). */
@@ -105,6 +105,11 @@ export async function genericBandLock(
   }
   const before = lteMask(getXmlTag(current, "LTEBand"));
   if (before) verifyBefore?.(before);
+  // A dual restore may already have put LTE back before the NR write failed.
+  if (before && target !== "all" && "savedMask" in target && target.keepMatching && before === mask) {
+    settleCheck(check, true);
+    return { bands: bandsOfMask(mask, advertised), before };
+  }
   check.endpoints.push(NET_MODE);
   await session.postXml(NET_MODE, { NetworkMode: networkMode, NetworkBand: networkBand, LTEBand: mask, ...modeOptionOf(current) });
 

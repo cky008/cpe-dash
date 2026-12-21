@@ -85,6 +85,31 @@ function sameCells(expected: readonly CellPair[], reported: readonly CellPair[])
   }) && remaining.size === 0;
 }
 
+// Read-back evidence belongs to the lock state. Keep it out of write records and endpoint audits.
+type ConfiguredBands = NonNullable<PersistedLockState["bandReadback"]>;
+const bandSettings = new WeakMap<WriteCheck, ConfiguredBands>();
+
+function rememberConfiguredBands(check: WriteCheck, after: DriverLockState | null): void {
+  if (!after) return;
+  const { lteBands, nrBands, nrNsaBands, networkMode } = after;
+  bandSettings.set(check, { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode });
+}
+
+export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "bandReadback"> {
+  const saved = bandSettings.get(check);
+  return saved ? { bandReadback: saved } : {};
+}
+
+function bandsEdited(saved: ConfiguredBands | undefined, current: DriverLockState): boolean {
+  for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
+    const before = saved?.[key];
+    const now = current[key];
+    if (now == null) continue;
+    if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now)) return true;
+  }
+  return current.networkMode !== null && current.networkMode !== (saved?.networkMode ?? "auto");
+}
+
 /** Compare only what the driver reads as a configured lock. Serving cells and
  * missing fields alone say nothing about whether someone edited the lock. */
 export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null): boolean {
@@ -93,6 +118,7 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
   // Some band restores and the fallback unlock clear both RATs. An additional
   // cell lock is not part of this request, even if its other settings match.
   if ((current.lteCell?.locked && target?.rat !== "LTE") || (current.nrCell?.locked && target?.rat !== "NR")) return true;
+  if ((target || lock.bandReadback) && bandsEdited(lock.bandReadback, current)) return true;
   if (target) {
     const cell = target.rat === "LTE" ? current.lteCell : current.nrCell;
     if (!cell) return false;
@@ -124,6 +150,7 @@ function settle(check: WriteCheck, results: ReadonlyArray<boolean | null>): void
 
 /** A band lock read back: the LTE bands, the NR bands and the network mode it set (each when it set one). */
 export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, after: DriverLockState | null): void {
+  rememberConfiguredBands(check, after);
   if (!after) return settle(check, []);
   const results: Array<boolean | null> = [sameBands(target.lte, after.lteBands)];
   if (target.nr !== null) results.push(sameBands(target.nr, after.nrBands));
@@ -133,6 +160,7 @@ export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, 
 
 /** A cell lock read back: the channel and PCI the router reports locked, for the RAT that was locked. */
 export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget, after: DriverLockState | null): void {
+  rememberConfiguredBands(check, after);
   const cell: CellLockState | null = after ? (target.rat === "LTE" ? after.lteCell : after.nrCell) : null;
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
@@ -142,6 +170,7 @@ export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget, 
 
 /** Several cells locked at once: the router reports exactly these channel / PCI pairs locked on their RAT. */
 export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<DriverCellLockTarget>, after: DriverLockState | null): void {
+  rememberConfiguredBands(check, after);
   const rat = targets[0]?.rat ?? "LTE";
   const cell: CellLockState | null = after ? (rat === "LTE" ? after.lteCell : after.nrCell) : null;
   if (!cell) return settle(check, []);

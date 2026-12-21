@@ -428,8 +428,8 @@ export class HilinkRouterSession implements RouterSession {
     }
     const applied = genericLockState(lteBands, targets.nr === undefined || targets.nr === "all" ? [] : targets.nr);
     const merged = mergeBandLockState(previous, { lteBands: targets.lte, nrBands: targets.nr }, applied, routerLteBands);
-    // After a cell lock the merge takes the LTE bands from the H168-383's band list; this model's are the read's
-    const state = previous.mode === "cell_lock" && targets.nr !== undefined && lteHeld !== null ? { ...merged, lteBands: lteHeld, mode: lteHeld === "all" && merged.nrBands.length === 0 ? ("unlocked" as const) : ("band_lock" as const) } : merged;
+    // An NR-only write leaves net-mode intact, including restrictions set before the first poll.
+    const state = lteHeld !== null ? { ...merged, lteBands: lteHeld, mode: lteHeld === "all" && merged.nrBands.length === 0 ? ("unlocked" as const) : ("band_lock" as const) } : merged;
     return { state, experimental: true, saved };
   }
 
@@ -502,7 +502,14 @@ export class HilinkRouterSession implements RouterSession {
         parts.push(part);
         lockFreqPart = part;
         if (lte) {
-          await checkedLockFreqUnlock(this.#session, part, this.#lockRats);
+          try {
+            await checkedLockFreqUnlock(this.#session, part, this.#lockRats);
+          } catch (error) {
+            if (rollback && netModePart?.readback === "match") {
+              rollback.partlyUndone?.({ ...rollback.currentLock(), lteBands: bands, explicitLteMask: true });
+            }
+            throw error;
+          }
         } else {
           // A cell lock's rollback takes channel and cell locks off and keeps a band lock on either side; where
           // lock-freq cannot be read or a side would not be written back, it takes every lock-freq lock off instead
@@ -580,12 +587,17 @@ export class HilinkRouterSession implements RouterSession {
     try {
       const ltePart = newWriteCheck();
       parts.push(ltePart);
-      lteBands = (await genericBandLock(this.#session, ltePart, { savedMask: restore.lteMask }, write.lteBands ?? [], this.#guardMask(request, write))).bands;
+      lteBands = (await genericBandLock(this.#session, ltePart, { savedMask: restore.lteMask, keepMatching: restore.nrMask !== undefined && this.#lockRats.includes("NR") }, write.lteBands ?? [], this.#guardMask(request, write))).bands;
       if (restore.nrMask !== undefined && this.#lockRats.includes("NR")) {
         const nrPart = newWriteCheck();
         parts.push(nrPart);
         nrBands = restore.nrMask === "all" ? [] : (hexToBands(restore.nrMask) ?? []);
-        await checkedNrBandLock(this.#session, nrPart, nrBands.length > 0 ? nrBands : "all", this.#hilinkBands(write));
+        try {
+          await checkedNrBandLock(this.#session, nrPart, nrBands.length > 0 ? nrBands : "all", this.#hilinkBands(write));
+        } catch (error) {
+          if (ltePart.readback === "match") request.partlyUndone?.(genericLockState(lteBands, lock.nrBands));
+          throw error;
+        }
       }
     } finally {
       mergeWriteChecks(write.check, parts);

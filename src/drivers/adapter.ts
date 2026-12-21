@@ -60,7 +60,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { changedDriverLock, checkedRollback, settleRestart } from "./readback.ts";
+import { configuredBands, changedDriverLock, checkedRollback, settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -433,7 +433,7 @@ export class DriverRouterSession implements RouterSession {
     const lte = target.lte ?? before?.lteBands ?? "all";
     const saved = savedBandSetting(target, before);
     await this.#session.setBandLock({ lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode }, write.check);
-    return { state: driverBandLockState({ ...target, lte }, before), experimental: true, saved };
+    return { state: { ...driverBandLockState({ ...target, lte }, before), ...configuredBands(write.check) }, experimental: true, saved };
   }
 
   /**
@@ -449,6 +449,7 @@ export class DriverRouterSession implements RouterSession {
       if (!first) throw noWrite("lock no cell");
       const state: PersistedLockState = {
         mode: "cell_lock",
+        ...configuredBands(write.check),
         updatedAtIso: new Date().toISOString(),
         lteBands: first.rat === "LTE" ? [...new Set(targets.map((t) => t.band))] : "all",
         nrBands: first.rat === "NR" ? [...new Set(targets.map((t) => t.band))] : [],
@@ -463,6 +464,7 @@ export class DriverRouterSession implements RouterSession {
     else throw noWrite("lock a channel without a PCI");
     const state: PersistedLockState = {
       mode: "cell_lock",
+      ...configuredBands(write.check),
       updatedAtIso: new Date().toISOString(),
       lteBands: target.rat === "LTE" ? [target.band] : "all",
       nrBands: target.rat === "NR" ? [target.band] : [],

@@ -3,6 +3,7 @@ import { CpeControlValidationError } from "./control-error.ts";
 import { type BandInput, H168_383_LTE_BANDS, parseBandNumber } from "./rf-bounds.ts";
 import type { RouterStatusSnapshot, TemperatureSensor } from "./router-status.ts";
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError } from "./session-errors.ts";
+import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { SmsCounters } from "./sms/types.ts";
 
 export { CpeControlValidationError } from "./control-error.ts";
@@ -333,6 +334,13 @@ export interface PersistedLockState {
   mode: "unlocked" | "band_lock" | "cell_lock";
   updatedAtIso: string;
   lteBands: number[] | "all";
+  /** Configured bands and mode read back after a lock. The target cell's band is not a band setting. */
+  bandReadback?: {
+    lteBands: number[] | "all" | null;
+    nrBands: number[] | "all" | null;
+    nrNsaBands?: number[] | "all" | null;
+    networkMode: DriverNetworkMode | null;
+  };
   /** A separate LTE mask was explicitly written while the cell lock was retained. */
   explicitLteMask?: true;
   nrBands: number[];

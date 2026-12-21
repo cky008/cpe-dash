@@ -1020,6 +1020,23 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  it("does not clear a new zWRT band selection during a cell rollback", async () => {
+    for (const setting of ["lte_band_lock", "nr5g_sa_band_lock", "nr5g_nsa_band_lock"]) {
+      const zwrt = zwrtRouter();
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      try {
+        const locked = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+        zwrt.state.wwan["connect_status"] = "disconnected";
+        const bands = setting === "lte_band_lock" ? "1,3" : "41";
+        zwrt.netinfo[setting] = bands;
+        assert.deepEqual(await fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "cell", () => true, true),
+          { applied: false, skipped: "lock_changed" }, setting);
+        assert.equal(zwrt.netinfo[setting], bands);
+        assert.equal(zwrt.netinfo["lock_nr_cell"], "142,650000,78");
+      } finally { await fx.cleanup(); }
+    }
+  });
+
   it("leaves a replacement zWRT NR band on the same channel and PCI alone", async () => {
     const zwrt = zwrtRouter();
     const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
@@ -1030,6 +1047,19 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       assert.deepEqual(await fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "cell", () => true, true),
         { applied: false, skipped: "lock_changed" });
       assert.equal(zwrt.netinfo["lock_nr_cell"], "31,630000,77");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("protects the separate NSA setting when a zWRT band restore would reset every lock", async () => {
+    const zwrt = zwrtRouter();
+    const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+    try {
+      const locked = await fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] });
+      zwrt.state.wwan["connect_status"] = "disconnected";
+      zwrt.netinfo["nr5g_nsa_band_lock"] = "41";
+      assert.deepEqual(await fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "band", () => true, true),
+        { applied: false, skipped: "lock_changed" });
+      assert.equal(zwrt.netinfo["nr5g_sa_band_lock"], "78");
     } finally { await fx.cleanup(); }
   });
 
