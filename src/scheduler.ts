@@ -547,12 +547,14 @@ export class MutexSessionScheduler extends EventEmitter {
     return this.#identityPending ? null : this.#accessGeneration;
   }
 
-  /** A local selection needs a live sighting even though it opens no session. */
-  get nicknameScope(): string | null {
+  /** Timers and local names must use the same live identity, even before the next full poll. */
+  get accessRouterKey(): string | null {
     if (this.#stopping || this.#paused() || !this.device.confirmed || !this.device.current) return null;
     if (this.#identityPending || this.#nicknameObservation !== this.device.observation) return null;
     return this.routerKey(this.device.current.model, this.#lastModem);
   }
+
+  get nicknameScope(): string | null { return this.accessRouterKey; }
 
   /** Local-only edits need no router capability. With no selectable row
    * the native gate still owns the refusal code and its audit entry. */
@@ -939,7 +941,7 @@ export class MutexSessionScheduler extends EventEmitter {
     if (!reported) throw new DeviceNotIdentifiedError();
     // The form of its brand's interface it speaks comes with the model: what it may write goes by both
     this.device.noteVariant(reported.model, reported.variant);
-    this.#seeModel(reported.model, reported.softwareVersion);
+    this.#seeModel(reported.model, reported.softwareVersion, reported.identifier);
     this.#assertWritable(action);
   }
 

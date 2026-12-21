@@ -71,7 +71,7 @@ export interface RouterSession {
   /** GETs for an agent's read-only endpoint discovery, where the brand's interface has them (`probe_router_endpoints`). */
   readonly discovery?: DiscoverySession;
   /** Who the router says it is (`null`: it did not say): a write confirms the model in its own session. */
-  readModel(): Promise<{ model: string; softwareVersion: string | null; variant: string | null } | null>;
+  readModel(): Promise<{ model: string; softwareVersion: string | null; variant: string | null; identifier?: string } | null>;
   identify(origin: ProbeOrigin): Promise<DeviceProbeResult>;
   /** The console's connection test: what logged in (model, firmware, how the login went) and the start-up identification. */
   testIdentity(): Promise<{ identified: TestedIdentity; probe: DeviceProbeResult }>;

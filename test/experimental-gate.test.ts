@@ -2980,7 +2980,11 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
             await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
           }
         };
+        const observed = scheduler.nicknameScope;
+        assert.ok(observed);
         await offline([120, 150, 180]);
+        assert.notEqual(scheduler.nicknameScope, observed, "the rollback preflight must retire the old device binding");
+        if (change === "missing") assert.equal(scheduler.nicknameScope, null);
         assert.equal(probes, 9);
         assert.equal(replacement.settings.netMode.LTEBand, "4");
         assert.deepEqual(replacement.stats.writes, []);

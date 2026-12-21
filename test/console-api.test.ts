@@ -908,6 +908,93 @@ describe("console-owned access schedules", () => {
     }
   }
 
+  for (const source of ["failed poll", "identification", "write preflight"] as const) {
+    for (const task of ["draft", "cancel", "plan"] as const) {
+      it(`retires the anonymous access binding before a ${task} when the first identifier comes from ${source}`, async () => {
+        let late = false;
+        const model = source === "write preflight" ? "HiLink Lab" : "H168-383";
+        const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+          fault: (p, method) => {
+            if (method !== "GET") return;
+            if (p === "/api/system/HostInfo") return { body: hostList };
+            if (p === "/api/device/signal" && late && source === "failed poll") return { cpeError: "100003" };
+            if (p === "/api/device/information") return {
+              body: `<response><DeviceName>${model}</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${late ? "lab-first" : ""}</Imei></response>`,
+            };
+            return;
+          },
+        });
+        try {
+          const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+          const { monitor, stateStore, controls, scheduler } = fx.stack;
+          await monitor.identifyDevice();
+          assert.ok(await monitor.refreshTelemetry());
+          fx.cpe.router.macFilter.enable = "1";
+          const expectedRouter = (await monitor.refreshAccessControl({ ignoreCooldown: true }))?.routerRevision;
+          assert.ok(expectedRouter);
+          assert.equal(monitor.getCachedTelemetry()?.device.imei, "");
+          if (task === "cancel") assert.equal((await fx.post(route, body, cookie)).status, 200);
+          const first = stateStore.getState().accessTimers.jobs[0];
+          const count = fx.cpe.stats.writes.length;
+          late = true;
+          if (source === "failed poll") await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
+          if (source === "identification") assert.ok(await monitor.identifyDevice());
+          if (task === "draft") {
+            await assert.rejects(controls.setWifiAccess({ kind: "block", macAddress, name: "Study" }, { expectedRouter, requesterIp: null, confirm: true }));
+          } else if (task === "cancel") {
+            assert.ok(first);
+            await fx.post(route, { action: "cancel", id: first.id, confirm: true }, cookie);
+          } else {
+            await fx.post(route, { ...body, minutes: 1 }, cookie);
+          }
+          assert.equal(fx.cpe.stats.writes.length, count);
+          assert.notEqual(scheduler.nicknameScope, scheduler.routerKey(model));
+          // A successful full poll can bind the next schedule to the new key.
+          late = false;
+          if (source !== "failed poll" && task === "draft") {
+            late = true;
+            assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+            assert.equal((await fx.post(route, body, cookie)).status, 200);
+            assert.equal(stateStore.getState().accessTimers.jobs[0]?.connection, scheduler.routerKey(model, "lab-first"));
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const sighting of ["identified", "partial"] as const) {
+    it(`uses the ${sighting} identity from the gate's in-session model check before another local edit`, async () => {
+      let latest = false;
+      const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+        fault: (p, method) => {
+          if (method !== "GET") return;
+          if (p === "/api/system/HostInfo") return { body: hostList };
+          if (p === "/api/device/basic_information") return { body: "<response/>" };
+          if (p === "/api/device/information") {
+            const model = latest && sighting === "partial" ? "" : "<DeviceName>H168-383</DeviceName>";
+            return { body: `<response>${model}<Imei>${latest ? "test-radio-B" : "test-radio-A"}</Imei></response>` };
+          }
+          return;
+        },
+      });
+      try {
+        const { monitor, controls, scheduler } = fx.stack;
+        await monitor.identifyDevice();
+        assert.ok(await monitor.refreshTelemetry());
+        fx.cpe.router.macFilter.enable = "1";
+        const expectedRouter = (await monitor.refreshAccessControl({ ignoreCooldown: true }))?.routerRevision;
+        assert.ok(expectedRouter);
+        const count = fx.cpe.stats.writes.length;
+        scheduler.device.forget();
+        latest = true;
+        await assert.rejects(controls.setWifiAccess({ kind: "block", macAddress, name: "Study" }, { expectedRouter, requesterIp: null, confirm: true }));
+        assert.equal(fx.cpe.stats.writes.length, count);
+        assert.equal(scheduler.nicknameScope, sighting === "identified" ? scheduler.routerKey("H168-383", "test-radio-B") : null);
+        if (sighting === "partial") assert.equal(scheduler.accessObservation, null);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("defers on a missing router identifier and disarms on a different one at the same address", async () => {
     for (const replaced of [false, true]) {
       let identity = "lab-original";

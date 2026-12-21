@@ -1619,6 +1619,60 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     }
   }
 
+  for (const change of ["first identifier", "missing model", "missing both", "missing identifier", "replacement", "missing info transport", "missing model transport"] as const) {
+    it(`rechecks nickname ownership after the write preflight reports a ${change}`, async () => {
+      let refuse = true;
+      let changed = false;
+      let actual = "Library";
+      const { stack, cpe, close } = await startAccessStack({}, true, p => {
+        if (p === nicknamePath && refuse) return { cpeError: "100002" };
+        if (p === hostListPath) return hostList({ ...labelRow, ActualName: actual });
+        if (p === "/api/device/basic_information" && changed) return change === "missing model transport" ? "transport" : { body: "<response/>" };
+        if (p === "/api/device/information") {
+          if (changed && change === "missing info transport") return "transport";
+          const model = changed && (change.startsWith("missing model") || change === "missing both") ? "" :
+            "<DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion>";
+          const id = changed ? change === "missing identifier" || change === "missing both" ? "" : "test-radio-B" :
+            change === "first identifier" ? "" : "test-radio-A";
+          return { body: `<response>${model}<Imei>${id}</Imei></response>` };
+        }
+        return;
+      });
+      try {
+        const { monitor, scheduler, controls, stateStore } = stack;
+        const live = async () => (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+        const native = await live();
+        assert.ok(native.nickname);
+        assert.equal((await controls.setDeviceNickname({ revision: native.nickname.revision, nickname: "Studio" }, true)).storage, "local");
+        scheduler.pauseConnection(15);
+        scheduler.resumeConnection();
+        refuse = false;
+        assert.ok(await monitor.identifyDevice());
+        const current = await live();
+        assert.equal(current.nickname?.mode, "conflict");
+        const old = scheduler.nicknameScope;
+        const count = cpe.count(nicknamePath, "POST");
+        changed = true;
+        await assert.rejects(controls.setDeviceNickname({ revision: current.nickname.revision, resolve: "local" }, true));
+        assert.equal(cpe.count(nicknamePath, "POST"), count);
+        assert.notEqual(scheduler.nicknameScope, old);
+        actual = "Studio";
+        const other = await live();
+        if (change.startsWith("missing")) assert.equal(other.nickname, undefined);
+        assert.equal(stateStore.getState().localNicknames.length, 1);
+        assert.equal(stateStore.getState().localNicknames[0]?.router, old);
+        actual = "Library";
+        changed = false;
+        if (change !== "first identifier") {
+          assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+          assert.equal((await live()).displayName, "Studio");
+        } else {
+          assert.equal(other.nickname?.needsBinding, true);
+        }
+      } finally { await close(); }
+    });
+  }
+
   for (const identity of ["absent", "replacement", "matching identifier"] as const) {
     it(`suspends local names after a failed poll without a reported model (${identity})`, async () => {
       let fail = false;

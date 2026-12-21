@@ -174,9 +174,10 @@ export class HilinkRouterSession implements RouterSession {
     return this.#session;
   }
 
-  async readModel(): Promise<{ model: string; softwareVersion: string | null; variant: string | null } | null> {
-    const { reported } = await readRouterIdentity(this.#session);
-    return reported ? { ...reported, variant: null } : null;
+  async readModel() {
+    const { reported, imei } = await readRouterIdentity(this.#session);
+    if (!reported) this.#ctx.noteRouterModel(null, null, imei ?? "", true);
+    return reported ? { ...reported, variant: null, ...(imei && { identifier: imei }) } : null;
   }
 
   identify(origin: ProbeOrigin): Promise<DeviceProbeResult> {
@@ -228,7 +229,7 @@ export class HilinkRouterSession implements RouterSession {
   /** A draft belongs to this observation of the router. Only the authenticated revision
    * leaves the driver, never this context or any router identifier. */
   get #ruleScope(): string {
-    return JSON.stringify([this.#ctx.device.observation, this.#ctx.device.current?.model, this.#ctx.latestTelemetry()?.device.imei, this.#ctx.accessObservation?.()]);
+    return JSON.stringify([this.#ctx.device.observation, this.#ctx.device.current?.model, this.#ctx.observedModem?.() ?? this.#ctx.latestTelemetry()?.device.imei, this.#ctx.accessObservation?.()]);
   }
 
   readLanSettings(section: LanSection): Promise<LanSettings | null> {
@@ -256,8 +257,19 @@ export class HilinkRouterSession implements RouterSession {
     return versionedLan(this.#session, this.#ruleScope, { section: "accessControl" }).revision;
   }
 
+  /** Report incomplete observations as well. A rejected action must
+   * not leave the previous router authorized for local name cleanup. */
+  #observeIdentity({ reported, imei }: Awaited<ReturnType<typeof readRouterIdentity>>): void {
+    this.#ctx.noteRouterModel(reported?.model ?? null, reported?.softwareVersion ?? null, imei ?? undefined, !reported);
+  }
+
   async #checkAccessRouter(ctx: AccessRequestContext, write: WriteContext): Promise<string | undefined> {
-    if (this.#ctx.accessObservation?.() === null) throw new RouterIdentityUnavailableError();
+    // A generic write checks the identity again in its own session. An
+    // unversioned request can proceed once the same identifier returns.
+    // Previously confirmed drafts stay invalid across the gap.
+    if (this.#ctx.accessObservation?.() === null && (!write.generic || ctx.expectedRouter !== undefined)) {
+      throw new RouterIdentityUnavailableError();
+    }
     if (ctx.expectedRouter !== undefined && ctx.expectedRouter !== this.#accessRevision) {
       throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
     }
@@ -266,13 +278,13 @@ export class HilinkRouterSession implements RouterSession {
     // Check this session before using an experimental write or a saved draft.
     const expected = this.#ctx.device.current?.model;
     const modem = this.#ctx.observedModem?.() ?? this.#ctx.latestTelemetry()?.device.imei;
-    const { reported, imei, wan } = await readRouterIdentity(this.#session);
-    if (!reported) throw new RouterIdentityUnavailableError();
-    if (reported.model !== expected || (modem && imei && imei !== modem)) {
-      this.#ctx.noteRouterModel(reported.model, reported.softwareVersion, imei ?? "");
+    const identity = await readRouterIdentity(this.#session);
+    this.#observeIdentity(identity);
+    const { reported, imei, wan } = identity;
+    if (!reported || (modem && !imei) || this.#ctx.accessObservation?.() === null) throw new RouterIdentityUnavailableError();
+    if (reported.model !== expected || (imei && imei !== modem)) {
       throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
     }
-    if (modem && !imei) throw new RouterIdentityUnavailableError();
     return wan;
   }
 
@@ -1021,8 +1033,10 @@ export class HilinkRouterSession implements RouterSession {
     if (skipped) return { outcome: { applied: false, skipped }, restored: false };
     return await checkedRollback(request, write.check, (verify) => this.#session.withFirstPostCheck(verify, async () => {
       if (write.generic && request.checkIdentity) {
-        const { reported, imei } = await readRouterIdentity(this.#session);
-        const reason = request.checkIdentity(reported?.model ?? null, imei);
+        const identity = await readRouterIdentity(this.#session);
+        // Decide against the original watch before notifying other consumers.
+        const reason = request.checkIdentity(identity.reported?.model ?? null, identity.imei);
+        this.#observeIdentity(identity);
         if (reason) throw new RollbackExpired(reason);
       }
       const lockState = write.generic ? await this.#genericRollback(request, write) : await unlockAllRfLocks(this.#session, this.#modeKeep());

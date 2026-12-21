@@ -329,9 +329,12 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       const model = scheduler.device.current?.model;
       const seen = monitor.getCachedTelemetry();
       const status = scheduler.getStatus();
-      if (!current || !model || !seen || scheduler.accessObservation === null || observation !== scheduler.device.observation || !scheduler.device.confirmed || status.avoidance.active ||
+      if (!current || !model || !seen || observation !== scheduler.device.observation || !scheduler.device.confirmed || status.avoidance.active ||
           (status.mode !== "polling" && status.mode !== "idle")) return null;
       const key = scheduler.routerKey(model, seen.device.imei);
+      // A probe, partial poll or write preflight may have learned more
+      // since this snapshot. Wait for a poll of that same router.
+      if (scheduler.accessRouterKey !== key) return null;
       // A missing identifier is inconclusive, including after a restart with stronger saved
       // bindings. Wait for a new poll. A model that never supplies one can use its model binding.
       if (!seen.device.imei && (hadIdentifier || stateStore.getState().accessTimers.jobs.some(
