@@ -131,6 +131,8 @@ export interface SavedBandSetting {
   lteMask: string;
   /** The NR bands: `"all"` or a hexadecimal band mask. */
   nrMask?: string;
+  /** Modems with separate SA and NSA preferences can have different baselines. */
+  nrNsaMask?: string;
   networkMode?: DriverNetworkMode;
 }
 

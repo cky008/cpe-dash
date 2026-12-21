@@ -130,6 +130,7 @@ export interface SelfHealLockWatchState {
    * before the lock, where it changed them (absent: the lock left them alone, or a record of 1.9.0).
    */
   restoreNrMask?: string;
+  restoreNrNsaMask?: string;
   restoreNetworkMode?: string;
   /** With `guard`: the kind of lock watched (absent in a record before it was kept: told by the lock state). */
   kind?: "band" | "cell";

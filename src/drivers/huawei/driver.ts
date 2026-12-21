@@ -40,7 +40,7 @@ import {
   readWanRepairBlockerTolerant,
 } from "../../protocols/hilink/generic-writes.ts";
 import { getXmlTag } from "../../protocols/hilink/xml.ts";
-import { hexToBands, hexToMask } from "../../band-mask.ts";
+import { ALL_BANDS_64, hexToBands, hexToMask, maskOfBands } from "../../band-mask.ts";
 import type {
   BandLockOutcome,
   LinkChangeOutcome,
@@ -292,7 +292,7 @@ export class HilinkRouterSession implements RouterSession {
     if (targets && Array.isArray(targets.nr) && (await this.#networkModeNow()) === "03") {
       throw new CpeControlValidationError("The router is set to a 4G-only network mode: a 5G band lock would do nothing. Switch the network mode back first; nothing was written");
     }
-    if (targets) return await this.#genericBandLock(targets, previous, telemetry?.bandConfig.lteBandHex ?? null, routerLteBands, write);
+    if (targets) return await this.#genericBandLock(targets, previous, telemetry?.bandConfig.lteBandHex ?? null, routerLteBands, write, outcome => ctx.partlyApplied?.(outcome));
     return { state: mergeBandLockState(previous, command, await applyBandLock(this.#session, command, keep), routerLteBands), experimental: false, saved: null };
   }
 
@@ -394,7 +394,8 @@ export class HilinkRouterSession implements RouterSession {
     previous: PersistedLockState,
     polledLteMask: string | null,
     routerLteBands: ReadonlyArray<number> | null,
-    write: WriteContext
+    write: WriteContext,
+    partlyApplied: LockContext["partlyApplied"]
   ): Promise<BandLockOutcome> {
     const parts: WriteCheck[] = [];
     let saved: SavedBandSetting | null = null;
@@ -428,7 +429,14 @@ export class HilinkRouterSession implements RouterSession {
         try {
           before = await checkedNrBandLock(this.#session, part, targets.nr, this.#hilinkBands(write));
         } catch (err) {
-          if (lteBefore !== null) await this.#putLteBack(lteBefore, write, parts);
+          if (lteBefore !== null) {
+            const expected = lteBands === "all" ? ALL_BANDS_64 : maskOfBands(lteBands);
+            if (expected !== null && hexToMask(lteBefore) !== expected &&
+                await this.#putLteBack(lteBefore, expected, write, parts) && lteBands !== "all") {
+              const state = mergeBandLockState(previous, { lteBands }, genericLockState(lteBands), routerLteBands);
+              partlyApplied?.({ state, saved: { lteMask: lteBefore }, experimental: true });
+            }
+          }
           throw err;
         }
         // The 5G setting from before (every band after a 5G channel or cell lock); a 4G channel or cell lock
@@ -450,10 +458,17 @@ export class HilinkRouterSession implements RouterSession {
    * Write the LTE mask from before a band lock back, read back, after the router refused the lock's 5G
    * part. Sent once; a failure here is recorded with the lock and leaves the 5G refusal as the error.
    */
-  async #putLteBack(mask: string, write: WriteContext, parts: WriteCheck[]): Promise<void> {
+  async #putLteBack(mask: string, expected: bigint, write: WriteContext, parts: WriteCheck[]): Promise<boolean> {
     const part = newWriteCheck();
     parts.push(part);
-    await genericBandLock(this.#session, part, { savedMask: mask }, write.lteBands ?? []).catch(() => undefined);
+    await genericBandLock(this.#session, part, { savedMask: mask }, write.lteBands ?? [], current => {
+      if (hexToMask(current) !== expected) throw new RollbackExpired("lock_changed");
+    }).catch(() => undefined);
+    // Keep the 5G error. Watch only an LTE restriction confirmed to remain
+    // after our single compensation attempt, never an intervening edit.
+    if (part.readback === "match") return false;
+    const remaining = await readLteMask(this.#session).catch(() => null);
+    return remaining !== null && hexToMask(remaining) === expected;
   }
 
   /** The H168-383's lock-freq payload; on another model with the bands it may name there, read back, and watched as an experimental lock. */
@@ -480,9 +495,10 @@ export class HilinkRouterSession implements RouterSession {
     return await this.#genericUnlock(write, this.#lockRats.length > 0, true);
   }
 
-  #guardMask(request: RollbackRequest | null, write: WriteContext): (mask: string) => void {
+  #guardMask(request: RollbackRequest | null, write: WriteContext): ((mask: string) => void) | undefined {
+    if (!request) return undefined;
     return mask => {
-      if (request && lteMaskReplaced(request.currentLock(), hexToBands(mask) ?? [], write.lteBands ?? [])) throw new RollbackExpired("lock_changed");
+      if (lteMaskReplaced(request.currentLock(), hexToBands(mask) ?? [], write.lteBands ?? [])) throw new RollbackExpired("lock_changed");
     };
   }
 

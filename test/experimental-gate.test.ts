@@ -838,13 +838,47 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       // The LTE write goes through; the one putting the bands back is refused
       modelWrite: (path) => (path === "/api/net/net-mode" && ++netModeWrites === 2 ? "100006" : undefined),
     });
+    const { scheduler, monitor, controls } = fx.core;
+    const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0 });
+    controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+    const original = cpe.settings.netMode.LTEBand!.toLowerCase();
     try {
       await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
       assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", "/api/net/lock-freq", "/api/net/net-mode"], "each sent once");
       assert.deepEqual(record(fx), [["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq /api/net/net-mode", "failed", "none"]]);
+      const lock = controls.getPersistedLockState();
+      assert.deepEqual(lock.lteBands, [1, 3]);
+      const watch = scheduler.stateStore.getState().selfHealLockWatch;
+      assert.equal(watch?.restoreLteMask, original);
+      assert.equal(watch?.guard, true);
+      assert.equal(watch?.lockUpdatedAtIso, lock.updatedAtIso);
+      assert.equal(watch?.restoreNrMask, undefined);
+      cpe.setConnectionStatus("902");
+      assert.ok((await controls.rollBackLocks(lock.updatedAtIso, { lteMask: original }, "band", () => true, true)).applied);
+      assert.equal(cpe.settings.netMode.LTEBand!.toLowerCase(), original);
+      assert.equal(netModeWrites, 3);
     } finally {
+      await heal.stop();
       await fx.cleanup();
     }
+  });
+
+  it("leaves an unrelated LTE edit alone when the NR part of a paired lock fails", async () => {
+    let move = false;
+    const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } }, f => async (input, init) => {
+      const response = await f(input, init);
+      if (move && init?.method === "POST" && String(input).endsWith("/api/net/lock-freq")) cpe.settings.netMode.LTEBand = "40";
+      return response;
+    });
+    const watched: unknown[] = [];
+    fx.core.controls.onExperimentalLock = change => watched.push(change);
+    try {
+      move = true;
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
+      assert.equal(cpe.settings.netMode.LTEBand, "40");
+      assert.deepEqual(watched, []);
+      assert.deepEqual(cpe.stats.writes.map(w => w.path), ["/api/net/net-mode", "/api/net/lock-freq"]);
+    } finally { await fx.cleanup(); }
   });
 
   it("writes nothing when lock-freq cannot be read before a lock of both", async () => {

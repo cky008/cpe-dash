@@ -70,11 +70,15 @@ export interface DriverLockState {
   /** Bands the router offers, when it names them. */
   supportedLte: number[] | null;
   supportedNr: number[] | null;
+  /** Present for modems with a separate, writable NSA band list. */
+  supportedNrNsa?: number[] | null;
 }
 
 export interface DriverBandLockTarget {
   /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */
   keepLte?: boolean;
+  /** Undefined follows the NR command, null preserves NSA during a partial restore. */
+  nrNsa?: number[] | "all" | null;
   lte: number[] | "all";
   /** `null`: leave the NR bands as they are. */
   nr: number[] | "all" | null;

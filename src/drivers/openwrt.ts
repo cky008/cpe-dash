@@ -565,8 +565,10 @@ export class OpenwrtSession implements DriverSessionHandle {
     const caps = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
     const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
     const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
+    const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;
     const prefLte = await this.#ubus.execAt('AT+QNWPREFCFG="lte_band"').catch(() => "");
     const prefNr = await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_band"').catch(() => "");
+    const prefNsa = await this.#ubus.execAt('AT+QNWPREFCFG="nsa_nr5g_band"').catch(() => "");
     const prefMode = await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref"').catch(() => "");
     const prefDisable = await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_disable_mode"').catch(() => "");
     const lock4g = await this.#ubus.execAt('AT+QNWLOCK="common/4g"').catch(() => "");
@@ -574,10 +576,12 @@ export class OpenwrtSession implements DriverSessionHandle {
 
     const lteRaw = prefLte.match(/\+QNWPREFCFG:\s*"lte_band",\s*([0-9:]+)/)?.[1];
     const nrRaw = prefNr.match(/\+QNWPREFCFG:\s*"nr5g_band",\s*([0-9:]+)/)?.[1];
+    const nsaRaw = prefNsa.match(/\+QNWPREFCFG:\s*"nsa_nr5g_band",\s*([0-9:]+)/)?.[1];
     // A setting the module did not answer for is unknown, never "every band"
     const lteBands = lteRaw ? (lteCaps && lteRaw === lteCaps ? "all" : listToBands(lteRaw.replace(/:/g, ","))) : null;
     const nrBands = nrRaw ? (nrCaps && nrRaw === nrCaps ? "all" : listToBands(nrRaw.replace(/:/g, ","))) : null;
 
+    const nrNsaBands = nsaRaw ? (nsaCaps && nsaRaw === nsaCaps ? "all" : listToBands(nsaRaw)) : null;
     let networkMode: DriverNetworkMode | null = null;
     const modeUpper = prefMode.toUpperCase();
     const disableVal = intOf(prefDisable.match(/\+QNWPREFCFG:\s*"nr5g_disable_mode",\s*(\d+)/)?.[1]);
@@ -602,6 +606,8 @@ export class OpenwrtSession implements DriverSessionHandle {
       networkMode,
       supportedLte: listToBands(lteCaps ?? null),
       supportedNr: listToBands(nrCaps ?? null),
+      nrNsaBands,
+      supportedNrNsa: listToBands(nsaCaps ?? null),
     };
   }
 
@@ -634,11 +640,16 @@ export class OpenwrtSession implements DriverSessionHandle {
     }
 
     // Quectel Band Lock. "all" is the module's own capability list, written back as it reports it
-    const wantsAll = (!target.keepLte && lte === "all") || nr === "all";
+    const nsa = target.nrNsa === undefined ? nr
+      : Array.isArray(target.nrNsa) ? checkLockBands("NR", target.nrNsa, null) : target.nrNsa;
+    const wantsAll = (!target.keepLte && lte === "all") || nr === "all" || nsa === "all";
     const caps = wantsAll ? await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "") : "";
     const lteList = lte === "all" ? (caps.match(/"lte_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(lte, ":");
     const nrList = nr === null ? null : nr === "all" ? (caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(nr, ":");
-    if ((!target.keepLte && lte === "all" && lteList === null) || (nr === "all" && nrList === null)) {
+    const nsaList = nsa === null ? null : nsa === "all"
+      ? (caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1] ?? null)
+      : bandsToList(nsa, ":");
+    if ((!target.keepLte && lte === "all" && lteList === null) || (nr === "all" && nrList === null) || (nsa === "all" && nsaList === null)) {
       throw new CpeAnswerFormatError("The module named no capability band list to unlock to: nothing was written");
     }
     const send = async (label: string, cmd: string): Promise<void> => {
@@ -652,14 +663,17 @@ export class OpenwrtSession implements DriverSessionHandle {
     if (nrList !== null) {
       await send("AT+QNWPREFCFG/nr5g_band", `AT+QNWPREFCFG="nr5g_band",${nrList}`);
       acceptedLockStep(check, "nrBands");
-      await send("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nrList}`);
+    }
+    if (nsaList !== null) {
+      await send("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nsaList}`);
+      acceptedLockStep(check, "nrNsaBands");
     }
     if (target.networkMode !== null) {
       const mode = QUECTEL_MODES[target.networkMode];
       if (mode.disable !== null) await send("AT+QNWPREFCFG/nr5g_disable_mode", `AT+QNWPREFCFG="nr5g_disable_mode",${mode.disable}`);
       await send("AT+QNWPREFCFG/mode_pref", `AT+QNWPREFCFG="mode_pref",${mode.pref}`);
     }
-    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
+    settleBandLock(check, { lte, nr, nrNsa: nsa, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
 
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
@@ -733,11 +747,12 @@ export class OpenwrtSession implements DriverSessionHandle {
     const caps = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
     const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
     const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
+    const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;
     if (lteCaps) await this.#ubus.execAt(`AT+QNWPREFCFG="lte_band",${lteCaps}`).catch(() => "");
     if (nrCaps) {
       await this.#ubus.execAt(`AT+QNWPREFCFG="nr5g_band",${nrCaps}`).catch(() => "");
-      await this.#ubus.execAt(`AT+QNWPREFCFG="nsa_nr5g_band",${nrCaps}`).catch(() => "");
     }
+    if (nsaCaps) await this.#ubus.execAt(`AT+QNWPREFCFG="nsa_nr5g_band",${nsaCaps}`).catch(() => "");
     await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_disable_mode",0').catch(() => "");
     await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref",AUTO').catch(() => "");
 

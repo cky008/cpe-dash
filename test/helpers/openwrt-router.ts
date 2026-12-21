@@ -34,6 +34,7 @@ export interface OpenwrtRouterOptions {
   qengError?: boolean;
   /** Commands (by prefix) the module answers `ERROR` to. */
   atErrors?: ReadonlyArray<string>;
+  noNsaReadback?: boolean;
   /** The parts the modem's message storage starts with (`false`: a module without SMS commands). */
   sms?: StoredPdu[] | false;
   /** QModem is installed: its UCI section, and `qmodem.send_at` / `qmodem.send_raw_pdu`. */
@@ -73,6 +74,7 @@ export interface OpenwrtRouterState {
   executedCommands: string[];
   lteBand: string;
   nrBand: string;
+  nsaBand: string;
   modePref: string;
   nrDisableMode: string;
   lock4g: string;
@@ -110,6 +112,7 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
     executedCommands: [],
     lteBand: "1:3:7",
     nrBand: "41:78",
+    nsaBand: "28:78",
     modePref: "AUTO",
     nrDisableMode: "0",
     lock4g: "0",
@@ -320,7 +323,11 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
         state.nrBand = cmd.slice('AT+QNWPREFCFG="nr5g_band",'.length);
         return reply("OK\n");
       }
+      if (cmd === 'AT+QNWPREFCFG="nsa_nr5g_band"') {
+        return reply(opts.noNsaReadback ? "ERROR\n" : `+QNWPREFCFG: "nsa_nr5g_band",${state.nsaBand}\n\nOK\n`);
+      }
       if (cmd.startsWith('AT+QNWPREFCFG="nsa_nr5g_band",')) {
+        state.nsaBand = cmd.slice('AT+QNWPREFCFG="nsa_nr5g_band",'.length);
         return reply("OK\n");
       }
       if (cmd === 'AT+QNWPREFCFG="mode_pref"') {
@@ -361,7 +368,7 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
         return reply("OK\n");
       }
       if (cmd === 'AT+QNWPREFCFG="ue_capability_band"') {
-        return reply('+QNWPREFCFG: "ue_capability_band","lte_band",1:3:5:7:8:20:28:38:40:41,"nr5g_band",1:3:28:41:77:78:79\n\nOK\n');
+        return reply('+QNWPREFCFG: "ue_capability_band","lte_band",1:3:5:7:8:20:28:38:40:41,"nr5g_band",1:3:28:41:77:78:79,"nsa_nr5g_band",1:3:28:41:78\n\nOK\n');
       }
 
       // 3GPP TS 27.007: mode, format (0: long name), operator, access technology

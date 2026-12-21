@@ -35,8 +35,8 @@ export class StorageReloadError extends Error {
 /** A later read revealed a different lock after the first command had already
  * gone out. Report the partial operation and leave the new target alone. */
 export class PartialRollbackConflict extends Error {
-  constructor() {
-    super("The lock changed during rollback. Check the settings on the router.");
+  constructor(message = "The lock changed during rollback. Check the settings on the router.") {
+    super(message);
     this.name = "PartialRollbackConflict";
   }
 }

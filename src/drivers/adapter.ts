@@ -52,6 +52,7 @@ import { type DriverFamily, ROUTER_FAMILY_FACTS, familyWritesAnywhere, unnamedMo
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../router-session.ts";
 import type { LanHttp } from "../protocols/transport.ts";
 import { raceSignal } from "../session-client.ts";
+import { PartialRollbackConflict } from "../control-error.ts";
 import { CpeApiError } from "../session-errors.ts";
 import type { PreparedSmsSubmission, SubmitSmsOptions } from "../sms/submission.ts";
 import type { SmsCounters, SmsSendResult } from "../sms/types.ts";
@@ -448,7 +449,8 @@ export class DriverRouterSession implements RouterSession {
       const left = await lockProgress(write.check, before, requested, () => this.#session.lockState());
       if (before && left?.lteBands) {
         const lteChanged = Array.isArray(left.lteBands) && !sameBands(left.lteBands, before.lteBands, left.supportedLte);
-        const nrChanged = Array.isArray(left.nrBands) && !sameBands(left.nrBands, before.nrBands, left.supportedNr);
+        const nrChanged = (Array.isArray(left.nrBands) && !sameBands(left.nrBands, before.nrBands, left.supportedNr)) ||
+          (Array.isArray(left.nrNsaBands) && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa));
         if (lteChanged || nrChanged) {
           const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
           const state = { ...driverBandLockState(applied, left), ...configuredBands(write.check) };
@@ -514,14 +516,20 @@ export class DriverRouterSession implements RouterSession {
     return await checkedRollback(request, write.check, async () => {
       const current = await this.#session.lockState().catch(() => null);
       if (changedDriverLock(request.currentLock(), current, request.guardedCells)) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
+      const verifyOutcome = () => {
+        if (write.check.readback === "mismatch" || (current?.supportedNrNsa !== undefined && write.check.readback !== "match")) {
+          throw new PartialRollbackConflict("The router did not confirm the entire rollback. Check the settings on the router.");
+        }
+      };
       let target = saved;
       try {
         if (saved) {
           try {
             const remaining = remainingBands(saved, current);
             await this.#session.setBandLock(remaining, write.check);
+            verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-            return { outcome: { applied: true, lockState: driverBandLockState(saved, after) }, restored: true };
+            return { outcome: { applied: true, lockState: { ...driverBandLockState(saved, after), ...configuredBands(write.check) } }, restored: true };
           } catch (err) {
             // Only a form rejected before any command can fall back to unlocking.
             if (!(err instanceof CpeControlValidationError) || write.check.endpoints.length) throw err;
@@ -529,6 +537,7 @@ export class DriverRouterSession implements RouterSession {
           }
         }
         await this.#session.unlockAll(write.check);
+        verifyOutcome();
         return { outcome: { applied: true, lockState: genericLockState("all") }, restored: false };
       } catch (error) {
         const left = await lockProgress(write.check, current, target, () => this.#session.lockState());
@@ -673,16 +682,22 @@ async function redial(session: DriverSession, check: WriteCheck, wait: DriverWai
 /**
  * What the rollback writes back after a band lock: the LTE bands read before it, and the NR bands and
  * the network mode where the lock changes them. `null` (every lock is taken off instead) when the LTE
- * bands were on every band or unread, or when a part the lock changes could not be read before it:
+ * bands were on every band or unread, or when a part the lock changes could not be read before it.
+ * A partial write or a modem with distinct NSA preferences can also restore LTE to "all" directly:
  * writing back half of the setting would leave the other half as the lock set it.
  */
 function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState | null, partial = false): SavedBandSetting | null {
-  if (!before?.lteBands || (before.lteBands === "all" ? !partial : !before.lteBands.length)) return null;
+  if (!before?.lteBands || (before.lteBands === "all" ? !partial && before.supportedNrNsa === undefined : !before.lteBands.length)) return null;
   const saved: SavedBandSetting = { lteMask: before.lteBands === "all" ? "all" : bandsToHex(before.lteBands) };
   if (target.nr !== null) {
     const nr = before.nrBands;
     if (nr === null || (Array.isArray(nr) && nr.length === 0)) return null;
     saved.nrMask = nr === "all" ? "all" : bandsToHex(nr);
+    if (before.supportedNrNsa !== undefined) {
+      const nsa = before.nrNsaBands;
+      if (!nsa || nsa.length === 0) return null;
+      saved.nrNsaMask = nsa === "all" ? "all" : bandsToHex(nsa);
+    }
   }
   if (target.networkMode !== null) {
     if (before.networkMode === null) return null;
@@ -697,7 +712,10 @@ function remainingBands(saved: DriverBandLockTarget, current: DriverLockState | 
   if (!current) return saved;
   const keepLte = sameBands(saved.lte, current.lteBands, current.supportedLte) === true;
   const keepNr = saved.nr !== null && sameBands(saved.nr, current.nrBands, current.supportedNr) === true;
+  const nsa = saved.nrNsa;
+  const keepNsa = nsa != null && sameBands(nsa, current.nrNsaBands ?? null, current.supportedNrNsa) === true;
   return { lte: saved.lte, keepLte, nr: keepNr ? null : saved.nr,
+    ...(nsa === undefined ? {} : { nrNsa: keepNsa ? null : nsa }),
     networkMode: current.networkMode === saved.networkMode ? null : saved.networkMode };
 }
 
@@ -710,7 +728,13 @@ function bandLockOfSaved(saved: SavedBandSetting): DriverBandLockTarget | null {
     nr = saved.nrMask === "all" ? "all" : hexToBands(saved.nrMask);
     if (nr === null || nr.length === 0) return null;
   }
-  return { lte, nr, networkMode: saved.networkMode ?? null };
+  const result: DriverBandLockTarget = { lte, nr, networkMode: saved.networkMode ?? null };
+  if (saved.nrNsaMask !== undefined) {
+    const nsa = saved.nrNsaMask === "all" ? "all" : hexToBands(saved.nrNsaMask);
+    if (nr === null || !nsa?.length) return null;
+    result.nrNsa = nsa;
+  }
+  return result;
 }
 
 /**

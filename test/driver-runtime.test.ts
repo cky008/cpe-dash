@@ -1016,6 +1016,85 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("resumes only the independent NSA restore after a refusal and a restart", async () => {
+    const dir = tempDir("fengsui-nsa-");
+    const errors: string[] = [];
+    let fx = runtimeFixture({ dir, atErrors: errors });
+    let clock = Date.now();
+    const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+      lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+    let heal = recovery();
+    try {
+      fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+      fx.state.serving = "none";
+      errors.push('AT+QNWPREFCFG="nsa_nr5g_band",');
+      const snap = await fx.core.monitor.refreshTelemetry();
+      assert.ok(snap);
+      clock = Date.parse(lock.updatedAtIso) + 3 * 60_000;
+      await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+      const { lteBand, nrBand, nsaBand } = fx.state;
+      assert.deepEqual([lteBand, nrBand, nsaBand], ["1:3:7", "41:78", "78"]);
+      assert.deepEqual(fx.core.controls.getPersistedLockState().bandReadback?.nrNsaBands, [78]);
+      await heal.stop();
+      await fx.cleanup(true);
+      fx = runtimeFixture({ dir });
+      Object.assign(fx.state, { lteBand, nrBand, nsaBand, serving: "none" });
+      const fresh = await fx.core.monitor.refreshTelemetry();
+      assert.ok(fresh);
+      heal = recovery();
+      heal.start();
+      clock += 35_000;
+      await heal.ingestTelemetry({ ...fresh, capturedAtMs: clock });
+      assert.deepEqual(fx.state.executedCommands.filter(c => /^AT\+QNWPREFCFG="\w+_band",/.test(c)), ['AT+QNWPREFCFG="nsa_nr5g_band",28:78']);
+      assert.equal(fx.state.nsaBand, "28:78");
+      assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  it("leaves a separate NSA change alone after an SA lock", async () => {
+    const fx = runtimeFixture();
+    try {
+      let saved: SavedBandSetting | undefined;
+      fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      fx.state.serving = "none";
+      fx.state.nsaBand = "41";
+      assert.deepEqual(await fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true), { applied: false, skipped: "lock_changed" });
+      assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], ["78", "41"]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not claim a match when the Quectel NSA list cannot be read", async () => {
+    const fx = runtimeFixture({ noNsaReadback: true });
+    try {
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("reports an unconfirmed Quectel NSA unlock instead of claiming a complete rollback", async () => {
+    const fx = runtimeFixture({ noNsaReadback: true });
+    try {
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      fx.state.serving = "none";
+      await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band", () => true, true), /confirm/i);
+      assert.equal(fx.applied.some(e => e.action === "auto_unlock_rf_locks"), false);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("restores the original separate NSA bands even when LTE was unrestricted", async () => {
+    const fx = runtimeFixture();
+    try {
+      const net = safetyNet(fx);
+      fx.state.lteBand = "1:3:5:7:8:20:28:38:40:41";
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      await net.downAfter(lock, 3);
+      assert.deepEqual([fx.state.nrBand, fx.state.nsaBand], ["41:78", "28:78"]);
+      assert.ok(!fx.state.executedCommands.some(c => c.startsWith('AT+QNWPREFCFG="lte_band",')));
+    } finally { await fx.cleanup(); }
+  });
+
   for (const driver of ["zte-zwrt", "openwrt"] as const) {
     for (const failingLock of [true, false]) it(`tracks accepted steps on ${driver} after NR fails during ${failingLock ? "lock" : "restore"}`, async () => {
       const opts = { fail: "" };

@@ -104,6 +104,7 @@ export async function genericBandLock(
     throw new CpeAnswerFormatError(`Unexpected ${NET_MODE} answer without a NetworkMode and NetworkBand to send back; refusing to write guessed values`);
   }
   const before = lteMask(getXmlTag(current, "LTEBand"));
+  if (verifyBefore && before === null) throw new CpeAnswerFormatError("The router did not report the LTE mask to check before restoring it");
   if (before) verifyBefore?.(before);
   // A dual restore may already have put LTE back before the NR write failed.
   if (before && target !== "all" && "savedMask" in target && target.keepMatching && before === mask) {

@@ -119,8 +119,9 @@ export async function lockProgress(
       continue;
     }
     const now = after[key], was = before[key];
-    const wanted = !target ? "all" : key === "lteBands" ? target.lte : target.nr;
-    const supported = key === "lteBands" ? after.supportedLte : after.supportedNr;
+    const wanted = !target ? "all" : key === "lteBands" ? target.lte
+      : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
+    const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
     if (now == null || was == null || wanted === null || !sameBands(wanted, now, supported) || sameBands(was, now, supported)) continue;
     left[key] = now;
     changed = true;
@@ -169,7 +170,7 @@ function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolea
     const before = saved?.[key] ?? expected;
     const now = current[key];
     if (now == null) continue;
-    const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : null;
+    const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa;
     if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
   }
   return (!!saved || !!lock.cellLock) && current.networkMode !== null && current.networkMode !== (saved?.networkMode ?? "auto");
@@ -223,6 +224,7 @@ export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, 
   if (!after) return settle(check, []);
   const results: Array<boolean | null> = [sameBands(target.lte, after.lteBands, after.supportedLte)];
   if (target.nr !== null) results.push(sameBands(target.nr, after.nrBands, after.supportedNr));
+  if (target.nrNsa != null) results.push(sameBands(target.nrNsa, after.nrNsaBands ?? null, after.supportedNrNsa));
   if (target.networkMode !== null) results.push(after.networkMode === null ? null : after.networkMode === target.networkMode);
   if (!results.includes(false)) rememberConfiguredBands(check, after);
   settle(check, results);
@@ -255,7 +257,7 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
   if (!after) return settle(check, []);
   const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
   if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
-  if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands));
+  if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
   for (const cell of [after.lteCell, after.nrCell]) if (cell) results.push(!cell.locked);
   if (opts.mode) results.push(after.networkMode === null ? null : after.networkMode === "auto");
   settle(check, results);

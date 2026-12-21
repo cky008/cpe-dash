@@ -78,8 +78,9 @@ interface LockWatch {
 /** The setting from before the first of two band locks, with the 5G bands from the second where the first left them alone. */
 function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): SavedBandSetting {
   const nrMask = first.nrMask ?? second?.nrMask;
+  const nrNsaMask = first.nrNsaMask ?? second?.nrNsaMask;
   const networkMode = first.networkMode ?? second?.networkMode;
-  return { lteMask: first.lteMask, ...(nrMask === undefined ? {} : { nrMask }), ...(networkMode === undefined ? {} : { networkMode }) };
+  return { lteMask: first.lteMask, ...(nrMask === undefined ? {} : { nrMask }), ...(nrNsaMask === undefined ? {} : { nrNsaMask }), ...(networkMode === undefined ? {} : { networkMode }) };
 }
 
 /** A cellular setting watched after a change that can cut the WAN, and what it is put back to. */
@@ -1060,11 +1061,12 @@ function isSavedNetworkMode(value: unknown): value is DriverNetworkMode {
 }
 
 /** A saved band setting as the watch record stores it, part by part beside the LTE mask (`null`: nothing to write back). */
-function savedSettingRecord(saved: SavedBandSetting | null): Pick<SelfHealLockWatchState, "restoreLteMask" | "restoreNrMask" | "restoreNetworkMode"> {
+function savedSettingRecord(saved: SavedBandSetting | null): Pick<SelfHealLockWatchState, "restoreLteMask" | "restoreNrMask" | "restoreNrNsaMask" | "restoreNetworkMode"> {
   if (saved === null) return { restoreLteMask: null };
   return {
     restoreLteMask: saved.lteMask,
     ...(saved.nrMask !== undefined ? { restoreNrMask: saved.nrMask } : {}),
+    ...(saved.nrNsaMask !== undefined ? { restoreNrNsaMask: saved.nrNsaMask } : {}),
     ...(saved.networkMode !== undefined ? { restoreNetworkMode: saved.networkMode } : {}),
   };
 }
@@ -1082,6 +1084,11 @@ function savedSettingOf(record: SelfHealLockWatchState | null): SavedBandSetting
     if (typeof nrMask !== "string" || (nrMask !== "all" && !/^[0-9a-f]{1,72}$/i.test(nrMask))) return null;
     saved.nrMask = nrMask;
   }
+  const nsa: unknown = record?.restoreNrNsaMask;
+  if (nsa !== undefined) {
+    if (!saved.nrMask || typeof nsa !== "string" || (nsa !== "all" && !/^[0-9a-f]{1,72}$/i.test(nsa))) return null;
+    saved.nrNsaMask = nsa;
+  }
   const mode: unknown = record?.restoreNetworkMode;
   if (mode !== undefined) {
     if (!isSavedNetworkMode(mode)) return null;
@@ -1098,6 +1105,7 @@ function sameWatchRecord(stored: SelfHealLockWatchState | null, next: SelfHealLo
     (stored.guard === true) === (next.guard === true) &&
     (stored.restoreLteMask ?? null) === (next.restoreLteMask ?? null) &&
     stored.restoreNrMask === next.restoreNrMask &&
+    stored.restoreNrNsaMask === next.restoreNrNsaMask &&
     stored.restoreNetworkMode === next.restoreNetworkMode &&
     stored.guardedCells === next.guardedCells &&
     stored.kind === next.kind
