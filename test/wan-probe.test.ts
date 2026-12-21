@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseWanProbeUrl } from "../src/config.ts";
-import { WAN_PROBE_FAILURES_BEFORE_DOWN, WanProbe } from "../src/wan-probe.ts";
+import { checkLockInternet, WAN_PROBE_FAILURES_BEFORE_DOWN, WanProbe } from "../src/wan-probe.ts";
 
 const URL = "https://probe.example.net/generate_204";
 
@@ -72,5 +72,60 @@ describe("the optional internet check (WAN_PROBE_URL)", () => {
     probe.stop();
     t.mock.timers.tick(5000);
     assert.equal(calls, 2);
+  });
+});
+
+describe("the lock watch's fixed HTTPS checks", () => {
+  it("uses only fixed public targets with no data, credentials, referrer or redirect, and accepts a single reachable host", async () => {
+    const sent: { url: string; init: RequestInit }[] = [];
+    let cancelled = false;
+    const fetchImpl: typeof fetch = async (target, init) => {
+      const url = String(target);
+      sent.push({ url, init: init ?? {} });
+      if (url.startsWith("https://1.1.1.1/")) {
+        const stream = new ReadableStream({ cancel: () => { cancelled = true; } });
+        return new Response(stream, { status: 302, headers: { Location: "https://redirect.invalid/" } });
+      }
+      throw new TypeError("no response");
+    };
+    assert.equal(await checkLockInternet(fetchImpl, new AbortController().signal), true);
+    assert.deepEqual(sent.map(r => r.url).sort(), ["https://1.1.1.1/help", "https://captive.apple.com/hotspot-detect.html", "https://www.google.com/generate_204"]);
+    for (const { init } of sent) {
+      assert.deepEqual([init.method, init.redirect, init.credentials, init.referrerPolicy, init.cache], ["HEAD", "manual", "omit", "no-referrer", "no-store"]);
+      assert.equal(init.body, undefined);
+      assert.equal(init.headers, undefined);
+      assert.ok(init.signal instanceof AbortSignal);
+    }
+    assert.ok(cancelled);
+  });
+
+  it("cancels the other checks on success and distinguishes a stopped watch from three unreachable hosts", async () => {
+    const signals: AbortSignal[] = [];
+    const hung: typeof fetch = async (_url, init) => {
+      const signal = init?.signal;
+      if (!signal) throw new Error("no cancellation");
+      signals.push(signal);
+      return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
+    };
+    const stop = new AbortController();
+    const partial = await checkLockInternet((target, init) => String(target).includes("google")
+      ? Promise.resolve(new Response(null, { status: 204 })) : hung(target, init), stop.signal);
+    assert.equal(partial, true);
+    assert.equal(signals.length, 2);
+    assert.ok(signals.every(s => s.aborted));
+    const checking = checkLockInternet(hung, stop.signal);
+    stop.abort();
+    assert.equal(await checking, null);
+    assert.equal(await checkLockInternet(hung, stop.signal), null);
+    assert.equal(signals.length, 5);
+    assert.ok(signals.every(s => s.aborted));
+    assert.equal(await checkLockInternet(async () => Response.error(), new AbortController().signal), false);
+    assert.equal(await checkLockInternet(async () => { throw new Error("network unavailable"); }, new AbortController().signal), false);
+    // Keep the process alive while the native timeout (unref'ed by Node) expires.
+    const keep = setTimeout(() => {}, 1_000);
+    try {
+      assert.equal(await checkLockInternet(hung, new AbortController().signal, 10), false);
+      assert.ok(signals.every(s => s.aborted));
+    } finally { clearTimeout(keep); }
   });
 });

@@ -479,8 +479,11 @@ export class DriverRouterSession implements RouterSession {
     const saved = request.restore ? bandLockOfSaved(request.restore) : null;
     const restoring = saved !== null;
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: restoring };
-    const telemetry = await this.#session.telemetry().catch(() => null);
-    if (telemetry?.wan.connected === true) return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
+    const telemetry = await this.#session.telemetry();
+    if (telemetry.wan.connected === true) return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
+    if (telemetry.status?.airplaneMode === true) return { outcome: { applied: false, skipped: "airplane_mode" }, restored: restoring };
+    if (await this.#session.data?.enabled() === false) return { outcome: { applied: false, skipped: "mobile_data_off" }, restored: restoring };
+    if (request.checkCurrent?.() === false) return { outcome: { applied: false, skipped: "check_expired" }, restored: restoring };
     if (saved) {
       try {
         await this.#session.setBandLock(saved, write.check);

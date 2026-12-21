@@ -497,6 +497,24 @@ describe("driver runtime: writes", () => {
     }
   });
 
+  it("rechecks deliberate disconnection and fresh evidence before an internet-based rollback writes", async () => {
+    const fx = runtimeFixture({ qmodem: true });
+    try {
+      const locked = await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      fx.state.serving = "none";
+      fx.state.dial.up = false;
+      const attempt = (valid = true) => fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "band", () => valid);
+      assert.deepEqual(await attempt(false), { applied: false, skipped: "check_expired" });
+      fx.state.dial.running = false;
+      assert.deepEqual(await attempt(), { applied: false, skipped: "mobile_data_off" });
+      fx.state.dial.running = true;
+      fx.state.cfun = 4;
+      assert.deepEqual(await attempt(), { applied: false, skipped: "airplane_mode" });
+      assert.equal(fx.state.lteBand, "1:3");
+      assert.deepEqual(fx.applied.map(e => e.action), ["lock_band"]);
+    } finally { await fx.cleanup(); }
+  });
+
   it("rolls a lock back through the driver: skipped when replaced or the WAN is up, else the saved bands or every lock cleared", async () => {
     const fx = runtimeFixture();
     try {

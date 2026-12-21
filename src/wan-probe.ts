@@ -81,3 +81,35 @@ export class WanProbe {
     }
   }
 }
+
+/** A lock watch can poll these HTTPS services when the router has no WAN reading, or says it
+ * is down. Using one literal address keeps a DNS outage from looking like a lost mobile link.
+ * No value from the router, user, or the configurable WAN_PROBE_URL enters these requests. */
+const LOCK_TARGETS = [
+  "https://1.1.1.1/help",
+  "https://captive.apple.com/hotspot-detect.html",
+  "https://www.google.com/generate_204",
+] as const;
+export const LOCK_PROBE_INTERVAL_MS = 30_000;
+
+/** Any HTTP answer over an authenticated TLS connection proves reachability, even when
+ * the site redirects or declines HEAD. Stop the others as soon as one answers.
+ * null means this round was cancelled and supplies no evidence either way. */
+export async function checkLockInternet(fetchImpl: typeof fetch, cancelled: AbortSignal, timeoutMs = WAN_PROBE_TIMEOUT_MS): Promise<boolean | null> {
+  if (cancelled.aborted) return null;
+  const done = new AbortController();
+  const signal = AbortSignal.any([cancelled, done.signal, AbortSignal.timeout(timeoutMs)]);
+  const abort = new Promise<false>(resolve => signal.addEventListener("abort", () => resolve(false), { once: true }));
+  try {
+    const results = LOCK_TARGETS.map(async url => {
+      const response = await fetchImpl(url, {
+        method: "HEAD", redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer", cache: "no-store", signal,
+      });
+      void response.body?.cancel().catch(() => undefined);
+      if (response.status < 200 || response.status >= 600) throw new Error("No HTTP response");
+      return true;
+    });
+    const up = await Promise.race([Promise.any(results).catch(() => false), abort]);
+    return cancelled.aborted ? null : up;
+  } finally { done.abort(); }
+}

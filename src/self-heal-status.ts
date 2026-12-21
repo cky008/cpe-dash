@@ -19,12 +19,21 @@ export interface SelfHealStatus {
   lockRollback: {
     /** `LOCK_ROLLBACK_AFTER_MIN` (`null`: off). */
     afterMin: number | null;
+    /** Local HTTPS fallback available for a missing or negative router reading. */
+    probeEnabled?: boolean;
     /**
      * The lock whose window is open (also with the rollback off: the watch of a lock on a router nobody
      * verified). By `deadlineIso` the WAN must be back and have stayed up 2 min, or the lock is undone:
      * `undo` says how, by writing back the band setting from before it (`restore`) or by taking it off (`unlock`).
      */
-    watch: { lockUpdatedAtIso: string; deadlineIso: string; wanUpSinceIso: string | null; undo: "restore" | "unlock" } | null;
+    watch: {
+      lockUpdatedAtIso: string;
+      deadlineIso: string;
+      wanUpSinceIso: string | null;
+      undo: "restore" | "unlock";
+      /** Only while the fallback is in use, without response details or addresses. */
+      probe?: { checkedAtIso: string; failures: number; pending: boolean };
+    } | null;
   };
   reconnect: {
     /** `WAN_AUTO_RECONNECT_AFTER_MIN` (`null`: off). */

@@ -126,6 +126,8 @@ export interface SavedBandSetting {
 }
 
 export interface RollbackRequest {
+  /** A host check that justified this rollback must still be current after the queue and the router re-read. */
+  checkCurrent?: () => boolean;
   /** `updatedAtIso` of the lock the rollback is for. */
   lockUpdatedAtIso: string;
   /** The band setting to write back instead of clearing every lock. */
@@ -148,4 +150,4 @@ export interface RollbackRequest {
  * `airplane_mode`: the radio was switched off on purpose).
  */
 /** `restored`: a lock rollback wrote the saved band setting back (left out: every lock was cleared, or another repair). */
-export type WanRepairOutcome = { applied: true; lockState?: PersistedLockState; restored?: true } | { applied: false; skipped: WanRepairSkipReason | "lock_changed" | "airplane_mode" };
+export type WanRepairOutcome = { applied: true; lockState?: PersistedLockState; restored?: true } | { applied: false; skipped: WanRepairSkipReason | "lock_changed" | "airplane_mode" | "check_expired" };

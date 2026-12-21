@@ -7,6 +7,7 @@ import { loadConfig } from "../src/config.ts";
 import type { SavedBandSetting, WanRepairOutcome } from "../src/cpe-controls.ts";
 import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState } from "../src/cpe-domain.ts";
+import { emptyRouterStatus } from "../src/router-status.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { BrowserSessionYieldedError, CircuitBreakerOpenError, ConnectionChangedError, type ControlAppliedEvent, CpeNotConfiguredError, DeviceNotIdentifiedError, DeviceReadOnlyError, PeerDaemonStandbyError } from "../src/scheduler.ts";
 import { EXPERIMENT_GUARD_MS, RECONNECT_MAX_PER_DAY, SELF_HEAL_OFF, type SelfHealStatus, WanSelfHeal } from "../src/self-heal.ts";
@@ -56,7 +57,7 @@ function createCore(fault?: (p: string, method: string, headers: Headers) => Str
 
 type Plan = Array<() => Promise<WanRepairOutcome>>;
 
-function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: PersistedLockState; stateFile?: string; internetDown?: () => boolean }) {
+function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: PersistedLockState; stateFile?: string; internetDown?: () => boolean; lockProbeFetch?: typeof fetch; lockProbeEnabled?: () => boolean }) {
   const base = createCore(undefined, opts.stateFile);
   let clock = T0;
   let lockState = opts.lock ?? unlocked(T0 - 60 * MIN);
@@ -66,12 +67,14 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
   /** The saved band setting each rollback was asked to write back instead (`null`: clear every lock). */
   const restoreArgs: Array<SavedBandSetting | null> = [];
   const kindArgs: Array<"band" | "cell" | undefined> = [];
+  const rollbackChecks: Array<(() => boolean) | undefined> = [];
   const rollbackPlan: Plan = [];
   const reconnectPlan: Plan = [];
   const controls = {
     getPersistedLockState: () => lockState,
-    rollBackLocks: async (expectedLockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell"): Promise<WanRepairOutcome> => {
+    rollBackLocks: async (expectedLockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell", checkCurrent?: () => boolean): Promise<WanRepairOutcome> => {
       calls.rollback += 1;
+      rollbackChecks.push(checkCurrent);
       rollbackArgs.push(expectedLockUpdatedAtIso);
       restoreArgs.push(restore ?? null);
       kindArgs.push(kind);
@@ -97,6 +100,8 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
     now: () => clock,
     log: (line) => logs.push(line),
     ...(opts.internetDown ? { internetDown: opts.internetDown } : {}),
+    ...(opts.lockProbeFetch ? { lockProbeFetch: opts.lockProbeFetch } : {}),
+    ...(opts.lockProbeEnabled ? { lockProbeEnabled: opts.lockProbeEnabled } : {}),
   });
   const alerts: AlertEventRecord[] = [];
   base.core.scheduler.on("alert", (a: AlertEventRecord) => alerts.push(a));
@@ -105,6 +110,7 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
     core: base.core,
     calls,
     rollbackArgs,
+    rollbackChecks,
     restoreArgs,
     kindArgs,
     alerts,
@@ -969,6 +975,15 @@ describe("guarded automatic writes through the control queue", () => {
     }
   });
 
+  it("drops a queued HiLink rollback if its connectivity evidence expired during the session", async () => {
+    const dead = createCore(down("1"));
+    try {
+      const watched = dead.core.controls.getPersistedLockState().updatedAtIso;
+      assert.deepEqual(await dead.core.controls.rollBackLocks(watched, undefined, "cell", () => false), { applied: false, skipped: "check_expired" });
+      assert.equal(dead.cpe.stats.writes.length, 0);
+    } finally { await dead.cleanup(); }
+  });
+
   it("leaves alone a lock that replaced the one it was asked to roll back while it waited in the queue", async () => {
     const dead = createCore(down("1"));
     try {
@@ -1429,3 +1444,238 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
   });
 });
 
+
+describe("WAN evidence during a lock watch", () => {
+  function probe() {
+    const targets: string[] = [];
+    let online = false;
+    const fetchImpl: typeof fetch = async input => {
+      const url = String(input);
+      targets.push(url);
+      if (online && url.includes("apple")) return new Response(null, { status: 200 });
+      throw new Error("offline detail excluded from logs");
+    };
+    return { targets, fetchImpl, answer: (up: boolean) => { online = up; } };
+  }
+
+  it("only checks for a live lock with a fresh negative or missing router reading, and throttles rapid polls", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      await fx.at(0, "");
+      await fx.at(1, "902");
+      fx.lockAt(2);
+      await fx.heal.ingestTelemetry(sample(T0 + MIN, "902"));
+      fx.setClock(T0 + 5 * MIN);
+      await fx.heal.ingestTelemetry(sample(T0 + 2 * MIN, ""));
+      await fx.at(5, "901");
+      assert.deepEqual(p.targets, []);
+      await fx.at(5.1, "902");
+      await fx.at(5.2, "");
+      await fx.at(5.3, "902");
+      assert.equal(p.targets.length, 3);
+      assert.equal(fx.heal.status().lockRollback.watch?.wanUpSinceIso, null);
+      assert.equal(fx.calls.rollback, 0, "one round after a restart is not enough");
+      fx.unlockAt(5.4);
+      await fx.at(7, "");
+      assert.equal(p.targets.length, 3);
+      assert.deepEqual(fx.calls, { rollback: 0, reconnect: 0 });
+    } finally { await fx.cleanup(); }
+  });
+
+  it("proves a lock after two minutes of successful checks even when the router always says down or says nothing", async () => {
+    for (const status of ["902", ""]) {
+      const p = probe();
+      p.answer(true);
+      const fx = fixture({ lockMin: 3, reconnectMin: 1, lockProbeFetch: p.fetchImpl });
+      try {
+        fx.lockAt(0, "lock_cell");
+        for (const m of [1.5, 2, 2.5, 3]) await fx.at(m, status);
+        assert.equal(fx.heal.status().lockRollback.watch?.wanUpSinceIso, new Date(T0 + 1.5 * MIN).toISOString());
+        assert.equal(fx.calls.rollback, 0);
+        await fx.at(3.5, status);
+        assert.equal(fx.heal.lockDeadlineMs, null);
+        await fx.at(3.6, status);
+        assert.equal(p.targets.length, 15, "no probes after settlement");
+        assert.deepEqual(fx.calls, { rollback: 0, reconnect: 0 });
+      } finally { await fx.cleanup(); }
+    }
+  });
+
+  it("requires three recent all-host failures and the deadline, then uses the existing experimental restore for unknown WAN", async () => {
+    const p = probe();
+    const fx = fixture({ lockProbeFetch: p.fetchImpl });
+    try {
+      const lock = bandLock(T0);
+      fx.setLock(lock);
+      const saved = { lteMask: "80000" };
+      fx.heal.guardExperimentalLock({ lock, saved, cell: false, widensOnly: false });
+      for (const m of [0, 0.5, 1, 1.5]) await fx.at(m, "");
+      assert.equal(fx.calls.rollback, 0);
+      p.answer(true);
+      await fx.at(2, "");
+      p.answer(false);
+      for (const m of [2.5, 3, 3.1]) await fx.at(m, "");
+      assert.equal(fx.calls.rollback, 0, "success reset the run of failures");
+      assert.notEqual(fx.heal.pauseBlock(), null);
+      await fx.at(3.5, "");
+      assert.equal(fx.calls.rollback, 1);
+      assert.deepEqual(fx.restoreArgs, [saved]);
+      assert.deepEqual(fx.kindArgs, ["band"]);
+      assert.deepEqual(fx.codes(), ["LOCK_ROLLED_BACK"]);
+      assert.equal(fx.heal.pauseBlock(), null);
+      assert.doesNotMatch(fx.logs.join(" "), /offline detail|https:|1\.1\.1\.1/);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not reuse failures across gaps, a good WAN report, another lock or a disabled check", async () => {
+    const p = probe();
+    let enabled = true;
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl, lockProbeEnabled: () => enabled });
+    try {
+      fx.lockAt(0);
+      await fx.at(1, "902");
+      await fx.at(1.5, "902");
+      await fx.at(4, "902");
+      assert.equal(fx.calls.rollback, 0, "no stale failures after downtime");
+      await fx.at(4.5, "");
+      await fx.at(4.6, "901");
+      await fx.at(5, "902");
+      assert.equal(fx.calls.rollback, 0);
+      fx.lockAt(5.1);
+      await fx.at(7.5, "");
+      await fx.at(8.1, "902");
+      assert.equal(fx.calls.rollback, 0, "the newer lock needs its own checks");
+      await fx.at(8.6, "902");
+      assert.equal(fx.calls.rollback, 1);
+      const n = p.targets.length;
+      fx.lockAt(9);
+      enabled = false;
+      fx.heal.reconfigure();
+      await fx.at(12, "902");
+      assert.equal(fx.calls.rollback, 2, "explicit opt-out restores the router-only decision");
+      assert.equal(p.targets.length, n);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("discards a late failure after recovery, a replacement, a switch change or shutdown", async () => {
+    for (const way of ["recovered", "replaced", "disabled", "stopped", "stale"]) {
+      let enabled = true;
+      let delay = false;
+      const signals: AbortSignal[] = [];
+      const finish: Array<() => void> = [];
+      const fx = fixture({
+        lockMin: 3,
+        lockProbeEnabled: () => enabled,
+        lockProbeFetch: async (_url, init) => {
+          if (delay && init?.signal) {
+            signals.push(init.signal);
+            await new Promise<void>(resolve => finish.push(resolve));
+          }
+          throw new Error("offline");
+        },
+      });
+      fx.heal.start();
+      try {
+        fx.lockAt(0);
+        await fx.at(2, "902");
+        await fx.at(2.5, "");
+        delay = true;
+        const checking = fx.at(3, "902");
+        assert.equal(signals.length, 3);
+        await fx.at(3.01, way === "recovered" ? "901" : "902");
+        if (way === "replaced") fx.lockAt(3.02, "lock_cell");
+        if (way === "disabled") { enabled = false; fx.heal.reconfigure(); }
+        if (way === "stale") fx.setClock(T0 + 6 * MIN);
+        const stopping = way === "stopped" ? fx.heal.stop() : null;
+        if (way !== "stale") assert.ok(signals.every(s => s.aborted), way);
+        for (const done of finish) done();
+        await checking;
+        await stopping;
+        assert.equal(fx.calls.rollback, 0, way);
+      } finally {
+        for (const done of finish) done();
+        await fx.heal.stop();
+        await fx.cleanup();
+      }
+    }
+  });
+
+  it("binds the queued decision to its lock, its deadline, live permission and a short freshness window", async () => {
+    const p = probe();
+    let enabled = true;
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl, lockProbeEnabled: () => enabled });
+    let checked = false;
+    try {
+      fx.lockAt(0);
+      fx.rollbackPlan.push(async () => {
+        const isCurrent = fx.rollbackChecks[0];
+        assert.equal(isCurrent?.(), true);
+        enabled = false;
+        assert.equal(isCurrent?.(), false);
+        enabled = true;
+        fx.setClock(T0 + 2.9 * MIN);
+        assert.equal(isCurrent?.(), false);
+        fx.setClock(T0 + 3.6 * MIN);
+        assert.equal(isCurrent?.(), false);
+        fx.lockAt(3.1, "lock_cell");
+        assert.equal(isCurrent?.(), false);
+        checked = true;
+        return { applied: false, skipped: "check_expired" };
+      });
+      for (const m of [2, 2.5, 3]) await fx.at(m, "");
+      assert.equal(checked, true);
+      assert.equal(fx.heal.lockDeadlineMs, T0 + 6.1 * MIN);
+      assert.deepEqual(fx.codes(), []);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("keeps a lock on an intentional flight-mode disconnect without making a network request", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      fx.setClock(T0 + 3 * MIN);
+      await fx.heal.ingestTelemetry({ ...sample(T0 + 3 * MIN, "902"), status: { ...emptyRouterStatus(), airplaneMode: true } });
+      assert.equal(fx.heal.lockDeadlineMs, null);
+      assert.deepEqual(fx.calls, { rollback: 0, reconnect: 0 });
+      assert.equal(p.targets.length, 0);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("an expired decision needs new evidence, and a long gap cannot keep pause blocked forever", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      fx.rollbackPlan.push(async () => ({ applied: false, skipped: "check_expired" }));
+      for (const m of [2, 2.5, 3]) await fx.at(m, "");
+      assert.equal(fx.calls.rollback, 1);
+      assert.notEqual(fx.heal.pauseBlock(), null);
+      await fx.at(3.5, "");
+      assert.equal(fx.calls.rollback, 1);
+      assert.equal(fx.heal.status().lockRollback.watch?.probe?.failures, 1);
+      await fx.at(64, "");
+      assert.equal(fx.heal.pauseBlock(), null);
+      assert.deepEqual(fx.codes(), ["LOCK_ROLLBACK_FAILED"]);
+      assert.equal(fx.calls.rollback, 1);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not probe for a settings watch, a manual disconnect, or a connected router rejected by the custom monitor", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, internetDown: () => true, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.heal.guardLinkChange({ kind: "sim_slot", appliedAtMs: T0, change: null });
+      await fx.at(0, "");
+      await fx.at(1, "902");
+      fx.lockAt(2);
+      const off = sample(T0 + 3 * MIN, "902");
+      fx.setClock(off.capturedAtMs);
+      await fx.heal.ingestTelemetry({ ...off, status: { ...emptyRouterStatus(), airplaneMode: true } });
+      await fx.at(5, "901");
+      assert.equal(p.targets.length, 0);
+      assert.equal(fx.calls.rollback, 1, "the pre-existing custom signal remains in charge when connected");
+    } finally { await fx.cleanup(); }
+  });
+});

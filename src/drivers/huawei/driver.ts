@@ -527,13 +527,11 @@ export class HilinkRouterSession implements RouterSession {
     // A lock queued before this rollback may have just replaced the one it was meant for
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
     const { restore } = request;
-    if (write.generic) {
-      const skipped = await readWanRepairBlockerTolerant(this.#session);
-      if (skipped) return { outcome: { applied: false, skipped }, restored: false };
-      return { outcome: { applied: true, lockState: await this.#genericRollback(request, write) }, restored: restore !== undefined };
-    }
-    const skipped = await readWanRepairBlocker(this.#session);
-    return { outcome: skipped ? { applied: false, skipped } : { applied: true, lockState: await unlockAllRfLocks(this.#session, this.#modeKeep()) }, restored: false };
+    const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session) : await readWanRepairBlocker(this.#session);
+    if (skipped) return { outcome: { applied: false, skipped }, restored: false };
+    if (request.checkCurrent?.() === false) return { outcome: { applied: false, skipped: "check_expired" }, restored: false };
+    if (write.generic) return { outcome: { applied: true, lockState: await this.#genericRollback(request, write) }, restored: restore !== undefined };
+    return { outcome: { applied: true, lockState: await unlockAllRfLocks(this.#session, this.#modeKeep()) }, restored: false };
   }
 
   /**
