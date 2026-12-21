@@ -134,12 +134,18 @@ function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolea
 
 /** Compare only what the driver reads as a configured lock. Serving cells and
  * missing fields alone say nothing about whether someone edited the lock. */
-export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null): boolean {
+export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null, watched?: RollbackRequest["guardedCells"]): boolean {
   if (!current) return false;
   const target = lock.cellLock;
-  // Some band restores and the fallback unlock clear both RATs. An additional
-  // cell lock is not part of this request, even if its other settings match.
-  if ((current.lteCell?.locked && target?.rat !== "LTE") || (current.nrCell?.locked && target?.rat !== "NR")) return true;
+  // Some restores clear both RATs. An additional lock has to match a
+  // complete target from this same watch, including every candidate.
+  for (const rat of ["LTE", "NR"] as const) {
+    const cell = rat === "LTE" ? current.lteCell : current.nrCell;
+    if (!cell?.locked || target?.rat === rat) continue;
+    const prior = watched?.[rat];
+    if (prior?.rat !== rat || (prior.more !== undefined && (!Array.isArray(prior.more) || prior.more.some(c => !c)))) return true;
+    if (sameCells([prior, ...(prior.more ?? [])], [cell, ...(cell.others ?? [])]) !== true) return true;
+  }
   if (bandsEdited(lock, current)) return true;
   if (target) {
     const cell = target.rat === "LTE" ? current.lteCell : current.nrCell;

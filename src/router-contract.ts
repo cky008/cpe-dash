@@ -1,5 +1,5 @@
 import type { FiveGOption, NetworkMode } from "./cellular.ts";
-import type { GlobalTelemetrySnapshot, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
+import type { GlobalTelemetrySnapshot, GuardedCells, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
 import type { WriteFeature } from "./features.ts";
 import type { WriteCheck } from "./device-access.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
@@ -131,6 +131,7 @@ export interface SavedBandSetting {
 }
 
 export interface RollbackRequest {
+  guardedCells?: GuardedCells;
   /** Only independent connectivity evidence can substitute for an unsupported router WAN read. */
   hostChecked?: true;
   /** The watch, its settings and any host evidence must still be current at the first write. */

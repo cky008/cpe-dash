@@ -8,6 +8,7 @@ import type {
   GlobalTelemetrySnapshot,
   NeighborScanSnapshot,
   PersistedLockState,
+  GuardedCells,
   RouterSettingsSnapshot,
   TerminalTopologySnapshot,
 } from "./cpe-domain.ts";
@@ -114,6 +115,7 @@ export interface SelfHealTarget {
 }
 
 export interface SelfHealLockWatchState {
+  guardedCells?: GuardedCells;
   lockUpdatedAtIso: string;
   settled: boolean;
   /**

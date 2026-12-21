@@ -496,7 +496,7 @@ export class DriverRouterSession implements RouterSession {
     if (await this.#session.data?.enabled() === false) return { outcome: { applied: false, skipped: "mobile_data_off" }, restored: restoring };
     return await checkedRollback(request, write.check, async () => {
       const current = await this.#session.lockState().catch(() => null);
-      if (changedDriverLock(request.currentLock(), current)) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
+      if (changedDriverLock(request.currentLock(), current, request.guardedCells)) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
       if (saved) {
         try {
           await this.#session.setBandLock(saved, write.check);

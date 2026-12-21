@@ -392,7 +392,7 @@ export class WanSelfHeal {
       const merged = bothBands || open.kind !== kind ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, change.cell ? change.lock.cellLock : null);
       return;
     }
     if (change.widensOnly) return;
@@ -753,7 +753,7 @@ export class WanSelfHeal {
       upSinceMs: null,
       retryAtMs: 0,
       failures: 0,
-    });
+    }, kind === "cell" ? lock.cellLock : null);
   }
 
   /**
@@ -797,7 +797,7 @@ export class WanSelfHeal {
    * Open, replace or end the lock watch, and record it in state.json at once (it changes once or
    * twice per lock), so a restart picks it up where it was.
    */
-  #setWatch(next: LockWatch | null): void {
+  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null): void {
     this.#resetLockProbe();
     const ended = this.#lockWatch;
     this.#lockWatch = next;
@@ -807,6 +807,15 @@ export class WanSelfHeal {
         ? { lockUpdatedAtIso: ended.lockUpdatedAtIso, settled: true }
         : null;
     const stored = this.scheduler.stateStore.getState().selfHealLockWatch;
+    if (record?.guard) {
+      // Only carry targets from the same unproven watch, never cells that
+      // happened to be present on the other radio when this watch began.
+      const prior = stored?.guard === true && stored.settled === false &&
+        (stored.lockUpdatedAtIso === ended?.lockUpdatedAtIso || stored.lockUpdatedAtIso === record.lockUpdatedAtIso)
+        ? stored.guardedCells : undefined;
+      if (cell) record.guardedCells = { ...prior, [cell.rat]: cell };
+      else if (prior) record.guardedCells = prior;
+    }
     if (record === null || sameWatchRecord(stored, record)) return;
     this.scheduler.stateStore.update({ selfHealLockWatch: record });
     void this.scheduler.stateStore.flushAsync().catch(() => undefined);
@@ -1088,6 +1097,7 @@ function sameWatchRecord(stored: SelfHealLockWatchState | null, next: SelfHealLo
     (stored.restoreLteMask ?? null) === (next.restoreLteMask ?? null) &&
     stored.restoreNrMask === next.restoreNrMask &&
     stored.restoreNetworkMode === next.restoreNetworkMode &&
+    stored.guardedCells === next.guardedCells &&
     stored.kind === next.kind
   );
 }

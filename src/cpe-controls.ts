@@ -204,8 +204,11 @@ export class CpeControlService {
   async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell", checkCurrent?: () => boolean, hostChecked = false): Promise<WanRepairOutcome> {
     // What a rollback that failed part-way left on the router, as it told us
     const undone: { left: PersistedLockState | null } = { left: null };
+    const watch = this.stateStore.getState().selfHealLockWatch;
+    const guardedCells = watch?.guard === true && watch.settled === false && watch.lockUpdatedAtIso === lockUpdatedAtIso ? watch.guardedCells : undefined;
     const request: RollbackRequest = {
       lockUpdatedAtIso,
+      ...(guardedCells ? { guardedCells } : {}),
       restore,
       ...(kind ? { kind } : {}),
       ...(checkCurrent ? { checkCurrent } : {}),

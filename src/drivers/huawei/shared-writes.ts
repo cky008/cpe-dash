@@ -1,5 +1,5 @@
 import net from "node:net";
-import { type AntennaModeName, type CellLockCommand, CpeControlValidationError, type PersistedLockState, type SecurityUpdateCommand, validateSecurityUpdateCommand } from "../../cpe-domain.ts";
+import { type AntennaModeName, type CellLockCommand, type GuardedCells, CpeControlValidationError, type PersistedLockState, type SecurityUpdateCommand, validateSecurityUpdateCommand } from "../../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { buildXmlRequest, getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
@@ -94,7 +94,7 @@ async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqSta
 
 /** Before a multi-part rollback, check the router's reported target before touching
  * either side. An unsupported or unparseable setting is not evidence of a change. */
-export async function changedLockFreq(session: EphemeralCpeSession, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean): Promise<boolean> {
+export async function changedLockFreq(session: EphemeralCpeSession, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells): Promise<boolean> {
   const state = await lockFreqOrNull(session);
   if (!state) return false;
   const changed = (side: LockFreqSide | null, expected: number[]) => {
@@ -106,11 +106,15 @@ export async function changedLockFreq(session: EphemeralCpeSession, lock: Persis
   };
   const target = lock.cellLock;
   if (target) {
-    const other = target.rat === "LTE" ? state.nr : state.lte;
-    if (other?.mode === 1 || other?.mode === 2) return true;
-    // A band lock can leave a cell on the opposite RAT intact. In that case the
-    // persisted mode is still cell_lock, even though rollback replaces the bands.
-    if (restoringBands) {
+    const rat = target.rat === "LTE" ? "NR" : "LTE";
+    const other = rat === "NR" ? state.nr : state.lte;
+    if (other?.mode === 1 || other?.mode === 2) {
+      const prior = watched?.[rat];
+      const entry = other.entries[0];
+      if (prior?.rat !== rat || prior.more?.length || other.entries.length !== 1 || !entry ||
+          prior.band !== entry.band || prior.arfcn !== entry.freq || other.mode !== (prior.pci === null ? 1 : 2) ||
+          (prior.pci !== null && prior.pci !== entry.pci)) return true;
+    } else if (restoringBands) {
       const edited = target.rat === "LTE" ? changed(state.nr, lock.nrBands)
         : changed(state.lte, lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : []);
       if (edited) return true;

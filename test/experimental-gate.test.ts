@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
+import { WanSelfHeal } from "../src/self-heal.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../src/cpe-domain.ts";
@@ -344,6 +345,26 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       cpe.settings.netMode.LTEBand = "7fffffffffffffff";
       assert.ok((await undo()).applied);
     } finally { await fx.cleanup(); }
+  });
+
+  it("recognizes the NR cell it set just before an LTE cell in the same watch", async () => {
+    const { cpe, fx } = await h165();
+    const { scheduler, monitor, controls } = fx.core;
+    const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0 });
+    controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+    try {
+      await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      const undo = () => controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true);
+      cpe.settings.lockFreq.nr = { mode: 2, entries: [{ band: 78, freq: 650000, pci: 211 }] };
+      assert.deepEqual(await undo(), { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(posts(cpe), sent);
+      cpe.settings.lockFreq.nr = { mode: 2, entries: [{ band: 78, freq: 650000, pci: 142 }] };
+      assert.ok((await undo()).applied);
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], [0, 0]);
+    } finally { await heal.stop(); await fx.cleanup(); }
   });
 
   it("keeps a new channel or cell on the opposite RAT during cell rollback", async () => {

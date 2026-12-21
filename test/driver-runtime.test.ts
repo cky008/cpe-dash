@@ -884,6 +884,64 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  it("rolls back both Quectel cell targets from one watch, in either order, unless another owner changed one", async () => {
+    const lte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] } as const;
+    const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+    for (const firstNr of [true, false]) {
+      for (const edit of [false, true]) {
+        const fx = runtimeFixture();
+        try {
+          const net = safetyNet(fx);
+          await fx.core.controls.lockCell(firstNr ? nr : lte);
+          const lock = await fx.core.controls.lockCell(firstNr ? lte : nr);
+          if (edit && firstNr) fx.state.lock5g = "211,650000,30,78";
+          if (edit && !firstNr) fx.state.lock4g = "2,1850,211,300,211";
+          const before = [fx.state.lock4g, fx.state.lock5g];
+          await net.downAfter(lock, 3);
+          assert.deepEqual([fx.state.lock4g, fx.state.lock5g], edit ? before : ["0", "0"]);
+          assert.equal(!!net.rolledBack(), !edit);
+        } finally { await fx.cleanup(); }
+      }
+    }
+  });
+
+  it("never adopts an existing lock as a second target from this watch", async () => {
+    const fx = runtimeFixture();
+    try {
+      const net = safetyNet(fx);
+      fx.state.lock5g = "142,650000,30,78";
+      const lock = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      await net.downAfter(lock, 3);
+      assert.deepEqual([fx.state.lock4g, fx.state.lock5g], ["1,1850,211", "142,650000,30,78"]);
+      assert.equal(net.rolledBack(), "");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("resumes a paired cell rollback across a restart", async () => {
+    const dir = tempDir("fengsui-paired-");
+    let fx = runtimeFixture({ dir });
+    let clock = Date.now();
+    const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+      lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+    let heal = recovery();
+    try {
+      fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const lock = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      const { lock4g, lock5g } = fx.state;
+      await fx.cleanup(true);
+      fx = runtimeFixture({ dir });
+      Object.assign(fx.state, { lock4g, lock5g, serving: "none" });
+      const snap = await fx.core.monitor.refreshTelemetry();
+      assert.ok(snap);
+      heal = recovery();
+      heal.start();
+      clock = Date.parse(lock.updatedAtIso) + 3 * 60_000;
+      await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+      assert.deepEqual([fx.state.lock4g, fx.state.lock5g], ["0", "0"]);
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
   it("disarms a persisted rollback before probing the same model at a different origin", async () => {
     const dir = tempDir("fengsui-change-origin-");
     let fx = runtimeFixture({ dir });
