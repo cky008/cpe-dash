@@ -1942,6 +1942,97 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  for (const first of ["topology", "accessControl"] as const) {
+    it(`invalidates stale settings on the first new ${first} after resuming the router`, async () => {
+      const { stack, close } = await startAccessStack({}, true);
+      try {
+        const previous = await stack.monitor.refreshSettings({ ignoreCooldown: true });
+        assert.ok(previous?.routerRevision);
+        stack.scheduler.pauseConnection(15);
+        stack.scheduler.resumeConnection();
+        assert.ok(await stack.monitor.identifyDevice());
+        const options = { ignoreCooldown: true };
+        const fresh = first === "topology" ? await stack.monitor.refreshTopology(options) : await stack.monitor.refreshAccessControl(options);
+        assert.ok(fresh?.routerRevision);
+        assert.notEqual(fresh.routerRevision, previous.routerRevision);
+        assert.equal(stack.monitor.getCachedSettings(), null);
+        // A second pause or a busy router must not reissue the preceding observation.
+        stack.scheduler.pauseConnection(15);
+        const other = first === "topology"
+          ? await stack.monitor.refreshAccessControl() ?? stack.monitor.getCachedAccessControl()
+          : await stack.monitor.refreshTopology() ?? stack.monitor.getCachedTopology();
+        assert.equal(other, null);
+        assert.equal(first === "topology" ? stack.monitor.getCachedTopology() : stack.monitor.getCachedAccessControl(), fresh);
+        stack.scheduler.resumeConnection();
+        assert.ok(await stack.monitor.identifyDevice());
+        const updated = await stack.monitor.refreshSettings(options);
+        assert.ok(updated?.routerRevision);
+        assert.notEqual(updated.routerRevision, fresh.routerRevision);
+        assert.equal(stack.monitor.getCachedTopology(), null);
+        // Identification can already have caught up the access list.
+        const list = stack.monitor.getCachedAccessControl();
+        if (list) assert.equal(list.routerRevision, updated.routerRevision);
+      } finally { await close(); }
+    });
+  }
+
+  for (const key of ["upnp", "macFilter", "newer"] as const) {
+    it(`publishes a settings invalidation after failed switch readback without discarding a newer snapshot (${key})`, async () => {
+      const { stack, close } = await startAccessStack({}, true);
+      const refresh = stack.monitor.refreshSettings;
+      const invalidations: unknown[] = [];
+      stack.monitor.on("settings:invalidated", data => invalidations.push(data));
+      try {
+        const old = await stack.monitor.refreshSettings({ ignoreCooldown: true });
+        assert.ok(old);
+        stack.monitor.refreshSettings = async () => {
+          if (key === "newer") assert.ok(await refresh.call(stack.monitor, { ignoreCooldown: true }));
+          throw new Error("read failed");
+        };
+        const settings = await stack.controls.setSecuritySwitches(key === "macFilter"
+          ? { firewall: { macFilterSwitch: true } } : { upnpEnabled: !old.upnpEnabled });
+        assert.equal(settings, null);
+        assert.deepEqual(invalidations, key === "newer" ? [] : [{}]);
+        if (key === "newer") {
+          // The synthetic router has a fixed UPnP response. The later
+          // observation is authoritative even when the value is unchanged.
+          assert.ok(stack.monitor.getCachedSettings());
+          assert.notEqual(stack.monitor.getCachedSettings(), old);
+        }
+        else assert.equal(stack.monitor.getCachedSettings(), null);
+      } finally { stack.monitor.refreshSettings = refresh; await close(); }
+    });
+  }
+
+  for (const result of ["read", "empty", "error"] as const) {
+    it(`does not leave the old firewall switch in the access cache after a settings ${result}`, async () => {
+      const { stack, cpe, close } = await startAccessStack({}, true);
+      const refresh = stack.monitor.refreshSettings;
+      try {
+        cpe.router.firewall.macFilter = 0;
+        await stack.monitor.refreshSettings({ ignoreCooldown: true });
+        await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+        assert.equal(stack.monitor.getCachedAccessControl()?.firewallMacFilter?.macFilterSwitch, false);
+        if (result === "read") {
+          cpe.router.firewall.macFilter = 1;
+          await stack.monitor.refreshSettings({ ignoreCooldown: true });
+          assert.equal(stack.monitor.getCachedAccessControl()?.firewallMacFilter?.macFilterSwitch, true);
+        } else {
+          stack.monitor.refreshSettings = async () => {
+            if (result === "error") throw new Error("read failed");
+            return null;
+          };
+          const before = cpe.stats.writes.length;
+          assert.equal(await stack.controls.setSecuritySwitches({ firewall: { macFilterSwitch: true } }), null);
+          assert.equal(cpe.stats.writes.length, before + 1);
+          assert.equal(cpe.router.firewall.macFilter, 1);
+          assert.equal(stack.monitor.getCachedSettings(), null);
+          assert.equal(stack.monitor.getCachedAccessControl()?.firewallMacFilter, null);
+        }
+      } finally { stack.monitor.refreshSettings = refresh; await close(); }
+    });
+  }
+
   it("will not activate hidden or unavailable lists through the main switch in a combined write", async () => {
     const { cpe, stack, close } = await startAccessStack({}, true, p => {
       if (p === "/config/global/config.xml") return { body: "<config><advanceset><security><sipalgsettings>sipalgsettings</sipalgsettings><urlfilter>0</urlfilter></security></advanceset></config>" };

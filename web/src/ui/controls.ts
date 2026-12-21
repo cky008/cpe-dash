@@ -12,6 +12,7 @@ import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
 import { lockRollbackNote, selfHealRows } from "../core/self-heal-view.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
+import { settingsReply } from "./access-result.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "./health-card.ts";
@@ -283,11 +284,10 @@ export function mountControls(ctx: AppContext): { open(): void } {
         if (!currentRouter()) return;
         if (mayHaveApplied && err instanceof ApiError && err.kind === "upstream") {
           fail(err, true);
+          const accept = settingsReply(ctx, true);
           void ctx.api
             .refreshSettings()
-            .then((res) => {
-              if (currentRouter(res.settings)) ctx.store.update({ settings: res.settings, scheduler: res.schedulerStatus }, ["settings", "scheduler"]);
-            })
+            .then(res => accept(res.settings, undefined, res.schedulerStatus))
             .catch(() => undefined);
           return;
         }
@@ -581,7 +581,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     return [cellularHost];
   };
 
-  const render = (): void => {
+  const render = (opening = false): void => {
     const { settings, lockState, lockVerification, avoidance, scheduler } = ctx.store.state;
     const noSettings = settings === null;
 
@@ -636,19 +636,18 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
 
     // A read: offered while writes are refused too
-    const securityRouter = sameRouter(ctx);
+    const accept = settingsReply(ctx);
     const readBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { allowWhenBlocked: "" } }, icon("refresh"), ctx.t("ctl.settings_read"));
-    readBtn.addEventListener("click", () =>
-      runBusy(readBtn, async () => {
-        try {
-          const currentRouter = sameRouter(ctx);
-          const res = await ctx.api.refreshSettings();
-          if (currentRouter(res.settings)) ctx.store.update({ settings: res.settings, scheduler: res.schedulerStatus }, ["settings", "scheduler"]);
-        } catch (err) {
-          fail(err);
-        }
-      })
-    );
+    const readSettings = () => runBusy(readBtn, async () => {
+      try {
+        const acceptRead = settingsReply(ctx, true);
+        const res = await ctx.api.refreshSettings();
+        await acceptRead(res.settings, undefined, res.schedulerStatus);
+      } catch (err) {
+        fail(err);
+      }
+    });
+    readBtn.addEventListener("click", readSettings);
 
     // Whether antennas are plugged in is the H168-383's to say: another model's answer carries no such state
     const insertKnown = unverifiedModel(scheduler) === null;
@@ -685,7 +684,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             input,
             async () => {
               const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, dmz: { enabled: next, ...(ip ? { ipAddress: ip } : {}) } });
-              if (res.settings && securityRouter(res.settings)) ctx.store.update({ settings: res.settings }, ["settings"]);
+              await accept(res.settings);
             },
             true
           );
@@ -726,7 +725,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 input,
                 async () => {
                   const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, upnpEnabled: next });
-                  if (res.settings && securityRouter(res.settings)) ctx.store.update({ settings: res.settings }, ["settings"]);
+                  await accept(res.settings);
                 },
                 true
               );
@@ -758,18 +757,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                   input,
                   async () => {
                     const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, firewall: { [key]: next } });
-                    if (!res.settings || !securityRouter(res.settings)) return;
-                    ctx.store.update({ settings: res.settings }, ["settings"]);
-                    if (key !== "mainSwitch" && key !== "macFilterSwitch") return;
-                    // The write already refreshed the list on the server. With
-                    // a disconnected event stream fetch just that cached copy.
-                    const list = ctx.store.state.accessControl?.firewallMacFilter;
-                    if (!list || list[key] === res.settings.firewall[key]) return;
-                    const current = sameRouter(ctx, "accessReply");
-                    const latest = await ctx.api.accessControl().catch(() => null);
-                    if (latest && current(latest.accessControl)) {
-                      ctx.store.update({ accessControl: latest.accessControl, accessGuard: latest.guard }, ["accessControl"]);
-                    }
+                    await accept(res.settings, key);
                   },
                   true
                 );
@@ -1016,6 +1004,9 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
     const scroller = dialog.querySelector<HTMLElement>("[data-scroll]");
     if (scroller && scrolledTo > 0) scroller.scrollTop = scrolledTo;
+    // A scan after a pause may have retired the previous connection's
+    // switches. Read them once on demand, never on a background redraw.
+    if (opening && !block && noSettings && !settingsGone && readBtn.isConnected) readSettings();
     // A write the daemon would refuse is not offered: no confirmation gone through for nothing
     if (block) {
       for (const el of dialog.querySelectorAll<HTMLButtonElement | HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("[data-scroll] button, [data-scroll] input, [data-scroll] select, [data-scroll] textarea")) {
@@ -1041,7 +1032,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
   return {
     open: () => {
       syncSelectionFromLock();
-      render();
+      render(true);
       dialog.showModal();
     },
   };

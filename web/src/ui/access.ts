@@ -19,7 +19,7 @@ import { canWrite, firewallEditor, unconfirmedWrite } from "../core/device-acces
 import type { TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
-import { applied, finishFirewallChange, texts } from "./access-result.ts";
+import { applied, finishFirewallChange, settingsReply, texts } from "./access-result.ts";
 import { maskValue } from "../core/privacy.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
@@ -234,8 +234,8 @@ export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEnt
 export const topologyAccess = {
   status(ctx: AppContext): HTMLElement | null {
     const f = ctx.store.state.accessControl?.firewallMacFilter;
-    if (!f || !firewallAvailable(ctx) || enforcement(ctx) === "on") return null;
-    const label = f.mainSwitch === false ? (f.macFilterSwitch === false ? "fw_both_off" : "fw_main_off")
+    if (f === undefined || !firewallAvailable(ctx) || enforcement(ctx) === "on") return null;
+    const label = !f ? "fw_unknown" : f.mainSwitch === false ? (f.macFilterSwitch === false ? "fw_both_off" : "fw_main_off")
       : f.macFilterSwitch === false ? "fw_mac_off" : "fw_unknown";
     return h("p", { class: "text-xs muted", data: { firewallStatus: "" } }, texts(ctx)(label));
   },
@@ -515,20 +515,14 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       const title = t(key === "mainSwitch" ? "fw_enable" : "fw_switch");
       const button = h("button", { class: "btn btn-sm rounded-lg", attrs: { type: "button" }, data: { enable: key } }, title);
       button.addEventListener("click", () => runBusy(button, async () => {
-        const currentRouter = sameRouter(ctx);
+        const accept = settingsReply(ctx);
         const body = [t("fw_switch_note"), ...firewallImpact(ctx, f), t("fw_warn")];
         if (unconfirmedWrite(ctx.store.state.scheduler, ["securitySwitches"])) body.push(ctx.t("ctl.experimental_note"));
         if (!await ctx.confirm({ title, body, confirmLabel: title, tone: "warning" })) return;
         try {
           const res = await ctx.api.security({ expectedRouter: ac.routerRevision, expectedRevision: f.revision, firewall: { [key]: true } });
-          if (!currentRouter(res.settings)) return;
-          if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
-          // The switch write refreshes the affected list and its revision.
-          const currentLists = sameRouter(ctx, "accessReply");
-          const latest = await ctx.api.accessControl();
-          if (!currentLists(latest.accessControl)) return;
-          ctx.store.update({ accessControl: latest.accessControl, accessGuard: latest.guard }, ["accessControl"]);
-          if (!latest.accessControl?.firewallMacFilter?.[key]) ctx.toast(t("fw_unverified"), "error");
+          await accept(res.settings, key);
+          if (ctx.store.state.accessControl?.firewallMacFilter?.[key] === false) ctx.toast(t("fw_unverified"), "error");
         } catch (err) { ctx.toast(describe(ctx, err), "error"); }
       }));
       switches.append(button);
@@ -812,7 +806,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     );
   };
 
-  const render = (): void => {
+  const render = (): HTMLButtonElement => {
     // Drop a draft before drawing a different table, including after a router switch.
     // A new focus key prevents mount from copying an old focused input back into it.
     const ac = ctx.store.state.accessControl;
@@ -850,6 +844,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       ),
       modalBackdrop(ctx.t("common.close"))
     );
+    return refreshBtn;
   };
 
   ctx.store.subscribe(["accessControl", "topology"], () => {
@@ -868,17 +863,11 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
   });
   return {
     open: () => {
-      render();
+      const button = render();
       dialog.showModal();
-      if (!ctx.store.state.accessControl) {
-        const currentRouter = sameRouter(ctx, "accessReply");
-        void ctx.api
-          .accessControl()
-          .then((res) => {
-            if (currentRouter(res.accessControl)) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
-          })
-          .catch((err: unknown) => ctx.toast(describe(ctx, err), "error"));
-      }
+      // A scan can invalidate the last table before the next slow sweep.
+      // Refresh once when opened instead of re-reading the empty cache.
+      if (!ctx.store.state.accessControl) refresh(button);
     },
   };
 }

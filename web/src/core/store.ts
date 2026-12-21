@@ -29,6 +29,7 @@ export interface LiveSample {
 
 export interface AppState {
   routerEpoch: number;
+  settingsEpoch: number;
   historyRevision: string | null;
   sse: SseStatus;
   scheduler: SchedulerStatusSnapshot | null;
@@ -82,6 +83,7 @@ export function initialState(): AppState {
     sse: { state: "stopped", attempt: 0, nextRetryAtMs: null, downSinceMs: null },
     scheduler: null,
     routerEpoch: 0,
+    settingsEpoch: 0,
     historyRevision: null,
     selfHeal: null,
     avoidance: null,
@@ -144,11 +146,19 @@ export interface Reduction {
   topics: Topic[];
 }
 
-/** No speed frame is sent for a poll missing both directions. Keep that
- * instant on the live chart so its right edge cannot quote an older speed. */
-function rateGap(state: Readonly<AppState>, snapshot: GlobalTelemetrySnapshot | null): LiveSample[] | null {
-  if (!snapshot || (!snapshot.unavailable?.includes("traffic") && snapshot.traffic?.unreportedRates?.length !== 2)) return null;
-  return appendLive(state.live, { tsMs: snapshot.capturedAtMs, downloadBps: null, uploadBps: null });
+/** A reconnect sends the last snapshot without a speed frame. Normal
+ * polls send speed first. Never reinsert the same sample after a clear. */
+function liveFromTelemetry(state: Readonly<AppState>, snapshot: GlobalTelemetrySnapshot | null): LiveSample[] | null {
+  if (!snapshot || !Number.isFinite(snapshot.capturedAtMs)) return null;
+  const tsMs = snapshot.capturedAtMs;
+  const previous = state.live.at(-1)?.tsMs ?? state.telemetry?.capturedAtMs;
+  if (previous != null && previous >= tsMs) return null;
+  const traffic = snapshot.unavailable?.includes("traffic") ? null : snapshot.traffic;
+  return appendLive(state.live, {
+    tsMs,
+    downloadBps: traffic?.unreportedRates?.includes("download") ? null : traffic?.downloadBps ?? null,
+    uploadBps: traffic?.unreportedRates?.includes("upload") ? null : traffic?.uploadBps ?? null,
+  });
 }
 
 /** Fold one SSE frame into state. Side effects (toasts, notifications) stay in the UI layer. */
@@ -157,7 +167,7 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
     case "hello": {
       const d = event.data;
       const missed = state.historyRevision !== null && (!d.historyRevision || state.historyRevision !== d.historyRevision);
-      const live = rateGap(missed ? { ...state, live: [] } : state, d.telemetry) ?? (missed ? [] : null);
+      const live = missed ? [] : liveFromTelemetry(state, d.telemetry);
       return {
         patch: {
           historyRevision: d.historyRevision ?? "",
@@ -186,7 +196,7 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
         topics: ["live"],
       };
     case "telemetry": {
-      const live = rateGap(state, event.data);
+      const live = liveFromTelemetry(state, event.data);
       return { patch: { telemetry: event.data, ...(live && { live }) }, topics: live ? ["telemetry", "live"] : ["telemetry"] };
     }
     case "neighbors":
@@ -195,6 +205,8 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
       return { patch: { topology: event.data }, topics: ["topology"] };
     case "settings":
       return { patch: { settings: event.data }, topics: ["settings"] };
+    case "settings:invalidated":
+      return { patch: { settings: null, settingsEpoch: state.settingsEpoch + 1 }, topics: ["settings"] };
     case "history:changed":
       return {
         patch: { historyRevision: event.data.historyRevision ?? "", ...(event.data.clearLive ? { live: [] } : {}) },
@@ -265,8 +277,45 @@ export class Store {
     return this.#state;
   }
 
+  /** Merge a batch of cached reads once. A push received in flight takes
+   * priority, then the newest capture. Do not mix observation revisions. */
+  loadSnapshots(before: Readonly<AppState>, snapshots: Partial<Pick<AppState, "topology" | "accessControl" | "accessGuard" | "settings" | "lockVerification">>): void {
+    const now = this.#state;
+    if (now.routerEpoch !== before.routerEpoch) return;
+    const fields = ["topology", "accessControl", "settings"] as const;
+    const pushed = fields.find(k => now[k] !== before[k] && now[k]?.routerRevision);
+    const patch = { ...snapshots };
+    for (const field of fields) {
+      if (now[field] !== before[field] || (field === "settings" && now.settingsEpoch !== before.settingsEpoch)) delete patch[field];
+    }
+    const newest = fields.map(k => patch[k]).filter(item => item?.routerRevision)
+      .sort((a, b) => b!.capturedAtMs - a!.capturedAtMs)[0];
+    const revision = pushed ? now[pushed]?.routerRevision : newest?.routerRevision;
+    for (const field of fields) {
+      if (revision && patch[field] && patch[field]?.routerRevision !== revision) delete patch[field];
+    }
+    if (!("accessControl" in patch)) delete patch.accessGuard;
+    if (!("settings" in patch)) delete patch.lockVerification;
+    const topics: Topic[] = fields.filter(k => k in patch);
+    if ("lockVerification" in patch) topics.push("locks");
+    if (topics.length) this.update(patch, topics);
+  }
+
   update(patch: Partial<AppState>, topics: ReadonlyArray<Topic>): void {
     this.#state = { ...this.#state, ...patch };
+    // A settings read is also an observation of the current router.
+    // An earlier device selection must not survive a change of revision.
+    const revision = patch.settings?.routerRevision ?? patch.accessControl?.routerRevision ?? patch.topology?.routerRevision;
+    if (revision) {
+      for (const field of ["settings", "accessControl", "topology"] as const) {
+        const prior = this.#state[field]?.routerRevision;
+        if (prior && prior !== revision) {
+          this.#state[field] = null;
+          if (field !== "settings") this.#state.accessGuard = null;
+          topics = [...topics, field];
+        }
+      }
+    }
     // A missed change event or a late HTTP reply must not pair one router's
     // device picker with a list the next router will accept.
     const { topology, accessControl } = this.#state;
@@ -277,6 +326,24 @@ export class Store {
         topics = [...topics, "topology"];
       } else {
         this.#state.accessControl = null;
+        topics = [...topics, "accessControl"];
+      }
+    }
+    const settings = this.#state.settings;
+    const table = accessControl?.firewallMacFilter;
+    if ((patch.settings || patch.accessControl) && settings?.firewall && accessControl && table &&
+        (table.mainSwitch !== settings.firewall.mainSwitch || table.macFilterSwitch !== settings.firewall.macFilterSwitch)) {
+      // A newer reading wins. With no trustworthy switch state leave
+      // the list unavailable until a matching snapshot arrives.
+      if (accessControl.capturedAtMs > settings.capturedAtMs) {
+        // The list has a newer observation of exactly two switches.
+        // Preserve the rest of the settings and their actual sample time.
+        const { mainSwitch, macFilterSwitch } = table;
+        this.#state.settings = mainSwitch === null || macFilterSwitch === null ? null :
+          { ...settings, firewall: { ...settings.firewall, mainSwitch, macFilterSwitch } };
+        topics = [...topics, "settings"];
+      } else {
+        this.#state.accessControl = { ...accessControl, firewallMacFilter: null };
         topics = [...topics, "accessControl"];
       }
     }

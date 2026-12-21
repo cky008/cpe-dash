@@ -1020,6 +1020,7 @@ export interface SseEventPayloads {
   neighbors: NeighborScanSnapshot;
   topology: TerminalTopologySnapshot;
   settings: RouterSettingsSnapshot;
+  "settings:invalidated": Record<string, never>;
   "access-control": AccessControlSnapshot;
   /** The connection or router changed. Discard device lists and settings read from its predecessor. */
   "router:changed": Record<string, never>;

@@ -237,11 +237,11 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       );
     }
     if (neighbors.status === "fulfilled") store.update({ neighbors: neighbors.value.neighbors }, ["neighbors"]);
-    if (topology.status === "fulfilled" && store.state.topology === before.topology) store.update({ topology: topology.value.topology }, ["topology"]);
-    if (access.status === "fulfilled" && store.state.accessControl === before.accessControl) store.update({ accessControl: access.value.accessControl, accessGuard: access.value.guard }, ["accessControl"]);
-    if (settings.status === "fulfilled") {
-      store.update({ settings: settings.value.settings, lockVerification: settings.value.lockVerification }, ["settings", "locks"]);
-    }
+    store.loadSnapshots(before, {
+      ...(topology.status === "fulfilled" && { topology: topology.value.topology }),
+      ...(access.status === "fulfilled" && { accessControl: access.value.accessControl, accessGuard: access.value.guard }),
+      ...(settings.status === "fulfilled" && { settings: settings.value.settings, lockVerification: settings.value.lockVerification }),
+    });
     if (alerts.status === "fulfilled") store.update({ alerts: mergeAlerts(store.state.alerts, alerts.value.alerts) }, ["alerts"]);
   };
 

@@ -21,15 +21,15 @@ const note = (text: string) => h("p", { class: "yr-note" }, text);
 /** A single tab stop per chart. Movement selects only observed values. */
 function pickable(container: HTMLElement, onPick: (button: HTMLButtonElement) => void, stride = 1) {
   let active: HTMLButtonElement | undefined;
-  const choose = (button: HTMLButtonElement) => {
+  const choose = (button: HTMLButtonElement, select = true) => {
     if (active) {
       active.setAttribute("aria-pressed", "false");
       active.tabIndex = -1;
     }
     active = button;
-    button.setAttribute("aria-pressed", "true");
+    button.setAttribute("aria-pressed", String(select));
     button.tabIndex = 0;
-    onPick(button);
+    if (select) onPick(button);
   };
   container.addEventListener("keydown", e => {
     if (e.altKey || e.ctrlKey || e.metaKey || !(e.target instanceof HTMLButtonElement)) return;
@@ -203,6 +203,7 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
   const sync = (date: string | null) => {
     calendar.value = date ?? "";
     if (date) {
+      last = date;
       if (ready) onDate?.(date);
       input.value = date;
       input.removeAttribute("aria-invalid");
@@ -219,8 +220,7 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
   const selection = pickable(dayGrid, button => {
     const i = Number(button.dataset.slot);
     const day = days[i]!;
-    last = day.date;
-    sync(last);
+    sync(day.date);
     const { chart, detail } = hourly(day, t, duration);
     detail.open = showRows;
     mount(body, chart);
@@ -243,7 +243,8 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     // Keep an entry point for keyboard users, but no stale highlight or
     // hourly details for a different date while this field has no match.
     sync(date);
-    dayGrid.querySelector("[data-slot][aria-pressed=true]")?.setAttribute("aria-pressed", "false");
+    const nearby = available.get(previous >= 0 ? previous : following >= 0 ? following : 0);
+    if (nearby) selection.choose(nearby, false);
     mount(body, h("div", { class: "yr-intraday" },
       h("p", { class: "yr-note", attrs: { role: "status" } }, date ? t("date_missing", { date }) : hint)));
     mount(rowsByHour);

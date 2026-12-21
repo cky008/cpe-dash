@@ -320,6 +320,29 @@ export class CpeMonitor extends EventEmitter {
     return this.stateStore.getState().latestSettings;
   }
 
+  /** A failed secondary read must invalidate the old switches everywhere.
+   * Keep a newer snapshot if another request has already supplied one. */
+  invalidateSettings(expected: RouterSettingsSnapshot | null): void {
+    if (this.getCachedSettings() !== expected) return;
+    this.stateStore.update({ latestSettings: null });
+    this.#safeEmit("settings:invalidated", {});
+  }
+
+  /** A skipped sweep may return a cached result. Once a new observation
+   * arrives, no fallback on another section can refer to the previous one.
+   * Keep the local audit trail, never the old router's editable lists. */
+  #alignObservation(revision: string | undefined, source: "settings" | "access" | "topology"): void {
+    if (!revision) return;
+    const { latestSettings, latestTopology, latestAccessControl } = this.stateStore.getState();
+    if (source !== "settings" && latestSettings && latestSettings.routerRevision !== revision) this.invalidateSettings(latestSettings);
+    if (source !== "topology" && latestTopology && latestTopology.routerRevision !== revision) this.stateStore.update({ latestTopology: null });
+    if (source !== "access" && latestAccessControl && latestAccessControl.routerRevision !== revision) {
+      const { firewallHistory, firewallNotes } = latestAccessControl;
+      this.stateStore.update({ latestAccessControl: null, pendingFirewall: firewallHistory
+        ? { firewallHistory, ...(firewallNotes && { firewallNotes }) } : null });
+    }
+  }
+
   getCachedAccessControl(): AccessControlSnapshot | null {
     return this.stateStore.getState().latestAccessControl;
   }
@@ -459,6 +482,7 @@ export class CpeMonitor extends EventEmitter {
       },
       () => this.#backend.readTopology({ ignoreCooldown: opts.ignoreCooldown }),
       (snap) => {
+        this.#alignObservation(snap.routerRevision, "topology");
         this.stateStore.update({ latestTopology: snap });
         this.timeseries.journal.topology(snap, this.neighborScanIntervalMs);
         this.#safeEmit("topology", snap);
@@ -475,9 +499,20 @@ export class CpeMonitor extends EventEmitter {
         this.#inflightSettings = p;
       },
       () => this.#backend.readSettings({ ignoreCooldown: opts.ignoreCooldown }),
-      (snap) => {
+      async (snap) => {
+        this.#alignObservation(snap.routerRevision, "settings");
         this.stateStore.update({ latestSettings: snap });
         this.#safeEmit("settings", snap);
+        // A manual read can discover a change made on the router as well.
+        // The list revision covers these switches, so never patch an old
+        // revision with new switch values.
+        const cached = this.getCachedAccessControl()?.firewallMacFilter;
+        if (cached && (cached.mainSwitch !== snap.firewall.mainSwitch || cached.macFilterSwitch !== snap.firewall.macFilterSwitch)) {
+          const latest = await this.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
+          if (!latest && this.getCachedAccessControl()?.firewallMacFilter === cached) {
+            this.patchCachedAccessControl({ firewallMacFilter: null });
+          }
+        }
       }
     );
   }
@@ -503,6 +538,7 @@ export class CpeMonitor extends EventEmitter {
         return { ...snap, firewallHistory: journal.firewallHistory, firewallNotes: firewallNotes(table, journal) };
       },
       (snap) => {
+        this.#alignObservation(snap.routerRevision, "access");
         this.stateStore.update({ latestAccessControl: snap, pendingFirewall: null });
         this.#safeEmit("access-control", snap);
       }
@@ -602,15 +638,15 @@ export class CpeMonitor extends EventEmitter {
     setInflight: (promise: Promise<T | null> | null) => void,
     /** One read session through the scheduler; `null`: nothing to keep (skipped, or a section this model does not provide). */
     read: () => Promise<T | null>,
-    onFresh: (value: T) => void
+    onFresh: (value: T) => void | Promise<void>
   ): Promise<T | null> {
     const inflight = getInflight();
     if (inflight && !opts.ignoreCooldown) return inflight;
 
     const promise: Promise<T | null> = read()
-      .then((value) => {
+      .then(async (value) => {
         if (value === null) return null;
-        onFresh(value);
+        await onFresh(value);
         this.#catchUpIdentification();
         return value;
       })

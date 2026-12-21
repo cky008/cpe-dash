@@ -1,6 +1,6 @@
 import { firewallDenies, type WifiFilterPolicy } from "../../../src/access-state.ts";
 import type { NicknameResult } from "../../../src/device-nickname.ts";
-import type { AccessControlChangeResponse } from "../../../src/api-contract.ts";
+import type { AccessControlChangeResponse, RouterSettingsSnapshot, SchedulerStatusSnapshot } from "../../../src/api-contract.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
 import { sameRouter, type AppContext } from "./context.ts";
@@ -9,6 +9,36 @@ type T = (key: AccessTextKey, params?: MessageParams) => string;
 
 export function texts(ctx: AppContext): T {
   return (key, params) => interpolate(ctx.tr.template(ctx.words.access, key, params), params);
+}
+
+/** Capture before awaiting a settings read or switch confirmation.
+ * The daemon already reread the list. Only fetch its cached copy here
+ * if the event stream missed that update. */
+export function settingsReply(ctx: AppContext, reading = false) {
+  const valid = sameRouter(ctx, reading ? "settings" : "settingsReply");
+  const original = ctx.store.state.accessControl;
+  return async (settings: RouterSettingsSnapshot | null, key?: keyof RouterSettingsSnapshot["firewall"], scheduler?: SchedulerStatusSnapshot) => {
+    if (!valid(settings)) return;
+    const before = ctx.store.state.accessControl;
+    const affected = key === "mainSwitch" || key === "macFilterSwitch";
+    ctx.store.update({ settings, ...(scheduler && { scheduler }) }, scheduler ? ["settings", "scheduler"] : ["settings"]);
+    if (!settings) {
+      if (affected && before && before === original) ctx.store.update({ accessControl: { ...before, firewallMacFilter: null } }, ["accessControl"]);
+      if (!reading) ctx.toast(texts(ctx)("fw_unverified"), "warning");
+      return;
+    }
+    const current = ctx.store.state;
+    if (!current.settings || current.accessControl?.firewallMacFilter || (!before?.firewallMacFilter && !affected)) return;
+    const pending = sameRouter(ctx, "accessReply");
+    const result = await ctx.api.accessControl().catch(() => null);
+    if (ctx.store.state.settings !== settings) return;
+    const latest = result?.accessControl;
+    const table = latest?.firewallMacFilter;
+    if (latest && table && result && pending(latest) && table.mainSwitch === settings.firewall.mainSwitch &&
+        table.macFilterSwitch === settings.firewall.macFilterSwitch) {
+      ctx.store.update({ accessControl: latest, accessGuard: result.guard }, ["accessControl"]);
+    } else if (!ctx.store.state.accessControl?.firewallMacFilter) ctx.toast(texts(ctx)("fw_unknown"), "warning");
+  };
 }
 
 function firewallStatus(ctx: AppContext, res: AccessControlChangeResponse): string {

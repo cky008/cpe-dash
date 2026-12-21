@@ -37,7 +37,7 @@ import { type EventSourceLike, SSE_EVENT_NAMES, SseClient, type SseEvent, type S
 import { accessErrors as enErrors } from "../web/src/i18n/panels-en.ts";
 import { accessErrors as zhErrors } from "../web/src/i18n/panels-zh-CN.ts";
 import { type AppContext, sameRouter } from "../web/src/ui/context.ts";
-import { finishFirewallChange, finishNickname } from "../web/src/ui/access-result.ts";
+import { finishFirewallChange, finishNickname, settingsReply } from "../web/src/ui/access-result.ts";
 import { LIVE_CAPACITY, MAX_ALERTS, Store, appendLive, initialState, mergeAlerts, reduceSseEvent, seedLive, unreadBadgeCount, unseenAlertCount } from "../web/src/core/store.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
@@ -488,7 +488,8 @@ const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve)
 
 describe("web core: SSE reconnect state machine", () => {
   it("lists the 18 contract events and backs off with capped jitter", () => {
-    assert.equal(SSE_EVENT_NAMES.length, 19);
+    assert.equal(SSE_EVENT_NAMES.length, 20);
+    assert.ok(SSE_EVENT_NAMES.includes("settings:invalidated"));
     assert.ok(SSE_EVENT_NAMES.includes("history:changed"));
     assert.ok(SSE_EVENT_NAMES.includes("router:changed"));
     assert.equal(backoffDelayMs(0, () => 0), 500);
@@ -801,6 +802,34 @@ describe("web core: state store and SSE reducer", () => {
     assert.ok(!reconnect("v3").includes("history"));
   });
 
+  for (const omitted of ["upload", "download", "none"]) {
+    it(`advances live rates on reconnect with ${omitted} unreported without resurrecting cleared data`, () => {
+      const s = initialState();
+      s.historyRevision = "a";
+      s.live = [{ tsMs: 1, downloadBps: 8_000, uploadBps: null }];
+      const traffic = { downloadBps: 0, uploadBps: 1_000_000, unreportedRates: omitted === "none" ? [] : [omitted] };
+      const tick = (capturedAtMs: number, version: string) => {
+        const telemetry = { capturedAtMs, traffic } as never;
+        Object.assign(s, reduceSseEvent(s, { name: "hello", data: { historyRevision: version, telemetry } as never }).patch);
+        Object.assign(s, reduceSseEvent(s, { name: "telemetry", data: telemetry }).patch);
+      };
+      const value = { downloadBps: omitted === "download" ? null : 0, uploadBps: omitted === "upload" ? null : 1_000_000 };
+      tick(1_200_001, "a");
+      tick(1_200_001, "a");
+      assert.deepEqual(s.live.at(-1), { ...value, tsMs: 1_200_001 });
+      assert.equal(s.live.length, 2);
+      Object.assign(s, reduceSseEvent(s, { name: "history:changed", data: { clearLive: true, historyRevision: "b" } }).patch);
+      tick(1_200_001, "b");
+      assert.deepEqual(s.live, []);
+      tick(1_205_001, "b");
+      assert.deepEqual(s.live, [{ ...value, tsMs: 1_205_001 }]);
+      tick(1_205_001, "c");
+      assert.deepEqual(s.live, []);
+      tick(1_210_001, "c");
+      assert.deepEqual(s.live, [{ ...value, tsMs: 1_210_001 }]);
+    });
+  }
+
   it("advances the chart through telemetry gaps, including the first frame after reconnect", () => {
     const s = initialState();
     s.live = [{ tsMs: 10, downloadBps: null, uploadBps: 80 }];
@@ -909,7 +938,7 @@ describe("web core: state store and SSE reducer", () => {
     for (const copy of [zhErrors, enErrors]) assert.doesNotMatch(copy.EMPTY_ALLOW_LIST, /Wi.Fi/i);
   });
 
-  for (const section of ["topology", "accessControl"] as const) it(`accepts a new ${section} observation after resuming without accepting stale writes or replies`, () => {
+  for (const section of ["topology", "accessControl", "settings"] as const) it(`accepts a new ${section} observation after resuming without accepting stale writes or replies`, () => {
     const store = new Store();
     const messages: string[] = [];
     const ctx = { store, t: () => "changed", toast: (s: string) => messages.push(s) } as unknown as AppContext;
@@ -934,6 +963,94 @@ describe("web core: state store and SSE reducer", () => {
     assert.ok(!delayed(next));
     assert.equal(messages.at(-1), "changed");
   });
+
+  for (const mode of ["startup", "reconnect", "topology push", "settings push", "cleared"] as const) {
+    it(`applies compatible cached router snapshots together on ${mode}`, () => {
+      const store = new Store();
+      const stamp = (routerRevision: string, capturedAtMs: number) => ({ routerRevision, capturedAtMs }) as never;
+      const old = stamp("a", 10), fresh = stamp("b", 20);
+      if (mode === "reconnect") store.update({ topology: old, settings: old, accessControl: old }, ["topology"]);
+      const before = store.state;
+      const push = stamp("c", 30);
+      if (mode === "topology push") store.update({ topology: push }, ["topology"]);
+      if (mode === "settings push") store.update({ settings: push }, ["settings"]);
+      if (mode === "cleared") store.apply(reduceSseEvent(store.state, { name: "settings:invalidated", data: {} }));
+      store.loadSnapshots(before, {
+        topology: fresh, settings: mode === "cleared" ? fresh : old, accessControl: fresh, accessGuard: {} as never,
+      });
+      const pushed = mode.endsWith("push");
+      assert.equal(store.state.topology, mode === "topology push" ? push : pushed ? null : fresh);
+      assert.equal(store.state.accessControl, pushed ? null : fresh);
+      assert.equal(store.state.settings, mode === "settings push" ? push : null);
+      assert.equal(store.state.accessGuard === null, pushed);
+    });
+  }
+
+  for (const mode of ["upnp", "dmz", "ip", "url", "ping", "read"] as const) {
+    it(`warns after a switch was submitted but settings could not be verified (${mode})`, async () => {
+      const store = new Store();
+      const messages: string[] = [];
+      const ctx = { store, words: { access: {} }, t: (key: string) => key,
+        tr: { template: (_: unknown, key: string) => key }, toast: (s: string) => messages.push(s),
+      } as unknown as AppContext;
+      const initial = { capturedAtMs: 99, routerRevision: "same" } as never;
+      store.update({ settings: initial }, ["settings"]);
+      const check = sameRouter(ctx, "settingsReply");
+      const accept = settingsReply(ctx, mode === "read");
+      assert.ok(SSE_EVENT_NAMES.includes("settings:invalidated"));
+      if (mode !== "read") store.apply(reduceSseEvent(store.state, { name: "settings:invalidated", data: {} }));
+      if (mode !== "read") assert.equal(store.state.settings, null);
+      await accept(null, mode === "ip" ? "ipFilterSwitch" : mode === "url" ? "urlFilterSwitch" : mode === "ping" ? "wanPortPingSwitch" : undefined);
+      assert.deepEqual(messages, mode === "read" ? [] : ["fw_unverified"]);
+      if (mode !== "read") assert.equal(check(initial), false);
+    });
+  }
+
+  it("uses newly read firewall switches without dropping unrelated controls on the same router", () => {
+    const store = new Store();
+    const settings = { routerRevision: "same", capturedAtMs: 1, upnpEnabled: true,
+      firewall: { mainSwitch: true, macFilterSwitch: false, ipFilterSwitch: false } };
+    const accessControl = { routerRevision: "same", capturedAtMs: 2, firewallMacFilter: { mainSwitch: true, macFilterSwitch: true } };
+    store.loadSnapshots(store.state, { settings: settings as never, accessControl: accessControl as never });
+    assert.equal(store.state.settings?.upnpEnabled, true);
+    assert.deepEqual(store.state.settings?.firewall, { mainSwitch: true, macFilterSwitch: true, ipFilterSwitch: false });
+    assert.equal(store.state.accessControl, accessControl);
+    assert.equal(store.state.settings?.capturedAtMs, 1);
+    store.update({ accessControl: { ...accessControl, capturedAtMs: 3, firewallMacFilter: { mainSwitch: null, macFilterSwitch: null } } as never }, ["accessControl"]);
+    assert.equal(store.state.settings, null);
+  });
+
+  for (const mode of ["missing list", "no settings", "different", "stale", "newer", "same time", "newer list", "read"] as const) {
+    it(`keeps the firewall switch and enforcement consistent on a delayed settings reply (${mode})`, async () => {
+      const store = new Store();
+      const messages: string[] = [];
+      const stamp = (capturedAtMs: number) => ({ routerRevision: "same", capturedAtMs });
+      const toggles = (active: boolean) => ({ mainSwitch: true, macFilterSwitch: active });
+      const settings = (t: number, active: boolean) => ({ ...stamp(t), firewall: toggles(active) }) as never;
+      const access = (t: number, active: boolean) => ({ ...stamp(t), firewallMacFilter: toggles(active) }) as never;
+      const publish = (t: number, active: boolean) => {
+        store.update({ settings: settings(t, active) }, ["settings"]);
+        store.update({ accessControl: access(t, active) }, ["accessControl"]);
+      };
+      publish(10, false);
+      const ctx = { store, words: { access: {} }, t: (key: string) => key,
+        tr: { template: (_: unknown, key: string) => key },
+        toast: (s: string) => messages.push(s),
+        api: { accessControl: async () => {
+          if (mode === "missing list") throw new Error("read failed");
+          if (mode === "newer list") publish(30, false);
+          return { accessControl: access(mode === "stale" ? 10 : 20, mode !== "different" && mode !== "stale") };
+        } },
+      } as unknown as AppContext;
+      const accept = settingsReply(ctx, mode === "read");
+      if (mode === "newer" || mode === "same time") publish(mode === "newer" ? 30 : 20, false);
+      await accept(mode === "no settings" ? null : settings(20, true), mode === "read" ? undefined : "macFilterSwitch");
+      const unavailable = ["missing list", "no settings", "different", "stale"].includes(mode);
+      assert.equal(store.state.settings?.firewall.macFilterSwitch, mode === "no settings" ? undefined : unavailable || mode === "read");
+      assert.equal(store.state.accessControl?.firewallMacFilter?.macFilterSwitch, unavailable ? undefined : mode === "read");
+      if (unavailable) assert.ok(messages.length > 0);
+    });
+  }
 
   for (const live of [false, true]) it(`does not suggest retrying a verified nickname when the list cannot refresh (live ${live})`, async () => {
     const store = new Store();

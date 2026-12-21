@@ -242,6 +242,7 @@ curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 | `settings` | 路由器设置读完或改动之后（没有定时推送） |
 | `access-control` | Wi-Fi 和防火墙 MAC 名单、上网时段读完或改动之后 |
 | `history:changed` | 历史设置已保存。记下 `historyRevision`，重新查询图表。clearLive 为真时还要清空已缓存的实时速率 |
+| `settings:invalidated` | 当前路由器设置已无法确认。清空旧设置，等候重新读取。事件数据为空对象 |
 | `router:changed` | 更换连接或路由器，清空之前的设备、访问控制和设置缓存。事件数据为空对象 |
 | `session:pause` | 连接路由器被暂停，或暂停结束（主动恢复或到时间） |
 | `session:avoidance` | 有人登录或退出路由器自己的管理页，烽燧开始或结束让位 |

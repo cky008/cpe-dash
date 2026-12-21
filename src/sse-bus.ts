@@ -12,6 +12,7 @@ export type SseEventName =
   | "neighbors"
   | "topology"
   | "settings"
+  | "settings:invalidated"
   | "access-control"
   | "router:changed"
   | "history:changed"
@@ -152,6 +153,7 @@ export class SseEventBus {
     const onNeighbors = (data: unknown) => this.broadcast("neighbors", data);
     const onTopology = (data: TerminalTopologySnapshot) => this.broadcast("topology", data, redactTopology);
     const onSettings = (data: unknown) => this.broadcast("settings", data);
+    const onStaleSettings = () => this.broadcast("settings:invalidated", {});
     const onHistory = (data: { clearLive: boolean }) => {
       this.#historyRevision = crypto.randomUUID();
       this.broadcast("history:changed", { ...data, historyRevision: this.#historyRevision });
@@ -169,6 +171,7 @@ export class SseEventBus {
     monitor.on("neighbors", onNeighbors);
     monitor.on("topology", onTopology);
     monitor.on("settings", onSettings);
+    monitor.on("settings:invalidated", onStaleSettings);
     monitor.on("access-control", onAccessControl);
     scheduler.on("device:changed", onRouter);
     scheduler.on("connection:changed", onRouter);
@@ -184,6 +187,7 @@ export class SseEventBus {
       monitor.off("neighbors", onNeighbors);
       monitor.off("topology", onTopology);
       monitor.off("settings", onSettings);
+      monitor.off("settings:invalidated", onStaleSettings);
       monitor.off("access-control", onAccessControl);
       scheduler.off("device:changed", onRouter);
       scheduler.off("connection:changed", onRouter);

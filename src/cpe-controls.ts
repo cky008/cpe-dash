@@ -372,13 +372,14 @@ export class CpeControlService {
       this.#listContext("firewall", { expectedRouter, expectedRevision, requesterIp: currentRequesterIp() }));
     if (command.firewall) await this.#accessEdit(false, write);
     else await write();
-    const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });
-    const cached = command.firewall && this.monitor.getCachedAccessControl()?.firewallMacFilter;
-    if (cached && (cached.mainSwitch !== settings?.firewall.mainSwitch || cached.macFilterSwitch !== settings?.firewall.macFilterSwitch)) {
-      // The list revision covers these switches. A patch with the old revision
-      // would refuse the next edit made from an otherwise up-to-date view.
-      const current = await this.monitor.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
-      if (!current && this.monitor.getCachedAccessControl()?.firewallMacFilter === cached) {
+    // The edit already completed. Do not retry it or leave the previous
+    // switches in caches when the separate settings read cannot finish.
+    const before = this.monitor.getCachedSettings();
+    const list = this.monitor.getCachedAccessControl()?.firewallMacFilter;
+    const settings = await this.monitor.refreshSettings({ ignoreCooldown: true }).catch(() => null);
+    if (!settings) {
+      this.monitor.invalidateSettings(before);
+      if (list && command.firewall && this.monitor.getCachedAccessControl()?.firewallMacFilter === list) {
         this.monitor.patchCachedAccessControl({ firewallMacFilter: null });
       }
     }

@@ -30,6 +30,7 @@ export const API_EVENTS: ReadonlyArray<{ readonly name: SseEventName; readonly s
   { name: "settings", summary: { "zh-CN": "路由器设置读完或改动之后（没有定时推送）", en: "The router settings were read or changed (never on a timer)" } },
   { name: "access-control", summary: { "zh-CN": "Wi-Fi 和防火墙 MAC 名单、上网时段读完或改动之后", en: "MAC lists or schedules were read or changed" } },
   { name: "history:changed", summary: { "zh-CN": "历史设置已保存。记下 `historyRevision`，重新查询图表。clearLive 为真时还要清空已缓存的实时速率", en: "History settings were saved. Save `historyRevision` and refresh the charts. When clearLive is true, discard cached live speeds too" } },
+  { name: "settings:invalidated", summary: { "zh-CN": "当前路由器设置已无法确认。清空旧设置，等候重新读取。事件数据为空对象", en: "The current settings could not be confirmed. Discard cached settings until the next successful read. The payload is an empty object" } },
   { name: "router:changed", summary: { "zh-CN": "更换连接或路由器，清空之前的设备、访问控制和设置缓存。事件数据为空对象", en: "The connection or router changed. Discard the previous devices, access lists and settings. The payload is an empty object" } },
   { name: "session:pause", summary: { "zh-CN": "连接路由器被暂停，或暂停结束（主动恢复或到时间）", en: "The connection to the router was paused, or the pause ended (resumed, or its time was up)" } },
   { name: "session:avoidance", summary: { "zh-CN": "有人登录或退出路由器自己的管理页，烽燧开始或结束让位", en: "Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside" } },

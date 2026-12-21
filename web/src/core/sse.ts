@@ -18,6 +18,7 @@ const EVENT_NAME_SET: Readonly<Record<SseEventName, true>> = {
   neighbors: true,
   topology: true,
   settings: true,
+  "settings:invalidated": true,
   "access-control": true,
   "router:changed": true,
   "history:changed": true,

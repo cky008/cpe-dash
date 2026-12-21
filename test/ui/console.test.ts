@@ -948,6 +948,29 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("reads the switches for the new connection when controls reopen after a resumed device scan", async () => {
+    const d = live();
+    await signIn(page, d, DESKTOP);
+    const before = await d.stack.monitor.refreshSettings({ ignoreCooldown: true });
+    assert.ok(before?.routerRevision);
+    d.stack.scheduler.pauseConnection(15);
+    d.stack.scheduler.resumeConnection();
+    await d.stack.monitor.identifyDevice();
+    const current = await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+    assert.ok(current?.routerRevision);
+    assert.notEqual(current.routerRevision, before.routerRevision);
+    await signIn(page, d, DESKTOP);
+    await page.click('[data-action="open-controls"]');
+    await page.waitUntil(isOpen("controlsDialog"), "the controls");
+    await until(() => d.stack.monitor.getCachedSettings()?.routerRevision === current.routerRevision, "current switches");
+    await page.waitUntil(`[...document.querySelectorAll('#controlsDialog label')].some(l => l.textContent.trim().startsWith('UPnP') && l.querySelector('input:enabled'))`, "a usable UPnP switch");
+    await closeDialogs(page);
+    await page.clickText("#topologyCard button", "Access control");
+    await until(() => d.stack.monitor.getCachedAccessControl()?.routerRevision === current.routerRevision, "current device lists");
+    await page.waitUntil(`document.querySelector('#accessDialog select, #accessDialog input') !== null`, "device pickers");
+    await closeDialogs(page);
+  });
+
   it("takes a token it just showed off the page when the settings close, not only off the screen", async () => {
     await signIn(page, live());
     await openSettings(page, "Tokens & AI");
@@ -1335,6 +1358,14 @@ describe("the console in a browser", () => {
         await page.evaluate("history.back(); true");
         await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('${text}')`, "return to usage");
         assert.deepEqual(await picked(), day.endsWith("21") ? Array(4).fill(day) : [day, day, "", ""]);
+        assert.deepEqual(await page.evaluate(`(() => {
+          const field = document.querySelector('${text}');
+          field.focus();
+          field.dispatchEvent(new KeyboardEvent("keydown", {key:"Escape", bubbles:true}));
+          return [field.getAttribute("aria-invalid"), document.querySelector('${date}').value,
+            document.querySelectorAll('#yearDialog [data-chart=days] [data-slot][tabindex="0"]').length,
+            document.querySelectorAll('#yearDialog .yr-picker [data-step]:enabled').length];
+        })()`), [null, day, 1, day.endsWith("21") ? 1 : 2]);
       }
       await page.click('#yearDialog [data-year=archive]');
       await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "story from analysis");

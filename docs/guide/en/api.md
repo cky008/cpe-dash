@@ -242,6 +242,7 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 | `settings` | The router settings were read or changed (never on a timer) |
 | `access-control` | MAC lists or schedules were read or changed |
 | `history:changed` | History settings were saved. Save `historyRevision` and refresh the charts. When clearLive is true, discard cached live speeds too |
+| `settings:invalidated` | The current settings could not be confirmed. Discard cached settings until the next successful read. The payload is an empty object |
 | `router:changed` | The connection or router changed. Discard the previous devices, access lists and settings. The payload is an empty object |
 | `session:pause` | The connection to the router was paused, or the pause ended (resumed, or its time was up) |
 | `session:avoidance` | Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside |
