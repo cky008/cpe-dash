@@ -305,6 +305,31 @@ describe("immutable encrypted history parts", () => {
     }
   });
 
+  it("never publishes invalid dirty rows over the last readable generation", async () => {
+    const filePath = path.join(tempDir("fengsui-dirty-"), "timeseries.json");
+    const cipher = StorageCipher.fromSecret("ts_dirty_key");
+    const open = () => new EncryptedTimeSeriesStore({ filePath, cipher, compression: gzipTimeSeries });
+    const store = open();
+    const ring = ringWith(1);
+    ring.journal.event("reads", NOW);
+    await store.saveSeries(ring, NOW);
+    const prior = fs.readFileSync(filePath, "utf8");
+    const files = fs.readdirSync(path.dirname(filePath));
+    ring.journal.event("reads", NOW);
+    const day = ring.journal.days(NOW)[0]!;
+    day.service!.reads = -1;
+    await assert.rejects(store.saveSeries(ring, NOW), /damaged/);
+    assert.equal(fs.readFileSync(filePath, "utf8"), prior);
+    assert.deepEqual(fs.readdirSync(path.dirname(filePath)), files);
+    const loaded = new TimeSeriesRingBuffer();
+    open().restoreSeries(loaded, null);
+    assert.equal(loaded.journal.days(NOW)[0]?.service?.reads, 1);
+    day.service!.reads = 2;
+    await store.saveSeries(ring, NOW);
+    open().restoreSeries(loaded, null);
+    assert.equal(loaded.journal.days(NOW)[0]?.service?.reads, 2);
+  });
+
   it("changes just the open blocks and reuses the rest even across a restart", async () => {
     const f = setup();
     const ring = ringWith(24);

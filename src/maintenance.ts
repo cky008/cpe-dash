@@ -157,6 +157,7 @@ export function inspectDataFiles(config: DataConfig): DataFileReport[] {
     if (file.path === config.timeseriesFile && indexDamaged) return { ...base, status: "damaged", format };
     const part = parts.get(file.path);
     try {
+      if (file.path === config.stateFile) embeddedHistory(read.data);
       if (part) readHistoryPart(file.path, part, cipher, gzipTimeSeries);
       if (file.path === config.yearReportsFile) verifyYearArchive(read.data, fs.statSync(file.path).size, gzipTimeSeries);
     } catch { return { ...base, status: "damaged", format }; }
@@ -437,6 +438,20 @@ export function backupDataDir(
         throw new Error("Missing history index with parts still on disk. Keep earlier backups and run doctor, or omit --keep.");
       }
       if (!files.length) throw new Error("An empty backup cannot replace earlier backups");
+      const previous = listBackups(outDir);
+      if (previous.length >= opts.keep) {
+        if (previous[opts.keep - 1]! > path.basename(dir)) throw new Error("Check the clock before pruning newer backups.");
+        // A missing archive is not the same as an explicitly emptied one.
+        // Look past intervening partial backups and compare only store names,
+        // never the names of individual parts, which change with each save.
+        const names = new Set(files.map(f => f.name));
+        const missing = dataFiles(config).map(f => path.basename(f.path)).filter(name => !names.has(name));
+        for (const backup of previous.slice(opts.keep - 1)) {
+          if (missing.some(name => fs.existsSync(path.join(outDir, backup, name)))) {
+            throw new Error("A data file in an earlier backup is missing. Check the data directory, or omit --keep.");
+          }
+        }
+      }
     }
     fs.writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   } catch (error) {
@@ -514,7 +529,7 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
   });
   const index = plan.find(step => step.target === config.timeseriesFile);
   const state = plan.find(step => step.target === config.stateFile);
-  const embedded = !index && embeddedHistory(state?.data);
+  const embedded = state && embeddedHistory(state.data) && !index ? state.data.timeseries : null;
   checkSingleHistory(index?.data);
   const expected = historyParts(index?.data);
   // A backup transfers live parts only. It must never authorize removal of
@@ -541,11 +556,15 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
         state.data = { ...state.data, timeseries: (current.data as { timeseries: unknown }).timeseries };
       }
     }
+    // A standalone index takes precedence over state.json. Publish an embedded
+    // backup in the readable single-file format as well. Leftover parts cannot
+    // then look like a lost index, even after an interrupted cleanup.
+    if (embedded || (state && !index && !fs.existsSync(config.timeseriesFile) && hasHistoryParts(config.timeseriesFile))) {
+      if (!state || !embeddedHistory(state.data)) throw new Error("Missing history index. Restore a complete backup with history.");
+      plan.push({ target: config.timeseriesFile, data: { format: 1, snapshot: state.data.timeseries } });
+    }
     const old = index || embedded ? previousHistoryFiles(config.timeseriesFile, cipher) : [];
-    // A standalone index takes precedence over state.json. Keep it and its parts
-    // aside when restoring a snapshot from before the split. Copy before any
-    // replacement so a full disk or a name conflict leaves the live stores intact.
-    const retire = [...(embedded ? [config.timeseriesFile] : []), ...old]
+    const retire = old
       .filter(file => !included.has(path.basename(file)) && fs.existsSync(file));
     for (const file of retire) {
       const aside = `${file}.before-restore-${now}`;

@@ -138,6 +138,12 @@ export function readHistoryPart(file: string, p: HistoryPart, cipher: StorageCip
   } catch {
     throw invalid();
   }
+  return checkedRows(p, rows);
+}
+
+/** Check the same on-disk representation before publishing a new generation
+ * and on restore. Invalid dirty rows must not replace the last usable index. */
+function checkedRows(p: HistoryPart, rows: StoredRow[]): StoredRow[] {
   const size = sizes[p.tier];
   const step = isJournal(p.tier) ? 60_000 : HISTORY_STEP[p.tier];
   const count = isJournal(p.tier) ? JOURNAL_LIMIT[p.tier] : size / step;
@@ -338,7 +344,8 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     const created: string[] = [];
     try {
       for (const { part, text } of writes) {
-        const content = this.#compression ? { gzip: await this.#compression.compress(text) } : { rows: JSON.parse(text) as StoredRow[] };
+        const rows = checkedRows(part, JSON.parse(text) as StoredRow[]);
+        const content = this.#compression ? { gzip: await this.#compression.compress(text) } : { rows };
         const data = cipher.serializeJson({ version: HISTORY_PART_VERSION, id: part.id, start: part.start, tier: part.tier, ...content });
         part.bytes = Buffer.byteLength(data);
         bytes += part.bytes;

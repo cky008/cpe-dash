@@ -640,6 +640,73 @@ describe("maintenance of an encrypted history index", () => {
     } finally { source.cleanup(); }
   });
 
+  it("reports broken embedded history when it is the only copy", async () => {
+    const f = history();
+    try {
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1, timeseries: { schemaVersion: 1, fineSlots: "bad", coarseSlots: [] } });
+      const statuses = inspectDataFiles(f.config);
+      assert.equal(statuses.find(s => s.path === f.config.stateFile)?.status, "damaged");
+      const checks = await runDoctor(f.config, { notices: [] });
+      assert.ok(checks.some(c => c.level === "error" && /state.json.*damaged/i.test(c.label) && /backup/.test(c.hint ?? "")));
+    } finally { f.cleanup(); }
+  });
+
+  it("can start after restoring embedded curves beside unindexed parts or a missing index", async () => {
+    const source = history();
+    try {
+      const now = Date.now();
+      source.ring.push({ tsMs: now, downloadBps: 23, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 21 }, now);
+      const snapshot = source.ring.toSnapshot(now);
+      source.cipher.writeJsonFile(source.config.stateFile, { schemaVersion: 1, timeseries: snapshot });
+      const { dir } = backupDataDir(source.config);
+      for (const missing of [true, false]) {
+        const dest = history();
+        try {
+          await dest.add(90);
+          const orphan = partPath(dest.filePath, "b".repeat(32));
+          fs.copyFileSync(dest.files()[0]!, orphan);
+          const retained = fs.readFileSync(orphan);
+          if (missing) fs.unlinkSync(dest.filePath);
+          restoreDataDir(dest.config, dir);
+          const next = new TimeSeriesRingBuffer();
+          const store = dest.open();
+          store.restoreSeries(next, snapshot);
+          assert.equal(next.toSnapshot(now).fineSlots[0]?.dl.max, 23);
+          await store.saveSeries(next, now);
+          assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 23);
+          assert.deepEqual(fs.readFileSync(orphan), retained);
+        } finally { dest.cleanup(); }
+      }
+    } finally { source.cleanup(); }
+  });
+
+  it("stops a retention run that would discard its own new backup after a clock change", () => {
+    const f = history();
+    try {
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1 });
+      const later = backupDataDir(f.config, { now: () => 20_000 });
+      assert.throws(() => backupDataDir(f.config, { now: () => 10_000, keep: 1 }), /clock/i);
+      assert.deepEqual(listBackups(path.dirname(later.dir)), [path.basename(later.dir)]);
+    } finally { f.cleanup(); }
+  });
+
+  it("does not prune the only backed-up reports when the archive disappears but state still exists", () => {
+    const f = history();
+    try {
+      const file = f.config.yearReportsFile;
+      const empty = { version: 1, entries: [] };
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1 });
+      f.cipher.writeJsonFile(file, empty);
+      const good = backupDataDir(f.config, { now: () => 10_000 });
+      fs.unlinkSync(file);
+      const partial = backupDataDir(f.config, { now: () => 20_000 });
+      assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 30_000 }), /missing/i);
+      assert.deepEqual(listBackups(path.dirname(good.dir)), [path.basename(partial.dir), path.basename(good.dir)]);
+      f.cipher.writeJsonFile(file, empty);
+      assert.equal(backupDataDir(f.config, { keep: 1, now: () => 40_000 }).pruned.length, 2);
+    } finally { f.cleanup(); }
+  });
+
   it("restores embedded legacy curves over a newer index and keeps the replaced generation aside", async () => {
     const source = history(), dest = history();
     try {
@@ -654,9 +721,10 @@ describe("maintenance of an encrypted history index", () => {
       await dest.add(90);
       const current = [dest.filePath, ...dest.files()];
       const result = restoreDataDir(dest.config, dir, { now: () => 199 });
-      assert.deepEqual(result.restored, ["state.json"]);
+      assert.deepEqual(result.restored, ["state.json", "timeseries.json"]);
+      assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 23);
       for (const name of current) {
-        assert.ok(!fs.existsSync(name));
+        if (name !== dest.filePath) assert.ok(!fs.existsSync(name));
         assert.ok(fs.existsSync(`${name}.before-restore-199`));
         assert.ok(result.movedAside.includes(`${path.basename(name)}.before-restore-199`));
       }

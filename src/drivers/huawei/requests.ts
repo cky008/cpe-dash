@@ -285,6 +285,9 @@ export async function fetchGlobalTelemetry(
   }
 
   const deviceTag = (tag: string): string => (getXmlTag(deviceInfoXml, tag) ?? "").trim();
+  const rawUptime = deviceTag("uptime");
+  const uptime = smallIntOf(rawUptime, Number.MAX_SAFE_INTEGER);
+  if (rawUptime && uptime === null) unavailable.push("uptime");
   const rawImei = deviceTag("Imei");
   const rawImsi = deviceTag("Imsi");
   const rawMsisdn = deviceTag("Msisdn");
@@ -316,7 +319,7 @@ export async function fetchGlobalTelemetry(
       hardwareVersion: getXmlTag(deviceInfoXml, "HardwareVersion") ?? "",
       softwareVersion: getXmlTag(deviceInfoXml, "SoftwareVersion") ?? "",
       webUiVersion: getXmlTag(deviceInfoXml, "WebUIVersion") ?? "",
-      uptimeSec: Number.parseInt(getXmlTag(deviceInfoXml, "uptime") ?? "0", 10) || 0,
+      uptimeSec: uptime ?? 0,
       workMode: getXmlTag(deviceInfoXml, "workmode") ?? "",
       wanIpv4: rawWanV4,
       wanDnsV4: splitDnsList(getXmlTag(deviceInfoXml, "wan_dns_address")),
@@ -348,7 +351,7 @@ export async function fetchGlobalTelemetry(
     },
     sms: parseSmsCountersOrNull(smsCountXml),
     status: hilinkRouterStatus(statusXml, pinXml),
-    ...(options.tolerant ? { unavailable } : {}),
+    ...(options.tolerant || unavailable.length ? { unavailable } : {}),
   };
 }
 

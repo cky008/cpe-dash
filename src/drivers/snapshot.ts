@@ -2,7 +2,7 @@ import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TelemetryPart, Traf
 import type { DeviceProbeResult, LoginScheme, ProbeOrigin } from "../device-profile.ts";
 import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull, reportedSlot } from "../router-status.ts";
 import type { SmsCounters } from "../sms/types.ts";
-import { measurementGap, rememberTraffic, uptimeRestarted } from "../traffic-measurements.ts";
+import { measurementGap, rememberTraffic, measuredUptime, uptimeRestarted } from "../traffic-measurements.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../units.ts";
 import type { DriverIdentity, DriverTelemetry } from "./types.ts";
 import type { DriverCarrier, DriverCell, DriverNeighbour } from "../protocols/readings.ts";
@@ -223,7 +223,7 @@ function unavailableParts(t: DriverTelemetry): TelemetryPart[] {
   if (t.wan.connected === null) out.push("status");
   if (t.traffic === null || (t.traffic.downloadBytesPerSec === null && t.traffic.uploadBytesPerSec === null)) out.push("traffic");
   if (t.traffic === null || (t.traffic.monthDownloadBytes === null && t.traffic.monthUploadBytes === null && t.traffic.monthTotalBytes === null)) out.push("month");
-  if ((t.status?.system?.uptimeSec ?? null) === null) out.push("uptime");
+  if (measuredUptime(t.status?.system?.uptimeSec) === null) out.push("uptime");
   return out;
 }
 
@@ -238,7 +238,7 @@ export function driverTelemetrySnapshot(t: DriverTelemetry, nowMs: number = Date
       hardwareVersion: t.hardwareVersion ?? "",
       softwareVersion: t.softwareVersion ?? "",
       webUiVersion: "",
-      uptimeSec: t.status?.system?.uptimeSec ?? 0,
+      uptimeSec: measuredUptime(t.status?.system?.uptimeSec) ?? 0,
       workMode: "",
       wanIpv4: t.wan.ipv4 ?? "",
       wanDnsV4: [],
@@ -288,7 +288,7 @@ export class CounterRates {
     // Drop the baseline before looking at counters. A new modem's first poll can lack traffic.
     const modem = t.ids?.imei ?? "";
     if (this.#last && (t.model !== this.#last.model || modem !== this.#last.modem)) this.reset();
-    const uptime = t.status?.system?.uptimeSec ?? null;
+    const uptime = measuredUptime(t.status?.system?.uptimeSec);
     if (uptimeRestarted(this.#uptime, uptime)) this.reset();
     const slot = reportedSlot(t.status?.sim);
     if (slot !== null) {

@@ -130,6 +130,29 @@ describe("calendar history from observed samples", () => {
     assert.deepEqual(day.cycles?.map(c => c.bytes), ["1100", "102", "2800"]);
   });
 
+  it("preserves the uptime baseline and a readable archive through missing or invalid uptime", async () => {
+    const ring = new TimeSeriesRingBuffer();
+    const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-clock-"), "timeseries.json"),
+      cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+    const now = new Date(Date.now() - HOUR).setMinutes(15, 0, 0);
+    for (const [i, uptime] of [1234, -1, NaN, Infinity, -5].entries()) {
+      const reading = sample(now + 5000 * i);
+      reading.device.uptimeSec = uptime;
+      reading.status!.system!.uptimeSec = i === 4 ? null : uptime;
+      ring.journal.telemetry(reading);
+    }
+    const at = now + 20_000;
+    await store.saveSeries(ring, at);
+    const copy = new TimeSeriesRingBuffer();
+    store.restoreSeries(copy, null);
+    assert.equal(copy.journal.days(at)[0]?.router?.uptimeSec, 1234);
+    assert.equal(copy.journal.days(at)[0]?.connection?.reboots ?? 0, 0);
+    const after = sample(at + 5000);
+    after.status!.system!.uptimeSec = 10;
+    ring.journal.telemetry(after);
+    assert.equal(ring.journal.days(at + 5000)[0]?.connection?.reboots, 1);
+  });
+
   it("keeps the previous cycle when a reset at midnight catches up five seconds later, even after a save", async () => {
     const midnight = new Date(2026, 4, 3).getTime();
     for (const start of ["", "2026-05-01"]) {

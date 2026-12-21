@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { fetchGlobalTelemetry, hilinkRouterStatus } from "../src/drivers/huawei/requests.ts";
 import { driverRouterStatus, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
+import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { createCpeFamily } from "./helpers/cpe-family.ts";
 import { emptyCell } from "../src/protocols/readings.ts";
 import type { DriverTelemetry } from "../src/drivers/types.ts";
@@ -121,6 +122,17 @@ describe("router status: HiLink (from answers the poll reads anyway)", () => {
         assert.equal(snapshot?.status?.sim?.pinLockEnabled, true);
       }
       assert.deepEqual(cpe.stats.requests.filter((r) => r.path.startsWith("/api/pin/")), model === "H165-383" ? [{ method: "GET", path: "/api/pin/status" }] : []);
+    }
+  });
+
+  it("drops invalid uptime readings before they can enter status, charts and history", async () => {
+    for (const raw of ["1234", "-1", "99x", "9".repeat(340)]) {
+      const cpe = createStrictCpe({ fault: p => p === "/api/device/information" ?
+        { body: `<response><DeviceName>H168-383</DeviceName><uptime>${raw}</uptime></response>` } : undefined });
+      const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl: cpe.fetchImpl });
+      const snap = await client.withSession(s => fetchGlobalTelemetry(s));
+      assert.equal(snap?.device.uptimeSec, raw === "1234" ? 1234 : 0);
+      assert.equal(!!snap?.unavailable?.includes("uptime"), raw !== "1234");
     }
   });
 

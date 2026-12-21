@@ -8,7 +8,7 @@ import {
 } from "./history-period.ts";
 import { reportedWan, reportedSlot } from "./router-status.ts";
 import { recoverDay } from "./history-recovery.ts";
-import { measuredTraffic, measurementGap, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
+import { measuredTraffic, measurementGap, measuredUptime, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
 
 const tiers = ["usageHour", "usageDay"] as const;
 const startOfBlock = (tier: JournalTier, at: number) => Math.floor(at / JOURNAL_SHARD[tier]) * JOURNAL_SHARD[tier];
@@ -16,8 +16,8 @@ const empty = (r: HistoryDay) => !HISTORY_CATEGORIES.some(k => r[k]) && !r.cycle
 const hasNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const trafficOf = (r: HistoryPeriod): PeriodTraffic => r.traffic ??= { bytes: null, down: null, up: null, measuredMs: 0, resets: 0 };
 const cellsOf = (r: HistoryDay) => r.cells ??= { combinations: [], neighbors: [], switches: 0 };
-const uptimeOf = (s: GlobalTelemetrySnapshot) => s.status?.system?.uptimeSec ??
-  (s.unavailable?.includes("uptime") || !s.device.uptimeSec ? null : s.device.uptimeSec);
+const uptimeOf = (s: GlobalTelemetrySnapshot) => measuredUptime(s.status?.system?.uptimeSec ??
+  (s.unavailable?.includes("uptime") || !s.device.uptimeSec ? null : s.device.uptimeSec));
 
 const offsetAt = (at: number) => new Date(at).getTimezoneOffset();
 interface Previous {

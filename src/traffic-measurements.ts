@@ -39,5 +39,7 @@ export function measuredTraffic(view: TrafficTelemetryDto): TrafficMeasurement |
 /** A counter delta and the usage history that consumes it must span the same
  * continuous observation window. Allow modest jitter in reported uptime. */
 export const measurementGap = (intervalMs: number) => Math.max(15_000, Math.min(600_000, intervalMs * 3));
+export const measuredUptime = (n: number | null | undefined): number | null =>
+  n != null && Number.isFinite(n) && n >= 0 && n <= Number.MAX_SAFE_INTEGER ? n : null;
 export const uptimeRestarted = (before: number | null | undefined, now: number | null) =>
   before != null && now !== null && before > now + 30;
