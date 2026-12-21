@@ -415,7 +415,7 @@ export class WanSelfHeal {
       const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, bands: change.guardedBands });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: change.guardedBands });
       return;
     }
     if (change.widensOnly) {

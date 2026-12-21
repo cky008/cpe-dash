@@ -353,8 +353,12 @@ export interface PersistedLockState {
   lteBands: number[] | "all";
   /** When firmware supports different LTE lock forms, remember which one holds this lock. */
   lteBandPath?: "net-mode" | "lock-freq";
-  /** This NR form requested an LTE release, but the reply lacked the LTE side. */
+  /** A requested release on lock-freq needs a fresh read before another change or recovery. */
   pendingLteRelease?: true;
+  pendingNrRelease?: true;
+  /** A retained band selection with separate primary and secondary carriers.
+   * These two fields are comparison evidence only, never rollback targets. */
+  retainedBandInfo?: Partial<Record<"LTE" | "NR", { primary: number[]; all: string }>>;
   /** Configured bands and mode read back after a lock. The target cell's band is not a band setting. */
   bandReadback?: {
     lteBands: number[] | "all" | null;

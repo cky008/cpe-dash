@@ -101,6 +101,8 @@ export interface SmsSendOutcome {
 
 /** What a band lock may need of the daemon's own records (read inside the write's session, never before it queues). */
 export interface LockContext {
+  /** A pre-write read confirmed part of a previous release. Save it even if the new command fails. */
+  observedRelease?(state: PersistedLockState, cells: GuardedCells): void;
   /** An earlier step was accepted and read back, but a later step failed. */
   partlyApplied?(outcome: BandLockOutcome): void;
   /** The lock state FengSui last applied. */
@@ -140,6 +142,8 @@ export interface LockOutcome {
 }
 
 export interface BandLockOutcome extends LockOutcome {
+  /** A separate band mask may leave two existing owner cells unchanged. */
+  retainedPeer?: NonNullable<PersistedLockState["cellLock"]>;
   guardedBands?: GuardedBands;
   /** The command released all remaining band and mode targets from this watch. */
   onlyCells?: true;

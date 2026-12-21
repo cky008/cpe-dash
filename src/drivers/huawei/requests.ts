@@ -692,6 +692,7 @@ export function mergeBandLockState(
     updatedAtIso: applied.updatedAtIso,
     lteBands,
     nrBands,
+    ...(!lockFreqWritten && previous.retainedBandInfo ? { retainedBandInfo: previous.retainedBandInfo } : {}),
     cellLock: null,
   };
 }

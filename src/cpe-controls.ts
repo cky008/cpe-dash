@@ -182,7 +182,7 @@ export class CpeControlService {
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
-    const { state, experimental, unchanged, saved, previousChanged, clearedCells, retainedCell, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
+    const { state, experimental, unchanged, saved, previousChanged, clearedCells, retainedCell, retainedPeer, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => {
@@ -219,7 +219,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...(retainedCell ? { retainedCells: [retainedCell] } : retained(state, previousChanged, clearedCells)), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...(retainedCell ? { retainedCells: retainedPeer ? [retainedCell, retainedPeer] : [retainedCell] } : retained(state, previousChanged, clearedCells)), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 

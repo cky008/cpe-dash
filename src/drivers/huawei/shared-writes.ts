@@ -100,6 +100,15 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
   if (!state) return false;
   const changed = (side: LockFreqSide | null, expected: number[]) => {
     if (side?.mode == null) return false;
+    const retained = lock.retainedBandInfo?.[side === state.lte ? "LTE" : "NR"];
+    if (retained) {
+      if (side.mode !== 3) return true;
+      const active = sideBands(side);
+      if (!active?.length || !side.allBands) {
+        throw new CpeControlValidationError("Cannot check the earlier primary and secondary carriers.");
+      }
+      return active.join(",") !== retained.primary.join(",") || side.allBands !== retained.all;
+    }
     if (!expected.length) return side.mode !== 0;
     if (side.mode !== 3) return true;
     const reported = sideBands(side);
@@ -235,13 +244,19 @@ export function ignoredRadio(check: WriteCheck, rat: RatName): boolean {
   return check.readback === "mismatch" && !!reading?.before[key] && sameSide(reading.before[key], reading.after?.[key] ?? null);
 }
 
-/** An incomplete reply must neither retire a live cell nor turn a
- * successful release into a later manual edit. Only NR forms that
- * explicitly reset the LTE side use this marker. */
-export function pendingLteRelease(check: WriteCheck): Pick<PersistedLockState, "pendingLteRelease"> {
+/** Only mark a release that was requested and could have removed a known
+ * restriction. Missing evidence is neither a success nor a manual edit. */
+export function pendingReleases(check: WriteCheck, targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }) {
   const reading = frequencyResults.get(check);
-  const old = reading?.before.lte?.mode;
-  return (old === 1 || old === 2) && reading?.after?.lte?.mode == null ? { pendingLteRelease: true } : {};
+  const pending = (key: "lte" | "nr") => {
+    const old = reading?.before[key]?.mode;
+    return reading?.after?.[key]?.mode == null && (targets[key] === "all" || targets[key] === "cells") &&
+      (old === 1 || old === 2 || (old === 3 && targets[key] === "all"));
+  };
+  return {
+    ...(pending("lte") ? { pendingLteRelease: true as const } : {}),
+    ...(pending("nr") ? { pendingNrRelease: true as const } : {}),
+  };
 }
 
 export function confirmedFrequencyTargets<T extends { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }>(
@@ -330,9 +345,11 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
   const locked = await applyCellLock(session, command, bands);
   const after = await lockFreqOrNull(session);
   frequencyResults.set(check, { before, after });
-  // A 4G cell lock names lte_info alone: a 5G lock the router keeps stays in the state
-  const kept = command.rat === "LTE" ? lockFreqStateAfter(after ?? before, { lte: "all" }).nrBands : [];
-  const state = kept.length > 0 ? { ...locked, nrBands: kept } : locked;
+  // A 4G cell lock names lte_info alone. A partial reply or a concurrent
+  // edit on NR must not become the new rollback target.
+  const kept = command.rat === "LTE" ? lockFreqStateAfter(before, { lte: "all" }) : null;
+  const state = kept?.nrBands.length ? { ...locked, nrBands: kept.nrBands,
+    ...(kept.retainedBandInfo ? { retainedBandInfo: kept.retainedBandInfo } : {}) } : locked;
   const side = after === null ? undefined : command.rat === "LTE" ? after.lte : after.nr;
   if (side === undefined) {
     settleCheck(check, null);
@@ -479,7 +496,20 @@ export function lockFreqStateAfter(
   const nrBands = nr.bands && nr.bands.length > 0 ? nr.bands : nr.cell ? [nr.cell.band] : [];
   const held = cell ?? (lte.cell ? { rat: "LTE" as const, ...lte.cell } : nr.cell ? { rat: "NR" as const, ...nr.cell } : null);
   const mode = held ? "cell_lock" : lteBands === "all" && nrBands.length === 0 ? "unlocked" : "band_lock";
-  return { mode, updatedAtIso: new Date().toISOString(), lteBands, nrBands, cellLock: held };
+  const retainedBandInfo: NonNullable<PersistedLockState["retainedBandInfo"]> = {};
+  // The secondary-only carriers have no primary entry to copy into the mask.
+  // Remember both independent readings so a later comparison can distinguish
+  // a pre-existing split from an external edit to either field.
+  for (const [rat, side, target] of [["LTE", before.lte, targets.lte], ["NR", before.nr, targets.nr]] as const) {
+    if (cell?.rat === rat || (target !== undefined && target !== "cells")) continue;
+    const primary = sideBands(side);
+    const all = side?.allBands;
+    if (primary?.length && all && /^[0-9A-Fa-f,]{1,256}$/.test(all) && !allBandsAgree(all, primary)) {
+      retainedBandInfo[rat] = { primary, all };
+    }
+  }
+  return { mode, updatedAtIso: new Date().toISOString(), lteBands, nrBands, cellLock: held,
+    ...(retainedBandInfo.LTE || retainedBandInfo.NR ? { retainedBandInfo } : {}) };
 }
 
 /**
@@ -532,7 +562,7 @@ export async function checkedLockFreqCell(
   check: WriteCheck,
   command: CellLockCommand,
   bands: LockBandCheck,
-  opts: { omit?: "lte" | "nr" } = {}
+  opts: { omit?: "lte" | "nr"; guard?: LockFreqGuard } = {}
 ): Promise<{ before: LockFreqState; band: number }> {
   const { rat } = command;
   if (opts.omit === (rat === "LTE" ? "lte" : "nr")) {
@@ -542,7 +572,7 @@ export async function checkedLockFreqCell(
   const freq = bands.arfcn(rat, band, command.arfcn);
   const pci = command.pci === undefined ? undefined : validatePci(rat, command.pci);
   const side: SideWrite = { mode: pci === undefined ? 1 : 2, entries: [{ band, freq, ...(pci === undefined ? {} : { pci }) }], allBands: allBandsText([band], bands) };
-  const before = await lockFreqWithSides(session, [rat]);
+  const before = await lockFreqWithSides(session, [rat], opts.guard);
   await writeLockFreqSides(session, check, before, rat === "LTE" ? { lte: { side, checkBands: true } } : { nr: { side, checkBands: true } }, opts);
   return { before, band };
 }

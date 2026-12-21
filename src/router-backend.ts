@@ -316,10 +316,21 @@ export class SessionBackend implements RouterBackend {
     );
   }
 
+  /** A confirmed release narrows the old watch, without restarting its clock
+   * or making its survival depend on the success of the next write. */
+  readonly #observedRelease = (state: PersistedLockState, guardedCells: GuardedCells): void => {
+    const store = this.#scheduler.stateStore;
+    const { lockState, selfHealLockWatch: watch } = store.getState();
+    if (lockState.updatedAtIso !== state.updatedAtIso) return;
+    store.update({ lockState: state, ...(watch?.guard && !watch.settled && watch.lockUpdatedAtIso === state.updatedAtIso
+      ? { selfHealLockWatch: { ...watch, guardedCells } } : {}) });
+    void store.flushAsync().catch(() => undefined);
+  };
+
   lockBands(command: BandLockCommand, ctx: LockContext, summary: LockSummary): Promise<BandLockOutcome> {
     // Checked before queueing against the router the gate goes by (a write it refuses says so first), and again in the session
     this.#driver.checkBandLock?.(command, this.#scheduler.device);
-    return this.#write("lock_band", (session, write) => session.lockBands(command, ctx, write),
+    return this.#write("lock_band", (session, write) => session.lockBands(command, { ...ctx, observedRelease: this.#observedRelease }, write),
       outcome => ({ ...summary(outcome.state, outcome.unchanged), ...(outcome.widensOnly ? { widensOnly: true } : {}) }));
   }
 
@@ -334,7 +345,7 @@ export class SessionBackend implements RouterBackend {
       const settled = selfHealLockWatch?.settled && selfHealLockWatch.lockUpdatedAtIso === lockState.updatedAtIso;
       const peer = settled ? selfHealLockWatch.settledPeer : undefined;
       const previous = peer ? { retained: peer } : guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso);
-      const outcome = await session.lockCell(command, write, lockState, previous);
+      const outcome = await session.lockCell(command, write, lockState, previous, this.#observedRelease);
       const prior = lockState.cellLock?.rat === command.rat ? peer : lockState.cellLock;
       if (settled && outcome.experimental && !outcome.previousChanged && prior && prior.rat !== command.rat &&
           !outcome.clearedCells?.includes(prior.rat)) return { ...outcome, retainedCell: prior };
