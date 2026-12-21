@@ -424,6 +424,24 @@ describe("a message the router took, then an error", () => {
     return { session, sent };
   };
 
+  it("counts only confirmed recipients across sent, unconfirmed and refused results in one submission", async () => {
+    const { session, sent } = standInFor(async (phone, onAccepted) => {
+      if (phone.endsWith("3")) return { state: "failed", code: "refused" };
+      onAccepted();
+      if (phone.endsWith("4")) throw new Error("the final status read failed");
+      return { state: phone.endsWith("1") ? "sent" : "unconfirmed", code: null };
+    });
+    let count = 0;
+    const numbers = [1, 2, 3, 4].map(n => `+35383000000${n}`);
+    const outcome = await session.sendSms(prepareSmsSubmission(numbers, "example"), {
+      onConfirmed: n => { count += n; },
+    }, { generic: true, lteBands: null, check: newWriteCheck() });
+    assert.equal(count, 1);
+    assert.deepEqual(sent, numbers);
+    assert.equal(outcome.result.timedOutWaitingStatus, false);
+    assert.equal(outcome.result.sentPhones.length, 3, "a caller should not retry accepted submissions");
+  });
+
   it("counts the recipient the router took as submitted, not failed, when an error follows; the ones after it are not tried", async () => {
     const { session, sent } = standInFor(async (phone, onAccepted) => {
       onAccepted();

@@ -216,6 +216,28 @@ describe("createFengSuiRuntime", () => {
     assert.equal(fs.existsSync(`${config.stateFile}.lock`), false);
   });
 
+  it("leaves unconfirmed submissions out of the annual sent count without retrying", async () => {
+    const mock = createMockSmsCpe({ messages: [], intercept: p => {
+      if (p === "/api/sms/send-status") throw new Error("mock status unavailable");
+      return undefined;
+    } });
+    const dir = tempDir("fengsui-unconfirmed-");
+    const envPath = writeEnv(dir, baseEnv(dir, mock.password));
+    const config = loadConfig({ envPath, ignoreProcessEnv: true });
+    const stack = createFengSuiRuntime({ config, envPath, fetchImpl: mock.fetchImpl,
+      notifyFetchImpl: createNotifyFetch().fetchImpl, log: () => undefined });
+    try {
+      const outcome = await stack.sms!.send({ phones: ["+353830000002"], content: "Example", source: "web" });
+      assert.equal(outcome.result.timedOutWaitingStatus, true);
+      assert.equal(outcome.result.sentPhones.length, 1);
+      assert.equal(mock.sentRequests.length, 1);
+      const reports = stack.core.reports!;
+      const { id } = await reports.capture(stack.core.monitor);
+      assert.equal(reports.get(id)?.messages?.sent, undefined);
+      assert.equal(stack.timeseries.journal.days(Date.now()).some(day => day.messages?.sent), false);
+    } finally { await stack.close(); removeTempDir(dir); }
+  });
+
   it("re-encrypts every store when reset-breaker reloads .env, while tokens and linked chats stay the console's", async () => {
     const mock = createMockSmsCpe({ messages: [] });
     const dir = tempDir("fengsui-rotate-");

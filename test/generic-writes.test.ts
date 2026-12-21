@@ -285,12 +285,14 @@ describe("generic writes: plaintext SMS", () => {
       [recipient, "", "0", "match"], ["", "", "123", "mismatch"],
     ] as const) {
       const fx = router(), check = newWriteCheck();
+      let confirmed = 0;
       const { value } = await fx.session(async session => {
         t.mock.method(session, "get", async () =>
           `<response><Phone></Phone><SucPhone>${sent}</SucPhone><FailPhone>${failed}</FailPhone><SendFailCode>${rawCode}</SendFailCode></response>`
         );
-        return await genericSendSms(session, check, prepareSmsSubmission([recipient], "Hi"), {sleep:async () => undefined});
+        return await genericSendSms(session, check, prepareSmsSubmission([recipient], "Hi"), {sleep:async () => undefined, onConfirmed: n => { confirmed += n; }});
       });
+      assert.equal(confirmed, expected === "match" ? 1 : 0);
       assert.equal(check.readback, expected);
       assert.equal(value.timedOutWaitingStatus, expected === "unknown");
       assert.equal(value.ok, expected !== "mismatch");
@@ -311,6 +313,7 @@ describe("generic writes: plaintext SMS", () => {
         );
         return await genericSendSms(session, check, prepareSmsSubmission([recipient], "Hi"), {
           sleep: async () => undefined, now: () => 0, statusIntervalMs: 1, statusTimeoutMs: 2,
+          onConfirmed: () => assert.fail("these reports do not confirm any recipient"),
         });
       });
       assert.deepEqual([check.readback, check.reason, value.ok, value.timedOutWaitingStatus], ["unknown", "send_unconfirmed", true, true]);

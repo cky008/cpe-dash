@@ -241,6 +241,10 @@ async function pollSendStatus(prepared: PreparedSmsSubmission, readStatus: () =>
 
     const sentPhones = splitPhoneList(getXmlTag(status, "SucPhone"));
     const failedPhones = splitPhoneList(getXmlTag(status, "FailPhone"));
+    // A final status can name unrelated recipients, duplicate entries or even the
+    // same number on both lists. Only explicit, unambiguous confirmations count.
+    const confirmed = prepared.phones.filter(phone => sentPhones.includes(phone) && !failedPhones.includes(phone)).length;
+    if (confirmed) opts.onConfirmed?.(confirmed);
     const rawCode = getXmlTag(status, "SendFailCode") ?? "";
     const failCode = rawCode && rawCode !== "0" ? rawCode : null;
     const ok = failedPhones.length === 0 && (sentPhones.length > 0 || failCode === null);

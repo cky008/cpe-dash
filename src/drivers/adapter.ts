@@ -234,7 +234,9 @@ export class DriverRouterSession implements RouterSession {
       acceptedThis = false;
       try {
         options.beforeSubmit?.();
-        outcomes.push(await sms.send(phone, prepared.content, write.check, sendOptions));
+        const result = await sms.send(phone, prepared.content, write.check, sendOptions);
+        outcomes.push(result);
+        if (result.state === "sent") options.onConfirmed?.(1);
       } catch (err) {
         // Nothing went out yet: the caller is told what the router said
         if (!accepted) throw err;

@@ -160,6 +160,20 @@ describe("SMS protocol: send, status polling, read and delete", () => {
     assert.equal(ok.mode.encoding, "7BIT");
   });
 
+  it("counts the final router confirmation once per requested recipient, never a pending status", async () => {
+    for (const sendOutcome of ["success", "fail", "stuck"] as const) {
+      const mock = createMockSmsCpe({ sendOutcome });
+      const prepared = prepareSmsSubmission(["+353830000001", "+353830000002"], "Test");
+      let confirmed = 0;
+      await inSession(mock, s => submitSms(s, prepared, {
+        sleep: noSleep, statusIntervalMs: 100, statusTimeoutMs: 500,
+        onConfirmed: n => { confirmed += n; },
+      }));
+      assert.equal(confirmed, sendOutcome === "success" ? 2 : 0);
+      assert.equal(mock.sentRequests.length, 1);
+    }
+  });
+
   it("submits the verified encrypted wire payload and polls send-status until delivered", async () => {
     const mock = createMockSmsCpe({ pendingStatusPolls: 2 });
     const prepared = prepareSmsSubmission(["+353830000001"], "Tom & Jerry (a/b) <ok>");

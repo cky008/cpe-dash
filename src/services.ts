@@ -24,7 +24,7 @@ import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
 import { ContactBook } from "./sms/contacts.ts";
 import { SmsMirrorStore } from "./sms/mirror.ts";
 import { dialCodeFromImsi } from "./sms/phone.ts";
-import { SmsService, type SmsSentEvent, type SmsUpdatedEvent } from "./sms/service.ts";
+import { SmsService, type SmsUpdatedEvent } from "./sms/service.ts";
 import { SseEventBus } from "./sse-bus.ts";
 import { EncryptedStateStore } from "./state-store.ts";
 import { TimeSeriesRingBuffer } from "./timeseries.ts";
@@ -271,7 +271,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       agentSendLimitPerHour: () => behaviour.agentSmsSendLimitPerHour,
     });
     sms.on("sms:received-count", (count: number) => timeseries.journal.event("received", Date.now(), count));
-    sms.on("sms:sent", ({ result }: SmsSentEvent) => timeseries.journal.event("sent", Date.now(), result.sentPhones.length));
+    sms.on("sms:confirmed-count", (count: number) => timeseries.journal.event("sent", Date.now(), count));
     // Restoring from Recently deleted and deleting for good touch no router, so they are audited here (counts only)
     sms.on("sms:updated", (event: SmsUpdatedEvent) => {
       const count = `${event.uids.length} message${event.uids.length === 1 ? "" : "s"}`;

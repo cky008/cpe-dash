@@ -55,6 +55,9 @@ export interface SubmitSmsOptions {
   now?: () => number;
   /** Called once the router accepted `send-sms`: from then on the message is on its way. */
   onAccepted?: () => void;
+  /** Aggregate only, once for each group of recipients the router confirmed. A
+   * submitted-but-unconfirmed message must never count as confirmed or be retried. */
+  onConfirmed?: (count: number) => void;
   /** Recheck a queued automatic send just before the router session submits it. */
   beforeSubmit?: () => void;
 }

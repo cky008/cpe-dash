@@ -473,6 +473,7 @@ export class SmsService extends EventEmitter {
           onAccepted: () => {
             accepted = true;
           },
+          onConfirmed: count => this.#safeEmit("sms:confirmed-count", count),
         },
         (value): ControlSummary =>
           value.result.timedOutWaitingStatus
