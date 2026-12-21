@@ -1,3 +1,4 @@
+import { rememberTraffic } from "../../traffic-measurements.ts";
 import net from "node:net";
 import {
   type BandConfigSnapshot,
@@ -252,6 +253,26 @@ export async function fetchGlobalTelemetry(
     dataLimitRaw: rawTraffic.dataLimitRaw,
     monthThresholdPercent: rawTraffic.monthThresholdPercent,
   };
+  // Older DTOs map absent counters to zero. A missing or malformed tag cannot reset a history counter.
+  const reported = <T>(xml: string, key: string, value: T): T | null => {
+    const raw = getXmlTag(xml, key)?.trim() ?? "";
+    if (!/^\d{1,40}$/.test(raw) || (typeof value === "number" && (!Number.isSafeInteger(Number(raw)) || value !== Number(raw)))) return null;
+    return value;
+  };
+  rememberTraffic(traffic, {
+    downloadBytesPerSec: reported(trafficXml, "CurrentDownloadRate", rawTraffic.downloadBytesPerSec),
+    uploadBytesPerSec: reported(trafficXml, "CurrentUploadRate", rawTraffic.uploadBytesPerSec),
+    totalDownloadBytes: reported(trafficXml, "TotalDownload", rawTraffic.totalDownloadBytes),
+    totalUploadBytes: reported(trafficXml, "TotalUpload", rawTraffic.totalUploadBytes),
+    monthDownloadBytes: reported(monthXml, "CurrentMonthDownload", rawTraffic.monthDownloadBytes),
+    monthUploadBytes: reported(monthXml, "CurrentMonthUpload", rawTraffic.monthUploadBytes),
+    monthTotalBytes: null,
+    todayBytes: reported(monthXml, "CurrentDayUsed", rawTraffic.todayUsedBytes),
+    sessionSeconds: reported(trafficXml, "CurrentConnectTime", rawTraffic.sessionConnectTimeSec),
+    sessionDownloadBytes: reported(trafficXml, "CurrentDownload", rawTraffic.sessionDownloadBytes),
+    sessionUploadBytes: reported(trafficXml, "CurrentUpload", rawTraffic.sessionUploadBytes),
+  });
+
 
   const lteBandHex = (getXmlTag(netModeXml, "LTEBand") ?? "").trim().toLowerCase();
   let activeLteBands: number[] = [];

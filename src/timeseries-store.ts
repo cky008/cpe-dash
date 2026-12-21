@@ -1,12 +1,20 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
+import { validPeriod } from "./history-journal.ts";
+import { JOURNAL_SHARD, type JournalBlock, type JournalTier, type HistoryDay } from "./history-period.ts";
 import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryTier } from "./history-retention.ts";
 import { TimeSeriesRingBuffer, type HistoryBlock, type SerializedTimeSeriesSnapshot, type TimeSeriesSlotRecord } from "./timeseries.ts";
 
 export const TIMESERIES_FORMAT = 2;
 export const HISTORY_PART_VERSION = 1;
-const MAX_PARTS = 640;
+const MAX_PARTS = 800;
+const sizes = { ...HISTORY_SHARD, ...JOURNAL_SHARD };
+type StoredBlock = HistoryBlock | JournalBlock;
+type StoredTier = HistoryTier | JournalTier;
+type StoredRow = TimeSeriesSlotRecord | HistoryDay;
+const isJournal = (tier: StoredTier): tier is JournalTier => tier === "usageHour" || tier === "usageDay";
+const blocksOf = (ring: TimeSeriesRingBuffer, now: number): StoredBlock[] => [...ring.blocks(now), ...ring.journal.blocks(now)];
 const MAX_PART_BYTES = 8 * 1024 * 1024;
 const invalid = () => new Error("Missing, damaged or oversized history data. Check the encrypted files with cpe-dash doctor.");
 
@@ -24,7 +32,7 @@ interface LegacyFile {
 
 export interface HistoryPart {
   id: string;
-  tier: HistoryTier;
+  tier: StoredTier;
   start: number;
   bytes: number;
   plainBytes: number;
@@ -40,10 +48,10 @@ interface HistoryIndex {
 interface PartFile {
   version: number;
   id: string;
-  tier: HistoryTier;
+  tier: StoredTier;
   start: number;
   gzip?: string;
-  rows?: TimeSeriesSlotRecord[];
+  rows?: StoredRow[];
 }
 
 interface SavedBlock {
@@ -76,7 +84,7 @@ export function historyParts(data: unknown, demo = false): HistoryPart[] {
   const limits = historyLimits(demo);
   let bytes = 0, plain = 0;
   for (const p of parts) {
-    if (!p || !validId(p.id) || !HISTORY_TIERS.includes(p.tier) || !Number.isSafeInteger(p.start) || p.start % HISTORY_SHARD[p.tier] ||
+    if (!p || !validId(p.id) || !Object.hasOwn(sizes, p.tier) || !Number.isSafeInteger(p.start) || p.start % sizes[p.tier] ||
         !Number.isSafeInteger(p.bytes) || p.bytes <= 0 || p.bytes > MAX_PART_BYTES ||
         !Number.isSafeInteger(p.plainBytes) || p.plainBytes <= 0 || p.plainBytes > MAX_PART_BYTES) throw invalid();
     const key = `${p.tier}/${p.start}`;
@@ -90,7 +98,7 @@ export function historyParts(data: unknown, demo = false): HistoryPart[] {
   return parts;
 }
 
-export function readHistoryPart(file: string, p: HistoryPart, cipher: StorageCipher, compression?: TimeSeriesCompression | null): TimeSeriesSlotRecord[] {
+export function readHistoryPart(file: string, p: HistoryPart, cipher: StorageCipher, compression?: TimeSeriesCompression | null): StoredRow[] {
   if (!fs.existsSync(file) || fs.statSync(file).size !== p.bytes) throw invalid();
   let doc: PartFile | null;
   try {
@@ -100,19 +108,21 @@ export function readHistoryPart(file: string, p: HistoryPart, cipher: StorageCip
   }
   assertKnownDataFormat(file, doc?.version, HISTORY_PART_VERSION);
   if (!doc || doc.version !== HISTORY_PART_VERSION || doc.id !== p.id || doc.start !== p.start || doc.tier !== p.tier) throw invalid();
-  let rows: TimeSeriesSlotRecord[];
+  let rows: StoredRow[];
   try {
     const text = typeof doc.gzip === "string" ? compression?.decompress(doc.gzip, p.plainBytes) : JSON.stringify(doc.rows);
     if (!text || Buffer.byteLength(text) !== p.plainBytes) throw invalid();
-    rows = JSON.parse(text) as TimeSeriesSlotRecord[];
+    rows = JSON.parse(text) as StoredRow[];
   } catch {
     throw invalid();
   }
-  const size = HISTORY_SHARD[p.tier];
-  const step = HISTORY_STEP[p.tier];
-  if (!Array.isArray(rows) || !rows.length || rows.length > size / step) throw invalid();
+  const size = sizes[p.tier];
+  const step = isJournal(p.tier) ? 60_000 : HISTORY_STEP[p.tier];
+  const count = p.tier === "usageDay" ? 33 : p.tier === "usageHour" ? 170 : size / step;
+  if (!Array.isArray(rows) || !rows.length || rows.length > count) throw invalid();
   let previous = -1;
   for (const r of rows) {
+    if (isJournal(p.tier) && (!("date" in r) || !validPeriod(r))) throw invalid();
     if (!Number.isSafeInteger(r?.epochMs) || r.epochMs % step || r.epochMs <= previous || r.epochMs < p.start || r.epochMs >= p.start + size) throw invalid();
     previous = r.epochMs;
   }
@@ -139,7 +149,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
   readonly #demo: boolean;
   #saving: Promise<void> = Promise.resolve();
   #parts: HistoryPart[] = [];
-  #cache = new WeakMap<HistoryBlock, SavedBlock>();
+  #cache = new WeakMap<StoredBlock, SavedBlock>();
   #blocked = false;
 
   constructor(opts: { filePath: string; cipher: StorageCipher; compression?: TimeSeriesCompression | null; demo?: boolean }) {
@@ -168,12 +178,16 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       this.#parts = historyParts(doc, this.#demo);
       const now = doc.savedAtMs!;
       const policy = readHistoryPolicy(doc.policy, this.#demo);
-      series = { schemaVersion: 1, savedAtMs: now, lastClosedMinuteMs: 0, policy, fineSlots: [], coarseSlots: [], hourSlots: [], daySlots: [] };
+      series = { schemaVersion: 1, savedAtMs: now, lastClosedMinuteMs: 0, policy, fineSlots: [], coarseSlots: [], hourSlots: [], daySlots: [], journal: { usageDay: [], usageHour: [] } };
       for (const p of this.#parts) {
         const rows = readHistoryPart(partPath(this.filePath, p.id), p, this.#cipher, this.#compression);
+        if (isJournal(p.tier)) {
+          for (const row of rows) if ("date" in row) series.journal![p.tier].push(row);
+          continue;
+        }
         const step = HISTORY_STEP[p.tier];
         const from = Math.floor(historyStart(p.tier, policy, now) / step) * step;
-        for (const row of rows) if (row.epochMs >= from) series[slotKey[p.tier]]!.push(row);
+        for (const row of rows) if ("sampleCount" in row && row.epochMs >= from) series[slotKey[p.tier]]!.push(row);
       }
       for (const tier of HISTORY_TIERS) series[slotKey[tier]]!.sort((a, b) => a.epochMs - b.epochMs);
       series.lastClosedMinuteMs = series.coarseSlots.at(-1)?.epochMs ?? 0;
@@ -193,7 +207,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     const snapshot = this.load() ?? legacy;
     ring.restoreSnapshot(snapshot);
     if (!snapshot || !this.#parts.length) return;
-    const blocks = new Map(ring.blocks(snapshot.savedAtMs).map(b => [`${b.tier}/${b.start}`, b]));
+    const blocks = new Map(blocksOf(ring, snapshot.savedAtMs).map(b => [`${b.tier}/${b.start}`, b]));
     for (const part of this.#parts) {
       const block = blocks.get(`${part.tier}/${part.start}`);
       if (block) this.#cache.set(block, { part, revision: block.revision });
@@ -222,13 +236,13 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
   async #flush(ring: TimeSeriesRingBuffer, now: number): Promise<void> {
     if (this.#blocked) throw invalid();
     const cipher = this.#cipher;
-    const cache = new WeakMap<HistoryBlock, SavedBlock>();
+    const cache = new WeakMap<StoredBlock, SavedBlock>();
     const index: HistoryIndex = { format: TIMESERIES_FORMAT, savedAtMs: now, policy: ring.policy, parts: [] };
     const limits = historyLimits(this.#demo);
     let bytes = 0, plain = 0;
     // Freeze all dirty rows before any asynchronous work. A sample during gzip belongs to the next flush.
     const writes = [];
-    for (const block of ring.blocks(now)) {
+    for (const block of blocksOf(ring, now)) {
       const saved = this.#cache.get(block);
       const { revision, tier, start } = block;
       if (saved?.revision === revision) {
@@ -249,7 +263,7 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
     const created: string[] = [];
     try {
       for (const { part, text } of writes) {
-        const content = this.#compression ? { gzip: await this.#compression.compress(text) } : { rows: JSON.parse(text) as TimeSeriesSlotRecord[] };
+        const content = this.#compression ? { gzip: await this.#compression.compress(text) } : { rows: JSON.parse(text) as StoredRow[] };
         const data = cipher.serializeJson({ version: HISTORY_PART_VERSION, id: part.id, start: part.start, tier: part.tier, ...content });
         part.bytes = Buffer.byteLength(data);
         bytes += part.bytes;

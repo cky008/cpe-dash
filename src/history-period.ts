@@ -1,0 +1,249 @@
+import type { GlobalTelemetrySnapshot, RfSignalSnapshot, TerminalHostEntry } from "./cpe-domain.ts";
+import { DAY, HOUR, type HistoryCategory, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
+import type { TrafficMeasurement } from "./traffic-measurements.ts";
+import { parseDataLimitBytes } from "./units.ts";
+
+export type MeasuredMode = "LTE" | "NSA" | "SA" | "WCDMA";
+export type Medium = "wired" | "2.4g" | "5g" | "6g" | "other";
+export type ServiceCounter = "reads" | "readOK" | "yields" | "writes" | "alerts" | "telegram" | "upMs";
+export type HistoryEvent = ServiceCounter | "sent" | "received" | "redials" | "heals";
+
+export interface Extremes {
+  sum: number;
+  count: number;
+  min: number;
+  minAt: number;
+  max: number;
+  maxAt: number;
+}
+export interface ClientDay {
+  mac: string;
+  name: string;
+  first: number;
+  last: number;
+  medium: Medium;
+  onlineMs: number;
+}
+export interface CycleReading {
+  start: string | null;
+  at: number;
+  bytes: string;
+  limit: number | null;
+  over: boolean | null;
+}
+export interface PeriodTraffic {
+  bytes: number | null;
+  down: number | null;
+  up: number | null;
+  measuredMs: number;
+  resets: number;
+  byRat?: Partial<Record<MeasuredMode, number>>;
+  dl?: Extremes;
+  ul?: Extremes;
+}
+export interface PeriodSignal {
+  lte?: Extremes;
+  nr?: Extremes;
+  modeMs?: Partial<Record<MeasuredMode, number>>;
+  carrierMs?: Record<number, number>;
+}
+export interface PeriodConnection {
+  statusReads?: number;
+  onlineMs?: number;
+  offlineMs?: number;
+  drops?: number;
+  reboots?: number;
+  roamingMs?: number;
+  roamingChanges?: number;
+  ipChanges?: number;
+  operatorChanges?: number;
+  heals?: number;
+  redials?: number;
+}
+export interface PeriodRouter {
+  observedMs?: number;
+  temperature?: Extremes;
+  cpu?: Extremes;
+  memory?: Extremes;
+  battery?: Extremes;
+  uptimeSec?: number;
+}
+
+/** epochMs is the actual start in the daemon's time zone. Keep its calendar label too: repeated
+ * autumn hours remain distinct, and a later change of time zone won't relabel the old year. */
+export interface HistoryPeriod {
+  epochMs: number;
+  date: string;
+  hour: number;
+  first: number;
+  last: number;
+  traffic?: PeriodTraffic;
+  signal?: PeriodSignal;
+  connection?: PeriodConnection;
+  devices?: { peak: number; at: number; sum: number; samples: number };
+  router?: PeriodRouter;
+  service?: Partial<Record<ServiceCounter, number>>;
+  messages?: { sent?: number; received?: number };
+}
+
+export interface HistoryDay extends HistoryPeriod {
+  cycles?: CycleReading[];
+  carriers?: { name: string; rsrp?: Extremes; rsrq?: Extremes; sinr?: Extremes; rssi?: Extremes }[];
+  sensors?: { name: string; temperature: Extremes }[];
+  outages?: { at: number; durationMs: number; complete: boolean }[];
+  clients?: ClientDay[];
+  clientsTruncated?: true;
+  cells?: {
+    combinations: { key: string; samples: number; ms: number }[];
+    neighbors: string[];
+    switches: number;
+    truncated?: true;
+  };
+  truncated?: true;
+}
+
+export const JOURNAL_SHARD = { usageHour: 7 * DAY, usageDay: 31 * DAY };
+export type JournalTier = keyof typeof JOURNAL_SHARD;
+export interface JournalBlock {
+  tier: JournalTier;
+  start: number;
+  revision: number;
+  rows: Map<number, HistoryDay>;
+}
+export interface JournalSnapshot {
+  usageHour: HistoryPeriod[];
+  usageDay: HistoryDay[];
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+export const calendarDate = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export const hourStart = (d: Date) => d.getTime() - (d.getMinutes() * 60 + d.getSeconds()) * 1000 - d.getMilliseconds();
+export const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+export const unitStart = (tier: JournalTier, at: number) => tier === "usageHour" ? hourStart(new Date(at)) : dayStart(new Date(at));
+
+/** Split observed time across wall-clock boundaries. Never extrapolate it to fill an unobserved gap. */
+export function intervals(from: number, to: number, add: (at: number, duration: number) => void): void {
+  for (let t = from; t < to;) {
+    const next = Math.min(to, hourStart(new Date(t)) + HOUR);
+    add(t, next - t);
+    t = next;
+  }
+}
+
+export function forgetCategory(row: HistoryDay, category: HistoryCategory): void {
+  delete row[category];
+  switch (category) {
+    case "traffic": delete row.cycles; break;
+    case "signal":
+      delete row.carriers;
+      if (row.traffic) delete row.traffic.byRat;
+      break;
+    case "connection": delete row.outages; break;
+    case "devices": delete row.clients; delete row.clientsTruncated; break;
+    case "router": delete row.sensors; break;
+    case "cells": case "service": case "messages": break;
+  }
+}
+
+export function journalStart(tier: JournalTier, policy: HistoryPolicy, now: number): number {
+  return unitStart(tier, monthsBefore(now, tier === "usageHour" ? policy.hourMonths : policy.dayYears * 12));
+}
+
+export function track(prev: Extremes | undefined, value: number, time: number): Extremes {
+  if (!prev) return { count: 1, sum: value, min: value, max: value, minAt: time, maxAt: time };
+  prev.count++;
+  prev.sum += value;
+  if (value < prev.min) { prev.min = value; prev.minAt = time; }
+  if (value > prev.max) { prev.max = value; prev.maxAt = time; }
+  return prev;
+}
+
+export function measuredMode(rf: RfSignalSnapshot): MeasuredMode | null {
+  if (rf.ratCode === "SA" || rf.ratCode === "NSA" || rf.ratCode === "LTE" || rf.ratCode === "WCDMA") return rf.ratCode;
+  if (rf.nrRsrpDbm !== null) return rf.lteRsrpDbm !== null ? "NSA" : "SA";
+  if (rf.lteRsrpDbm !== null) return "LTE";
+  return rf.wcdma ? "WCDMA" : null;
+}
+
+export function mediumOf(host: TerminalHostEntry): Medium {
+  if (host.medium.startsWith("LAN_")) return "wired";
+  if (host.medium === "WIFI_5G") return "5g";
+  if (host.medium === "WIFI_2_4G") return "2.4g";
+  if (host.medium === "WIFI_OTHER" && /^6(?:\.0)?(?:\s*GHz)?$/i.test(host.frequency)) return "6g";
+  return "other";
+}
+
+export function cellToken(band: string, arfcn: number | null, pci: number | null): string | null {
+  const name = band.trim().toUpperCase();
+  if (!/^[BN]\d{1,3}$/.test(name) || arfcn === null || !Number.isSafeInteger(arfcn) || arfcn < 0 || arfcn > 3279165 ||
+    pci === null || !Number.isSafeInteger(pci) || pci < 0 || pci > (name.startsWith("B") ? 503 : 1007)) return null;
+  return `${name}@${arfcn}#${pci}`;
+}
+
+export function combinationOf(rf: RfSignalSnapshot): string | null {
+  const nr = rf.pccBand.startsWith("N");
+  const raw = nr ? rf.nrArfcnRaw : rf.earfcnRaw;
+  const channel = rf.caCarriers.find(c => c.band === rf.pccBand)?.arfcn ?? Number(/(?:^|DL:\s*)(\d{1,7})\b/i.exec(raw)?.[1]);
+  const primary = cellToken(rf.pccBand, channel, rf.pci);
+  if (!primary) return null;
+  const others = [...rf.lteScc, ...rf.nrScc].map(c => cellToken(c.band, c.arfcn, c.pci)).filter((v): v is string => !!v && v !== primary);
+  return [primary, ...new Set(others.sort().slice(0, 7))].join(" + ");
+}
+
+const combined = (x: bigint | null, y: bigint | null) => x !== null && y !== null ? x + y : null;
+export const monthBytes = (m: TrafficMeasurement): bigint | null => m.monthTotalBytes ?? combined(m.monthDownloadBytes, m.monthUploadBytes);
+
+function cycleStart(s: GlobalTelemetrySnapshot): string | null {
+  const { monthLastClearDate, billingStartDay: day } = s.traffic;
+  const numeric = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s|T|$)/.exec(monthLastClearDate);
+  if (numeric) {
+    const d = new Date(Number(numeric[1]), Number(numeric[2]) - 1, Number(numeric[3]));
+    if (d.getMonth() + 1 === Number(numeric[2]) && d.getDate() === Number(numeric[3]) && d.getTime() <= s.capturedAtMs) return calendarDate(d);
+  }
+  if (!day || day < 1 || day > 31) return null;
+  const d = new Date(s.capturedAtMs);
+  const cycle = (month: number) => new Date(d.getFullYear(), month, Math.min(day, new Date(d.getFullYear(), month + 1, 0).getDate()));
+  const current = cycle(d.getMonth());
+  return calendarDate(current.getTime() > s.capturedAtMs ? cycle(d.getMonth() - 1) : current);
+}
+
+export function cycleReading(s: GlobalTelemetrySnapshot, m: TrafficMeasurement): CycleReading | null {
+  const bytes = monthBytes(m);
+  if (bytes === null) return null;
+  const limit = parseDataLimitBytes(s.traffic.dataLimitRaw) || null;
+  return { start: cycleStart(s), at: s.capturedAtMs, bytes: bytes.toString(), limit, over: limit === null ? null : bytes > limit };
+}
+
+export interface ByteDelta {
+  bytes: number | null;
+  down: number | null;
+  up: number | null;
+  reset: boolean;
+}
+
+const unknown: ByteDelta = { bytes: null, down: null, up: null, reset: false };
+
+/** A single comparable counter family per interval. Counter reset is a discontinuity, never a
+ * negative value or an excuse to sum two overlapping sources. Keep high counters as BigInts. */
+export function byteDelta(a: TrafficMeasurement, b: TrafficMeasurement, sameDay: boolean, sameCycle: boolean): ByteDelta {
+  if (a.counterSource !== b.counterSource) return unknown;
+  const change = (x: bigint | null, y: bigint | null) => {
+    if (x === null || y === null) return null;
+    const value = Number(y - x);
+    return Number.isSafeInteger(value) ? value : null;
+  };
+  const pair = (down: number | null, up: number | null, total: number | null = null) => {
+    if (down === null && up === null && total === null) return null;
+    if ((down ?? 0) < 0 || (up ?? 0) < 0 || (total ?? 0) < 0) return { ...unknown, reset: true };
+    return { down, up, bytes: total ?? (down !== null && up !== null ? down + up : null), reset: false };
+  };
+  const month = sameCycle && pair(change(a.monthDownloadBytes, b.monthDownloadBytes), change(a.monthUploadBytes, b.monthUploadBytes), change(monthBytes(a), monthBytes(b)));
+  const running = pair(change(a.totalDownloadBytes, b.totalDownloadBytes), change(a.totalUploadBytes, b.totalUploadBytes));
+  const day = sameDay && pair(null, null, change(a.todayBytes ?? null, b.todayBytes ?? null));
+  if (month && month.down !== null && month.up !== null) return month;
+  if (month && month.reset) return month;
+  if (running) return running;
+  if (day || month) return day || month || unknown;
+  if (a.sessionSeconds !== null && b.sessionSeconds !== null && a.sessionSeconds > b.sessionSeconds) return { ...unknown, reset: true };
+  return pair(change(a.sessionDownloadBytes, b.sessionDownloadBytes), change(a.sessionUploadBytes, b.sessionUploadBytes)) ?? unknown;
+}

@@ -1200,8 +1200,10 @@ export class MutexSessionScheduler extends EventEmitter {
         this.#clearAvoidanceIfActive();
         this.#setMode("idle");
         this.#lastError = null;
+        this.#safeEmit("read:finished", true);
         return outcome.value;
       } catch (err) {
+        this.#safeEmit("read:finished", false);
         return await this.#handleExecutionError(err, wasTripped);
       }
     });
@@ -1533,6 +1535,7 @@ export class MutexSessionScheduler extends EventEmitter {
   }
 
   #enterAvoidance(layer: 1 | 2, stateCode: string): void {
+    this.#safeEmit("session:yielded", layer);
     const nowMs = Date.now();
     if (layer === 2) {
       this.#consecutiveLayer2Yields += 1;

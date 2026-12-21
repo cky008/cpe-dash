@@ -31,3 +31,17 @@ export function formatRateBitsPerSec(bps: number): string {
   const gbps = mbps / 1024;
   return `${gbps.toFixed(2)} Gbps`;
 }
+
+const UNIT_BYTES: Readonly<Record<string, number>> = {
+  KB: 1024,
+  MB: 1024 ** 2,
+  GB: 1024 ** 3,
+  TB: 1024 ** 4,
+};
+
+/** Parse Huawei `start_date` `<DataLimit>` values such as `100GB` / `500MB`; `0` means no plan limit. */
+export function parseDataLimitBytes(raw: string): number {
+  const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)$/i);
+  if (!match?.[1] || !match[2]) return 0;
+  return Number.parseFloat(match[1]) * (UNIT_BYTES[match[2].toUpperCase()] ?? 0);
+}

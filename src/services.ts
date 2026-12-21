@@ -22,7 +22,7 @@ import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
 import { ContactBook } from "./sms/contacts.ts";
 import { SmsMirrorStore } from "./sms/mirror.ts";
 import { dialCodeFromImsi } from "./sms/phone.ts";
-import { SmsService, type SmsUpdatedEvent } from "./sms/service.ts";
+import { SmsService, type SmsSentEvent, type SmsUpdatedEvent } from "./sms/service.ts";
 import { SseEventBus } from "./sse-bus.ts";
 import { EncryptedStateStore } from "./state-store.ts";
 import { TimeSeriesRingBuffer } from "./timeseries.ts";
@@ -265,6 +265,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       agentSendPolicy: () => behaviour.agentSmsSendPolicy,
       agentSendLimitPerHour: () => behaviour.agentSmsSendLimitPerHour,
     });
+    sms.on("sms:received-count", (count: number) => timeseries.journal.event("received", Date.now(), count));
+    sms.on("sms:sent", ({ result }: SmsSentEvent) => timeseries.journal.event("sent", Date.now(), result.sentPhones.length));
     // Restoring from Recently deleted and deleting for good touch no router, so they are audited here (counts only)
     sms.on("sms:updated", (event: SmsUpdatedEvent) => {
       const count = `${event.uids.length} message${event.uids.length === 1 ? "" : "s"}`;
@@ -358,6 +360,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     telegramState.load();
     telegramBot = new TelegramBot({
       api: telegramApi,
+      notificationDelivered: () => timeseries.journal.event("telegram", Date.now()),
       core,
       state: telegramState,
       sms,
@@ -399,6 +402,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
 
   let awaitingSetup = connection === null;
   let started = false;
+  let heartbeat: ReturnType<typeof setInterval> | null = null;
   let closed = false;
   /**
    * Polling, SMS and Telegram: only once the router connection exists. `identify` reads who the router
@@ -504,6 +508,9 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     start(): void {
       if (started) return;
       started = true;
+      timeseries.journal.tick(Date.now());
+      heartbeat = setInterval(() => timeseries.journal.tick(Date.now()), 60_000);
+      heartbeat.unref?.();
       stopWriteFailureReports ??= onStorageWriteFailure(reportWriteFailure);
       monitor.init();
       sseBus.attachCore(core);
@@ -528,6 +535,10 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     async close(closeTransport?: () => Promise<void>): Promise<void> {
       if (closed) return;
       closed = true;
+      if (heartbeat) {
+        clearInterval(heartbeat);
+        timeseries.journal.tick(Date.now());
+      }
       // Every step is bounded so the whole shutdown fits docker stop's grace before SIGKILL:
       // nothing may wait for a CPE session before the scheduler has cancelled it. Each step runs even when
       // one before it failed (the state's last write on a full disk, say), so every other store is still

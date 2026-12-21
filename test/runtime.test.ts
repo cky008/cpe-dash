@@ -197,6 +197,16 @@ describe("createFengSuiRuntime", () => {
       stack.scheduler.raiseAlert({ severity: "critical", code: "CPE_UNREACHABLE", messageZh: "离线", messageEn: "offline" });
       await waitFor(() => notify.webhookEvents().includes("alert"), "alert webhook");
       await waitFor(() => notify.telegramTexts().some((t) => t.includes("CPE_UNREACHABLE")), "alert card");
+      await sms.send({ phones: ["+353830000002"], content: "Fixture reply", source: "web" });
+      const days = stack.timeseries.journal.days(Date.now());
+      const sum = (get: (row: typeof days[number]) => number | undefined) => days.reduce((n, r) => n + (get(r) ?? 0), 0);
+      assert.equal(sum(r => r.messages?.received), 1);
+      assert.equal(sum(r => r.messages?.sent), 1);
+      assert.ok(sum(r => r.service?.telegram) >= 2);
+      assert.ok(sum(r => r.service?.alerts) >= 1);
+      assert.ok(sum(r => r.service?.writes) >= 1);
+      assert.doesNotMatch(JSON.stringify(days), /Runtime hello|Already here|Fixture reply|353830000002|CPE_UNREACHABLE/);
+
     } finally {
       await stack.close();
       await stack.close();

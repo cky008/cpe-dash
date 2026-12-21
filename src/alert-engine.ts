@@ -1,3 +1,5 @@
+import { parseDataLimitBytes } from "./units.ts";
+export { parseDataLimitBytes } from "./units.ts";
 import type { CpeControlService } from "./cpe-controls.ts";
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
@@ -51,20 +53,6 @@ const STORAGE_REARM_MARGIN_PERCENT = 5;
 /** The battery alert re-arms once the charge is this far above the threshold, or the router charges. */
 const BATTERY_REARM_MARGIN_PERCENT = 5;
 const UPTIME_JITTER_SEC = 30;
-
-const UNIT_BYTES: Readonly<Record<string, number>> = {
-  KB: 1024,
-  MB: 1024 ** 2,
-  GB: 1024 ** 3,
-  TB: 1024 ** 4,
-};
-
-/** Parse Huawei `start_date` `<DataLimit>` values such as `100GB` / `500MB`; `0` means no plan limit. */
-export function parseDataLimitBytes(raw: string): number {
-  const match = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(KB|MB|GB|TB)$/i);
-  if (!match?.[1] || !match[2]) return 0;
-  return Number.parseFloat(match[1]) * (UNIT_BYTES[match[2].toUpperCase()] ?? 0);
-}
 
 /**
  * Condition that must hold for `holdMs` before firing once; `null` inputs leave the state untouched

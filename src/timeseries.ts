@@ -1,3 +1,7 @@
+import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
+import { HistoryJournal } from "./history-journal.ts";
+import type { JournalSnapshot } from "./history-period.ts";
+import { measuredTraffic } from "./traffic-measurements.ts";
 import {
   HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, DAY, HOUR, type HISTORY_WINDOWS,
   type HistoryCategory, type HistoryCounts, type HistoryPolicy, type HistoryTier,
@@ -80,6 +84,7 @@ export interface SerializedTimeSeriesSnapshot {
   coarseSlots: TimeSeriesSlotRecord[];
   /** Absent in older snapshots kept in state.json or the original timeseries.json. */
   policy?: HistoryPolicy;
+  journal?: JournalSnapshot;
   hourSlots?: TimeSeriesSlotRecord[];
   daySlots?: TimeSeriesSlotRecord[];
 }
@@ -260,6 +265,7 @@ function cleanSlot(raw: TimeSeriesSlotRecord, step: number, latest: number): Tim
  */
 export class TimeSeriesRingBuffer {
   readonly demo: boolean;
+  readonly journal: HistoryJournal;
   readonly #levels: Record<HistoryTier, Map<number, HistoryBlock>> = {
     fine: new Map(), minute: new Map(), hour: new Map(), day: new Map(),
   };
@@ -272,6 +278,7 @@ export class TimeSeriesRingBuffer {
   constructor(opts: { retentionHours?: number; demo?: boolean } = {}) {
     this.demo = opts.demo ?? false;
     this.#policy = initialHistory(opts.retentionHours, this.demo);
+    this.journal = new HistoryJournal(this.#policy);
   }
 
   get policy(): HistoryPolicy { return { ...this.#policy, categories: { ...this.#policy.categories } }; }
@@ -352,6 +359,7 @@ export class TimeSeriesRingBuffer {
         if (!block.rows.size) this.#levels[tier].delete(block.start);
       }
     }
+    this.journal.configure(next, now, forget);
     this.#policy = next;
     this.#expire(now);
   }
@@ -384,6 +392,22 @@ export class TimeSeriesRingBuffer {
     }
     this.#fillMissingParents();
     this.#lastAcceptedTsMs = now;
+    this.journal.resetContinuity();
+  }
+
+  recordTelemetry(snap: GlobalTelemetrySnapshot, intervalMs = 5000): void {
+    const m = measuredTraffic(snap.traffic);
+    const accepted = this.push({
+      tsMs: snap.capturedAtMs,
+      downloadBps: m?.downloadBytesPerSec == null ? null : m.downloadBytesPerSec * 8,
+      uploadBps: m?.uploadBytesPerSec == null ? null : m.uploadBytesPerSec * 8,
+      lteRsrpDbm: snap.rf.lteRsrpDbm,
+      lteSinrDb: snap.rf.lteSinrDb,
+      nrRsrpDbm: snap.rf.nrRsrpDbm,
+      nrSinrDb: snap.rf.nrSinrDb,
+      temperatureCelsius: snap.thermal.temperatureCelsius,
+    });
+    if (accepted) this.journal.telemetry(snap, intervalMs);
   }
 
   push(sample: TimeSeriesSampleInput, wallNowMs = Date.now()): boolean {
@@ -511,7 +535,7 @@ export class TimeSeriesRingBuffer {
     };
     return {
       schemaVersion: 1, savedAtMs: nowMs, lastClosedMinuteMs: align(this.#lastAcceptedTsMs, COARSE_STEP_MS),
-      policy: this.policy, fineSlots: rows("fine"), coarseSlots: rows("minute"), hourSlots: rows("hour"), daySlots: rows("day"),
+      policy: this.policy, journal: this.journal.snapshot(nowMs), fineSlots: rows("fine"), coarseSlots: rows("minute"), hourSlots: rows("hour"), daySlots: rows("day"),
     };
   }
 
@@ -539,6 +563,7 @@ export class TimeSeriesRingBuffer {
     restore("hour", snapshot.hourSlots);
     restore("day", snapshot.daySlots);
     if (!snapshot.hourSlots || !snapshot.daySlots) this.#fillMissingParents();
+    this.journal.restore(snapshot.journal, this.#policy, asOf);
     this.#expire(asOf);
   }
 }

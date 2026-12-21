@@ -814,6 +814,8 @@ export class TelegramStateStore {
 // ---------------------------------------------------------------------------------------------
 
 export interface TelegramBotOptions {
+  /** One successful notification, including a retry. No chat or message data. */
+  notificationDelivered?: () => void;
   api: TelegramApi;
   core: Pick<FengSuiCore, "scheduler" | "monitor" | "controls">;
   state: TelegramStateStore;
@@ -891,6 +893,7 @@ export class TelegramBot implements NotificationChannel {
   #identified = false;
   #identifying: Promise<void> | null = null;
   readonly #issueResetCode: (() => string | null) | null;
+  readonly #notificationDelivered: (() => void) | null;
   readonly #acknowledgeAgentTest: (() => boolean) | null;
   #resetRequests = new Map<string, number[]>();
   readonly #now: () => number;
@@ -927,6 +930,7 @@ export class TelegramBot implements NotificationChannel {
     this.#linkSecret = opts.linkSecret ?? null;
     this.#issueResetCode = opts.issueResetCode ?? null;
     this.#acknowledgeAgentTest = opts.acknowledgeAgentTest ?? null;
+    this.#notificationDelivered = opts.notificationDelivered ?? null;
     this.allowedChatIds = (opts.allowedChatIds ?? []).map(String);
     this.#envGroupMembers = new Map(Object.entries(opts.envGroupMembers ?? {}).map(([chatId, users]) => [chatId, users.map(String)]));
     this.locale = opts.locale ?? "zh-CN";
@@ -1254,6 +1258,7 @@ export class TelegramBot implements NotificationChannel {
   }
 
   #afterNotification(notification: Omit<PendingNotification, "queuedAtMs">, sent: { message_id?: number }): void {
+    this.#notificationDelivered?.();
     if (notification.replyPhone && sent.message_id) this.state.bindReply(notification.chatId, sent.message_id, notification.replyPhone);
   }
 

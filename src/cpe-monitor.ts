@@ -11,7 +11,7 @@ import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import type { SchedulerPriority } from "./router-contract.ts";
 import type { TimeSeriesStore } from "./timeseries-store.ts";
 import type { RouterFamily } from "./router-family.ts";
-import type { MutexSessionScheduler } from "./scheduler.ts";
+import type { ControlAuditEvent, MutexSessionScheduler } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 import type {
   TimeSeriesQueryParams,
@@ -131,13 +131,32 @@ export class CpeMonitor extends EventEmitter {
     this.#backend = new SessionBackend(options.scheduler);
     this.#listenerFailures = new ListenerFailureLog("monitor", options.log ?? (() => undefined));
     this.#timeseriesStore = options.timeseriesStore ?? null;
+    // Aggregate counts only. No actor, detail text, phone number or address crosses into history.
+    const journal = this.timeseries.journal;
+    this.scheduler.on("read:finished", (ok: boolean) => {
+      const now = Date.now();
+      journal.event("reads", now);
+      if (ok) journal.event("readOK", now);
+    });
+    this.scheduler.on("session:yielded", () => journal.event("yields", Date.now()));
+    this.scheduler.on("alert", () => journal.event("alerts", Date.now()));
+    this.scheduler.on("control:audit", ({ outcome, action, actor }: ControlAuditEvent) => {
+      if (outcome !== "applied") return;
+      const at = Date.now();
+      journal.event("writes", at);
+      if (action === "reconnect_cellular" || action === "auto_reconnect_cellular") journal.event("redials", at);
+      if (actor.channel === "self-heal") journal.event("heals", at);
+    });
     // A poll or a write saw another model than the stored identification: the router was replaced
     this.scheduler.on("device:changed", () => {
       this.#identifyPending = true;
       this.#identifyFailures = 0;
     });
     for (const event of ["connection:changed", "device:changed"]) {
-      this.scheduler.on(event, () => this.stateStore.update({ latestAccessControl: null }));
+      this.scheduler.on(event, () => {
+        this.timeseries.journal.resetContinuity();
+        this.stateStore.update({ latestAccessControl: null });
+      });
     }
     // A write (applied, refused or failed) or another router can change what is reported: the next refresh asked for reads it
     for (const event of ["control:audit", "connection:changed"]) {
@@ -365,16 +384,7 @@ export class CpeMonitor extends EventEmitter {
         this.#telemetryReadAtMs = this.#now();
         // A router without rates can still supply signal or temperature, never a made-up zero.
         const hasRates = !snap.unavailable?.includes("traffic");
-        this.timeseries.push({
-          tsMs: snap.capturedAtMs,
-          downloadBps: hasRates ? snap.traffic.downloadBps : null,
-          uploadBps: hasRates ? snap.traffic.uploadBps : null,
-          lteRsrpDbm: snap.rf.lteRsrpDbm,
-          lteSinrDb: snap.rf.lteSinrDb,
-          nrRsrpDbm: snap.rf.nrRsrpDbm,
-          nrSinrDb: snap.rf.nrSinrDb,
-          temperatureCelsius: snap.thermal.temperatureCelsius,
-        });
+        this.timeseries.recordTelemetry(snap, this.pollIntervalMs);
         if (!hasRates) {
           this.#safeEmit("telemetry", snap);
           return;
@@ -404,6 +414,7 @@ export class CpeMonitor extends EventEmitter {
       () => this.#backend.readNeighbors({ ignoreCooldown: opts.ignoreCooldown }),
       (snap) => {
         this.stateStore.update({ latestNeighbors: snap });
+        this.timeseries.journal.neighbors(snap);
         this.#safeEmit("neighbors", snap);
       }
     );
@@ -420,6 +431,7 @@ export class CpeMonitor extends EventEmitter {
       () => this.#backend.readTopology({ ignoreCooldown: opts.ignoreCooldown }),
       (snap) => {
         this.stateStore.update({ latestTopology: snap });
+        this.timeseries.journal.topology(snap, this.neighborScanIntervalMs);
         this.#safeEmit("topology", snap);
       }
     );

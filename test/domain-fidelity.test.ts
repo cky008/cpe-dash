@@ -54,6 +54,51 @@ describe("telemetry snapshots never fabricate data from failed reads", () => {
     }
   });
 
+  it("records read sessions, browser yields, time on air and applied writes with no message or address", async () => {
+    let bad = false;
+    const fx = setup(p => bad && p === "/api/device/signal" ? { cpeError: "100003" } : undefined);
+    const { monitor, controls } = fx.core;
+    try {
+      await monitor.refreshTelemetry();
+      await monitor.refreshTopology();
+      await monitor.refreshNeighbors();
+      fx.cpe.human.loginSameIp();
+      assert.equal(await monitor.refreshTelemetry(), null);
+      fx.cpe.human.logout();
+      bad = true;
+      await assert.rejects(monitor.refreshTelemetry(), /100003/);
+      bad = false;
+      await controls.setMobileData(false);
+      const days = monitor.timeseries.journal.days(Date.now());
+      const total = (key: "reads" | "yields" | "readOK" | "writes") => days.reduce((n,r) => n + (r.service?.[key] ?? 0), 0);
+      assert.equal(total("yields"), 1);
+      assert.equal(total("reads"), 4);
+      assert.equal(total("readOK"), 3);
+      assert.equal(total("writes"), 1);
+      assert.ok(days.some(r => r.devices && r.devices.peak >= 1));
+      assert.ok(days.some(r => r.traffic?.dl?.sum));
+      assert.ok(days.some(r => r.cells?.neighbors.length));
+      assert.ok(days.some(r => r.signal?.lte));
+    } finally { await fx.close(); }
+  });
+
+  it("keeps a missing HiLink rate and malformed counter out of history", async () => {
+    const fx = setup(p => {
+      if (p === "/api/monitoring/traffic-statistics") return { body: "<response><CurrentDownloadRate>0</CurrentDownloadRate></response>" };
+      if (p === "/api/monitoring/month_statistics") return { body: "<response><CurrentMonthDownload>unknown</CurrentMonthDownload></response>" };
+      return undefined;
+    });
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      const ring = fx.core.monitor.timeseries;
+      const day = ring.journal.days(Date.now())[0]!;
+      assert.equal(day.traffic?.dl?.sum, 0);
+      assert.equal(day.traffic?.ul, undefined);
+      assert.equal(day.cycles, undefined);
+      assert.equal(ring.toSnapshot().fineSlots[0]?.ul.count, 0);
+    } finally { await fx.close(); }
+  });
+
   it("requires the core endpoints even when the router answers them with an error code", async () => {
     const fx = setup((p) => (p === "/api/device/signal" ? { cpeError: "100003" } : undefined));
     try {

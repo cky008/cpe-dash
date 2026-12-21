@@ -699,7 +699,10 @@ export class SmsService extends EventEmitter {
     }
     const inbound = added.filter((m) => m.direction === "in" && !m.pending && !this.mirror.isNotified(m.uid));
     if (inbound.length === 0) return [];
-    if (seeded) this.#noteFreshCodes(inbound);
+    if (seeded) {
+      this.#noteFreshCodes(inbound);
+      this.#safeEmit("sms:received-count", inbound.length);
+    }
     this.mirror.markNotified(inbound.map((m) => m.uid));
     inbound.sort((a, b) => a.index - b.index);
     if (seeded) this.forwarding.offer(inbound, revision);

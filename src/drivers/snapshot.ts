@@ -2,6 +2,7 @@ import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TelemetryPart, Traf
 import type { DeviceProbeResult, LoginScheme, ProbeOrigin } from "../device-profile.ts";
 import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull } from "../router-status.ts";
 import type { SmsCounters } from "../sms/types.ts";
+import { rememberTraffic } from "../traffic-measurements.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../units.ts";
 import type { DriverIdentity, DriverTelemetry } from "./types.ts";
 import type { DriverCarrier, DriverCell, DriverNeighbour } from "../protocols/readings.ts";
@@ -176,7 +177,7 @@ function trafficDto(t: DriverTelemetry): TrafficTelemetryDto {
   const sessionDown = traffic?.sessionDownloadBytes ?? 0n;
   const sessionUp = traffic?.sessionUploadBytes ?? 0n;
   const today = traffic?.todayBytes ?? 0n;
-  return {
+  return rememberTraffic({
     downloadBytesPerSec: down,
     uploadBytesPerSec: up,
     downloadBps: down * 8,
@@ -204,7 +205,7 @@ function trafficDto(t: DriverTelemetry): TrafficTelemetryDto {
     billingStartDay: null,
     dataLimitRaw: dataLimitText(traffic?.dataLimitBytes ?? null),
     monthThresholdPercent: traffic?.dataAlertPercent ?? null,
-  };
+  }, traffic);
 }
 
 /** A data plan in the `<amount><unit>` form HiLink's `DataLimit` uses (`20GB`, `500MB`); `""` for none. */

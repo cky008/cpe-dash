@@ -1,0 +1,302 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
+import { driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { StorageCipher } from "../src/encrypted-file.ts";
+import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
+import type { DriverTraffic } from "../src/protocols/readings.ts";
+import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
+import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
+import { tempDir } from "./helpers/temp-dir.ts";
+
+const T = new Date(2026, 0, 3, 10, 15).getTime();
+
+function sample(at: number, counters: Partial<DriverTraffic> | null = {}): GlobalTelemetrySnapshot {
+  const reading = driverTelemetrySnapshot({
+    model: "test", softwareVersion: null, hardwareVersion: null, operatorName: "Example", plmn: "00101",
+    mode: "LTE", lte: null, nr: null, carriers: [],
+    wan: { ipv4: "192.0.2.9", ipv6: null, connected: true, uptimeSec: 105 },
+    status: { system: { uptimeSec: 2000, cpuPercent: 12, memoryPercent: 57 }, roaming: { active: false, dataAllowed: true } },
+    temperatureC: 25, temperatures: [{ kind: "board", name: null, celsius: 25 }], signalBars: 4,
+    traffic: counters ? { downloadBytesPerSec: 1000, uploadBytesPerSec: null, totalDownloadBytes: null, totalUploadBytes: null,
+      sessionDownloadBytes: null, sessionUploadBytes: null, sessionSeconds: null,
+      monthDownloadBytes: null, monthUploadBytes: null, monthTotalBytes: null, monthSeconds: null, ...counters } : null,
+  }, at);
+  Object.assign(reading.rf, { pccBand: "B3", earfcnRaw: "DL:1300", pci: 1, caComponentCount: 1, lteRsrpDbm: -89, lteSinrDb: 20,
+    lteRsrqDb: -9, lteRssiDbm: -70 });
+  return reading;
+}
+
+function measured(t: number, d: bigint, u: bigint): GlobalTelemetrySnapshot {
+  return sample(t, { monthDownloadBytes: d, monthUploadBytes: u, dataLimitBytes: 1024n ** 3n });
+}
+
+function hosts(at: number, rows: [string, string, TerminalHostEntry["medium"], boolean?][]) {
+  const snap = topologySnapshot(rows.map(([macAddress, displayName, medium, active = true]): TerminalHostEntry => ({
+    macAddress, displayName, active, medium, interfaceType: "", layer2Interface: "", frequency: "",
+    negotiatedRateMbps: 900, rssi: -30, ipv4Address: "192.0.2.101", ipv6Addresses: [], ipv6Active: false,
+    addressSource: "", leaseTimeRemainingSec: null, associatedTimeSec: null, isLocalDevice: false,
+  })), { topLevelNodes: 1, totalActiveNodes: rows.length, meshChildNodes: 0, ethernetNodes: 0, wirelessNodes: 0 });
+  return { ...snap, capturedAtMs: at, capturedAtIso: new Date(at).toISOString() };
+}
+
+const desk: [string, string, TerminalHostEntry["medium"]] = ["02:00:5E:10:00:01", "Example desk", "LAN_1000M"];
+const radio: [string, string, TerminalHostEntry["medium"]] = ["02:00:5E:10:00:02", "Example speaker", "WIFI_5G"];
+
+describe("calendar history from observed samples", () => {
+  it("uses counter differences, even above the JS integer range, independently of rates", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const start = 10n ** 17n;
+    for (const [t, d, u] of [[0, 0, 0], [1, 200, 30], [2, 200, 30]] as const) {
+      const row = measured(T + 5000 * t, start + BigInt(d), BigInt(u));
+      row.rf.lteRsrpDbm = -80 - t;
+      ring.recordTelemetry(row);
+    }
+    const traffic = ring.journal.hours(T)[0]?.traffic;
+    assert.ok(traffic);
+    assert.deepEqual([traffic.down, traffic.up, traffic.bytes, traffic.measuredMs], [200, 30, 230, 10000]);
+    assert.equal(traffic.dl?.max, 8000);
+    assert.equal(traffic.ul, undefined);
+    assert.equal(ring.toSnapshot(T + 10_000).fineSlots[0]?.ul.count, 0);
+    const day = ring.journal.days(T)[0]!;
+    assert.equal(day.traffic?.byRat?.LTE, 230);
+    assert.equal(day.connection?.onlineMs, 10000);
+    assert.equal(day.signal?.lte?.minAt, T + 10_000);
+    assert.equal(day.signal?.lte?.sum, -243);
+    assert.equal(day.cycles?.at(-1)?.over, true);
+    assert.equal(day.cycles?.at(-1)?.bytes, (start + 230n).toString());
+  });
+
+  it("does not charge a reset, reboot, a second router, swapped counter sources or missing polls to the following hour", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    journal.telemetry(measured(T, 900n, 200n));
+    journal.telemetry(measured(T + 5000, 20n, 40n));
+    const reboot = measured(T + 10_000, 55n, 47n);
+    reboot.device.uptimeSec = 1;
+    reboot.status!.system!.uptimeSec = 1;
+    journal.telemetry(reboot);
+    journal.resetContinuity();
+    journal.telemetry(measured(T + 15000, 700n, 500n));
+    journal.telemetry(measured(T + 25 * 60_000, 2300n, 500n));
+    for (const [t, src] of [[1600, "a"], [1605, "b"]] as const) {
+      journal.telemetry(sample(T + t * 1000, { totalDownloadBytes: BigInt(t), totalUploadBytes: BigInt(t), counterSource: src }));
+    }
+    const day = journal.days(T)[0]!;
+    assert.equal(day.traffic?.bytes, null);
+    assert.equal(day.traffic?.resets, 1);
+    assert.equal(day.connection?.reboots, 1);
+    assert.ok((day.connection?.onlineMs ?? 0) <= 15000);
+    assert.deepEqual(day.cycles?.map(c => c.bytes), ["1100", "2800"]);
+  });
+
+  it("keeps a combined-only counter combined, uses no invented zero and splits around midnight", () => {
+    const at = new Date(2026, 1, 1).getTime();
+    const { journal } = new TimeSeriesRingBuffer();
+    for (const [t, bytes] of [[-5000, 1400n], [5000, 1700n], [10000, 1800n]] as const) {
+      const row = sample(at + t, { downloadBytesPerSec: null, monthTotalBytes: bytes });
+      row.traffic.billingStartDay = 15;
+      journal.telemetry(row);
+    }
+    const days = journal.days(at + 10000);
+    assert.deepEqual(days.map(r => r.connection?.onlineMs), [5000, 10000]);
+    assert.equal(days.reduce((n,r) => n + (r.traffic?.bytes ?? 0), 0), 400);
+    assert.equal(days[1]?.traffic?.dl, undefined);
+    assert.equal(days[1]?.traffic?.down, null);
+    assert.equal(days[1]?.cycles?.[0]?.start, "2026-01-15");
+    assert.equal(journal.hours(at).length, 2);
+    journal.telemetry(sample(at + HOUR, null));
+    assert.equal(journal.hours(at + HOUR).at(-1)?.traffic, undefined);
+  });
+
+  it("tracks connection transitions and drops addresses and carrier names at the persistence boundary", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    for (const [i, state] of ["901", "902", "902", "901", "", "901"].entries()) {
+      const row = sample(T + 5000 * i);
+      row.device.connectionStatus = state;
+      if (i > 0) {
+        row.device.wanIpv4 = "198.51.100.8";
+        row.rf.plmnNumeric = "00102";
+        row.status!.roaming!.active = true;
+      }
+      journal.telemetry(row);
+    }
+    const day = journal.days(T)[0]!;
+    assert.equal(day.connection?.drops, 1);
+    assert.equal(day.connection?.offlineMs, 10000);
+    assert.equal(day.connection?.roamingChanges, 1);
+    assert.equal(day.connection?.operatorChanges, 1);
+    assert.equal(day.connection?.ipChanges, 1);
+    assert.equal(day.outages?.[0]?.durationMs, 10000);
+    assert.equal(day.outages?.[0]?.at, T + 5000);
+    assert.equal(day.router?.cpu?.count, 6);
+    assert.equal(day.router?.memory?.max, 57);
+    assert.equal(day.sensors?.[0]?.temperature.max, 25);
+    assert.doesNotMatch(JSON.stringify(day), /192\.0\.2|198\.51\.100|Example|00102/);
+  });
+
+  it("records only known carrier fields, RAT and carrier durations, unique neighbours and cell switches", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    for (const [i, pci] of [1, 1, 2].entries()) {
+      const row = sample(T + 5000 * i);
+      const carrier = { rat: "NR" as const, band: "N78", arfcn: 640000, pci: 4, rsrpDbm: -86, rsrqDb: -6, sinrDb: 18, rssiDbm: null, bandwidthMhz: 80 };
+      Object.assign(row.rf, { ratCode: "NSA", nrRsrpDbm: -86, pci, nrScc: [carrier], caComponentCount: 2 });
+      journal.telemetry(row);
+      journal.neighbors(driverNeighbourSnapshot([{ ...carrier, band: 78 }], row.capturedAtMs));
+    }
+    const row = journal.days(T)[0]!;
+    assert.equal(row.signal?.modeMs?.NSA, 10000);
+    assert.equal(row.signal?.carrierMs?.[2], 10000);
+    assert.equal(row.cells?.switches, 1);
+    assert.equal(row.cells?.combinations.length, 2);
+    assert.equal(row.cells?.combinations[0]?.samples, 2);
+    assert.equal(row.cells?.neighbors.length, 1);
+    assert.equal(row.carriers?.[0]?.rssi?.min, -70);
+    assert.equal(row.carriers?.[1]?.rsrq?.max, -6);
+    assert.equal(row.carriers?.[1]?.rssi, undefined);
+    assert.doesNotMatch(JSON.stringify(journal.hours(T)), /640000/);
+  });
+
+  it("deduplicates devices by MAC and counts only adjacent, active observations, with a bounded daily list", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    journal.topology(hosts(T, [desk, desk, radio]));
+    journal.topology(hosts(T + 30_000, [desk, [...radio, false]]));
+    journal.topology(hosts(T + HOUR, [desk]));
+    const one = journal.days(T + HOUR)[0]!;
+    assert.equal(one.devices?.peak, 2);
+    assert.equal(one.devices?.at, T);
+    assert.equal(one.clients?.length, 2);
+    assert.equal(one.clients?.[0]?.onlineMs, 30_000);
+    assert.equal(one.clients?.[1]?.onlineMs, 0);
+    assert.equal(one.clients?.[0]?.medium, "wired");
+    assert.equal(one.clients?.[1]?.medium, "5g");
+    assert.doesNotMatch(JSON.stringify(journal.hours(T)), /Example desk|192\.0\.2|02:00:5E/);
+    const many = Array.from({ length: 170 }, (_, i): typeof desk => [`02:00:5E:10:01:${i.toString(16).padStart(2, "0")}`, "Screen", "WIFI_2_4G"]);
+    journal.topology(hosts(T + HOUR + 10000, many));
+    assert.equal(one.clients?.length, 128);
+    assert.equal(one.clientsTruncated, true);
+    assert.equal(one.devices?.peak, 170);
+  });
+
+  it("retains devices and cells on their own schedules and erases whole categories on request", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const t = T + 100 * DAY;
+    ring.recordTelemetry(measured(T, 42n, 3n));
+    ring.journal.topology(hosts(T, [desk]));
+    ring.journal.event("received", T, 2);
+    ring.journal.event("reads", T, 1);
+    const policy = historyPreset("standard");
+    policy.deviceMonths = 1;
+    policy.cellMonths = 1;
+    ring.configure(policy, t);
+    const day = ring.journal.days(t)[0]!;
+    assert.ok(day.traffic);
+    assert.equal(day.cells, undefined);
+    assert.equal(day.clients, undefined);
+    assert.equal(day.devices, undefined);
+    assert.equal(ring.journal.hours(t)[0]?.devices, undefined);
+    policy.categories.messages = false;
+    ring.configure(policy, t);
+    ring.journal.event("received", t, 3);
+    assert.equal(day.messages?.received, 2);
+    assert.equal(ring.journal.days(t).length, 1);
+    ring.configure(policy, t, ["messages", "traffic", "signal"]);
+    assert.equal(day.messages, undefined);
+    assert.equal(day.cycles, undefined);
+    assert.equal(day.signal, undefined);
+    assert.equal(day.carriers, undefined);
+    assert.equal(day.service?.reads, 1);
+    assert.doesNotMatch(JSON.stringify(day), /Example desk|02:00:5E|1300/);
+  });
+
+  it("separates uptime from WAN connectivity and keeps an ongoing outage incomplete across missing polls", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    for (const ms of [0, 5_000, 10_000, HOUR, HOUR + 5_000]) {
+      const row = sample(T + ms, null);
+      row.device.connectionStatus = ms === 5000 || ms === 10000 ? "902" : "";
+      if (ms === 0) row.device.connectionStatus = "901";
+      journal.telemetry(row);
+    }
+    const day = journal.days(T + HOUR + 5000)[0]!;
+    assert.equal(day.router?.observedMs, 15000);
+    assert.equal(day.connection?.onlineMs, 5000);
+    assert.equal(day.connection?.offlineMs, 5000);
+    assert.deepEqual(day.outages, [{ at: T + 5000, durationMs: 5000, complete: false }]);
+    assert.equal(day.traffic, undefined);
+  });
+
+  it("refuses a session counter across reconnection, and records an actual zero separately from no reading", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (const [i, age] of [100, 1, 6].entries()) {
+      ring.recordTelemetry(sample(T + i * 5000, { downloadBytesPerSec: 0, sessionDownloadBytes: 100n + BigInt(i), sessionUploadBytes: 87n, sessionSeconds: age }));
+    }
+    const day = ring.journal.days(T + 10000)[0]!;
+    assert.equal(day.traffic?.down, 1);
+    assert.equal(day.traffic?.up, 0);
+    assert.equal(day.traffic?.measuredMs, 5000);
+    assert.equal(day.traffic?.dl?.sum, 0);
+    assert.equal(day.traffic?.ul, undefined);
+    assert.equal(day.traffic?.resets, 1);
+  });
+
+  it("never revives a deleted category on a later save or lengthening, including secondary-cell statistics", async () => {
+    const ring = new TimeSeriesRingBuffer();
+    const t = T + 50 * DAY;
+    const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-trim-"), "timeseries.json"),
+      cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+    ring.journal.topology(hosts(T, [desk]));
+    ring.recordTelemetry(measured(T, 900n, 123n));
+    await store.saveSeries(ring, T);
+    const policy = ring.policy;
+    policy.deviceMonths = 1;
+    policy.cellMonths = 1;
+    policy.categories.signal = false;
+    ring.configure(policy, t, ["signal"]);
+    await store.saveSeries(ring, t);
+    const copy = new TimeSeriesRingBuffer();
+    store.restoreSeries(copy, null);
+    copy.configure(historyPreset("detailed"), t);
+    const day = copy.journal.days(t)[0]!;
+    assert.equal(day.devices, undefined);
+    assert.equal(day.signal, undefined);
+    assert.equal(day.cells, undefined);
+    assert.equal(day.carriers, undefined);
+    assert.ok(day.traffic);
+    assert.equal(copy.toSnapshot(t).daySlots![0]!.lteRsrp.count, 0);
+  });
+
+  it("stores journal rows beside the curves, including hours with only local activity", async () => {
+    const dir = tempDir("fengsui-journal-");
+    const filePath = path.join(dir, "timeseries.json");
+    const cipher = new StorageCipher("synthetic-history");
+    const open = () => new EncryptedTimeSeriesStore({ filePath, cipher, compression: gzipTimeSeries });
+    const ring = new TimeSeriesRingBuffer();
+    ring.journal.event("alerts", T);
+    ring.journal.event("sent", T);
+    ring.journal.event("telegram", T);
+    ring.journal.tick(T);
+    ring.journal.tick(T + 30_000);
+    ring.recordTelemetry(measured(T + HOUR, 42n, 1n));
+    ring.journal.topology(hosts(T + HOUR, [desk]));
+    const now = T + HOUR;
+    await open().saveSeries(ring, now);
+    const copy = new TimeSeriesRingBuffer();
+    const store = open();
+    store.restoreSeries(copy, null);
+    assert.deepEqual(copy.journal.days(now), ring.journal.days(now));
+    assert.equal(copy.journal.hours(now)[0]?.service?.upMs, 30_000);
+    assert.equal(copy.journal.hours(now)[0]?.messages?.sent, 1);
+    const files = fs.readdirSync(dir);
+    assert.ok(files.every(f => !fs.readFileSync(path.join(dir, f), "utf8").includes("Example desk")));
+    await store.saveSeries(copy, now);
+    assert.deepEqual(fs.readdirSync(dir).sort(), files.sort());
+    const embedded = new TimeSeriesRingBuffer();
+    embedded.restoreSnapshot(JSON.parse(JSON.stringify(ring.toSnapshot(now))));
+    assert.deepEqual(embedded.journal.days(now), ring.journal.days(now));
+    const compact = historyPreset("compact");
+    ring.configure(compact, now + 2 * 366 * DAY);
+    assert.equal(ring.journal.days(now + 2 * 366 * DAY).length, 0);
+  });
+});

@@ -5,6 +5,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 ## [Unreleased]
 
 ### Added
+
+- Keep observed traffic by hour and day, radio and uptime statistics, connection changes, encrypted device and cell records and local activity counts. FengSui uses existing polls and leaves gaps where a router provides no readings.
 - Edit IP block and allow lists under **Connected devices → LAN & security**. The editor checks for changes made while it was open and protects the host and the requesting device when identified. Support for IPv6 and ranges depends on the router.
 - Manage domain lists in **LAN & security**. A list can target individual devices when the router supports it. Confirming switches the list without turning on the firewall.
 - Manage port forwarding on supported HiLink routers. Check reserved ports, see a private WAN warning and review the source and destination before enabling a rule.
