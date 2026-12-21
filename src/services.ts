@@ -302,6 +302,16 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
 
   // Use only existing access operations, including their scheduler, write gates, audit and
   // read-back. The binding is private and deliberately changes with a replacement router.
+  let observation = -1;
+  let hadIdentifier = false;
+  const observeTimerRouter = (): void => {
+    const seen = monitor.getCachedTelemetry();
+    const device = scheduler.device;
+    observation = seen && !seen.device.sensitiveRedacted && device.confirmed &&
+      seen.device.deviceName.trim() === device.current?.model ? device.observation : -1;
+    if (observation !== -1 && seen?.device.imei) hadIdentifier = true;
+  };
+  monitor.on("telemetry", observeTimerRouter);
   const accessTimers = new AccessTimers({
     stateStore,
     prepareSchedule: work => controls.prepareAccessSchedule(work),
@@ -310,11 +320,16 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       const model = scheduler.device.current?.model;
       const seen = monitor.getCachedTelemetry();
       const status = scheduler.getStatus();
-      if (!current || !model || !seen || !scheduler.device.confirmed || status.avoidance.active ||
+      if (!current || !model || !seen || observation !== scheduler.device.observation || !scheduler.device.confirmed || status.avoidance.active ||
           (status.mode !== "polling" && status.mode !== "idle")) return null;
       const key = crypto.createHash("sha256").update(JSON.stringify([
         new URL(current.url).origin, scheduler.getFamily(), model, seen.device.imei,
       ])).digest("hex");
+      // A missing identifier is inconclusive, including after a restart with stronger saved
+      // bindings. Wait for a new poll. A model that never supplies one can use its model binding.
+      if (!seen.device.imei && (hadIdentifier || stateStore.getState().accessTimers.jobs.some(
+        job => job.issue !== "connection" && job.connection !== key,
+      ))) return null;
       const grant = scheduler.device.writeAccess(layer === "wifi" ? "accessControl" : "firewallMacFilter");
       return { key, available: grant === "allowed" || grant === "experimental" };
     },
@@ -331,7 +346,11 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       });
     },
   });
-  const disarmTimers = () => { void accessTimers.disconnect().catch(() => undefined); };
+  const disarmTimers = () => {
+    observation = -1;
+    hadIdentifier = false;
+    void accessTimers.disconnect().catch(() => undefined);
+  };
   scheduler.on("connection:changed", disarmTimers);
   scheduler.on("device:changed", disarmTimers);
 
@@ -605,6 +624,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       // No new automatic write starts; one in flight ends with the scheduler below
       sms?.forwarding.stop();
       wanProbe?.stop();
+      monitor.off("telemetry", observeTimerRouter);
       scheduler.off("connection:changed", disarmTimers);
       scheduler.off("device:changed", disarmTimers);
       const timersStopped = accessTimers.stop();

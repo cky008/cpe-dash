@@ -234,6 +234,10 @@ export class DeviceAccess {
   #stored: Sighting | null = null;
   /** The model this run saw the router report; `null` until then, and again after losing sight of it. */
   #seen: Sighting | null = null;
+  /** A successful identification after losing sight of the router must not make an older
+   * telemetry sample current. Local to this run, never stored or sent to a client. */
+  #observation = 0;
+  get observation(): number { return this.#observation; }
   /** What the current model answered per read section (only kept for a model nobody verified). */
   #reads: ReadRecord | null = null;
   /** Reads that worked before any model was known (the start-up sweep): adopted by the model identified next. */
@@ -253,6 +257,7 @@ export class DeviceAccess {
   see(model: string | null | undefined, softwareVersion: string | null | undefined): boolean {
     const next = sighting(model, softwareVersion);
     if (!next) return false;
+    if (this.#seen && this.#seen.model !== next.model) this.#observation++;
     this.#seen = next;
     this.#adoptPending();
     return this.#stored !== null && this.#stored.model !== next.model;
@@ -271,6 +276,7 @@ export class DeviceAccess {
 
   /** Lost sight of the router (unreachable, another connection, nothing sent for a while): its model is confirmed again before the next write. */
   forget(): void {
+    this.#observation++;
     this.#stored = this.#seen ?? this.#stored;
     this.#seen = null;
   }

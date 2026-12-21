@@ -459,6 +459,70 @@ describe("console-owned access schedules", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("waits for new telemetry after losing sight of a router, even if identification returns the same model", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, scheduler } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      fx.cpe.router.macFilter.enable = "1";
+      scheduler.device.forget();
+      await monitor.identifyDevice();
+      assert.equal(scheduler.device.confirmed, true);
+      assert.equal((await fx.post(route, body, cookie)).status, 400, "old telemetry cannot sign a new job");
+      assert.equal(fx.cpe.stats.writes.length, 0);
+      await monitor.refreshTelemetry();
+      assert.equal((await fx.post(route, body, cookie)).status, 200);
+      const job = fx.stack.stateStore.getState().accessTimers.jobs[0]!;
+      scheduler.device.forget();
+      await monitor.identifyDevice();
+      const cancel = { action: "cancel", id: job.id, confirm: true };
+      await fx.post(route, cancel, cookie);
+      assert.equal(fx.cpe.stats.writes.length, 1, "an older observation cannot authorize a recovery either");
+      await monitor.refreshTelemetry();
+      await fx.post(route, cancel, cookie);
+      assert.equal(fx.cpe.stats.writes.length, 2, "models that never supply an IMEI can still restore");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("defers on a missing router identifier and disarms on a different one at the same address", async () => {
+    for (const replaced of [false, true]) {
+      let identity = "lab-original";
+      const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+        fault: (p, method) => {
+          if (method !== "GET") return;
+          if (p === "/api/system/HostInfo") return { body: hostList };
+          if (p === "/api/device/information") return {
+            body: `<response><DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${identity}</Imei></response>`,
+          };
+          return;
+        },
+      });
+      try {
+        const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+        const { monitor, stateStore } = fx.stack;
+        await monitor.identifyDevice();
+        await monitor.refreshTelemetry();
+        fx.cpe.router.macFilter.enable = "1";
+        assert.equal((await fx.post(route, body, cookie)).status, 200);
+        const first = () => stateStore.getState().accessTimers.jobs[0];
+        const cancel = { action: "cancel", id: first()!.id, confirm: true };
+        identity = "";
+        await monitor.refreshTelemetry();
+        await fx.post(route, cancel, cookie);
+        assert.equal(first()?.issue, null, "temporarily unavailable is not a replacement");
+        assert.equal(fx.cpe.stats.writes.length, 1);
+        identity = replaced ? "lab-replacement" : "lab-original";
+        await monitor.refreshTelemetry();
+        await fx.post(route, cancel, cookie);
+        assert.equal(fx.cpe.stats.writes.length, replaced ? 1 : 2);
+        if (replaced) assert.equal(first()?.issue, "connection");
+        else assert.equal(first(), undefined);
+      } finally { await fx.cleanup(); }
+    }
+  });
+
   it("only lets the signed-in console schedule, uses existing audited operations and protects the initiating device", async () => {
     const fx = await start();
     try {
