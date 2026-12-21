@@ -1,4 +1,5 @@
-import type { WriteCheck } from "../device-access.ts";
+import { newWriteCheck, type WriteCheck } from "../device-access.ts";
+import type { RollbackRequest, WanRepairOutcome } from "../router-contract.ts";
 import type { DriverFamily } from "../router-family.ts";
 import type { DriverBandLockTarget, DriverCellLockTarget, DriverLockState, DriverWait } from "./types.ts";
 import type { CellLockState } from "../protocols/readings.ts";
@@ -11,9 +12,46 @@ import type { CellLockState } from "../protocols/readings.ts";
 
 const COMMAND = /^[A-Za-z0-9_.+=/-]{1,64}$/;
 
+type RollbackResult = { outcome: WanRepairOutcome; restored: boolean };
+const firstCommand = new WeakMap<WriteCheck, () => void>();
+
+/** This is a cancellation. A driver must not fall back to another unlock on this error. */
+export class RollbackExpired extends Error {}
+
+/**
+ * Check after the session's WAN read and again after any preparatory reads, just before sending
+ * the first write. From then on finish the entire restore, even if a later read takes a while.
+ * Drivers call noteSent at that boundary. HiLink checks the POST itself after acquiring its token.
+ */
+export async function checkedRollback(
+  request: RollbackRequest,
+  check: WriteCheck,
+  apply: (verify?: () => void) => Promise<RollbackResult>
+): Promise<RollbackResult> {
+  const { checkCurrent } = request;
+  if (!checkCurrent) return await apply();
+  const verify = () => {
+    if (!checkCurrent()) throw new RollbackExpired();
+  };
+  try {
+    verify();
+    firstCommand.set(check, verify);
+    return await apply(verify);
+  } catch (err) {
+    if (!(err instanceof RollbackExpired)) throw err;
+    // HiLink records the planned paths before acquiring a token. None of those writes went out.
+    Object.assign(check, newWriteCheck());
+    return { outcome: { applied: false, skipped: "check_expired" }, restored: false };
+  } finally {
+    firstCommand.delete(check);
+  }
+}
+
 /** Note a command before it is sent: `<family>:<command>` (the write's endpoints in the device report). */
 export function noteSent(check: WriteCheck, family: DriverFamily, command: string): void {
   if (!COMMAND.test(command)) throw new Error(`Refusing to record the command "${command.slice(0, 32)}"`);
+  firstCommand.get(check)?.();
+  firstCommand.delete(check);
   const label = `${family}:${command}`;
   if (!check.endpoints.includes(label)) check.endpoints.push(label);
 }

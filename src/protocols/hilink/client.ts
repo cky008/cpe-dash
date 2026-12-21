@@ -130,6 +130,7 @@ export class EphemeralCpeSession {
   #loginCompletedAtMs: number | null;
   #authOutcomeUnknown: boolean;
   #postChain: Promise<unknown>;
+  #beforePost: (() => void) | null = null;
   /** Session-wide deadline; `logout()` uses fresh signals so the slot can always be released. */
   readonly #deadline: AbortSignal | null;
   #releasing = false;
@@ -373,6 +374,16 @@ export class EphemeralCpeSession {
     this.#tokenFlow ??= "sestokinfo";
   }
 
+  /** A time-sensitive write can be cancelled until the first POST actually goes out. Never guard logout. */
+  async withFirstPostCheck<T>(verify: (() => void) | undefined, work: () => Promise<T>): Promise<T> {
+    this.#beforePost = verify ?? null;
+    try {
+      return await work();
+    } finally {
+      this.#beforePost = null;
+    }
+  }
+
   async postRaw(
     apiPath: string,
     body: string,
@@ -411,6 +422,10 @@ export class EphemeralCpeSession {
       const cookie = this.#cookieHeader();
       if (cookie) headers.Cookie = cookie;
 
+      if (!releasing) {
+        this.#beforePost?.();
+        this.#beforePost = null;
+      }
       opts.onSend?.();
       let res: Response;
       try {

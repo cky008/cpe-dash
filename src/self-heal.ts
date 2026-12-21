@@ -70,6 +70,8 @@ interface LockWatch {
   kind?: "band" | "cell";
   upSinceMs: number | null;
   lastOnlineMs?: number;
+  /** Recovery invalidates failed checks, but never removes the per-lock rate limit. */
+  lastProbeAt?: number;
   retryAtMs: number;
   failures: number;
 }
@@ -515,6 +517,7 @@ export class WanSelfHeal {
    * or supply one negative observation. Cached failures never trigger a router write. */
   async #probeLock(watch: LockWatch, at: number, transport: typeof fetch, reported: boolean): Promise<void> {
     const previous = this.#probe;
+    watch.lastProbeAt = at;
     const continuous = previous && at - previous.at <= LOCK_EVIDENCE_GAP_MS;
     const probe = { at, failures: continuous ? previous.failures : 0, pending: true, controller: new AbortController() };
     this.#probe = probe;
@@ -553,6 +556,11 @@ export class WanSelfHeal {
         if (gap < 0 || gap > LOCK_EVIDENCE_GAP_MS) lock.upSinceMs = null;
       }
       if (!probe) this.#resetLockProbe();
+      if (manual) {
+        lock.upSinceMs = null;
+        if (at >= lock.deadlineMs) this.#endWatch(lock);
+        return;
+      }
     }
     const up = status === "901" && !this.#internetDown();
     if (!status) {
@@ -574,18 +582,13 @@ export class WanSelfHeal {
     }
     // A later connected reading can cancel an in-flight check above, even during a busy spell.
     if (this.#busy) return;
-    if (lock && manual) {
-      lock.upSinceMs = null;
-      if (at >= lock.deadlineMs) this.#endWatch(lock);
-      return;
-    }
     let work: Promise<void> | null;
     if (lock && probe) {
       if (at - lock.deadlineMs > ROLLBACK_GIVE_UP_MS) {
         this.#expireLock(lock);
         return;
       }
-      const due = !this.#probe || at - this.#probe.at >= LOCK_PROBE_INTERVAL_MS;
+      const due = lock.lastProbeAt === undefined || at - lock.lastProbeAt >= LOCK_PROBE_INTERVAL_MS;
       work = due ? this.#probeLock(lock, at, probe, !!status) : status ? this.#watchLinks(false, at) : null;
     } else {
       // A lock's watch first, then a changed setting's; redialling waits until neither is open.
@@ -720,7 +723,10 @@ export class WanSelfHeal {
     this.#lastFailure = null;
     if (!outcome.applied) {
       if (outcome.skipped === "wan_up") {
-        // Seen up inside the session: look again in a minute, not at every poll while the WAN flaps
+        // The session has newer evidence than the probes. A subsequent outage needs its
+        // own failed rounds. Do not disturb a different lock that took over while queued.
+        if (this.#lockWatch !== watch) return;
+        this.#resetLockProbe();
         watch.lastOnlineMs = at;
         watch.upSinceMs = at;
         watch.retryAtMs = at + SELF_HEAL_RETRY_MS;

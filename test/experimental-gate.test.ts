@@ -699,6 +699,82 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("drops expired rollback evidence after the last HiLink read, including the unlock fallback", async () => {
+    let expireOn = "";
+    let valid = true;
+    const { cpe, fx } = await h165({}, (fetchImpl) => async (input, init) => {
+      const response = await fetchImpl(input, init);
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (expireOn && init?.method !== "POST" && url.endsWith(expireOn)) valid = false;
+      return response;
+    });
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      const history = record(fx);
+      for (const kind of ["band", "cell"] as const) {
+        valid = true;
+        expireOn = kind === "band" ? "/api/net/net-mode" : "/api/net/lock-freq";
+        const outcome = await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, kind, () => valid);
+        assert.equal(valid, false);
+        assert.deepEqual(outcome, { applied: false, skipped: "check_expired" });
+        assert.deepEqual(posts(cpe), sent);
+        assert.deepEqual(record(fx), history);
+        assert.deepEqual(fx.core.controls.getPersistedLockState(), cell);
+      }
+    } finally { await fx.cleanup(); }
+  });
+
+  it("accepts only an explicitly unsupported WAN read with live evidence and still checks mobile data", async () => {
+    let code = "";
+    let disabled = false;
+    let switchDenied = false;
+    const { cpe, fx } = await h165({}, (fetchImpl) => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      // Only the in-session WAN read is absent. Login still requires its own cookie handshake.
+      if (code && url.endsWith("/api/monitoring/status") && !new Headers(init?.headers).has("Update-Cookie")) return new Response(`<error><code>${code}</code></error>`);
+      if (switchDenied && url.endsWith("/api/dialup/mobile-dataswitch")) return new Response("<error><code>100003</code></error>");
+      if (disabled && url.endsWith("/api/dialup/mobile-dataswitch")) return new Response("<response><dataswitch>0</dataswitch></response>");
+      return await fetchImpl(input, init);
+    });
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+      const restore = { lteMask: "5" };
+      const rollback = (current?: () => boolean) => fx.core.controls.rollBackLocks(lock.updatedAtIso, restore, "band", current);
+      const sent = posts(cpe);
+      code = "100003";
+      await assert.rejects(rollback(() => true), /100003/);
+      code = "100002";
+      await assert.rejects(rollback(), /100002/);
+      assert.deepEqual(await rollback(() => false), { applied: false, skipped: "check_expired" });
+      switchDenied = true;
+      await assert.rejects(rollback(() => true), /100003/);
+      switchDenied = false;
+      disabled = true;
+      assert.deepEqual(await rollback(() => true), { applied: false, skipped: "mobile_data_off" });
+      assert.deepEqual(posts(cpe), sent);
+      disabled = false;
+      assert.equal((await rollback(() => true)).applied, true);
+      assert.equal(posts(cpe).length, sent.length + 1);
+      assert.deepEqual(fx.core.controls.getPersistedLockState().lteBands, [1, 3]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("finishes a multi-part rollback once its first HiLink write was sent in time", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe).length;
+      assert.equal((await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "band", () => posts(cpe).length === sent)).applied, true);
+      assert.equal(posts(cpe).length, sent + 2);
+      assert.equal(cpe.settings.lockFreq.lte.mode, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   it("reports a rollback whose LTE write was refused as failed, so it is tried again, after taking lock-freq off", async () => {
     let refuse = false;
     const refuseWrite = (f: typeof fetch): typeof fetch => async (input, init) => {

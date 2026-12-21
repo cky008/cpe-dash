@@ -126,7 +126,7 @@ export interface SavedBandSetting {
 }
 
 export interface RollbackRequest {
-  /** A host check that justified this rollback must still be current after the queue and the router re-read. */
+  /** A host check that justified this rollback must still be current at the first write, after all preparatory reads. */
   checkCurrent?: () => boolean;
   /** `updatedAtIso` of the lock the rollback is for. */
   lockUpdatedAtIso: string;

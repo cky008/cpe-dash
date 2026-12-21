@@ -150,13 +150,18 @@ export async function genericReboot(session: EphemeralCpeSession, check: WriteCh
  * without the mobile data switch (an error code) does not block the repair. A broken session still
  * fails it, so nothing is written blind.
  */
-export async function readWanRepairBlockerTolerant(session: EphemeralCpeSession): Promise<WanRepairSkipReason | null> {
-  if (getXmlTag(await session.get("/api/monitoring/status"), "ConnectionStatus") === "901") return "wan_up";
+export async function readWanRepairBlockerTolerant(session: EphemeralCpeSession, hasLockCheck = false): Promise<WanRepairSkipReason | null> {
+  try {
+    if (getXmlTag(await session.get("/api/monitoring/status"), "ConnectionStatus") === "901") return "wan_up";
+  } catch (err) {
+    // Only the lock watch can provide independent, current evidence on a model with no status endpoint.
+    if (!hasLockCheck || !(err instanceof CpeApiError) || err.code !== "100002") throw err;
+  }
   let dataswitch: string | null = null;
   try {
     dataswitch = getXmlTag(await session.get(DATA_SWITCH), "dataswitch");
   } catch (err) {
-    if (!(err instanceof CpeApiError)) throw err;
+    if (!(err instanceof CpeApiError) || (hasLockCheck && err.code !== "100002")) throw err;
   }
   return dataswitch === "0" ? "mobile_data_off" : null;
 }

@@ -60,7 +60,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { settleRestart } from "./readback.ts";
+import { checkedRollback, settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -483,20 +483,21 @@ export class DriverRouterSession implements RouterSession {
     if (telemetry.wan.connected === true) return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
     if (telemetry.status?.airplaneMode === true) return { outcome: { applied: false, skipped: "airplane_mode" }, restored: restoring };
     if (await this.#session.data?.enabled() === false) return { outcome: { applied: false, skipped: "mobile_data_off" }, restored: restoring };
-    if (request.checkCurrent?.() === false) return { outcome: { applied: false, skipped: "check_expired" }, restored: restoring };
-    if (saved) {
-      try {
-        await this.#session.setBandLock(saved, write.check);
-        // A part the lock left alone was left alone again: on record as the router reports it now, not as every band
-        const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-        return { outcome: { applied: true, lockState: driverBandLockState(saved, after) }, restored: true };
-      } catch (err) {
-        // A setting this router's own forms cannot write back, refused before it is sent: the documented way back instead
-        if (!(err instanceof CpeControlValidationError)) throw err;
+    return await checkedRollback(request, write.check, async () => {
+      if (saved) {
+        try {
+          await this.#session.setBandLock(saved, write.check);
+          // A part the lock left alone was left alone again: on record as the router reports it now, not as every band
+          const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
+          return { outcome: { applied: true, lockState: driverBandLockState(saved, after) }, restored: true };
+        } catch (err) {
+          // A setting this router's own forms cannot write back, refused before it is sent: the documented way back instead
+          if (!(err instanceof CpeControlValidationError)) throw err;
+        }
       }
-    }
-    await this.#session.unlockAll(write.check);
-    return { outcome: { applied: true, lockState: genericLockState("all") }, restored: false };
+      await this.#session.unlockAll(write.check);
+      return { outcome: { applied: true, lockState: genericLockState("all") }, restored: false };
+    });
   }
 
   /** A redial: the router's own command, else off and on again (connected again at the end in any case). */

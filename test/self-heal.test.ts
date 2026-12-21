@@ -1513,6 +1513,52 @@ describe("WAN evidence during a lock watch", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("keeps a single thirty-second probe rate limit across flapping WAN reports", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      for (let second = 0; second <= 25; second += 5) await fx.at(second / 60, second % 10 ? "901" : "902");
+      assert.equal(p.targets.length, 3);
+      await fx.at(0.5, "");
+      assert.equal(p.targets.length, 6);
+      assert.equal(fx.heal.status().lockRollback.watch?.probe?.failures, 1);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("requires three new rounds when the router reports recovery inside the write session", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      fx.rollbackPlan.push(async () => ({ applied: false, skipped: "wan_up" }));
+      for (const m of [2, 2.5, 3]) await fx.at(m, "902");
+      assert.equal(fx.calls.rollback, 1);
+      await fx.at(4, "902");
+      assert.equal(fx.calls.rollback, 1);
+      assert.equal(fx.heal.status().lockRollback.watch?.probe?.failures, 1);
+      await fx.at(4.5, "");
+      await fx.at(5, "902");
+      assert.equal(fx.calls.rollback, 2);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("ends a watch on an explicit airplane mode reading with no WAN status after a reported outage", async () => {
+    const p = probe();
+    const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl });
+    try {
+      fx.lockAt(0);
+      await fx.at(2, "902");
+      const at = T0 + 3 * MIN;
+      fx.setClock(at);
+      await fx.heal.ingestTelemetry({ ...sample(at, ""), status: { ...emptyRouterStatus(), airplaneMode: true } });
+      assert.equal(fx.heal.lockDeadlineMs, null);
+      assert.equal(fx.heal.pauseBlock(), null);
+      assert.equal(p.targets.length, 3);
+      assert.equal(fx.calls.rollback, 0);
+    } finally { await fx.cleanup(); }
+  });
+
   it("proves a lock after two minutes of successful checks even when the router always says down or says nothing", async () => {
     for (const status of ["902", ""]) {
       const p = probe();

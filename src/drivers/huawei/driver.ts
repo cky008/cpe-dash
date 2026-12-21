@@ -62,6 +62,7 @@ import { CpeApiError } from "../../session-errors.ts";
 import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
+import { checkedRollback, RollbackExpired } from "../readback.ts";
 import { genericLockState } from "../lock-state.ts";
 import { applyReservation, fetchLanSettings } from "./lan-settings.ts";
 import { checkFirewallActivation, applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
@@ -484,7 +485,7 @@ export class HilinkRouterSession implements RouterSession {
         try {
           bands = (await genericBandLock(this.#session, netModePart, "all", write.lteBands ?? [])).bands;
         } catch (err) {
-          if (!lockFreq) throw err;
+          if (!lockFreq || err instanceof RollbackExpired) throw err;
           netModeError = err;
         }
       }
@@ -533,11 +534,12 @@ export class HilinkRouterSession implements RouterSession {
     // A lock queued before this rollback may have just replaced the one it was meant for
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
     const { restore } = request;
-    const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session) : await readWanRepairBlocker(this.#session);
+    const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session, request.checkCurrent !== undefined) : await readWanRepairBlocker(this.#session);
     if (skipped) return { outcome: { applied: false, skipped }, restored: false };
-    if (request.checkCurrent?.() === false) return { outcome: { applied: false, skipped: "check_expired" }, restored: false };
-    if (write.generic) return { outcome: { applied: true, lockState: await this.#genericRollback(request, write) }, restored: restore !== undefined };
-    return { outcome: { applied: true, lockState: await unlockAllRfLocks(this.#session, this.#modeKeep()) }, restored: false };
+    return await checkedRollback(request, write.check, (verify) => this.#session.withFirstPostCheck(verify, async () => {
+      const lockState = write.generic ? await this.#genericRollback(request, write) : await unlockAllRfLocks(this.#session, this.#modeKeep());
+      return { outcome: { applied: true, lockState }, restored: write.generic && restore !== undefined };
+    }));
   }
 
   /**

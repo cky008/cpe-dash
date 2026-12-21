@@ -515,6 +515,27 @@ describe("driver runtime: writes", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("checks expiry at the driver's first command and never abandons a partly sent rollback", async () => {
+    const fx = runtimeFixture();
+    try {
+      const locked = await fx.core.controls.lockBands({ lteBands: [1, 3] });
+      fx.state.serving = "none";
+      const sent = fx.core.scheduler.genericWrites;
+      for (const saved of [undefined, { lteMask: "45" }]) {
+        let checks = 0;
+        const outcome = await fx.core.controls.rollBackLocks(locked.updatedAtIso, saved, "band", () => ++checks === 1);
+        assert.deepEqual(outcome, { applied: false, skipped: "check_expired" });
+        assert.equal(fx.state.lteBand, "1:3");
+        assert.deepEqual(fx.core.scheduler.genericWrites, sent);
+      }
+      let checks = 0;
+      const outcome = await fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "band", () => ++checks <= 2);
+      assert.equal(outcome.applied, true);
+      assert.equal(checks, 2);
+      assert.equal(fx.logins(), fx.destroys());
+    } finally { await fx.cleanup(); }
+  });
+
   it("rolls a lock back through the driver: skipped when replaced or the WAN is up, else the saved bands or every lock cleared", async () => {
     const fx = runtimeFixture();
     try {
