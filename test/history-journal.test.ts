@@ -4,6 +4,8 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
 import { parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
+import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
+import { parseDecoHosts } from "../src/drivers/tplink/deco.ts";
 import { parseDlinkTelemetry } from "../src/drivers/dlink/parts.ts";
 import { parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
 import { CounterRates, driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
@@ -413,6 +415,50 @@ describe("calendar history from observed samples", () => {
     assert.equal(rates.apply(measured, T + 700_000).traffic?.downloadBytesPerSec, 26);
   });
 
+  for (const id of ["iccid", "imsi"] as const) {
+    for (const slot of [false, true]) {
+      it(`does not compare traffic across a changed ${id} with ${slot ? "the same slot" : "no slot"}`, () => {
+        const rates = new CounterRates();
+        const ring = new TimeSeriesRingBuffer();
+        const original = id === "iccid" ? "8935301000000000000" : "272010000000000";
+        const replacement = original.slice(0, -1) + "1";
+        const tick = (minute: number, card: string | null, rx: number) => {
+          const at = T + minute * 60_000;
+          const raw = parseDlinkTelemetry({ system_uptime: 6000 + minute * 60 }, null, { rx, tx: 0 }, { [id]: card });
+          if (slot) raw.status!.sim!.slot = { kind: "physical", index: 1 };
+          const snapshot = driverTelemetrySnapshot(rates.apply(raw, at, 60_000), at);
+          ring.recordTelemetry(snapshot, 60_000);
+        };
+        tick(0, original, 100);
+        tick(1, null, 220);
+        tick(2, replacement, 60000220);
+        tick(3, replacement, 60000340);
+        const now = T + 180_000;
+        const days = ring.journal.days(now);
+        const report = buildYearReport({ days, hours: ring.journal.hours(now), now, policy: ring.policy, since: null, current: null });
+        assert.equal(report.traffic?.total.bytes, 240);
+        assert.equal(report.traffic?.total.measuredMs, 120_000);
+        assert.equal(report.traffic?.dl?.max, 16);
+        assert.deepEqual(days[0]?.cycles?.map(c => c.bytes), ["220", "60000340"]);
+        assert.deepEqual(ring.toSnapshot(now).fineSlots.filter(s => s.dl.count).map(s => s.dl.max), [16, 16]);
+        const recorded = JSON.stringify([days, report]);
+        assert.ok(!recorded.includes(original) && !recorded.includes(replacement));
+      });
+    }
+  }
+
+  it("does not infer SIM changes from redacted or masked identifiers", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    for (let i = 0; i < 3; i++) {
+      const reading = measured(T + i * 5000, BigInt(100 + i * 10), 0n);
+      reading.device.iccid = i === 1 ? "89*********" : "8935301000000000000";
+      reading.device.imsi = i === 2 ? "272010000000000".slice(0, -1) + "1" : "272010000000000";
+      reading.device.sensitiveRedacted = i === 2;
+      journal.telemetry(reading);
+    }
+    assert.equal(journal.days(T + 10_000)[0]?.traffic?.bytes, 20);
+  });
+
   it("does not turn a SIM slot change into a new annual download record", () => {
     const rates = new CounterRates();
     const read = (ms: number, kind: "physical" | "embedded", d: bigint | null) => {
@@ -744,6 +790,36 @@ describe("calendar history from observed samples", () => {
     assert.equal(row.carriers?.[1]?.rsrq?.max, -6);
     assert.equal(row.carriers?.[1]?.rssi, undefined);
     assert.doesNotMatch(JSON.stringify(journal.hours(T)), /650000/);
+  });
+
+  it("distinguishes Deco 6 GHz clients from Wi-Fi clients with no reported band", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const snapshot = driverTopologySnapshot(parseDecoHosts({ client_list: [
+      { mac: "02-00-5E-10-00-01", online: true, wire_type: "wireless", connection_type: "band6" },
+      { mac: "02-00-5E-10-00-02", online: true, wire_type: "wireless" },
+      { mac: "02-00-5E-10-00-03", online: true, wire_type: "wired", connection_type: "band6" },
+    ] }));
+    ring.journal.topology({ ...snapshot, capturedAtMs: T });
+    const data = buildYearReport({ days: ring.journal.days(T), hours: [], now: T, policy: ring.policy, since: null, current: null });
+    assert.deepEqual(data.devices?.media, { "6g": 1, other: 1, wired: 1, "2.4g": 0, "5g": 0 });
+  });
+
+  it("distinguishes missing device identifiers from an observed empty network", () => {
+    for (const mac of ["", "invalid", "00:00:00:00:00:00"]) {
+      const ring = new TimeSeriesRingBuffer();
+      const report = (now: number) => buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null });
+      ring.journal.topology(hosts(T, []));
+      assert.equal(report(T).devices?.distinct, 0);
+      ring.journal.topology(hosts(T + 5000, [[mac, "Example client", "UNKNOWN"]]));
+      const one = report(T + 5000).devices;
+      assert.equal(one?.peak, 1);
+      assert.equal(one?.distinct, null);
+      assert.equal(one?.truncated, true);
+      ring.journal.topology(hosts(T + 10_000, [desk]));
+      const mixed = report(T + 10_000).devices;
+      assert.equal(mixed?.distinct, 1);
+      assert.equal(mixed?.truncated, true);
+    }
   });
 
   it("keeps DHCP leases out of online counts and does not bridge real connections through them", () => {

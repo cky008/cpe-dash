@@ -2445,6 +2445,7 @@ describe("the console in a browser", () => {
         }
       }
       await click("devices");
+      assert.match(await body(), /only identified devices/i);
       await click("reveal");
       assert.match(await body(), /Example printer/);
       assert.match(await body(), /B1@300#211/);

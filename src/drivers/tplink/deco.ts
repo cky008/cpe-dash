@@ -134,8 +134,9 @@ export function parseDecoHosts(result: Json | null): DriverHost[] {
     if (mac === null || fieldOf(entry, "online") !== true) continue;
     const wire = textOf(fieldOf(entry, "wire_type"));
     // Wired, the band the mesh names, Wi-Fi where it names none, and nothing where it does not say how
-    const link = wire === "wired" ? "lan" : (LINKS[textOf(fieldOf(entry, "connection_type")) ?? ""] ?? (wire === null ? null : "wifi"));
-    hosts.push({ mac: mac.replace(/-/g, ":"), name: decodedName(fieldOf(entry, "name")), ipv4: ipv4Of(fieldOf(entry, "ip")), ipv6: [], link, connectedSec: null, leaseSec: null, rssiDbm: null });
+    const band = textOf(fieldOf(entry, "connection_type")) ?? "";
+    const link = wire === "wired" ? "lan" : (LINKS[band] ?? (wire === null ? null : "wifi"));
+    hosts.push({ mac: mac.replace(/-/g, ":"), name: decodedName(fieldOf(entry, "name")), ipv4: ipv4Of(fieldOf(entry, "ip")), ipv6: [], link, ...(link === "wifi" && band === "band6" ? { frequency: "6GHz" as const } : {}), connectedSec: null, leaseSec: null, rssiDbm: null });
   }
   return hosts;
 }

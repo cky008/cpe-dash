@@ -1,3 +1,4 @@
+import { reportedIccid, reportedImsi } from "../router-status.ts";
 import { stripInvalidControlChars } from "../text-sanitize.ts";
 
 /**
@@ -290,14 +291,12 @@ export function imeiOf(value: unknown): string | null {
 
 /** An IMSI (6–15 digits: MCC, MNC, subscriber), `null` for anything else. */
 export function imsiOf(value: unknown): string | null {
-  const text = usable(value);
-  return text !== null && /^\d{6,15}$/.test(text) && !/^0+$/.test(text) ? text : null;
+  return reportedImsi(usable(value));
 }
 
 /** An ICCID (ITU-T E.118: `89`, 18–22 digits; some routers append the filler `F`), digits only; `null` otherwise. */
 export function iccidOf(value: unknown): string | null {
-  const text = usable(value)?.replace(/[fF]$/, "");
-  return text !== undefined && text !== null && /^89\d{16,20}$/.test(text) ? text : null;
+  return reportedIccid(usable(value));
 }
 
 /** The SIM card's own number as the router stores it (`+` and 3–15 digits), `null` otherwise. */

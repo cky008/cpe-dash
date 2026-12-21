@@ -180,9 +180,9 @@ export function yearPage(
   if (chapter === "devices") {
     if (d?.top.length || c?.top.length) content.append(identity());
     content.append(area("devices", "clients",
-      d?.truncated && info(t("limited")), d && grid(peak(), stat(t("average"), d.average == null ? DASH : decimal(d.average)),
-        stat(t("unique"), d.distinct)),
-      d && d.distinct > 0 && group(t("medium"), ...Object.entries(d.media).filter(([, n]) => n > 0).map(([k, n]) =>
+      d?.truncated && info(t("limitedClients")), d && grid(peak(), stat(t("average"), d.average == null ? DASH : decimal(d.average)),
+        stat(t("unique"), d.distinct ?? DASH)),
+      d && d.distinct !== null && d.distinct > 0 && group(t("medium"), ...Object.entries(d.media).filter(([, n]) => n > 0).map(([k, n]) =>
         row(k === "wired" || k === "other" ? t(k) : k.replace("g", " GHz"), n))),
       d?.top.length ? group(t("top"), ...d.top.map((v, i) =>
         row(`#${i + 1} ${reveal && v.name ? v.name : ""}`, duration(v.onlineMs),

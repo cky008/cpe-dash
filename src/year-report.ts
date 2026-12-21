@@ -70,7 +70,8 @@ function devices(days: HistoryDay[]) {
   let sum = 0, samples = 0;
   let truncated = false;
   for (const day of days) {
-    truncated ||= !!day.clientsTruncated;
+    // Older rows can predate the missing-identifier flag.
+    truncated ||= !!day.clientsTruncated || (day.devices?.peak ?? 0) > (day.clients?.length ?? 0);
     if (day.devices) { sum += day.devices.sum; samples += day.devices.samples; }
     for (const c of day.clients ?? []) {
       const row = members.get(c.mac);
@@ -97,10 +98,10 @@ function devices(days: HistoryDay[]) {
   const top = [...members.values()].sort((a, b) => b.onlineMs - a.onlineMs || b.days - a.days || a.first - b.first).slice(0, 10);
   // A default device name can itself include an address. Drop compact
   // and grouped forms even when the name has no word boundary before it.
-  const address = /[\da-f]{2}([:._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|(?:[\da-f]{4}\.){2}[\da-f]{4}|[\da-f]{12,}/gi;
+  const address = /[\da-f]{2}([:._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|[\da-f]{4}([:._-])[\da-f]{4}\2[\da-f]{4}|[\da-f]{12,}/gi;
   for (const row of top) row.name = row.name.replace(address, "…");
   return { peak: peak?.peak ?? null, at: peak?.at ?? null, average: samples ? sum / samples : null,
-    distinct: members.size, top, media, truncated };
+    distinct: truncated && !members.size ? null : members.size, top, media, truncated };
 }
 
 function cells(days: HistoryDay[]) {

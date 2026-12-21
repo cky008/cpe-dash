@@ -435,6 +435,7 @@ export const year: PanelWords["year"] = {
   clients: "Connected devices",
   peak: "Most devices online",
   average: "Mean devices online",
+  limitedClients: "Some records lack identifiers or device details. The count and ranking include only identified devices. The actual number may be higher.",
   unique: "Distinct devices",
   top: "Most time online",
   seen: "First seen {day}",

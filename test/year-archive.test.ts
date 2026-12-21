@@ -34,7 +34,7 @@ function fixture(demo = false) {
 describe("frozen local year reports", () => {
   it("removes embedded MAC addresses from names before freezing the yearly device list", async () => {
     const { archive, monitor, timeseries, open, now } = fixture();
-    const names = ["Example-02005E100001", "Lab_02:00:5e:10:00:02", "Test-02-00-5E-10-00-03", "Desk 0200.5e10.0004"];
+    const names = ["Example-02005E100001", "Lab_02:00:5e:10:00:02", "Test-02-00-5E-10-00-03", "Desk 0200.5e10.0004", "Cam-0200-5E10-0005", "Lab_0200_5e10_0006", "Server 0200:5e10:0007"];
     const hosts = names.map((displayName, i) => ({ displayName, active: true, macAddress: `02:00:5E:10:00:0${i + 1}`, medium: "LAN_1000M" }));
     timeseries.journal.topology({ hosts, capturedAtMs: now + 5000 } as Parameters<typeof timeseries.journal.topology>[0]);
     const ref = await archive.capture(monitor, now + 5000);
@@ -42,8 +42,8 @@ describe("frozen local year reports", () => {
     next.load();
     for (const source of [archive, next]) {
       const report = source.get(ref.id)!;
-      assert.deepEqual(report.devices?.top.map(d => d.name), ["Example-…", "Lab_…", "Test-…", "Desk …"]);
-      assert.doesNotMatch(JSON.stringify(report), /02[:.-]?00[:.-]?5e[:.-]?10[:.-]?00[:.-]?0[1-4]/i);
+      assert.deepEqual(report.devices?.top.map(d => d.name), ["Example-…", "Lab_…", "Test-…", "Desk …", "Cam-…", "Lab_…", "Server …"]);
+      assert.doesNotMatch(JSON.stringify(report), /02[:._-]?00[:._-]?5e[:._-]?10[:._-]?00[:._-]?0[1-7]/i);
     }
     assert.equal(timeseries.journal.days(now)[0]?.clients?.[0]?.name, names[0]);
   });

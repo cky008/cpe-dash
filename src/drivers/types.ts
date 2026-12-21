@@ -162,6 +162,8 @@ export interface DriverHost {
   ipv6: string[];
   /** `lan` wired, `wifi` (band not said), `wifi_2_4` / `wifi_5`; `null`: the router does not say. */
   link: "lan" | "wifi" | "wifi_2_4" | "wifi_5" | null;
+  /** A reported band beyond the 2.4 and 5 GHz link labels. */
+  frequency?: "6GHz";
   /** How long it has been connected, in seconds (`null`: not said). */
   connectedSec: number | null;
   /** How long its DHCP lease has left, in seconds (`null`: not said). */

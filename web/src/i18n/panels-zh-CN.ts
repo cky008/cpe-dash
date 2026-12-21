@@ -436,6 +436,7 @@ export const year = {
   clients: "已连接设备",
   peak: "同时在线最多",
   average: "平均在线",
+  limitedClients: "部分设备缺少有效标识或明细。去重数量和排行只统计能识别的设备，实际设备数可能更多。",
   unique: "见过的设备",
   top: "常在线设备",
   seen: "首次见于 {day}",

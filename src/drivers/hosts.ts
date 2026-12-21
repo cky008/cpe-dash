@@ -35,7 +35,7 @@ function entryOf(host: DriverHost, mac: string, active: boolean): TerminalHostEn
     active,
     interfaceType: host.link === null ? "" : wifi ? "Wireless" : "Ethernet",
     layer2Interface: "",
-    frequency: medium === "WIFI_2_4G" ? "2.4GHz" : medium === "WIFI_5G" ? "5GHz" : "",
+    frequency: medium === "WIFI_2_4G" ? "2.4GHz" : medium === "WIFI_5G" ? "5GHz" : medium === "WIFI_OTHER" ? host.frequency ?? "" : "",
     medium,
     negotiatedRateMbps: null,
     rssi: wifi && host.rssiDbm !== null && host.rssiDbm < 0 && host.rssiDbm > -120 ? Math.round(host.rssiDbm) : null,

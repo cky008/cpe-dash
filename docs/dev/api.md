@@ -414,7 +414,7 @@ export type AlertCode =
 
 不带参数返回 `{ ok: true, reports, limit, detail: "list", report: null }`。每条索引只有 `id`、年份 `year` 和生成时刻 `generatedAtMs`。加 `?id=…` 读一份冻结的报告（`detail: "full"`）。还可以加 `&date=YYYY-MM-DD` 只附带当日的小时明细（`detail: "day"`）。无效的日期、超出范围的日期、已删除的报告和额外参数返回 400。不会触发路由器读取。
 
-报告从当年 1 月 1 日算到生成一刻。`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。详见 [YearReport](../../src/year-report.ts)。
+报告从当年 1 月 1 日算到生成一刻。`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。详见 [YearReport](../../src/year-report.ts)。
 
 #### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `7d` / `30d` / `1y` / `custom`）
 - **Query 参数**（整数参数必须是严格十进制整数字符串，否则返回 `400 BAD_PAYLOAD`）：

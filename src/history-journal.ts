@@ -7,9 +7,9 @@ import {
   journalStart, localMonthsBefore, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
-import { reportedWan, reportedSlot } from "./router-status.ts";
+import { reportedWan } from "./router-status.ts";
 import { recoverDay } from "./history-recovery.ts";
-import { measuredTraffic, measurementGap, measuredUptime, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
+import { TrafficSim, measuredTraffic, measurementGap, measuredUptime, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
 
 const tiers = ["usageHour", "usageDay"] as const;
 const startOfBlock = (tier: JournalTier, at: number) => Math.floor(at / JOURNAL_SHARD[tier]) * JOURNAL_SHARD[tier];
@@ -66,7 +66,7 @@ export class HistoryJournal {
   #lastHosts: { at: number; offset: number; known: Map<string, ClientDay> } | null = null;
   // Transient only. A replacement of the same model can otherwise join two independent counters.
   #lastModem = "";
-  #slot: string | null = null;
+  readonly #sim = new TrafficSim();
   #splitCycle = false;
   #tickOffset = 0;
   #tick = 0;
@@ -103,7 +103,7 @@ export class HistoryJournal {
 
   #resetSamples(): void {
     this.#lastModem = "";
-    this.#slot = null;
+    this.#sim.reset();
     this.#last = null;
     this.#lastUptime = null;
     this.#connectionUptime = null;
@@ -263,6 +263,7 @@ export class HistoryJournal {
     const changed = (key: HistoryCategory) => policy.categories[key] !== this.#policy.categories[key] || forget.includes(key);
     if (changed("service")) this.#tick = 0;
     if (changed("devices")) this.#lastHosts = null;
+    if (changed("traffic")) this.#sim.reset();
     if (changed("connection")) {
       this.#outage = null;
       this.#connectionUptime = null;
@@ -384,6 +385,7 @@ export class HistoryJournal {
     }
     const known = new Map<string, ClientDay>();
     const day = pair[1];
+    if (unidentified) day.clientsTruncated = true;
     const clients = day.clients ??= [];
     const byMac = new Map(clients.map(c => [c.mac, c]));
     const prev = this.#lastHosts && offsetAt(this.#lastHosts.at) === this.#lastHosts.offset ? this.#lastHosts : null;
@@ -422,11 +424,7 @@ export class HistoryJournal {
       if (this.#lastModem && this.#lastModem !== modem) this.resetContinuity();
       this.#lastModem = modem;
     }
-    const slot = reportedSlot(s.status?.sim);
-    if (slot) {
-      if (this.#slot && slot !== this.#slot) this.resetTrafficBaseline();
-      this.#slot = slot;
-    }
+    if (c.traffic && this.#sim.changed(s.status?.sim, s.device.sensitiveRedacted ? undefined : s.device)) this.resetTrafficBaseline();
     const m = c.traffic ? measuredTraffic(s.traffic) : null;
     const cycle = m ? cycleReading(s, m) : null;
     const status = reportedWan(s.device);

@@ -1,5 +1,32 @@
 import type { TrafficTelemetryDto } from "./cpe-domain.ts";
 import type { DriverTraffic } from "./protocols/readings.ts";
+import { reportedIccid, reportedImsi, reportedSlot, type SimCardStatus } from "./router-status.ts";
+
+/** Compare only reported values in memory. A missing field is not a SIM change.
+ * A known switch invalidates all three old fields, even if the new SIM reports just one. */
+export class TrafficSim {
+  #slot: string | null = null;
+  #iccid: string | null = null;
+  #imsi: string | null = null;
+
+  changed(sim: SimCardStatus | null | undefined, ids?: { iccid?: string | null; imsi?: string | null }): boolean {
+    const slot = reportedSlot(sim);
+    const iccid = reportedIccid(ids?.iccid);
+    const imsi = reportedImsi(ids?.imsi);
+    const changed = (slot !== null && this.#slot !== null && slot !== this.#slot)
+      || (iccid !== null && this.#iccid !== null && iccid !== this.#iccid)
+      || (imsi !== null && this.#imsi !== null && imsi !== this.#imsi);
+    if (changed) this.reset();
+    this.#slot = slot ?? this.#slot;
+    this.#iccid = iccid ?? this.#iccid;
+    this.#imsi = imsi ?? this.#imsi;
+    return changed;
+  }
+
+  reset(): void {
+    this.#slot = this.#iccid = this.#imsi = null;
+  }
+}
 
 /**
  * Public telemetry has numeric placeholders on old clients. Keep the actual nullable counters

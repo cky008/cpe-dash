@@ -39,10 +39,22 @@ export interface SimCardStatus {
   slot: { kind: "physical" | "embedded"; index: number } | null;
 }
 
-/** A slot number is local to its kind. Never store a SIM identifier in the counter baseline. */
+/** A slot number is local to its kind. Never persist a SIM identifier in the counter baseline. */
 export function reportedSlot(sim: SimCardStatus | null | undefined): string | null {
   const slot = sim?.slot;
   return slot ? `${slot.kind}/${slot.index}` : null;
+}
+
+/** A full subscriber or card ID can distinguish a SIM replacement in the same slot.
+ * Missing values and masked or placeholder numbers cannot. Some modems pad an ICCID with F. */
+export function reportedImsi(value: string | null | undefined): string | null {
+  const text = value?.trim();
+  return text && /^\d{6,15}$/.test(text) && !/^0+$/.test(text) ? text : null;
+}
+
+export function reportedIccid(value: string | null | undefined): string | null {
+  const text = value?.trim().replace(/[fF]$/, "");
+  return text && /^89\d{16,20}$/.test(text) ? text : null;
 }
 
 export interface RoamingStatus {

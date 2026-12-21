@@ -52,7 +52,7 @@ export function validReport(r: YearReport): boolean {
   if (signal && (!metric(signal.lte) || !metric(signal.nr) || !amounts(signal.modeMs) || !amounts(signal.carrierMs) ||
     ![signal.worstLteDay, signal.worstNrDay].every(d => d === null || (record(d) && inside(d.date) && Number.isFinite(d.mean))) ||
     !list(signal.carriers, c => record(c) && typeof c.name === "string" && [c.rsrp, c.rsrq, c.sinr, c.rssi].every(metric)))) return false;
-  if (devices && (!count(devices.distinct) || ![devices.peak, devices.at, devices.average].every(maybeAmount) ||
+  if (devices && ((devices.distinct === null ? devices.truncated !== true : !count(devices.distinct)) || ![devices.peak, devices.at, devices.average].every(maybeAmount) ||
     !amounts(devices.media) || typeof devices.truncated !== "boolean" ||
     !list(devices.top, d => validDevice(d) && count(d.days)) || devices.top.length > 10)) return false;
   if (cells && (![cells.distinct, cells.neighbors, cells.switches].every(maybeAmount) || typeof cells.truncated !== "boolean" ||

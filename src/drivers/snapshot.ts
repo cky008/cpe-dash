@@ -1,8 +1,8 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TelemetryPart, TrafficTelemetryDto, CaBannerComponent, NeighborCellEntry, RfSignalSnapshot, SecondaryCellEntry } from "../cpe-domain.ts";
 import type { DeviceProbeResult, LoginScheme, ProbeOrigin } from "../device-profile.ts";
-import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull, reportedSlot } from "../router-status.ts";
+import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull } from "../router-status.ts";
 import type { SmsCounters } from "../sms/types.ts";
-import { measurementGap, rememberTraffic, measuredUptime, uptimeRestarted } from "../traffic-measurements.ts";
+import { TrafficSim, measurementGap, rememberTraffic, measuredUptime, uptimeRestarted } from "../traffic-measurements.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../units.ts";
 import type { DriverIdentity, DriverTelemetry } from "./types.ts";
 import type { DriverCarrier, DriverCell, DriverNeighbour } from "../protocols/readings.ts";
@@ -278,7 +278,7 @@ export function driverNeighbourSnapshot(list: ReadonlyArray<DriverNeighbour>, no
  * counter reset, modem or SIM change, or a gap beyond the history window.
  */
 export class CounterRates {
-  #slot: string | null = null;
+  readonly #sim = new TrafficSim();
   #uptime: number | null = null;
   #last: { atMs: number; down: bigint; up: bigint; source: string | undefined; model: string | null; modem: string } | null = null;
 
@@ -288,11 +288,7 @@ export class CounterRates {
     if (this.#last && (t.model !== this.#last.model || modem !== this.#last.modem)) this.reset();
     const uptime = measuredUptime(t.status?.system?.uptimeSec);
     if (uptimeRestarted(this.#uptime, uptime)) this.reset();
-    const slot = reportedSlot(t.status?.sim);
-    if (slot !== null) {
-      if (this.#slot && slot !== this.#slot) this.reset();
-      this.#slot = slot;
-    }
+    if (this.#sim.changed(t.status?.sim, t.ids)) this.#last = null;
     if (uptime !== null) this.#uptime = uptime;
     const traffic = t.traffic;
     if (!traffic || traffic.totalDownloadBytes === null || traffic.totalUploadBytes === null) return t;
@@ -309,7 +305,7 @@ export class CounterRates {
   }
 
   reset(): void {
-    this.#slot = null;
+    this.#sim.reset();
     this.#uptime = null;
     this.#last = null;
   }
