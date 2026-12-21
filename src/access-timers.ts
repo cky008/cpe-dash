@@ -147,7 +147,6 @@ export class AccessTimers {
       invalidSchedule("Refresh the current router and its devices");
     }
     const { guard, target } = guardFor(hosts, plan, requesterIp);
-    guard.restoreSlots = restoreSlots(this.#state.jobs, plan.layer);
     const current = checkScheduledList(ac, plan, hosts);
     const host = target[0];
     if (!host || (plan.layer === "wifi" && !host.medium.startsWith("WIFI_"))) invalidSchedule("Choose a device shown by this router");
@@ -155,12 +154,16 @@ export class AccessTimers {
     if (current.name !== cleanDeviceName(current.name)) invalidSchedule("Check the Wi-Fi label before scheduling access");
     const name = cleanDeviceName(host.displayName || current.name);
     const listed = (plan.policy === "deny") === current.blocked;
+    const prior = listed && plan.layer === "firewall" ? ac.firewallHistory?.find(
+      e => e.macAddress === plan.macAddress && e.policy === plan.policy) : null;
+    const original = prior?.action === "add" ? cleanDeviceName(prior.name) : "";
     const job: SavedAccessTimer = {
       id: crypto.randomBytes(16).toString("hex"), connection: connection.key, requesterIp,
       macAddress: plan.macAddress, policy: plan.policy, layer: plan.layer, timing: { ...plan.timing },
-      createdAt: this.#now(), name, entryName: listed && plan.layer === "wifi" ? current.name : name,
+      createdAt: this.#now(), name, entryName: listed && plan.layer === "wifi" ? current.name : original || name,
       applied: false, pending: false, ending: false, issue: null,
     };
+    guard.restoreSlots = restoreSlots([...this.#state.jobs, job], plan.layer, job.macAddress);
     // Catch empty allow lists, full lists and collateral changes before saving a future window.
     try {
       if (job.layer === "wifi") planWifiAccessChange(ac.wifiMacFilter, transition(job, true), guard);
@@ -193,8 +196,7 @@ export class AccessTimers {
     try { guardFor(hosts, job, job.requesterIp, job.endingPeer); }
     catch { return this.#hold(job, "protected"); }
     let live;
-    const revokingGrant = job.timing.kind === "grant" && !desired(job, this.#now());
-    try { live = checkScheduledList(ac, job, hosts, revokingGrant); }
+    try { live = checkScheduledList(ac, job, hosts, !desired(job, this.#now())); }
     catch { return this.#hold(job, "conflict"); }
 
     if (job.pending) {

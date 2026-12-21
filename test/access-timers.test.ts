@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 import type { AccessControlSnapshot } from "../src/access-control.ts";
 import { type AccessPlanChange } from "../src/access-schedule.ts";
+import { restoreSlots } from "../src/access-timer-state.ts";
 import { AccessTimers, type AccessTimersOptions } from "../src/access-timers.ts";
 import { BrowserSessionYieldedError } from "../src/scheduler.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -58,7 +59,7 @@ function setup() {
       assert.equal(ctx.confirm, true);
       assert.equal(ctx.requesterIp, client);
       await ctx.schedule.prepare();
-      const saved = stateStore.getState().accessTimers.jobs[0]!;
+      const saved = stateStore.getState().accessTimers.jobs.find(j => j.macAddress === change.macAddress)!;
       assert.equal(saved.pending, true);
       writes.push(layer + "/" + change.kind);
       if (layer === "firewall") {
@@ -404,6 +405,67 @@ describe("access schedules in encrypted state", () => {
       assert.deepEqual(service.list(), []);
       assert.equal((layer === "firewall" ? fw.entries : wifi.denyList)[0]?.macAddress, target);
       assert.equal((layer === "firewall" ? wifi : fw).policy, "allow");
+    }
+  });
+
+  it("keeps a permanent Wi-Fi allow entry until all temporary grants expire, for scheduled and manual edits", async () => {
+    const { create, hosts, ac, service, rig, writes } = setup();
+    const wifi = ac.wifiMacFilter;
+    wifi.policy = "allow";
+    wifi.allowList = [{ macAddress: target, name: "Original" }];
+    const base = { ...pause, policy: "allow", layer: "wifi" } as const;
+    for (const [i, macAddress] of ["02:00:5E:10:00:02", "02:00:5E:10:00:03"].entries()) {
+      hosts.push({ ...hosts[2]!, macAddress, ipv4Address: `192.168.8.${40 + i}` });
+      await create({ ...base, macAddress, timing: { kind: "grant", minutes: i + 1 } });
+    }
+    await assert.rejects(create(base), /list/i);
+    const guard = { protectedDevices: [], onlineWifiMacs: [], restoreSlots: restoreSlots(service.list(), "wifi") };
+    assert.throws(() => planWifiAccessChange(wifi, { kind: "block", macAddress: target, name: "" }, guard), /allow|whitelist/i);
+    assert.throws(() => planWifiAccessChange(wifi, { kind: "entries", remove: [target] }, guard), /allow|whitelist/i);
+    rig.at += 3 * minute;
+    await service.tick();
+    assert.deepEqual(service.list(), []);
+    assert.deepEqual(wifi.allowList, [{ macAddress: target, name: "Original" }]);
+    assert.deepEqual(writes, ["wifi/unblock", "wifi/unblock", "wifi/block", "wifi/block"]);
+  });
+
+  it("restores a wired pause when its device disappeared from the Wi-Fi allow list's host inventory", async () => {
+    const { create, ac, hosts, rig, service, writes } = setup();
+    hosts[2]!.medium = "LAN_1000M";
+    Object.assign(ac.wifiMacFilter, { policy: "allow", allowList: [{ macAddress: author, name: "Example" }] });
+    await create();
+    const removed = hosts.pop()!;
+    rig.at += 61 * minute;
+    await service.tick();
+    assert.deepEqual(service.list(), []);
+    assert.deepEqual(ac.firewallMacFilter!.entries, []);
+    hosts.push(removed);
+    await service.tick();
+    assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
+  });
+
+  it("retains a local firewall note on both transitions even after restarting", async () => {
+    for (const policy of ["allow", "deny"] as const) {
+      const { create, ac, rig, service, options, load } = setup();
+      const f = ac.firewallMacFilter!;
+      f.policy = policy;
+      f.entries = [target, nas, author].slice(0, policy === "allow" ? 3 : 1).map(macAddress => ({ macAddress, active: true }));
+      const name = "Study tablet";
+      ac.firewallHistory = [{ macAddress: target, policy, name, actor: "", action: "add", channel: "web", atIso: new Date(rig.at).toISOString() }];
+      const sent: string[] = [];
+      const apply = options.apply;
+      options.apply = async (...args) => { sent.push(args[1].name); return apply(...args); };
+      await create({ ...pause, policy, timing: { kind: policy === "allow" ? "pause" : "grant", minutes: 1 } });
+      await service.stop();
+      const rebooted = new AccessTimers({ ...options, stateStore: load(), apply: async (_layer, change, ctx) => {
+        await ctx.schedule.prepare();
+        sent.push(change.name);
+        return { changed: true, verified: true };
+      } });
+      rig.at += 2 * minute;
+      await rebooted.tick();
+      assert.deepEqual(sent, [name, name]);
+      assert.deepEqual(rebooted.list(), []);
     }
   });
 

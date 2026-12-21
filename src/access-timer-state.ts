@@ -23,7 +23,7 @@ export interface SavedAccessTimer extends AccessTimerView {
   connection: string;
   requesterIp: string;
   endingPeer?: string;
-  /** Exact Wi-Fi label to put back when an allow entry or a temporary restriction is removed. */
+  /** The original Wi-Fi label or local firewall note, retained until the row is restored. */
   entryName: string;
 }
 
@@ -37,8 +37,11 @@ export interface AccessTimerState {
  * row has priority over reserving space, even if an external editor filled the table. */
 export function restoreSlots(jobs: readonly AccessTimerView[], layer: AccessPlan["layer"], scheduledMac?: string) {
   if (jobs.some(j => j.macAddress === scheduledMac && j.applied)) return [];
-  return jobs.filter(j => j.layer === layer && j.issue !== "connection" && (j.applied || j.pending) &&
-    (j.policy === "deny") === (j.timing.kind === "grant")).map(({ macAddress, policy }) => ({ macAddress, policy }));
+  return jobs.filter(j => j.layer === layer && j.issue !== "connection" &&
+    (j.applied || j.pending || j.macAddress === scheduledMac) &&
+    (j.policy === "allow" || j.timing.kind === "grant")).map(j => ({
+      macAddress: j.macAddress, policy: j.policy, temporary: j.policy === "allow" && j.timing.kind === "grant",
+    }));
 }
 
 function stamp(n: unknown): n is number {

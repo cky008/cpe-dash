@@ -24,8 +24,8 @@ export interface AccessGuard {
   protectedDevices: ReadonlyArray<ProtectedDevice>;
   /** Wi-Fi devices online right now, to report who a whitelist would disconnect. */
   onlineWifiMacs: ReadonlyArray<string>;
-  /** Rows temporarily absent from this list, to be put back at expiry. */
-  restoreSlots?: readonly { macAddress: string; policy: WifiFilterPolicy }[];
+  /** Rows to put back, or temporary allow entries that must be removable at expiry. */
+  restoreSlots?: readonly { macAddress: string; policy: WifiFilterPolicy; temporary?: boolean }[];
 }
 
 type DeviceChange<Mode extends WifiFilterMode> =
@@ -125,8 +125,13 @@ function normalizeEntries(entries: ReadonlyArray<MacFilterEntry>): MacFilterEntr
 function checkRestoreSpace(
   guard: AccessGuard, policy: WifiFilterPolicy, capacity: number, before: number, entries: readonly { macAddress: string }[],
 ): void {
-  if (!guard.restoreSlots?.length || entries.length <= before) return;
-  const missing = guard.restoreSlots.filter(r => r.policy === policy && !entries.some(e => e.macAddress === r.macAddress));
+  const slots = guard.restoreSlots;
+  if (!slots?.length) return;
+  if (policy === "allow" && entries.every(e => slots.some(r => r.temporary && r.macAddress === e.macAddress))) {
+    throw new AccessPlanError("EMPTY_ALLOW_LIST", "Keep a permanent device on the allow list");
+  }
+  if (entries.length <= before) return;
+  const missing = slots.filter(r => !r.temporary && r.policy === policy && !entries.some(e => e.macAddress === r.macAddress));
   if (entries.length + missing.length > capacity) throw new AccessPlanError("LIST_FULL", "Leave room to restore scheduled entries");
 }
 
