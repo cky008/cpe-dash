@@ -370,6 +370,7 @@ export class AlertEngine {
   }
 
   #evaluateDataUsage(snap: GlobalTelemetrySnapshot): void {
+    if (snap.traffic.unreportedUsage?.includes("month")) return;
     const limit = parseDataLimitBytes(snap.traffic.dataLimitRaw);
     if (limit <= 0) return;
     const percent = snap.traffic.monthThresholdPercent ?? 90;

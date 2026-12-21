@@ -209,6 +209,9 @@ describe("AlertEngine telemetry rules", () => {
     const gib = 2 ** 30;
     fx.engine.ingestTelemetry(sample({ t: 460_000, dataLimitRaw: "100GB", monthTotalBytes: 80 * gib }));
     fx.engine.ingestTelemetry(sample({ t: 465_000, dataLimitRaw: "100GB", monthTotalBytes: 91 * gib }));
+    const unknown = sample({ t: 467_000, dataLimitRaw: "100GB", monthTotalBytes: 0 });
+    unknown.traffic.unreportedUsage = ["month"];
+    fx.engine.ingestTelemetry(unknown);
     fx.engine.ingestTelemetry(sample({ t: 470_000, dataLimitRaw: "100GB", monthTotalBytes: 95 * gib }));
     fx.engine.ingestTelemetry(sample({ t: 475_000, dataLimitRaw: "100GB", monthTotalBytes: 1 * gib }));
     fx.engine.ingestTelemetry(sample({ t: 480_000, dataLimitRaw: "100GB", monthTotalBytes: 50 * gib, thresholdPercent: 40 }));

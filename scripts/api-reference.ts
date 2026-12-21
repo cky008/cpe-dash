@@ -24,7 +24,7 @@ export type SseEventName = keyof SseEventPayloads;
 export const API_EVENTS: ReadonlyArray<{ readonly name: SseEventName; readonly sms?: true; readonly summary: Text }> = [
   { name: "hello", summary: { "zh-CN": "连上时先发一次：当前的状态、信号、锁定和短信计数", en: "First, on connecting: the current state, signal, locks and SMS counts" } },
   { name: "speed", summary: { "zh-CN": "有速率读数时发送（默认每 5 秒）。缺测的方向列在 `unreportedRates`（`download` 或 `upload`）里，对应的数值 0 仅为兼容旧客户端", en: "Rates when available (every 5 seconds by default). For a direction listed in `unreportedRates` (`download` or `upload`), zero is a placeholder for older clients" } },
-  { name: "telemetry", summary: { "zh-CN": "紧跟 `speed`：完整的信号和状态，与 `GET /api/telemetry` 的 `telemetry` 相同", en: "Right after `speed`: the full signal and state, as `telemetry` in `GET /api/telemetry`" } },
+  { name: "telemetry", summary: { "zh-CN": "与 `GET /api/telemetry` 的 `telemetry` 相同。两向速率均缺测时也会发送。`traffic.unreportedUsage` 标明缺测的 `today`、`month`、`monthDownload` 或 `monthUpload`，这些项的数值 0 仅用于兼容", en: "Same as `telemetry` in `GET /api/telemetry`. Sent even when both rates are missing. For fields listed in `traffic.unreportedUsage` (`today`, `month`, `monthDownload` or `monthUpload`), zero is a placeholder for older clients" } },
   { name: "neighbors", summary: { "zh-CN": "附近的小区扫描完成（默认每 60 秒）", en: "A scan for nearby cells finished (every 60 seconds by default)" } },
   { name: "topology", summary: { "zh-CN": "已连接设备读完（默认每 60 秒）", en: "The connected devices were read (every 60 seconds by default)" } },
   { name: "settings", summary: { "zh-CN": "路由器设置读完或改动之后（没有定时推送）", en: "The router settings were read or changed (never on a timer)" } },

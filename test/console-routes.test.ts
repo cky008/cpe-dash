@@ -227,6 +227,14 @@ describe("console routes", () => {
     ]) {
       assert.ok(full.split("\n").includes(line), line);
     }
+    const partial = renderMetrics({ version: "1.5.0", daemonUptimeSec: 5, scheduler, telemetry: {
+      ...telemetry, traffic: { ...telemetry.traffic, downloadBps: 0, uploadBps: 0,
+        unreportedRates: ["upload"], unreportedUsage: ["today", "monthUpload", "month"] },
+    } });
+    assert.ok(partial.includes('fengsui_throughput_bits_per_second{direction="down"} 0'));
+    assert.ok(partial.includes('fengsui_month_traffic_bytes{direction="down"} 10'));
+    assert.doesNotMatch(partial, /^fengsui_(?:throughput_bits_per_second|month_traffic_bytes)\{direction="up"\}/m);
+    assert.doesNotMatch(partial, /^fengsui_today_traffic_bytes /m);
     assert.equal(full.includes("860000000000000") || full.includes("134217758"), false);
     assert.doesNotMatch(full, /^fengsui_battery_percent /m, "a CPE reports no battery");
     // The router's own status, its sensors by kind (never the router's own sensor names), no ICCID

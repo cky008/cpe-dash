@@ -168,6 +168,24 @@ describe("calendar history from observed samples", () => {
     assert.equal(data.traffic?.total.bytes, 20);
   });
 
+  it("distinguishes a partial day or month from a complete zero reported by FiberHome", () => {
+    const read = (extra: Record<string, string>) => {
+      const { telemetry } = parseFiberhomeTelemetry({ WorkMode: "LTE", RxSpeed: "0", ...extra });
+      return driverTelemetrySnapshot(telemetry, T).traffic;
+    };
+    for (const field of ["todayRxBytes", "todayTxBytes"]) {
+      const report = read({ [field]: "2500", monthRxBytes: "3000", monthTxBytes: "40" });
+      assert.deepEqual(report.unreportedUsage, ["today"]);
+      assert.equal(report.todayUsedFormatted, "--");
+      assert.equal(report.monthTotalBytes, 3040);
+      assert.deepEqual(report.unreportedRates, ["upload"]);
+    }
+    const zero = read({ todayRxBytes: "0", todayTxBytes: "0", monthRxBytes: "0" });
+    assert.equal(zero.todayUsedBytes, 0);
+    assert.deepEqual(zero.unreportedUsage?.sort(), ["month", "monthUpload"]);
+    assert.equal(zero.monthTotalFormatted, "--");
+  });
+
   it("never fills a missing FiberHome direction with zero before comparing daily totals", () => {
     for (const field of ["todayRxBytes", "todayTxBytes"]) {
       const ring = new TimeSeriesRingBuffer();

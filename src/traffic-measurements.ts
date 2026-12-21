@@ -19,6 +19,16 @@ export function rememberTraffic(view: TrafficTelemetryDto, values: TrafficMeasur
     (view.unreportedRates ??= []).push("upload");
     view.uploadRateFormatted = "--";
   }
+  if (values?.todayBytes == null) {
+    (view.unreportedUsage ??= []).push("today");
+    view.todayUsedFormatted = "--";
+  }
+  if (values?.monthDownloadBytes == null) (view.unreportedUsage ??= []).push("monthDownload");
+  if (values?.monthUploadBytes == null) (view.unreportedUsage ??= []).push("monthUpload");
+  if (values?.monthTotalBytes == null && (values?.monthDownloadBytes == null || values.monthUploadBytes == null)) {
+    (view.unreportedUsage ??= []).push("month");
+    view.monthTotalFormatted = "--";
+  }
   return view;
 }
 

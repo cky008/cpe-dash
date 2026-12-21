@@ -12,13 +12,13 @@ const LEVEL_CLASS: Readonly<Record<UsageLevel, string>> = {
   over: "text-error",
 };
 
-function usageRing(label: string, usedBytes: number, capBytes: number | null, capText: string): HTMLElement {
-  const ratio = usageRatio(usedBytes, capBytes);
+function usageRing(label: string, usedBytes: number | null, capBytes: number | null, capText: string): HTMLElement {
+  const ratio = usedBytes === null ? null : usageRatio(usedBytes, capBytes);
   const level = usageLevel(ratio);
   const r = 40;
   const c = 2 * Math.PI * r;
   const arc = ratio === null ? c : Math.min(1, ratio) * c;
-  const used = formatBytes(usedBytes);
+  const used = usedBytes === null ? { value: DASH, unit: "" } : formatBytes(usedBytes);
   return h(
     "div",
     { class: "flex flex-col items-center gap-1.5" },
@@ -117,7 +117,9 @@ export function mountTrafficCard(ctx: AppContext, openYear: () => void): void {
     const traffic = telemetry?.traffic;
     // A model nobody verified may lack the counters (or the month statistics, which also hold today)
     const noRates = telemetry?.unavailable?.includes("traffic") === true;
-    const noMonth = telemetry?.unavailable?.includes("month") === true;
+    const absent = traffic?.unreportedUsage;
+    const noMonth = telemetry?.unavailable?.includes("month") || absent?.includes("month");
+    const noToday = absent ? absent.includes("today") : noMonth;
     const sample = ctx.store.state.live.at(-1);
     const live = sample && (!telemetry || sample.tsMs >= telemetry.capturedAtMs) ? sample : null;
     const dl = live ? live.downloadBps : traffic?.unreportedRates?.includes("download") ? null : traffic?.downloadBps;
@@ -158,19 +160,19 @@ export function mountTrafficCard(ctx: AppContext, openYear: () => void): void {
             rate(ul, "--ul")
           )
         ),
-        noMonth
+        noMonth && noToday
           ? h("div", { class: "text-xs faint text-center py-4" }, `${ctx.t("traffic.today")} · ${ctx.t("traffic.month")}: ${ctx.t("dev.part_unavailable")}`)
           : h(
               "div",
               { class: "grid grid-cols-2 gap-2 justify-items-center" },
-              usageRing(ctx.t("traffic.today"), traffic?.todayUsedBytes ?? 0, dailyCap, dailyCap ? ctx.t("traffic.cap", { cap: joinScaled(formatBytes(dailyCap)) }) : ctx.t("traffic.no_cap")),
-              usageRing(ctx.t("traffic.month"), traffic?.monthTotalBytes ?? 0, monthlyCap, monthlyCap ? ctx.t("traffic.cap", { cap: joinScaled(formatBytes(monthlyCap)) }) : ctx.t("traffic.no_cap"))
+              usageRing(ctx.t("traffic.today"), noToday ? null : traffic?.todayUsedBytes ?? null, dailyCap, dailyCap ? ctx.t("traffic.cap", { cap: joinScaled(formatBytes(dailyCap)) }) : ctx.t("traffic.no_cap")),
+              usageRing(ctx.t("traffic.month"), noMonth ? null : traffic?.monthTotalBytes ?? null, monthlyCap, monthlyCap ? ctx.t("traffic.cap", { cap: joinScaled(formatBytes(monthlyCap)) }) : ctx.t("traffic.no_cap"))
             ),
         traffic && !noMonth
           ? h(
               "div",
               { class: "text-xs muted text-center space-y-0.5" },
-              h("div", { class: "num" }, ctx.t("traffic.month_split", { dl: joinScaled(formatBytes(traffic.monthDownloadBytes)), ul: joinScaled(formatBytes(traffic.monthUploadBytes)) })),
+              h("div", { class: "num" }, ctx.t("traffic.month_split", { dl: absent?.includes("monthDownload") ? DASH : joinScaled(formatBytes(traffic.monthDownloadBytes)), ul: absent?.includes("monthUpload") ? DASH : joinScaled(formatBytes(traffic.monthUploadBytes)) })),
               h(
                 "div",
                 null,

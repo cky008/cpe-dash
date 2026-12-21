@@ -539,6 +539,30 @@ describe("the console in a browser", () => {
       await page.waitUntil(`Number(${dl}) === 0 && ${ul} === '—' && ${missing}?.includes('Upload')`, "missing upload", 3500);
       send(ms + 5000, "download");
       await page.waitUntil(`Number(${ul}) === 0 && ${dl} === '—' && ${missing}?.includes('Download')`, "missing download", 3500);
+      const snapshot = d.stack.monitor.getCachedTelemetry();
+      assert.ok(snapshot);
+      d.stack.monitor.emit("telemetry", { ...snapshot, capturedAtMs: ms + 10000,
+        traffic: { ...snapshot.traffic, unreportedRates: ["download", "upload"] } });
+      await page.waitUntil(`${ul} === '—' && ${dl} === '—'`, "no stale rate when both directions are missing", 3500);
+      send(ms + 15000, "upload");
+      await page.waitUntil(`Number(${dl}) === 0 && ${ul} === '—'`, "measured zero after a missing interval", 3500);
+    } finally { await d.close(); }
+  });
+
+  it("leaves a missing daily usage blank next to a measured monthly total", async () => {
+    const d = await world();
+    try {
+      await signIn(page, d);
+      const snapshot = d.stack.monitor.getCachedTelemetry();
+      assert.ok(snapshot);
+      const send = (ms: number, blank: boolean) => d.stack.monitor.emit("telemetry", { ...snapshot, capturedAtMs: ms,
+        traffic: { ...snapshot.traffic, todayUsedBytes: 0, monthTotalBytes: 1048576, unreportedUsage: blank ? ["today"] : [] } });
+      const now = Date.now() + 60_000;
+      const labels = "[...document.querySelectorAll('#trafficCard .readout')].map(r=>r.textContent)";
+      send(now, true);
+      await page.waitUntil(`${labels}[0] === '—' && ${labels}[1]?.includes('1')`, "only the daily total is absent", 3500);
+      send(now + 5000, false);
+      await page.waitUntil(`${labels}[0]?.startsWith('0')`, "the day reports an explicit zero", 3500);
     } finally { await d.close(); }
   });
 

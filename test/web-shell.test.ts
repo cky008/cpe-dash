@@ -766,6 +766,7 @@ describe("web core: state store and SSE reducer", () => {
     assert.deepEqual(history, [
       { tsMs: 1, downloadBps: 9872, uploadBps: null },
       { tsMs: 2, downloadBps: null, uploadBps: 0 },
+      { tsMs: 3, downloadBps: null, uploadBps: null },
     ]);
     const state = initialState();
     for (const [i, direction] of ["upload", "download"].entries()) {
@@ -773,6 +774,23 @@ describe("web core: state store and SSE reducer", () => {
         unreportedRates: direction === "upload" ? ["upload" as const] : ["download" as const] };
       assert.deepEqual(reduceSseEvent(state, { name: "speed", data }).patch.live, [history[i]]);
     }
+  });
+
+  it("advances the chart through telemetry gaps, including the first frame after reconnect", () => {
+    const s = initialState();
+    s.live = [{ tsMs: 10, downloadBps: null, uploadBps: 80 }];
+    for (const capturedAtMs of [5010, 1_000_010]) {
+      const telemetry = { capturedAtMs, traffic: { unreportedRates: ["upload", "download"] } } as never;
+      const frame = reduceSseEvent(s, { name: "telemetry", data: telemetry });
+      const hello = reduceSseEvent(s, { name: "hello", data: { telemetry } as never });
+      for (const { topics, patch } of [frame, hello]) {
+        assert.ok(topics.includes("live"));
+        assert.deepEqual(patch.live?.at(-1), { tsMs: capturedAtMs, downloadBps: null, uploadBps: null });
+      }
+      Object.assign(s, frame.patch);
+    }
+    const good = reduceSseEvent(s, { name: "speed", data: { tsMs: 1_005_010, uploadBps: 16, downloadBps: 0 } as never });
+    assert.deepEqual(good.patch.live?.at(-1), { tsMs: 1_005_010, downloadBps: 0, uploadBps: 16 });
   });
 
   it("seeds the live ring with history buckets that ended before the first live sample", () => {

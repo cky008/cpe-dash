@@ -222,6 +222,8 @@ export interface TrafficTelemetryDto {
   uploadBps: number;
   downloadRateFormatted: string;
   uploadRateFormatted: string;
+  /** Usage fields whose numeric zero is only the old DTO's fallback. */
+  unreportedUsage?: ("today" | "month" | "monthDownload" | "monthUpload")[];
   todayUsedBytes: number;
   todayUsedBytesStr: string;
   todayUsedFormatted: string;

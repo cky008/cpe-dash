@@ -121,7 +121,7 @@ export function seedLive(
   const seeded: LiveSample[] = [];
   for (const point of [...history].sort((a, b) => a.tsMs - b.tsMs)) {
     if (point.tsMs + bucketMs > firstLiveMs || point.tsMs === seeded.at(-1)?.tsMs) continue;
-    if (point.dlAvgBps === null && point.ulAvgBps === null) continue;
+    if (!seeded.length && point.dlAvgBps === null && point.ulAvgBps === null) continue;
     seeded.push({ tsMs: point.tsMs, downloadBps: point.dlAvgBps, uploadBps: point.ulAvgBps });
   }
   const merged = [...seeded, ...live];
@@ -139,13 +139,22 @@ export interface Reduction {
   topics: Topic[];
 }
 
+/** No speed frame is sent for a poll missing both directions. Keep that
+ * instant on the live chart so its right edge cannot quote an older speed. */
+function rateGap(state: Readonly<AppState>, snapshot: GlobalTelemetrySnapshot | null): LiveSample[] | null {
+  if (!snapshot || (!snapshot.unavailable?.includes("traffic") && snapshot.traffic?.unreportedRates?.length !== 2)) return null;
+  return appendLive(state.live, { tsMs: snapshot.capturedAtMs, downloadBps: null, uploadBps: null });
+}
+
 /** Fold one SSE frame into state. Side effects (toasts, notifications) stay in the UI layer. */
 export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Reduction {
   switch (event.name) {
     case "hello": {
       const d = event.data;
+      const live = rateGap(state, d.telemetry);
       return {
         patch: {
+          ...(live && { live }),
           scheduler: d.schedulerStatus,
           avoidance: d.avoidance,
           telemetry: d.telemetry ?? state.telemetry,
@@ -155,7 +164,7 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
           smsEnabled: d.sms !== null,
           smsRevision: state.smsRevision + 1,
         },
-        topics: ["scheduler", "telemetry", "locks", "sms", "smsMessages"],
+        topics: ["scheduler", "telemetry", "locks", "sms", "smsMessages", ...(live ? ["live" as const] : [])],
       };
     }
     case "speed":
@@ -169,8 +178,10 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
         },
         topics: ["live"],
       };
-    case "telemetry":
-      return { patch: { telemetry: event.data }, topics: ["telemetry"] };
+    case "telemetry": {
+      const live = rateGap(state, event.data);
+      return { patch: { telemetry: event.data, ...(live && { live }) }, topics: live ? ["telemetry", "live"] : ["telemetry"] };
+    }
     case "neighbors":
       return { patch: { neighbors: event.data }, topics: ["neighbors"] };
     case "topology":
