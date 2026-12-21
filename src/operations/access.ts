@@ -10,7 +10,7 @@ import {
   readWifiMacFilterChange,
   readWifiMacFilterTool,
 } from "../control-input.ts";
-import { expectedRouter, type Fields } from "../input/fields.ts";
+import { expectedRevision, expectedRouter, type Fields } from "../input/fields.ts";
 import type { OperationTable } from "./record.ts";
 
 /**
@@ -27,7 +27,7 @@ const DEVICE_PROPS = {
 
 const FIREWALL_MACS = { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 32, description: "Unicast MAC addresses of the devices to include in this edit." } as const;
 
-const bound = <T>(read: (fields: Fields) => T) => (fields: Fields) => ({ ...read(fields), ...expectedRouter(fields) });
+const bound = <T>(read: (fields: Fields) => T) => (fields: Fields) => ({ ...read(fields), ...expectedRouter(fields), ...expectedRevision(fields) });
 
 export const ACCESS_OPERATIONS = {
   wifiAccess: {

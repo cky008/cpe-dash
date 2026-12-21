@@ -93,6 +93,14 @@ export function ipNumber(value: string): number {
   return value.split(".").reduce((n, octet) => n * 256 + Number(octet), 0);
 }
 
+/** Independent lists on one router can change at different times. */
+export function expectedRevision(fields: Fields): { expectedRevision?: string } {
+  if (fields["expectedRevision"] === undefined) return {};
+  const revision = requiredString(fields, "expectedRevision", 64);
+  if (!/^[a-f0-9]{64}$/.test(revision)) throw invalid("Refresh access control before confirming this edit");
+  return { expectedRevision: revision };
+}
+
 /** A console confirmation may cover several requests to the same router. */
 export function expectedRouter(fields: Fields): { expectedRouter?: string } {
   if (fields["expectedRouter"] === undefined) return {};

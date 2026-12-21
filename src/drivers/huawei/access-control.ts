@@ -1,3 +1,5 @@
+import { versionedLan } from "./security-rules.ts";
+import type { FirewallTable } from "../../access-state.ts";
 import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
 import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts, onlineHost } from "../../access-control.ts";
 import {
@@ -107,6 +109,18 @@ function asValidationError(err: unknown): unknown {
   return err instanceof AccessPlanError ? new CpeControlValidationError(err.message) : err;
 }
 
+function checkRevision(ctx: AccessRequestContext, current: { revision?: string }): void {
+  if (ctx.expectedRevision !== undefined && ctx.expectedRevision !== current.revision) {
+    throw new CpeControlValidationError("The access list or schedule changed. Refresh access control before editing.");
+  }
+}
+
+function firewallVersion<T extends FirewallTable>(session: EphemeralCpeSession, table: T) {
+  // The separate activation check reads the same entries without the UI limits.
+  const { revision } = versionedLan(session, "access/firewall", { policy: table.policy, entries: table.entries });
+  return { ...table, revision };
+}
+
 async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView | null> {
   const [xml, config, switches] = await Promise.all([
     optionalGet(session, FIREWALL_FILTER),
@@ -119,7 +133,7 @@ async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView 
     const value = singleField(root, key);
     return value === "1" ? true : value === "0" ? false : null;
   };
-  return table && { ...table, mainSwitch: flag("FirewallMainSwitch"), macFilterSwitch: flag("firewallmacfilterswitch") };
+  return table && firewallVersion(session, { ...table, mainSwitch: flag("FirewallMainSwitch"), macFilterSwitch: flag("firewallmacfilterswitch") });
 }
 
 /** Turning on either switch can activate a previously dormant allow/deny list. No POST here. */
@@ -127,6 +141,7 @@ export async function checkFirewallActivation(session: EphemeralCpeSession, ctx:
   const guard = await readGuard(session, ctx, true);
   const table = parseFirewallMacFilter(await optionalGet(session, FIREWALL_FILTER));
   if (!table) throw new CpeControlValidationError("Could not check the firewall MAC list. Nothing was written.");
+  checkRevision(ctx, firewallVersion(session, table));
   try {
     planFirewallChange(table, { kind: "entries" }, guard);
   } catch {
@@ -141,6 +156,7 @@ export async function applyFirewallChange(
   const guard = await readGuard(session, ctx, change.kind !== "unblock");
   const before = await readFirewall(session);
   if (!before) throw new CpeControlValidationError("Could not read the complete firewall MAC list. Nothing was written.");
+  checkRevision(ctx, before);
   if (ctx.schedule) checkScheduledWrite(ctx.schedule, "firewall", change, firewallPosition(before, ctx.schedule.target));
   let planned;
   try {
@@ -157,7 +173,7 @@ export async function applyFirewallChange(
   await session.postXml(FIREWALL_FILTER, buildFirewallMacFilterRequest(planned));
   const xml = await readBackOrNull(session, FIREWALL_FILTER, check);
   const table = xml === null ? null : parseFirewallMacFilter(xml);
-  const after = table && { ...before, ...table, maxEntries: before.maxEntries };
+  const after = table && firewallVersion(session, { ...before, ...table, maxEntries: before.maxEntries });
   const verified = after !== null && sameFirewallTable(planned, after);
   settleCheck(check, after ? verified : null);
   return { before, after, changed: verified, verified };
@@ -180,8 +196,8 @@ export async function fetchAccessControl(session: EphemeralCpeSession, firewall 
     capturedAtMs: nowMs,
     ...extra,
     ...(exXml ? {} : { wifiUnavailable: true }),
-    wifiMacFilter: parseWifiMacFilter(exXml, featureXml).state,
-    timeRules,
+    wifiMacFilter: versionedLan(session, "access/wifi", parseWifiMacFilter(exXml, featureXml).state),
+    timeRules: versionedLan(session, "access/time", timeRules),
   };
 }
 
@@ -199,6 +215,8 @@ export async function applyWifiAccessChange(
   const guard = await readGuard(session, ctx, !restoresAccessOnly(change));
   const [exXml, featureXml] = await Promise.all([session.get(WIFI_FILTER_READ), optionalGet(session, WIFI_FEATURES)]);
   const current = parseWifiMacFilter(exXml, featureXml);
+  const reviewed = versionedLan(session, "access/wifi", current.state);
+  checkRevision(ctx, reviewed);
   const selected = change.kind === "mode" && change.mode !== "off" ? change.mode
     : change.kind === "block" && !current.state.enabled ? "deny" : current.state.policy;
   if (!completeWifiList(exXml, current.state, selected)) {
@@ -217,7 +235,7 @@ export async function applyWifiAccessChange(
   } catch (err) {
     throw asValidationError(err);
   }
-  if (!plan.write) return { wifiMacFilter: current.state, plan, verified: true };
+  if (!plan.write) return { wifiMacFilter: reviewed, plan, verified: true };
 
   if (ctx.schedule) await ctx.schedule.prepare();
   check?.endpoints.push(WIFI_FILTER_WRITE);
@@ -225,7 +243,7 @@ export async function applyWifiAccessChange(
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
   // Another model's write the router took is not failed by a read-back that did not come
-  if (afterXml === null) return { wifiMacFilter: current.state, plan, verified: false };
+  if (afterXml === null) return { wifiMacFilter: reviewed, plan, verified: false };
   const after = parseWifiMacFilter(afterXml, featureXml).state;
   const list = selected === "allow" ? after.allowList : after.denyList;
   const applied =
@@ -237,7 +255,7 @@ export async function applyWifiAccessChange(
   else if (!applied) {
     throw new Error("The router acknowledged the Wi-Fi MAC filter change but did not apply it (read-back differs)");
   }
-  return { wifiMacFilter: after, plan, verified: applied };
+  return { wifiMacFilter: versionedLan(session, "access/wifi", after), plan, verified: applied };
 }
 
 function sameRule(rule: TimeRule, write: TimeRuleWrite): boolean {
@@ -258,7 +276,8 @@ export async function applyTimeRuleChange(
   check?: WriteCheck
 ): Promise<TimeRuleResult> {
   const guard = await readGuard(session, ctx, change.kind !== "delete");
-  const current = parseTimeRules(await session.get(TIME_RULES));
+  const current = versionedLan(session, "access/time", parseTimeRules(await session.get(TIME_RULES)));
+  checkRevision(ctx, current);
   if (!current.supported) throw new CpeControlValidationError("This firmware does not offer internet time rules");
   let write: TimeRuleWrite;
   try {
@@ -283,5 +302,5 @@ export async function applyTimeRuleChange(
   else if (!applied) {
     throw new Error(`The router acknowledged the internet time rule ${write.action} but did not apply it (read-back differs)`);
   }
-  return { ...after, verified: applied };
+  return { ...versionedLan(session, "access/time", after), verified: applied };
 }

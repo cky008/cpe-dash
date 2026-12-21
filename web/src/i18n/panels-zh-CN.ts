@@ -33,6 +33,7 @@ export const access = {
   fw_allow_restore: "把「{name}」加回防火墙允许名单？",
   fw_both: "默认只改防火墙。勾选下方选项后，先核对防火墙名单，再改 Wi-Fi 名单。上网时段保持不变。",
   fw_partial: "防火墙名单已更新。未能确认 Wi-Fi 变更，请刷新访问控制核对两份名单。",
+  fw_checked: "防火墙名单已保存并核对。",
   fw_dual_done: "防火墙和 Wi-Fi 名单都已核对。",
   fw_also_block: "同时禁止连接 Wi-Fi（加入 Wi-Fi 黑名单）",
   fw_also_enable: "同时开启 Wi-Fi 黑名单并禁止这台设备连接",

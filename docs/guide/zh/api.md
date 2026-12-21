@@ -109,7 +109,7 @@ curl -X POST \
 
 「需要的权限」一栏是令牌除了读取之外还要勾选的权限。会改动东西的请求（路由器的设置、短信、通讯录）请求体里都要带 `"confirm": true`，没有它就返回 `400 VALIDATION_ERROR`，什么都不做；示例里都带着。每个接口的请求和返回字段见开发者文档的[接口契约](../../dev/api.md)。
 
-修改防火墙 MAC 名单、Wi-Fi MAC 名单或上网时段前，先调用 `POST /api/access-control/refresh`。可以把应答中的 `accessControl.routerRevision` 作为 `expectedRouter` 随写入发送。要修改两份名单，两次都带上同一个值。切换路由器后，旧确认会被拒绝。第二次失败时，第一次已生效的改动会保留。删除上网时段只用规则 `id` 指定目标。修改 UPnP、DMZ 或防火墙开关时，也可以把 `POST /api/settings/refresh` 返回的 `settings.routerRevision` 作为 `expectedRouter` 发给 `POST /api/control/security`。
+修改防火墙 MAC 名单、Wi-Fi MAC 名单或上网时段前，先调用 `POST /api/access-control/refresh`。可以把应答中的 `accessControl.routerRevision` 作为 `expectedRouter` 随写入发送。要修改两份名单，两次都带上同一个值。要避免覆盖别人在确认期间改过的内容，把 `accessControl` 里对应的 `firewallMacFilter`、`wifiMacFilter` 或 `timeRules` 的 `revision` 作为 `expectedRevision` 送出。每张表都有自己的版本。切换路由器后，旧确认会被拒绝。第二次失败时，第一次已生效的改动会保留。删除上网时段只用规则 `id` 指定目标。修改 UPnP、DMZ 或防火墙开关时，也可以把 `POST /api/settings/refresh` 返回的 `settings.routerRevision` 作为 `expectedRouter` 发给 `POST /api/control/security`。
 
 <!-- api-routes:begin -->
 ### 读取

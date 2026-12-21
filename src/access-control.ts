@@ -11,6 +11,7 @@ import type { TerminalHostEntry } from "./cpe-domain.ts";
  */
 
 export interface TimeRulesState {
+  revision?: string;
   /** `false` when the firmware does not answer `/api/timerule/timerule`. */
   supported: boolean;
   /** A definite "unsupported" response. Missing data or a denied read never qualifies. */
@@ -25,6 +26,7 @@ export interface TimeRuleResult extends TimeRulesState {
 }
 
 export interface FirewallView extends FirewallTable {
+  revision?: string;
   mainSwitch: boolean | null;
   macFilterSwitch: boolean | null;
 }
@@ -61,6 +63,7 @@ export interface AccessControlSnapshot {
 
 export interface AccessRequestContext {
   expectedRouter?: string;
+  expectedRevision?: string;
   /** Client address of the HTTP request (exact, not the rate-limit bucket); `null` for calls without an HTTP peer. */
   requesterIp: string | null;
   /** A device chosen by IPv4 must still own that address in the writing session. */

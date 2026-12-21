@@ -1052,6 +1052,7 @@ describe("the console in a browser", () => {
       const legacy = "02:00:5E:21:00:36";
       const list = () => d.router.cpe!.router.macFilter.ssids[0]!.deny;
       list().push([legacy, legacy]);
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
@@ -1107,6 +1108,8 @@ describe("the console in a browser", () => {
       await confirm(/not in effect/i);
       await until(() => cpe.router.firewallList.rows.length === 1, "one firewall entry");
       assert.equal(cpe.router.firewall.macFilter, 0, "editing a list never flips the switch");
+      await page.waitUntil("document.querySelector('#toasts').textContent.includes('not in effect')", "saved but still off");
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#toasts').textContent"), /15 s/);
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
       await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('studio-mac')", "firewall list");
       const content = await page.evaluate<string>("document.getElementById('accessDialog').textContent");
@@ -1119,6 +1122,7 @@ describe("the console in a browser", () => {
       await clickRow("studio-mac");
       await confirm(/restore/i);
       await until(() => cpe.router.firewallList.rows.length === 0, "restored");
+      await page.waitUntil(row("studio-mac") + ".lastElementChild.textContent.includes('Block internet')", "restored list in the console");
       await clickRow("tablet-upstairs");
       await confirm(/reconnect/i);
       await until(() => cpe.router.firewallList.rows.length === 1, "wireless firewall entry");
@@ -1181,6 +1185,29 @@ describe("the console in a browser", () => {
       assert.match(await page.evaluate<string>(row + ".textContent"), /Wi-Fi blocked/);
       assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 1);
       assert.equal(await sidewaysOverflow(page), 0);
+    } finally { await d.close(); }
+  });
+
+  it("keeps a firewall list another window replaced while the owner was confirming a mode switch", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      cpe.router.firewallList.policy = "1";
+      cpe.router.firewallList.rows = ["02:00:5E:10:00:01", "02:00:5E:10:00:03"].map(value => ({ value, status: "1" }));
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      const button = "#accessDialog [data-section=firewall] [data-policy=deny]";
+      await page.waitUntil(`document.querySelector('${button}')`, "change to deny list");
+      await page.click(button);
+      await page.waitUntil(isOpen("confirmDialog"), "replace the list");
+      cpe.router.firewallList.policy = "2";
+      cpe.router.firewallList.rows = [{ value: "02:00:5E:10:00:04", status: "1" }];
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('.toast-item') !== null", "confirmation result", 5000);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 0);
+      assert.equal(cpe.router.firewallList.rows.length, 1);
     } finally { await d.close(); }
   });
 

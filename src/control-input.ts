@@ -3,7 +3,7 @@ import { type FirewallChange, parseQuarterTime } from "./access-plan.ts";
 import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange, WifiFilterMode } from "./access-plan.ts";
 import type { BandInput } from "./rf-bounds.ts";
 import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
-import { expectedRouter, type Fields, isIpv4, oneOf, optionalString, requiredString, stringArray } from "./input/fields.ts";
+import { expectedRevision, expectedRouter, type Fields, isIpv4, oneOf, optionalString, requiredString, stringArray } from "./input/fields.ts";
 import type { AntennaModeName, CellLockCandidate, CellLockCommand, FirewallSwitchState } from "./cpe-domain.ts";
 import { MAX_LOCK_CELLS, parseBandNumber } from "./rf-bounds.ts";
 import { nrBandInfo } from "./rf-math.ts";
@@ -478,6 +478,7 @@ export function readTimeRuleTool(args: Args): TimeRuleToolChange {
 
 export interface SecurityControlInput {
   expectedRouter?: string;
+  expectedRevision?: string;
   upnpEnabled?: boolean;
   dmz?: { enabled: boolean; ipAddress?: string };
   firewall?: Partial<FirewallSwitchState>;
@@ -527,7 +528,7 @@ export function readSecurityControl(args: Args): SecurityControlInput {
     }
     firewall = cleanFw;
   }
-  return { upnpEnabled, dmz, firewall, ...expectedRouter(args) };
+  return { upnpEnabled, dmz, firewall, ...expectedRouter(args), ...expectedRevision(args) };
 }
 
 /**

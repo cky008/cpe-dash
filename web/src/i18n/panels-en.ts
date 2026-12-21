@@ -32,6 +32,7 @@ export const access: PanelWords["access"] = {
   fw_allow_restore: "Add “{name}” back to the firewall allow list?",
   fw_both: "Only the firewall changes by default. If checked, FengSui verifies that list first, then edits Wi-Fi. Time rules stay in place.",
   fw_partial: "Firewall list updated. Could not verify the Wi-Fi change. Refresh Access control to check both lists.",
+  fw_checked: "The firewall list was saved and verified.",
   fw_dual_done: "Both the firewall and Wi-Fi lists have been checked.",
   fw_also_block: "Also block Wi-Fi (add to Wi-Fi deny list)",
   fw_also_enable: "Also enable the Wi-Fi deny list and block this device",

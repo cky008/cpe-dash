@@ -38,6 +38,7 @@ export function firewallDenies(table: FirewallTable, macAddress: string): boolea
 }
 
 export interface WifiMacFilterState {
+  revision?: string;
   /** Router-wide switch; while `false` the stored lists block nobody. */
   enabled: boolean;
   /** List the router enforces while enabled. */

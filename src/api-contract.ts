@@ -914,6 +914,7 @@ export type { ApnView, CellularSettingsSnapshot, DataLimitSetting, FiveGMode, Ne
 
 export interface SecurityControlRequest {
   expectedRouter?: string;
+  expectedRevision?: string;
   upnpEnabled?: boolean;
   dmz?: { enabled: boolean; ipAddress?: string };
   firewall?: Partial<FirewallSwitchState>;
@@ -933,6 +934,7 @@ export type LanChangeResponse = LanResult & { ok: true };
 
 export interface WifiDeviceAccessRequest {
   expectedRouter?: string;
+  expectedRevision?: string;
   expectedMode?: WifiFilterMode;
   action: "block" | "unblock";
   macAddress: string;
@@ -941,13 +943,14 @@ export interface WifiDeviceAccessRequest {
 }
 
 /** A policy change replaces the entire firewall table. An edit keeps the live policy. */
-export type FirewallMacFilterRequest = { expectedRouter?: string } & (
+export type FirewallMacFilterRequest = { expectedRouter?: string; expectedRevision?: string } & (
   | { mode: "deny" | "allow"; entries: MacFilterEntry[]; confirm: true }
   | { expectedPolicy?: "deny" | "allow"; add?: MacFilterEntry[]; remove?: string[]; confirm: true });
 
 /** `mode` (with optional `entries`) switches the filter; otherwise `add` / `remove` edit the active list. */
 export interface WifiMacFilterRequest {
   expectedRouter?: string;
+  expectedRevision?: string;
   expectedMode?: WifiFilterMode;
   mode?: WifiFilterMode;
   entries?: MacFilterEntry[];
@@ -958,6 +961,7 @@ export interface WifiMacFilterRequest {
 
 export interface TimeRuleRequest {
   expectedRouter?: string;
+  expectedRevision?: string;
   action: "create" | "update" | "delete";
   id?: string;
   rule?: TimeRuleInput;

@@ -323,8 +323,8 @@ export class FengSuiApi {
   #buildHandlers(): OperationHandlers<ApiOperation, ApiCall> {
     const { core } = this;
     const selfHealStatus = (): SelfHealStatus => this.#opts.selfHealStatus?.() ?? SELF_HEAL_OFF;
-    const accessRequest = (call: ApiCall, change: { expectedRouter?: string }) =>
-      ({ requesterIp: call.clientIp, confirm: call.confirm, expectedRouter: change.expectedRouter });
+    const accessRequest = (call: ApiCall, change: { expectedRouter?: string; expectedRevision?: string }) =>
+      ({ requesterIp: call.clientIp, confirm: call.confirm, expectedRouter: change.expectedRouter, expectedRevision: change.expectedRevision });
     return {
       // Strictly side-effect-free reads (from the cache / the ring buffer)
       telemetry: (_input, call) =>

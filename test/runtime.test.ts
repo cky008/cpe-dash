@@ -1276,6 +1276,37 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("rejects confirmations after another window changed the selected table, independently for each list", async () => {
+    const { stack, cpe, base, close } = await startAccessStack({}, true);
+    try {
+      const current = async () => (await stack.monitor.refreshAccessControl({ ignoreCooldown: true }))!;
+      const post = (part: string, fields: object, expectedRevision: unknown) => fetch(base + "/api/control/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ ...fields, expectedRevision, confirm: true }),
+      });
+      const macAddress = "00:00:5E:00:53:03";
+      const before = await current();
+      const old = before.firewallMacFilter?.revision;
+      assert.equal((await post("firewall-device-access", { action: "block", macAddress }, old)).status, 200);
+      const after = await current();
+      assert.equal((await post("firewall-mac-filter", { mode: "deny", entries: [] }, old)).status, 400);
+      assert.equal((await post("firewall-device-access", { action: "unblock", macAddress }, "bad")).status, 400);
+      assert.equal(cpe.router.firewallList.rows.length, 1);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 1);
+      assert.notEqual(after.firewallMacFilter?.revision, old);
+      assert.equal(after.wifiMacFilter.revision, before.wifiMacFilter.revision);
+      assert.equal((await post("wifi-access", { action: "block", macAddress }, before.wifiMacFilter.revision)).status, 200);
+      assert.equal((await post("wifi-mac-filter", { mode: "off" }, before.wifiMacFilter.revision)).status, 400);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 1);
+      const rule = (startTime: string, endTime: string) => ({ action: "create", rule: { macAddress, startTime, endTime, weekMask: "1111111" } });
+      assert.equal((await post("time-rule", rule("22:00", "07:00"), before.timeRules.revision)).status, 200);
+      const native = rule("07:00", "22:00");
+      assert.equal((await post("time-rule", native, before.timeRules.revision)).status, 400);
+      assert.equal(cpe.router.timeRules.rules.length, 1);
+      assert.equal((await post("time-rule", native, (await current()).timeRules.revision)).status, 200, "a reviewed multi-window edit remains available");
+    } finally { await close(); }
+  });
+
   it("binds switch confirmations to either settings or list snapshots on verified and experimental routers", async () => {
     for (const experimental of [false, true]) {
       const { stack, cpe, base, close } = await startAccessStack({}, experimental);

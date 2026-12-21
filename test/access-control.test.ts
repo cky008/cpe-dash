@@ -98,8 +98,13 @@ describe("access-control: reading the router", () => {
   it("fetches one snapshot of both features", async () => {
     const { run } = setup();
     const snap = await run((session) => fetchAccessControl(session));
-    assert.deepEqual(snap.wifiMacFilter, { enabled: false, policy: "deny", allowList: [], denyList: [], maxEntries: 64 });
-    assert.deepEqual(snap.timeRules, { supported: true, maxRules: 16, rules: [] });
+    const { revision: wifiRevision, ...wifi } = snap.wifiMacFilter;
+    const { revision: timeRevision, ...time } = snap.timeRules;
+    assert.match(wifiRevision ?? "", /^[0-9a-f]{64}$/);
+    assert.match(timeRevision ?? "", /^[0-9a-f]{64}$/);
+    assert.notEqual(wifiRevision, timeRevision);
+    assert.deepEqual(wifi, { enabled: false, policy: "deny", allowList: [], denyList: [], maxEntries: 64 });
+    assert.deepEqual(time, { supported: true, maxRules: 16, rules: [] });
     assert.equal(typeof snap.capturedAtMs, "number");
   });
 
@@ -420,7 +425,9 @@ describe("firewall MAC list on a router offering the feature", () => {
     assert.equal((await run(s => fetchAccessControl(s))).firewallMacFilter, undefined);
     assert.ok(!cpe.stats.requests.some(r => r.path === path));
     const read = await run(s => fetchAccessControl(s, true));
-    assert.deepEqual(read.firewallMacFilter, { policy: "deny", entries: [], maxEntries: 32, mainSwitch: true, macFilterSwitch: false });
+    const { revision, ...table } = read.firewallMacFilter!;
+    assert.match(revision ?? "", /^[0-9a-f]{64}$/);
+    assert.deepEqual(table, { policy: "deny", entries: [], maxEntries: 32, mainSwitch: true, macFilterSwitch: false });
     assert.equal(cpe.stats.writes.length, 0);
   });
 
