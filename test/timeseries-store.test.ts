@@ -35,6 +35,44 @@ function ringWith(hours: number): TimeSeriesRingBuffer {
 }
 
 describe("the time series' own file", () => {
+  it("rewinds mixed periods across a restart and does not reuse contaminated blocks on the next save", async t => {
+    const filePath = path.join(tempDir("fengsui-clock-"), "timeseries.json");
+    const cipher = StorageCipher.fromSecret("ts_clock_key");
+    const open = () => new EncryptedTimeSeriesStore({ filePath, cipher, compression: gzipTimeSeries });
+    const ring = new TimeSeriesRingBuffer();
+    let now = new Date(2026, 0, 3, 10, 0).getTime();
+    t.mock.method(Date, "now", () => now);
+    const first = now - 55 * 60_000;
+    const future = now + 45 * 60_000;
+    const add = (target: TimeSeriesRingBuffer, tsMs: number, rate: number) => {
+      assert.ok(target.push({ tsMs, downloadBps: rate, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 }, tsMs));
+      target.journal.event("reads", tsMs);
+    };
+    add(ring, first, 10);
+    add(ring, future, 10_000_000);
+    await open().saveSeries(ring, future);
+    const changed = new TimeSeriesRingBuffer();
+    const store = open();
+    store.restoreSeries(changed, null);
+    assert.deepEqual(changed.journal.days(now).map(r => r.service?.reads), [1]);
+    // Flush before the next sample can make the mixed hour/day dirty again.
+    await store.saveSeries(changed, now);
+    const restart = new TimeSeriesRingBuffer();
+    open().restoreSeries(restart, null);
+    for (let i = 0; i < 5; i++) add(restart, now += 5000, 10);
+    const data = restart.query({ preset: "1h", nowMs: now });
+    assert.equal(data.points.reduce((n, p) => n + p.sampleCount, 0), 6);
+    assert.equal(Math.max(...data.points.map(p => p.dlPeakBps ?? 0)), 10);
+    for (const rows of [restart.toSnapshot(now).hourSlots, restart.toSnapshot(now).daySlots]) {
+      assert.equal(Math.max(...rows!.map(p => p.dl.max)), 10);
+    }
+    const day = restart.journal.days(now)[0];
+    assert.equal(day?.service?.reads, 6);
+    assert.equal(day?.last, now);
+    assert.equal(day?.truncated, true);
+    assert.equal(restart.journal.days(future + HOUR)[0]?.service?.reads, 6);
+  });
+
   it("saves the series gzipped and encrypted, and reads it back", async () => {
     const dir = tempDir("fengsui-ts-store-");
     const cipher = StorageCipher.fromSecret("ts_store_key");

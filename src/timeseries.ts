@@ -615,11 +615,18 @@ export class TimeSeriesRingBuffer {
     };
   }
 
-  restoreSnapshot(snapshot: SerializedTimeSeriesSnapshot | null | undefined): void {
-    if (!snapshot || snapshot.schemaVersion !== 1) return;
+  /** Returns true after a clock correction. The original blocks can no longer be reused. */
+  restoreSnapshot(snapshot: SerializedTimeSeriesSnapshot | null | undefined): boolean {
+    if (!snapshot || snapshot.schemaVersion !== 1) return false;
     if (snapshot.policy) this.#policy = readHistoryPolicy(snapshot.policy, this.demo);
-    const latest = Date.now() + MAX_FUTURE_SKEW_MS;
-    const asOf = Number.isSafeInteger(snapshot.savedAtMs) && snapshot.savedAtMs > 0 ? Math.min(snapshot.savedAtMs, latest) : Date.now();
+    const wall = Date.now();
+    const latest = wall + MAX_FUTURE_SKEW_MS;
+    const saved = Number.isSafeInteger(snapshot.savedAtMs) && snapshot.savedAtMs > 0 ? snapshot.savedAtMs : wall;
+    // A previous process may have flushed after the clock stepped back but
+    // before collecting enough polls to confirm the correction.
+    let corrected = saved > latest || snapshot.lastClosedMinuteMs > latest ||
+      [snapshot.journal?.usageHour, snapshot.journal?.usageDay].some(rows => Array.isArray(rows) && rows.some(r => r?.last > latest));
+    const asOf = corrected ? wall : saved;
     const restore = (tier: HistoryTier, rows: TimeSeriesSlotRecord[] | undefined) => {
       this.#levels[tier].clear();
       if (!Array.isArray(rows)) return;
@@ -627,6 +634,7 @@ export class TimeSeriesRingBuffer {
       const oldest = !snapshot.hourSlots && tier === "minute"
         ? align(asOf - 720 * HOUR, COARSE_STEP_MS) : this.#horizon(tier, asOf);
       for (const row of rows) {
+        if (row?.epochMs > latest && Number.isSafeInteger(row.epochMs)) corrected = true;
         const clean = cleanSlot(row, HISTORY_STEP[tier], latest);
         if (!clean || clean.epochMs < oldest) continue;
         this.#add(tier, clean, true);
@@ -640,6 +648,11 @@ export class TimeSeriesRingBuffer {
     restore("day", snapshot.daySlots);
     if (!snapshot.hourSlots || !snapshot.daySlots) this.#fillMissingParents();
     this.journal.restore(snapshot.journal, this.#policy, asOf);
+    this.#backwardRejects = 0;
+    // An hour or day whose start precedes the correction can still include
+    // future samples. Rebuild it from the surviving smaller intervals.
+    if (corrected) this.#rewind(wall);
     this.#expire(asOf);
+    return corrected;
   }
 }

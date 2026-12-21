@@ -232,8 +232,8 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       this.#blocked = blocked;
     }
     const snapshot = saved ?? legacy;
-    ring.restoreSnapshot(snapshot);
-    if (!snapshot || !this.#parts.length) return;
+    const corrected = ring.restoreSnapshot(snapshot);
+    if (corrected || !snapshot || !this.#parts.length) return;
     const blocks = new Map(blocksOf(ring, snapshot.savedAtMs).map(b => [`${b.tier}/${b.start}`, b]));
     for (const part of this.#parts) {
       const block = blocks.get(`${part.tier}/${part.start}`);
