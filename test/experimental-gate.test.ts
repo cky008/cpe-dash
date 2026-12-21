@@ -328,6 +328,85 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  for (const model of ["H165-383", "H155-381"]) {
+    it(`rechecks the cell against the final lock-freq read on ${model}, even after an earlier busy read`, async () => {
+      for (const busy of [false, true]) {
+        let read = 0, armed = false;
+        const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, firmware: "4.0", endpoints: H165_ENDPOINTS, writes: { shared: {} } });
+        const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+          const url = input instanceof Request ? input.url : String(input);
+          if (armed && init?.method !== "POST" && url.endsWith("/api/net/lock-freq")) {
+            if (++read === 1 && busy) return new Response("<error><code>100004</code></error>");
+            if (read === 2) cpe.settings.lockFreq.nr = { mode: 2, entries: [{ band: 78, freq: 650000, pci: 211 }] };
+          }
+          return await cpe.fetchImpl(input, init);
+        } });
+        try {
+          await fx.core.monitor.identifyDevice();
+          const lock = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          cpe.setConnectionStatus("902");
+          const sent = posts(cpe);
+          armed = true;
+          assert.deepEqual(await fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true),
+            { applied: false, skipped: "lock_changed" });
+          assert.equal(read, 2);
+          assert.deepEqual(posts(cpe), sent);
+          assert.equal(cpe.settings.lockFreq.nr?.entries[0]?.pci, 211);
+        } finally { await fx.cleanup(); }
+      }
+    });
+
+    it(`does not widen a refused ${model} cell rollback into a second request to clear both radios`, async () => {
+      let refuse = false;
+      const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, firmware: "4.0", endpoints: H165_ENDPOINTS,
+        writes: { shared: {}, modelWrite: p => {
+          if (!refuse || p !== "/api/net/lock-freq") return undefined;
+          refuse = false;
+          return "100004";
+        } } });
+      const fx = fixture(cpe);
+      try {
+        await fx.core.monitor.identifyDevice();
+        const lock = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+        cpe.settings.lockFreq.lte = { mode: 3, entries: [{ band: 7 }] };
+        cpe.setConnectionStatus("902");
+        const sent = posts(cpe).length;
+        refuse = true;
+        await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true), /100004/);
+        assert.equal(posts(cpe).length, sent + 1);
+        assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 3, entries: [{ band: 7 }] });
+        assert.equal(cpe.settings.lockFreq.nr?.mode, 2);
+        assert.deepEqual(fx.core.scheduler.genericWrites.at(-1)?.endpoints, ["/api/net/lock-freq"]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("records a completed LTE write when the final read reports that the NR lock changed during rollback", async () => {
+    for (const saved of [true, false]) {
+      let armed = false;
+      const { cpe, fx } = await h165({}, fetch => async (input, init) => {
+        const response = await fetch(input, init);
+        if (armed && init?.method === "POST" && String(input).endsWith("/api/net/net-mode")) {
+          cpe.settings.lockFreq.nr = { mode: 3, entries: [{ band: 41 }] };
+        }
+        return response;
+      });
+      try {
+        const lock = await fx.core.controls.lockBands({ lteBands: [1], nrBands: [78] });
+        cpe.setConnectionStatus("902");
+        const sent = posts(cpe).length;
+        armed = true;
+        const restore = saved ? { lteMask: "4", nrMask: "all" as const } : undefined;
+        await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, restore, "band", () => true, true), /lock changed/i);
+        assert.deepEqual(cpe.stats.writes.slice(sent).map(w => w.path), ["/api/net/net-mode"]);
+        assert.deepEqual(cpe.settings.lockFreq.nr?.entries, [{ band: 41 }]);
+        assert.deepEqual(fx.core.controls.getPersistedLockState().lteBands, saved ? [3] : "all");
+        assert.deepEqual(fx.core.scheduler.genericWrites.at(-1)?.endpoints, ["/api/net/net-mode"]);
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.outcome, "failed");
+      } finally { await fx.cleanup(); }
+    }
+  });
+
   it("checks the LTE mask and preserved NR bands before removing a mixed band and cell lock", async () => {
     const { cpe, fx } = await h165();
     try {
@@ -1621,8 +1700,12 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
       const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
       cpe.settings.lockFreq.nr = { mode: 5, entries: [] };
       cpe.setConnectionStatus("902");
+      const sent = posts(cpe).length;
       await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
       assert.equal(cpe.settings.lockFreq.lte.mode, 0, "the cell lock is off");
+      assert.equal(cpe.settings.lockFreq.nr?.mode, 5, "the unrecognized side stays untouched");
+      assert.equal(posts(cpe).length, sent + 1);
+      assert.doesNotMatch(posts(cpe).at(-1)!, /nr_info/);
     } finally {
       await fx.cleanup();
     }

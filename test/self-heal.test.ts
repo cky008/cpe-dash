@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { createFengSuiRuntime } from "../src/cli.ts";
+import { PartialRollbackConflict } from "../src/control-error.ts";
 import { loadConfig } from "../src/config.ts";
 import type { SavedBandSetting, WanRepairOutcome } from "../src/cpe-controls.ts";
 import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
@@ -229,6 +230,19 @@ describe("WanSelfHeal lock rollback (LOCK_ROLLBACK_AFTER_MIN)", () => {
     }
   });
 
+  it("ends a partial rollback on a conflicting edit without another attempt", async () => {
+    const fx = fixture({ lockMin: 3 });
+    try {
+      fx.lockAt(0);
+      fx.rollbackPlan.push(async () => { throw new PartialRollbackConflict(); });
+      await fx.at(3, "902");
+      assert.equal(fx.heal.lockDeadlineMs, null);
+      await fx.at(6, "902");
+      assert.equal(fx.calls.rollback, 1);
+      assert.deepEqual(fx.codes(), ["LOCK_ROLLBACK_FAILED"]);
+    } finally { await fx.cleanup(); }
+  });
+
   it("waits for a human on the WebUI, then gives up after repeated failures with a critical alert", async () => {
     const fx = fixture({ lockMin: 10 });
     try {
@@ -425,6 +439,7 @@ describe("WanSelfHeal lock rollback (LOCK_ROLLBACK_AFTER_MIN)", () => {
       // Up for two minutes after the lock: proved, so a restart inside the window leaves it alone
       proved.lockAt(0);
       await proved.at(0.5, "901");
+      await proved.at(1.5, "901");
       await proved.at(2.5, "901");
       assert.equal(proved.heal.lockDeadlineMs, null);
       const later = await restart(proved, 4);
@@ -805,6 +820,7 @@ describe("WanSelfHeal status (what it will do next, for the console and agents)"
         wanUpSinceIso: new Date(T0 + MIN).toISOString(),
         undo: "unlock",
       });
+      await fx.at(2, "901");
       await fx.at(3, "901");
       assert.equal(fx.heal.status().lockRollback.watch, null, "proved: no longer watched");
 
@@ -1331,6 +1347,7 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
       proved.heal.start();
       proved.heal.guardExperimentalLock({ lock, saved: { lteMask: "800800c5" } });
       await proved.at(0.5, "901");
+      await proved.at(1.5, "901");
       await proved.at(2.5, "901");
       const kept = await restart(proved, lock, 2.8);
       assert.equal(kept.heal.lockDeadlineMs, null);
@@ -1644,6 +1661,7 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
       fx.heal.guardExperimentalLock({ lock, saved: { lteMask: "800800c5" } });
       assert.equal(fx.heal.lockDeadlineMs, T0 + 10 * MIN, "a longer rollback window wins");
       await fx.at(1, "901");
+      await fx.at(2, "901");
       await fx.at(3.5, "901");
       assert.equal(fx.heal.lockDeadlineMs, null, "up 2 minutes: kept");
       fx.heal.guardExperimentalLock({ lock: unlocked(T0 + 5 * MIN), saved: { lteMask: "5" } });
@@ -1959,6 +1977,23 @@ describe("WAN evidence during a lock watch", () => {
       assert.equal(fx.calls.rollback, 0);
       assert.equal(p.targets.length, 0);
     } finally { await fx.cleanup(); }
+  });
+
+  it("still requires continuous router evidence with Internet checks switched off or unavailable", async () => {
+    for (const available of [true, false]) {
+      const p = probe();
+      const fx = fixture({ lockMin: 3, pollIntervalMs: 5000,
+        ...(available && { lockProbeFetch: p.fetchImpl, lockProbeEnabled: () => false }) });
+      try {
+        fx.lockAt(0);
+        await fx.at(0.1, "901");
+        await fx.at(2.6, "901");
+        assert.equal(fx.heal.status().lockRollback.watch?.wanUpSinceIso, new Date(T0 + 2.6 * MIN).toISOString());
+        for (const m of [2.8, 3.3, 3.8]) await fx.at(m, "902");
+        assert.equal(p.targets.length, 0);
+        assert.equal(fx.calls.rollback, 1);
+      } finally { await fx.cleanup(); }
+    }
   });
 
   it("does not settle on two connected readings separated by a long pause in polling", async () => {

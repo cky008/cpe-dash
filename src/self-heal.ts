@@ -1,3 +1,4 @@
+import { PartialRollbackConflict } from "./control-error.ts";
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
 import { LOCK_SETTLE_MS, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
@@ -691,7 +692,8 @@ export class WanSelfHeal {
         this.#log("[self-heal] the LTE mask changed on the router, keeping its new setting");
         return;
       }
-      if (this.#probeFetch && this.#probeEnabled() && lock.upSinceMs !== null) {
+      // A polling gap breaks proof of continuous WAN even when only the router supplies it.
+      if (lock.upSinceMs !== null) {
         const gap = at - (lock.lastOnlineMs ?? lock.upSinceMs);
         if (gap < 0 || gap > this.#evidenceGapMs) lock.upSinceMs = null;
       }
@@ -878,7 +880,7 @@ export class WanSelfHeal {
         this.#raise("warning", "SELF_HEAL_READ_ONLY", "alerts.self_heal_read_only_rollback", { model: err.model });
         return;
       }
-      if (err instanceof CircuitBreakerOpenError || err instanceof PeerDaemonStandbyError) {
+      if (err instanceof CircuitBreakerOpenError || err instanceof PeerDaemonStandbyError || err instanceof PartialRollbackConflict) {
         this.#endWatch(watch);
         this.#raise("critical", "LOCK_ROLLBACK_FAILED", "alerts.lock_rollback_failed", { reason });
         return;

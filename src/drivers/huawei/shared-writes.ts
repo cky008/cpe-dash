@@ -84,7 +84,7 @@ export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, all
 // Locks on net/lock-freq
 
 /** The lock the router reports now; `null` when the read failed (after a write: unknown, never a failure). */
-async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqState | null> {
+export async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqState | null> {
   try {
     return parseLockFreq(await session.get(LOCK_FREQ));
   } catch {
@@ -92,10 +92,11 @@ async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqSta
   }
 }
 
-/** Before a multi-part rollback, check the router's reported target before touching
- * either side. An unsupported or unparseable setting is not evidence of a change. */
-export async function changedLockFreq(session: EphemeralCpeSession, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells): Promise<boolean> {
-  const state = await lockFreqOrNull(session);
+export type LockFreqGuard = (state: LockFreqState | null) => void;
+
+/** Compare the initial read and the actual read used to build the command
+ * against the same target. An unavailable setting is not evidence of a change. */
+export function changedLockFreq(state: LockFreqState | null, lock: PersistedLockState, lteOnLockFreq: boolean, restoringBands: boolean, watched?: GuardedCells): boolean {
   if (!state) return false;
   const changed = (side: LockFreqSide | null, expected: number[]) => {
     if (side?.mode == null) return false;
@@ -190,9 +191,10 @@ export function savedNrMask(before: LockFreqState): string {
  * Lock 5G bands with the H168-383's `lock-freq` payload (`lock_mode` 3; `"all"`: every lock on it off,
  * as the H168-383's 5G unlock does), and read the lock back. Returns the lock read before.
  */
-export async function checkedNrBandLock(session: EphemeralCpeSession, check: WriteCheck, nrBands: ReadonlyArray<number> | "all", bands: LockBandCheck): Promise<LockFreqState> {
+export async function checkedNrBandLock(session: EphemeralCpeSession, check: WriteCheck, nrBands: ReadonlyArray<number> | "all", bands: LockBandCheck, guard?: LockFreqGuard): Promise<LockFreqState> {
   const xml = nrBands === "all" ? buildUnlockAllLocksXml() : buildNrBandLockXml(nrBands, bands);
   const before = await lockFreqBefore(session, "NR");
+  guard?.(before);
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);
@@ -211,8 +213,9 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
  * or, where the lock read first has one side only, that side alone (such a router refuses a side it lacks);
  * when that read fails, the sides identification found (`reported`), where it found one only.
  */
-export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check: WriteCheck, reported: ReadonlyArray<RatName> = []): Promise<void> {
+export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check: WriteCheck, reported: ReadonlyArray<RatName> = [], guard?: LockFreqGuard): Promise<void> {
   const before = await lockFreqOrNull(session);
+  guard?.(before);
   const off = { lock_mode: 0, freq_infos: "", all_bands: "" };
   const lte = before === null ? reported.length !== 1 || reported.includes("LTE") : before.lte !== null || before.nr === null;
   const nr = before === null ? reported.length !== 1 || reported.includes("NR") : before.nr !== null || before.lte === null;
@@ -311,8 +314,9 @@ async function writeLockFreqSides(
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */
-async function lockFreqWithSides(session: EphemeralCpeSession, sides: ReadonlyArray<RatName>): Promise<LockFreqState> {
+async function lockFreqWithSides(session: EphemeralCpeSession, sides: ReadonlyArray<RatName>, guard?: LockFreqGuard): Promise<LockFreqState> {
   const before = parseLockFreq(await session.get(LOCK_FREQ));
+  guard?.(before);
   for (const rat of sides) {
     if ((rat === "LTE" ? before.lte : before.nr) === null) {
       throw new CpeControlValidationError(`This router's lock-freq answer has no ${rat === "LTE" ? "4G" : "5G"} part, so it takes no such lock from FengSui; nothing was written`);
@@ -382,7 +386,7 @@ export async function checkedLockFreqBands(
   check: WriteCheck,
   targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget },
   bands: LockBandCheck,
-  opts: { omit?: "lte" | "nr" } = {}
+  opts: { omit?: "lte" | "nr"; guard?: LockFreqGuard | undefined } = {}
 ): Promise<LockFreqState> {
   if (targets.lte === undefined && targets.nr === undefined) throw new CpeControlValidationError("Give lteBands and/or nrBands");
   // Every band checked before the read: a band the router cannot take sends nothing
@@ -393,10 +397,19 @@ export async function checkedLockFreqBands(
       else bands.nr(band);
     }
   }
-  const before = await lockFreqWithSides(session, [...(targets.lte === undefined ? [] : ["LTE" as const]), ...(targets.nr === undefined ? [] : ["NR" as const])]);
-  const lte = targets.lte === undefined || before.lte === null ? undefined : bandTarget(targets.lte, before.lte, "LTE", bands);
-  const nr = targets.nr === undefined || before.nr === null ? undefined : bandTarget(targets.nr, before.nr, "NR", bands);
-  await writeLockFreqSides(session, check, before, { ...(lte ? { lte } : {}), ...(nr ? { nr } : {}) }, opts);
+  const before = await lockFreqWithSides(session, [...(targets.lte === undefined ? [] : ["LTE" as const]), ...(targets.nr === undefined ? [] : ["NR" as const])], opts.guard);
+  // If the other radio has an unknown lock mode, leave it out completely.
+  // Never turn failure to serialize a side into an instruction to clear it.
+  let omit = opts.omit;
+  if (targets.lte === "cells" && targets.nr === "cells") {
+    const isCell = (s: LockFreqSide | null) => s?.mode === 1 || s?.mode === 2;
+    const unknown = (s: LockFreqSide | null) => s?.mode == null || s.mode > 3;
+    if (isCell(before.lte) && unknown(before.nr)) omit = "nr";
+    if (isCell(before.nr) && unknown(before.lte)) omit = "lte";
+  }
+  const lte = targets.lte === undefined || before.lte === null || (targets.lte === "cells" && omit === "lte") ? undefined : bandTarget(targets.lte, before.lte, "LTE", bands);
+  const nr = targets.nr === undefined || before.nr === null || (targets.nr === "cells" && omit === "nr") ? undefined : bandTarget(targets.nr, before.nr, "NR", bands);
+  await writeLockFreqSides(session, check, before, { ...(lte ? { lte } : {}), ...(nr ? { nr } : {}) }, omit ? { omit } : {});
   return before;
 }
 
