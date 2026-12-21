@@ -1,5 +1,5 @@
 import { FIREWALL_CAPACITY, normalizeMac } from "./access-state.ts";
-import type { FirewallChange } from "./access-plan.ts";
+import { type FirewallChange, parseQuarterTime } from "./access-plan.ts";
 import type { MacFilterEntry, TimeRuleChange, TimeRuleInput, WifiAccessChange, WifiFilterMode } from "./access-plan.ts";
 import type { BandInput } from "./rf-bounds.ts";
 import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
@@ -373,6 +373,12 @@ export function readWifiMacFilterChange(args: Args): WifiAccessChange {
   return { kind: "entries", add, remove, ...expectedMode(args, true) };
 }
 
+function ruleTime(args: Args, field: "startTime" | "endTime"): string {
+  const value = parseQuarterTime(readString(args, field));
+  if (!value) throw new CpeControlValidationError(`Choose a time from 00:00 to 23:45 in 15-minute steps for "${field}"`);
+  return value;
+}
+
 /** `{ action: "create" | "update" | "delete", id?, rule? }` for an internet time rule. */
 export function readTimeRuleChange(args: Args): TimeRuleChange {
   const action = args["action"];
@@ -385,8 +391,8 @@ export function readTimeRuleChange(args: Args): TimeRuleChange {
     macAddress: readString(raw, "macAddress"),
     name: readString(raw, "name", { optional: true }) ?? "",
     weekMask: readString(raw, "weekMask"),
-    startTime: readString(raw, "startTime"),
-    endTime: readString(raw, "endTime"),
+    startTime: ruleTime(raw, "startTime"),
+    endTime: ruleTime(raw, "endTime"),
     enabled: readOptionalBoolean(raw, "enabled") ?? true,
   };
   return action === "create" ? { kind: "create", rule } : { kind: "update", id: readString(args, "id"), rule };
@@ -455,8 +461,8 @@ export function readTimeRuleTool(args: Args): TimeRuleToolChange {
   const device = readDeviceRef(args);
   const rule = {
     weekMask: readString(args, "weekMask"),
-    startTime: readString(args, "startTime"),
-    endTime: readString(args, "endTime"),
+    startTime: ruleTime(args, "startTime"),
+    endTime: ruleTime(args, "endTime"),
     enabled: readOptionalBoolean(args, "enabled") ?? true,
   };
   return action === "create" ? { kind: "create", device, rule } : { kind: "update", id: readString(args, "id"), device, rule };

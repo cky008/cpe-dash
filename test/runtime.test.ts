@@ -1366,6 +1366,56 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("resolves MCP addresses only to a unique online device and checks it again inside the write session", async () => {
+    const ipv4Address = "192.168.8.30";
+    const old = { MACAddress: "00:00:5E:00:53:04", HostName: "Old", IPAddress: ipv4Address, Active: false, InterfaceType: "Wireless" };
+    const seeded = JSON.parse(ACCESS_HOSTS) as (typeof old)[];
+    let hosts = [old, ...seeded];
+    const { stack, cpe, mcp, close } = await startAccessStack({
+      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+    }, true, p => p === "/api/system/HostInfo" ? { body: JSON.stringify(hosts) } : undefined);
+    try {
+      const call = (name: string, args: Record<string, unknown> = { action: "block" }) =>
+        mcp("tools/call", { name, arguments: { ...args, ipv4Address, confirm: true } });
+      assert.match(await call("set_device_firewall_access"), /"verified":true/);
+      assert.deepEqual(cpe.router.firewallList.rows.map(r => r.value), ["00:00:5E:00:53:03"]);
+      // DHCP changed after discovery. None of the three operations may act on a different device.
+      hosts = [{ ...old, Active: true }, ...seeded.slice(0, 2)];
+      assert.match(await call("set_device_firewall_access", { action: "unblock" }), /VALIDATION_ERROR/);
+      assert.match(await call("set_device_internet_access"), /VALIDATION_ERROR/);
+      assert.match(await call("manage_internet_time_rule", { action: "create", weekMask: "1000000", startTime: "08:00", endTime: "22:00" }), /VALIDATION_ERROR/);
+      for (const ambiguous of [[{ ...old, Active: true }, ...seeded], [old, ...seeded.slice(0, 2)]]) {
+        hosts = ambiguous;
+        await stack.monitor.refreshTopology({ ignoreCooldown: true });
+        const sessions = cpe.stats.challengeCalls;
+        assert.match(await call("set_device_firewall_access"), /VALIDATION_ERROR/);
+        assert.equal(cpe.stats.challengeCalls, sessions);
+      }
+      assert.equal(cpe.stats.writes.length, 1);
+    } finally { await close(); }
+  });
+
+  it("omits protected device addresses from access errors over HTTP MCP and Bearer even for implicit matches", async () => {
+    const { cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    try {
+      const headers = { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream", "X-Requested-With": "XMLHttpRequest" };
+      const post = (route: string, body: unknown) => fetch(base + route, { method: "POST", headers, body: JSON.stringify(body) });
+      const requests = [
+        await post("/mcp", { jsonrpc: "2.0", id: 2, method: "tools/call", params: {
+          name: "set_device_internet_access", arguments: { action: "block", ipv4Address: "127.0.0.1", confirm: true },
+        } }),
+        await post("/api/control/wifi-mac-filter", { mode: "allow", entries: [{ macAddress: "00:00:5E:00:53:03", name: "Example" }], confirm: true }),
+      ];
+      for (const response of requests) {
+        const error = await response.text();
+        assert.match(error, /cannot be cut off/);
+        assert.doesNotMatch(error, /00:00:5E:00:53:02/i);
+      }
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
   it("protects the requesting device over HTTP MCP even when a tool supplies its address", async () => {
     const { cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
@@ -1533,6 +1583,26 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally {
       await close();
     }
+  });
+
+  it("rejects impossible quarter-hour minutes in REST and MCP before opening a time-rule session", async () => {
+    const { cpe, mcp, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    try {
+      const sessions = cpe.stats.challengeCalls;
+      for (const [startTime, endTime] of [["08:60", "20:00"], ["09:00", "18:75"], ["07:90", "19:00"]]) {
+        const rule = { macAddress: "00:00:5E:00:53:03", name: "Example", weekMask: "1000000", startTime, endTime };
+        const reply = await fetch(base + "/api/control/time-rule", {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: JSON.stringify({ action: "create", rule, confirm: true }),
+        });
+        assert.equal(reply.status, 400);
+        assert.match(await mcp("tools/call", { name: "manage_internet_time_rule", arguments: {
+          action: "create", ipv4Address: "192.168.8.30", weekMask: rule.weekMask, startTime, endTime, confirm: true,
+        } }), /VALIDATION_ERROR/);
+      }
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
   });
 
   it("refuses an agent's incomplete access-control call without opening a router session or writing", async () => {

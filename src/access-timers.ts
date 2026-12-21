@@ -193,7 +193,8 @@ export class AccessTimers {
     try { guardFor(hosts, job, job.requesterIp, job.endingPeer); }
     catch { return this.#hold(job, "protected"); }
     let live;
-    try { live = checkScheduledList(ac, job, hosts); }
+    const revokingGrant = job.timing.kind === "grant" && !desired(job, this.#now());
+    try { live = checkScheduledList(ac, job, hosts, revokingGrant); }
     catch { return this.#hold(job, "conflict"); }
 
     if (job.pending) {

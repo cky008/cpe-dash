@@ -144,8 +144,8 @@ function protectedError(device: ProtectedDevice): AccessPlanError {
   return new AccessPlanError(
     "PROTECTED_DEVICE",
     device.reason === "daemon-host"
-      ? `${device.macAddress} runs FengSui and cannot be cut off`
-      : `${device.macAddress} is the device sending this request and cannot be cut off`
+      ? "This machine runs FengSui and cannot be cut off"
+      : "The device sending this request cannot be cut off"
   );
 }
 
@@ -343,12 +343,12 @@ const MINUTES_PER_DAY = 24 * 60;
 const MINUTES_PER_WEEK = 7 * MINUTES_PER_DAY;
 
 /** `HH:mm` on the router UI's 15-minute grid, or `null`. */
-function parseQuarterTime(raw: string): string | null {
+export function parseQuarterTime(raw: string): string | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
   if (!m) return null;
   const h = Number(m[1]);
   const min = Number(m[2]);
-  if (h > 23 || min % 15 !== 0) return null;
+  if (h > 23 || min > 59 || min % 15 !== 0) return null;
   return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
 }
 

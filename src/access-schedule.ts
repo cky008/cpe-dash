@@ -96,6 +96,7 @@ export function firewallPosition(list: FirewallView, { macAddress, policy }: Sch
 
 export function checkScheduledList(
   ac: AccessControlSnapshot, plan: AccessPlan, hosts: readonly { macAddress: string; medium: string }[] = [],
+  revokingGrant = false,
 ): ListPosition {
   const { timeRules: rules, firewallMacFilter: fw, wifiMacFilter: wifi } = ac;
   if (!rules.supported && !rules.knownAbsent) invalidSchedule("Cannot check the router's time rules");
@@ -104,15 +105,17 @@ export function checkScheduledList(
       rule.devices.some(d => !normalizeMac(d.macAddress) || normalizeMac(d.macAddress) === plan.macAddress)))) {
     invalidSchedule("Check the router's existing time rules for this device");
   }
+  // A new restriction on the other list must not extend a temporary grant. We still
+  // check the original mode, switches, row and owner before restoring that restriction.
   if (plan.layer === "wifi") {
-    if (ac.wifiUnavailable || (fw?.mainSwitch && fw.macFilterSwitch && firewallDenies(fw, plan.macAddress))) {
+    if (ac.wifiUnavailable || (!revokingGrant && fw?.mainSwitch && fw.macFilterSwitch && firewallDenies(fw, plan.macAddress))) {
       invalidSchedule("Check Wi-Fi and the firewall restriction first");
     }
     return wifiPosition(wifi, plan);
   }
   const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
   const wired = target.length > 0 && target.every(h => h.medium.startsWith("LAN_"));
-  if (!fw || (!wired && isDeviceBlocked(wifi, plan.macAddress))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
+  if (!fw || (!revokingGrant && !wired && isDeviceBlocked(wifi, plan.macAddress))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
   return firewallPosition(fw, plan);
 }
 

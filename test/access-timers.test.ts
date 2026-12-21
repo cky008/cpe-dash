@@ -388,6 +388,25 @@ describe("access schedules in encrypted state", () => {
     }
   });
 
+  it("expires each temporary grant even if the other layer switches to an allow list that excludes the target", async () => {
+    for (const layer of ["firewall", "wifi"] as const) {
+      const { create, ac, service, rig, writes } = setup();
+      const fw = ac.firewallMacFilter!;
+      const wifi = ac.wifiMacFilter;
+      if (layer === "firewall") fw.entries.push({ macAddress: target, active: true });
+      else wifi.denyList.push({ macAddress: target, name: "Example" });
+      await create({ ...pause, layer, timing: { kind: "grant", minutes: 30 } });
+      if (layer === "firewall") Object.assign(wifi, { policy: "allow", allowList: [{ macAddress: author, name: "Other" }] });
+      else Object.assign(fw, { policy: "allow", entries: [nas, author].map(macAddress => ({ macAddress, active: true })) });
+      rig.at += 35 * minute;
+      await service.tick();
+      assert.deepEqual(writes, [layer + "/unblock", layer + "/block"]);
+      assert.deepEqual(service.list(), []);
+      assert.equal((layer === "firewall" ? fw.entries : wifi.denyList)[0]?.macAddress, target);
+      assert.equal((layer === "firewall" ? wifi : fw).policy, "allow");
+    }
+  });
+
   it("counts a temporary firewall grant against capacity until the original rule is restored", async () => {
     const { create, hosts, ac, service, rig } = setup();
     const fw = ac.firewallMacFilter!;

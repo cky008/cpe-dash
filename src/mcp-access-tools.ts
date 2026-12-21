@@ -1,6 +1,7 @@
 import { currentRequesterIp } from "./audit-log.ts";
-import { type TimeRuleChange, type TimeRuleInput, normalizeMac } from "./access-plan.ts";
-import type { DeviceRef, TimeRuleToolChange } from "./control-input.ts";
+import { onlineHost } from "./access-control.ts";
+import { type TimeRuleChange, normalizeMac } from "./access-plan.ts";
+import type { DeviceRef } from "./control-input.ts";
 import type { FengSuiCore } from "./core.ts";
 import type { AccessControlResult } from "./cpe-controls.ts";
 import { CpeControlValidationError } from "./cpe-domain.ts";
@@ -93,16 +94,16 @@ export class AccessControlMcpTools implements McpToolProvider {
     }),
     firewallDeviceAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
-      const target = this.#device(device);
-      return this.#result(await this.#core.controls.setFirewallMacFilter({ kind: action, ...target, expectedMode }, ctx));
+      const { target, ...binding } = this.#device(device);
+      return this.#result(await this.#core.controls.setFirewallMacFilter({ kind: action, ...target, expectedMode }, { ...ctx, ...binding }));
     },
     firewallMacFilter: async (change, args) => {
       return this.#result(await this.#core.controls.setFirewallMacFilter(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }));
     },
     wifiAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
-      const target = this.#device(device);
-      return this.#result(await this.#core.controls.setWifiAccess({ kind: action, ...target, expectedMode }, ctx));
+      const { target, ...binding } = this.#device(device);
+      return this.#result(await this.#core.controls.setWifiAccess({ kind: action, ...target, expectedMode }, { ...ctx, ...binding }));
     },
     wifiMacFilter: async (change, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
@@ -115,7 +116,11 @@ export class AccessControlMcpTools implements McpToolProvider {
     },
     timeRule: async (change, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
-      return this.#result(await this.#core.controls.manageTimeRule(this.#timeRuleChange(change), ctx));
+      if (change.kind === "delete") return this.#result(await this.#core.controls.manageTimeRule(change, ctx));
+      const { target, ...binding } = this.#device(change.device);
+      const rule = { ...target, ...change.rule };
+      const edit: TimeRuleChange = change.kind === "update" ? { kind: "update", id: change.id, rule } : { kind: "create", rule };
+      return this.#result(await this.#core.controls.manageTimeRule(edit, { ...ctx, ...binding }));
     },
   };
 
@@ -136,17 +141,12 @@ export class AccessControlMcpTools implements McpToolProvider {
     return this.#core.monitor.getCachedTopology()?.hosts.find((h) => normalizeMac(h.macAddress) === normalized)?.displayName ?? "";
   }
 
-  /** The device by its MAC, or by its IPv4 resolved through the cached topology (MACs may be redacted for agents). */
-  #device(ref: DeviceRef): { macAddress: string; name: string } {
-    if ("macAddress" in ref) return { macAddress: ref.macAddress, name: this.#nameOf(ref.macAddress) };
-    const host = this.#core.monitor.getCachedTopology()?.hosts.find((h) => h.ipv4Address === ref.ipv4Address);
-    if (!host) throw new CpeControlValidationError(`No LAN device with IPv4 ${ref.ipv4Address} in the current topology`);
-    return { macAddress: host.macAddress, name: host.displayName };
-  }
-
-  #timeRuleChange(change: TimeRuleToolChange): TimeRuleChange {
-    if (change.kind === "delete") return change;
-    const rule: TimeRuleInput = { ...this.#device(change.device), ...change.rule };
-    return change.kind === "update" ? { kind: "update", id: change.id, rule } : { kind: "create", rule };
+  /** Preserve an address selection through the queue for the driver's final host check. */
+  #device(ref: DeviceRef) {
+    if ("macAddress" in ref) return { target: { macAddress: ref.macAddress, name: this.#nameOf(ref.macAddress) } };
+    const host = onlineHost(this.#core.monitor.getCachedTopology()?.hosts ?? [], ref.ipv4Address);
+    if (!host) throw new CpeControlValidationError("Choose one online device with a unique IPv4 address or supply its MAC address");
+    const macAddress = normalizeMac(host.macAddress)!;
+    return { target: { macAddress, name: host.displayName }, expectedHost: { ipv4Address: ref.ipv4Address, macAddress } };
   }
 }

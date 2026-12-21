@@ -15,7 +15,7 @@ import { fetchTerminalTopology } from "../src/drivers/huawei/requests.ts";
 import { trailingNumber } from "../src/cpe-controls.ts";
 import { type StrictFault, createStrictCpe } from "./helpers/strict-cpe.ts";
 
-/** RFC 7042 documentation MACs and the 192.168.8.0/24 LAN only (AGENTS.md 铁律二). */
+/** RFC 7042 documentation MACs and private test LANs (AGENTS.md 铁律二). */
 const NAS = "00:00:5E:00:53:01";
 const LAPTOP = "00:00:5E:00:53:02";
 const PHONE = "00:00:5E:00:53:03";
@@ -101,6 +101,22 @@ describe("access-control: reading the router", () => {
     assert.deepEqual(snap.wifiMacFilter, { enabled: false, policy: "deny", allowList: [], denyList: [], maxEntries: 64 });
     assert.deepEqual(snap.timeRules, { supported: true, maxRules: 16, rules: [] });
     assert.equal(typeof snap.capturedAtMs, "number");
+  });
+
+  it("protects a mapped IPv4 address with padded hex and a wireless device also reported as wired", async () => {
+    const { run } = setup();
+    const hosts = (await run((session) => fetchTerminalTopology(session))).hosts;
+    const client = hosts.find(host => host.macAddress === LAPTOP)!;
+    const wired = { ...hosts.find(host => host.macAddress === NAS)!, active: false, macAddress: LAPTOP, ipv4Address: "10.1.1.11", isLocalDevice: false };
+    const wireless = { ...client, ipv4Address: wired.ipv4Address };
+    for (const rows of [[wired, wireless], [wireless, wired]]) {
+      const expected = [{ macAddress: LAPTOP, reason: "requester", wireless: true }];
+      assert.deepEqual(accessGuardFromHosts(rows, "::ffff:0a01:010b").protectedDevices, expected);
+      assert.deepEqual(accessGuardFromHosts(rows, wired.ipv4Address).protectedDevices, expected);
+    }
+    const local = [{ ...wired, isLocalDevice: true }, client];
+    assert.deepEqual(accessGuardFromHosts(local, client.ipv4Address).protectedDevices,
+      [{ macAddress: LAPTOP, reason: "daemon-host", wireless: true }]);
   });
 
   it("derives the protected devices from IsLocalDevice and the requester's address", async () => {
@@ -190,6 +206,20 @@ describe("guarding scheduled writes at the last router read", () => {
     assert.equal(result.verified, true);
     assert.equal(prepared, 1);
     assert.equal(writes(wifi).length, 2);
+  });
+
+  it("never trusts ambiguous, nested or incomplete switches for a scheduled firewall edit", async () => {
+    const main = "<FirewallMainSwitch>1</FirewallMainSwitch>";
+    const filter = "<firewallmacfilterswitch>1</firewallmacfilterswitch>";
+    const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" }, prepare: async () => {} };
+    for (const fields of [main + main + filter, main + filter + filter, `<extra>${main}</extra>${filter}`, main + filter + "<extra>"]) {
+      const { run, writes } = setup(p => p === "/api/security/firewall-switch" ? { body: `<response>${fields}</response>` } : undefined);
+      const table = (await run(s => fetchAccessControl(s, true))).firewallMacFilter;
+      assert.ok(table);
+      assert.equal(table.mainSwitch && table.macFilterSwitch, null);
+      await assert.rejects(run(s => applyFirewallChange(s, { kind: "block", macAddress: PHONE, name: "" }, { ...ctx, schedule }, newWriteCheck())), CpeControlValidationError);
+      assert.equal(writes("/api/security/mac-filter").length, 0);
+    }
   });
 
   it("refuses a dormant firewall, a different row or a failed durable reservation before POST", async () => {
@@ -454,6 +484,30 @@ describe("LAN settings in the driver", () => {
     const missing = setup(p => p === "/api/system/HostInfo" ? { body: "[]" } : undefined, true);
     await assert.rejects(missing.run(s => applyReservation(s, newWriteCheck(), change, ctx)), CpeControlValidationError);
     assert.equal(writes(path).length + missing.writes(path).length, 0);
+  });
+
+  it("keeps the DHCP addresses of the host and caller safe even on missing or inactive host rows", async () => {
+    const local = { MACAddress: NAS, IPAddress: "192.168.8.10", Active: false, IsLocalDevice: true };
+    const client = { MACAddress: LAPTOP, IPAddress: "192.168.8.20", Active: false };
+    for (const rows of [[local], [local, client]]) {
+      const { run, writes } = setup(p => p === "/api/system/HostInfo" ? { body: JSON.stringify(rows) } : undefined, true);
+      for (const ipAddress of [local.IPAddress, client.IPAddress]) {
+        for (const requesterIp of [client.IPAddress, "::ffff:192.168.8.20", "::ffff:c0a8:0814"]) {
+          await assert.rejects(run(s => applyReservation(s, newWriteCheck(), { ...change, ipAddress }, { requesterIp })), CpeControlValidationError);
+        }
+      }
+      assert.equal(writes(path).length, 0);
+    }
+    const { run } = setup(undefined, true);
+    assert.ok((await run(s => applyReservation(s, newWriteCheck(), { ...change, macAddress: LAPTOP, ipAddress: client.IPAddress }, ctx))).verified);
+  });
+
+  it("rejects an old DHCP address even if the protected device still has a stale lease row", async () => {
+    const current = { MACAddress: NAS, IPAddress: "192.168.8.10", Active: true, IsLocalDevice: true };
+    const previous = { ...current, IPAddress: "192.168.8.11", Active: false, IsLocalDevice: false };
+    const { run, writes } = setup(p => p === "/api/system/HostInfo" ? { body: JSON.stringify([previous, current]) } : undefined, true);
+    await assert.rejects(run(s => applyReservation(s, newWriteCheck(), { ...change, macAddress: NAS, ipAddress: previous.IPAddress }, ctx)), CpeControlValidationError);
+    assert.equal(writes(path).length, 0);
   });
 
   it("will not release an address on a missing or unusable host snapshot", async () => {

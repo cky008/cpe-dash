@@ -60,6 +60,8 @@ export interface AccessControlSnapshot {
 export interface AccessRequestContext {
   /** Client address of the HTTP request (exact, not the rate-limit bucket); `null` for calls without an HTTP peer. */
   requesterIp: string | null;
+  /** A device chosen by IPv4 must still own that address in the writing session. */
+  expectedHost?: { ipv4Address: string; macAddress: string };
   /** Internal only. Reserve the exact transition after the last live checks and before its one POST. */
   schedule?: ScheduledWrite;
   /** Evaluate inside the queued session. A previous edit may have removed a row while this one waited. */
@@ -105,6 +107,15 @@ function sameAddress(a: string, b: string): boolean {
   return canonicalAddress(a) === canonicalAddress(b);
 }
 
+/** An address can be leased to a new device. Never take the first match in a mixture of
+ * old leases, and never resolve two live owners or a missing MAC to a writable device. */
+export function onlineHost(hosts: readonly TerminalHostEntry[], ipv4Address: string): TerminalHostEntry | null {
+  if (net.isIP(ipv4Address) !== 4 || ipv4Address === "0.0.0.0") return null;
+  const found = hosts.filter(h => h.active && h.ipv4Address === ipv4Address);
+  const host = found[0];
+  return found.length === 1 && host && normalizeMac(host.macAddress) ? host : null;
+}
+
 /**
  * Devices a change must never cut off: the router marks the host that requested HostInfo
  * (`IsLocalDevice`), which for FengSui is the machine running the daemon; the request's client
@@ -112,14 +123,15 @@ function sameAddress(a: string, b: string): boolean {
  */
 export function accessGuardFromHosts(hosts: ReadonlyArray<TerminalHostEntry>, requesterIp: string | null): AccessGuard {
   const protectedDevices: ProtectedDevice[] = [];
+  const wireless = new Set(hosts.filter(isWireless).map(h => normalizeMac(h.macAddress)));
   const add = (host: TerminalHostEntry | undefined, reason: ProtectedDevice["reason"]): void => {
     const macAddress = host ? normalizeMac(host.macAddress) : null;
     if (host && macAddress && !protectedDevices.some((d) => d.macAddress === macAddress)) {
-      protectedDevices.push({ macAddress, reason, wireless: isWireless(host) });
+      protectedDevices.push({ macAddress, reason, wireless: wireless.has(macAddress) });
     }
   };
   for (const host of hosts) if (host.isLocalDevice) add(host, "daemon-host");
-  if (requesterIp && net.isIP(requesterIp.replace(/^::ffff:(?=\d)/i, "")) !== 0) {
+  if (requesterIp && net.isIP(requesterIp) !== 0) {
     for (const h of hosts) {
       if (sameAddress(h.ipv4Address, requesterIp) || h.ipv6Addresses.some((ip) => sameAddress(ip, requesterIp))) add(h, "requester");
     }

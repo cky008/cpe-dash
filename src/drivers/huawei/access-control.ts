@@ -1,5 +1,5 @@
 import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
-import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts } from "../../access-control.ts";
+import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts, onlineHost } from "../../access-control.ts";
 import {
   type AccessGuard,
   type FirewallChange,
@@ -22,7 +22,7 @@ import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import { FIREWALL_FILTER, UI_CONFIG, parseFirewallMacFilter, buildFirewallMacFilterRequest, TIME_RULES, WIFI_FEATURES, WIFI_FILTER_READ, WIFI_FILTER_WRITE, buildTimeRuleRequest, buildWifiMacFilterRequest, parseTimeRules, parseWifiMacFilter, completeWifiList } from "../../protocols/hilink/access-control.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
-import { getXmlTag } from "../../protocols/hilink/xml.ts";
+import { readTableXml, singleField } from "../../protocols/hilink/table-xml.ts";
 import { CpeApiError } from "../../session-errors.ts";
 
 /**
@@ -63,6 +63,12 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
       "The router's host list does not identify the machine running FengSui (IsLocalDevice), so this change cannot be checked against cutting it off; nothing was written"
     );
   }
+  if (ctx.expectedHost) {
+    const live = onlineHost(hosts, ctx.expectedHost.ipv4Address);
+    if (!live || normalizeMac(live.macAddress) !== ctx.expectedHost.macAddress) {
+      throw new CpeControlValidationError("The device at this address changed. Refresh the connected devices and confirm again.");
+    }
+  }
   const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
   if (ctx.schedule) {
     const { macAddress, layer } = ctx.schedule.target;
@@ -101,11 +107,6 @@ function asValidationError(err: unknown): unknown {
   return err instanceof AccessPlanError ? new CpeControlValidationError(err.message) : err;
 }
 
-function switchBit(xml: string, key: string): boolean | null {
-  const value = getXmlTag(xml, key);
-  return value === "1" ? true : value === "0" ? false : null;
-}
-
 async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView | null> {
   const [xml, config, switches] = await Promise.all([
     optionalGet(session, FIREWALL_FILTER),
@@ -113,7 +114,12 @@ async function readFirewall(session: EphemeralCpeSession): Promise<FirewallView 
     optionalGet(session, "/api/security/firewall-switch"),
   ]);
   const table = parseFirewallMacFilter(xml, config);
-  return table && { ...table, mainSwitch: switchBit(switches, "FirewallMainSwitch"), macFilterSwitch: switchBit(switches, "firewallmacfilterswitch") };
+  const root = readTableXml(switches);
+  const flag = (key: string) => {
+    const value = singleField(root, key);
+    return value === "1" ? true : value === "0" ? false : null;
+  };
+  return table && { ...table, mainSwitch: flag("FirewallMainSwitch"), macFilterSwitch: flag("firewallmacfilterswitch") };
 }
 
 /** Turning on either switch can activate a previously dormant allow/deny list. No POST here. */

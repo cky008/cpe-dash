@@ -1,6 +1,6 @@
 import { globalMenu } from "../../device-profile.ts";
 import { readSip, readPortForwards, readSecurityRules } from "./security-rules.ts";
-import { type AccessRequestContext, accessGuardFromHosts } from "../../access-control.ts";
+import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress, onlineHost } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
@@ -72,8 +72,13 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
   const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
   if (!guard.protectedDevices.some(d => d.reason === "daemon-host")) throw new CpeControlValidationError("The host list does not identify the machine running FengSui");
   if (change.action === "reserve") {
-    const protectedDevice = guard.protectedDevices.some(d => d.macAddress === change.macAddress);
-    if (protectedDevice && !hosts.some(h => normalizeMac(h.macAddress) === change.macAddress && h.ipv4Address === change.ipAddress)) {
+    const { ipAddress, macAddress } = change;
+    const peer = canonicalAddress(ctx.requesterIp ?? "");
+    const owner = onlineHost(hosts, ipAddress);
+    const protectedDevice = guard.protectedDevices.some(d => d.macAddress === macAddress);
+    const protectedIp = peer === ipAddress || hosts.some(h => h.isLocalDevice && h.ipv4Address === ipAddress);
+    if ((protectedDevice || protectedIp) && (!owner || normalizeMac(owner.macAddress) !== macAddress ||
+        hosts.some(h => h.ipv4Address === ipAddress && (h.isLocalDevice || peer === ipAddress) && normalizeMac(h.macAddress) !== macAddress))) {
       throw new CpeControlValidationError("Cannot change a protected device's address");
     }
   }

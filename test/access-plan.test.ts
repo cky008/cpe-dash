@@ -188,6 +188,8 @@ describe("access-plan: internet time rules", () => {
     planError(() => normalizeTimeRuleInput({ ...base, endTime: "08:00" }), "SAME_TIME");
     planError(() => normalizeTimeRuleInput({ ...base, endTime: "00:00" }), "END_MIDNIGHT");
     planError(() => normalizeTimeRuleInput({ ...base, startTime: "08:10" }), "INVALID_TIME");
+    planError(() => normalizeTimeRuleInput({ ...base, startTime: "08:60" }), "INVALID_TIME");
+    planError(() => normalizeTimeRuleInput({ ...base, endTime: "08:75" }), "INVALID_TIME");
     planError(() => normalizeTimeRuleInput({ ...base, startTime: "24:00" }), "INVALID_TIME");
     planError(() => normalizeTimeRuleInput({ ...base, macAddress: "nope" }), "INVALID_MAC");
   });
