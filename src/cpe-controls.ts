@@ -88,8 +88,8 @@ export interface ExperimentalLockChange {
   previousChanged?: true;
   /** A later command replaced or released these radios' previous cell locks. */
   clearedCells?: readonly ("LTE" | "NR")[];
-  /** The other radio retained a settled cell from an earlier watch. */
-  retainedCell?: NonNullable<PersistedLockState["cellLock"]>;
+  /** Cells that had already proved online before this change. Compare them but never clear them. */
+  retainedCells?: readonly NonNullable<PersistedLockState["cellLock"]>[];
 }
 
 /**
@@ -167,17 +167,31 @@ export class CpeControlService {
       (command.nrBands === undefined || command.nrBands === "all") &&
       (command.networkMode === undefined || command.networkMode === "00");
     const release = widensOnly ? { widensOnly: true as const } : {};
+    // Capture inside the queued operation, before the applied event moves the
+    // watch to the new timestamp. A separate band mask can leave both cells in place.
+    let settled: NonNullable<PersistedLockState["cellLock"]>[] = [];
+    const retained = (lock: PersistedLockState, changed?: true, cleared?: ExperimentalLockChange["clearedCells"]) => {
+      if (changed || !lock.cellLock) return {};
+      const kept = settled.filter(cell => !cleared?.includes(cell.rat));
+      return kept.length ? { retainedCells: kept } : {};
+    };
     const { state, experimental, saved, previousChanged, clearedCells } = await this.#backend.lockBands(
       command,
       {
-        previousLock: () => this.getPersistedLockState(),
-        guardedCells: at => this.#guardedCells(at),
+        previousLock: () => {
+          const { lockState, selfHealLockWatch: watch } = this.stateStore.getState();
+          if (lockState.cellLock && watch?.settled && watch.lockUpdatedAtIso === lockState.updatedAtIso) {
+            settled = watch.settledPeer ? [watch.settledPeer, lockState.cellLock] : [lockState.cellLock];
+          }
+          return lockState;
+        },
+        guardedCells: at => settled.length === 2 ? { retained: settled[0]! } : this.#guardedCells(at),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
-        partlyApplied: ({ state, saved, previousChanged }) => {
+        partlyApplied: ({ state, saved, previousChanged, clearedCells }) => {
           // The original error still reaches the caller and audit. Only a
           // confirmed restriction enters the fallback watch.
           this.stateStore.update({ lockState: state });
-          this.onExperimentalLock?.({ lock: state, saved, ...release, ...(previousChanged ? { previousChanged } : {}) });
+          this.onExperimentalLock?.({ lock: state, saved, ...release, ...retained(state, previousChanged, clearedCells), ...(previousChanged ? { previousChanged } : {}) });
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
@@ -191,7 +205,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release, ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -209,7 +223,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(retainedCell ? { retainedCell } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 

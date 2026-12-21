@@ -115,7 +115,7 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     const rat = target.rat === "LTE" ? "NR" : "LTE";
     const other = rat === "NR" ? state.nr : state.lte;
     // A band lock on the same band as the watched cell is a new choice.
-    const prior = watched?.[rat] ?? (watched?.retained?.rat === rat ? watched.retained : undefined);
+    const prior = watched?.[rat] ?? [watched?.retained, watched?.retainedPeer].find(cell => cell?.rat === rat);
     if (prior && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
     if (other?.mode === 1 || other?.mode === 2) {
       const entry = other.entries[0];
@@ -292,13 +292,18 @@ function sideXml(side: SideWrite): Record<string, unknown> {
 }
 
 /** Check `all_bands` for every requested restriction. The opposite side
- * copied verbatim may use a mask we cannot interpret. */
+ * copied verbatim may use an opaque mask, but an explicit multi-band
+ * list can include secondary carriers absent from the anchor entries. */
 function sideWritten(read: LockFreqSide | null, written: SideWrite, checkBands: boolean): boolean {
   if (read === null || read.mode !== written.mode) return false;
   if (checkBands) {
     const want = written.entries.map((e) => e.band);
     if (!allBandsAgree(read.allBands, want)) return false;
     if (written.mode === 3) return sideBands(read)?.join(",") === want.join(",");
+  } else if (written.mode === 3 && /^\d{1,3}(?:,\d{1,3})+$/.test(written.allBands)) {
+    const expected = written.allBands.split(",").map(Number);
+    if (!read.allBands && expected.some(band => !written.entries.some(e => e.band === band))) return false;
+    if (!allBandsAgree(read.allBands, expected)) return false;
   }
   const key = (e: { band: number | null; freq?: number | null; pci?: number | null }): string => `${e.band}/${e.freq ?? ""}/${e.pci ?? ""}`;
   return read.entries.map(key).join(";") === written.entries.map(key).join(";");

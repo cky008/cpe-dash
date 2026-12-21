@@ -420,10 +420,10 @@ export class WanSelfHeal {
     }
     if (change.widensOnly) {
       // A partially applied command can reach this callback without an applied event.
-      if (!this.#lockWatch) this.#settleRetainedLock(change.lock);
+      if (!this.#lockWatch) this.#settleRetainedLock(change.lock, change.retainedCells);
       return;
     }
-    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind, change.retainedCell);
+    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind, change.retainedCells);
   }
 
   /**
@@ -774,7 +774,7 @@ export class WanSelfHeal {
     await running;
   }
 
-  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell", retained?: ExperimentalLockChange["retainedCell"]): void {
+  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell", retained?: ExperimentalLockChange["retainedCells"]): void {
     this.#setWatch({
       lockUpdatedAtIso: lock.updatedAtIso,
       armedAtMs: appliedMs,
@@ -821,8 +821,8 @@ export class WanSelfHeal {
   }
 
   /** A new timestamp for an older restriction must not reopen its watch on restart. */
-  #settleRetainedLock(lock: PersistedLockState): void {
-    this.#setWatch(null, { retainedAt: lock.updatedAtIso });
+  #settleRetainedLock(lock: PersistedLockState, retained?: ExperimentalLockChange["retainedCells"]): void {
+    this.#setWatch(null, { retainedAt: lock.updatedAtIso, retained });
   }
 
   /** End `watch` if it is still the open one: a newer lock may have replaced it while a rollback waited. */
@@ -838,7 +838,7 @@ export class WanSelfHeal {
   #setWatch(next: LockWatch | null, options: {
     cell?: PersistedLockState["cellLock"];
     cleared?: ExperimentalLockChange["clearedCells"];
-    retained?: ExperimentalLockChange["retainedCell"];
+    retained?: ExperimentalLockChange["retainedCells"];
     retainedAt?: string | undefined;
     confirmed?: boolean;
   } = {}): void {
@@ -853,13 +853,16 @@ export class WanSelfHeal {
         ? { lockUpdatedAtIso: settledAt, settled: true }
         : null;
     const stored = this.scheduler.stateStore.getState().selfHealLockWatch;
-    if (options.confirmed && record?.settled && stored?.guard && stored.lockUpdatedAtIso === settledAt) {
+    if (record?.settled && (retained || (options.confirmed && stored?.guard && stored.lockUpdatedAtIso === settledAt) ||
+        (retainedAt && ended && stored?.lockUpdatedAtIso === ended.lockUpdatedAtIso))) {
       // The public lock state names the most recent cell only. Keep the
       // other one separately for comparison after this watch has finished.
       const last = this.controls.getPersistedLockState().cellLock;
       const peer = last?.rat === "LTE" ? "NR" : "LTE";
-      const other = stored.guardedCells?.[peer] ?? stored.guardedCells?.retained;
-      if (last && other?.rat === peer) record.settledPeer = other;
+      const tracked = stored?.guardedCells;
+      const candidates = retained ?? [options.confirmed ? tracked?.[peer] : undefined, tracked?.retained, tracked?.retainedPeer];
+      const other = candidates.find(c => c?.rat === peer);
+      if (last && other) record.settledPeer = other;
     }
     if (record?.guard) {
       // Only carry targets from the same unproven watch, never cells that
@@ -867,12 +870,18 @@ export class WanSelfHeal {
       const prior = stored?.guard === true && stored.settled === false &&
         (stored.lockUpdatedAtIso === ended?.lockUpdatedAtIso || stored.lockUpdatedAtIso === record.lockUpdatedAtIso)
         ? stored.guardedCells : undefined;
-      if (cell || cleared.length) {
+      if (cell || cleared.length || retained) {
         const kept = { ...prior };
-        if (retained) kept.retained = retained;
+        delete kept.retained;
+        delete kept.retainedPeer;
+        delete kept.frequencyChecked;
         for (const rat of cleared) delete kept[rat];
         if (cell) kept[cell.rat] = cell;
-        if (kept.retained && (cleared.includes(kept.retained.rat) || kept[kept.retained.rat])) delete kept.retained;
+        for (const target of retained ?? [prior?.retained, prior?.retainedPeer]) {
+          if (!target || cleared.includes(target.rat) || kept[target.rat]) continue;
+          if (!kept.retained) kept.retained = target;
+          else if (target.rat !== kept.retained.rat) kept.retainedPeer = target;
+        }
         if (kept.LTE || kept.NR || kept.retained) record.guardedCells = kept;
       } else if (prior) record.guardedCells = prior;
     }

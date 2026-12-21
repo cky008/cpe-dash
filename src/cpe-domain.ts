@@ -378,6 +378,10 @@ export interface PersistedLockState {
 export type GuardedCells = Partial<Record<"LTE" | "NR", NonNullable<PersistedLockState["cellLock"]>>> & {
   /** A settled cell carried into a new watch. Compare it, never release it. */
   retained?: NonNullable<PersistedLockState["cellLock"]>;
+  /** A band-only change to a separate mask can leave both settled cells intact. */
+  retainedPeer?: NonNullable<PersistedLockState["cellLock"]>;
+  /** lock-freq reads confirmed during a partial recovery. Only the separate LTE mask remains. */
+  frequencyChecked?: ReadonlyArray<"LTE" | "NR">;
 };
 
 export interface BandLockCommand {

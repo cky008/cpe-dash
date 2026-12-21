@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
+import { PartialRollbackConflict } from "./control-error.ts";
 import { type AuditActor, type AuditOutcome, currentActor } from "./audit-log.ts";
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN_UNCONFIRMED_CODE, LoginMethodError, ReentrantCpeSessionError, hashCredentialsFingerprint } from "./session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
@@ -1396,7 +1397,10 @@ export class MutexSessionScheduler extends EventEmitter {
         const tried = gate.write;
         if (tried?.generic && !(err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError) &&
             (tried.check.endpoints.length > 0 || err instanceof CpeApiError)) {
-          this.#recordGenericWrite(actionName, feature, { ...tried.check, readback: "none", reason: null }, "failed", err instanceof CpeApiError ? err.code : null);
+          // A confirmed mismatch can itself be the reason an automatic rollback failed.
+          const check: WriteCheck = err instanceof PartialRollbackConflict && tried.check.readback === "mismatch"
+            ? tried.check : { ...tried.check, readback: "none", reason: null };
+          this.#recordGenericWrite(actionName, feature, check, "failed", err instanceof CpeApiError ? err.code : null);
         }
         if (err instanceof BrowserSessionYieldedError) {
           throw err;

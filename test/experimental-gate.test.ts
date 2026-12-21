@@ -2430,9 +2430,104 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     }
   }
 
+  for (const peer of [true, false]) {
+    for (const fault of ["retry", "read failed", "restart", "new LTE", "new mask", "masked later", "new NR"] as const) {
+      it(`retries only the unfinished LTE mask after a confirmed release (${fault}, settled NR ${peer})`, async () => {
+        let rejecting = false;
+        let released = false;
+        const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS,
+          writes: { shared: {}, modelWrite: path => {
+            if (rejecting && path === "/api/net/net-mode") return "100004";
+            if (rejecting && path === "/api/net/lock-freq") {
+              released = true;
+              if (fault === "new mask") cpe.settings.netMode.LTEBand = "4";
+            }
+            return undefined;
+          } } });
+        const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (fault === "read failed" && rejecting && released && init?.method !== "POST" && url.endsWith("/api/net/net-mode")) {
+            return new Response("<error><code>100004</code></error>");
+          }
+          return await cpe.fetchImpl(input, init);
+        } });
+        const { scheduler, controls, monitor } = fx.core;
+        let clock = Date.now();
+        const create = () => new WanSelfHeal({ scheduler, controls, monitor, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+          now: () => clock, log: () => undefined, lockProbeFetch: async () => { throw new Error("offline"); } });
+        let heal = create();
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        heal.start();
+        const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+        const freq = cpe.settings.lockFreq;
+        try {
+          cpe.settings.netMode.LTEBand = "5";
+          await monitor.identifyDevice();
+          cpe.setConnectionStatus("901");
+          const online = await monitor.refreshTelemetry();
+          assert.ok(online);
+          if (peer) {
+            const prior = await controls.lockCell(nr);
+            for (const sec of [1, 61, 121]) {
+              clock = Date.parse(prior.updatedAtIso) + sec * 1000;
+              await heal.ingestTelemetry({ ...online, capturedAtMs: clock });
+            }
+            assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
+          }
+          await controls.lockBands({ lteBands: [1] });
+          const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+          cpe.setConnectionStatus("902");
+          const offline = await monitor.refreshTelemetry();
+          assert.ok(offline);
+          await new Promise<void>(resolve => setImmediate(resolve));
+          rejecting = true;
+          for (const sec of [90, 120, 150, 180]) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...offline, capturedAtMs: clock });
+          }
+          assert.ok(released);
+          assert.equal(freq.lte.mode, 0);
+          assert.equal(freq.nr?.mode, peer ? 2 : 0);
+          assert.equal(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"), false);
+          rejecting = false;
+          if (fault !== "new mask") {
+            assert.deepEqual(controls.getPersistedLockState().lteBands, [1]);
+            assert.deepEqual(controls.getPersistedLockState().cellLock?.rat, peer ? "NR" : undefined);
+          }
+          if (fault === "restart") {
+            await heal.stop();
+            clock = Date.parse(lock.updatedAtIso) + 218_000;
+            heal = create();
+            heal.start();
+          }
+          if (fault === "new NR") freq.nr = { mode: 3, entries: [{ band: 41 }] };
+          if (fault === "new LTE") freq.lte = { mode: 3, entries: [{ band: 3 }] };
+          if (fault === "masked later") cpe.settings.netMode.LTEBand = "4";
+          const expected = structuredClone(freq);
+          const sent = cpe.stats.writes.length;
+          for (const sec of [240, 270, 300, 330, 360]) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...offline, capturedAtMs: clock });
+          }
+          const edited = fault.startsWith("new") || fault === "masked later";
+          assert.deepEqual(cpe.stats.writes.slice(sent).map(w => w.path), edited ? [] : ["/api/net/net-mode"]);
+          assert.equal(cpe.settings.netMode.LTEBand, !edited ? "7fffffffffffffff" : fault === "new mask" || fault === "masked later" ? "4" : "1");
+          assert.deepEqual(freq, expected);
+          assert.equal(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"), !edited);
+          if (fault === "new mask") assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLBACK_FAILED"));
+          assert.equal(heal.lockDeadlineMs, null);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const model of ["H155-381", "H165-383"]) {
     for (const first of ["NR", "LTE"] as const) {
-      for (const scenario of ["original", "restart", "repeat", "manual channel", "manual band", "mixed", "again", "again after restart", "again then edited"] as const) {
+      for (const scenario of ["original", "restart", "repeat", "manual channel", "manual band", "mixed", "again", "again after restart", "again then edited",
+        "band first", "band first restart", "band first edited", "both band first", "both band first restart", "both band first edited",
+        "both widen first", "both widen first restart", "both widen first edited"] as const) {
+        const before = scenario.includes(" first");
+        if (before && first === "LTE" && model === "H165-383") continue;
         it(`preserves a settled ${first} cell when recovering a later cell lock (${model}, ${scenario})`, async () => {
           const direct = model === "H155-381";
           const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
@@ -2443,6 +2538,7 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
             now: () => clock, log: () => undefined, lockProbeFetch: async () => { throw new Error("offline"); } });
           let heal = create();
           controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+          if (before) heal.start();
           const lte = { rat: "LTE", band: 1, arfcn: 300, pci: 211 } as const;
           const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
           const freq = cpe.settings.lockFreq;
@@ -2459,8 +2555,8 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
             }
             assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
             const next = first === "LTE" ? nr : lte;
-            let lock = await controls.lockCell(next);
-            if (scenario.startsWith("again")) {
+            let lock = before && !scenario.startsWith("both") ? prior : await controls.lockCell(next);
+            if (scenario.startsWith("again") || scenario.startsWith("both")) {
               for (const sec of [1, 61, 121]) {
                 clock = Date.parse(lock.updatedAtIso) + sec * 1000;
                 await heal.ingestTelemetry({ ...online, capturedAtMs: clock });
@@ -2468,19 +2564,24 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
               assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
             }
             if (scenario === "repeat" || scenario.startsWith("again")) lock = await controls.lockCell({ ...next, pci: 77 });
-            const mixed = scenario === "mixed" && (direct || first === "NR");
-            if (mixed) lock = await controls.lockBands(first === "NR" ? { lteBands: [3] } : { nrBands: [41] });
+            const widen = scenario.includes("widen");
+            if (before) {
+              await controls.lockBands(first === "NR" ? { lteBands: widen ? "all" : [1] } : { nrBands: widen ? "all" : [78] });
+              lock = await controls.lockCell({ ...next, pci: 222 });
+            }
+            const mixed = (scenario === "mixed" || (before && !widen)) && (direct || first === "NR");
+            if (scenario === "mixed" && mixed) lock = await controls.lockBands(first === "NR" ? { lteBands: [3] } : { nrBands: [41] });
             const held = first === "NR" ? freq.nr : freq.lte;
             assert.ok(held);
             const released = first === "LTE" && !direct;
             assert.equal(held.mode, released ? 0 : 2);
-            if (scenario === "manual channel" || scenario === "again then edited") Object.assign(held, { mode: 1, entries: [{ band: next === nr ? 1 : 78, freq: next === nr ? 300 : 650000 }] });
+            if (scenario === "manual channel" || scenario.endsWith("edited")) Object.assign(held, { mode: 1, entries: [{ band: next === nr ? 1 : 78, freq: next === nr ? 300 : 650000 }] });
             if (scenario === "manual band") Object.assign(held, { mode: 3, entries: [{ band: next === nr ? 1 : 78 }] });
             const expected = structuredClone(held);
             cpe.setConnectionStatus("902");
             const offline = await monitor.refreshTelemetry();
             assert.ok(offline);
-            if (scenario === "restart" || scenario === "again after restart") {
+            if (scenario.endsWith("restart")) {
               await heal.stop();
               clock = Date.parse(lock.updatedAtIso) + 60_000;
               heal = create();
@@ -2491,14 +2592,14 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
               clock = Date.parse(lock.updatedAtIso) + sec * 1000;
               await heal.ingestTelemetry({ ...offline, capturedAtMs: clock });
             }
-            const edited = scenario === "again then edited" || scenario === "manual channel" || (scenario === "manual band" && !released);
+            const edited = scenario.endsWith("edited") || scenario === "manual channel" || (scenario === "manual band" && !released);
             assert.equal(posts(cpe).length - count, edited ? 0 : mixed && !direct ? 2 : 1);
             assert.deepEqual(first === "NR" ? freq.nr : freq.lte, expected);
             assert.equal((first === "LTE" ? freq.nr : freq.lte)?.mode, edited ? 2 : 0);
             if (!edited) {
               assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"));
               assert.deepEqual(controls.getPersistedLockState().cellLock, released ? null : prior.cellLock);
-              if (!mixed || direct) assert.equal(cpe.settings.netMode.LTEBand, "5");
+              if (!mixed || direct) assert.equal(cpe.settings.netMode.LTEBand, !direct && widen ? "7fffffffffffffff" : "5");
               assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
             }
           } finally { await heal.stop(); await fx.cleanup(); }
@@ -2684,6 +2785,36 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
       await fx.cleanup();
     }
   });
+
+  for (const full of [true, false]) for (const read of ["7", "7,3", "44", "", "3,7,8"]) {
+    it(`checks the copied secondary LTE bands on an NR-only restore (full entries ${full}, reported "${read}")`, async () => {
+      const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H155-381", endpoints: ENDPOINTS, writes: { shared: {} } });
+      let restoring = false;
+      const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+        const response = await cpe.fetchImpl(input, init);
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (restoring && init?.method === "POST" && url.endsWith("/api/net/lock-freq")) cpe.settings.lockFreq.lte.allBands = read;
+        return response;
+      } });
+      const { monitor, controls } = fx.core;
+      try {
+        assert.ok(await monitor.identifyDevice());
+        await monitor.refreshTelemetry();
+        cpe.settings.lockFreq.lte = { mode: 3, entries: full ? [{ band: 3 }, { band: 7 }] : [{ band: 7 }], allBands: "3,7" };
+        const lock = await controls.lockBands({ nrBands: [78] });
+        cpe.setConnectionStatus("902");
+        restoring = true;
+        const attempt = controls.rollBackLocks(lock.updatedAtIso, { lteMask: null, nrMask: "all" }, "band", () => true, true);
+        const matches = read === "7,3" || read === "44" || (full && !read);
+        if (matches) assert.equal((await attempt).applied, true);
+        else await assert.rejects(attempt, (e: unknown) => e instanceof Error && e.name === "PartialRollbackConflict");
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, matches ? "match" : "mismatch");
+        assert.equal(fx.alerts.some(a => a.code === "WRITE_READBACK_MISMATCH"), !matches);
+        assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
+        assert.equal(cpe.stats.writes.length, 2);
+      } finally { await fx.cleanup(); }
+    });
+  }
 
   it("saves only NR when the 4G lock names bands beyond its entries (secondary-only bands)", async () => {
     const { cpe, fx } = await h155();
