@@ -1,7 +1,7 @@
 import type { Extremes } from "../../../src/history-period.ts";
 import type { HistoryCategory } from "../../../src/history-retention.ts";
 import type { YearReport } from "../../../src/year-report.ts";
-import type { DayUsage, Usage } from "../../../src/year-usage.ts";
+import type { DayUsage, HourUsage, Usage } from "../../../src/year-usage.ts";
 import { DASH, formatBitRate, formatBytes, formatDuration, joinScaled } from "../core/format.ts";
 import type { Locale, MessageParams } from "../core/i18n.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
@@ -53,7 +53,15 @@ function heatmap(heat: (number | null)[][], locale: Locale, t: Text): HTMLElemen
 }
 
 /** Use the daemon's calendar labels. During a clock change, repeated hours stay separate. */
-function daily(days: DayUsage[], t: Text, duration: (ms: Reading) => string, time: (at: number) => string): HTMLElement {
+function slotLabel(date: string, slot: HourUsage): string {
+  const local = date + " " + hour(slot.hour);
+  const minutes = Math.round((Date.parse(local.replace(" ", "T") + ":00Z") - slot.at) / 60_000);
+  if (!Number.isFinite(minutes) || Math.abs(minutes) > 14 * 60) return local;
+  const offset = String(Math.floor(Math.abs(minutes) / 60)).padStart(2, "0") + ":" + String(Math.abs(minutes) % 60).padStart(2, "0");
+  return local + " (UTC" + (minutes < 0 ? "-" : "+") + offset + ")";
+}
+
+function daily(days: DayUsage[], t: Text, duration: (ms: Reading) => string): HTMLElement {
   const select = h("select", { class: "select select-sm", attrs: { "aria-label": t("date") } },
     ...days.map(d => h("option", { attrs: { value: d.date } }, `${d.date} · ${bytes(d.bytes)}`)));
   const body = h("div", { data: { year: "hours" } });
@@ -63,7 +71,7 @@ function daily(days: DayUsage[], t: Text, duration: (ms: Reading) => string, tim
       d.hours.length ? h("table", { class: "w-full table-fixed text-xs tabular-nums text-right mt-2" },
         h("thead", null, h("tr", null, ...header.map(label => h("th", { class: "py-2 first:text-left", attrs: { scope: "col" } }, label)))),
         h("tbody", null, ...d.hours.map(slot => h("tr", { class: "border-t border-base-content/10" },
-          h("th", { class: "text-left py-2", title: time(slot.at), attrs: { scope: "row" } }, hour(slot.hour)),
+          h("th", { class: "text-left py-2", title: slotLabel(d.date, slot), attrs: { scope: "row" } }, hour(slot.hour)),
           ...[slot.down, slot.up, slot.bytes].map(n => h("td", { class: "py-2" }, bytes(n))))))) : info(t("hour_none")));
   }
   select.selectedIndex = days.length - 1;
@@ -75,7 +83,7 @@ function daily(days: DayUsage[], t: Text, duration: (ms: Reading) => string, tim
 export function yearPage(
   r: YearReport, chapter: Chapter, locale: Locale, t: Text, reveal: boolean, toggle: () => void,
 ): HTMLElement {
-  const time = (at: number) => new Date(at).toLocaleString(locale);
+  const time = (at: number) => new Date(at).toLocaleString(locale, { timeZoneName: "short" });
   const duration = (ms: Reading) => ms == null ? DASH : formatDuration(ms / 1000, locale);
   const percent = (n: number) => n.toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 });
   const decimal = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 1 });
@@ -125,12 +133,17 @@ export function yearPage(
   }
   if (chapter === "usage") {
     const current = u?.current;
+    const peakHour = (slot: (HourUsage & { date?: string }) | null) => {
+      if (!slot) return null;
+      const date = slot.date ?? u?.days.find(day => day.hours.some(h => h.at === slot.at && h.hour === slot.hour))?.date;
+      return date ? slotLabel(date, slot) : time(slot.at);
+    };
     content.append(area("traffic", "usage", u && grid(
       measured(t("traffic"), u.total), measured(t("week"), u.weekday), measured(t("weekend"), u.weekend),
       stat(t("top_day"), bytes(u.busiestDay?.bytes), u.busiestDay?.date),
-      stat(t("top_hour"), bytes(u.busiestHour?.bytes), u.busiestHour && time(u.busiestHour.at)),
-      stat(t("fast_hour"), speed(u.fastestHour?.meanBps), u.fastestHour && time(u.fastestHour.at))),
-      u?.days.length ? daily(u.days, t, duration, time) : null,
+      stat(t("top_hour"), bytes(u.busiestHour?.bytes), peakHour(u.busiestHour)),
+      stat(t("fast_hour"), speed(u.fastestHour?.meanBps), peakHour(u.fastestHour))),
+      u?.days.length ? daily(u.days, t, duration) : null,
       u?.favoriteHour && row(t("often"), hour(u.favoriteHour.hour), t("often_hint")),
       u?.days.some(v => v.hours.length) && heatmap(u.heatmap, locale, t),
       range(t("rate_down"), u?.dl ?? null, speed), range(t("rate_up"), u?.ul ?? null, speed),

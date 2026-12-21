@@ -85,6 +85,13 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: nu
 
   // Hours explain a day but do not get added on top of it. Counts can cover less time than the daily tier.
   const hourly = days.flatMap(d => d.hours);
+  // Older archives have only at/hour. New summaries keep the original
+  // calendar date even when a client requests no day-by-day detail.
+  const dated = (h: HourUsage | null): (HourUsage & { date?: string }) | null => {
+    if (!h) return null;
+    const day = days.find(d => d.hours.includes(h));
+    return day ? { ...h, date: day.date } : h;
+  };
   const busiest = maximum(days, d => d.bytes);
   const popular = byTime.filter(t => t.days > 0).sort((a, b) => b.days - a.days || b.bytes - a.bytes);
   const modes = signal ? sumKeys(MODES, records.map(r => r.traffic?.byRat)) : {};
@@ -93,8 +100,8 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: nu
     byRat: Object.keys(modes).length ? modes : null,
     cycles,
     busiestDay: busiest ? { date: busiest.date, bytes: busiest.bytes } : null,
-    busiestHour: maximum(hourly, h => h.bytes),
-    fastestHour: maximum(hourly, h => h.meanBps),
+    busiestHour: dated(maximum(hourly, h => h.bytes)),
+    fastestHour: dated(maximum(hourly, h => h.meanBps)),
     favoriteHour: popular[0] ?? null,
     resets: records.reduce((n, d) => n + (d.traffic?.resets ?? 0), 0),
     dl: combine(records.map(d => d.traffic?.dl)),

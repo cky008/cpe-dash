@@ -84,11 +84,9 @@ export function driverRfSnapshot(t: DriverTelemetry): RfSignalSnapshot {
     }
   }
   const sccCount = lteScc.length + nrScc.length;
-  const componentCount = components.length > 0 ? components.length : primary ? 1 + sccCount : 0;
-  const totalBandwidth =
-    components.length > 0
-      ? components.reduce((sum, c) => sum + c.bandwidthMhz, 0)
-      : (primary?.bandwidthMhz ?? 0) + [...lteScc, ...nrScc].reduce((sum, c) => sum + (c.bandwidthMhz ?? 0), 0);
+  // A known carrier can lack one field required for the display banner.
+  const componentCount = primary ? 1 + sccCount : 0;
+  const totalBandwidth = (primary?.bandwidthMhz ?? 0) + [...lteScc, ...nrScc].reduce((sum, c) => sum + (c.bandwidthMhz ?? 0), 0);
   const servingId = primary?.cellId ?? null;
 
   return {

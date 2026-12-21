@@ -24,7 +24,7 @@ function validTraffic(t: NonNullable<YearReport["traffic"]>, inside: (d: string)
       (current.cycle === null || validCycle(current.cycle)))) &&
     (t.byRat === null || amounts(t.byRat)) &&
     (busiestDay === null || (record(busiestDay) && inside(busiestDay.date) && maybeAmount(busiestDay.bytes))) &&
-    [t.busiestHour, t.fastestHour].every(h => h === null || hour(h)) &&
+    [t.busiestHour, t.fastestHour].every(h => h === null || (hour(h) && (h.date === undefined || inside(h.date)))) &&
     (favoriteHour === null || (record(favoriteHour) && validHour(favoriteHour.hour) && count(favoriteHour.days) && value(favoriteHour.bytes))) &&
     count(t.resets) && metric(t.dl) && metric(t.ul);
 }

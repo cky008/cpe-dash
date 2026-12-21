@@ -4,6 +4,9 @@ import { CpeAnswerFormatError, CpeApiError } from "../src/session-errors.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
 import type { WriteCheck } from "../src/device-access.ts";
+import { driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { buildYearReport } from "../src/year-report.ts";
 import { DriverCpeClient } from "../src/drivers/client.ts";
 import { DriverLoginMethodError, sha256Hex } from "../src/drivers/login.ts";
 import { lteRsrpOfIndex, lteRsrqOfIndex, lteSinrOfIndex, nrRsrpOfIndex, nrRsrqOfIndex, nrSinrOfIndex, parseBandClauses, parsePinsuLockState, parsePinsuTelemetry, pinsuBandClauses, pinsuLoginFields, pinsuProtocol, pinsuWcdma, rssiOfIndex } from "../src/drivers/pinsu.ts";
@@ -225,11 +228,28 @@ describe("tozed: login and readings", () => {
     await assert.rejects(tokenless.client.withSession((s) => s.telemetry()), DriverLoginMethodError);
   });
 
+  const dualCarrier = () => parseTozedTelemetry(
+    { network_type_str: "4G", currentband: "1", FREQ: "300", PCI: "211", CELL_ID: "800001e", RSRP: "-80", RSRQ: "-9", SINR: "15", bandwidth: "20MHz", CQI: "12", dl_mcs: "27", ul_mcs: "20", rank_4g: "2", currentband_5g: "78", FREQ_5G: "650000", PCI_5G: "142", RSRP_5G: "-85", flow_dl: "-", mon_total_flow: "" },
+    { board_type: "ZLT X28", "apcpu0_thmzone": "54" }
+  );
+
+  it("counts both NSA carriers in history when the NR leg reports no bandwidth", () => {
+    const now = new Date(2026, 8, 15, 11, 0, 5).getTime();
+    const { policy, journal } = new TimeSeriesRingBuffer();
+    const current = driverTelemetrySnapshot(dualCarrier(), now);
+    journal.telemetry(driverTelemetrySnapshot(dualCarrier(), now - 5000));
+    journal.telemetry(current);
+    const report = buildYearReport({ policy, now, since: now - 5000, days: journal.days(now), hours: journal.hours(now), current });
+    assert.equal(report.signal?.carrierMs[2], 5000);
+    assert.equal(report.signal?.carrierMs[1], undefined);
+    assert.equal(current.rf.caActive, true);
+    assert.equal(current.rf.caComponentCount, 2);
+    assert.equal(current.rf.nrScc[0]?.bandwidthMhz, null);
+    assert.equal(current.rf.caCarriers.length, 1, "the banner still requires a real bandwidth");
+  });
+
   it("maps EN-DC readings, nearby cells and a temperature in °C", () => {
-    const t = parseTozedTelemetry(
-      { network_type_str: "4G", currentband: "1", FREQ: "300", PCI: "211", CELL_ID: "800001e", RSRP: "-80", RSRQ: "-9", SINR: "15", bandwidth: "20MHz", CQI: "12", dl_mcs: "27", ul_mcs: "20", rank_4g: "2", currentband_5g: "78", FREQ_5G: "650000", PCI_5G: "142", RSRP_5G: "-85", flow_dl: "-", mon_total_flow: "" },
-      { board_type: "ZLT X28", "apcpu0_thmzone": "54" }
-    );
+    const t = dualCarrier();
     assert.equal(t.mode, "NSA");
     assert.equal(t.lte?.cellId, "134217758");
     assert.equal(t.nr?.pci, 142);

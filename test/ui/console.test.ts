@@ -2420,6 +2420,7 @@ describe("the console in a browser", () => {
     };
     const body = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
     try {
+      await page.send("Emulation.setTimezoneOverride", { timezoneId: time.getTimezoneOffset() === -840 ? "Pacific/Honolulu" : "Pacific/Kiritimati" });
       await open();
       assert.match(await body(), /year in review/i);
       await click("create");
@@ -2438,6 +2439,9 @@ describe("the console in a browser", () => {
         if (part === "usage") {
           assert.ok(await page.evaluate<boolean>(`!!document.querySelector('[data-year="hours"]')`));
           assert.match(await body(), /30\.00 MiB/);
+          const stamp = `${period.date} ${String(time.getHours()).padStart(2, "0")}:00 (UTC`;
+          assert.equal((await body()).split(stamp).length - 1, 2, "both summaries use the daemon's hour even in another zone");
+          assert.ok((await page.evaluate<string>("document.querySelector('[data-year=hours] tbody th').title")).startsWith(stamp));
         }
       }
       await click("devices");
@@ -2460,6 +2464,7 @@ describe("the console in a browser", () => {
       assert.equal(d.stack.core.reports?.list().length, 0);
       assert.deepEqual(page.exceptions, []);
     } finally {
+      await page.send("Emulation.setTimezoneOverride", { timezoneId: "" });
       journal.restore(previous, policy, Date.now());
       await closeDialogs(page);
     }

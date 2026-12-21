@@ -51,6 +51,16 @@ describe("year in review from local observations", () => {
     assert.equal(data.traffic?.cycles.length, 0);
   });
 
+  it("keeps the original calendar date on both hourly highlights across midnight UTC", () => {
+    const at = Date.UTC(2025, 11, 31, 17);
+    const date = "2026-01-01";
+    const slot = period(at, { date, hour: 1, traffic: { ...traffic(5), dl: track(undefined, 20, at) } });
+    const data = report([slot], [slot]);
+    for (const peak of [data.traffic?.busiestHour, data.traffic?.fastestHour]) {
+      assert.deepEqual([peak?.date, peak?.hour, peak?.at], [date, 1, at]);
+    }
+  });
+
   it("keeps local hours distinct at a clock change, picks peaks by event time and weights signal averages by samples", () => {
     const at = t(1, 2, 1);
     const first = { ...traffic(5), dl: track(track(undefined, 20, at), 100, at + 5000) };
