@@ -502,17 +502,13 @@ export class CpeMonitor extends EventEmitter {
       async (snap) => {
         this.#alignObservation(snap.routerRevision, "settings");
         this.stateStore.update({ latestSettings: snap });
-        this.#safeEmit("settings", snap);
-        // A manual read can discover a change made on the router as well.
-        // The list revision covers these switches, so never patch an old
-        // revision with new switch values.
+        // The list revision includes these switches. Retire a stale list
+        // before any concurrent Wi-Fi patch can give it a newer timestamp.
         const cached = this.getCachedAccessControl()?.firewallMacFilter;
-        if (cached && (cached.mainSwitch !== snap.firewall.mainSwitch || cached.macFilterSwitch !== snap.firewall.macFilterSwitch)) {
-          const latest = await this.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
-          if (!latest && this.getCachedAccessControl()?.firewallMacFilter === cached) {
-            this.patchCachedAccessControl({ firewallMacFilter: null });
-          }
-        }
+        const changed = cached && (cached.mainSwitch !== snap.firewall.mainSwitch || cached.macFilterSwitch !== snap.firewall.macFilterSwitch);
+        if (changed) this.patchCachedAccessControl({ firewallMacFilter: null });
+        this.#safeEmit("settings", snap);
+        if (changed) await this.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
       }
     );
   }

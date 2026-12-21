@@ -339,7 +339,7 @@ export class SessionBackend implements RouterBackend {
       if (settled && outcome.experimental && !outcome.previousChanged && prior && prior.rat !== command.rat &&
           !outcome.clearedCells?.includes(prior.rat)) return { ...outcome, retainedCell: prior };
       return outcome;
-    }, (outcome) => summary(outcome.state, outcome.unchanged));
+    }, outcome => ({ ...summary(outcome.state, outcome.unchanged), ...(outcome.widensOnly ? { widensOnly: true } : {}) }));
   }
 
   unlockAll(summary: (state: PersistedLockState, remaining?: GuardedCells) => ControlSummary): Promise<PersistedLockState> {

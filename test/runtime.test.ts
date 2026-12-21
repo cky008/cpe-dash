@@ -2004,6 +2004,34 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     });
   }
 
+  for (const key of ["main", "macFilter"] as const) {
+    for (const enabled of [0, 1] as const) {
+      it(`retires the old firewall table before a concurrent Wi-Fi patch (${key} to ${enabled})`, async () => {
+        const { stack, cpe, close } = await startAccessStack({}, true);
+        const monitor = stack.monitor;
+        const refresh = monitor.refreshAccessControl;
+        try {
+          cpe.router.firewall[key] = enabled ? 0 : 1;
+          await monitor.refreshSettings({ ignoreCooldown: true });
+          const old = await monitor.refreshAccessControl({ ignoreCooldown: true });
+          assert.ok(old?.firewallMacFilter);
+          const published: unknown[] = [];
+          monitor.on("access-control", snapshot => published.push(snapshot.firewallMacFilter));
+          monitor.refreshAccessControl = async () => {
+            monitor.patchCachedAccessControl({ wifiMacFilter: old.wifiMacFilter });
+            return null;
+          };
+          cpe.router.firewall[key] = enabled;
+          const fresh = await monitor.refreshSettings({ ignoreCooldown: true });
+          assert.equal(fresh?.firewall[key === "main" ? "mainSwitch" : "macFilterSwitch"], Boolean(enabled));
+          assert.ok(published.length > 0);
+          assert.deepEqual(published.filter(value => value !== null), []);
+          assert.equal(monitor.getCachedAccessControl()?.firewallMacFilter, null);
+        } finally { monitor.refreshAccessControl = refresh; await close(); }
+      });
+    }
+  }
+
   for (const result of ["read", "empty", "error"] as const) {
     it(`does not leave the old firewall switch in the access cache after a settings ${result}`, async () => {
       const { stack, cpe, close } = await startAccessStack({}, true);

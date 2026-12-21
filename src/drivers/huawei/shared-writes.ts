@@ -115,12 +115,20 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
   if (onlyBandSide === "LTE") return changed(state.lte, lock.lteBands === "all" ? [] : lock.lteBands);
   const target = lock.cellLock;
   if (target) {
+    const requireCell = (side: LockFreqSide, wanted: typeof target) => {
+      const entry = side.entries[0];
+      if (requireEvidence && side.mode === (wanted.pci === null ? 1 : 2) && side.entries.length <= 1 &&
+          (entry?.band == null || entry.freq == null || (wanted.pci !== null && entry.pci == null))) {
+        throw new CpeControlValidationError("Cannot confirm which cell is still locked. Check the router's lock before trying again.");
+      }
+    };
     const rat = target.rat === "LTE" ? "NR" : "LTE";
     const other = rat === "NR" ? state.nr : state.lte;
     // A band lock on the same band as the watched cell is a new choice.
     const prior = watched?.[rat] ?? [watched?.retained, watched?.retainedPeer].find(cell => cell?.rat === rat);
     if (prior && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
     if (other?.mode === 1 || other?.mode === 2) {
+      if (prior) requireCell(other, prior);
       const entry = other.entries[0];
       if (prior?.rat !== rat || prior.more?.length || other.entries.length !== 1 || !entry ||
           !allBandsAgree(other.allBands, [prior.band]) || prior.band !== entry.band || prior.arfcn !== entry.freq ||
@@ -135,10 +143,7 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     if (side && !allBandsAgree(side.allBands, [target.band])) return true;
     if (side?.mode == null) return false;
     const entry = side.entries[0];
-    if (requireEvidence && side.mode === (target.pci === null ? 1 : 2) && side.entries.length <= 1 &&
-        (entry?.band == null || entry.freq == null || (target.pci !== null && entry.pci == null))) {
-      throw new CpeControlValidationError("Cannot confirm which cell is still locked. Check the router's lock before trying again.");
-    }
+    requireCell(side, target);
     return side.mode !== (target.pci === null ? 1 : 2) || side.entries.length > 1 ||
       (entry?.band != null && target.band !== entry.band) || (entry?.freq != null && target.arfcn !== entry.freq) ||
       (target.pci !== null && entry?.pci != null && target.pci !== entry.pci);
@@ -223,18 +228,33 @@ export function ignoredFrequency(check: WriteCheck): boolean {
     sameSide(reading.before.nr, reading.after.nr);
 }
 
-export function confirmedFrequencyTargets(
-  check: WriteCheck, targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }
-): typeof targets {
+/** A changed peer does not prove that the requested radio changed too. */
+export function ignoredRadio(check: WriteCheck, rat: RatName): boolean {
+  const reading = frequencyResults.get(check);
+  const key = rat === "NR" ? "nr" : "lte";
+  return check.readback === "mismatch" && !!reading?.before[key] && sameSide(reading.before[key], reading.after?.[key] ?? null);
+}
+
+/** An incomplete reply must neither retire a live cell nor turn a
+ * successful release into a later manual edit. Only NR forms that
+ * explicitly reset the LTE side use this marker. */
+export function pendingLteRelease(check: WriteCheck): Pick<PersistedLockState, "pendingLteRelease"> {
+  const reading = frequencyResults.get(check);
+  const old = reading?.before.lte?.mode;
+  return (old === 1 || old === 2) && reading?.after?.lte?.mode == null ? { pendingLteRelease: true } : {};
+}
+
+export function confirmedFrequencyTargets<T extends { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }>(
+  check: WriteCheck, targets: T
+): Partial<T> {
   if (check.readback === "match") return targets;
   const applied = { ...targets };
   const reading = frequencyResults.get(check);
   for (const key of ["lte", "nr"] as const) {
     const after = reading?.after?.[key];
-    const before = reading?.before[key];
     if (targets[key] === "all" || targets[key] === "cells") {
       if (after?.mode !== 0) delete applied[key];
-    } else if (targets[key] && before && after && sameSide(before, after)) {
+    } else if (targets[key] && ignoredRadio(check, key === "nr" ? "NR" : "LTE")) {
       delete applied[key];
     }
   }
@@ -274,7 +294,8 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
   else {
     const read = sideBands(after.nr);
     const want = [...new Set(nrBands)].sort((a, b) => a - b);
-    settleCheck(check, read !== null && read.join(",") === want.join(",") && allBandsAgree(after.nr?.allBands ?? null, want));
+    settleCheck(check, (after.lte ? after.lte.mode === 0 : !before.lte) &&
+      read !== null && read.join(",") === want.join(",") && allBandsAgree(after.nr?.allBands ?? null, want));
   }
   return before;
 }
@@ -320,7 +341,12 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
     const pci = command.pci ?? null;
     const band = state.cellLock?.band;
     const named = entry !== undefined && entry.band === band && entry.freq === command.arfcn && (pci === null || entry.pci === pci);
-    settleCheck(check, side?.mode === (pci === null ? 1 : 2) && named && allBandsAgree(side?.allBands ?? null, band === undefined ? [] : [band]));
+    const lteReleased = command.rat === "LTE" || (after?.lte ? after.lte.mode === 0 : !before.lte);
+    settleCheck(check, lteReleased && side?.mode === (pci === null ? 1 : 2) && named &&
+      allBandsAgree(side?.allBands ?? null, band === undefined ? [] : [band]));
+  }
+  if (command.rat === "NR" && ignoredRadio(check, "NR")) {
+    return lockFreqStateAfter(before, releasedRadios(check).includes("LTE") ? { lte: "all" } : {});
   }
   return state;
 }

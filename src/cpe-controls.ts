@@ -182,7 +182,7 @@ export class CpeControlService {
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
-    const { state, experimental, unchanged, saved, previousChanged, clearedCells, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
+    const { state, experimental, unchanged, saved, previousChanged, clearedCells, retainedCell, onlyCells, guardedBands, widensOnly: relaxed } = await this.#backend.lockBands(
       command,
       {
         previousLock: () => {
@@ -219,7 +219,7 @@ export class CpeControlService {
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...retained(state, previousChanged, clearedCells), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}), ...(retainedCell ? { retainedCells: [retainedCell] } : retained(state, previousChanged, clearedCells)), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 
@@ -229,7 +229,7 @@ export class CpeControlService {
   }
 
   async lockCell(command: CellLockCommand): Promise<PersistedLockState> {
-    const { state, experimental, unchanged, previousChanged, clearedCells, retainedCell } = await this.#backend.lockCell(command, (state, ignored) => {
+    const { state, experimental, unchanged, previousChanged, clearedCells, retainedCell, widensOnly } = await this.#backend.lockCell(command, (state, ignored) => {
       if (ignored) return summaryOf("controls.lock_unchanged");
       const params = { rat: state.cellLock?.rat ?? command.rat, band: String(state.cellLock?.band ?? command.band), arfcn: state.cellLock?.arfcn ?? command.arfcn };
       return this.#commitLockState(state, {
@@ -238,7 +238,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental && !unchanged) this.onExperimentalLock?.({ lock: state, saved: null, ...(widensOnly ? { widensOnly } : { cell: true }), ...(retainedCell ? { retainedCells: [retainedCell] } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 

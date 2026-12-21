@@ -121,6 +121,8 @@ export interface UnlockContext {
 }
 
 export interface LockOutcome {
+  /** No new restrictive setting compared with the pre-write reading. */
+  widensOnly?: true;
   /** A mismatch confirmed that the router kept the old selection. Leave its existing watch untouched. */
   unchanged?: true;
   state: PersistedLockState;
@@ -138,8 +140,6 @@ export interface LockOutcome {
 }
 
 export interface BandLockOutcome extends LockOutcome {
-  /** No new restrictive setting compared with the pre-write reading. */
-  widensOnly?: true;
   guardedBands?: GuardedBands;
   /** The command released all remaining band and mode targets from this watch. */
   onlyCells?: true;
