@@ -84,6 +84,16 @@ describe("access-control: reading the router", () => {
     ]);
   });
 
+  it("distinguishes a missing native time rule endpoint from denied access or broken readings", async () => {
+    for (const [fault, absent] of [[{ cpeError: "100002" }, true], [{ cpeError: "100003" }, false],
+      [{ body: "<response></response>" }, false]] as const) {
+      const { run } = setup(p => p === "/api/timerule/timerule" ? fault : undefined);
+      const rules = (await run(s => fetchAccessControl(s))).timeRules;
+      assert.equal(rules.supported, false);
+      assert.equal(rules.knownAbsent === true, absent);
+    }
+  });
+
   it("fetches one snapshot of both features", async () => {
     const { run } = setup();
     const snap = await run((session) => fetchAccessControl(session));
@@ -108,6 +118,64 @@ describe("access-control: reading the router", () => {
     const written = hosts.map((h) => (h.macAddress === LAPTOP ? { ...h, ipv6Addresses: ["2001:0DB8:0:0:0:0:0:20"] } : h));
     assert.deepEqual(accessGuardFromHosts(written, "2001:db8::20").protectedDevices.map((d) => d.reason), ["daemon-host", "requester"]);
     assert.deepEqual(accessGuardFromHosts(hosts, "100.64.0.7").protectedDevices.map((d) => d.reason), ["daemon-host"], "a Tailscale peer is not a LAN host");
+  });
+});
+
+describe("guarding scheduled writes at the last router read", () => {
+  const target = { layer: "wifi", macAddress: PHONE, policy: "deny" } as const;
+  const wifi = "/api/wlan/multi-macfilter-settings";
+  const ctx = { requesterIp: "192.168.8.20" };
+
+  it("cannot treat a partial Wi-Fi response as an empty list in an unattended edit", async () => {
+    for (const body of ["", "<wifimacblacklist><WifiMacFilterMac0>broken</WifiMacFilterMac0></wifimacblacklist>",
+      "<wifimacblacklist><WifiMacFilterMac0>02:00:5E:10:00:01</WifiMacFilterMac0><extension/></wifimacblacklist>"]) {
+      const { run, writes } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ?
+        { body: `<response><Ssids><Ssid><Index>0</Index>${body}</Ssid></Ssids><enable>1</enable><wifimacfilterstatus>2</wifimacfilterstatus></response>` } : undefined);
+      const schedule = { target, expected: { blocked: false, name: "" }, prepare: async () => undefined };
+      await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "Example" }, { ...ctx, schedule })), CpeControlValidationError);
+      assert.equal(writes(wifi).length, 0);
+    }
+  });
+
+  it("never enables a filter and checks a Wi-Fi label before removing the exact row", async () => {
+    const { run, writes } = setup();
+    let prepared = 0;
+    const schedule = { target, expected: { blocked: true, name: "Original" }, prepare: async () => { prepared++; } };
+    const restore = () => run(s => applyWifiAccessChange(s, { kind: "unblock", macAddress: PHONE }, { ...ctx, schedule }));
+    await assert.rejects(restore, CpeControlValidationError);
+    await run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "New" }, ctx));
+    await assert.rejects(restore, CpeControlValidationError);
+    assert.equal(prepared, 0);
+    assert.equal(writes(wifi).length, 1);
+    schedule.expected.name = "New";
+    const result = await restore();
+    assert.equal(result.verified, true);
+    assert.equal(prepared, 1);
+    assert.equal(writes(wifi).length, 2);
+  });
+
+  it("refuses a dormant firewall, a different row or a failed durable reservation before POST", async () => {
+    const { cpe, run, writes } = setup();
+    let prepared = 0;
+    const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" },
+      prepare: async () => { prepared++; throw new Error("storage"); } };
+    const apply = (macAddress: string) => run(s => applyFirewallChange(s, { kind: "block", macAddress, name: "" }, { ...ctx, schedule }, newWriteCheck()));
+    await assert.rejects(apply(PHONE), CpeControlValidationError);
+    cpe.router.firewall.macFilter = 1;
+    await assert.rejects(apply(TABLET), CpeControlValidationError);
+    assert.equal(prepared, 0);
+    await assert.rejects(apply(PHONE), /storage/);
+    assert.equal(prepared, 1);
+    assert.equal(writes("/api/security/mac-filter").length, 0);
+  });
+
+  it("protects every host matching the daemon flag or requester address, even with ambiguous DHCP records", async () => {
+    const { run } = setup();
+    const hosts = (await run(s => fetchTerminalTopology(s))).hosts;
+    const ambiguous = hosts.map(h => ({ ...h, isLocalDevice: h.isLocalDevice || h.macAddress === TABLET,
+      ipv4Address: h.macAddress === PHONE ? "192.168.8.20" : h.ipv4Address }));
+    const guarded = accessGuardFromHosts(ambiguous, ctx.requesterIp);
+    assert.deepEqual(new Set(guarded.protectedDevices.map(d => d.macAddress)), new Set([NAS, LAPTOP, PHONE, TABLET]));
   });
 });
 

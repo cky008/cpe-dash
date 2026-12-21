@@ -1,4 +1,4 @@
-import type { FirewallTable } from "./access-state.ts";
+import type { FirewallTable, WifiFilterPolicy } from "./access-state.ts";
 import net from "node:net";
 import { type AccessGuard, type ProtectedDevice, type TimeRule, type WifiMacFilterState, normalizeMac } from "./access-plan.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
@@ -12,6 +12,8 @@ import type { TerminalHostEntry } from "./cpe-domain.ts";
 export interface TimeRulesState {
   /** `false` when the firmware does not answer `/api/timerule/timerule`. */
   supported: boolean;
+  /** A definite "unsupported" response. Missing data or a denied read never qualifies. */
+  knownAbsent?: true;
   /** `TimeRuleMaxNum` (16 on the H168-383). */
   maxRules: number;
   rules: TimeRule[];
@@ -53,6 +55,22 @@ export interface AccessControlSnapshot {
 export interface AccessRequestContext {
   /** Client address of the HTTP request (exact, not the rate-limit bucket); `null` for calls without an HTTP peer. */
   requesterIp: string | null;
+  /** Internal only. Reserve the exact transition after the last live checks and before its one POST. */
+  schedule?: ScheduledWrite;
+}
+
+export interface ScheduledTarget {
+  layer: "wifi" | "firewall";
+  policy: WifiFilterPolicy;
+  macAddress: string;
+}
+
+export interface ListPosition { blocked: boolean; name: string }
+
+export interface ScheduledWrite {
+  target: ScheduledTarget;
+  expected: ListPosition;
+  prepare(): Promise<void>;
 }
 
 function isWireless(host: TerminalHostEntry): boolean {
@@ -91,12 +109,11 @@ export function accessGuardFromHosts(hosts: ReadonlyArray<TerminalHostEntry>, re
       protectedDevices.push({ macAddress, reason, wireless: isWireless(host) });
     }
   };
-  add(hosts.find((h) => h.isLocalDevice), "daemon-host");
+  for (const host of hosts) if (host.isLocalDevice) add(host, "daemon-host");
   if (requesterIp && net.isIP(requesterIp.replace(/^::ffff:(?=\d)/i, "")) !== 0) {
-    add(
-      hosts.find((h) => sameAddress(h.ipv4Address, requesterIp) || h.ipv6Addresses.some((ip) => sameAddress(ip, requesterIp))),
-      "requester"
-    );
+    for (const h of hosts) {
+      if (sameAddress(h.ipv4Address, requesterIp) || h.ipv6Addresses.some((ip) => sameAddress(ip, requesterIp))) add(h, "requester");
+    }
   }
   const onlineWifiMacs = hosts
     .filter((h) => h.active && isWireless(h))

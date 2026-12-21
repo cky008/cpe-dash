@@ -95,6 +95,33 @@ export function parseWifiMacFilter(exXml: string, featureXml: string): { state: 
   };
 }
 
+/** An unattended replacement must account for every slot of the active list. Display reads
+ * can skip malformed entries, but an omitted device in a write could be disconnected. */
+export function completeWifiList(xml: string, state: WifiMacFilterState): boolean {
+  const status = getXmlBlocks(xml, "wifimacfilterstatus");
+  const enabled = getXmlBlocks(xml, "enable");
+  if (status.length !== 1 || enabled.length !== 1 || enabled[0]?.trim() !== "1" ||
+      status[0]?.trim() !== (state.policy === "allow" ? "1" : "2")) return false;
+  const ssid = getXmlBlocks(xml, "Ssid").filter(s => getXmlTag(s, "Index") === "0");
+  if (ssid.length !== 1) return false;
+  const allow = state.policy === "allow";
+  const lists = getXmlBlocks(ssid[0]!, allow ? "wifimacwhitelist" : "wifimacblacklist");
+  const block = lists[0];
+  if (lists.length !== 1 || block === undefined || block.replace(SLOT_RE, "").trim()) return false;
+  const seen = new Set<string>();
+  let count = 0;
+  for (const [, field, index, value] of block.matchAll(SLOT_RE)) {
+    const key = field! + Number(index);
+    if (Number(index) >= state.maxEntries || seen.has(key)) return false;
+    seen.add(key);
+    if (field === "WifiMacFilterMac" && value?.trim()) {
+      if (!normalizeMac(value)) return false;
+      count++;
+    }
+  }
+  return count === (allow ? state.allowList : state.denyList).length;
+}
+
 /** Parse `/api/timerule/timerule`; an empty or failed read means the firmware lacks the feature. */
 export function parseTimeRules(xml: string): TimeRulesState {
   const max = Number.parseInt(getXmlTag(xml, "TimeRuleMaxNum") ?? "", 10);
