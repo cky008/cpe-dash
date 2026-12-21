@@ -1020,6 +1020,34 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  it("leaves a replacement zWRT NR band on the same channel and PCI alone", async () => {
+    const zwrt = zwrtRouter();
+    const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+    try {
+      const locked = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 630000, pci: 31 });
+      zwrt.state.wwan["connect_status"] = "disconnected";
+      zwrt.netinfo["lock_nr_cell"] = "31,630000,77";
+      assert.deepEqual(await fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "cell", () => true, true),
+        { applied: false, skipped: "lock_changed" });
+      assert.equal(zwrt.netinfo["lock_nr_cell"], "31,630000,77");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("keeps a separate cell lock when zWRT band recovery would clear every lock", async () => {
+    for (const restore of [undefined, { lteMask: "5", nrMask: "all" as const }]) {
+      const zwrt = zwrtRouter();
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      try {
+        const locked = await fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] });
+        zwrt.state.wwan["connect_status"] = "disconnected";
+        zwrt.netinfo["lock_nr_cell"] = "31,630000,78";
+        assert.deepEqual(await fx.core.controls.rollBackLocks(locked.updatedAtIso, restore, "band", () => true, true),
+          { applied: false, skipped: "lock_changed" });
+        assert.equal(zwrt.netinfo["lock_nr_cell"], "31,630000,78");
+      } finally { await fx.cleanup(); }
+    }
+  });
+
   it("takes every lock off when the router's own form cannot write the saved setting back", async () => {
     // zWRT has no form that puts the NR bands back to every band alone (its "every band" is a reset of every lock)
     const zwrt = zwrtRouter();

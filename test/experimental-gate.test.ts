@@ -418,6 +418,27 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("compares the LTE mask written alongside an existing NR cell lock before restoring it", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      cpe.settings.netMode.LTEBand = "40";
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      assert.equal(lock.mode, "cell_lock");
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      cpe.settings.netMode.LTEBand = "4";
+      const outcome = await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "40" }, "band", () => true, true);
+      assert.deepEqual(outcome, { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(posts(cpe), sent);
+      cpe.settings.netMode.LTEBand = "1";
+      const restored = await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "40" }, "band", () => true, true);
+      assert.ok(restored.applied);
+      assert.equal(cpe.settings.netMode.LTEBand, "40");
+      assert.equal(restored.lockState?.cellLock?.pci, 142);
+    } finally { await fx.cleanup(); }
+  });
+
   it("leaves a replacement LTE mask alone even when it appeared only in the rollback session", async () => {
     const { cpe, fx } = await h165();
     try {

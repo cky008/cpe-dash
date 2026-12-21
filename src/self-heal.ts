@@ -54,8 +54,6 @@ export const RECONNECT_BACKOFF_MS: ReadonlyArray<number> = [10 * 60_000, 30 * 60
 const DAY_MS = 24 * 60 * 60_000;
 /** Snapshots older than this (restored from disk at startup) never drive a write. */
 const STALE_SNAPSHOT_MS = 2 * 60_000;
-/** Leave room for poll jitter, but never count a long silence between two sources as online. */
-const LOCK_EVIDENCE_GAP_MS = LOCK_PROBE_INTERVAL_MS * 3;
 const MAX_ROLLBACK_FAILURES = 3;
 
 interface LockWatch {
@@ -139,6 +137,7 @@ export class WanSelfHeal {
   readonly #now: () => number;
   readonly #log: (line: string) => void;
   readonly #internetDown: () => boolean;
+  readonly #evidenceGapMs: number;
   readonly #probeFetch: typeof fetch | undefined;
   readonly #probeEnabled: () => boolean;
   #probe: { at: number; failures: number; pending: boolean; controller: AbortController } | null = null;
@@ -176,6 +175,8 @@ export class WanSelfHeal {
   constructor(opts: WanSelfHealOptions) {
     this.scheduler = opts.scheduler;
     this.monitor = opts.monitor;
+    // Allow normal spacing on a slow poll schedule, plus one check interval for jitter.
+    this.#evidenceGapMs = Math.max(3 * LOCK_PROBE_INTERVAL_MS, this.monitor.pollIntervalMs + LOCK_PROBE_INTERVAL_MS);
     this.controls = opts.controls;
     const rollback = opts.lockRollbackAfterMs;
     const redial = opts.reconnectAfterMs;
@@ -565,7 +566,7 @@ export class WanSelfHeal {
     if (!target?.disconnected) return false;
     const last = this.#manualOnline;
     if (!up) this.#manualOnline = null;
-    else if (!last || at < last.last || at - last.last > LOCK_EVIDENCE_GAP_MS) this.#manualOnline = { since: at, last: at };
+    else if (!last || at < last.last || at - last.last > this.#evidenceGapMs) this.#manualOnline = { since: at, last: at };
     else if (at - last.since >= LOCK_CONFIRM_MS) {
       const connected = { ...target };
       delete connected.disconnected;
@@ -633,7 +634,7 @@ export class WanSelfHeal {
   async #probeLock(watch: LockWatch, at: number, transport: typeof fetch, reported: boolean): Promise<void> {
     const previous = this.#probe;
     watch.lastProbeAt = at;
-    const continuous = previous && at - previous.at <= LOCK_EVIDENCE_GAP_MS;
+    const continuous = previous && at - previous.at <= this.#evidenceGapMs;
     const probe = { at, failures: continuous ? previous.failures : 0, pending: true, controller: new AbortController() };
     this.#probe = probe;
     const up = await checkLockInternet(transport, probe.controller.signal);
@@ -692,7 +693,7 @@ export class WanSelfHeal {
       }
       if (this.#probeFetch && this.#probeEnabled() && lock.upSinceMs !== null) {
         const gap = at - (lock.lastOnlineMs ?? lock.upSinceMs);
-        if (gap < 0 || gap > LOCK_EVIDENCE_GAP_MS) lock.upSinceMs = null;
+        if (gap < 0 || gap > this.#evidenceGapMs) lock.upSinceMs = null;
       }
       if (manual || up) this.#decisionVersion += 1;
       if (!probe) this.#resetLockProbe();
@@ -814,6 +815,10 @@ export class WanSelfHeal {
   #watchLock(watch: LockWatch, up: boolean, at: number): Promise<void> | null {
     if (at < watch.armedAtMs) return null;
     if (up) {
+      if (at - watch.deadlineMs > ROLLBACK_GIVE_UP_MS) {
+        this.#endWatch(watch);
+        return null;
+      }
       watch.lastOnlineMs = at;
       watch.upSinceMs ??= at;
       if (at - watch.upSinceMs >= LOCK_CONFIRM_MS) {

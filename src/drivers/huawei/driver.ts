@@ -590,7 +590,7 @@ export class HilinkRouterSession implements RouterSession {
     } finally {
       mergeWriteChecks(write.check, parts);
     }
-    return keptCell ? { ...keptCell, updatedAtIso: new Date().toISOString() } : genericLockState(lteBands, nrBands);
+    return keptCell ? { ...keptCell, lteBands, explicitLteMask: true, updatedAtIso: new Date().toISOString() } : genericLockState(lteBands, nrBands);
   }
 
   /** The network mode the latest poll saw, for the H168-383's band lock to write along. */

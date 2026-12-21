@@ -333,6 +333,8 @@ export interface PersistedLockState {
   mode: "unlocked" | "band_lock" | "cell_lock";
   updatedAtIso: string;
   lteBands: number[] | "all";
+  /** A separate LTE mask was explicitly written while the cell lock was retained. */
+  explicitLteMask?: true;
   nrBands: number[];
   cellLock: {
     rat: "LTE" | "NR";
@@ -499,7 +501,7 @@ export function isObservedCellTarget(
 /** Only a reported band setting can contradict the applied LTE mask. A serving
  * carrier can change during an outage and does not by itself prove a new lock. */
 export function lteMaskReplaced(lock: PersistedLockState, reported: ReadonlyArray<number>, supported: ReadonlyArray<number> = H168_383_LTE_BANDS): boolean {
-  if (lock.mode === "cell_lock" || !reported.length) return false;
+  if ((lock.mode === "cell_lock" && !lock.explicitLteMask) || !reported.length) return false;
   if (lock.lteBands === "all") {
     return !supported.every(b => reported.includes(b)) && !Array.from({ length: 63 }, (_, i) => i + 1).every(b => reported.includes(b));
   }
@@ -569,8 +571,8 @@ export function verifyLockState(
     ...rf.nrScc.map((c) => ({ band: bandOrNull(c.band), arfcn: c.arfcn, pci: c.pci })),
   ];
 
-  // Cell locks go through lock-freq and leave the net-mode LTE mask untouched (and so does every lock where 4G bands are on lock-freq)
-  if (lockState.mode !== "cell_lock" && lteLockOnNetMode) {
+  // A cell lock alone does not set the net-mode mask. A later LTE band command can set it independently.
+  if ((lockState.mode !== "cell_lock" || lockState.explicitLteMask) && lteLockOnNetMode) {
     if (!routerLteBands) {
       undecided = true;
     } else if (lockState.lteBands === "all") {

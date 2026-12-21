@@ -71,14 +71,18 @@ function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<num
   return a.length === b.length && a.every((band, i) => band === b[i]);
 }
 
-interface CellPair { arfcn: number | null; pci: number | null }
+interface CellPair { arfcn: number | null; pci: number | null; band?: number | null }
 
 /** An unordered, complete list of candidates. A repeated pair cannot stand in for a missing one. */
 function sameCells(expected: readonly CellPair[], reported: readonly CellPair[]): boolean | null {
   if ([...expected, ...reported].some(c => c.arfcn === null || c.pci === null)) return null;
   const key = (c: CellPair) => `${c.arfcn}/${c.pci}`;
-  const remaining = new Set(expected.map(key));
-  return expected.length === reported.length && reported.every(c => remaining.delete(key(c))) && remaining.size === 0;
+  const remaining = new Map(expected.map(c => [key(c), c]));
+  return expected.length === reported.length && reported.every(c => {
+    const target = remaining.get(key(c));
+    if (!target || (c.band != null && target.band !== c.band)) return false;
+    return remaining.delete(key(c));
+  }) && remaining.size === 0;
 }
 
 /** Compare only what the driver reads as a configured lock. Serving cells and
@@ -86,6 +90,9 @@ function sameCells(expected: readonly CellPair[], reported: readonly CellPair[])
 export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null): boolean {
   if (!current) return false;
   const target = lock.cellLock;
+  // Some band restores and the fallback unlock clear both RATs. An additional
+  // cell lock is not part of this request, even if its other settings match.
+  if ((current.lteCell?.locked && target?.rat !== "LTE") || (current.nrCell?.locked && target?.rat !== "NR")) return true;
   if (target) {
     const cell = target.rat === "LTE" ? current.lteCell : current.nrCell;
     if (!cell) return false;
@@ -95,7 +102,7 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
     const equal = sameCells(expected, reported);
     if (equal !== null) return !equal;
     return reported.some(c => !expected.some(t =>
-      (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
+      (!("band" in c) || c.band === null || t.band === c.band) && (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
   }
   return lock.mode === "band_lock" && (sameBands(lock.lteBands, current.lteBands) === false ||
     sameBands(lock.nrBands.length ? lock.nrBands : "all", current.nrBands) === false);
@@ -139,7 +146,7 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
   const cell: CellLockState | null = after ? (rat === "LTE" ? after.lteCell : after.nrCell) : null;
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
-  const reported = [{ arfcn: cell.arfcn, pci: cell.pci }, ...(cell.others ?? [])];
+  const reported = [cell, ...(cell.others ?? [])];
   settle(check, [sameCells(targets, reported)]);
 }
 

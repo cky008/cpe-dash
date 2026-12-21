@@ -666,7 +666,10 @@ export function mergeBandLockState(
 ): PersistedLockState {
   const lockFreqWritten = command.nrBands !== undefined;
   // lock-freq still holds the cell or frequency lock; only the LTE mask moved
-  if (!lockFreqWritten && previous.mode === "cell_lock") return { ...previous, updatedAtIso: applied.updatedAtIso };
+  if (!lockFreqWritten && previous.mode === "cell_lock") {
+    return { ...previous, updatedAtIso: applied.updatedAtIso,
+      ...(command.lteBands === undefined ? {} : { lteBands: applied.lteBands, explicitLteMask: true }) };
+  }
   const lteBands =
     command.lteBands !== undefined ? applied.lteBands : previous.mode === "cell_lock" ? lteLockOf(routerLteBands) : previous.lteBands;
   const nrBands = lockFreqWritten ? applied.nrBands : previous.mode === "band_lock" ? previous.nrBands : [];

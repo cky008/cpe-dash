@@ -36,11 +36,11 @@ function sample(capturedAtMs: number, connectionStatus: string): GlobalTelemetry
 }
 
 /** `stateFile`: start from the state an earlier core left there (a restarted daemon); that core's cleanup removes it. */
-function createCore(fault?: (p: string, method: string, headers: Headers) => StrictFault | undefined, stateFile?: string) {
+function createCore(fault?: (p: string, method: string, headers: Headers) => StrictFault | undefined, stateFile?: string, pollIntervalMs = 5000) {
   const cpe = createStrictCpe({ fault });
   const dir = stateFile ? null : tempDir("fengsui-selfheal-");
   const core: FengSuiCore = createFengSuiCore({
-    connection: mockConnection(cpe),
+    connection: mockConnection(cpe), pollIntervalMs,
     stateStore: new EncryptedStateStore({ filePath: stateFile ?? path.join(dir ?? "", "state.json"), encryptionKey: "selfheal_key" }),
     timeseries: new TimeSeriesRingBuffer({ retentionHours: 24 }),
   });
@@ -57,8 +57,8 @@ function createCore(fault?: (p: string, method: string, headers: Headers) => Str
 
 type Plan = Array<() => Promise<WanRepairOutcome>>;
 
-function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: PersistedLockState; stateFile?: string; internetDown?: () => boolean; lockProbeFetch?: typeof fetch; lockProbeEnabled?: () => boolean }) {
-  const base = createCore(undefined, opts.stateFile);
+function fixture(opts: { pollIntervalMs?: number; lockMin?: number; reconnectMin?: number; lock?: PersistedLockState; stateFile?: string; internetDown?: () => boolean; lockProbeFetch?: typeof fetch; lockProbeEnabled?: () => boolean }) {
+  const base = createCore(undefined, opts.stateFile, opts.pollIntervalMs);
   let clock = T0;
   let lockState = opts.lock ?? unlocked(T0 - 60 * MIN);
   const calls = { rollback: 0, reconnect: 0 };
@@ -1757,6 +1757,36 @@ describe("WAN evidence during a lock watch", () => {
         assert.deepEqual(fx.calls, { rollback: 0, reconnect: 0 });
       } finally { await fx.cleanup(); }
     }
+  });
+
+  it("uses regularly spaced slow polls as consecutive WAN evidence", async () => {
+    for (const status of ["", "902", "901"]) {
+      const p = probe();
+      const fx = fixture({ lockMin: 3, lockProbeFetch: p.fetchImpl, pollIntervalMs: 2 * MIN });
+      try {
+        fx.lockAt(0);
+        await fx.at(1, status);
+        await fx.at(3, status);
+        assert.equal(fx.calls.rollback, 0);
+        if (status !== "901") {
+          assert.equal(fx.heal.status().lockRollback.watch?.probe?.failures, 2);
+          await fx.at(5, status);
+          assert.equal(fx.calls.rollback, 1);
+        }
+        assert.equal(fx.heal.lockDeadlineMs, null);
+      } finally { await fx.cleanup(); }
+    }
+  });
+
+  it("retires the watch on a connected reading beyond the final deadline even after long gaps", async () => {
+    const fx = fixture({ lockMin: 3, lockProbeFetch: probe().fetchImpl });
+    try {
+      fx.lockAt(0);
+      for (const m of [1, 4, 10, 64]) await fx.at(m, "901");
+      assert.equal(fx.heal.pauseBlock(), null);
+      assert.equal(fx.calls.rollback, 0);
+      assert.deepEqual(fx.codes(), []);
+    } finally { await fx.cleanup(); }
   });
 
   it("does not treat a telemetry gap between host and router readings as a steady two minutes online", async () => {
