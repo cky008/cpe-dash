@@ -1291,6 +1291,33 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     });
   }
 
+  for (const reason of ["WAN status missing", "data switch denied", "data switch unreadable"] as const) {
+    it(`does not roll back without a host check when ${reason}`, async () => {
+      let checking = false;
+      const { cpe, fx } = await h165({}, (fetchImpl) => async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (checking && url.endsWith("/api/monitoring/status") && !new Headers(init?.headers).has("Update-Cookie")) {
+          return new Response(reason === "WAN status missing" ? "<response/>" : "<response><ConnectionStatus>902</ConnectionStatus></response>");
+        }
+        if (checking && url.endsWith("/api/dialup/mobile-dataswitch")) {
+          if (reason === "data switch denied") return new Response("<error><code>100003</code></error>");
+          return new Response(reason === "data switch unreadable" ? "<response/>" : "<response><dataswitch>1</dataswitch></response>");
+        }
+        return await fetchImpl(input, init);
+      });
+      try {
+        const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+        const sent = posts(cpe);
+        checking = true;
+        const outcome = fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "5" }, "band", () => true);
+        if (reason === "data switch denied") await assert.rejects(outcome, /100003/);
+        else assert.deepEqual(await outcome, { applied: false, skipped: "check_expired" });
+        assert.deepEqual(posts(cpe), sent);
+        assert.equal(fx.core.controls.getPersistedLockState().updatedAtIso, lock.updatedAtIso);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("accepts only an explicitly unsupported WAN read with live evidence and still checks mobile data", async () => {
     let code = "";
     let disabled = false;

@@ -158,22 +158,27 @@ export async function genericReboot(session: EphemeralCpeSession, check: WriteCh
 }
 
 /**
- * `readWanRepairBlocker` for a model nobody verified: the WAN state decides as before, but a model
- * without the mobile data switch (an error code) does not block the repair. A broken session still
- * fails it, so nothing is written blind.
+ * An experimental lock rollback must distinguish a missing switch from an unreadable one.
+ * A fresh host check can replace missing WAN evidence, never the user's mobile data setting.
+ * Redial and cellular recovery keep their existing tolerance for an unavailable switch.
  */
-export async function readWanRepairBlockerTolerant(session: EphemeralCpeSession, hasLockCheck = false): Promise<WanRepairSkipReason | null> {
+export async function readWanRepairBlockerTolerant(
+  session: EphemeralCpeSession, lock?: { hostChecked: boolean }
+): Promise<WanRepairSkipReason | "check_expired" | null> {
   try {
-    if (getXmlTag(await session.get("/api/monitoring/status"), "ConnectionStatus") === "901") return "wan_up";
+    const status = getXmlTag(await session.get("/api/monitoring/status"), "ConnectionStatus");
+    if (status === "901") return "wan_up";
+    if (lock && !lock.hostChecked && !status?.trim()) return "check_expired";
   } catch (err) {
     // Only the lock watch can provide independent, current evidence on a model with no status endpoint.
-    if (!hasLockCheck || !(err instanceof CpeApiError) || err.code !== "100002") throw err;
+    if (!lock?.hostChecked || !(err instanceof CpeApiError) || err.code !== "100002") throw err;
   }
   let dataswitch: string | null = null;
   try {
     dataswitch = getXmlTag(await session.get(DATA_SWITCH), "dataswitch");
+    if (lock && dataswitch !== "0" && dataswitch !== "1") return "check_expired";
   } catch (err) {
-    if (!(err instanceof CpeApiError) || (hasLockCheck && err.code !== "100002")) throw err;
+    if (!(err instanceof CpeApiError) || (lock && err.code !== "100002")) throw err;
   }
   return dataswitch === "0" ? "mobile_data_off" : null;
 }
