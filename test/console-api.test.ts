@@ -858,6 +858,56 @@ describe("console-owned access schedules", () => {
     });
   }
 
+  for (const gap of ["model only", "new identifier only", "neither"] as const) {
+    for (const action of ["cancel", "manual"] as const) {
+      it(`suspends a ${action} access write after an incomplete failed poll (${gap})`, async () => {
+        let partial = false;
+        const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token }, {
+          fault: (p, method) => {
+            if (method !== "GET") return;
+            if (p === "/api/system/HostInfo") return { body: hostList };
+            if (p === "/api/device/signal" && partial) return { cpeError: "100003" };
+            if (p === "/api/device/basic_information" && partial) return { body: "<response/>" };
+            if (p === "/api/device/information") {
+              const model = !partial || gap === "model only" ? "<DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion>" : "";
+              const imei = !partial ? "lab-original" : gap === "new identifier only" ? "lab-replacement" : "";
+              return { body: `<response>${model}<Imei>${imei}</Imei></response>` };
+            }
+            return;
+          },
+        });
+        try {
+          const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+          const { monitor, stateStore, controls } = fx.stack;
+          await monitor.identifyDevice();
+          assert.ok(await monitor.refreshTelemetry());
+          fx.cpe.router.macFilter.enable = "1";
+          const expectedRouter = (await monitor.refreshAccessControl({ ignoreCooldown: true }))?.routerRevision;
+          assert.ok(expectedRouter);
+          if (action === "cancel") assert.equal((await fx.post(route, body, cookie)).status, 200);
+          const first = stateStore.getState().accessTimers.jobs[0];
+          const count = fx.cpe.stats.writes.length;
+          partial = true;
+          await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
+          if (action === "manual") {
+            await assert.rejects(controls.setWifiAccess({ kind: "block", macAddress, name: "Study" }, { expectedRouter, requesterIp: null, confirm: true }));
+          } else {
+            assert.ok(first);
+            await fx.post(route, { action: "cancel", id: first.id, confirm: true }, cookie);
+            assert.equal(stateStore.getState().accessTimers.jobs.length, 1);
+          }
+          assert.equal(fx.cpe.stats.writes.length, count);
+          partial = false;
+          assert.ok(await monitor.refreshTelemetry({ ignoreCooldown: true }));
+          if (action === "cancel" && gap !== "new identifier only") {
+            await fx.post(route, { action: "cancel", id: first!.id, confirm: true }, cookie);
+            assert.equal(fx.cpe.stats.writes.length, count + 1);
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   it("defers on a missing router identifier and disarms on a different one at the same address", async () => {
     for (const replaced of [false, true]) {
       let identity = "lab-original";

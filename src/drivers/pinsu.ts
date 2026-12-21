@@ -236,7 +236,11 @@ function cellOf(parts: string[] | undefined, rat: "LTE" | "NR"): CellLockState |
   if (!parts) return null;
   const arfcn = intOf(parts[0]);
   const pci = pciOf(parts[1], rat);
-  if (arfcn === null || arfcn <= 0) return { locked: false };
+  if (arfcn === null || arfcn < 0) {
+    const empty = parts.length >= (rat === "LTE" ? 2 : 4) && parts.every(p => p.trim() === "");
+    return empty ? { locked: false } : null;
+  }
+  if (arfcn === 0) return { locked: false };
   return { locked: true, arfcn, pci, band: rat === "NR" ? bandOf(parts[2]) : null };
 }
 
@@ -250,17 +254,21 @@ export function parsePinsuLockState(raw: Record<string, unknown>): DriverLockSta
     return null;
   };
   // lte,<earfcn>,<pci>;nr5g,<arfcn>,<pci>,<band>,<scs>
-  const cells = (textOf(raw["mnet_cell_lock_info"]) ?? "").split(";");
-  const lteCell = cells.find((c) => c.trim().toLowerCase().startsWith("lte,"));
-  const nrCell = cells.find((c) => c.trim().toLowerCase().startsWith("nr5g,"));
+  const rawCells = raw["mnet_cell_lock_info"];
+  const cells = (textOf(rawCells) ?? "").split(";").map(c => c.trim().toLowerCase()).filter(Boolean);
+  const selection = (rat: "LTE" | "NR"): CellLockState | null => {
+    if (typeof rawCells !== "string") return null;
+    if (rawCells.trim() === "") return { locked: false };
+    const matches = cells.filter(c => c.startsWith(rat === "LTE" ? "lte," : "nr5g,"));
+    return matches.length === 1 ? cellOf(matches[0]?.split(",").slice(1), rat) : null;
+  };
   const order = textOf(raw["mnet_acqorder"])?.toLowerCase();
   const mode = (Object.entries(ACQ_ORDER) as Array<[DriverNetworkMode, string]>).find(([, name]) => name === order)?.[0] ?? null;
-  const known = typeof raw["mnet_cell_lock_info"] === "string";
   return {
     lteBands: lockOf(types[0], info.lte),
     nrBands: lockOf(types[1], info.nr),
-    lteCell: lteCell ? cellOf(lteCell.split(",").slice(1), "LTE") : known ? { locked: false } : null,
-    nrCell: nrCell ? cellOf(nrCell.split(",").slice(1), "NR") : known ? { locked: false } : null,
+    lteCell: selection("LTE"),
+    nrCell: selection("NR"),
     networkMode: mode,
     supportedLte: list.lte && list.lte.length > 0 ? list.lte : null,
     supportedNr: list.nr && list.nr.length > 0 ? list.nr : null,
@@ -268,6 +276,7 @@ export function parsePinsuLockState(raw: Record<string, unknown>): DriverLockSta
 }
 
 class PinsuSession implements DriverSessionHandle {
+  readonly singleCellSlot = true;
   readonly family = FAMILY;
   readonly #http: LanHttp;
   #open = true;

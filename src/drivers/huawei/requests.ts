@@ -140,7 +140,7 @@ export async function fetchGlobalTelemetry(
     includeSmsCounters?: boolean;
     tolerant?: boolean;
     /** A poll that fails still names the model that answered it (say, a router replaced by one the strict reads do not fit). */
-    onFailedPollModel?: (model: string, softwareVersion: string | null, identifier?: string) => void;
+    onFailedPollModel?: (model: string | null, softwareVersion: string | null, identifier?: string) => void;
   } = {}
 ): Promise<GlobalTelemetrySnapshot> {
   // `tolerant` (a model nobody verified): a core part the router answers with an error code is left
@@ -185,7 +185,7 @@ export async function fetchGlobalTelemetry(
     if (options.onFailedPollModel) {
       const [info = "", basic = ""] = await Promise.all(naming.map((answer) => answer.catch(() => "")));
       const named = routerModelIn(info, basic);
-      if (named) options.onFailedPollModel(named.model, named.softwareVersion, getXmlTag(info, "Imei")?.trim() || undefined);
+      options.onFailedPollModel(named?.model ?? null, named?.softwareVersion ?? null, getXmlTag(info, "Imei")?.trim() || undefined);
     }
     throw err;
   }

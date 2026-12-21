@@ -375,6 +375,8 @@ export interface PersistedLockState {
     /** A submitted field whose post-write query was silent. A fresh
      * reading may confirm the target or leave the original in place. */
     unconfirmed?: {
+      /** A later, separate release, not part of the first combined form. */
+      releases?: GuardedBands;
       lteBands?: number[] | "all";
       nrBands?: number[] | "all";
       nrNsaBands?: number[] | "all";

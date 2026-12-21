@@ -432,7 +432,7 @@ class NradioSession implements DriverSessionHandle {
     const scs = t.scsKhz === null ? null : [15, 30, 60, 120, 240].indexOf(t.scsKhz);
     await this.#postXml(check, LOCK_FREQ, { mode: t.rat === "LTE" ? 0 : 1, enable: 1, ...(scs !== null && scs >= 0 ? { scstype: scs } : {}), freq: t.arfcn, band: t.band, cellid: 0 });
     // Only the independent bands and mode can be read. The channel remains unknown.
-    settleCellLock(check, target, await this.lockState().catch(() => null));
+    settleCellLock(check, target, await this.lockState().catch(() => null), "unreported");
   }
 
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
@@ -446,7 +446,7 @@ class NradioSession implements DriverSessionHandle {
       band: t.band,
       cellid: t.pci,
     });
-    settleCellLock(check, target, await this.lockState().catch(() => null));
+    settleCellLock(check, target, await this.lockState().catch(() => null), "unreported");
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {

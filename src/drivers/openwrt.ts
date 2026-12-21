@@ -324,6 +324,7 @@ export class OpenwrtSession implements DriverSessionHandle {
 
   // QNWPREFCFG and QNWLOCK are separate settings, as are GTACT and GTCELLLOCK.
   readonly independentBands = true;
+  get singleCellSlot(): boolean { return this.#brand === "fibocom"; }
 
   get brand(): ModemBrand {
     return this.#brand;

@@ -329,7 +329,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       const model = scheduler.device.current?.model;
       const seen = monitor.getCachedTelemetry();
       const status = scheduler.getStatus();
-      if (!current || !model || !seen || observation !== scheduler.device.observation || !scheduler.device.confirmed || status.avoidance.active ||
+      if (!current || !model || !seen || scheduler.accessObservation === null || observation !== scheduler.device.observation || !scheduler.device.confirmed || status.avoidance.active ||
           (status.mode !== "polling" && status.mode !== "idle")) return null;
       const key = scheduler.routerKey(model, seen.device.imei);
       // A missing identifier is inconclusive, including after a restart with stronger saved

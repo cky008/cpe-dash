@@ -268,6 +268,8 @@ export interface DriverSession {
   /** Nearby cells; a family without a documented read throws `SectionUnavailableError`. */
   neighbours(): Promise<DriverNeighbour[]>;
   lockState(): Promise<DriverLockState>;
+  /** A new cell selection replaces the slot shared by both radios. */
+  readonly singleCellSlot?: boolean;
   /** A band-only command cannot release either radio's configured cell. */
   readonly independentBands?: boolean;
   setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void>;

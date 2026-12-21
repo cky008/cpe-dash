@@ -2285,6 +2285,153 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   }
 
+  for (const side of ["lte_band", "nr5g_band", "nsa_nr5g_band"] as const) {
+    for (const changed of ["late", "still held", "owner", "cell"] as const) {
+      it(`rechecks an uncertain ${side} release before recovering the remaining selection (${changed})`, async () => {
+        let skip = 0;
+        const fx = runtimeFixture({ refuseCommand: s => s === `AT+QNWPREFCFG="${side}"` && skip > 0 && --skip === 0 });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          const lte = side === "lte_band";
+          if (changed === "cell") await controls.lockCell(firstLte);
+          else await controls.lockBands({ lteBands: [3], nrBands: [78] });
+          skip = 2;
+          const lock = await controls.lockBands(lte ? { lteBands: "all" } : { nrBands: "all" });
+          assert.equal(skip, 0);
+          assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+          const { lteBand, nrBand, nsaBand } = fx.state;
+          if (changed === "owner" || changed === "still held") {
+            if (lte) fx.state.lteBand = changed === "owner" ? "7" : "3";
+            else {
+              fx.state.nrBand = changed === "owner" ? "41" : "78";
+              fx.state.nsaBand = changed === "owner" ? "28" : "78";
+            }
+          }
+          const snapshot = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand];
+          const current = snapshot();
+          await net.downAfter(lock, 3);
+          if (changed === "owner") {
+            assert.deepEqual(snapshot(), current);
+            assert.equal(net.rolledBack(), "");
+          } else if (changed === "cell") {
+            assert.equal(fx.state.lock4g, "0");
+            assert.deepEqual(snapshot(), current);
+          } else if (changed === "late") {
+            assert.deepEqual(snapshot(), lte ? [lteBand, "41:78", "28:78"] : ["1:3:7", nrBand, nsaBand]);
+            assert.ok(net.rolledBack());
+          } else if (lte) {
+            assert.ok(net.rolledBack());
+            assert.deepEqual(snapshot(), ["1:3:7", "41:78", "28:78"]);
+          } else {
+            // The other 5G subcommand was confirmed released. Seeing
+            // both locked again must be treated as a fresh edit.
+            assert.deepEqual(snapshot(), current);
+            assert.equal(net.rolledBack(), "");
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const listModel of [false, true]) {
+    for (const rat of ["LTE", "NR"] as const) {
+      for (const missing of ["pci", "arfcn", "empty", "manual"] as const) {
+        it(`requires proof of a FiberHome ${rat} selection, list ${listModel}, missing ${missing}`, async () => {
+          const router = fiberhomeRouter({ model: listModel ? "LG6151M" : "LG6121F", header: null });
+          const fx = runtimeFixture({ family: "fiberhome", username: "admin", url: FIBERHOME_URL, password: FIBERHOME_PASSWORD, fetchImpl: router.mock.fetchImpl });
+          const key = listModel ? "app_get_cell_list" : "app_get_lockcell";
+          let stored = router.store[key]!;
+          const active = () => stored[listModel ? "enable" : "LockCellEnable"] === "1";
+          let blind = missing !== "manual";
+          Object.defineProperty(router.store, key, {
+            set(value: Record<string, unknown>) { stored = value; },
+            get() {
+              if (!active() || !blind) return stored;
+              if (missing === "empty") return {};
+              const field = missing === "pci" ? "pci" : "arfcn";
+              return listModel
+                ? { ...stored, lock_cell: (stored["lock_cell"] as Record<string, unknown>[]).map(row => ({ ...row, [field]: "" })) }
+                : { ...stored, [field === "pci" ? "LockPci" : "LockArfcn"]: "" };
+            },
+          });
+          try {
+            safetyNet(fx);
+            const { controls } = fx.core;
+            const lock = await controls.lockCell(rat === "LTE" ? firstLte : firstNr);
+            assert.equal(fx.applied.at(-1)?.check?.readback, blind ? "unknown" : "match");
+            assert.equal(lock.mode, "cell_lock");
+            assert.ok(active());
+            blind = true;
+            if (missing === "manual") {
+              const released = await controls.unlockAllLocks();
+              assert.equal(released.mode === "unlocked", !active());
+              assert.equal(fx.applied.at(-1)?.check?.readback === "match", !active());
+            } else {
+              const outcome = await controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true);
+              assert.equal(outcome.applied, false);
+              assert.ok(active());
+            }
+          } finally { await fx.cleanup(); }
+        });
+      }
+    }
+  }
+
+  for (const rat of ["LTE", "NR"] as const) {
+    for (const variant of ["current", "unknown", "changed", "prior"] as const) {
+      it(`verifies a single-slot switch from ${rat} after one unreadable answer (${variant})`, async () => {
+        let blind = false;
+        const fx = runtimeFixture({ ...fibocomFixture, refuseCommand: s => blind && s === "AT+GTCELLLOCK?" });
+        try {
+          fx.state.dial.up = false;
+          const net = safetyNet(fx);
+          await fx.core.controls.lockCell(rat === "LTE" ? firstLte : firstNr);
+          const prior = fx.state.fibocomCellLock;
+          blind = true;
+          const lock = await fx.core.controls.lockCell(rat === "LTE" ? firstNr : firstLte);
+          assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+          blind = variant === "unknown";
+          if (variant === "changed") fx.state.fibocomCellLock = fx.state.fibocomCellLock.replace("211", "209").replace("142", "139");
+          if (variant === "prior") fx.state.fibocomCellLock = prior;
+          const observed = fx.state.fibocomCellLock;
+          await net.downAfter(lock, 3);
+          assert.equal(fx.state.fibocomCellLock, variant === "current" ? "0" : observed);
+          assert.equal(!!net.rolledBack(), variant === "current");
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const side of ["lte_band", "nr5g_band", "nsa_nr5g_band"] as const) {
+    for (const variant of ["combined first", "separate then change", "separate then reapply"] as const) {
+      it(`preserves the recovery scope after a delayed ${side} answer (${variant})`, async () => {
+        let skip = 0;
+        const fx = runtimeFixture({ refuseCommand: s => s === `AT+QNWPREFCFG="${side}"` && skip > 0 && --skip === 0 });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          const lte = side === "lte_band";
+          const first = variant === "combined first";
+          if (!first) await controls.lockBands({ lteBands: [3], nrBands: [78] });
+          skip = 2;
+          let lock = await controls.lockBands(lte ? { lteBands: "all", ...(first ? { nrBands: [78] } : {}) }
+            : { nrBands: "all", ...(first ? { lteBands: [3] } : {}) });
+          assert.equal(skip, 0);
+          const { lteBand, nrBand, nsaBand } = fx.state;
+          if (!first) {
+            lock = await controls.lockBands(lte === (variant === "separate then reapply") ? { lteBands: [3, 7] } : { nrBands: [41, 78] });
+          }
+          await net.downAfter(lock, 3);
+          assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand], [
+            !first && lte ? lteBand : "1:3:7", !first && !lte ? nrBand : "41:78", !first && !lte ? nsaBand : "28:78",
+          ]);
+          assert.ok(net.rolledBack());
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const released of ["LTE", "NR", "mode"] as const) {
     for (const next of ["stop", "relock", "together"] as const) {
       it(`preserves the confirmed ${released} release during an independent rollback (${next})`, async () => {

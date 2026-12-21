@@ -109,6 +109,19 @@ describe("pinsu: readings and locks", () => {
     assert.equal(parsePinsuTelemetry({}).mode, null);
   });
 
+  it("keeps an incomplete Pinsu channel separate from an explicit release", () => {
+    for (const raw of ["lte,,211;nr5g,,,,", "lte,?,211", "lte,", "lte,300,211;lte,,", "garbled"]) {
+      assert.equal(parsePinsuLockState({ mnet_cell_lock_info: raw }).lteCell, null);
+    }
+    for (const raw of ["lte,,;nr5g,,142,78,30", "nr5g,,,78,30", "nr5g,?,142", "garbled"]) {
+      assert.equal(parsePinsuLockState({ mnet_cell_lock_info: raw }).nrCell, null);
+    }
+    for (const raw of ["lte,0,0;nr5g,0,0,0,0", "lte,,;nr5g,,,,", ""]) {
+      const both = parsePinsuLockState({ mnet_cell_lock_info: raw });
+      assert.deepEqual([both.lteCell, both.nrCell], [{ locked: false }, { locked: false }]);
+    }
+  });
+
   it("reads and writes band clauses, cell locks and the network mode", () => {
     assert.deepEqual(parseBandClauses("lte:B1,B3;nr5g:N41,N78"), { lte: [1, 3], nr: [41, 78] });
     assert.deepEqual(parseBandClauses(""), { lte: null, nr: null });

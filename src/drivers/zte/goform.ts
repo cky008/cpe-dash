@@ -801,13 +801,14 @@ function nrLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | "
 }
 
 /** `0` / `1` are the firmware's "no lock" values (also for the channel), never a real lock. */
-function unlockedChannel(arfcn: number | null): boolean {
-  return arfcn === null || arfcn <= 1;
+function unlockedChannel(arfcn: number): boolean {
+  return arfcn === 0 || arfcn === 1;
 }
 
 function lteCellOf(raw: Record<string, unknown>): CellLockState | null {
   if (textOf(raw["lte_earfcn_lock"]) === null && textOf(raw["lte_pci_lock"]) === null) return null;
   const arfcn = intOf(raw["lte_earfcn_lock"]);
+  if (arfcn === null || arfcn < 0) return null;
   if (unlockedChannel(arfcn)) return { locked: false };
   return { locked: true, arfcn, pci: pciOf(raw["lte_pci_lock"], "LTE"), band: null };
 }
@@ -816,6 +817,7 @@ function packedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
   const packed = rowsOf(raw["nr5g_cell_lock"])[0];
   if (!packed || packed.length < 3) return null;
   const arfcn = intOf(packed[1]);
+  if (arfcn === null || arfcn < 0) return null;
   if (unlockedChannel(arfcn)) return { locked: false };
   return { locked: true, pci: pciOf(packed[0], "NR"), arfcn, band: bandOf(packed[2]) };
 }
@@ -823,6 +825,7 @@ function packedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
 function mergedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
   if (textOf(raw["Z5g_lockcell_arfcn"]) === null) return null;
   const arfcn = intOf(raw["Z5g_lockcell_arfcn"]);
+  if (arfcn === null || arfcn < 0) return null;
   if (unlockedChannel(arfcn)) return { locked: false };
   return { locked: true, pci: pciOf(raw["Z5g_lockcell_pci"], "NR"), arfcn, band: bandOf(raw["Z5g_lockcell_band"]) };
 }
@@ -833,7 +836,11 @@ function mergedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
  * come first on it: its packed `nr5g_cell_lock` may still say "no lock" while the cell is locked.
  */
 function nrCellOf(raw: Record<string, unknown>, branch: ZteBranch): CellLockState | null {
-  return branch === 2 ? (mergedNrCellOf(raw) ?? packedNrCellOf(raw)) : (packedNrCellOf(raw) ?? mergedNrCellOf(raw));
+  // An incomplete primary record must not fall through to a stale
+  // "unlocked" in the other format. Only an absent form may fall back.
+  const merged = ["arfcn", "pci", "band", "scs"].some(k => textOf(raw[`Z5g_lockcell_${k}`]) !== null);
+  const packed = textOf(raw["nr5g_cell_lock"]) !== null;
+  return (branch === 2 ? merged : !packed) ? mergedNrCellOf(raw) : packedNrCellOf(raw);
 }
 
 export function parseZteLockState(raw: Record<string, unknown>, branch: ZteBranch = 1): DriverLockState {

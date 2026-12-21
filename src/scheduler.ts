@@ -466,6 +466,8 @@ export class MutexSessionScheduler extends EventEmitter {
   #routerEpoch = 0;
   #lastModem = "";
   #nicknameObservation = -1;
+  #accessGeneration = 0;
+  #identityPending = false;
   #anonymousRouter: string | null = null;
   #initialized = false;
   #stopping = false;
@@ -541,10 +543,14 @@ export class MutexSessionScheduler extends EventEmitter {
   }
 
 
+  get accessObservation(): number | null {
+    return this.#identityPending ? null : this.#accessGeneration;
+  }
+
   /** A local selection needs a live sighting even though it opens no session. */
   get nicknameScope(): string | null {
     if (this.#stopping || this.#paused() || !this.device.confirmed || !this.device.current) return null;
-    if (this.#nicknameObservation !== this.device.observation) return null;
+    if (this.#identityPending || this.#nicknameObservation !== this.device.observation) return null;
     return this.routerKey(this.device.current.model, this.#lastModem);
   }
 
@@ -585,7 +591,8 @@ export class MutexSessionScheduler extends EventEmitter {
   /** What every brand's session is given: what the daemon knows of the router, and where it tells what it saw. */
   readonly #sessionContext: RouterSessionContext = {
     device: this.device,
-    noteRouterModel: (model, softwareVersion, identifier) => this.noteRouterModel(model, softwareVersion, identifier),
+    noteRouterModel: (model, softwareVersion, identifier, partial) => this.noteRouterModel(model, softwareVersion, identifier, partial),
+    accessObservation: () => this.accessObservation,
     observedModem: () => this.#lastModem,
     readSection: (section, read) => this.readSection(section, read),
     latestTelemetry: () => this.stateStore.getState().latestTelemetry,
@@ -849,14 +856,14 @@ export class MutexSessionScheduler extends EventEmitter {
   }
 
   /** A read of this run saw the router report its model (the 5 s poll reads `device/information`). */
-  noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string): void {
+  noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string, partial = false): void {
     // Successful telemetry explicitly passes an empty string on hardware
     // without an identifier. A partial poll cannot establish that fallback.
-    this.#seeModel(model, softwareVersion, identifier, identifier === "");
+    this.#seeModel(model, softwareVersion, identifier, identifier === "" && !partial, partial);
   }
 
   /** Missing identifiers are inconclusive. Keep the last reading across a gap, never across routers. */
-  #seeModel(model: string | null, softwareVersion: string | null, identifier = "", anonymous = false): void {
+  #seeModel(model: string | null, softwareVersion: string | null, identifier = "", anonymous = false, partial = false): void {
     const hardwareChanged = !!identifier && !!this.#lastModem && identifier !== this.#lastModem;
     if (hardwareChanged) this.device.forget();
     const changed = this.device.see(model, softwareVersion);
@@ -872,6 +879,12 @@ export class MutexSessionScheduler extends EventEmitter {
     const current = this.device.current;
     const fallback = current && !this.#lastModem ? this.routerKey(current.model) : null;
     if (anonymous && fallback && this.device.confirmed) this.#anonymousRouter = fallback;
+    // A cached poll cannot authorize a list change during a gap. A
+    // partial poll may identify a replacement but never prove that a
+    // device has no identifier. Invalidate drafts across the gap too.
+    const pending = !model?.trim() || (!identifier && (partial || !!this.#lastModem || (this.#identityPending && !anonymous)));
+    if (pending && !this.#identityPending) this.#accessGeneration++;
+    this.#identityPending = pending;
     // The historical modem is useful for detecting a replacement, but can
     // never select another router's nickname rows after a missing reading.
     this.#nicknameObservation = identifier || (fallback && fallback === this.#anonymousRouter) ? this.device.observation : -1;

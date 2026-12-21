@@ -137,7 +137,9 @@ export interface TestedIdentity {
 export interface RouterSessionContext {
   readonly device: DeviceAccess;
   /** A read saw the router report its model (a poll on a replaced router still tells it apart). */
-  noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string): void;
+  noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string, partial?: boolean): void;
+  /** A gap in identity invalidates earlier list confirmations until a fresh sighting. */
+  accessObservation?(): number | null;
   /** Last known modem on this connection, retained over temporary gaps in the poll. */
   observedModem?(): string;
   /** A part read inside another read (the SMS counts of a poll): recorded the way the backend records a read. */

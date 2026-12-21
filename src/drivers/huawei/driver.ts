@@ -200,7 +200,7 @@ export class HilinkRouterSession implements RouterSession {
       includeSmsCounters: opts.smsCounters,
       tolerant: this.#ctx.device.unverifiedModel,
       // A poll that fails on a router replaced by another model still tells it apart
-      onFailedPollModel: (model, softwareVersion, identifier) => this.#ctx.noteRouterModel(model, softwareVersion, identifier),
+      onFailedPollModel: (model, softwareVersion, identifier) => this.#ctx.noteRouterModel(model, softwareVersion, identifier, true),
     });
   }
 
@@ -228,7 +228,7 @@ export class HilinkRouterSession implements RouterSession {
   /** A draft belongs to this observation of the router. Only the authenticated revision
    * leaves the driver, never this context or any router identifier. */
   get #ruleScope(): string {
-    return JSON.stringify([this.#ctx.device.observation, this.#ctx.device.current?.model, this.#ctx.latestTelemetry()?.device.imei]);
+    return JSON.stringify([this.#ctx.device.observation, this.#ctx.device.current?.model, this.#ctx.latestTelemetry()?.device.imei, this.#ctx.accessObservation?.()]);
   }
 
   readLanSettings(section: LanSection): Promise<LanSettings | null> {
@@ -257,6 +257,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   async #checkAccessRouter(ctx: AccessRequestContext, write: WriteContext): Promise<string | undefined> {
+    if (this.#ctx.accessObservation?.() === null) throw new RouterIdentityUnavailableError();
     if (ctx.expectedRouter !== undefined && ctx.expectedRouter !== this.#accessRevision) {
       throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
     }

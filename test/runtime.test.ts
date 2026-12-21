@@ -1619,6 +1619,42 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     }
   }
 
+  for (const identity of ["absent", "replacement", "matching identifier"] as const) {
+    it(`suspends local names after a failed poll without a reported model (${identity})`, async () => {
+      let fail = false;
+      const { stack, close } = await startAccessStack({}, false, p => {
+        if (p === hostListPath) return hostList(labelRow);
+        if (p === "/api/device/basic_information" && fail) return { body: "<response/>" };
+        if (p === "/api/device/information") {
+          const name = fail ? "" : "<DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion>";
+          const id = !fail || identity === "matching identifier" ? "test-radio-A" : identity === "replacement" ? "test-radio-B" : "";
+          return { body: `<response>${name}<Imei>${id}</Imei></response>` };
+        }
+        if (p === "/api/device/signal" && fail) return { cpeError: "100003" };
+        return undefined;
+      });
+      try {
+        const { monitor, controls, stateStore } = stack;
+        const live = async () => (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+        await monitor.refreshTelemetry({ ignoreCooldown: true });
+        const initial = await live();
+        await controls.setDeviceNickname({ revision: initial.nickname!.revision, nickname: "Study" }, true);
+        const saved = await live();
+        assert.equal(saved.displayName, "Study");
+        fail = true;
+        await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
+        const next = await live();
+        assert.equal(next.displayName, "Library");
+        assert.equal(next.nickname, undefined);
+        await assert.rejects(controls.setDeviceNickname({ revision: saved.nickname!.revision, restore: true }, true));
+        assert.equal(stateStore.getState().localNicknames.length, 1);
+        fail = false;
+        await monitor.refreshTelemetry({ ignoreCooldown: true });
+        assert.equal((await live()).displayName, "Study");
+      } finally { await close(); }
+    });
+  }
+
   for (const situation of ["probe", "replacement", "missing", "no identifier", "unknown at boot", "claim", "discard"] as const) {
     it(`binds local nicknames to a confirmed router when identity is incomplete (${situation})`, async () => {
       const late = situation === "claim" || situation === "discard";

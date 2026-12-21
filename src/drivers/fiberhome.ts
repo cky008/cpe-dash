@@ -733,7 +733,8 @@ export function parseFiberhomeLockState(bandLock: Record<string, unknown>, cellL
   let nrCell: CellLockState | null = null;
   if (listModel) {
     const on = textOf(cellLock["enable"]);
-    const listed = Array.isArray(cellLock["lock_cell"]) ? cellLock["lock_cell"].filter(isPlainObject).slice(0, 32) : [];
+    const rows = cellLock["lock_cell"];
+    const listed = Array.isArray(rows) && rows.length <= 32 && rows.every(isPlainObject) ? rows : [];
     const first = listed[0];
     if (on === "0") lteCell = nrCell = { locked: false };
     else if (on === "1" && first) {
@@ -742,8 +743,12 @@ export function parseFiberhomeLockState(bandLock: Record<string, unknown>, cellL
       // The further cells of a lock on several (the list names channel and PCI, the RAT goes by the first)
       const others = listed.slice(1).map((cell) => ({ arfcn: intOf(cell["arfcn"]), pci: pciOf(cell["pci"], rat ?? "NR") }));
       const locked: CellLockState = { locked: true, arfcn, pci: pciOf(first["pci"], rat ?? "NR"), band: null, ...(others.length > 0 ? { others } : {}) };
-      lteCell = rat === "LTE" ? locked : { locked: false };
-      nrCell = rat === "NR" ? locked : { locked: false };
+      // An active list with no identifiable radio cannot confirm that either
+      // side is unlocked. Do not silently drop malformed candidates.
+      if (rat && others.every(c => c.arfcn === null || ratOfChannel(c.arfcn) === rat)) {
+        lteCell = rat === "LTE" ? locked : { locked: false };
+        nrCell = rat === "NR" ? locked : { locked: false };
+      }
     }
   } else {
     const on = textOf(cellLock["LockCellEnable"]);
@@ -769,6 +774,7 @@ export function parseFiberhomeLockState(bandLock: Record<string, unknown>, cellL
 }
 
 class FiberhomeSession implements DriverSessionHandle {
+  readonly singleCellSlot = true;
   readonly family = FAMILY;
   readonly #http: LanHttp;
   #base: Record<string, unknown> | null = null;

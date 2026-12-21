@@ -466,7 +466,7 @@ export class DriverRouterSession implements RouterSession {
       if (guardedBands.networkMode) bands.mode = "band_lock";
       const kept = retainedCellLock(write.check, previous, before, watched);
       const state = kept ? { ...kept, separateBandLock: true as const, lteBands: bands.lteBands, nrBands: bands.nrBands } : bands;
-      completeBandReadback(write.check, state, previous, before, requested);
+      completeBandReadback(write.check, state, previous, before, requested, !!pending);
       return state;
     };
     const retainedAfterEdit = (state: PersistedLockState) => {
@@ -519,7 +519,10 @@ export class DriverRouterSession implements RouterSession {
     // it is now free. Keep the last target for an independent recheck at
     // the deadline. A different lock will still cancel the rollback.
     if (widening && !matched && !changed.previousChanged && previous.mode !== "unlocked") {
-      return { state: { ...previous, updatedAtIso: new Date().toISOString() }, guardedBands: pending, experimental: true, saved: null };
+      const state = { ...previous, updatedAtIso: new Date().toISOString(),
+        ...(previous.bandReadback ? { bandReadback: { ...previous.bandReadback } } : {}) };
+      completeBandReadback(write.check, state, previous, before, requested, !!pending);
+      return { state, guardedBands: pending, experimental: true, saved: null };
     }
     const guardedBands = bandRestrictions(pending, target, matched, before);
     const relaxed = !Object.keys(guardedBands).length;
@@ -528,7 +531,7 @@ export class DriverRouterSession implements RouterSession {
     // both lists explicitly widened in that case, as before.
     const onlyCells = matched && relaxed &&
       (pending || (state.cellLock && target.lte === "all" && target.nr === "all"));
-    const releasedBands: GuardedBands = {};
+    const releasedBands = pending ? delayedReleases(previous, before) : {};
     // The first complete form is one change. Only a separate, later
     // release can retire part of its pre-lock settings.
     if (matched && pending) {
@@ -561,7 +564,7 @@ export class DriverRouterSession implements RouterSession {
         const edited = recordDriverEdit(previous, guarded, write.check, observedRelease);
         return { state: edited ?? previous, experimental: true, unchanged: true, ...(edited ? { previousChanged: true } : {}) };
       }
-      const changes = cellLockChanges(write.check, previous, guarded, state.cellLock!.rat);
+      const changes = cellLockChanges(write.check, previous, guarded, state.cellLock!.rat, this.#session.singleCellSlot);
       Object.assign(state, cellReadback(write.check, previous));
       if (!changes.previousChanged && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {
         state.separateBandLock = true;
@@ -695,6 +698,15 @@ export class DriverRouterSession implements RouterSession {
       // A transport failure is not an empty set of locks. Defer until a fresh reading.
       const current = await this.#session.lockState();
       restore.recheck(current, "single-radio");
+      if (saved) {
+        const released = delayedReleases(watched, current);
+        if (released.lte) saved.lte = "all";
+        if (released.nr) {
+          saved.nr = null;
+          delete saved.nrNsa;
+        }
+        if (released.networkMode) saved.networkMode = null;
+      }
       const verifyOutcome = () => verifyRollbackReadback(write.check, current.supportedNrNsa !== undefined);
       let target = saved;
       try {
@@ -932,6 +944,19 @@ function bandRestrictions(prior: GuardedBands | undefined, target: DriverBandLoc
     } else if (!unchanged[key]) remaining[key] = true;
   }
   return remaining;
+}
+
+/** A later release may only become readable at the deadline. Keep
+ * that selection open without losing the other half of the rollback. */
+function delayedReleases(lock: PersistedLockState, current: DriverLockState | null): GuardedBands {
+  const pending = lock.bandReadback?.unconfirmed?.releases;
+  const released: GuardedBands = {};
+  if (!pending || !current) return released;
+  if (pending.lte && sameBands("all", current.lteBands, current.supportedLte)) released.lte = true;
+  if (pending.nr && sameBands("all", current.nrBands, current.supportedNr) &&
+      (current.nrNsaBands === undefined || sameBands("all", current.nrNsaBands, current.supportedNrNsa))) released.nr = true;
+  if (pending.networkMode && current.networkMode === "auto") released.networkMode = true;
+  return released;
 }
 
 /** Independent forms can skip fields a previous step already restored. A

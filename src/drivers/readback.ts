@@ -272,7 +272,7 @@ const selections = ["lteBands", "nrBands", "nrNsaBands"] as const;
  * its original and requested values remain possible until read again. */
 function completeEvidence(
   next: BandEvidence, after: DriverLockState | undefined, previous: PersistedLockState,
-  before?: DriverLockState | null, target?: DriverBandLockTarget
+  before?: DriverLockState | null, target?: DriverBandLockTarget, separate = false
 ): void {
   const prior = previous.bandReadback;
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
@@ -294,18 +294,25 @@ function completeEvidence(
       else if (before?.networkMode == null && prior?.unconfirmed?.networkMode) pending.networkMode = prior.unconfirmed.networkMode;
     }
   }
+  const older = prior?.unconfirmed?.releases;
+  const releases = {
+    ...(pending.lteBands === "all" && (separate && !target?.keepLte || older?.lte) ? { lte: true as const } : {}),
+    ...((pending.nrBands === "all" || pending.nrNsaBands === "all") && (separate && target?.nr != null || older?.nr) ? { nr: true as const } : {}),
+    ...(pending.networkMode === "auto" && (separate && target?.networkMode != null || older?.networkMode) ? { networkMode: true as const } : {}),
+  };
+  if (Object.keys(releases).length) pending.releases = releases;
   if (Object.keys(pending).length) next.unconfirmed = pending;
   else delete next.unconfirmed;
 }
 
 export function completeBandReadback(
   check: WriteCheck, state: PersistedLockState, previous: PersistedLockState, before: DriverLockState | null,
-  target: DriverBandLockTarget
+  target: DriverBandLockTarget, separate: boolean
 ): void {
   const after = incomplete.get(check) ?? configuredLocks.get(check);
   if (!state.bandReadback && !before && !previous.bandReadback) return;
   const next = state.bandReadback ??= { lteBands: null, nrBands: null, networkMode: null };
-  completeEvidence(next, after, previous, before, target);
+  completeEvidence(next, after, previous, before, target, separate);
 }
 
 // Module commands identify the fields their readback must confirm even
@@ -405,19 +412,23 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
 }
 
 /** A single-slot modem releases its previous selection when the RAT
- * changes. A dual-slot modem may keep it. Only a positive release can
- * forget a watched side. A different target belongs to the owner. */
+ * changes. A dual-slot modem may keep it until a positive release.
+ * A different target belongs to the owner. */
 export function cellLockChanges(
-  check: WriteCheck, previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], rat: "LTE" | "NR"
+  check: WriteCheck, previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], rat: "LTE" | "NR", singleSlot = false
 ): { previousChanged?: true; clearedCells?: ("LTE" | "NR")[] } {
   const read = configuredLocks.get(check);
-  if (!read || previous.mode === "unlocked") return {};
+  if (previous.mode === "unlocked") return {};
   const other = rat === "NR" ? "LTE" : "NR";
-  const peer = other === "LTE" ? read.lteCell : read.nrCell;
+  const peer = other === "LTE" ? read?.lteCell : read?.nrCell;
   const earlier = [previous.cellLock, guarded?.[other], guarded?.retained, guarded?.retainedPeer]
     .find(c => c?.rat === other);
-  const changes = bandsEdited(previous, read) || (earlier && peer?.locked && comparePeer(earlier, read) === false);
-  return { ...(changes ? { previousChanged: true } : {}), ...(earlier && peer?.locked === false ? { clearedCells: [other] } : {}) };
+  const changes = read && (bandsEdited(previous, read) || (earlier && peer?.locked && comparePeer(earlier, read) === false));
+  // A single-slot replacement never authorizes clearing the old target
+  // as well. Keep the readback requirements for both sides until we
+  // confirm the new target and the old slot's release before recovery.
+  const retired = earlier && (singleSlot || peer?.locked === false);
+  return { ...(changes ? { previousChanged: true } : {}), ...(retired ? { clearedCells: [other] } : {}) };
 }
 
 /** A replacement can be visible even when the next command is ignored or
@@ -551,9 +562,9 @@ export function configuredSpacing(check: WriteCheck): { scsKhz?: number } {
 }
 
 /** A cell lock read back, including the NR tuning fields where the module supplies them. */
-export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null, required?: "pair" | "tuned"): void {
+export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null, required: "pair" | "tuned" | "unreported" = "pair"): void {
   rememberConfiguredBands(check, after);
-  if (required) {
+  if (required !== "unreported") {
     requiredCell.set(check, { side: target.rat === "LTE" ? "lteCell" : "nrCell", tuned: required === "tuned" });
     if (required === "tuned" && "scsKhz" in target && target.scsKhz !== null) requestedSpacing.set(check, target.scsKhz);
   }

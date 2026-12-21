@@ -87,16 +87,24 @@ function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): S
 
 /** Never reimpose a restriction explicitly released while changing
  * another setting. A rejected or incomplete command keeps its baseline. */
-function afterReleases(saved: SavedBandSetting | null, releases: ExperimentalLockChange["releasedBands"]): SavedBandSetting | null {
+function afterReleases(saved: SavedBandSetting | null, releases: ExperimentalLockChange["releasedBands"], active: ExperimentalLockChange["guardedBands"]): SavedBandSetting | null {
   if (!saved || !releases) return saved;
   const next = { ...saved };
   // The combined driver form needs an LTE value even when keeping it.
   if (releases.lte) next.lteMask = "all";
   if (releases.nr) {
-    delete next.nrMask;
-    delete next.nrNsaMask;
+    if (active?.nr) {
+      next.nrMask = "all";
+      if (next.nrNsaMask !== undefined) next.nrNsaMask = "all";
+    } else {
+      delete next.nrMask;
+      delete next.nrNsaMask;
+    }
   }
-  if (releases.networkMode) delete next.networkMode;
+  if (releases.networkMode) {
+    if (active?.networkMode) next.networkMode = "auto";
+    else delete next.networkMode;
+  }
   return next;
 }
 
@@ -456,7 +464,7 @@ export class WanSelfHeal {
       const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore: afterReleases(restore, change.releasedBands), kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: change.guardedBands });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore: afterReleases(restore, change.releasedBands, change.guardedBands), kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: change.guardedBands });
       return;
     }
     if (change.widensOnly) {

@@ -387,6 +387,18 @@ describe("zte-goform: locks", () => {
     assert.deepEqual(parseZteLockState({}), { lteBands: null, nrBands: null, lteCell: null, nrCell: null, networkMode: null, supportedLte: null, supportedNr: null });
   });
 
+  it("keeps an incomplete goform channel separate from an explicit release", () => {
+    const empty = { nr5g_cell_lock: "0,0,0,0", Z5g_lockcell_arfcn: "0" };
+    for (const channel of [undefined, "", "bad"]) {
+      assert.equal(parseZteLockState({ lte_earfcn_lock: channel, lte_pci_lock: "211" }).lteCell, null);
+      assert.equal(parseZteLockState({ ...empty, Z5g_lockcell_arfcn: channel, Z5g_lockcell_pci: "142" }, 2).nrCell, null);
+      assert.equal(parseZteLockState({ ...empty, nr5g_cell_lock: `142,${channel ?? ""},78,30` }, 1).nrCell, null);
+    }
+    assert.deepEqual(parseZteLockState({ lte_earfcn_lock: "0", lte_pci_lock: "0" }).lteCell, { locked: false });
+    assert.deepEqual(parseZteLockState(empty, 2).nrCell, { locked: false });
+    assert.deepEqual(parseZteLockState(empty, 1).nrCell, { locked: false });
+  });
+
   it("reads an MC888's NR cell lock from the fields it locks with", () => {
     // The merged firmware locks with Z5g_lockcell_* (notes library A, its read-back package C names them); the packed field may stay as it was
     const raw = { nr5g_cell_lock: "0,0,0,0", Z5g_lockcell_pci: "142", Z5g_lockcell_arfcn: "650000", Z5g_lockcell_band: "78", Z5g_lockcell_scs: "30" };
