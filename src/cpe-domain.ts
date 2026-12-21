@@ -375,7 +375,10 @@ export interface PersistedLockState {
 }
 
 /** Targets actually requested during a single experimental lock watch. */
-export type GuardedCells = Partial<Record<"LTE" | "NR", NonNullable<PersistedLockState["cellLock"]>>>;
+export type GuardedCells = Partial<Record<"LTE" | "NR", NonNullable<PersistedLockState["cellLock"]>>> & {
+  /** A settled cell carried into a new watch. Compare it, never release it. */
+  retained?: NonNullable<PersistedLockState["cellLock"]>;
+};
 
 export interface BandLockCommand {
   lteBands?: ReadonlyArray<BandInput> | "all";

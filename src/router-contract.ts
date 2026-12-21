@@ -117,6 +117,8 @@ export interface LockOutcome {
   previousChanged?: true;
   /** A later command replaced or released these radios' previous cell locks. */
   clearedCells?: readonly ("LTE" | "NR")[];
+  /** The other radio retained a settled cell from an earlier watch. */
+  retainedCell?: NonNullable<PersistedLockState["cellLock"]>;
   /**
    * The lock went out as an experimental write (a router nobody verified): whoever asked for it, it
    * is watched, and undone if the WAN stays down.

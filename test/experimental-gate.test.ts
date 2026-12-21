@@ -2431,6 +2431,76 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
   }
 
   for (const model of ["H155-381", "H165-383"]) {
+    for (const first of ["NR", "LTE"] as const) {
+      for (const scenario of ["original", "restart", "repeat", "manual channel", "manual band", "mixed"] as const) {
+        it(`preserves a settled ${first} cell when recovering a later cell lock (${model}, ${scenario})`, async () => {
+          const direct = model === "H155-381";
+          const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
+          const fx = fixture({ fetchImpl: cpe.fetchImpl, password: cpe.password });
+          const { scheduler, controls, monitor } = fx.core;
+          let clock = Date.now();
+          const create = () => new WanSelfHeal({ scheduler, controls, monitor, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+            now: () => clock, log: () => undefined, lockProbeFetch: async () => { throw new Error("offline"); } });
+          let heal = create();
+          controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+          const lte = { rat: "LTE", band: 1, arfcn: 300, pci: 211 } as const;
+          const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+          const freq = cpe.settings.lockFreq;
+          try {
+            cpe.settings.netMode.LTEBand = "5";
+            await monitor.identifyDevice();
+            cpe.setConnectionStatus("901");
+            const online = await monitor.refreshTelemetry();
+            assert.ok(online);
+            const prior = await controls.lockCell(first === "NR" ? nr : lte);
+            for (const sec of [1, 61, 121]) {
+              clock = Date.parse(prior.updatedAtIso) + sec * 1000;
+              await heal.ingestTelemetry({ ...online, capturedAtMs: clock });
+            }
+            assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
+            const next = first === "LTE" ? nr : lte;
+            let lock = await controls.lockCell(next);
+            if (scenario === "repeat") lock = await controls.lockCell({ ...next, pci: 77 });
+            const mixed = scenario === "mixed" && (direct || first === "NR");
+            if (mixed) lock = await controls.lockBands(first === "NR" ? { lteBands: [3] } : { nrBands: [41] });
+            const held = first === "NR" ? freq.nr : freq.lte;
+            assert.ok(held);
+            const released = first === "LTE" && !direct;
+            assert.equal(held.mode, released ? 0 : 2);
+            if (scenario === "manual channel") Object.assign(held, { mode: 1, entries: [{ band: next === nr ? 1 : 78, freq: next === nr ? 300 : 650000 }] });
+            if (scenario === "manual band") Object.assign(held, { mode: 3, entries: [{ band: next === nr ? 1 : 78 }] });
+            const expected = structuredClone(held);
+            cpe.setConnectionStatus("902");
+            const offline = await monitor.refreshTelemetry();
+            assert.ok(offline);
+            if (scenario === "restart") {
+              await heal.stop();
+              clock = Date.parse(lock.updatedAtIso) + 60_000;
+              heal = create();
+              heal.start();
+            }
+            const count = posts(cpe).length;
+            for (const sec of [120, 150, 180]) {
+              clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+              await heal.ingestTelemetry({ ...offline, capturedAtMs: clock });
+            }
+            const edited = scenario === "manual channel" || (scenario === "manual band" && !released);
+            assert.equal(posts(cpe).length - count, edited ? 0 : mixed && !direct ? 2 : 1);
+            assert.deepEqual(first === "NR" ? freq.nr : freq.lte, expected);
+            assert.equal((first === "LTE" ? freq.nr : freq.lte)?.mode, edited ? 2 : 0);
+            if (!edited) {
+              assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"));
+              assert.deepEqual(controls.getPersistedLockState().cellLock, released ? null : prior.cellLock);
+              if (!mixed || direct) assert.equal(cpe.settings.netMode.LTEBand, "5");
+              assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
+            }
+          } finally { await heal.stop(); await fx.cleanup(); }
+        });
+      }
+    }
+  }
+
+  for (const model of ["H155-381", "H165-383"]) {
     for (const change of ["own", "before", "after", "reselected", "new cell", "own band"] as const) {
       for (const restart of [false, true]) {
         it(`tracks only cells still owned after consecutive locks (${model}, ${change}, restart ${restart})`, async () => {

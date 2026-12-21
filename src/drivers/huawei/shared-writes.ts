@@ -115,9 +115,9 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     const rat = target.rat === "LTE" ? "NR" : "LTE";
     const other = rat === "NR" ? state.nr : state.lte;
     // A band lock on the same band as the watched cell is a new choice.
-    if (watched?.[rat] && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
+    const prior = watched?.[rat] ?? (watched?.retained?.rat === rat ? watched.retained : undefined);
+    if (prior && other?.mode != null && other.mode !== 1 && other.mode !== 2) return true;
     if (other?.mode === 1 || other?.mode === 2) {
-      const prior = watched?.[rat];
       const entry = other.entries[0];
       if (prior?.rat !== rat || prior.more?.length || other.entries.length !== 1 || !entry ||
           !allBandsAgree(other.allBands, [prior.band]) || prior.band !== entry.band || prior.arfcn !== entry.freq ||

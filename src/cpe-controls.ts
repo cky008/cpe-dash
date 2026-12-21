@@ -88,6 +88,8 @@ export interface ExperimentalLockChange {
   previousChanged?: true;
   /** A later command replaced or released these radios' previous cell locks. */
   clearedCells?: readonly ("LTE" | "NR")[];
+  /** The other radio retained a settled cell from an earlier watch. */
+  retainedCell?: NonNullable<PersistedLockState["cellLock"]>;
 }
 
 /**
@@ -199,7 +201,7 @@ export class CpeControlService {
   }
 
   async lockCell(command: CellLockCommand): Promise<PersistedLockState> {
-    const { state, experimental, previousChanged, clearedCells } = await this.#backend.lockCell(command, (state) => {
+    const { state, experimental, previousChanged, clearedCells, retainedCell } = await this.#backend.lockCell(command, (state) => {
       const params = { rat: state.cellLock?.rat ?? command.rat, band: String(state.cellLock?.band ?? command.band), arfcn: state.cellLock?.arfcn ?? command.arfcn };
       return this.#commitLockState(state, {
         zh: t("zh-CN", "controls.cell_lock_applied", params),
@@ -207,7 +209,7 @@ export class CpeControlService {
       });
     });
     // Watched like a band lock; a cell lock has nothing to write back, so its way back is the unlock
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved: null, cell: true, ...(retainedCell ? { retainedCell } : {}), ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}) });
     return state;
   }
 

@@ -367,16 +367,16 @@ export class HilinkRouterSession implements RouterSession {
 
   /** A cell rollback keeps any band locks. Only a single identified radio
    * can be unlocked on a failed preparatory read. Never expand or repeat a POST. */
-  async #releaseFrequency(write: WriteContext, part: WriteCheck, lockFreq: boolean, lte: boolean, rats: readonly RatName[], guard?: LockFreqGuard): Promise<PersistedLockState> {
+  async #releaseFrequency(write: WriteContext, part: WriteCheck, lockFreq: boolean, lte: boolean, rats: readonly RatName[], guard?: LockFreqGuard, keep?: RatName): Promise<PersistedLockState> {
     const off = lte ? ("all" as const) : ("cells" as const);
     const targets = {
-      ...(rats.includes("LTE") ? { lte: off } : {}),
-      ...(lockFreq && rats.includes("NR") ? { nr: off } : {}),
+      ...(keep !== "LTE" && rats.includes("LTE") ? { lte: off } : {}),
+      ...(keep !== "NR" && lockFreq && rats.includes("NR") ? { nr: off } : {}),
     };
     try {
       return lockFreqStateAfter(await checkedLockFreqBands(this.#session, part, targets, this.#hilinkBands(write), { guard }), targets);
     } catch (err) {
-      if (lte || part.endpoints.length || rats.length !== 1 || !(err instanceof CpeApiError)) throw err;
+      if (keep || lte || part.endpoints.length || rats.length !== 1 || !(err instanceof CpeApiError)) throw err;
       await checkedLockFreqUnlock(this.#session, part, rats, state => {
         guard?.(state);
         if (state && [state.lte, state.nr].some(side => side && (side.mode === 3 || side.mode === null))) throw err;
@@ -569,7 +569,10 @@ export class HilinkRouterSession implements RouterSession {
    * back. LTE bands left alone stay in the lock state as the router reports them after the unlock.
    */
   async #genericUnlock(write: WriteContext, lockFreq: boolean, lte: boolean, rollback: RollbackRequest | null = null, guard?: LockFreqGuard, rats = this.#lockRats): Promise<PersistedLockState> {
-    if (this.#lteOnLockFreq && rats.includes("LTE") && rollback?.currentLock().lteBandPath !== "net-mode") return await this.#releaseFrequency(write, write.check, lockFreq, lte, rats, guard);
+    const retained = rollback?.guardedCells?.retained;
+    if (this.#lteOnLockFreq && rats.includes("LTE") && rollback?.currentLock().lteBandPath !== "net-mode") {
+      return await this.#releaseFrequency(write, write.check, lockFreq, lte, rats, guard, retained?.rat);
+    }
     const parts: WriteCheck[] = [];
     let bands: number[] | "all" = "all";
     let nrBands: number[] = [];
@@ -603,7 +606,8 @@ export class HilinkRouterSession implements RouterSession {
         lockFreqPart = part;
         if (lte) {
           try {
-            await checkedLockFreqUnlock(this.#session, part, rats, guard);
+            if (retained) await this.#releaseFrequency(write, part, true, false, rats, guard, retained.rat);
+            else await checkedLockFreqUnlock(this.#session, part, rats, guard);
             if (rollback && netModeError === null) verifyRollbackReadback(part);
           } catch (error) {
             if (rollback && netModePart?.readback === "match") {
@@ -613,7 +617,7 @@ export class HilinkRouterSession implements RouterSession {
             throw error;
           }
         } else {
-          nrBands = (await this.#releaseFrequency(write, part, true, false, rats, guard)).nrBands;
+          nrBands = (await this.#releaseFrequency(write, part, true, false, rats, guard, retained?.rat)).nrBands;
         }
       }
       if (!netMode || netModeError !== null) {
@@ -633,6 +637,10 @@ export class HilinkRouterSession implements RouterSession {
       }
     } finally {
       mergeWriteChecks(write.check, parts);
+    }
+    if (retained) {
+      return { ...genericLockState(bands, retained.rat === "NR" ? [retained.band] : nrBands),
+        mode: "cell_lock", cellLock: retained, explicitLteMask: true };
     }
     return genericLockState(bands, nrBands);
   }
@@ -682,6 +690,10 @@ export class HilinkRouterSession implements RouterSession {
     const identified = this.#lockRats;
     const rats = [...new Set([...identified, ...required])];
     const guard: LockFreqGuard = state => {
+      const held = request.guardedCells?.retained;
+      if (held && (held.rat === "LTE" ? state?.lte : state?.nr)?.mode == null) {
+        throw new CpeControlValidationError("Cannot confirm the earlier cell on lock-freq. Check the router's lock before trying again.");
+      }
       for (const rat of required) {
         const side = rat === "LTE" ? state?.lte : state?.nr;
         if (side?.mode == null && (state || !identified.includes(rat))) {

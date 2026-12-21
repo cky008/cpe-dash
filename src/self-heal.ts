@@ -423,7 +423,7 @@ export class WanSelfHeal {
       if (!this.#lockWatch) this.#settleRetainedLock(change.lock);
       return;
     }
-    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind);
+    this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind, change.retainedCell);
   }
 
   /**
@@ -774,7 +774,7 @@ export class WanSelfHeal {
     await running;
   }
 
-  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell"): void {
+  #arm(lock: PersistedLockState, appliedMs: number, minWindowMs = 0, restore: SavedBandSetting | null = null, kind?: "band" | "cell", retained?: ExperimentalLockChange["retainedCell"]): void {
     this.#setWatch({
       lockUpdatedAtIso: lock.updatedAtIso,
       armedAtMs: appliedMs,
@@ -785,7 +785,7 @@ export class WanSelfHeal {
       upSinceMs: null,
       retryAtMs: 0,
       failures: 0,
-    }, kind === "cell" ? lock.cellLock : null);
+    }, kind === "cell" ? lock.cellLock : null, undefined, [], retained);
   }
 
   /**
@@ -835,7 +835,7 @@ export class WanSelfHeal {
    * Open, replace or end the lock watch, and record it in state.json at once (it changes once or
    * twice per lock), so a restart picks it up where it was.
    */
-  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null, retainedAt?: string, cleared: ExperimentalLockChange["clearedCells"] = []): void {
+  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null, retainedAt?: string, cleared: ExperimentalLockChange["clearedCells"] = [], retained?: ExperimentalLockChange["retainedCell"]): void {
     this.#resetLockProbe();
     const ended = this.#lockWatch;
     this.#lockWatch = next;
@@ -854,9 +854,11 @@ export class WanSelfHeal {
         ? stored.guardedCells : undefined;
       if (cell || cleared.length) {
         const kept = { ...prior };
+        if (retained) kept.retained = retained;
         for (const rat of cleared) delete kept[rat];
         if (cell) kept[cell.rat] = cell;
-        if (kept.LTE || kept.NR) record.guardedCells = kept;
+        if (kept.retained && (cleared.includes(kept.retained.rat) || kept[kept.retained.rat])) delete kept.retained;
+        if (kept.LTE || kept.NR || kept.retained) record.guardedCells = kept;
       } else if (prior) record.guardedCells = prior;
     }
     if (record === null || sameWatchRecord(stored, record)) return;
