@@ -68,21 +68,21 @@ export function readHistoryPolicy(value: unknown, demo = false): HistoryPolicy {
   return policy;
 }
 
-/** Calendar subtraction clamps March 31 to the last day of February instead of rolling into March. */
-export function monthsBefore(now: number, months: number): number {
+/** Fixed-duration UTC buckets. If the target month is shorter, stay in the
+ * last bucket of its last day instead of repeating that day for each extra date. */
+function monthsBefore(now: number, months: number, step: number): number {
   const date = new Date(now);
-  const day = date.getUTCDate();
-  date.setUTCMonth(date.getUTCMonth() - months + 1, 0);
-  date.setUTCDate(Math.min(day, date.getUTCDate()));
-  return date.getTime();
+  const end = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() - months + 1, 1);
+  date.setUTCMonth(date.getUTCMonth() - months);
+  return Math.floor(Math.min(date.getTime(), end - 1) / step) * step;
 }
 
 export function historyStart(tier: HistoryTier, policy: HistoryPolicy, now: number): number {
   switch (tier) {
     case "fine": return now - policy.fineHours * HOUR;
     case "minute": return now - policy.minuteHours * HOUR;
-    case "hour": return monthsBefore(now, policy.hourMonths);
-    case "day": return monthsBefore(now, policy.dayYears * 12);
+    case "hour": return monthsBefore(now, policy.hourMonths, HOUR);
+    case "day": return monthsBefore(now, policy.dayYears * 12, DAY);
   }
 }
 

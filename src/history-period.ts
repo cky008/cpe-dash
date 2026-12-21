@@ -1,5 +1,5 @@
 import type { GlobalTelemetrySnapshot, RfSignalSnapshot, TerminalHostEntry } from "./cpe-domain.ts";
-import { DAY, HOUR, type HistoryCategory, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
+import { DAY, HOUR, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
 import type { TrafficMeasurement } from "./traffic-measurements.ts";
 import { parseDataLimitBytes } from "./units.ts";
 
@@ -171,8 +171,20 @@ export function forgetCategory(row: HistoryDay, category: HistoryCategory): void
   }
 }
 
+/** Calendar summaries expire by the daemon's local day. Carry elapsed time
+ * since local midnight through a DST fold and clamp to the final target bucket. */
+export function localMonthsBefore(now: number, months: number): number {
+  const date = new Date(now);
+  const year = date.getFullYear(), month = date.getMonth() - months, day = date.getDate();
+  const last = new Date(year, month + 1, 0).getDate();
+  if (day > last) return new Date(year, month + 1, 1).getTime() - 1;
+  const start = new Date(year, month, day).getTime();
+  const end = new Date(year, month, day + 1).getTime();
+  return Math.min(start + (now - dayStart(date)), end - 1);
+}
+
 export function journalStart(tier: JournalTier, policy: HistoryPolicy, now: number): number {
-  return unitStart(tier, monthsBefore(now, tier === "usageHour" ? policy.hourMonths : policy.dayYears * 12));
+  return unitStart(tier, localMonthsBefore(now, tier === "usageHour" ? policy.hourMonths : policy.dayYears * 12));
 }
 
 export function track(prev: Extremes | undefined, value: number, time: number): Extremes {

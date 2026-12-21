@@ -1,8 +1,8 @@
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
-import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy, monthsBefore } from "./history-retention.ts";
+import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
 import {
   JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
-  journalStart, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
+  journalStart, localMonthsBefore, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
 import { recoverDay } from "./history-recovery.ts";
@@ -140,8 +140,8 @@ export class HistoryJournal {
   }
 
   #prune(now: number, next = this.#policy, forget: readonly HistoryCategory[] = []): void {
-    const devices = monthsBefore(now, Math.min(this.#policy.deviceMonths, next.deviceMonths));
-    const cells = monthsBefore(now, Math.min(this.#policy.cellMonths, next.cellMonths));
+    const devices = localMonthsBefore(now, Math.min(this.#policy.deviceMonths, next.deviceMonths));
+    const cells = localMonthsBefore(now, Math.min(this.#policy.cellMonths, next.cellMonths));
     for (const tier of tiers) {
       const oldest = Math.max(journalStart(tier, this.#policy, now), journalStart(tier, next, now));
       const deviceStart = unitStart(tier, devices);
@@ -169,7 +169,7 @@ export class HistoryJournal {
     target.#policy = this.#policy;
     for (const tier of tiers) {
       const oldest = Math.max(journalStart(tier, this.#policy, now), journalStart(tier, next, now));
-      const privateRows = Math.max(...[this.#policy, next].map(p => unitStart(tier, monthsBefore(now, Math.min(p.deviceMonths, p.cellMonths)))));
+      const privateRows = Math.max(...[this.#policy, next].map(p => unitStart(tier, localMonthsBefore(now, Math.min(p.deviceMonths, p.cellMonths)))));
       for (const [at, block] of this.#blocks[tier]) {
         if (at + JOURNAL_SHARD[tier] <= oldest) continue;
         if (!forget.length && at >= Math.max(oldest, privateRows)) target.#blocks[tier].set(at, block);
@@ -186,8 +186,8 @@ export class HistoryJournal {
     this.#prune(now);
     for (const tier of tiers) {
       const oldest = journalStart(tier, next, now);
-      const devices = unitStart(tier, monthsBefore(now, next.deviceMonths));
-      const cells = unitStart(tier, monthsBefore(now, next.cellMonths));
+      const devices = unitStart(tier, localMonthsBefore(now, next.deviceMonths));
+      const cells = unitStart(tier, localMonthsBefore(now, next.cellMonths));
       for (const b of this.#blocks[tier].values()) for (const r of b.rows.values()) {
         const t = r.epochMs;
         if (empty(r)) continue;

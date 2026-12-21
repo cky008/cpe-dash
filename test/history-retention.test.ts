@@ -24,11 +24,25 @@ describe("history policy", () => {
     assert.ok(HISTORY_CATEGORIES.every(key => defaults.categories[key]));
     assert.equal(initialHistory(48).minuteHours, 48);
     assert.equal(initialHistory(100000).minuteHours, historyLimits(false).minuteHours);
-    assert.equal(historyStart("hour", defaults, Date.UTC(2025, 2, 31, 9)), Date.UTC(2024, 1, 29, 9));
+    assert.equal(historyStart("hour", defaults, Date.UTC(2025, 2, 31, 9)), Date.UTC(2024, 1, 29, 23));
     assert.equal(historyStart("day", defaults, Date.UTC(2024, 1, 29)), Date.UTC(2019, 1, 28));
     assert.ok(historyPreset("compact").hourMonths < 12);
     assert.ok(historyPreset("detailed").hourMonths > defaults.hourMonths);
   });
+  it("never moves an expiry boundary backwards at month end or on leap day", () => {
+    const compact = historyPreset("compact");
+    for (const tier of ["hour", "day"] as const) {
+      for (const time of [Date.UTC(2026, 2, 28), Date.UTC(2024, 1, 28), Date.UTC(2025, 6, 30)]) {
+        let start = historyStart(tier, compact, time);
+        for (let n = 1; n <= 120; n++) {
+          const next = historyStart(tier, compact, time + n * HOUR);
+          assert.ok(next >= start, tier + " cutoff regressed");
+          start = next;
+        }
+      }
+    }
+  });
+
   it("bounds disk, memory and the offline demo, rejects malformed switches and estimates each change", () => {
     const standard = policy();
     for (const demo of [false, true]) {

@@ -222,6 +222,42 @@ describe("calendar history from observed samples", () => {
     assert.doesNotMatch(JSON.stringify(journal.snapshot(T + 10_000)), /test-modem/);
   });
 
+  it("keeps expiry monotone through short months, including local days and an encrypted restart", async () => {
+    const zone = process.env["TZ"];
+    try {
+      for (const tz of ["UTC", "Asia/Shanghai", "Europe/Dublin"]) {
+        process.env["TZ"] = tz;
+        const ring = new TimeSeriesRingBuffer();
+        const at = new Date(2026, 1, 28, 12).getTime();
+        ring.configure(historyPreset("compact"), at);
+        ring.recordTelemetry(sample(at));
+        ring.journal.topology(hosts(at, [desk]));
+        const query = (source: TimeSeriesRingBuffer, nowMs: number) => source.query({
+          preset: "custom", nowMs, fromMs: at - HOUR, toMs: at + HOUR - 1, bucketMs: HOUR,
+        }).points.length;
+        const before = Date.UTC(2026, 2, 28, 23, 59);
+        assert.equal(query(ring, before), 0);
+        const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-calendar-"), "timeseries.json"),
+          cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+        await store.saveSeries(ring, before);
+        const restored = new TimeSeriesRingBuffer();
+        store.restoreSeries(restored, null);
+        const endOfMarch = new Date(2026, 2, 31, 23, 59).getTime();
+        for (let now = before + 60_000; now <= endOfMarch; now += HOUR) {
+          for (const source of [ring, restored]) {
+            assert.equal(query(source, now), 0, tz);
+            assert.equal(source.counts(now).hour, 0, tz);
+            assert.equal(source.journal.hours(now).length, 0, tz);
+            assert.equal(source.journal.days(now)[0]?.clients?.length, 1, tz);
+          }
+        }
+        const next = new Date(2026, 3, 1).getTime();
+        assert.equal(ring.journal.days(next)[0]?.clients, undefined);
+        assert.deepEqual(restored.journal.days(next), ring.journal.days(next));
+      }
+    } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+  });
+
   it("keeps local hour labels without counting duplicate dates or inventing a first sighting after changing time zone", async () => {
     const zone = process.env["TZ"];
     try {
