@@ -30,7 +30,11 @@ If the pencil is missing, see **Settings → Device → Device nicknames**. Rena
 
 ## Reserve an IP address
 
-In **Connected devices**, choose **Reserve IP** under a device name. Check the device and its current IPv4 address before confirming. After you confirm, FengSui checks the router, the reservation table and the device’s current address again. If anything has changed, refresh before trying again. Otherwise the router reserves the address for this device. The device may need to renew its lease or reconnect. To undo the change, open **LAN & security → DHCP** at the top of the card and choose **Remove reservation**. The panel also shows the address pool, lease time and DNS servers.
+In **Connected devices**, choose **Reserve IP** under a device name. Keep the current IPv4 address or type another available address on the same subnet. When addresses are hidden, type a new one directly or use the eye button to check the full address. The gateway, network address, broadcast address and addresses already in use are unavailable.
+
+Check the device number, current address and proposed reservation before confirming. FengSui checks the router, DHCP table, online devices and address conflicts again. If the device has moved to another address, refresh the device list and select it again. The machine running FengSui and the device you're using to make the change must keep their current addresses.
+
+A new address may take effect only after the device renews its lease or reconnects. To change it again, reopen **Reserve IP** or select **Edit** beside a reserved online device under **LAN & security → DHCP**. Choose **Remove reservation** to undo a reservation. The panel also shows the address pool, lease time and DNS servers.
 
 This option is available on some HiLink routers. Changes require a complete reservation table and device list. The H168-383 still needs an attended check.
 

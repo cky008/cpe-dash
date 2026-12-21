@@ -64,7 +64,10 @@ export interface LanResult {
   verified: boolean;
 }
 
-export type ReservationChange = { expectedIp?: string; revision?: string } & ({ action: "reserve"; macAddress: string; ipAddress: string; name?: string } | { action: "remove"; macAddress: string });
+export type ReservationChange = { expectedIp?: string; revision?: string } & (
+  { action: "reserve"; macAddress: string; ipAddress: string; name?: string; currentIp?: string } |
+  { action: "remove"; macAddress: string }
+);
 export const MAX_RESERVATIONS = 32;
 
 export { ipNumber, isHostIp };
@@ -89,12 +92,18 @@ export function readReservation(args: Fields): ReservationChange {
     ...(expectedIp === undefined ? {} : { expectedIp }),
     ...(args["revision"] === undefined ? {} : { revision: readRevision(args) }),
   };
+  // An explicit source lease is meaningful only on the router whose
+  // reservation table the caller reviewed. Preserve unversioned API behavior.
+  const currentIp = args["currentIp"] === undefined ? undefined : requiredString(args, "currentIp", 15);
+  if (currentIp !== undefined && (action !== "reserve" || !checked.revision || !isHostIp(currentIp))) {
+    throw new CpeControlValidationError("Check the current device address and DHCP revision");
+  }
   if (action === "remove") return { action, macAddress, ...checked };
   const ipAddress = requiredString(args, "ipAddress", 15);
   if (!isHostIp(ipAddress)) throw new CpeControlValidationError("Enter a host IPv4 address");
   const name = optionalString(args, "name", 64)?.trim();
   if (name && /[\u0000-\u001f\u007f]/u.test(name)) throw new CpeControlValidationError("Invalid reservation name");
-  return { action, macAddress, ipAddress, ...checked, ...(name === undefined ? {} : { name }) };
+  return { action, macAddress, ipAddress, ...checked, ...(currentIp ? { currentIp } : {}), ...(name === undefined ? {} : { name }) };
 }
 
 export function sameReservations(a: Reservation[], b: Reservation[]): boolean {

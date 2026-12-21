@@ -1346,6 +1346,54 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("checks a custom reservation against the original lease, fresh neighbors, protected hosts and stale edits", async () => {
+    let hosts = ACCESS_HOSTS;
+    const { stack, cpe, base, close } = await startAccessStack({}, true, p => p === "/api/system/HostInfo" ? { body: hosts } : undefined);
+    try {
+      const macAddress = "00:00:5E:00:53:03", currentIp = "192.168.8.30";
+      const post = (body: Record<string, unknown>) => fetch(base + "/api/control/dhcp-reservation", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ action: "reserve", macAddress, currentIp, ipAddress: "192.168.8.85", expectedIp: "", confirm: true, ...body }),
+      });
+      const read = async () => {
+        const settings = await stack.monitor.readLanSettings("dhcp");
+        assert.ok(settings?.section === "dhcp");
+        return settings.revision;
+      };
+      const revision = await read();
+      const session = cpe.stats.challengeCalls;
+      for (const raw of ["", "invalid", "192.168.8.500", null]) assert.equal((await post({ revision, currentIp: raw })).status, 400);
+      assert.equal(cpe.stats.challengeCalls, session);
+      for (const ipAddress of ["192.168.8.1", "192.168.8.0", "192.168.8.255", "192.168.9.9", "192.168.8.10"]) {
+        assert.equal((await post({ revision, ipAddress })).status, 400);
+      }
+      assert.equal((await post({ revision, macAddress: "00:00:5E:00:53:01", currentIp: "192.168.8.10" })).status, 400);
+      hosts = hosts.replace(currentIp, "192.168.8.31");
+      assert.equal((await post({ revision })).status, 400);
+      for (const [mac, ip] of [["04", currentIp], ["03", "192.168.8.31"], ["04", "192.168.8.85"]]) {
+        hosts = JSON.stringify([...(JSON.parse(ACCESS_HOSTS) as object[]),
+          { MACAddress: "00:00:5E:00:53:" + mac, IPAddress: ip, Active: true, InterfaceType: "Wireless" }]);
+        assert.equal((await post({ revision })).status, 400);
+      }
+      hosts = ACCESS_HOSTS;
+      assert.equal(cpe.stats.writes.length, 0);
+      const answer = await post({ revision, name: "Study" });
+      assert.equal(answer.status, 200);
+      const text = await answer.text();
+      assert.match(text, /"verified":true/);
+      assert.doesNotMatch(text, /Study|192\.168\.8\.(?:30|85)|00:00:5E:00:53:03/);
+      assert.equal(cpe.stats.writes.length, 1);
+      const expectedIp = "192.168.8.85", ipAddress = "192.168.8.86";
+      assert.deepEqual(cpe.router.reservations, [{ HostHw: macAddress, HostIp: expectedIp, hostname: "Study" }]);
+      assert.equal((await post({ revision, expectedIp, ipAddress })).status, 400);
+      const next = await read();
+      assert.equal((await post({ revision: next, ipAddress })).status, 400);
+      assert.equal((await post({ revision: next, expectedIp, ipAddress })).status, 200);
+      assert.deepEqual(cpe.router.reservations, [{ HostHw: macAddress, HostIp: ipAddress, hostname: "Study" }]);
+      assert.equal(cpe.stats.writes.length, 2);
+    } finally { await close(); }
+  });
+
   it("ties a DHCP confirmation to the selected router, online lease and table, even on a masked API", async () => {
     let hosts = ACCESS_HOSTS;
     const { stack, cpe, base, close } = await startAccessStack({}, true, p => p === "/api/system/HostInfo" ? { body: hosts } : undefined);

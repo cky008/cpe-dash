@@ -389,6 +389,72 @@ describe("local network and access control in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("enters a different DHCP address, masks it on blur and edits the pending reservation before renewal", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, { ...PHONE, width: 320, height: 720 });
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
+      await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
+      await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
+      const field = "document.querySelector('#lanDialog input[name=reservedIp]')";
+      const button = "#lanDialog [data-action=reserve]";
+      const eye = "#lanDialog button[aria-pressed]:not([data-action])";
+      await page.waitUntil(field, "editable IPv4 address", 4000);
+      assert.equal(await page.evaluate(field + ".value"), "");
+      assert.match(await page.evaluate<string>(field + ".placeholder"), /\*/);
+      const enter = (value: string) => page.evaluate(`(() => {
+        const input = ${field}; input.focus(); input.value = ${literal(value)};
+        input.dispatchEvent(new Event('input')); input.blur(); return true;
+      })()`);
+      for (const bad of ["", "invalid", "192.168.8.1", "192.168.8.255", "192.168.7.44", "192.168.8.33"]) {
+        await enter(bad);
+        assert.equal(await page.evaluate(`document.querySelector('${button}').disabled`), true, bad);
+        assert.equal(await page.evaluate(field + ".getAttribute('aria-invalid')"), "true");
+      }
+      await enter("192.168.8.85");
+      assert.equal(await page.evaluate(field + ".value"), "");
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click(eye);
+      assert.equal(await page.evaluate(field + ".value"), "192.168.8.85");
+      await page.click(button);
+      await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
+      const message = () => page.evaluate<string>("document.getElementById('confirmBody').innerText");
+      for (const address of ["192.168.8.21", "192.168.8.85"]) assert.ok((await message()).includes(address));
+      await page.click("#confirmCancel");
+      assert.equal(cpe.router.reservations.length, 0);
+      await page.click(eye);
+      await page.click(button);
+      await page.waitUntil(isOpen("confirmDialog"), "masked confirmation");
+      assert.doesNotMatch(await message(), /192\.168\.8\.(?:21|85)/);
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=release]')", "reserved");
+      assert.equal(cpe.router.reservations[0]?.HostIp, "192.168.8.85");
+      await closeDialogs(page);
+      await page.waitUntil("!document.querySelector('#lanDialog')", "previous drawer closed");
+      await page.click("#topologyCard [data-action=lan]");
+      const edit = "#lanDialog [data-action=edit-reservation]";
+      await page.waitUntil(`document.querySelector('${edit}')`, "change the still pending address");
+      await page.click(edit);
+      await page.click(eye);
+      assert.equal(await page.evaluate(field + ".value"), "192.168.8.85");
+      assert.equal(await page.evaluate(`document.querySelector('${button}').disabled`), true);
+      await page.evaluate(field + ".focus(); true");
+      await page.click(eye);
+      assert.equal(await page.evaluate(field + ".value"), "");
+      await page.click(eye);
+      await enter("192.168.8.87");
+      await page.click(button);
+      await page.waitUntil(isOpen("confirmDialog"), "replacement");
+      for (const address of ["192.168.8.21", "192.168.8.85", "192.168.8.87"]) assert.ok((await message()).includes(address));
+      await page.click("#confirmOk");
+      await until(() => cpe.router.reservations[0]?.HostIp === "192.168.8.87", "reservation updated before renewing");
+      assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 2);
+      assert.equal(await sidewaysOverflow(page), 0);
+    } finally { await d.close(); }
+  });
+
   it("reserves the address of a connected device, shows its lease and releases it after confirmation", async () => {
     const d = await world({ scenario: "security" });
     try {

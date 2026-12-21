@@ -80,9 +80,10 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
     const { ipAddress, macAddress } = change;
     const peer = canonicalAddress(ctx.requesterIp ?? "");
     const owner = onlineHost(hosts, ipAddress);
-    // A console selection is a request to reserve the address this device has now.
-    // The API also supports a hand-entered address for a device that is offline.
-    if (change.revision !== undefined && (!owner || normalizeMac(owner.macAddress) !== macAddress)) {
+    // A console edit binds the device to its original lease, independently
+    // of the new address. Older revision-bound clients reserve the lease itself.
+    const source = change.currentIp === undefined ? owner : onlineHost(hosts, change.currentIp);
+    if (change.revision !== undefined && (!source || normalizeMac(source.macAddress) !== macAddress)) {
       throw new CpeControlValidationError("The device at this address changed. Refresh the connected devices and confirm again.");
     }
     const protectedDevice = guard.protectedDevices.some(d => d.macAddress === macAddress);

@@ -20,12 +20,12 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - Edit SIP ALG on compatible HiLink routers after checking the uplink, with a separate confirmation and read-back.
 - Read recent router logs on demand on supported HiLink models. Privacy mode hides whole lines and FengSui does not store them.
 - View up to a year of signal, speed and temperature in the dashboard. Select exact dates for longer ranges. The API and MCP also accept 7d, 30d and 1y and still return at most 1,440 points.
-- On supported HiLink routers, reserve a connected device’s IPv4 address and view the DHCP pool, lease and DNS. The H168-383 still needs an attended check.
+- On supported HiLink routers, reserve the current or another available IPv4 address for a connected device, change it before renewal and view the DHCP pool, lease and DNS. The H168-383 still needs an attended check.
 - On HiLink routers that report the feature, use **Block internet** to manage wired and wireless devices. The firewall list keeps LAN access available. For a wireless device you can also block Wi-Fi in the same confirmation. Each list keeps its own mode. Separate labels show which restrictions apply. Switches, local encrypted labels and history, and separate REST and MCP controls are included. Try it on the fictional HiLink Lab demo. H168-383 support awaits an attended check.
 
 ### Changed
 
-- The console and online demo gzip limits are now 280 KiB and 592 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
+- The console and online demo gzip limits are now 284 KiB and 592 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
 - History now uses encrypted time ranges. A save replaces only changed parts. Back up before upgrading. Backup, restore, doctor and rekey include the indexed parts.
 - **The Wi-Fi list now only offers Wi-Fi devices.** "Choose from connected devices" in Access control lists wireless devices only (Wi-Fi 7 multi-link devices included). A typed MAC that belongs to a known wired device is not added; the panel says the Wi-Fi list cannot keep it out and where its internet can be cut instead. A wired device already on the list is marked "Wired: this list has no effect on it".
 - **Devices on a Mesh node's Wi-Fi are marked.** The H168-383 reports a device on the Wi-Fi of a Mesh node behind one of its LAN ports. FengSui still lists it as a Wi-Fi device, marks it "via a Mesh node", and its Block confirmation says that whether the router's Wi-Fi list reaches it has not been checked yet.

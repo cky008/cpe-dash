@@ -18,6 +18,19 @@ const row = "<Host><ID>1</ID><HostHw>" + mac.toLowerCase() + "</HostHw><hostname
 const list = (body: string) => "<response><Hosts>" + body + "</Hosts></response>";
 
 describe("DHCP settings and reservations", () => {
+  it("keeps a revision-bound device address separate from a chosen DHCP address", () => {
+    const macAddress = "02:00:5E:00:00:01", revision = "a".repeat(64);
+    const input = { action: "reserve", macAddress, ipAddress: "192.0.2.35", currentIp: "192.0.2.23", revision };
+    assert.deepEqual(readReservation(input), input);
+    for (const currentIp of ["", "not an address", "192.0.2.256", "2001:db8::1", null, []]) {
+      assert.throws(() => readReservation({ ...input, currentIp }));
+    }
+    assert.throws(() => readReservation({ ...input, revision: undefined }));
+    assert.throws(() => readReservation({ ...input, action: "remove" }));
+    const legacy = { action: "reserve", macAddress, ipAddress: "192.0.2.35" };
+    assert.deepEqual(readReservation(legacy), legacy);
+  });
+
   it("reads just the pool, lease and DNS and keeps an absent or malformed pool unknown", () => {
     const xml = "<response><DhcpIPAddress>192.0.2.1</DhcpIPAddress><DhcpLanNetmask>255.255.255.0</DhcpLanNetmask>" +
       "<DhcpStatus>1</DhcpStatus><DhcpStartIPAddress>192.0.2.10</DhcpStartIPAddress><DhcpEndIPAddress>192.0.2.99</DhcpEndIPAddress>" +

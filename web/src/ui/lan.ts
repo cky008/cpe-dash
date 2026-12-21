@@ -1,6 +1,6 @@
 import type { SipSettings } from "../../../src/network-rules.ts";
 import type { LanChangeResponse, TerminalHostEntry, WriteFeature } from "../../../src/api-contract.ts";
-import type { DhcpSettings, LanSection, LanSettings, UpnpMappings, ReservationChange } from "../../../src/lan-settings.ts";
+import { type DhcpSettings, type LanSection, type LanSettings, type UpnpMappings, onLan } from "../../../src/lan-settings.ts";
 import { normalizeMac } from "../../../src/access-state.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
@@ -21,6 +21,8 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   let state: LanSettings | null | undefined;
   // Rerendering labels or privacy masks keeps the local table and its original revision.
   let drafts = freshDrafts();
+  let selected = host;
+  let reservedIp: string | undefined;
   function freshDrafts(): LanPanel["drafts"] { return { ip: {}, domain: {}, port: {} }; }
   let error = "";
   let busy = false;
@@ -43,6 +45,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   const read = async () => {
     const current = ++request;
     drafts = freshDrafts();
+    reservedIp = undefined;
     state = undefined;
     error = "";
     render();
@@ -69,6 +72,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
     }
     drafts = freshDrafts();
+    reservedIp = undefined;
     state = result.settings;
     render();
   };
@@ -83,34 +87,81 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
         kv("DNS", pool.dns.length ? h("span", null, ...pool.dns.map(dns => h("span", { class: "block" }, ip(dns)))) : DASH));
       if (!pool.enabled) rows.append(note(t("lan.off")));
     }
-    const change = (input: ReservationChange, address: string, name: string, replacing = false) => {
-      const reserve = input.action === "reserve";
-      const label = t(reserve ? "lan.reserve" : "lan.release");
-      return action(reserve ? "reserve" : "release", label, () => {
-        const mask = ctx.privacy.isMasked("topology");
-        const body = [deviceLabel(ctx, name, input.macAddress), displayValue("ip", address, mask)];
-        if (replacing) body.push(t("lan.old"));
-        body.push(t("lan.renew"));
-        return write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({ ...input, revision, confirm: true }));
-      }, reserve ? "btn-primary" : "btn-ghost text-error");
-    };
-    const macAddress = host && normalizeMac(host.macAddress);
+    const device = selected;
+    const macAddress = device && normalizeMac(device.macAddress);
     const old = reservations?.find(e => e.macAddress === macAddress);
-    if (host && macAddress && editable && pool.enabled && old?.ipAddress !== host.ipv4Address) {
-      const ipAddress = host.ipv4Address;
-      rows.append(h("div", { class: "flex items-center gap-2 py-2" },
-        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "truncate font-medium" }, visibleDeviceName(ctx, host.displayName) || t("topo.unnamed")), ip(ipAddress)),
-        change({ action: "reserve", macAddress, ipAddress, expectedIp: old?.ipAddress ?? "" }, ipAddress, host.displayName, !!old)));
+    const masked = ctx.privacy.isMasked("topology");
+    const address = (value: string) => displayValue("ip", value, masked);
+    if (device && macAddress && pool?.enabled && reservations && editable) {
+      const currentIp = device.ipv4Address;
+      reservedIp ??= old?.ipAddress ?? currentIp;
+      const field = h("input", { class: "input input-sm min-w-0 w-full num", data: { focusKey: "reserved-" + masked }, attrs: {
+        type: "text", name: "reservedIp", inputmode: "decimal", autocomplete: "off", spellcheck: "false",
+        "aria-describedby": "fsReservationHint",
+      } });
+      // Keep the address in the draft when the owner masks this drawer.
+      // An empty draft is invalid, never a request to revert to the old lease.
+      const show = () => {
+        field.value = masked ? "" : reservedIp ?? "";
+        field.placeholder = masked && reservedIp ? address(reservedIp) : "IPv4";
+      };
+      const label = t(old ? "lan.changeIp" : "lan.reserve");
+      const save = action("reserve", label, async () => {
+        if (!reservedIp || field.getAttribute("aria-invalid") === "true") return;
+        const ipAddress = reservedIp;
+        const body = [deviceLabel(ctx, device.displayName, macAddress), t("lan.currentIp") + " " + address(currentIp)];
+        if (old) body.push(t("lan.beforeIp") + " " + address(old.ipAddress));
+        body.push(t("lan.targetIp") + " " + address(ipAddress), t("lan.renew"));
+        await write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({
+          action: "reserve", macAddress, ipAddress, currentIp, expectedIp: old?.ipAddress ?? "", revision, confirm: true,
+        }));
+      });
+      const hint = h("p", { class: "text-xs", attrs: { id: "fsReservationHint" } });
+      const validate = () => {
+        const value = reservedIp ?? "";
+        const inUse = reservations.some(r => r.macAddress !== macAddress && r.ipAddress === value) ||
+          ctx.store.state.topology?.hosts.some(h => h.active && h.ipv4Address === value && normalizeMac(h.macAddress) !== macAddress);
+        const invalid = !onLan(value, pool.gateway, pool.netmask) ? "lan.outside" : inUse ? "lan.occupied" : null;
+        save.disabled = invalid !== null || old?.ipAddress === value;
+        field.setAttribute("aria-invalid", String(!!invalid));
+        hint.className = "text-xs " + (invalid ? "text-error" : "muted");
+        hint.textContent = t(invalid ?? (masked ? "lan.maskedIp" : "lan.chooseIp"));
+      };
+      field.addEventListener("input", () => { reservedIp = field.value.trim(); validate(); });
+      field.addEventListener("blur", show);
+      field.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); field.blur(); save.click(); }
+      });
+      show();
+      validate();
+      rows.append(h("div", { class: "space-y-2 bg-base-200/50 rounded-xl p-3" },
+        h("p", { class: "font-medium break-words" }, deviceLabel(ctx, device.displayName, macAddress)),
+        kv(t("lan.currentIp"), ip(currentIp)),
+        h("div", { class: "flex flex-wrap items-end gap-2" },
+          h("label", { class: "flex-1 min-w-32 space-y-1" }, h("span", { class: "text-xs muted" }, t("lan.targetIp")), field),
+          save),
+        hint));
     }
     rows.append(title(t("lan.reservations")));
     if (!pool || !reservations) rows.append(note(t("lan.read")));
     if (!reservations?.length && reservations) rows.append(note(t("lan.empty")));
     for (const r of reservations ?? []) {
-      const name = r.name || ctx.store.state.topology?.hosts.find(h => normalizeMac(h.macAddress) === r.macAddress)?.displayName || "";
-      rows.append(h("div", { class: "flex items-center gap-2 py-2" },
-        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name) || t("topo.unnamed")),
+      const entry = ctx.store.state.topology?.hosts.find(h => normalizeMac(h.macAddress) === r.macAddress && h.active && h.ipv4Address);
+      const name = r.name || entry?.displayName || "";
+      const release = action("release", t("lan.release"), () => write("dhcpReservation", t("lan.release"),
+        [deviceLabel(ctx, name, r.macAddress), address(r.ipAddress), t("lan.renew")],
+        () => ctx.api.dhcpReservation({ action: "remove", macAddress: r.macAddress, expectedIp: r.ipAddress, revision, confirm: true })),
+        "btn-ghost text-error");
+      const edit = entry && pool?.enabled && r.macAddress !== macAddress ? action("edit-reservation", t("lan.edit"), async () => {
+        selected = entry;
+        reservedIp = r.ipAddress;
+        render();
+        dialog.querySelector<HTMLInputElement>("input[name=reservedIp]")?.focus();
+      }, "btn-ghost") : null;
+      rows.append(h("div", { class: "flex flex-wrap items-center gap-2 py-2" },
+        h("div", { class: "flex-1 min-w-32" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name) || t("topo.unnamed")),
           ip(r.ipAddress), h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", r.macAddress, "topology"))),
-        editable ? change({ action: "remove", macAddress: r.macAddress, expectedIp: r.ipAddress }, r.ipAddress, name) : null));
+        editable ? h("div", { class: "flex flex-wrap gap-1" }, edit, release) : null));
     }
     return rows;
   };
