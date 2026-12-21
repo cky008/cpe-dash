@@ -4186,6 +4186,36 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("refuses an older agent confirmation if another tab enables access writes", async () => {
+    const other = await world({ scenario: "security" });
+    try {
+      assert.ok(chrome);
+      await chrome.cdp.send("Browser.grantPermissions", { origin: other.baseUrl, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      await page.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      const { settings, scheduler, agentTest } = other.stack;
+      const agent = settings.createToken({ name: "Example agent", permissions: ["sms-read"], lifetimeDays: 1 }).record;
+      agentTest.noteAgentCall(agent.id);
+      for (const feature of ["firewallMacFilter", "ipFilter", "domainFilter", "dhcpReservation"] as const) {
+        settings.disableWrite("HiLink Lab", feature);
+      }
+      scheduler.device.setDisabledWrites(settings.disabledWrites);
+      await signIn(page, other);
+      await openSettings(page, "Device");
+      await page.click("#settingsDialog [data-agent-test=prompt] .btn-primary");
+      await page.waitUntil(isOpen("confirmDialog"), "pending agent confirmation");
+      assert.ok(!agentTest.status().plan.settings.includes("agentAccessControl"));
+      const previous = settings.behaviourOverrides;
+      settings.enableWrite("HiLink Lab", "firewallMacFilter");
+      scheduler.device.setDisabledWrites(settings.disabledWrites);
+      assert.ok(agentTest.status().plan.settings.includes("agentAccessControl"));
+      await page.click("#confirmOk");
+      await page.waitUntil("!document.getElementById('confirmDialog').open && document.querySelector('#settingsDialog [data-agent-test=prompt] .btn-primary:not(:disabled)') && document.body.textContent.includes('permissions changed')", "review new grants", 3500);
+      assert.equal(settings.agentTest, null);
+      assert.deepEqual(settings.behaviourOverrides, previous);
+      assert.deepEqual(settings.listTokens().find(t => t.id === agent.id)?.permissions, ["sms-read"]);
+    } finally { await page.send("Emulation.setFocusEmulationEnabled", { enabled: false }); await other.close(); }
+  });
+
   it("starts an agent's test with one confirmation, SMS and the agent's token included, copies the prompt, and ends it with one click", async () => {
     const other = await world({ scenario: "unverified" });
     try {
@@ -4249,7 +4279,7 @@ describe("the console in a browser", () => {
   it("puts the reminder in a system notification while the console is in a background tab, and a click on it reads the reminder", async () => {
     const other = await world({ scenario: "unverified" });
     try {
-      other.stack.agentTest.begin({ model: "B535-232" });
+      other.stack.agentTest.begin({ model: "B535-232", revision: other.stack.agentTest.status().plan.revision });
       await signIn(page, other);
       // A tab in the background whose notifications are allowed: stand-ins record what the page shows
       await page.evaluate(`(() => {

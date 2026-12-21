@@ -55,12 +55,17 @@ describe("the AI agent test over the console's API", () => {
       const asToken = await post("/api/console/agent-test", { action: "start", model: MODEL }, bearer(TOKEN));
       assert.deepEqual([asToken.status, ((await asToken.json()) as { errorCode: string }).errorCode], [403, "CONSOLE_ONLY"]);
       for (const body of [{}, { action: "go" }, { action: "start" }, { action: "start", model: "H168-383" }, { action: "start", model: MODEL, tokenId: "nope" }, { action: "start", model: MODEL, sms: "yes" }, { action: "ack", alertId: 7 }]) {
-        const refused = await post("/api/console/agent-test", body);
+        const refused = await post("/api/console/agent-test", { revision: plan.revision, ...body });
         assert.deepEqual([refused.status, ((await refused.json()) as { errorCode: string }).errorCode], [400, "VALIDATION_ERROR"], JSON.stringify(body));
       }
       assert.equal((await view()).agentTest.current, null, "nothing changed");
 
-      const started = await post("/api/console/agent-test", { action: "start", model: MODEL.toLowerCase(), tokenId: minted.record.id, sms: true });
+      for (const revision of [undefined, before.agentTest.plan.revision]) {
+        const stale = await post("/api/console/agent-test", { action: "start", model: MODEL, revision, tokenId: minted.record.id });
+        assert.deepEqual([stale.status, ((await stale.json()) as { errorCode: string }).errorCode], [409, "AGENT_TEST_PLAN_CHANGED"]);
+        assert.equal((await view()).agentTest.current, null);
+      }
+      const started = await post("/api/console/agent-test", { action: "start", revision: plan.revision, model: MODEL.toLowerCase(), tokenId: minted.record.id, sms: true });
       assert.equal(started.status, 200);
       const on = (await started.json()) as AgentTestResponse;
       assert.deepEqual(on.agentTest.current?.settings, ["agentExperimental", "agentWrites", "agentSms", "agentSmsSendPolicy"]);

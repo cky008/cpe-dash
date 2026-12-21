@@ -116,6 +116,7 @@ export interface ApiErrorEnvelope {
     | "CONNECTION_CHANGED"       // 409: 这项写入在队列里等待期间，路由器连接换成了另一台路由器（控制台保存了另一个地址或另一个品牌的连接）：它的入参是按原来那台检查的，也是发给原来那台的，所以两台都不发，不建会话（附 messageZh；同一个地址只改凭据不受影响，写入先在自己的会话里确认型号）
     | "DEVICE_NOT_IDENTIFIED"    // 409: 本次运行还没见过路由器的型号，写操作在自己的会话里也没读到它（华为读 device/information，其他品牌由驱动识别；接口里不报告型号的品牌按品牌事实里的名字，不会遇到），没有写入（见 2.10）
     | "EXPERIMENTAL_UNAVAILABLE" // 409: 这项写入在这台路由器上没有开关可关可开（已验证型号、烽燧没有实现、路由器不具备条件、还没识别型号；附 state，见 2.11）
+    | "AGENT_TEST_PLAN_CHANGED"  // 409: 测试设置或令牌权限已变，刷新后重新确认
     | "AGENT_TEST_UNAVAILABLE"   // 409: 这台路由器没有可供 AI 智能体测试的实验性写入（已验证型号、还没识别型号，或测试覆盖的写入它都没有、都被关闭了），一键测试不能开始（见 2.12）
     | "ALREADY_SET_UP"           // 409: 控制台密码已设定后再调用 /api/setup/login
     | "WRONG_PASSWORD"           // 403: 修改密码时当前密码不正确；免登录进来的会话修改登录方式时没给对控制台密码
@@ -950,12 +951,12 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 - **哪个令牌**：守护进程记下本次运行里每个令牌最后一次调用 `/mcp` 的时间（只在内存里）。最近调用过的令牌就是智能体的：它缺测试要的权限时控制台默认选它；没人调用过时，只有一个令牌缺权限就默认选它，有多个就不替主人猜（`suggestedTokenId: null`）。智能体的令牌什么都不缺，或所有令牌都不缺，就不需要选（`tokenNeeded: false`）。`plan.tokens[].missing` 按含短信的整套测试列出缺的权限，开始时只加这次需要的（不测短信就只加 `control`）。
 - **记录**：加密的 `settings.json` 的 `agentTest`：开始时间、是否包含短信（`sms`）、改过的每个设置和它之前在控制台的值（`null` 表示跟随 `.env`）、每个令牌加了哪些权限、最后一次测试调用、提醒时间与提醒的告警 ID、主人看过提醒的时间。再次开始只补上还没打开的（同一个令牌的权限合并），并重新开始计时。旧版本存下的记录还带有它当时打开的写入（`features`），读入时忽略。
 - **结束**（`end`）：只恢复测试打开、并且**还保持测试留下的样子**的：设置还是测试设的值才改回之前的值，令牌只收回测试加的、现在还在的权限；然后删除记录。实验性写入保持原样：开着的还开着，主人关掉的还关着。测试打开的东西都被主人改回去之后，下一次检查自动删除记录（审计 `ended: nothing it turned on is still on`，渠道 `system`）。有写入没通过时，控制台和提示词建议主人把那一项关掉。
-- **提醒**：每分钟检查一次。还有东西开着时，智能体最后一次测试调用（`AGENT_TEST_TOOLS`：`get_device_report`、`probe_router_endpoints`、`set_experimental_write`、`get_cellular_settings` 和测试覆盖的每个写工具，任何令牌，被拒绝的也算）或开始之后 **3 小时**发出 `AGENT_TEST_STILL_ON`（warning，进告警历史、SSE、按 `ALERT_NOTIFY_MIN_SEVERITY` 推送 Telegram 与 Webhook；控制台开在后台标签页、允许了通知时弹系统通知，点它打开告警列表），之后每 **24 小时**一次。以下情况不再提醒：测试覆盖、现在开着（`enabled`）的写入（短信只在测试包含短信时算）都在开始之后试过、每次都写成且回读一致（`passed`；没有可回读内容的写入，比如 USSD、搜网，路由器接受了就算；重拨 / 重启还在等轮询核对时不算）；主人看过提醒（控制台告警列表显示了最新的那条提醒时，控制台带着它的 ID 发 `ack`；Telegram 推送带「知道了」按钮，回调 `testok:1`）；测试结束。
+- **提醒**：每分钟检查一次。还有东西开着时，智能体最后一次测试调用（`AGENT_TEST_TOOLS`：`get_device_report`、`probe_router_endpoints`、`set_experimental_write`、`get_cellular_settings` 和测试覆盖的每个写工具，任何令牌，被拒绝的也算）或开始之后 **3 小时**发出 `AGENT_TEST_STILL_ON`（warning，进告警历史、SSE、按 `ALERT_NOTIFY_MIN_SEVERITY` 推送 Telegram 与 Webhook；控制台开在后台标签页、允许了通知时弹系统通知，点它打开告警列表），之后每 **24 小时**一次。以下情况不再提醒：测试覆盖、现在开着（`enabled`）的写入（短信只在测试包含短信时算）都在开始之后试过、每次都写成且回读一致（`passed`；没有可回读内容的写入，比如 USSD、搜网，路由器接受了就算；重拨 / 重启还在等轮询核对时不算）；主人看过提醒（控制台告警列表显示了最新的那条提醒时，控制台带着它的 ID 发 `ack`；Telegram 推送带「知道了」按钮，回调 `testok:1`）；测试结束。设备报告只列最近 20 条写入。更早的本次测试结果按功能保留通过与否，直到测试结束。未核对完的操作离开报告时按未通过处理。
 - **谁能改**：`POST /api/console/agent-test` 只接受控制台会话（令牌 `403 CONSOLE_ONLY`），Telegram 只能读提醒。开始、结束与看过提醒记审计 `agents.test`（`start for <型号>[ with SMS]: …` / `more for …` / `end: …` / `reminder read`），只有设置名、权限名和令牌名称。
 
 | 方法与路径 | 请求体 | 响应 |
 | :--- | :--- | :--- |
-| `POST /api/console/agent-test` | `{ action: "start"; model: string; tokenId?: string \| null; sms?: boolean }` / `{ action: "end" }` / `{ action: "ack"; alertId?: string }` | `AgentTestResponse`（`ExperimentalWritesResponse` 加 `settings: ConsoleSettingsResponse`，设置可能变了）；`start` 没有可测的写入时 `409 AGENT_TEST_UNAVAILABLE`；`model` 不是控制台显示的型号、`tokenId` 不是 `plan.tokens` 里的、`sms` 不是布尔值、`action` 不认识时 `400 VALIDATION_ERROR`；没有可读的提醒时 `ack` 什么都不改 |
+| `POST /api/console/agent-test` | `{ action: "start"; model: string; revision: string; tokenId?: string \| null; sms?: boolean }` / `{ action: "end" }` / `{ action: "ack"; alertId?: string }` | `AgentTestResponse`（`ExperimentalWritesResponse` 加 `settings: ConsoleSettingsResponse`，设置可能变了）；确认时传回 `agentTest.plan.revision`。缺失或所示权限、设置已变时返回 `409 AGENT_TEST_PLAN_CHANGED`，需刷新重看。`start` 没有可测的写入时 `409 AGENT_TEST_UNAVAILABLE`；`model` 不是控制台显示的型号、`tokenId` 不是 `plan.tokens` 里的、`sms` 不是布尔值、`action` 不认识时 `400 VALIDATION_ERROR`；没有可读的提醒时 `ack` 什么都不改 |
 
 `GET` / `POST /api/console/experimental` 的响应多了 `agentTest`：
 

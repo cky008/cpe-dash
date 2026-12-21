@@ -770,11 +770,15 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     agentBusy = true;
     render();
     try {
-      applyAgentTest(await ctx.api.agentTest({ action: "start", model, tokenId: tokenId || null, sms }));
+      applyAgentTest(await ctx.api.agentTest({ action: "start", model, revision: plan.revision ?? "", tokenId: tokenId || null, sms }));
       agentToken = null;
       ctx.toast(t(copied ? "agent_started" : "agent_started_copy_failed"), "warning");
     } catch (err) {
-      fail(err);
+      if (err instanceof ApiError && err.envelope?.errorCode === "AGENT_TEST_PLAN_CHANGED") {
+        experimental = null;
+        loadExperimental();
+        ctx.toast(t("agent_changed"), "warning");
+      } else fail(err);
     } finally {
       agentBusy = false;
       render();

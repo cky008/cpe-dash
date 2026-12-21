@@ -52,6 +52,7 @@ describe("REST / SSE contract module", () => {
       CONNECTION_CHANGED: true,
       ROUTER_PAUSED: true,
       EXPERIMENTAL_UNAVAILABLE: true,
+      AGENT_TEST_PLAN_CHANGED: true,
       AGENT_TEST_UNAVAILABLE: true,
       ALREADY_SET_UP: true,
       WRONG_PASSWORD: true,

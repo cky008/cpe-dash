@@ -236,6 +236,7 @@ export const zh = {
   agent_token_used: "{name}（{when}连过烽燧）",
   agent_token_none: "不改令牌",
   agent_token_note: "智能体的令牌要能改动路由器，才能测写入。结束测试时，烽燧会收回这项权限。",
+  agent_changed: "测试设置或权限有变化，请核对后再确认。",
   agent_start_title: "开始测试 {model}？",
   agent_start_intro: "烽燧会打开下面这些设置，并复制提示词：",
   agent_item_token: "令牌「{name}」：可以改动路由器",

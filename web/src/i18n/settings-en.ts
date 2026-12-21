@@ -237,6 +237,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   agent_token_used: "{name} (connected {when})",
   agent_token_none: "Leave tokens as they are",
   agent_token_note: "The agent's token must be allowed to change the router to test writes. FengSui takes that back when you end the test.",
+  agent_changed: "The test settings or permissions changed. Review them before starting.",
   agent_start_title: "Start testing {model}?",
   agent_start_intro: "FengSui turns on the following and copies the prompt:",
   agent_item_token: "The token “{name}”: may change the router",

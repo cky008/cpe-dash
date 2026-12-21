@@ -206,6 +206,7 @@ export type ApiErrorCode =
   | "ROUTER_PAUSED"               // 409: the connection to the router is paused (Settings → Router); nothing was sent (`pause` says until when)
   | "CONNECTION_CHANGED"          // 409: another brand's router connection took over while the write waited in the queue; nothing was sent to either router
   | "EXPERIMENTAL_UNAVAILABLE"    // 409: a write that has no switch on this router: not implemented for it, or a verified model (see `state`)
+  | "AGENT_TEST_PLAN_CHANGED"     // 409: refresh the settings and permissions before confirming again
   | "AGENT_TEST_UNAVAILABLE"      // 409: the router has no experimental write for an AI agent's test (a verified model, or none identified)
   | "ALREADY_SET_UP"              // 409: /api/setup/login after the console password was set
   | "WRONG_PASSWORD"              // 403: the current console password did not match
@@ -507,7 +508,7 @@ export interface ExperimentalWritesResponse {
  * reads its reminder (`alertId`: the reminder alert the console showed).
  */
 export type AgentTestRequest =
-  | { action: "start"; model: string; tokenId?: string | null; sms?: boolean }
+  | { action: "start"; model: string; revision: string; tokenId?: string | null; sms?: boolean }
   | { action: "end" }
   | { action: "ack"; alertId?: string };
 

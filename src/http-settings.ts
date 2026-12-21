@@ -5,7 +5,7 @@ import { readYearQuery } from "./control-input.ts";
 import { type HistoryControl, HistoryEdits } from "./http-history.ts";
 import { normalizeFingerprint } from "./router-trust.ts";
 import { AGENT_TEST_UNAVAILABLE_MESSAGE, noAgentTestPlan } from "./agent-test.ts";
-import { type AgentTestService, AgentTestUnavailableError } from "./agent-test-service.ts";
+import { type AgentTestService, AgentTestPlanChangedError, AgentTestUnavailableError } from "./agent-test-service.ts";
 import type {
   AgentTestResponse,
   ApiErrorEnvelope,
@@ -410,8 +410,12 @@ export class SettingsHttpRoutes {
     }
     if (action === "start") {
       try {
-        service.begin({ model: body["model"], tokenId: body["tokenId"], sms: body["sms"] }, CONSOLE);
+        service.begin({ model: body["model"], revision: body["revision"], tokenId: body["tokenId"], sms: body["sms"] }, CONSOLE);
       } catch (err) {
+        if (err instanceof AgentTestPlanChangedError) {
+          ctx.sendJson(409, { ok: false, errorCode: "AGENT_TEST_PLAN_CHANGED", message: err.message } satisfies ApiErrorEnvelope);
+          return;
+        }
         if (!(err instanceof AgentTestUnavailableError)) throw err;
         ctx.sendJson(409, { ok: false, errorCode: "AGENT_TEST_UNAVAILABLE", message: err.message } satisfies ApiErrorEnvelope);
         return;

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   AGENT_TEST_SETTINGS,
   AGENT_TEST_TOOLS,
@@ -22,6 +23,8 @@ import { BEHAVIOUR_ENV, type BehaviourOverrides, type BehaviourValues, resolveBe
 import { TOKEN_PERMISSIONS, type TokenPermission } from "./console-policy.ts";
 import type { ConsoleSettings } from "./console-settings.ts";
 import { CpeControlValidationError } from "./control-error.ts";
+import type { WriteResultRecord } from "./device-access.ts";
+import { AGENT_TEST_FEATURES } from "./features.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { sanitizeFreeText } from "./sanitize.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
@@ -33,6 +36,13 @@ export class AgentTestUnavailableError extends Error {
   constructor() {
     super(AGENT_TEST_UNAVAILABLE_MESSAGE);
     this.name = "AgentTestUnavailableError";
+  }
+}
+
+export class AgentTestPlanChangedError extends Error {
+  constructor() {
+    super("The test settings or permissions changed. Review them before starting.");
+    this.name = "AgentTestPlanChangedError";
   }
 }
 
@@ -79,12 +89,14 @@ export class AgentTestService {
 
   start(): void {
     if (this.#timer) return;
+    this.#opts.scheduler.on("write:retired", this.#retired);
     this.#timer = setInterval(() => this.check(), this.#opts.checkEveryMs ?? 60_000);
     this.#timer.unref?.();
   }
 
   stop(): void {
     if (this.#timer) clearInterval(this.#timer);
+    this.#opts.scheduler.off("write:retired", this.#retired);
     this.#timer = null;
   }
 
@@ -114,10 +126,11 @@ export class AgentTestService {
    * tokens) what the test needs. Starting again while a test is on adds what is missing and starts the
    * reminder clock again; with nothing to turn on, nothing changes.
    */
-  begin(request: { model: unknown; tokenId?: unknown; sms?: unknown }, actor?: AuditActor): AgentTestStatus {
+  begin(request: { model: unknown; revision: unknown; tokenId?: unknown; sms?: unknown }, actor?: AuditActor): AgentTestStatus {
     const { settings, scheduler } = this.#opts;
     const plan = this.#plan();
     if (!plan.available) throw new AgentTestUnavailableError();
+    if (!plan.revision || request.revision !== plan.revision) throw new AgentTestPlanChangedError();
     const current = scheduler.device.current?.model;
     const shown = scheduler.device.snapshot().model;
     const typed = typeof request.model === "string" && request.model.length <= 256 ? request.model.trim().toLowerCase() : "";
@@ -165,6 +178,7 @@ export class AgentTestService {
     settings.setAgentTest({
       model: shown,
       startedAtIso: before?.startedAtIso ?? nowIso,
+      ...(before?.earlier && before.model === shown ? { earlier: before.earlier } : {}),
       sms: (before?.sms ?? false) || sms,
       settings: replace(before?.settings ?? [], changes, (a, b) => a.key === b.key),
       tokens: [...given, ...tokens.filter((next) => !given.some((entry) => entry.id === next.id))],
@@ -245,8 +259,9 @@ export class AgentTestService {
 
   #plan(): AgentTestPlan {
     const { scheduler, settings } = this.#opts;
-    return agentTestPlan({
-      device: scheduler.device.snapshot(),
+    const device = scheduler.device.snapshot();
+    const plan = agentTestPlan({
+      device,
       values: this.#behaviour(),
       smsReadable: this.#opts.smsEnabled === true && !scheduler.device.skips("sms"),
       smsAbilities: this.#opts.smsAbilities?.() ?? null,
@@ -255,6 +270,11 @@ export class AgentTestService {
         .map((token) => ({ id: token.id, name: token.name, permissions: token.permissions, createdAtIso: token.createdAtIso, expiresAtIso: token.expiresAtIso, agentUsedAtMs: this.#agentUse.get(token.id) ?? null })),
       nowMs: this.#now(),
     });
+    if (!plan.available) return plan;
+    // The chooser may reorder tokens after an MCP call. Only the offered grants matter.
+    const grants = plan.tokens.map(({ id, name, missing }) => ({ id, name, missing })).sort((a, b) => a.id.localeCompare(b.id));
+    const consent = [scheduler.device.observation, device.model, device.features, plan.settings, plan.sms, grants];
+    return { ...plan, revision: createHash("sha256").update(JSON.stringify(consent)).digest("hex") };
   }
 
   #stillOn(record: AgentTestRecord): AgentTestStillOn {
@@ -262,10 +282,24 @@ export class AgentTestService {
     return agentTestStillOn(record, { overrides: settings.behaviourOverrides, tokens: settings.listTokens() });
   }
 
+  /** Once a write leaves the bounded device report, keep at most one result per tested feature. */
+  readonly #retired = (write: WriteResultRecord): void => {
+    const { settings } = this.#opts;
+    const record = settings.agentTest;
+    if (!record || record.model !== write.model || Date.parse(write.atIso) < Date.parse(record.startedAtIso)) return;
+    const feature = AGENT_TEST_FEATURES.find(key => key === write.feature);
+    if (!feature) return;
+    const pass = agentTestPassed(record, [feature], [write]);
+    if (record.earlier?.[feature] === pass) return;
+    settings.setAgentTest({ ...record, earlier: { ...record.earlier, [feature]: pass } });
+  };
+
   /** Every covered write that is open now passed since the test started. */
   #passed(record: AgentTestRecord): boolean {
     const { device } = this.#opts.scheduler;
-    return agentTestPassed(record, agentTestCovered(record, (feature) => device.writeState(feature) === "enabled"), this.#opts.scheduler.genericWrites);
+    if (device.snapshot().model !== record.model) return false;
+    const writes = this.#opts.scheduler.genericWrites.filter(write => write.model === record.model);
+    return agentTestPassed(record, agentTestCovered(record, (feature) => device.writeState(feature) === "enabled"), writes);
   }
 
   #message(locale: SupportedLocale, record: AgentTestRecord, on: AgentTestStillOn): string {

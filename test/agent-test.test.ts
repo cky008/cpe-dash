@@ -35,7 +35,7 @@ import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server
 import type { AlertEventRecord } from "../src/state-store.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
-import { blockNetwork, createCpeFamily } from "./helpers/cpe-family.ts";
+import { blockNetwork, createCpeFamily, type FamilyWrites } from "./helpers/cpe-family.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
@@ -50,7 +50,7 @@ import { mockConnection } from "./helpers/connection.ts";
 const MODEL = "B535-232";
 const HOUR = 3_600_000;
 const ENDPOINTS: Readonly<Record<string, string>> = {
-  "/api/net/net-mode-list": "<response><LTEBandList><LTEBand><Name>LTE</Name><Value>800800C5</Value></LTEBand></LTEBandList></response>",
+  "/api/net/net-mode-list": "<response><AccessList><Access>00</Access><Access>03</Access></AccessList><LTEBandList><LTEBand><Name>LTE</Name><Value>800800C5</Value></LTEBand></LTEBandList></response>",
   "/api/net/net-mode": "<response><NetworkMode>00</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>800800C5</LTEBand></response>",
 };
 const VALUES = { ...DEFAULT_BEHAVIOUR };
@@ -226,6 +226,8 @@ describe("the agent test's rules", () => {
     const broken: Array<[string, unknown]> = [
       ["not an object", "test"],
       ["no model", { ...record(), model: "" }],
+      ["an invented feature", { ...record(), earlier: { unknown: true } }],
+      ["a malformed result", { ...record(), earlier: { bandLock: "yes" } }],
       ["a bad time", { ...record(), startedAtIso: "yesterday" }],
       ["no SMS choice", { ...record(), sms: "yes" }],
       ["an unknown setting", { ...record(), settings: [{ key: "redactApi", before: null }] }],
@@ -246,8 +248,8 @@ describe("the agent test's rules", () => {
 });
 
 /** A B535-232 (a model nobody verified) with SMS, the console's store, the audit log, MCP and the test service on one clock. */
-async function fixture(env: BehaviourValues = DEFAULT_BEHAVIOUR) {
-  const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: MODEL, endpoints: ENDPOINTS, writes: {}, sms: [] });
+async function fixture(env: BehaviourValues = DEFAULT_BEHAVIOUR, writes: FamilyWrites = {}) {
+  const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: MODEL, endpoints: ENDPOINTS, writes, sms: [] });
   const dir = tempDir("fengsui-agent-test-");
   const core = createFengSuiCore({
     connection: mockConnection(cpe, { requestTimeoutMs: 2000 }),
@@ -296,6 +298,7 @@ async function fixture(env: BehaviourValues = DEFAULT_BEHAVIOUR) {
     settings,
     audit,
     service,
+    begin: (request: Omit<Parameters<AgentTestService["begin"]>[0], "revision">) => service.begin({ ...request, revision: service.status().plan.revision }),
     changes,
     tokenChanges,
     alerts,
@@ -339,7 +342,7 @@ describe("the agent test at one click", () => {
       assert.deepEqual([plan.tokens.map((t) => [t.id, t.missing]), plan.suggestedTokenId, plan.tokenNeeded], [[[agent.id, ["control", "sms-write"]], [other.id, ["control", "sms-read", "sms-write"]]], agent.id, true]);
       assert.equal((await fx.tools(agent.permissions)).includes("lock_band"), false, "nothing to test with yet");
 
-      const started = await runAsActor({ channel: "web" }, async () => fx.service.begin({ model: MODEL.toLowerCase(), tokenId: agent.id, sms: true }));
+      const started = await runAsActor({ channel: "web" }, async () => fx.begin({ model: MODEL.toLowerCase(), tokenId: agent.id, sms: true }));
       assert.equal(started.plan.settings.length + started.plan.sms.settings.length, 0, "nothing left to set");
       assert.deepEqual([started.current?.settings, started.current?.sms], [["agentExperimental", "agentWrites", "agentSms", "agentSmsSendPolicy"], true]);
       assert.equal(Object.hasOwn(started.current ?? {}, "features"), false, "ending the test has no write to turn off");
@@ -360,7 +363,7 @@ describe("the agent test at one click", () => {
       );
 
       // Starting again with nothing new to turn on changes nothing
-      const again = fx.service.begin({ model: MODEL, sms: true });
+      const again = fx.begin({ model: MODEL, sms: true });
       assert.equal(again.current?.startedAtIso, started.current?.startedAtIso);
       assert.equal(fx.audit.list(10).filter((e) => e.action === "agents.test").length, 1);
 
@@ -386,24 +389,24 @@ describe("the agent test at one click", () => {
     const fx = await fixture();
     try {
       const agent = fx.settings.createToken({ name: "Claude", permissions: ["sms-read"], lifetimeDays: 1 }).record;
-      const first = fx.service.begin({ model: MODEL, tokenId: agent.id, sms: false });
+      const first = fx.begin({ model: MODEL, tokenId: agent.id, sms: false });
       assert.deepEqual([first.current?.settings, first.current?.sms], [["agentExperimental", "agentWrites"], false]);
       assert.deepEqual(first.current?.tokens.map((t) => t.permissions), [["control"]], "the router permission only");
       assert.equal(fx.inForce().agentSms, "read", "agents still only read SMS");
       assert.deepEqual([first.plan.sms.settings, first.plan.tokens.map((t) => t.missing)], [["agentSms", "agentSmsSendPolicy"], [["sms-write"]]], "SMS still on offer");
 
-      const more = fx.service.begin({ model: MODEL, tokenId: agent.id, sms: true });
+      const more = fx.begin({ model: MODEL, tokenId: agent.id, sms: true });
       assert.deepEqual([more.current?.sms, more.current?.tokens.map((t) => t.permissions)], [true, [["control", "sms-write"]]]);
       assert.equal(fx.audit.list(1)[0]?.detail, `more for ${MODEL} with SMS: MCP_SMS_ACCESS full, MCP_SMS_SEND_POLICY any, token "Claude" + sms-write`);
       fx.service.end();
       assert.deepEqual([fx.settings.behaviourOverrides, fx.settings.listTokens().find((t) => t.id === agent.id)?.permissions], [{}, ["sms-read"]]);
 
-      assert.throws(() => fx.service.begin({ model: MODEL, sms: "yes" }), CpeControlValidationError);
+      assert.throws(() => fx.begin({ model: MODEL, sms: "yes" }), CpeControlValidationError);
       // A test already on with everything set: keeping SMS in only changes what counts for a pass
       fx.settings.setBehaviour({ agentSms: "full", agentSmsSendPolicy: "any" });
-      fx.service.begin({ model: MODEL, sms: false });
+      fx.begin({ model: MODEL, sms: false });
       assert.equal(fx.service.status().current?.sms, false);
-      fx.service.begin({ model: MODEL, sms: true });
+      fx.begin({ model: MODEL, sms: true });
       assert.equal(fx.service.status().current?.sms, true);
     } finally {
       await fx.cleanup();
@@ -413,7 +416,7 @@ describe("the agent test at one click", () => {
   it("leaves alone what the owner changed during the test, and adds what was missing when started again", async () => {
     const fx = await fixture();
     try {
-      fx.service.begin({ model: MODEL });
+      fx.begin({ model: MODEL });
       assert.deepEqual([fx.service.status().current?.tokens, fx.service.status().current?.sms], [[], false], "no token chosen, SMS left out by default");
       // The owner turns the redial off (a choice of their own) and hands the agents' switch back to .env
       switchExperimentalWrite(fx.settings, fx.core.scheduler.device, { feature: "reconnect", enabled: false });
@@ -422,7 +425,7 @@ describe("the agent test at one click", () => {
       assert.equal(fx.service.status().plan.available, true, "the band lock and the reboot are still there to test");
 
       const agent = fx.settings.createToken({ name: "Codex", permissions: [], lifetimeDays: 7 }).record;
-      const more = fx.service.begin({ model: MODEL, tokenId: agent.id });
+      const more = fx.begin({ model: MODEL, tokenId: agent.id });
       assert.deepEqual([more.current?.settings, more.current?.tokens.map((t) => t.name)], [["agentExperimental", "agentWrites"], ["Codex"]]);
       assert.match(fx.audit.list(1)[0]?.detail ?? "", /^more for B535-232: MCP_ALLOW_MUTATIONS true, token "Codex" \+ control$/);
 
@@ -436,25 +439,40 @@ describe("the agent test at one click", () => {
     }
   });
 
+  it("requires renewed consent if a token now needs an extra permission even for the same model", async () => {
+    const fx = await fixture();
+    try {
+      const agent = fx.settings.createToken({ name: "Example agent", permissions: ["control"], lifetimeDays: null }).record;
+      const { revision } = fx.service.status().plan;
+      fx.service.noteAgentCall(agent.id);
+      assert.equal(fx.service.status().plan.revision, revision, "activity is not a permission change");
+      fx.settings.setTokenPermissions(agent.id, []);
+      assert.throws(() => fx.service.begin({ model: MODEL, tokenId: agent.id, revision }), /permissions changed/);
+      assert.equal(fx.settings.agentTest, null);
+      assert.deepEqual(fx.settings.behaviourOverrides, {});
+      assert.deepEqual(fx.settings.listTokens().find(t => t.id === agent.id)?.permissions, []);
+    } finally { await fx.cleanup(); }
+  });
+
   it("refuses a start for another model or a token it cannot offer, and on a verified router", async () => {
     const fx = await fixture();
     try {
       const allowed = fx.settings.createToken({ name: "full", permissions: ["sms-read", "control", "sms-write"], lifetimeDays: 1 }).record;
-      assert.throws(() => fx.service.begin({ model: "H168-383" }), CpeControlValidationError);
-      assert.throws(() => fx.service.begin({ model: 42 }), CpeControlValidationError);
-      assert.throws(() => fx.service.begin({ model: MODEL, tokenId: allowed.id }), /cannot be given what the test needs/, "it has it already");
-      assert.throws(() => fx.service.begin({ model: MODEL, tokenId: 7 }), CpeControlValidationError);
+      assert.throws(() => fx.begin({ model: "H168-383" }), CpeControlValidationError);
+      assert.throws(() => fx.begin({ model: 42 }), CpeControlValidationError);
+      assert.throws(() => fx.begin({ model: MODEL, tokenId: allowed.id }), /cannot be given what the test needs/, "it has it already");
+      assert.throws(() => fx.begin({ model: MODEL, tokenId: 7 }), CpeControlValidationError);
       assert.deepEqual([fx.settings.behaviourOverrides, fx.settings.disabledWrites.length, fx.settings.agentTest], [{}, 0, null], "nothing changed");
       // A token that lacks only SMS permissions gets nothing when SMS is left out
       const smsless = fx.settings.createToken({ name: "agent", permissions: ["control"], lifetimeDays: 1 }).record;
-      const started = fx.service.begin({ model: MODEL, tokenId: smsless.id, sms: false });
+      const started = fx.begin({ model: MODEL, tokenId: smsless.id, sms: false });
       assert.deepEqual([started.current?.tokens, fx.settings.listTokens().find((t) => t.id === smsless.id)?.permissions], [[], ["control"]]);
       // Every write the test covers turned off by the owner: no test to start, and none of them is turned back on
       fx.service.end();
       const covered = AGENT_TEST_FEATURES.filter((feature) => fx.core.scheduler.device.writeState(feature) === "enabled");
       for (const feature of covered) switchExperimentalWrite(fx.settings, fx.core.scheduler.device, { feature, enabled: false });
       assert.equal(fx.service.status().plan.available, false);
-      assert.throws(() => fx.service.begin({ model: MODEL }), AgentTestUnavailableError);
+      assert.throws(() => fx.begin({ model: MODEL }), AgentTestUnavailableError);
       assert.equal(fx.settings.disabledWrites.length, covered.length);
     } finally {
       await fx.cleanup();
@@ -473,7 +491,7 @@ describe("the agent test at one click", () => {
       const settings = new ConsoleSettings({ filePath: path.join(dir, "settings.json"), cipher: StorageCipher.fromSecret("agent_test_key") });
       const service = new AgentTestService({ settings, scheduler: core.scheduler, audit: null, behaviourFromEnv: () => DEFAULT_BEHAVIOUR });
       assert.equal(service.status().plan.available, false);
-      assert.throws(() => service.begin({ model: "H168-383" }), AgentTestUnavailableError);
+      assert.throws(() => service.begin({ model: "H168-383", revision: null }), AgentTestUnavailableError);
       await settings.flush();
     } finally {
       await stopFengSuiCore(core);
@@ -485,7 +503,7 @@ describe("the agent test at one click", () => {
     const fx = await fixture();
     try {
       const agent = fx.settings.createToken({ name: "Claude", permissions: ["sms-read"], lifetimeDays: 1 }).record;
-      fx.service.begin({ model: MODEL, tokenId: agent.id, sms: true });
+      fx.begin({ model: MODEL, tokenId: agent.id, sms: true });
       fx.tick(2 * HOUR);
       // A read of the report is the test going on; reading the signal is not
       await fx.call("get_device_report", {}, ["sms-read", "control"]);
@@ -527,7 +545,7 @@ describe("the agent test at one click", () => {
 
       // Starting it again (something new turned on) is a new round of reminders
       fx.settings.setBehaviour({ agentWrites: null });
-      fx.service.begin({ model: MODEL });
+      fx.begin({ model: MODEL });
       assert.deepEqual([fx.service.status().current?.acknowledged, fx.service.status().current?.remindedAtIso], [false, null]);
     } finally {
       await fx.cleanup();
@@ -537,7 +555,7 @@ describe("the agent test at one click", () => {
   it("reads a reminder through the alert the console showed, and only the latest", async () => {
     const fx = await fixture();
     try {
-      fx.service.begin({ model: MODEL });
+      fx.begin({ model: MODEL });
       assert.equal(fx.service.acknowledge(), false, "no reminder yet");
       fx.tick(AGENT_TEST_REMIND_AFTER_MS);
       fx.service.check();
@@ -551,10 +569,42 @@ describe("the agent test at one click", () => {
     }
   });
 
+  for (const missed of [false, true]) {
+    it(`keeps an earlier ${missed ? "failure" : "pass"} beyond the last 20 writes and after a restart`, async () => {
+      const writes: FamilyWrites = { ignore: missed };
+      const fx = await fixture(DEFAULT_BEHAVIOUR, writes);
+      try {
+        fx.service.start();
+        fx.begin({ model: MODEL });
+        for (const feature of AGENT_TEST_FEATURES) {
+          if (feature !== "bandLock" && feature !== "networkMode" && fx.core.scheduler.device.writeState(feature) === "enabled") {
+            switchExperimentalWrite(fx.settings, fx.core.scheduler.device, { feature, enabled: false });
+          }
+        }
+        const { controls, scheduler } = fx.core;
+        await controls.lockBands({ lteBands: ["B1"] });
+        assert.equal(scheduler.genericWrites[0]?.readback, missed ? "mismatch" : "match");
+        writes.ignore = false;
+        if (missed) await controls.lockBands({ lteBands: ["B1"] });
+        for (let i = 0; i < (missed ? 19 : 21); i++) await controls.setNetworkMode(i % 2 ? "auto" : "lte", { confirm: true });
+        assert.equal(scheduler.genericWrites.length, 20);
+        assert.ok(scheduler.genericWrites.every(w => w.readback === "match"));
+        assert.equal(fx.service.status().current?.passed, !missed);
+        fx.service.stop();
+        await fx.settings.flush();
+        const settings = new ConsoleSettings({ filePath: path.join(fx.dir, "settings.json"), cipher: fx.cipher });
+        settings.load();
+        const resumed = new AgentTestService({ settings, scheduler, audit: null, behaviourFromEnv: () => DEFAULT_BEHAVIOUR });
+        assert.equal(resumed.status().current?.passed, !missed);
+        resumed.stop();
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("does not remind once every covered write that is open passed", async () => {
     const fx = await fixture();
     try {
-      fx.service.begin({ model: MODEL, sms: false });
+      fx.begin({ model: MODEL, sms: false });
       // The owner keeps only the band lock, which the agent then tests and puts back
       const others = AGENT_TEST_FEATURES.filter((feature) => feature !== "bandLock" && feature !== "smsWrite" && fx.core.scheduler.device.writeState(feature) === "enabled");
       assert.ok(others.includes("reboot") && others.includes("networkMode"), "the generic writes of this model are all in the test");
@@ -575,7 +625,7 @@ describe("the agent test at one click", () => {
       // SMS kept in the test counts too: open and never tried, so no pass
       assert.equal(fx.core.scheduler.device.writeState("smsWrite"), "enabled");
       assert.equal(fx.service.status().current?.passed, true, "SMS was left out of this test");
-      fx.service.begin({ model: MODEL, sms: true });
+      fx.begin({ model: MODEL, sms: true });
       assert.equal(fx.service.status().current?.passed, false, "SMS is in now, and untried");
     } finally {
       await fx.cleanup();
@@ -586,7 +636,7 @@ describe("the agent test at one click", () => {
     const fx = await fixture();
     try {
       const agent = fx.settings.createToken({ name: "Claude", permissions: [], lifetimeDays: 1 }).record;
-      fx.service.begin({ model: MODEL, tokenId: agent.id, sms: true });
+      fx.begin({ model: MODEL, tokenId: agent.id, sms: true });
       await fx.settings.flush();
       const reloaded = new ConsoleSettings({ filePath: path.join(fx.dir, "settings.json"), cipher: fx.cipher });
       assert.equal(reloaded.load(), true);
@@ -610,7 +660,7 @@ describe("the agent test at one click", () => {
     const fx = await fixture();
     const service = new AgentTestService({ settings: fx.settings, scheduler: fx.core.scheduler, audit: null, behaviourFromEnv: () => DEFAULT_BEHAVIOUR, now: () => fx.now() + AGENT_TEST_REMIND_AFTER_MS, checkEveryMs: 5 });
     try {
-      fx.service.begin({ model: MODEL });
+      fx.begin({ model: MODEL });
       service.start();
       service.start();
       const deadline = Date.now() + 2000;

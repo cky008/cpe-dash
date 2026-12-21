@@ -145,6 +145,8 @@ export interface AgentTestRecord {
   /** The router's model the owner started the test for. */
   model: string;
   startedAtIso: string;
+  /** Results that rolled out of the router report during this test. Any failed or undecided attempt keeps its feature from passing. */
+  earlier?: Partial<Record<AgentTestFeature, boolean>>;
   /** The owner kept SMS in the test: its writes count towards a pass. */
   sms: boolean;
   settings: AgentTestSettingChange[];
@@ -171,6 +173,8 @@ export interface AgentTestTokenChoice {
 
 /** What starting the test would set now. */
 export interface AgentTestPlan {
+  /** The daemon binds confirmation to the settings and token grants it offered. */
+  revision?: string;
   /** The router is a model FengSui was not verified on, with a write the test covers open on it. */
   available: boolean;
   /** Console settings the test needs that are not set its way. */
@@ -341,7 +345,7 @@ export function agentTestCovered(record: Pick<AgentTestRecord, "sms">, open: (fe
  * for a write with nothing to read back (a USSD code, a search for networks), the router took it.
  */
 export function agentTestPassed(
-  record: Pick<AgentTestRecord, "startedAtIso">,
+  record: Pick<AgentTestRecord, "startedAtIso" | "earlier">,
   covered: ReadonlyArray<AgentTestFeature>,
   writes: ReadonlyArray<Pick<WriteResultRecord, "atIso" | "feature" | "outcome" | "readback">>
 ): boolean {
@@ -349,7 +353,8 @@ export function agentTestPassed(
   const sinceMs = Date.parse(record.startedAtIso);
   return covered.every((feature) => {
     const tries = writes.filter((write) => write.feature === feature && Date.parse(write.atIso) >= sinceMs);
-    return tries.length > 0 && tries.every((write) => write.outcome === "applied" && (write.readback === "match" || write.readback === "accepted"));
+    const earlier = record.earlier?.[feature];
+    return earlier !== false && (earlier === true || tries.length > 0) && tries.every((write) => write.outcome === "applied" && (write.readback === "match" || write.readback === "accepted"));
   });
 }
 
@@ -399,6 +404,7 @@ export function isAgentTestRecord(value: unknown): value is AgentTestRecord {
   return (
     isText(value["model"]) &&
     isTime(value["startedAtIso"]) &&
+    (value["earlier"] === undefined || (isRecord(value["earlier"]) && Object.entries(value["earlier"]).every(([key, pass]) => AGENT_TEST_FEATURES.some(feature => feature === key) && typeof pass === "boolean"))) &&
     typeof value["sms"] === "boolean" &&
     Array.isArray(settings) &&
     settings.every((entry: unknown) => isRecord(entry) && Object.hasOwn(BEFORE, String(entry["key"])) && BEFORE[entry["key"] as AgentTestSetting].has(entry["before"])) &&
@@ -424,6 +430,7 @@ export function copyAgentTestRecord(record: AgentTestRecord): AgentTestRecord {
   return {
     model: record.model,
     startedAtIso: record.startedAtIso,
+    ...(record.earlier ? { earlier: { ...record.earlier } } : {}),
     sms: record.sms,
     settings: record.settings.map((entry) => ({ ...entry })),
     tokens: record.tokens.map((entry) => ({ ...entry, added: [...entry.added] })),

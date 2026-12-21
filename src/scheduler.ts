@@ -1449,6 +1449,7 @@ export class MutexSessionScheduler extends EventEmitter {
 
   #storeWrites(records: ReadonlyArray<WriteResultRecord>): void {
     const kept = records.slice(-MAX_GENERIC_WRITES);
+    for (const record of records.slice(0, -MAX_GENERIC_WRITES)) this.#safeEmit("write:retired", record);
     for (const id of this.#pendingRestarts.keys()) if (!kept.some((r) => r.id === id)) this.#pendingRestarts.delete(id);
     this.stateStore.update({ genericWrites: kept });
     void this.stateStore.flushAsync().catch(() => undefined);
