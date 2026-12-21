@@ -99,6 +99,8 @@ export interface ScheduledTarget {
 export interface ListPosition { blocked: boolean; name: string }
 
 export interface ScheduledWrite {
+  /** Restore the original row even if the device has left this Wi-Fi network. */
+  restoring?: boolean;
   target: ScheduledTarget;
   originalRequesterIp?: string;
   expected: ListPosition;

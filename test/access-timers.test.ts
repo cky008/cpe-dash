@@ -144,6 +144,25 @@ describe("access schedules in encrypted state", () => {
     }
   });
 
+  for (const policy of ["deny", "allow"] as const) {
+    it(`restores a Wi-Fi ${policy} row once when the granted device roams to a wired AP`, async () => {
+      const { rig, ac, create, service, writes, hosts } = setup();
+      const f = ac.wifiMacFilter;
+      f.policy = policy;
+      if (policy === "deny") f.denyList = [{ macAddress: target, name: "Study" }];
+      else f.allowList = [nas, author].map(macAddress => ({ macAddress, name: "Manager" }));
+      const saved = structuredClone(f);
+      await create({ ...pause, policy, layer: "wifi", timing: { kind: "grant", minutes: 30 } });
+      hosts.find(h => h.macAddress === target)!.medium = "LAN_1000M";
+      rig.at += 30 * minute;
+      await service.tick();
+      await service.tick();
+      assert.deepEqual(writes, ["wifi/unblock", "wifi/block"]);
+      assert.deepEqual(f, saved);
+      assert.deepEqual(service.list(), []);
+    });
+  }
+
   it("gives a temporary exception to a blocked entry and restores its exact Wi-Fi name", async () => {
     const { rig, ac, create, service, writes } = setup();
     ac.wifiMacFilter.denyList.push({ macAddress: target, name: "Study" });

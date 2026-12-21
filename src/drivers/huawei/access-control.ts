@@ -75,7 +75,8 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
   if (ctx.schedule) {
     const { macAddress, layer } = ctx.schedule.target;
     if (guard.protectedDevices.some(d => d.macAddress === macAddress) ||
-        (layer === "wifi" && hosts.some(h => h.active && normalizeMac(h.macAddress) === macAddress && !h.medium.startsWith("WIFI_")))) {
+        (!ctx.schedule.restoring && layer === "wifi" &&
+          hosts.some(h => h.active && normalizeMac(h.macAddress) === macAddress && !h.medium.startsWith("WIFI_")))) {
       throw new CpeControlValidationError("Check the scheduled device and its connection");
     }
   }

@@ -39,12 +39,12 @@ function transition(job: SavedAccessTimer, applied: boolean): Change {
   return { kind: position(job, applied).blocked ? "block" : "unblock", macAddress: job.macAddress, name: job.entryName, expectedMode: job.policy };
 }
 
-function guardFor(hosts: readonly TerminalHostEntry[], plan: AccessPlan, requesterIp: string, extraPeer?: string) {
+function guardFor(hosts: readonly TerminalHostEntry[], plan: AccessPlan, requesterIp: string, extraPeer?: string, restoring = false) {
   const guard = accessGuardFromHosts(hosts, requesterIp, extraPeer);
   if (!completeAccessGuard(guard) ||
       guard.protectedDevices.some(d => d.macAddress === plan.macAddress)) invalidSchedule("Cannot protect the host and requester for this schedule");
   const target = accessHosts(hosts).get(plan.macAddress);
-  if (plan.layer === "wifi" && target?.active && !target.medium.startsWith("WIFI_")) {
+  if (!restoring && plan.layer === "wifi" && target?.active && !target.medium.startsWith("WIFI_")) {
     invalidSchedule("A Wi-Fi schedule needs a wireless device");
   }
   return { guard, target };
@@ -186,10 +186,11 @@ export class AccessTimers {
     if (this.#stopped) return;
     if (!ac || !hosts) { this.#retryAt = now + 60_000; return; }
     if (generation !== this.#generation) return this.#hold(job, "connection");
-    try { guardFor(hosts, job, job.requesterIp, job.endingPeer); }
+    const restoring = !desired(job, this.#now());
+    try { guardFor(hosts, job, job.requesterIp, job.endingPeer, restoring); }
     catch { return this.#hold(job, "protected"); }
     let live;
-    try { live = checkScheduledList(ac, job, hosts, !desired(job, this.#now())); }
+    try { live = checkScheduledList(ac, job, hosts, restoring); }
     catch { return this.#hold(job, "conflict"); }
 
     if (job.pending) {
@@ -240,7 +241,7 @@ export class AccessTimers {
     try {
       const result = await this.#opts.apply(job.layer, transition(job, next), {
         requesterIp: job.endingPeer ?? job.requesterIp, confirm: true,
-        schedule: { target: job, originalRequesterIp: job.requesterIp, expected: live, prepare, checkBeforeSend },
+        schedule: { target: job, restoring: !next, originalRequesterIp: job.requesterIp, expected: live, prepare, checkBeforeSend },
       });
       confirmed = reserved && result.verified === true && result.changed;
     } catch (error) {

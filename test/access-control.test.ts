@@ -307,6 +307,31 @@ describe("guarding scheduled writes at the last router read", () => {
     assert.equal(writes("/api/security/mac-filter").length, 0);
   });
 
+  for (const policy of ["deny", "allow"] as const) {
+    it(`allows only a verified Wi-Fi ${policy} restoration after a last-moment change to wired access`, async () => {
+      let body = HOSTS;
+      const { run, writes } = setup(p => p === "/api/system/HostInfo" ? { body } : undefined);
+      const phone = { macAddress: PHONE, name: "Study" };
+      const entries = policy === "deny" ? [{ macAddress: TABLET, name: "Other" }] : [{ macAddress: LAPTOP, name: "Owner" }, phone];
+      await run(s => applyWifiAccessChange(s, { kind: "mode", mode: policy, entries }, ctx));
+      body = HOSTS.replace('"IPAddress":"192.168.8.30","Active":true,"InterfaceType":"Wireless"', '"IPAddress":"192.168.8.30","Active":true,"InterfaceType":"Ethernet"');
+      assert.notEqual(body, HOSTS);
+      let reserved = 0;
+      const apply = (restoring: boolean, originalRequesterIp: string) => run(s =>
+        applyWifiAccessChange(s, { kind: "block", ...phone }, { ...ctx, schedule: {
+          target: { ...target, policy }, restoring, originalRequesterIp,
+          expected: { blocked: false, name: policy === "allow" ? "Study" : "" },
+          prepare: async () => { reserved++; }, checkBeforeSend: () => {},
+        } }));
+      await assert.rejects(apply(false, ctx.requesterIp), CpeControlValidationError);
+      await assert.rejects(apply(true, "192.168.8.30"), CpeControlValidationError);
+      assert.equal(reserved, 0);
+      assert.equal((await apply(true, ctx.requesterIp)).verified, true);
+      assert.equal(reserved, 1);
+      assert.equal(writes(wifi).length, 2);
+    });
+  }
+
   it("still protects the original browser when a different one asks to end a grant", async () => {
     const { run, writes, cpe } = setup();
     cpe.router.firewall.macFilter = 1;
