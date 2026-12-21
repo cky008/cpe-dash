@@ -164,6 +164,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     void loadAlerts().then((panel) => panel.open(), ignore);
   };
   const loadControls = lazy(() => ctx.panel(import("./controls.ts")).then((m) => m.mountControls(ctx)));
+  const loadYear = lazy(() => ctx.panel(import("./year.ts")).then((m) => m.mountYear(ctx)));
   const loadMcpGuide = lazy(() => ctx.panel(import("./mcp-guide.ts")).then((m) => m.mountMcpGuide(ctx)));
   const loadSettingsChunk = () => Promise.all([import("./settings.ts"), SETTINGS_WORDS[tr.locale]()]);
   const loadSettings = lazy(async () => {
@@ -420,7 +421,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       mountOperatorCards(ctx);
       mountIdentityCards(ctx);
       mountRfCard(ctx);
-      mountTrafficCard(ctx);
+      mountTrafficCard(ctx, () => { void loadYear().then(panel => panel.open(), ignore); });
       mountHealthCard(ctx);
       mountProgress(ctx, { refreshStatus: refreshSessionStatus });
       mountCharts(ctx);

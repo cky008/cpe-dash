@@ -352,5 +352,10 @@ describe("the demo household's radio and rhythm", () => {
     backfillHistory(series, base, Date.now(), Math.random);
     const day = series.query({ preset: "24h", nowMs: Date.now() });
     assert.ok(day.points.length > 100 && TICK_MS === 5_000);
+    const hours = series.journal.hours(Date.now());
+    assert.ok(hours.length >= 24);
+    assert.ok(hours.every(h => h.signal?.lte && !h.signal.nr && !h.router?.temperature));
+    assert.ok(hours.some(h => h.traffic?.bytes && h.traffic?.dl?.max));
+    assert.equal(series.journal.days(Date.now()).some(d => d.cells?.combinations.some(c => c.key.includes("N78"))), false);
   });
 });

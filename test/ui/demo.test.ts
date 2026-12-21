@@ -93,6 +93,24 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("uses the demo's own calendar history for a report and removes the saved copy", async () => {
+    const page = await open("");
+    const route = "/api/console/year-reports";
+    const saved = await page.evaluate<Answer>(api("POST", route, { action: "create", confirm: true }));
+    assert.equal(saved.status, 200);
+    const { id } = saved.json["saved"] as { id: string };
+    const result = await page.evaluate<Answer>(api("GET", `/api/year-reports?id=${id}`));
+    assert.equal(result.json["limit"], 5);
+    const report = result.json["report"] as import("../../src/year-report.ts").YearReport;
+    // A tab opened in the very first minutes of January can legitimately lack a completed interval.
+    if (!report.through.endsWith("-01-01")) {
+      assert.ok(report.traffic?.days.some(d => d.hours.some(slot => (slot.bytes ?? 0) > 0)));
+    }
+    assert.equal((await page.evaluate<Answer>(api("POST", route, { action: "delete", id, confirm: true }))).status, 200);
+    assert.deepEqual((await page.evaluate<Answer>(api("GET", "/api/year-reports"))).json["reports"], []);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("keeps the smaller history limits in the demo service even on a direct save", async () => {
     const page = await open("");
     const current = await page.evaluate<Answer>(api("GET", "/api/console"));

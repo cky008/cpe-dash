@@ -146,6 +146,14 @@ Keep the standard 13 months to see individual hours through the end of the year.
 
 Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
 
+### Year in review
+
+On the Data usage card, choose **Year in review → Create report** at any time. The report covers January 1 through the time you save it. Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Billing cycles and lifetime readings appear separately. A dash means no reading. In Usage, pick a date for the hourly breakdown or expand the heatmap for weekday patterns. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
+
+Device rankings use observed time online. Cells are grouped by combination. Each opening hides device names, cell details and sensor names. Check before sharing a screenshot. Time since setup uses the creation date of the current data directory. Moving the directory can change that date. Uptime this year counts recorded intervals separately.
+
+Choose a saved report to revisit it. Each new copy stays separate, up to 48 reports and 32 MiB in total. Reports are encrypted locally and survive shorter retention, disabled categories and erasure of the underlying history. To remove one, select it, choose **Delete report** and confirm. Manage copies in backups separately.
+
 ## Multi-instance and development
 
 | Setting | Default | Description |

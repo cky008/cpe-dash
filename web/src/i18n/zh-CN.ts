@@ -287,6 +287,7 @@ export const zhCN = {
   "status.sensor_board": "主板",
   "status.sensor_other": "其他",
 
+  "traffic.year": "年终总结",
   "traffic.title": "流量",
   "traffic.today": "当日流量",
   "traffic.month": "当月流量",

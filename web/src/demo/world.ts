@@ -1,3 +1,4 @@
+import { driverTelemetrySnapshot } from "../../../src/drivers/snapshot.ts";
 import type { TimeSeriesRingBuffer, TimeSeriesSampleInput } from "../../../src/timeseries.ts";
 
 /**
@@ -112,7 +113,29 @@ export function seriesInput(s: WorldSample): TimeSeriesSampleInput {
 /** Fill the ring buffer with the last 24 h, one sample per poll, as if the daemon had run all day. */
 export function backfillHistory(series: TimeSeriesRingBuffer, base: SignalBase, nowMs: number, random: () => number): void {
   const start = Math.floor((nowMs - HISTORY_MS) / TICK_MS) * TICK_MS;
+  // Give the simulated household its own running byte counters. Feed one snapshot per minute
+  // to the same calendar journal as a live poll. Never compare these with a different simulated counter.
+  let down = 0n, up = 0n;
   for (let ts = start; ts < nowMs - TICK_MS; ts += TICK_MS) {
-    series.push(seriesInput(worldSample(ts, base, random)), ts);
+    const s = worldSample(ts, base, random);
+    series.push(seriesInput(s), ts);
+    down += BigInt(s.downloadBytesPerSec * 5);
+    up += BigInt(s.uploadBytesPerSec * 5);
+    if ((ts - start) % 60_000 !== 0) continue;
+    const cell = { band: 1, arfcn: 300, pci: 211, cellId: null, tac: null, cqi: null, mimoLayers: null, dlMcs: null,
+      ulMcs: null, rxRsrpDbm: null, bandwidthMhz: null, rsrpDbm: s.lteRsrpDbm, rsrqDb: s.lteRsrqDb, sinrDb: s.lteSinrDb, rssiDbm: s.lteRssiDbm };
+    series.journal.telemetry(driverTelemetrySnapshot({
+      model: null, hardwareVersion: null, softwareVersion: null, operatorName: null, plmn: null,
+      lte: cell, mode: base.nr ? "NSA" : "LTE", carriers: [], signalBars: null,
+      nr: base.nr ? { ...cell, band: 78, arfcn: 650000, pci: 142, rsrpDbm: s.nrRsrpDbm, sinrDb: s.nrSinrDb, rsrqDb: s.nrRsrqDb, rssiDbm: null } : null,
+      temperatureC: s.temperatureCelsius, temperatures: [], wan: { ipv4: null, ipv6: null, connected: true, uptimeSec: null },
+      traffic: {
+        downloadBytesPerSec: s.downloadBytesPerSec, uploadBytesPerSec: s.uploadBytesPerSec, counterSource: "simulation",
+        totalDownloadBytes: down, totalUploadBytes: up, sessionDownloadBytes: null, sessionUploadBytes: null, sessionSeconds: null,
+        monthTotalBytes: null, monthDownloadBytes: null, monthUploadBytes: null, monthSeconds: null,
+      },
+    }, ts), 60_000);
+    series.journal.tick(ts);
   }
+  series.journal.resetContinuity();
 }

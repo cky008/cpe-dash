@@ -45,7 +45,7 @@ function usageRing(label: string, usedBytes: number, capBytes: number | null, ca
 }
 
 /** Today / this-month usage rings against browser-local caps (router plan limit as fallback). */
-export function mountTrafficCard(ctx: AppContext): void {
+export function mountTrafficCard(ctx: AppContext, openYear: () => void): void {
   const root = byId("trafficCard");
   const dialog = byId<HTMLDialogElement>("capsDialog");
 
@@ -128,12 +128,14 @@ export function mountTrafficCard(ctx: AppContext): void {
     const routerCap = routerMonthlyCapBytes(traffic?.dataLimitRaw ?? "");
     const monthlyCap = ctx.prefs.monthlyCapBytes ?? routerCap;
     const dailyCap = ctx.prefs.dailyCapBytes;
+    const yearBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" },
+      data: { action: "open-year" }, on: { click: openYear } }, icon("activity"), ctx.t("traffic.year"));
     const capsBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("sliders"), ctx.t("traffic.set_caps"));
     capsBtn.addEventListener("click", openCaps);
 
     mount(
       root,
-      cardHead(ctx.t("traffic.title"), capsBtn),
+      cardHead(ctx.t("traffic.title"), yearBtn, capsBtn),
       h(
         "div",
         { class: "fs-card-body space-y-3" },

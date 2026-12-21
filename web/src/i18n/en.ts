@@ -289,6 +289,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "status.sensor_board": "Board",
   "status.sensor_other": "Other",
 
+  "traffic.year": "Year in review",
   "traffic.title": "Data usage",
   "traffic.today": "Today",
   "traffic.month": "This month",

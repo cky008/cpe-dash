@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type ChromeHandle, type Page, type Viewport, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
 import { OPENWRT_PASSWORD } from "../helpers/openwrt-router.ts";
 import { BRAND_SCENARIOS, DEMO_CERT_FINGERPRINT, type DemoDaemon, type DemoDaemonOptions, startDemoDaemon } from "../../scripts/demo-router.ts";
+import { calendarDate, dayStart, hourStart, track } from "../../src/history-period.ts";
 import { FEATURE_COLUMNS } from "../../src/features.ts";
 import { THEME_META, type ThemeId } from "../../web/src/core/prefs.ts";
 import { setup, step, teardown } from "./hooks.ts";
@@ -1491,6 +1492,68 @@ describe("the console in a browser", () => {
     await page.waitUntil(`document.querySelector('#settingsDialog input[data-setting="smsTrashDays"]')?.value === ${literal(days)}`, "the days shown again");
     assert.equal(d.stack.settings.behaviourOverrides.smsTrashDays, undefined);
     await closeDialogs(page);
+  });
+
+  it("opens the year in review on a phone, inspects an hour, hides identities on reopen and deletes only after confirmation", async () => {
+    const d = live();
+    await signIn(page, d, PHONE);
+    const { journal, policy } = d.stack.timeseries;
+    const at = Date.now(), time = new Date(at);
+    const previous = journal.snapshot(at);
+    const period = { first: at, last: at, date: calendarDate(time),
+      traffic: { bytes: 33554432, down: 31457280, up: 2097152, measuredMs: 300000, resets: 0, dl: track(undefined, 14000000, at) },
+      signal: { lte: track(undefined, -92, at), modeMs: { LTE: 5000 } } };
+    journal.restore({ usageHour: [{ ...period, epochMs: hourStart(time), hour: time.getHours() }],
+      usageDay: [{ ...period, epochMs: dayStart(time), hour: 0, clients: [{ mac: "02:00:5E:10:00:01", name: "Example printer", first: at, last: at, onlineMs: 15000, medium: "wired" }],
+        devices: { peak: 2, at, samples: 1, sum: 2 },
+        cells: { combinations: [{ key: "B1@300#211", samples: 2, ms: 5000 }], neighbors: [], switches: 1 } }] }, policy, at);
+    const click = (key: string) => page.click(`#yearDialog [data-year="${key}"]`);
+    const open = async () => {
+      await page.click('[data-action="open-year"]');
+      await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('#yearDialog [data-year="create"]:enabled')`, "year archive ready");
+    };
+    const body = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
+    try {
+      await open();
+      assert.match(await body(), /year in review/i);
+      await click("create");
+      await page.waitUntil(isOpen("confirmDialog"), "new annual snapshot prompt");
+      await page.click("#confirmOk");
+      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="usage"]')`, "review generated");
+      assert.match(await body(), /32\.00 MiB/);
+      assert.equal(await sidewaysOverflow(page), 0);
+      for (const part of ["usage", "radio", "devices", "activity"]) {
+        await click(part);
+        assert.equal(await sidewaysOverflow(page), 0, part);
+        assert.doesNotMatch(await page.evaluate<string>("document.getElementById('yearDialog').textContent"), /Example printer|B1@300/);
+        if (part === "usage") {
+          assert.ok(await page.evaluate<boolean>(`!!document.querySelector('[data-year="hours"]')`));
+          assert.match(await body(), /30\.00 MiB/);
+        }
+      }
+      await click("devices");
+      await click("reveal");
+      assert.match(await body(), /Example printer/);
+      assert.match(await body(), /B1@300#211/);
+      await closeDialogs(page);
+      await open();
+      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="devices"]')`, "stored report");
+      await click("devices");
+      assert.doesNotMatch(await body(), /Example printer|B1@300/);
+      await click("delete");
+      await page.waitUntil(isOpen("confirmDialog"), "delete confirmation");
+      await page.click("#confirmCancel");
+      assert.equal(d.stack.core.reports?.list().length, 1);
+      await click("delete");
+      await page.waitUntil(isOpen("confirmDialog"), "second confirmation");
+      await page.click("#confirmOk");
+      await page.waitUntil(`!!document.querySelector('[data-year="empty"]')`, "report removed");
+      assert.equal(d.stack.core.reports?.list().length, 0);
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      journal.restore(previous, policy, Date.now());
+      await closeDialogs(page);
+    }
   });
 
   it("validates custom history durations alongside the estimate while editing", async () => {
