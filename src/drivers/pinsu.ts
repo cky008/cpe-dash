@@ -365,7 +365,7 @@ class PinsuSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
-    restore?.recheck(before);
+    restore?.recheck(before, "single-radio");
     const cells = restore?.cells;
     if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
       await this.#write(check, "mnet_set_band_lock_switch", { mnet_band_lock_type: "unlock,unlock", mnet_band_lock_info: "" });

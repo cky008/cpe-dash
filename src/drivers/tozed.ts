@@ -407,7 +407,7 @@ class TozedSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
-    restore?.recheck(before);
+    restore?.recheck(before, "single-radio");
     const cells = restore?.cells;
     if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
       await this.#post(check, 161, { band5gRadio: "0", band4gRadio: "0", lock5gBand: "", lock4gBand: "" });

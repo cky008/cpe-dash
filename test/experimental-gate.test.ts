@@ -2432,7 +2432,7 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
 
   for (const model of ["H155-381", "H165-383"]) {
     for (const first of ["NR", "LTE"] as const) {
-      for (const scenario of ["original", "restart", "repeat", "manual channel", "manual band", "mixed"] as const) {
+      for (const scenario of ["original", "restart", "repeat", "manual channel", "manual band", "mixed", "again", "again after restart", "again then edited"] as const) {
         it(`preserves a settled ${first} cell when recovering a later cell lock (${model}, ${scenario})`, async () => {
           const direct = model === "H155-381";
           const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
@@ -2460,20 +2460,27 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
             assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
             const next = first === "LTE" ? nr : lte;
             let lock = await controls.lockCell(next);
-            if (scenario === "repeat") lock = await controls.lockCell({ ...next, pci: 77 });
+            if (scenario.startsWith("again")) {
+              for (const sec of [1, 61, 121]) {
+                clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+                await heal.ingestTelemetry({ ...online, capturedAtMs: clock });
+              }
+              assert.equal(scheduler.stateStore.getState().selfHealLockWatch?.settled, true);
+            }
+            if (scenario === "repeat" || scenario.startsWith("again")) lock = await controls.lockCell({ ...next, pci: 77 });
             const mixed = scenario === "mixed" && (direct || first === "NR");
             if (mixed) lock = await controls.lockBands(first === "NR" ? { lteBands: [3] } : { nrBands: [41] });
             const held = first === "NR" ? freq.nr : freq.lte;
             assert.ok(held);
             const released = first === "LTE" && !direct;
             assert.equal(held.mode, released ? 0 : 2);
-            if (scenario === "manual channel") Object.assign(held, { mode: 1, entries: [{ band: next === nr ? 1 : 78, freq: next === nr ? 300 : 650000 }] });
+            if (scenario === "manual channel" || scenario === "again then edited") Object.assign(held, { mode: 1, entries: [{ band: next === nr ? 1 : 78, freq: next === nr ? 300 : 650000 }] });
             if (scenario === "manual band") Object.assign(held, { mode: 3, entries: [{ band: next === nr ? 1 : 78 }] });
             const expected = structuredClone(held);
             cpe.setConnectionStatus("902");
             const offline = await monitor.refreshTelemetry();
             assert.ok(offline);
-            if (scenario === "restart") {
+            if (scenario === "restart" || scenario === "again after restart") {
               await heal.stop();
               clock = Date.parse(lock.updatedAtIso) + 60_000;
               heal = create();
@@ -2484,7 +2491,7 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
               clock = Date.parse(lock.updatedAtIso) + sec * 1000;
               await heal.ingestTelemetry({ ...offline, capturedAtMs: clock });
             }
-            const edited = scenario === "manual channel" || (scenario === "manual band" && !released);
+            const edited = scenario === "again then edited" || scenario === "manual channel" || (scenario === "manual band" && !released);
             assert.equal(posts(cpe).length - count, edited ? 0 : mixed && !direct ? 2 : 1);
             assert.deepEqual(first === "NR" ? freq.nr : freq.lte, expected);
             assert.equal((first === "LTE" ? freq.nr : freq.lte)?.mode, edited ? 2 : 0);

@@ -1011,6 +1011,68 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  for (const firstNr of [true, false]) {
+    for (const change of ["ordinary", "restart", "again", "edit", "spacing"] as const) {
+      it(`keeps a confirmed Quectel cell while recovering the other radio (${firstNr ? "NR" : "LTE"} first, ${change})`, async () => {
+        const fx = runtimeFixture();
+        const { scheduler, controls, monitor } = fx.core;
+        let clock = Date.now(), online = true;
+        const create = () => new WanSelfHeal({ scheduler, controls, monitor, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+          now: () => clock, log: () => undefined, lockProbeFetch: async () => {
+            if (!online) throw new Error("offline");
+            return new Response(null, { status: 204 });
+          } });
+        let heal = create();
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        try {
+          const lte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] } as const;
+          const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+          const settle = async (lock: PersistedLockState) => {
+            const snap = await monitor.refreshTelemetry();
+            assert.ok(snap);
+            for (const sec of [1, 61, 121]) {
+              clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+              await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+            }
+            assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+          };
+          const prior = await controls.lockCell(firstNr ? nr : lte);
+          await settle(prior);
+          const next = firstNr ? lte : nr;
+          let lock = await controls.lockCell(next);
+          if (change === "again") {
+            await settle(lock);
+            lock = await controls.lockCell({ ...next, pci: 45 });
+          }
+          if (change === "edit" && firstNr) fx.state.lock5g = "211,650000,30,78";
+          if (change === "edit" && !firstNr) fx.state.lock4g = "2,1850,211,300,211";
+          if (change === "spacing" && firstNr) fx.state.lock5g = "142,650000,15,78";
+          const { lock4g, lock5g } = fx.state;
+          fx.state.serving = "none";
+          online = false;
+          const snap = await monitor.refreshTelemetry();
+          assert.ok(snap);
+          if (change === "restart") {
+            await heal.stop();
+            clock = Date.parse(lock.updatedAtIso) + 60_000;
+            heal = create();
+            heal.start();
+          }
+          fx.state.executedCommands.length = 0;
+          for (const sec of [120, 150, 180]) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          }
+          const edited = change === "edit" || (change === "spacing" && firstNr);
+          assert.deepEqual([fx.state.lock4g, fx.state.lock5g], edited ? [lock4g, lock5g] : firstNr ? ["0", lock5g] : [lock4g, "0"]);
+          assert.deepEqual(fx.state.executedCommands.filter(c => c.startsWith("AT+QNWLOCK=") && c.endsWith(",0")),
+            edited ? [] : [firstNr ? 'AT+QNWLOCK="common/4g",0' : 'AT+QNWLOCK="common/5g",0']);
+          if (!edited) assert.deepEqual(controls.getPersistedLockState().cellLock, prior.cellLock);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
   it("rolls back both Quectel cell targets from one watch, in either order, unless another owner changed one", async () => {
     const lte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211, more: [{ band: 1, arfcn: 300, pci: 142 }] } as const;
     const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
@@ -1727,6 +1789,32 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
           }
         } finally { await heal.stop(); await fx.cleanup(); }
       }
+    });
+  }
+
+  for (const combined of [true, false]) {
+    it(`only a separate LTE release can keep a previously confirmed NR cell on goform (combined ${combined})`, async () => {
+      const zte = zteRouter({ hw: "1.0", model: combined ? "MC8020" : "MC801A" });
+      const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+      const { monitor, controls } = fx.core;
+      try {
+        await monitor.refreshTelemetry();
+        const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+        const prior = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+        Object.assign(zte.state.values, { lte_pci_lock: "211", lte_earfcn_lock: "300", nr5g_cell_lock: "142,650000,78,30", ppp_status: "ppp_disconnected" });
+        fx.stateStore.update({ selfHealLockWatch: { settled: false, guard: true, lockUpdatedAtIso: lock.updatedAtIso,
+          kind: "cell", guardedCells: { retained: prior, LTE: lock.cellLock! } } });
+        const start = zte.state.posts.length;
+        const rollback = controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true);
+        if (combined) await assert.rejects(rollback, /earlier lock/);
+        else {
+          assert.ok((await rollback).applied);
+          assert.deepEqual(controls.getPersistedLockState().cellLock, prior);
+        }
+        assert.equal(zte.state.values["nr5g_cell_lock"], "142,650000,78,30");
+        assert.deepEqual(zte.state.posts.slice(start).map(p => p.goformId).filter(id => id.includes("CELL")),
+          combined ? [] : ["LTE_LOCK_CELL_SET"]);
+      } finally { await fx.cleanup(); }
     });
   }
 

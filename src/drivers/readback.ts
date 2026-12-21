@@ -248,6 +248,17 @@ export function cellLockReplacedBands(check: WriteCheck, previous: PersistedLock
   return previous.mode !== "unlocked" && !!read && bandsEdited(previous, read);
 }
 
+/** A cell kept beside the rollback is not an implicit release target.
+ * When it is present, require complete evidence, including every candidate. */
+export function confirmedPeer(cell: NonNullable<PersistedLockState["cellLock"]>, reading: DriverLockState | WriteCheck): boolean {
+  const state = "endpoints" in reading ? configuredLocks.get(reading) : reading;
+  const reported = cell.rat === "LTE" ? state?.lteCell : state?.nrCell;
+  if (!reported?.locked || (cell.more !== undefined && (!Array.isArray(cell.more) || cell.more.some(c => !c)))) return false;
+  if (cell.pci === null) return !reported.others?.length && reported.pci === null &&
+    cell.arfcn === reported.arfcn && sameTuning(cell, reported);
+  return sameCells([cell, ...(cell.more ?? [])], [reported, ...(reported.others ?? [])]) === true;
+}
+
 /** Compare only what the driver reads as a configured lock. Serving cells and
  * missing fields alone say nothing about whether someone edited the lock. */
 export function changedDriverLock(lock: PersistedLockState, current: DriverLockState | null, watched?: RollbackRequest["guardedCells"]): boolean {
@@ -258,6 +269,10 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
   for (const rat of ["LTE", "NR"] as const) {
     const cell = rat === "LTE" ? current.lteCell : current.nrCell;
     if (!cell?.locked || target?.rat === rat) continue;
+    if (watched?.retained?.rat === rat) {
+      if (!confirmedPeer(watched.retained, current)) return true;
+      continue;
+    }
     const prior = watched?.[rat];
     if (prior?.rat !== rat || (prior.more !== undefined && (!Array.isArray(prior.more) || prior.more.some(c => !c)))) return true;
     if (sameCells([prior, ...(prior.more ?? [])], [cell, ...(cell.others ?? [])]) !== true) return true;

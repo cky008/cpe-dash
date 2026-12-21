@@ -877,13 +877,14 @@ class FiberhomeSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
-    restore?.recheck(before);
+    const list = await this.#listModel();
+    restore?.recheck(before, list ? undefined : "single-radio");
     const cells = restore?.cells;
     if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
       await this.#write(check, "app_set_lockband", { lockBandEnable: "0", LTELockBAND: "", NRLockBAND: "" });
       acceptedLockStep(check, "lteBands", "nrBands");
     }
-    if (await this.#listModel()) {
+    if (list) {
       if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false || (!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
         await this.#write(check, "app_set_cell_list", { enable: "0", lock_cell: [] });
         acceptedLockStep(check, "lteCell", "nrCell");

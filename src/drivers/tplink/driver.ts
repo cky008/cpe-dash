@@ -595,7 +595,7 @@ class TplinkSession implements DriverSessionHandle {
       const stack = this.#lte;
       const search = await this.#object(NX_BAND_SEARCH, stack);
       const cells = { LTE: await this.#object(NX_CELL_LOCKS.LTE, stack), NR: await this.#object(NX_CELL_LOCKS.NR, stack) };
-      restore?.recheck(nxLockState(search, cells.LTE, cells.NR, await this.#settings()));
+      restore?.recheck(nxLockState(search, cells.LTE, cells.NR, await this.#settings()), "single-radio");
       if (search === null && cells.LTE === null && cells.NR === null) throw noFeature("band selection or cell lock");
       if (!targeted && search !== null && intOf(search["selectedMode"]) !== 1) await this.#write(check, `${NX_BAND_SEARCH}.set`, [{ operation: "set", oid: NX_BAND_SEARCH, stack, attrs: { selectedMode: "1" } }]);
       for (const rat of ["LTE", "NR"] as const) {

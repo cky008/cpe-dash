@@ -327,10 +327,12 @@ export class SessionBackend implements RouterBackend {
     this.checkCellLock(command);
     return this.#write("lock_cell", async (session, write) => {
       const { lockState, selfHealLockWatch } = this.#scheduler.stateStore.getState();
-      const outcome = await session.lockCell(command, write, lockState, guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso));
-      const prior = lockState.cellLock;
-      if (outcome.experimental && !outcome.previousChanged && selfHealLockWatch?.settled &&
-          selfHealLockWatch.lockUpdatedAtIso === lockState.updatedAtIso && prior && prior.rat !== command.rat &&
+      const settled = selfHealLockWatch?.settled && selfHealLockWatch.lockUpdatedAtIso === lockState.updatedAtIso;
+      const peer = settled ? selfHealLockWatch.settledPeer : undefined;
+      const previous = peer ? { retained: peer } : guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso);
+      const outcome = await session.lockCell(command, write, lockState, previous);
+      const prior = lockState.cellLock?.rat === command.rat ? peer : lockState.cellLock;
+      if (settled && outcome.experimental && !outcome.previousChanged && prior && prior.rat !== command.rat &&
           !outcome.clearedCells?.includes(prior.rat)) return { ...outcome, retainedCell: prior };
       return outcome;
     }, (outcome) => summary(outcome.state));

@@ -79,7 +79,8 @@ export interface DriverRestore {
   /** A cell-only watch may release these cells, leaving band selection and network mode alone. */
   cells?: readonly DriverRat[];
   requireBandWrite?(): void;
-  recheck(current: DriverLockState): void;
+  /** Only single-radio releases can preserve a confirmed cell on the opposite radio. */
+  recheck(current: DriverLockState, scope?: "single-radio"): void;
 }
 
 export interface DriverBandLockTarget {

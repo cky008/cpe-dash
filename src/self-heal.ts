@@ -415,7 +415,7 @@ export class WanSelfHeal {
       const merged = bothBands || open.kind !== kind ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, change.cell ? change.lock.cellLock : null, undefined, change.clearedCells);
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells });
       return;
     }
     if (change.widensOnly) {
@@ -785,7 +785,7 @@ export class WanSelfHeal {
       upSinceMs: null,
       retryAtMs: 0,
       failures: 0,
-    }, kind === "cell" ? lock.cellLock : null, undefined, [], retained);
+    }, { cell: kind === "cell" ? lock.cellLock : null, retained });
   }
 
   /**
@@ -822,20 +822,27 @@ export class WanSelfHeal {
 
   /** A new timestamp for an older restriction must not reopen its watch on restart. */
   #settleRetainedLock(lock: PersistedLockState): void {
-    this.#setWatch(null, null, lock.updatedAtIso);
+    this.#setWatch(null, { retainedAt: lock.updatedAtIso });
   }
 
   /** End `watch` if it is still the open one: a newer lock may have replaced it while a rollback waited. */
   #endWatch(watch: LockWatch, recovered?: PersistedLockState): void {
     if (this.#lockWatch !== watch) return;
-    this.#setWatch(null, null, recovered?.mode !== "unlocked" ? recovered?.updatedAtIso : undefined);
+    this.#setWatch(null, { retainedAt: recovered?.mode !== "unlocked" ? recovered?.updatedAtIso : undefined });
   }
 
   /**
    * Open, replace or end the lock watch, and record it in state.json at once (it changes once or
    * twice per lock), so a restart picks it up where it was.
    */
-  #setWatch(next: LockWatch | null, cell: PersistedLockState["cellLock"] = null, retainedAt?: string, cleared: ExperimentalLockChange["clearedCells"] = [], retained?: ExperimentalLockChange["retainedCell"]): void {
+  #setWatch(next: LockWatch | null, options: {
+    cell?: PersistedLockState["cellLock"];
+    cleared?: ExperimentalLockChange["clearedCells"];
+    retained?: ExperimentalLockChange["retainedCell"];
+    retainedAt?: string | undefined;
+    confirmed?: boolean;
+  } = {}): void {
+    const { cell, cleared = [], retained, retainedAt } = options;
     this.#resetLockProbe();
     const ended = this.#lockWatch;
     this.#lockWatch = next;
@@ -846,6 +853,14 @@ export class WanSelfHeal {
         ? { lockUpdatedAtIso: settledAt, settled: true }
         : null;
     const stored = this.scheduler.stateStore.getState().selfHealLockWatch;
+    if (options.confirmed && record?.settled && stored?.guard && stored.lockUpdatedAtIso === settledAt) {
+      // The public lock state names the most recent cell only. Keep the
+      // other one separately for comparison after this watch has finished.
+      const last = this.controls.getPersistedLockState().cellLock;
+      const peer = last?.rat === "LTE" ? "NR" : "LTE";
+      const other = stored.guardedCells?.[peer] ?? stored.guardedCells?.retained;
+      if (last && other?.rat === peer) record.settledPeer = other;
+    }
     if (record?.guard) {
       // Only carry targets from the same unproven watch, never cells that
       // happened to be present on the other radio when this watch began.
@@ -876,7 +891,7 @@ export class WanSelfHeal {
       watch.lastOnlineMs = at;
       watch.upSinceMs ??= at;
       if (at - watch.upSinceMs >= LOCK_CONFIRM_MS) {
-        this.#setWatch(null);
+        this.#setWatch(null, { confirmed: true });
         this.#log("[self-heal] WAN stayed up after the lock; keeping it");
       }
       return null;
@@ -1180,6 +1195,7 @@ function sameWatchRecord(stored: SelfHealLockWatchState | null, next: SelfHealLo
     stored.restoreNrNsaMask === next.restoreNrNsaMask &&
     stored.restoreNetworkMode === next.restoreNetworkMode &&
     stored.guardedCells === next.guardedCells &&
+    stored.settledPeer === next.settledPeer &&
     stored.kind === next.kind
   );
 }

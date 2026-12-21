@@ -758,7 +758,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     if (!this.#identity) await this.initModem();
 
     const previous = restore && await this.lockState();
-    if (previous) restore?.recheck(previous);
+    if (previous) restore?.recheck(previous, this.#brand === "quectel" ? "single-radio" : undefined);
     const cells = restore?.cells;
     const clear = async (label: string, command: string): Promise<void> => {
       noteSent(check, FAMILY, label);

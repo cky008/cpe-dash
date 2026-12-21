@@ -678,7 +678,7 @@ class ZwrtSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
-    restore?.recheck(before);
+    restore?.recheck(before, restore.cells?.includes("NR") ? undefined : "single-radio");
     const cells = restore?.cells;
     if (restore && !cells) protectNsa(before);
     // Without a reading, do not report an unsent LTE unlock or use the shared NR reset.

@@ -61,7 +61,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -551,19 +551,29 @@ export class DriverRouterSession implements RouterSession {
       // A mode we cannot reset need not be present to release a lock.
       // Keep that decision even if the switch is enabled after this read.
       const preserveMode = !saved && (!!cells || gateRefuses(this.#ctx.device.writeAccess("networkMode")));
+      const prior = request.guardedCells?.retained;
+      let kept = false;
       const restore: DriverRestore = {
         cells,
         requireBandWrite: () => write.requireFeature?.("bandLock"),
-        recheck: state => {
+        recheck: (state, scope) => {
           const lock = request.currentLock();
           if (lock.updatedAtIso !== request.lockUpdatedAtIso) throw new RollbackExpired("lock_changed");
           if (missingLockReadback(lock, state, preserveMode)) throw new RollbackExpired();
           if (changedDriverLock(lock, state, request.guardedCells)) throw new RollbackExpired("lock_changed");
+          if (prior) {
+            const peer = prior.rat === "LTE" ? state.lteCell : state.nrCell;
+            if (!peer) throw new RollbackExpired();
+            if (peer.locked && (!cells || cells.includes(prior.rat) || scope !== "single-radio")) {
+              throw new PartialRollbackConflict("This command cannot release one cell without affecting an earlier lock.");
+            }
+            kept = peer.locked;
+          }
         },
       };
       // A transport failure is not an empty set of locks. Defer until a fresh reading.
       const current = await this.#session.lockState();
-      restore.recheck(current);
+      restore.recheck(current, "single-radio");
       const verifyOutcome = () => verifyRollbackReadback(write.check, current.supportedNrNsa !== undefined);
       let target = saved;
       try {
@@ -588,6 +598,11 @@ export class DriverRouterSession implements RouterSession {
         await this.#session.unlockAll(write.check, restore, preserveMode ? () => false : this.#unlockMode(write));
         verifyOutcome();
         const lockState = cells ? driverBandLockState(null, current, write.check) : genericLockState("all");
+        if (kept && prior) {
+          if (!confirmedPeer(prior, write.check)) throw new PartialRollbackConflict("The router did not confirm the earlier cell after recovery.");
+          lockState.mode = "cell_lock";
+          lockState.cellLock = prior;
+        }
         return { outcome: { applied: true, lockState }, restored: false };
       } catch (error) {
         const left = await lockProgress(write.check, current, target, () => this.#session.lockState());

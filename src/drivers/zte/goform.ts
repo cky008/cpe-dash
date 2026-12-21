@@ -1077,7 +1077,7 @@ class ZteGoformSession implements DriverSessionHandle {
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     await this.#ensureDeveloperMode(check);
     const before = await this.lockState();
-    restore?.recheck(before);
+    restore?.recheck(before, this.#branch === 3 || this.#branch === 4 ? undefined : "single-radio");
     const cells = restore?.cells;
     if (!cells && before.lteBands !== "all") {
       const form = zteLteBandForm(this.#branch, "all");

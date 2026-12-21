@@ -117,6 +117,8 @@ export interface SelfHealTarget {
 }
 
 export interface SelfHealLockWatchState {
+  /** Second cell still in place after both radios proved online. Never a release target. */
+  settledPeer?: NonNullable<PersistedLockState["cellLock"]>;
   guardedCells?: GuardedCells;
   lockUpdatedAtIso: string;
   settled: boolean;

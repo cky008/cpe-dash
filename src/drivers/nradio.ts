@@ -451,7 +451,7 @@ class NradioSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
-    restore?.recheck(before);
+    restore?.recheck(before, "single-radio");
     const cells = restore?.cells;
     const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     // The NR bands are unlocked where the module reports them
