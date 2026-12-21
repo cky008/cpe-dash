@@ -5,7 +5,8 @@ import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import { parseDlinkHosts } from "../src/drivers/dlink/parts.ts";
 import { parseDecoHosts } from "../src/drivers/tplink/deco.ts";
-import { parseTplinkHosts, parseTplinkMeshClients } from "../src/drivers/tplink/parts.ts";
+import { parseExAnswer } from "../src/drivers/tplink/frames.ts";
+import { parseTplinkHosts, parseTplinkMeshClients, withTplinkStations } from "../src/drivers/tplink/parts.ts";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
 import type { DriverHost } from "../src/drivers/types.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -59,6 +60,57 @@ describe("driver hosts: the snapshot", () => {
       const stats = buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null }).devices;
       assert.deepEqual([stats?.peak, stats?.distinct, stats?.truncated], [3, 1, true]);
       assert.ok(!JSON.stringify([snap, stats]).includes("192.0.2."));
+    });
+  }
+
+  it("distinguishes a repeated MR association from the same host listed in two tables", () => {
+    const station = { associatedDeviceMACAddress: MAC_A };
+    const repeated = { associatedDeviceMACAddress: MAC_A.toLowerCase().replace(/:/g, "-") };
+    const hosts = parseTplinkHosts([{ MACAddress: MAC_A, active: "1" }]);
+    assert.equal(withTplinkStations(hosts, [station])[0]?.ambiguousMac, undefined);
+    for (const rows of [[], hosts]) {
+      const result = withTplinkStations(rows, [station, repeated]);
+      assert.equal(result.length, 1);
+      assert.equal(result[0]?.ambiguousMac, true);
+    }
+    assert.equal(hosts[0]?.ambiguousMac, undefined);
+  });
+
+  for (const kind of ["MR hosts", "MR stations", "EX hosts", "EX mesh", "Deco", "D-Link"] as const) {
+    it(`checks the MACs beyond the displayed ${kind} rows`, () => {
+      const entry = (mac: string, ip: string) => ({
+        mac, MACAddress: mac, associatedDeviceMACAddress: mac, ip, IPAddress: ip, X_TP_IPAddress: ip, active: "1",
+      });
+      const first = entry(MAC_A, "192.0.2.3");
+      const last = entry(MAC_A.toLowerCase(), "192.0.2.4");
+      const middle = Array.from({ length: 255 }, (_, index) =>
+        entry(`02:44:55:66:77:${index.toString(16).padStart(2, "0")}`, "192.0.2.5"));
+      for (const pair of [[first, last], [last, first]] as const) {
+        const data = [pair[0], ...middle, pair[1]];
+        const parsed = () => parseExAnswer(JSON.stringify({ data })).result;
+        const hosts = kind === "MR hosts" ? parseTplinkHosts(data)
+          : kind === "MR stations" ? withTplinkStations([], data)
+          : kind === "EX hosts" ? parseTplinkHosts(parsed())
+          : kind === "EX mesh" ? parseTplinkMeshClients(parsed(), null)
+          : kind === "Deco" ? parseDecoHosts({ client_list: data.map(row => ({ ...row, online: true })) })
+          : parseDlinkHosts({ lan_clilist: data });
+        assert.equal(hosts.length, 256);
+        assert.equal(driverTopologySnapshot(hosts).hosts[0]?.ambiguousMac, true);
+        assert.equal(driverTopologySnapshot(hosts).hosts[1]?.ambiguousMac, undefined);
+      }
+    });
+  }
+
+  for (const wired of [false, true]) {
+    it(`marks duplicate MACs within and across EasyMesh host tables (wired ${wired})`, () => {
+      const first = { active: "1", MACAddress: MAC_A, X_TP_IPAddress: "192.0.2.8", X_TP_HostName: "Printer" };
+      const next = { ...first, MACAddress: MAC_A.toLowerCase(), X_TP_IPAddress: "192.0.2.9", IPAddress: "192.0.2.9", X_TP_HostName: "Tablet" };
+      const rows = parseTplinkMeshClients(wired ? [first] : [first, next], wired ? [next] : []);
+      const snap = driverTopologySnapshot(rows);
+      assert.equal(snap.hosts.length, 1);
+      assert.equal(snap.hosts[0]?.displayName, "Printer");
+      assert.equal(snap.hosts[0]?.ambiguousMac, true);
+      assert.equal(driverTopologySnapshot(parseTplinkMeshClients([first, { ...next, active: "0" }], [])).hosts[0]?.ambiguousMac, undefined);
     });
   }
 
@@ -189,6 +241,26 @@ describe("nradio: connected devices", () => {
 });
 
 describe("openwrt: connected devices", () => {
+  for (const duplicate of ["ipv4", "ipv6"] as const) {
+    it(`keeps duplicate ${duplicate} leases ambiguous without rejecting normal dual-stack devices`, async () => {
+      const rows = { dhcp_leases: [
+        { macaddr: MAC_A, hostname: "Desk", ipaddr: "192.0.2.1" },
+        { macaddr: MAC_B, hostname: "Printer", ipaddr: "192.0.2.2" },
+      ], dhcp6_leases: [
+        { macaddr: MAC_A, hostname: "Desk", ip6addr: "2001:db8::1" },
+        { macaddr: MAC_B, hostname: "Printer", ip6addr: "2001:db8::2" },
+      ] };
+      if (duplicate === "ipv4") rows.dhcp_leases.push({ macaddr: MAC_A.toLowerCase(), hostname: "Other", ipaddr: "192.0.2.3" });
+      else rows.dhcp6_leases.push({ macaddr: MAC_A.toLowerCase(), hostname: "Other", ip6addr: "2001:db8::3" });
+      const { client } = openwrtRouter({ leases: rows });
+      const snap = driverTopologySnapshot(await client.withSession(s => s.hosts!()) ?? [], "dhcp-leases");
+      assert.equal(snap.hosts.length, 2);
+      assert.equal(snap.hosts[0]?.ambiguousMac, true);
+      assert.equal(snap.hosts[1]?.ambiguousMac, undefined);
+      assert.deepEqual(snap.hosts[1]?.ipv6Addresses, ["2001:db8::2"]);
+    });
+  }
+
   it("lists LuCI's DHCP leases, the IPv6 ones folded in by MAC, with no link claimed", async () => {
     const { client } = openwrtRouter({
       leases: {

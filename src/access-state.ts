@@ -59,6 +59,12 @@ export function normalizeMac(raw: string): string | null {
   return mac;
 }
 
+/** Only use the name the router supplied when automatically naming an
+ * entry that will leave FengSui. A deliberately empty label stays empty. */
+export function routerLabel(host?: { displayName: string; routerDisplayName?: string }): string {
+  return host?.routerDisplayName ?? host?.displayName ?? "";
+}
+
 export function wifiFilterMode(state: WifiMacFilterState): WifiFilterMode {
   return state.enabled ? state.policy : "off";
 }

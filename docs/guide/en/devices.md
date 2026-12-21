@@ -22,11 +22,15 @@ Turn on "Show offline" to view devices that are currently offline.
 
 ## Edit a device nickname
 
-Choose the pencil beside a device, enter the new nickname and confirm. FengSui saves it on the router. The limit is 32 UTF-8 bytes. You can rename an offline device if it is still listed. Choose **Restore original name** when the device has reported a usable name.
+In **Connected devices**, choose the pencil beside a name, enter a nickname and confirm. The limit is 32 UTF-8 bytes. You can rename an offline device if it is still listed.
 
-FengSui checks the device and its old name again, writes once and reads it back. When the result matches, Connected devices and Access control show the new name. Saved reports, history entries and separate DHCP labels keep their original names. If verification fails, refresh the list before doing anything else.
+**Where is it saved?** FengSui checks the device and its old name, writes the nickname to the router once and reads it back. If renaming is unavailable or the router explicitly reports that it is unsupported, FengSui automatically keeps an encrypted local nickname. This is available on the H168-383 while router writes await hardware verification. If the connection drops, permission is denied or verification fails, refresh the list before trying again.
 
-If the pencil is missing, see **Settings → Device → Device nicknames**. Renaming needs a unique router record. It is unavailable for lease-only lists, duplicate records or a disabled write. The H168-383 still needs an individual hardware check.
+**What if the names differ after reconnecting?** Select **Names differ** to compare them. **Use the router name** removes the local copy. **Write nickname to router** checks the device and existing name again, writes the nickname and removes the local copy only after verification. You can also decide later. Matching names reconcile automatically.
+
+Connected devices and Access control share the current name. FengSui keeps local nicknames out of the labels it sends to your router for Wi-Fi lists, time rules and scheduled changes. Labels you enter yourself are saved with the rule. Saved reports, history entries and separate DHCP labels keep their original names. **Restore original name** removes a local nickname or restores the reported name if the router provides one.
+
+Local names are specific to the router and the device's MAC address. A randomized MAC may need a new nickname. Missing, invalid or duplicate MAC addresses prevent editing. Disabling device nicknames in **Settings → Device** also disables local edits.
 
 ## Reserve an IP address
 

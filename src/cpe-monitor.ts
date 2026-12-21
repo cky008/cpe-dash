@@ -1,3 +1,4 @@
+import { LocalNicknames } from "./local-nicknames.ts";
 import type { NicknameUpdate } from "./device-nickname.ts";
 import type { LanSection, LanSettings } from "./lan-settings.ts";
 import { EventEmitter } from "node:events";
@@ -86,6 +87,7 @@ const MAX_IDENTIFY_FAILURES = 3;
 export class CpeMonitor extends EventEmitter {
   readonly scheduler: MutexSessionScheduler;
   readonly stateStore: EncryptedStateStore;
+  readonly nicknames: LocalNicknames;
   readonly timeseries: TimeSeriesRingBuffer;
   readonly pollIntervalMs: number;
   readonly neighborScanIntervalMs: number;
@@ -126,6 +128,7 @@ export class CpeMonitor extends EventEmitter {
     super();
     this.scheduler = options.scheduler;
     this.stateStore = options.stateStore;
+    this.nicknames = new LocalNicknames(options.scheduler);
     this.timeseries = options.timeseries;
     this.pollIntervalMs = options.pollIntervalMs ?? 5000;
     this.neighborScanIntervalMs = options.neighborScanIntervalMs ?? 60000;
@@ -480,7 +483,7 @@ export class CpeMonitor extends EventEmitter {
       (p) => {
         this.#inflightTopology = p;
       },
-      () => this.#backend.readTopology({ ignoreCooldown: opts.ignoreCooldown }),
+      () => this.nicknames.read(() => this.#backend.readTopology({ ignoreCooldown: opts.ignoreCooldown })),
       (snap) => {
         this.#alignObservation(snap.routerRevision, "topology");
         this.stateStore.update({ latestTopology: snap });
@@ -593,7 +596,12 @@ export class CpeMonitor extends EventEmitter {
   patchCachedNickname(revision: string, patch: NonNullable<NicknameUpdate["patch"]>): void {
     const current = this.getCachedTopology();
     if (!current?.hosts.some(host => host.nickname?.revision === revision)) return;
-    const hosts = current.hosts.map(host => host.nickname?.revision === revision ? { ...host, ...patch } : host);
+    const hosts = current.hosts.map(host => {
+      if (host.nickname?.revision !== revision) return host;
+      const updated = { ...host, ...patch };
+      if (patch.routerDisplayName === undefined) delete updated.routerDisplayName;
+      return updated;
+    });
     const next = { ...current, hosts };
     this.stateStore.update({ latestTopology: next });
     this.#safeEmit("topology", next);

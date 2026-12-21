@@ -454,7 +454,7 @@ export type AlertCode =
 
 #### `GET /api/topology` & `POST /api/topology/refresh`
 
-支持改名且能唯一识别的设备有 `nickname: { revision, canRestore }`。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。
+能唯一识别且可改名的设备有 `nickname: { revision, canRestore, mode?, routerName? }`。省略 `mode` 表示优先写路由器，`local` 表示只改烽燧中的昵称，`conflict` 需要机主在两个名称之间作出选择。冲突时 `displayName` 是本地昵称，`routerName` 是路由器当前的名称。脱敏输出遮挡前者并移除后者。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。有本地昵称时，设备行的 `routerDisplayName` 保留路由器给出的显示名，脱敏输出时同样隐藏。冲突时，如果路由器名称包含已脱敏的内容，`nickname` 会带 `routerNameMasked: true` 并省略 `routerName`，应先在路由器管理页核对。路由器已确认改名、但磁盘暂时无法清除本地副本时，回复中 `verified` 和 `cleanupPending` 均为 `true`。重新读取设备列表即可核对，不要再提交一次写入。
 后台在服务启动时及此后每 `NEIGHBOR_SCAN_INTERVAL_MS`（默认 `60s`）刷新一次。
 
 > **XSS 安全提醒**：终端 `displayName` 源自局域网客户端不可信 DHCP/mDNS 广播，Phase 3 前端渲染时**必须**使用纯文本节点（`textContent` 或自动转义绑定），严禁使用 `innerHTML`！
@@ -650,7 +650,7 @@ export type AlertCode =
 | `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。routerLog 只在调用时读取。启用脱敏时 lines 为空，保留行数、截断和脱敏标记。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
 | `POST /api/control/ip-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 整表替换并选用对应模式。每行含 enabled、protocol（both、tcp、udp 或 icmp），按需填 lan、wan、lanPorts、wanPorts 和 macAddress。旧版本、重复、保护冲突、空白名单都拒绝 |
 | `POST /api/control/domain-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 替换并选用一份域名表。每行含 enabled、domain 和可选的 macAddresses。未指定设备时适用全部设备。只有报告支持的模式才能限定设备 |
-| `POST /api/control/device-nickname` | `{ revision, nickname, confirm: true }`，或 `{ revision, restore: true, confirm: true }` | `{ ok, changed, verified }`。昵称 1–32 个 UTF-8 字节。仅在 `canRestore` 时恢复设备上报的原名。回读未核对时先刷新设备列表，不能直接重试 |
+| `POST /api/control/device-nickname` | `{ revision, confirm: true }` 加 `nickname`、`restore: true`、`resolve` 三选一 | `{ ok, changed, verified }`，本地保存另有 `storage: "local"`。昵称 1–32 个 UTF-8 字节。仅在 `canRestore` 时恢复原名或移除本地昵称。冲突时只接受 `resolve: "router"` 移除本地昵称，或 `resolve: "local"` 将本地名称写回路由器。回读未核对时先刷新设备列表，不能直接重试 |
 | `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, currentIp?, revision?, confirm: true }` | 固定地址需要 `ipAddress`。`revision` 校验当前路由器和 DHCP 表，并核对在线设备使用的地址。自选地址时用 `currentIp` 指明设备现在的地址，同时传 `revision`。省略 `currentIp` 时，用 `ipAddress` 核对当前地址。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified` |
 | `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | 断外网时加入禁止名单或移出允许名单。恢复时反向操作 |
 | `POST /api/control/firewall-mac-filter` | `{ add?: MacFilterEntry[], remove?: string[], expectedPolicy?, confirm: true }`，或 `{ mode: "deny" \| "allow", entries: MacFilterEntry[], confirm: true }` | 增删条目，或用新名单替换旧名单。提供 `expectedPolicy` 时，当前模式不同就停止 |
@@ -1239,7 +1239,7 @@ export interface McpToolErrorPayload {
 | `get_lan_settings` | `section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区。设备名和日志均为不可信文本。脱敏时隐藏名称、完整地址和全部日志正文 |
 | `set_ip_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 ipFilter，保留原规则。不得回传脱敏过的地址。提交后检查 verified |
 | `set_domain_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 domainFilter，保留其余条目和适用设备。确认黑名单或白名单、适用范围，再核对 verified |
-| `set_device_nickname` | 参数与 REST 相同，需要 `confirm: true` | 用 `list_terminal_topology` 刷新后取得的 `nickname.revision` 改名或恢复原名。请机主确认设备和新名称，改后检查 `verified` |
+| `set_device_nickname` | 参数与 REST 相同，需要 `confirm: true` | 用 `list_terminal_topology` 刷新后取得的 `nickname.revision` 改名、恢复原名或解决冲突。请机主确认设备和要保留的名称，不能代选。改后检查 `verified` 和 `storage` |
 | `set_dhcp_reservation` | 参数与 REST 相同，需要 `confirm: true` | 设定或移除一个固定 IP。改前核对设备，改后检查 `verified` |
 | `set_device_firewall_access` | `action: "block" \| "unblock"`、`macAddress` 或 `ipv4Address`、`expectedMode?`、`confirm: true` | 断外网或恢复。按当前模式增删条目，保留名单模式 |
 | `set_firewall_mac_filter` | `add?` / `remove?`（MAC 数组）和 `expectedPolicy?`，或 `mode` 和 `macAddresses`，均需 `confirm: true` | 只编辑条目或单独更换模式和整份名单 |

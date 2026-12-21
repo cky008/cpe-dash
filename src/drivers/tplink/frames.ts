@@ -135,6 +135,27 @@ function record(value: unknown): Record<string, string> | null {
   return out;
 }
 
+// Keep the normal answer bounded. Only the host parsers need the rest
+// of a long list, to detect duplicate identities outside the first page.
+const longerLists = new WeakMap<Array<Record<string, string>>, unknown[]>();
+
+function records(data: unknown[]): Array<Record<string, string>> {
+  const rows = data.slice(0, 256).flatMap<Record<string, string>>(entry => record(entry) ?? []);
+  if (data.length > 256) longerLists.set(rows, data);
+  return rows;
+}
+
+export function* hostInstances(result: TplinkResult): Iterable<Record<string, string>> {
+  const rows = instances(result);
+  yield* rows;
+  const raw = longerLists.get(rows);
+  if (!raw) return;
+  for (let i = 256; i < raw.length; i++) {
+    const row = record(raw[i]);
+    if (row) yield row;
+  }
+}
+
 /**
  * An answer of the JSON form: `success` and what the action read (`data`, an object or a list of
  * them; an answer without it is `null`). `code`: the router's error number, where it gives one.
@@ -149,7 +170,7 @@ export function parseExAnswer(text: string): { ok: boolean; code: number | null;
   return {
     ok: fieldOf(parsed, "success") !== false && (number === null || number === 0),
     code: number,
-    result: Array.isArray(data) ? data.slice(0, 256).flatMap((entry): Array<Record<string, string>> => { const one = record(entry); return one === null ? [] : [one]; }) : record(data),
+    result: Array.isArray(data) ? records(data) : record(data),
   };
 }
 

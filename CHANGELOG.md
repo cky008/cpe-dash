@@ -7,7 +7,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 ### Added
 
 - Choose **Mask details** or **Show all** in **Appearance** for this browser. The header eye button changes visibility temporarily, including in data analysis.
-- Edit a device nickname in **Connected devices** on compatible HiLink models, or restore its reported name. FengSui checks the selected device and reads its name back before updating Access control.
+- Edit nicknames in **Connected devices**. FengSui saves them on the router when supported and keeps encrypted local nicknames otherwise. After reconnecting, you can choose which name to keep if they differ. A failed or unverified write never silently overwrites your choice.
 - During a band or cell lock watch, FengSui now checks internet reachability from the host when WAN status is missing or down. The HTTPS checks are on by default. Turn off **Check internet after locking** in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false` on hosts with another network path.
 - Set a bedtime, pause a device or grant access temporarily in **Access schedules**. Native time rules take priority. For other schedules FengSui needs an active device list and a running daemon. Review changes and restore or forget a saved schedule from the console.
 - Open **Data analysis** below **Carrier aggregation** all year for monthly and hourly usage, daily and weekly heatmaps, speed and signal readings, and online time by device. January opens on the previous year. Other months open on the current year. Choose a year to see its illustrated cards and the same data in detail. The dashboard also links to the cards in December and January.
@@ -26,7 +26,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Changed
 
-- The console and online demo gzip limits are now 284 KiB and 600 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
+- The console and online demo gzip limits are now 284 KiB and 604 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
 - History now uses encrypted time ranges. A save replaces only changed parts. Back up before upgrading. Backup, restore, doctor and rekey include the indexed parts.
 - **The Wi-Fi list now only offers Wi-Fi devices.** "Choose from connected devices" in Access control lists wireless devices only (Wi-Fi 7 multi-link devices included). A typed MAC that belongs to a known wired device is not added; the panel says the Wi-Fi list cannot keep it out and where its internet can be cut instead. A wired device already on the list is marked "Wired: this list has no effect on it".
 - **Devices on a Mesh node's Wi-Fi are marked.** The H168-383 reports a device on the Wi-Fi of a Mesh node behind one of its LAN ports. FengSui still lists it as a Wi-Fi device, marks it "via a Mesh node", and its Block confirmation says that whether the router's Wi-Fi list reaches it has not been checked yet.

@@ -52,8 +52,9 @@ const DEMO_CSP =
 // 250.1 KiB on Node 26.12.1. The owner allows the console cap to grow as needed.
 // The themed annual report, calendar and device nicknames brought the
 // reviewed demo to 584.1 KiB on Node 26.12.1. The release/readback and cache
-// checks pushed it past 592 KiB. Continue counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 600 : 284) * 1024;
+// checks pushed it past 592 KiB. Reconciliation of local and router names
+// brought it to 600.2 KiB. Continue counting all lazy code.
+const GZIP_BUDGET_BYTES = (DEMO ? 604 : 284) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

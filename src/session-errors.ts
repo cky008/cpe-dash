@@ -200,3 +200,8 @@ export function hashCredentialsFingerprint(username: string, password: string): 
     .update(`fengsui-cpe-cred:${username}:${password}`, "utf8")
     .digest("hex");
 }
+
+/** Only an explicit unsupported reply to the nickname POST, never a failed read or transport error. */
+export class NicknameUnsupported extends CpeApiError {
+  constructor() { super("100002"); }
+}

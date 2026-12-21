@@ -106,6 +106,13 @@ describe("access schedules in encrypted state", () => {
     assert.deepEqual(writes, ["wifi/unblock", "wifi/block"]);
   });
 
+  it("keeps a local device nickname out of scheduled Wi-Fi list writes", async () => {
+    const { hosts, ac, create } = setup();
+    Object.assign(hosts.find(h => h.macAddress === target)!, { displayName: "StudyAlias", routerDisplayName: "Printer" });
+    await create({ ...pause, layer: "wifi" });
+    assert.deepEqual(ac.wifiMacFilter.denyList, [{ macAddress: target, name: "Printer" }]);
+  });
+
   it("persists before a one-hour pause, restores once after a missed expiry and preserves every other row", async () => {
     const { service, rig, ac, create, writes, filePath, load, options } = setup();
     await create();

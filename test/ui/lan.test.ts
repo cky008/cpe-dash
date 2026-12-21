@@ -24,6 +24,71 @@ describe("local network and access control in a browser", () => {
     if (running) await step("closing Chrome", () => closeChrome(running));
   });
 
+  it("labels a sanitized router name instead of presenting two identical conflict options", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const { scheduler, monitor } = d.stack;
+      const host = (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts.find(h => h.nickname)!;
+      const alias = "Desk 192.168.8.20";
+      await scheduler.stateStore.saveNicknames([{ router: scheduler.nicknameScope!, mac: host.macAddress.toUpperCase(), name: alias }]);
+      const snap = (await monitor.refreshTopology({ ignoreCooldown: true }))!;
+      const chosen = snap.hosts.find(h => h.nickname?.mode === "conflict")!;
+      Object.assign(chosen.nickname!, { routerName: undefined, routerNameMasked: true });
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard [data-name-conflict]')", "conflict");
+      await page.click("#topologyCard [data-name-conflict]");
+      await page.waitUntil("document.querySelector('#nicknameDialog [data-name=reveal]')", "hidden names");
+      await page.click("#nicknameDialog [data-name=reveal]");
+      const text = await page.evaluate<string>("document.querySelector('#nicknameDialog').innerText");
+      assert.match(text, /check.*router.*page/i);
+      assert.equal(text.split(alias).length, 2);
+      assert.equal(await sidewaysOverflow(page), 0);
+    } finally { await closeDialogs(page); await d.close(); }
+  });
+
+  for (const choice of ["local", "router"]) {
+    it(`requires an explicit choice on nickname conflicts, accepting ${choice} on a phone`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const { monitor, scheduler } = d.stack;
+        const cpe = d.router.cpe;
+        assert.ok(cpe);
+        const first = (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts.find(h => h.nickname);
+        const router = scheduler.nicknameScope;
+        assert.ok(first && router);
+        const name = "Studio & Desk";
+        await scheduler.stateStore.saveNicknames([{ router, mac: first.macAddress.toUpperCase(), name }]);
+        const second = (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts.find(h => h.nickname?.mode === "conflict");
+        assert.ok(second);
+        await signIn(page, d, { ...PHONE, width: 320 });
+        const edit = "#topologyCard [data-name-conflict]";
+        const dialog = "document.querySelector('#nicknameDialog[open]')";
+        await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "device list");
+        assert.ok(await page.evaluate(`document.querySelector('${edit}') !== null`));
+        await page.click(edit);
+        await page.waitUntil(dialog, "conflict panel");
+        const text = () => page.evaluate<string>(dialog + ".textContent");
+        assert.ok(!(await text()).includes(name) && !(await text()).includes(first.displayName));
+        await page.click("#nicknameDialog [data-name=reveal]");
+        assert.ok((await text()).includes(name) && (await text()).includes(first.displayName));
+        assert.ok(await page.evaluate(`${dialog}.scrollWidth <= innerWidth && document.documentElement.scrollWidth <= innerWidth`));
+        const count = () => cpe.count("/api/lan/changedevicename", "POST");
+        await page.click(`#nicknameDialog [data-name=${choice}]`);
+        await page.waitUntil("document.querySelector('#confirmDialog[open]')", "resolve choice");
+        await page.click("#confirmCancel");
+        assert.equal(count(), 0);
+        assert.equal(scheduler.stateStore.getState().localNicknames.length, 1);
+        await page.click(`#nicknameDialog [data-name=${choice}]`);
+        await page.waitUntil("document.querySelector('#confirmDialog[open]')", "confirm choice again");
+        await page.click("#confirmOk");
+        await page.waitUntil(`!${dialog} && !document.querySelector('${edit}')`, "conflict resolved");
+        assert.equal(count(), choice === "local" ? 1 : 0);
+        assert.equal(scheduler.stateStore.getState().localNicknames.length, 0);
+        assert.deepEqual(page.exceptions, []);
+      } finally { await d.close(); }
+    });
+  }
+
   it("keeps the router log hidden until revealed and shows it as inert text on a phone", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -556,6 +621,49 @@ describe("local network and access control in a browser", () => {
       assert.deepEqual(page.exceptions, []);
     } finally { await closeDialogs(page); await d.close(); }
   });
+
+  for (const disabled of [true, false]) {
+    it(`confirms both schedule types using the chosen local nickname (editing disabled ${disabled})`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const { scheduler, monitor } = d.stack;
+        const mac = "02:00:5E:10:00:03";
+        const router = scheduler.nicknameScope!;
+        const host = (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts.find(h => h.macAddress === mac)!;
+        if (disabled) scheduler.device.setDisabledWrites([{ model: scheduler.device.current!.model, feature: "deviceNickname" }]);
+        await scheduler.stateStore.saveNicknames([{ router, mac, name: "StudyAlias" }]);
+        const selected = (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts.find(h => h.macAddress === mac)!;
+        assert.equal(selected.nickname?.mode, disabled ? undefined : "conflict");
+        await signIn(page, d, PHONE);
+        await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+        await page.waitUntil(isOpen("accessDialog"), "access panel");
+        const pick = `[...document.querySelectorAll('#accessDialog section:not([data-section=firewall]) select')].find(el => el.textContent.includes("StudyAlias") && el.parentElement.querySelector('input[aria-label="MAC address"]'))`;
+        await page.waitUntil(`!!(${pick})`, "Wi-Fi picker");
+        await page.evaluate(`(() => { const el=${pick}; el.value=${literal(mac)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+        await page.evaluate(`(${pick}).parentElement.querySelector('button').click();true`);
+        await page.waitUntil(isOpen("confirmDialog"), "add to Wi-Fi list");
+        const add = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
+        assert.match(add, /StudyAlias/);
+        assert.ok(!add.includes(host.displayName));
+        await page.click("#confirmCancel");
+        await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+        await page.click("#accessDialog [data-action=open-schedules]");
+        const field = (key: string) => `#scheduleDialog [data-schedule="${key}"]`;
+        await page.waitUntil(`document.querySelector(${literal(field("device"))})?.textContent.includes('StudyAlias')`, "device picker");
+        for (const [key, value] of [["device", mac], ["kind", "bedtime"]] as const) {
+          await page.evaluate(`(() => { const el=document.querySelector(${literal(field(key))}); el.value=${literal(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+          await page.click(field("save"));
+          await page.waitUntil(isOpen("confirmDialog"), "confirmation");
+          const text = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
+          assert.match(text, /StudyAlias/);
+          assert.ok(!text.includes(host.displayName));
+          await page.click("#confirmCancel");
+          await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+        }
+      } finally { await closeDialogs(page); await d.close(); }
+    });
+  }
 
   it("previews a Wi-Fi pause on a phone, restores it, and sends a daily bedtime to the router", async () => {
     const d = await world({ scenario: "security" });
@@ -1234,6 +1342,33 @@ describe("local network and access control in a browser", () => {
       } finally { await d.close(); }
     });
   }
+
+  it("keeps a local device nickname on screen and off the combined Wi-Fi list", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      cpe.router.firewall.macFilter = 1;
+      const { monitor, scheduler } = d.stack;
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      const host = (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts.find(h => h.displayName === "tablet-upstairs")!;
+      const router = scheduler.nicknameScope!;
+      await scheduler.stateStore.saveNicknames([{ router, mac: host.macAddress.toUpperCase(), name: "StudyAlias" }]);
+      await monitor.refreshTopology({ ignoreCooldown: true });
+      await signIn(page, d, PHONE);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('StudyAlias'))";
+      await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "named device");
+      await page.evaluate(row + ".lastElementChild.querySelector('button').click(); true");
+      await page.waitUntil(isOpen("confirmDialog"), "choose two lists");
+      await page.click("#confirmCheckInput");
+      await page.click("#confirmOk");
+      await page.waitUntil(row + ".textContent.includes('Wi-Fi blocked')", "both lists are shown", 5000);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 1);
+      const wifi = JSON.stringify(cpe.router.macFilter);
+      assert.doesNotMatch(wifi, /StudyAlias/);
+      assert.match(wifi, /tablet-upstairs/);
+    } finally { await d.close(); }
+  });
 
   it("offers a second Wi-Fi block only on request, labels both causes and lets either one stand", async () => {
     const d = await world({ scenario: "security" });

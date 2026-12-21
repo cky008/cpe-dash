@@ -504,10 +504,30 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
-  it("keeps the nickname editor off a model still awaiting individual verification", async () => {
+  it("edits and restores a local nickname on the simulated H168 without offering a router write", async () => {
     const page = await open("");
+    await page.viewport({ width: 320, height: 700, scale: 1, mobile: true });
+    const button = "#topologyCard [data-action=nickname]";
+    const form = "document.querySelector('#nicknameDialog[open]')";
     await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
-    assert.equal(await page.evaluate("document.querySelectorAll('#topologyCard [data-action=nickname]').length"), 0);
+    assert.ok(await page.evaluate(`document.querySelector('${button}') !== null`));
+    await page.click(button);
+    await page.waitUntil(form, "local nickname");
+    assert.match(await page.evaluate<string>(form + ".innerText"), /only in FengSui/);
+    await page.evaluate(`const field = document.querySelector('#nicknameDialog input');field.value = 'Studio tablet';
+      field.dispatchEvent(new Event('input'));true`);
+    await page.click("#nicknameDialog [data-name=save]");
+    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "local confirmation");
+    assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').innerText"), /only in FengSui/);
+    await page.click("#confirmOk");
+    await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio tablet')", "saved nickname");
+    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    await page.click(button + '[aria-label*="Studio tablet"]');
+    await page.waitUntil("document.querySelector('#nicknameDialog [data-name=restore]')", "local restore");
+    await page.click("#nicknameDialog [data-name=restore]");
+    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "restore");
+    await page.click("#confirmOk");
+    await page.waitUntil("!document.querySelector('#topologyCard').textContent.includes('Studio tablet')", "restored name");
     assert.deepEqual(page.exceptions, []);
   });
 

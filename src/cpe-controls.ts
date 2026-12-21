@@ -442,9 +442,17 @@ export class CpeControlService {
   async setDeviceNickname(change: NicknameChange, confirm: boolean): Promise<NicknameResult> {
     requireAccessConfirmation(confirm);
     const target = readNickname(change);
-    const result = await this.#backend.setDeviceNickname(target, reply => accessSummary(reply, "controls.nickname_updated"));
-    if (result.patch) this.monitor.patchCachedNickname(target.revision, result.patch);
-    return { changed: result.changed, verified: result.verified };
+    // Discarding a local name needs a current router reading too. The
+    // other resolution re-reads in the native write session itself.
+    if ("resolve" in target && target.resolve === "router") {
+      this.monitor.nicknames.checkSelection(target);
+      if (!await this.monitor.refreshTopology({ ignoreCooldown: true })) {
+        throw new CpeControlValidationError("Refresh the device list and select the device again.");
+      }
+    }
+    return await this.monitor.nicknames.change(target,
+      request => this.#backend.setDeviceNickname(request, reply => accessSummary(reply, "controls.nickname_updated")),
+      patch => this.monitor.patchCachedNickname(target.revision, patch));
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {

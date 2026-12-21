@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { normalizeMac } from "../access-state.ts";
 import { type ApnIpType, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, isPlmn } from "../cellular.ts";
 import { CpeControlValidationError } from "../control-error.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../session-errors.ts";
@@ -513,16 +514,25 @@ export class OpenwrtSession implements DriverSessionHandle {
       const mac = textOf(lease["macaddr"]);
       if (mac === null) continue;
       const expires = lease["expires"];
-      hosts.set(mac.toLowerCase(), { mac, name: labelOf(lease["hostname"]), ipv4: textOf(lease["ipaddr"]), ipv6: [], link: null, connectedSec: null, leaseSec: typeof expires === "number" ? expires : null, rssiDbm: null });
+      const key = normalizeMac(mac) ?? mac.toLowerCase();
+      hosts.set(key, { mac, name: labelOf(lease["hostname"]), ipv4: textOf(lease["ipaddr"]), ipv6: [], link: null, connectedSec: null,
+        leaseSec: typeof expires === "number" ? expires : null, rssiDbm: null, ...(hosts.has(key) ? { ambiguousMac: true } : {}) });
     }
+    // One IPv4 and one IPv6 row normally describe the same client.
+    // Two leases in the same family cannot select a unique nickname.
+    const seenV6 = new Set<string>();
     for (const lease of (Array.isArray(v6) ? v6 : []).filter(isPlainObject)) {
       const mac = textOf(lease["macaddr"]);
       if (mac === null) continue;
       const listed = lease["ip6addrs"];
       const addresses = [...(Array.isArray(listed) ? listed : []), lease["ip6addr"]].map((a) => textOf(a)).filter((a): a is string => a !== null);
-      const host = hosts.get(mac.toLowerCase());
-      if (host) host.ipv6 = [...new Set([...host.ipv6, ...addresses])];
-      else hosts.set(mac.toLowerCase(), { mac, name: labelOf(lease["hostname"]), ipv4: null, ipv6: [...new Set(addresses)], link: null, connectedSec: null, leaseSec: null, rssiDbm: null });
+      const key = normalizeMac(mac) ?? mac.toLowerCase();
+      const host = hosts.get(key);
+      if (host) {
+        if (seenV6.has(key)) host.ambiguousMac = true;
+        host.ipv6 = [...new Set([...host.ipv6, ...addresses])];
+      } else hosts.set(key, { mac, name: labelOf(lease["hostname"]), ipv4: null, ipv6: [...new Set(addresses)], link: null, connectedSec: null, leaseSec: null, rssiDbm: null });
+      seenV6.add(key);
     }
     return [...hosts.values()];
   }

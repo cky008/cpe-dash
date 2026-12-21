@@ -539,6 +539,28 @@ export class MutexSessionScheduler extends EventEmitter {
   }
 
 
+  /** A local selection needs a live sighting even though it opens no session. */
+  get nicknameScope(): string | null {
+    if (this.#stopping || this.#paused() || !this.device.confirmed || !this.device.current) return null;
+    return this.routerKey(this.device.current.model, this.#lastModem);
+  }
+
+  /** Local-only edits need no router capability. With no selectable row
+   * the native gate still owns the refusal code and its audit entry. */
+  checkNicknameAccess(hasRows: boolean): void {
+    if (hasRows && !this.device.disabledByOwner("deviceNickname")) return;
+    const action = "set_device_nickname";
+    try { this.#assertWritable(action); }
+    catch (error) {
+      this.#audit(currentActor(), action, "refused", error instanceof Error ? error.message : null);
+      throw error;
+    }
+  }
+
+  auditLocalNickname(outcome: AuditOutcome): void {
+    this.#audit(currentActor(), "device_nickname.local", outcome, null);
+  }
+
   /** The brand of the connection in use, before any session: what it reads, writes and checks. */
   get driver(): RouterDriver {
     return this.#connection.driver;

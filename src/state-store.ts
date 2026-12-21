@@ -1,3 +1,4 @@
+import { type LocalNickname, restoreLocalNicknames } from "./device-nickname.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { type AccessTimerState, restoreAccessTimers } from "./access-timer-state.ts";
@@ -39,6 +40,7 @@ export interface PersistedRuntimeState {
   latestTopology: TerminalTopologySnapshot | null;
   latestSettings: RouterSettingsSnapshot | null;
   accessTimers: AccessTimerState;
+  localNicknames: LocalNickname[];
   latestAccessControl: AccessControlSnapshot | null;
   /** A verified write may arrive before the first full access snapshot. */
   pendingFirewall: FirewallJournal | null;
@@ -190,6 +192,7 @@ function createDefaultState(): PersistedRuntimeState {
     latestTopology: null,
     latestSettings: null,
     accessTimers: { jobs: [], starts: [] },
+    localNicknames: [],
     latestAccessControl: null,
     pendingFirewall: null,
     recentAlerts: [],
@@ -257,7 +260,7 @@ export class EncryptedStateStore {
   #cipher: StorageCipher;
   #state: PersistedRuntimeState;
   #writer: AtomicFileWriter;
-  #savingTimers: Promise<void> | null = null;
+  #savingProposal: Promise<void> | null = null;
 
   /** Throws on an empty key: runtime state (WAN IPs, locks, breaker) is never written unencrypted. */
   constructor(opts: { filePath: string; encryptionKey: string }) {
@@ -284,6 +287,7 @@ export class EncryptedStateStore {
         ...loaded,
         latestTelemetry: upgradeTelemetry(loaded.latestTelemetry ?? null),
         accessTimers: restoreAccessTimers(loaded.accessTimers),
+        localNicknames: restoreLocalNicknames(loaded.localNicknames),
         latestTopology: upgradeTopology(loaded.latestTopology ?? null),
         deviceProbe: isDeviceProbeResult(loaded.deviceProbe) ? loaded.deviceProbe : null,
         knownLoginScheme: KNOWN_LOGIN_SCHEMES.has(loaded.knownLoginScheme) ? (loaded.knownLoginScheme ?? null) : null,
@@ -336,18 +340,26 @@ export class EncryptedStateStore {
    * Enqueue an asynchronous crash-safe atomic write (`0600` + `fsync` + `rename`). The state is read
    * when the write starts, so saves asked for while one runs become one write of the newest state.
    */
-  async flushAsync(accessTimers?: AccessTimerState): Promise<void> {
-    // A proposed schedule is private to one write. Do not let a coalesced save
-    // replace its serializer or let a storage-failure alert serialize the proposal.
-    while (this.#savingTimers) await this.#savingTimers.catch(() => undefined);
+  flushAsync(accessTimers?: AccessTimerState): Promise<void> {
+    return this.#saveProposal(accessTimers ? { accessTimers } : undefined);
+  }
+
+  saveNicknames(localNicknames: LocalNickname[]): Promise<void> {
+    return this.#saveProposal({ localNicknames });
+  }
+
+  async #saveProposal(proposal?: Pick<PersistedRuntimeState, "accessTimers"> | Pick<PersistedRuntimeState, "localNicknames">): Promise<void> {
+    // A proposed schedule or nickname is private to one write. Ordinary
+    // saves must neither replace its serializer nor commit it on failure.
+    while (this.#savingProposal) await this.#savingProposal.catch(() => undefined);
     const write = this.#writer.write(() => this.#cipher.serializeJson({
-      ...this.#state, accessTimers: accessTimers ?? this.#state.accessTimers, savedAtIso: new Date().toISOString(),
+      ...this.#state, ...proposal, savedAtIso: new Date().toISOString(),
     }));
-    if (!accessTimers) return write;
-    this.#savingTimers = write;
+    if (!proposal) return write;
+    this.#savingProposal = write;
     try {
       await write;
-      this.update({ accessTimers });
-    } finally { this.#savingTimers = null; }
+      this.update(proposal);
+    } finally { this.#savingProposal = null; }
   }
 }

@@ -14,7 +14,8 @@ import { loadConfig } from "../src/config.ts";
 import { StorageCipher, tryAcquireFileLock } from "../src/encrypted-file.ts";
 import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import type { PeerTransport } from "../src/peer-guard.ts";
-import { redactTelemetry } from "../src/redact.ts";
+import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
+import { redactTelemetry, redactTopology } from "../src/redact.ts";
 import { hashCredentialsFingerprint } from "../src/session-errors.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
@@ -1194,18 +1195,371 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     });
   }
 
-  it("offers no nickname write on H168-383 pending a separate check, or on a list without an ID", async () => {
-    for (const generic of [false, true]) {
-      const { stack, cpe, close } = await startAccessStack({}, generic, p => !generic && p === hostListPath ? hostList(labelRow) : undefined);
+  for (const generic of [false, true]) {
+    it(`saves the device nickname only in encrypted local state on ${generic ? "an ID-less list" : "H168 pending verification"}`, async () => {
+      const { stack, cpe, close, dir } = await startAccessStack({}, generic, p => !generic && p === hostListPath ? hostList(labelRow) : undefined);
       try {
-        const hosts = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts;
-        assert.ok(hosts?.length && hosts.every(h => !h.nickname));
+        const first = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0];
+        assert.ok(first?.nickname && first.nickname.mode === "local");
+        const draft = { revision: first.nickname.revision, nickname: "Studio" };
         const count = cpe.stats.challengeCalls;
-        await assert.rejects(stack.controls.setDeviceNickname({ revision: "a".repeat(64), nickname: "Studio" }, true));
+        await assert.rejects(stack.controls.setDeviceNickname(draft, false), /confirm/i);
+        await assert.rejects(stack.controls.setDeviceNickname({ ...draft, revision: "a".repeat(64) }, true));
+        const audit: ControlAuditEvent[] = [];
+        stack.scheduler.on("control:audit", e => audit.push(e));
+        const result = await stack.controls.setDeviceNickname(draft, true);
+        assert.deepEqual(result, { changed: true, verified: true, storage: "local" });
+        assert.ok(audit.some(e => e.action === "device_nickname.local" && e.outcome === "applied"));
+        assert.doesNotMatch(JSON.stringify(audit), /Studio|Library|printer|unit\.8\./);
+        assert.equal(stack.monitor.getCachedTopology()?.hosts[0]?.displayName, "Studio");
         assert.equal(cpe.stats.challengeCalls, count);
+        await assert.rejects(stack.controls.setDeviceNickname(draft, true), /refresh|again/i);
+        const config = loadConfig({ envPath: path.join(dir, ".env"), ignoreProcessEnv: true });
+        const saved = new EncryptedStateStore({ filePath: config.stateFile, encryptionKey: config.dataEncryptionKey }).load();
+        assert.equal(saved.localNicknames.length, 1);
+        assert.equal(saved.localNicknames[0]?.name, "Studio");
+        assert.doesNotMatch(fs.readFileSync(config.stateFile, "utf8"), /Studio|Library/);
+        const next = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0];
+        assert.ok(next?.nickname?.canRestore && next.displayName === "Studio");
+        const before = cpe.stats.challengeCalls;
+        await stack.controls.setDeviceNickname({ revision: next.nickname.revision, restore: true }, true);
+        assert.equal(stack.monitor.getCachedTopology()?.hosts[0]?.displayName, first.displayName);
+        assert.equal(stack.core.stateStore.getState().localNicknames.length, 0);
+        assert.equal(cpe.stats.challengeCalls, before);
         assert.equal(cpe.stats.writes.length, 0);
       } finally { await close(); }
+    });
+  }
+
+  for (const choice of ["router", "local", "same", "rename again", "refused again"] as const) {
+    it(`reconciles an explicitly unsupported device nickname after reconnect (${choice})`, async () => {
+      let refuse = false;
+      let names = new Map<string, string>();
+      const { stack, cpe, close, base, mcp } = await startAccessStack({}, true, p => {
+        if (p === nicknamePath && refuse) return { cpeError: "100002" };
+        if (p === hostListPath) return hostList({ ...labelRow, ActualName: names.get(labelRow.ID) ?? labelRow.ActualName });
+        return undefined;
+      });
+      names = cpe.router.nicknames;
+      try {
+        const live = async () => (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+        const cached = () => stack.monitor.getCachedTopology()!.hosts[0]!;
+        const native = await live();
+        assert.ok(native.nickname);
+        await stack.controls.setDeviceNickname({ revision: native.nickname.revision, nickname: "Desk" }, true);
+        assert.equal(names.get(labelRow.ID), "Desk");
+        assert.equal(stack.core.stateStore.getState().localNicknames.length, 0);
+        refuse = true;
+        const prior = cached().nickname!.revision;
+        const result = await stack.controls.setDeviceNickname({ revision: prior, nickname: "Studio" }, true);
+        assert.deepEqual(result, { changed: true, verified: true, storage: "local" });
+        assert.equal(cpe.count(nicknamePath, "POST"), 2);
+        const local = await live();
+        assert.equal(local.displayName, "Studio");
+        assert.equal(local.nickname?.mode, "local");
+        await assert.rejects(stack.controls.setDeviceNickname({ revision: prior, nickname: "Other" }, true));
+        assert.equal(cpe.count(nicknamePath, "POST"), 2);
+        stack.scheduler.pauseConnection(15);
+        await assert.rejects(stack.controls.setDeviceNickname({ revision: local.nickname.revision, nickname: "Stale" }, true));
+        stack.scheduler.resumeConnection();
+        refuse = choice === "refused again";
+        names.set(labelRow.ID, choice === "same" ? "Studio" : "Library");
+        assert.ok(await stack.monitor.identifyDevice());
+        const current = await live();
+        assert.equal(current.displayName, "Studio");
+        assert.equal(cpe.count(nicknamePath, "POST"), 2);
+        if (choice === "same") {
+          assert.equal(current.nickname?.mode, undefined);
+          assert.equal(stack.core.stateStore.getState().localNicknames.length, 0);
+          return;
+        }
+        assert.equal(current.nickname?.mode, "conflict");
+        assert.equal(current.nickname.routerName, "Library");
+        const headers = { Authorization: "Bearer runtime_api_token_v1" };
+        for (const body of [await (await fetch(base + "/api/topology", { headers })).text(),
+          await mcp("tools/call", { name: "list_terminal_topology", arguments: {} })]) {
+          assert.doesNotMatch(body, /Studio|Library|Desk|printer|unit\.8\./);
+          assert.ok(body.includes(current.nickname.revision));
+        }
+        const revision = current.nickname.revision;
+        await assert.rejects(stack.controls.setDeviceNickname({ revision, nickname: "Overwrite" }, true));
+        await assert.rejects(stack.controls.setDeviceNickname({ revision, restore: true }, true));
+        const resolve = () => stack.controls.setDeviceNickname({ revision, resolve: choice === "router" ? "router" : "local" }, true);
+        if (choice === "rename again") {
+          names.set(labelRow.ID, "Changed elsewhere");
+          await assert.rejects(resolve(), /refresh|again/i);
+          assert.equal((await live()).nickname?.routerName, "Changed elsewhere");
+          assert.equal(cpe.count(nicknamePath, "POST"), 2);
+          return;
+        }
+        const answer = await resolve();
+        assert.equal(cpe.count(nicknamePath, "POST"), choice === "router" ? 2 : 3);
+        if (choice === "refused again") {
+          assert.equal(answer.storage, "local");
+          assert.equal((await live()).nickname?.mode, "local");
+          assert.equal(cached().displayName, "Studio");
+          return;
+        }
+        assert.equal(cached().displayName, choice === "router" ? "Library" : "Studio");
+        assert.equal(cached().nickname?.mode, undefined);
+        assert.equal(names.get(labelRow.ID), cached().displayName);
+        assert.ok(answer.verified);
+        assert.equal(stack.core.stateStore.getState().localNicknames.length, 0);
+        await assert.rejects(resolve());
+      } finally { await close(); }
+    });
+  }
+
+  for (const failure of ["disabled", "100003", "100004", "100006", "list"] as const) {
+    it(`does not silently switch to a local device nickname on ${failure}`, async () => {
+      let mutate = false;
+      const { stack, cpe, close } = await startAccessStack({}, true, p => {
+        if (p === hostListPath) return mutate && failure === "list" ? { cpeError: "100002" } : hostList(labelRow);
+        if (p === nicknamePath) return { cpeError: failure };
+        return undefined;
+      });
+      try {
+        const draft = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0]?.nickname;
+        assert.ok(draft);
+        if (failure === "disabled") stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "deviceNickname" }]);
+        mutate = true;
+        await assert.rejects(stack.controls.setDeviceNickname({ revision: draft.revision, nickname: "Studio" }, true));
+        assert.equal(stack.core.stateStore.getState().localNicknames.length, 0);
+        assert.equal(stack.monitor.getCachedTopology()?.hosts[0]?.displayName, "Library");
+        assert.equal(cpe.count(nicknamePath, "POST"), failure === "disabled" || failure === "list" ? 0 : 1);
+      } finally { await close(); }
+    });
+  }
+
+  it("rejects stale device nickname resolution before opening a router session and describes both choices in MCP", async () => {
+    const { stack, cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true,
+      p => p === hostListPath ? hostList(labelRow) : undefined);
+    try {
+      const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+      const sessions = cpe.stats.challengeCalls;
+      for (const revision of [row.nickname!.revision, "a".repeat(64)]) {
+        await assert.rejects(stack.controls.setDeviceNickname({ revision, resolve: "router" }, true));
+      }
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      const list = JSON.parse(await mcp("tools/list", {})) as { result: { tools: { name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }[] } };
+      const tool = list.result.tools.find(t => t.name === "set_device_nickname");
+      assert.deepEqual(tool?.inputSchema.properties["resolve"]?.enum, ["router", "local"]);
+    } finally { await close(); }
+  });
+
+  it("serializes concurrent device nickname choices, leaving a failed local save editable", async () => {
+    const { stack, cpe, close } = await startAccessStack({}, false, p => p === hostListPath ? hostList(labelRow) : undefined);
+    try {
+      const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+      const revision = row.nickname!.revision;
+      const count = cpe.stats.challengeCalls;
+      const store = stack.core.stateStore;
+      const persist = store.saveNicknames;
+      store.saveNicknames = async () => { throw new Error("disk full"); };
+      await assert.rejects(stack.controls.setDeviceNickname({ revision, nickname: "Desk" }, true));
+      assert.equal(store.getState().localNicknames.length, 0);
+      assert.equal(stack.monitor.getCachedTopology()!.hosts[0]!.displayName, "Library");
+      store.saveNicknames = persist;
+      const edits = await Promise.allSettled(["Office", "Drawer"].map(nickname => stack.controls.setDeviceNickname({ revision, nickname }, true)));
+      assert.deepEqual(edits.map(e => e.status), ["fulfilled", "rejected"]);
+      assert.equal(cpe.stats.challengeCalls, count);
+      assert.equal(store.getState().localNicknames[0]?.name, "Office");
+      assert.equal(stack.monitor.getCachedTopology()!.hosts[0]!.displayName, "Office");
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
+  for (const exact of [true, false]) {
+    it(`compares the real device nickname before display sanitizing (same ${exact})`, async () => {
+      const actual = "NAS 192.168.1.20";
+      const chosen = exact ? actual : "NAS 192.168.8.20";
+      const { stack, cpe, close } = await startAccessStack({}, true,
+        p => p === hostListPath ? hostList({ ...labelRow, ActualName: actual }) : undefined);
+      try {
+        const store = stack.core.stateStore;
+        await store.saveNicknames([{ router: stack.scheduler.nicknameScope!, mac: labelRow.MACAddress, name: chosen }]);
+        const snapshot = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!;
+        assert.equal(snapshot.hosts[0]!.nickname?.mode, exact ? undefined : "conflict");
+        if (!exact) {
+          const option = snapshot.hosts[0]!.nickname!;
+          assert.equal(option.routerNameMasked, true);
+          assert.equal(option.routerName, undefined);
+          assert.equal(redactTopology(snapshot).hosts[0]!.nickname?.routerNameMasked, undefined);
+        }
+        assert.equal(store.getState().localNicknames.length, exact ? 0 : 1);
+        assert.equal(JSON.stringify(redactTopology(snapshot)).includes("NAS"), false);
+        assert.equal(cpe.count(nicknamePath, "POST"), 0);
+      } finally { await close(); }
+    });
+  }
+
+  for (const masked of [true, false]) {
+    it(`rechecks the device nickname label after a failed cleanup (masked ${masked})`, async () => {
+      let names = new Map<string, string>();
+      const privateName = "NAS 192.168.1.20";
+      const chosen = masked ? privateName : "Studio";
+      const { stack, cpe, close } = await startAccessStack({}, true, p => p === hostListPath ?
+        hostList({ ...labelRow, ActualName: names.get(labelRow.ID) ?? (masked ? "Library" : privateName) }) : undefined);
+      names = cpe.router.nicknames;
+      try {
+        const store = stack.core.stateStore;
+        const persist = store.saveNicknames;
+        await store.saveNicknames([{ router: stack.scheduler.nicknameScope!, mac: labelRow.MACAddress, name: chosen }]);
+        const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+        const current = () => stack.monitor.getCachedTopology()!.hosts[0]!.nickname!;
+        store.saveNicknames = async () => { throw new Error("disk full"); };
+        const written = await stack.controls.setDeviceNickname({ revision: row.nickname!.revision, resolve: "local" }, true);
+        assert.equal(written.cleanupPending, true);
+        store.saveNicknames = persist;
+        await stack.controls.setDeviceNickname({ revision: current().revision, nickname: "NAS 192.168.8.20" }, true);
+        const conflict = current();
+        assert.equal(conflict.mode, "conflict");
+        assert.equal(!!conflict.routerNameMasked, masked);
+        assert.equal(conflict.routerName, masked ? undefined : "Studio");
+        assert.equal(cpe.count(nicknamePath, "POST"), 1);
+        await stack.monitor.refreshTopology({ ignoreCooldown: true });
+        assert.deepEqual(current(), conflict);
+      } finally { await close(); }
+    });
+  }
+
+  it("keeps a verified device nickname write successful if local cleanup fails", async () => {
+    let names = new Map<string, string>();
+    const { stack, cpe, close } = await startAccessStack({}, true, p => p === hostListPath ?
+      hostList({ ...labelRow, ActualName: names.get(labelRow.ID) ?? labelRow.ActualName }) : undefined);
+    names = cpe.router.nicknames;
+    try {
+      const store = stack.core.stateStore;
+      const persist = store.saveNicknames;
+      await store.saveNicknames([{ router: stack.scheduler.nicknameScope!, mac: labelRow.MACAddress, name: "Study" }]);
+      const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+      const resolve = { revision: row.nickname!.revision, resolve: "local" as const };
+      assert.equal(row.nickname?.mode, "conflict");
+      store.saveNicknames = async () => { throw new Error("disk full"); };
+      const result = await stack.controls.setDeviceNickname(resolve, true);
+      assert.deepEqual(result, { changed: true, verified: true, cleanupPending: true });
+      assert.equal(names.get(labelRow.ID), "Study");
+      assert.equal(stack.monitor.getCachedTopology()!.hosts[0]!.nickname?.mode, "local");
+      assert.equal(store.getState().localNicknames.length, 1);
+      await assert.rejects(stack.controls.setDeviceNickname(resolve, true));
+      store.saveNicknames = persist;
+      const refreshed = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+      assert.equal(refreshed.nickname?.mode, undefined);
+      assert.equal(store.getState().localNicknames.length, 0);
+      assert.equal(cpe.count(nicknamePath, "POST"), 1);
+    } finally { await close(); }
+  });
+
+  it("retires the native device nickname selection on a definitive rejection even if local storage fails", async () => {
+    const { stack, cpe, close } = await startAccessStack({}, true, p =>
+      p === hostListPath ? hostList(labelRow) : p === nicknamePath ? { cpeError: "100002" } : undefined);
+    try {
+      const store = stack.core.stateStore;
+      const persist = store.saveNicknames;
+      const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+      const change = { revision: row.nickname!.revision, nickname: "Study" };
+      store.saveNicknames = async () => { throw new Error("disk full"); };
+      await assert.rejects(stack.controls.setDeviceNickname(change, true), /disk full/);
+      store.saveNicknames = persist;
+      const local = stack.monitor.getCachedTopology()!.hosts[0]!;
+      assert.equal(local.displayName, labelRow.ActualName);
+      assert.equal(local.nickname?.mode, "local");
+      await assert.rejects(stack.controls.setDeviceNickname(change, true));
+      const saved = await stack.controls.setDeviceNickname({ ...change, revision: local.nickname!.revision }, true);
+      assert.equal(saved.storage, "local");
+      assert.equal(cpe.count(nicknamePath, "POST"), 1);
+    } finally { await close(); }
+  });
+
+  for (const mode of ["local", "conflict", "disabled"] as const) {
+    for (const operation of ["mac", "ipv4", "time", "replace", "add"] as const) {
+      it(`keeps a local device nickname out of MCP router labels (${mode}, ${operation})`, async () => {
+        const macAddress = "00:00:5E:00:53:03", ipv4Address = "192.168.8.30";
+        const rows = JSON.parse(ACCESS_HOSTS) as Array<Record<string, unknown>>;
+        if (mode !== "local") Object.assign(rows[2]!, { ID: labelRow.ID, ActualName: "phone" });
+        const { stack, cpe, mcp, close } = await startAccessStack({
+          MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+        }, true, p => p === hostListPath ? hostList(...rows) : undefined);
+        try {
+          const store = stack.core.stateStore;
+          const name = "StudyAlias";
+          if (mode === "disabled") stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "deviceNickname" }]);
+          await store.saveNicknames([{ router: stack.scheduler.nicknameScope!, mac: macAddress, name }]);
+          const topology = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!;
+          const selected = topology.hosts.find(host => host.macAddress === macAddress)!;
+          assert.equal(selected.displayName, name);
+          assert.equal(selected.nickname?.mode, mode === "disabled" ? undefined : mode);
+          assert.doesNotMatch(JSON.stringify(redactTopology(topology)), /StudyAlias|phone/);
+          const call = (tool: string, args: Record<string, unknown>) => mcp("tools/call", { name: tool, arguments: { ...args, confirm: true } });
+          if (operation === "add") await call("set_wifi_mac_filter", { mode: "deny" });
+          const response = operation === "add" || operation === "replace"
+            ? await call("set_wifi_mac_filter", operation === "add" ? { add: [macAddress] } : { mode: "deny", macAddresses: [macAddress] })
+            : operation === "time"
+              ? await call("manage_internet_time_rule", { action: "create", ipv4Address, weekMask: "0000011", startTime: "09:00", endTime: "23:00" })
+              : await call("set_device_internet_access", { action: "block", ...(operation === "mac" ? { macAddress } : { ipv4Address }) });
+          assert.doesNotMatch(response, /"isError":\s*true/);
+          const target = JSON.stringify(operation === "time" ? cpe.router.timeRules : cpe.router.macFilter);
+          assert.doesNotMatch(target, /StudyAlias/);
+          assert.match(target, /phone/);
+        } finally { await close(); }
+      });
     }
+  }
+
+  it("continues reading the topology when matching a device nickname cannot be saved", async () => {
+    const { stack, cpe, close } = await startAccessStack({}, true, p => p === hostListPath ? hostList(labelRow) : undefined);
+    try {
+      const store = stack.core.stateStore;
+      const scope = stack.scheduler.nicknameScope!;
+      const persist = store.saveNicknames;
+      await store.saveNicknames([{ router: scope, mac: labelRow.MACAddress, name: "Library" }]);
+      store.saveNicknames = async () => { throw new Error("disk full"); };
+      const read = () => stack.monitor.refreshTopology({ ignoreCooldown: true });
+      const row = (await read())!.hosts[0]!;
+      assert.equal(row.displayName, "Library");
+      assert.equal(row.nickname?.mode, "local");
+      assert.equal(store.getState().localNicknames.length, 1);
+      store.saveNicknames = persist;
+      assert.equal((await read())!.hosts[0]?.nickname?.mode, undefined);
+      assert.equal(store.getState().localNicknames.length, 0);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
+  it("never applies or offers a local device nickname when a driver coalesces duplicate MACs", async () => {
+    const { stack, close } = await startAccessStack();
+    try {
+      const mac = labelRow.MACAddress;
+      const wired = { mac, name: "Desktop", ipv4: "192.168.8.25", ipv6: [], link: "lan" as const, rssiDbm: null, connectedSec: null, leaseSec: null };
+      const wifi = { ...wired, mac: mac.toLowerCase(), name: "Tablet", ipv4: "192.168.8.26", link: "wifi" as const };
+      const store = stack.core.stateStore;
+      await store.saveNicknames([{ router: stack.scheduler.nicknameScope!, mac, name: "StudyAlias" }]);
+      for (const hosts of [[wired, wifi], [wifi, wired], [wired, ...Array.from({ length: 255 }, (_, i) =>
+        ({ ...wired, mac: "02:00:5E:21:02:" + i.toString(16).padStart(2, "0") })), wifi], [wired]]) {
+        const snap = await stack.monitor.nicknames.read(async () => driverTopologySnapshot(hosts));
+        const first = snap!.hosts[0]!;
+        assert.equal(first.displayName, hosts.length === 1 ? "StudyAlias" : hosts[0]!.name);
+        assert.equal(first.nickname?.mode, hosts.length === 1 ? "local" : undefined);
+      }
+    } finally { await close(); }
+  });
+
+  it("rejects ambiguous local device nickname drafts and never transfers a label between routers", async () => {
+    let rows = [labelRow];
+    const { stack, cpe, close } = await startAccessStack({}, false, p => p === hostListPath ? hostList(...rows) : undefined);
+    try {
+      const live = async () => (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts;
+      const draft = (await live())[0]!.nickname!;
+      await stack.controls.setDeviceNickname({ revision: draft.revision, nickname: "Studio" }, true);
+      const old = stack.monitor.getCachedTopology()!.hosts[0]!.nickname!;
+      rows = [labelRow, { ...labelRow, ID: "unit.9." }];
+      assert.ok((await live()).every(h => !h.nickname && h.displayName !== "Studio"));
+      await assert.rejects(stack.controls.setDeviceNickname({ revision: old.revision, restore: true }, true));
+      rows = [labelRow];
+      stack.scheduler.noteRouterModel("H168-383", "4.4.0.1", "other-router");
+      assert.equal((await live())[0]?.displayName, "Library");
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
   });
 
   it("keeps a firewall mode change from silently clearing a table when REST or MCP omitted its rows", async () => {

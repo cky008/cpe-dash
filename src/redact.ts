@@ -68,6 +68,8 @@ export function redactTopology(snap: TerminalTopologySnapshot): TerminalTopology
     hosts: snap.hosts.map((host) => ({
       ...host,
       displayName: REDACTED,
+      ...(host.routerDisplayName !== undefined ? { routerDisplayName: REDACTED } : {}),
+      ...(host.nickname?.mode === "conflict" ? { nickname: { revision: host.nickname.revision, canRestore: false, mode: "conflict" as const } } : {}),
       macAddress: maskMacTail(host.macAddress),
       ipv6Addresses: host.ipv6Addresses.map(maskIpAddress),
     })),

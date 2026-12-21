@@ -581,6 +581,12 @@ sequenceDiagram
 
 ### 3.9 设备访问控制接口（v1.1.0 纳入，报文在 `src/protocols/hilink/access-control.ts`，读写序列在 `src/drivers/huawei/access-control.ts`）
 
+#### 设备昵称
+
+可用的 HiLink 改名操作从 `GET /api/system/HostInfo` 中核对唯一的设备标识、MAC 和原名。仅对版本一致的目标发一次 `POST /api/lan/changedevicename`（`ID`、`ActualName`），然后读回。H168-383 等待单项真机核对。不支持的型号、没有可用标识或改名提交明确返回 `100002` 时，烽燧可用本地昵称。暂停、用户禁用、网络故障、读取错误和无法核实的写入都不能触发自动保存。
+
+本地昵称按连接来源、品牌、型号、已知硬件标识与唯一的单播 MAC 匹配，在加密状态中最多保存 512 条。路由器原生保存的名称沿用设备列表，成功核对后不另留一份本地昵称。重新读取时，名称相同可移除本地副本，有差异时要机主明确选择。按名称冲突处理时先重新核对同一设备，版本变化后原选择失效。本地提交成功后再更新显示和推送，审计只记录操作结果。处理冲突时用路由器实际报告的名称核对，显示文字的脱敏替换不参与比较。合并重复 MAC 时保留歧义标记，不应用或编辑本地昵称。名单和时段自动填入的名称只来自原备注或路由器，手动填入的备注保持原样。
+
 #### IP 地址规则
 
 `/api/security/lan-ip-filter` 和 `/api/security/white-lan-ip-filter` 分别保存黑名单和白名单。后者的 `currentmode` 为 0 时选用黑名单，1 时选用白名单。管理页把 `IPFilters/IPFilter` 整表提交到选中的接口。表项字段以 `LanIPFilter` 开头。黑名单 `Policy=1`，白名单为 0。IPv4 的 `Flag=0`，IPv6 为 1。`Protocol` 分别用 0、1、6、17 表示 TCP/UDP、ICMP、TCP、UDP。状态 1 启用，0 停用。IPv4 掩码数字按末尾通配段数，IPv6 用 `SrcPreFix` 和 `DestPreFix`。手填地址的 `LanMacAddress` 为空，从设备中选择时带 MAC。

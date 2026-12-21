@@ -59,6 +59,13 @@ export function writeState(scheduler: SchedulerStatusSnapshot | null, feature: W
   return scheduler?.device.features?.[feature] ?? "unknown";
 }
 
+/** The server offers a local editor only for an unambiguous row. A
+ * disabled native write must never silently become a local one. */
+export function canEditNickname(scheduler: SchedulerStatusSnapshot | null, local: boolean): boolean {
+  const state = writeState(scheduler, "deviceNickname");
+  return local ? state !== "disabled" : canWrite(scheduler, "deviceNickname");
+}
+
 /** A readable list can still be active after its owner disables edits. */
 export function firewallEditor(scheduler: SchedulerStatusSnapshot | null): "local" | "disabled" | "router" {
   const state = writeState(scheduler, "firewallMacFilter");

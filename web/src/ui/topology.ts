@@ -4,7 +4,7 @@ import type { MessageKey } from "../i18n/zh-CN.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, mount, setText } from "./dom.ts";
 import { sensitive, visibleDeviceName } from "./sensitive.ts";
-import { canWrite, unavailableSection } from "../core/device-access-view.ts";
+import { canEditNickname, canWrite, unavailableSection } from "../core/device-access-view.ts";
 import { cardHead, emptyState, runBusy, unavailableState } from "./widgets.ts";
 
 /** `short` is the phone label: the row's icon already says wired, Wi-Fi or not known. */
@@ -65,12 +65,14 @@ export function mountTopology(ctx: AppContext): void {
   };
 
   const nicknameButton = (host: TerminalHostEntry): HTMLElement | null => {
-    if (!host.nickname || !canWrite(ctx.store.state.scheduler, "deviceNickname")) return null;
-    const label = ctx.t("topo.rename");
+    if (!host.nickname || !canEditNickname(ctx.store.state.scheduler, host.nickname.mode === "local")) return null;
+    const conflict = host.nickname.mode === "conflict";
+    const label = ctx.t(conflict ? "topo.name_conflict" : "topo.rename");
     const button = h("button", {
-      class: "btn btn-ghost btn-xs btn-square shrink-0 rounded-lg muted", title: label, data: { action: "nickname" },
+      class: conflict ? "btn btn-xs btn-outline btn-warning shrink-0 rounded-lg" : "btn btn-ghost btn-xs btn-square shrink-0 rounded-lg muted",
+      title: label, data: { action: "nickname", ...(conflict ? { nameConflict: "1" } : {}) },
       attrs: { type: "button", "aria-label": label + " · " + (visibleDeviceName(ctx, host.displayName) || ctx.privacy.deviceAddress(host.macAddress)) },
-    }, icon("pencil", "text-sm"));
+    }, conflict ? label : icon("pencil", "text-sm"));
     button.addEventListener("click", () => runBusy(button, async () => {
       const current = sameRouter(ctx);
       try {
@@ -110,6 +112,8 @@ export function mountTopology(ctx: AppContext): void {
             h("div", { class: "flex min-w-0 items-center gap-1" },
               h("span", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName) || ctx.t("topo.unnamed")),
               nicknameButton(host)),
+            host.nickname?.mode === "local" && host.nickname.canRestore
+              ? h("div", { class: "text-[0.6875rem] text-primary" }, ctx.t("topo.name_here")) : null,
             h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", host.macAddress, "topology")),
             // Phones hide the address column; the IPv4 stays visible under the name
             h("div", { class: "text-[0.6875rem] faint sm:hidden" }, sensitive(ctx, "ip", host.ipv4Address, "topology")),

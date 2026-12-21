@@ -144,6 +144,10 @@ export type TerminalAccessMedium =
 export interface TerminalHostEntry {
   /** An opaque, short-lived selection bound to this host, not its raw router ID. */
   nickname?: NicknameOption;
+  /** Keep a local alias out of router-owned lists, even when nickname editing is disabled. */
+  routerDisplayName?: string;
+  /** A driver merged more than one device row with this MAC. */
+  ambiguousMac?: true;
   macAddress: string;
   displayName: string;
   active: boolean;

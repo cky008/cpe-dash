@@ -1,4 +1,4 @@
-import { normalizeMac } from "../../access-state.ts";
+import { hostAdmission } from "../hosts.ts";
 import { type DriverCarrier, type DriverCell, emptyCell } from "../../protocols/readings.ts";
 import { arfcnOf, bandOf, counterOf, identityOf, intOf, ipv4Of, labelOf, nonNegativeOf, numberOf, pciOf, rsrpOf, rsrqOf, rssiOf, sinrOf, smallIntOf, textOf } from "../../protocols/values.ts";
 import type { SimState } from "../../router-status.ts";
@@ -7,7 +7,7 @@ import { dateOfParts, wireMessage } from "../sms.ts";
 import { cellHasData } from "../snapshot.ts";
 import type { DriverHost, DriverTelemetry } from "../types.ts";
 import { tplinkServingBands } from "./cellular.ts";
-import { instance, instances, type TplinkResult } from "./frames.ts";
+import { hostInstances, instance, instances, type TplinkResult } from "./frames.ts";
 
 /**
  * What a TP-Link cellular router's data model answers, read into FengSui's shapes. The two forms of
@@ -200,10 +200,11 @@ const LINKS: Readonly<Record<string, DriverHost["link"]>> = { "0": "lan", "1": "
 /** The host table (`LAN_HOST_ENTRY` / `DEV2_HOST_ENTRY`): the devices that are there now. */
 export function parseTplinkHosts(result: TplinkResult): DriverHost[] {
   const hosts: DriverHost[] = [];
-  for (const entry of instances(result).slice(0, 256)) {
+  const admit = hostAdmission(hosts);
+  for (const entry of hostInstances(result)) {
     const mac = textOf(entry["MACAddress"]) ?? textOf(entry["physAddress"]) ?? "";
     const ipv4 = ipv4Of(entry["IPAddress"]);
-    if (entry["active"] === "0" || (!mac && (!ipv4 || entry["active"] !== "1"))) continue;
+    if (entry["active"] === "0" || (!mac && (!ipv4 || entry["active"] !== "1")) || !admit(mac)) continue;
     const type = entry["X_TP_ConnType"] ?? entry["X_TP_LanConnType"] ?? "";
     hosts.push({
       mac,
@@ -228,13 +229,21 @@ const sameMac = (mac: string): string => mac.trim().toUpperCase().replace(/-/g, 
  * address of its own, say) is added as a Wi-Fi device, band unknown; one it has is left as it lists it.
  */
 export function withTplinkStations(hosts: ReadonlyArray<DriverHost>, stations: TplinkResult): DriverHost[] {
-  const out = [...hosts];
-  const seen = new Set(hosts.map((host) => sameMac(host.mac)));
-  for (const entry of instances(stations).slice(0, 256)) {
+  const out = hosts.map(host => ({ ...host }));
+  const known = new Map(out.map(host => [sameMac(host.mac), host]));
+  const stationsSeen = new Set<string>();
+  for (const entry of instances(stations)) {
     const mac = textOf(entry["associatedDeviceMACAddress"]);
-    if (mac === null || seen.has(sameMac(mac))) continue;
-    seen.add(sameMac(mac));
-    out.push({ mac, name: null, ipv4: null, ipv6: [], link: "wifi", connectedSec: null, leaseSec: null, rssiDbm: null });
+    if (mac === null) continue;
+    const key = sameMac(mac);
+    const existing = known.get(key);
+    if (existing && stationsSeen.has(key)) existing.ambiguousMac = true;
+    if (!existing && out.length >= 256) continue;
+    stationsSeen.add(key);
+    if (existing) continue;
+    const host: DriverHost = { mac, name: null, ipv4: null, ipv6: [], link: "wifi", connectedSec: null, leaseSec: null, rssiDbm: null };
+    known.set(key, host);
+    out.push(host);
   }
   return out;
 }
@@ -249,21 +258,20 @@ const MESH_RADIOS: Readonly<Record<string, DriverHost["link"]>> = { "1": "wifi_2
  */
 export function parseTplinkMeshClients(wifi: TplinkResult, wired: TplinkResult): DriverHost[] {
   const hosts: DriverHost[] = [];
-  const seen = new Set<string>();
+  const admit = hostAdmission(hosts);
   const add = (entry: Record<string, string>, ip: string | undefined, link: DriverHost["link"]): void => {
-    if (entry["active"] !== "1" || hosts.length >= 256) return;
+    if (entry["active"] !== "1") return;
     const mac = textOf(entry["MACAddress"]) ?? "";
-    const key = normalizeMac(mac);
     const ipv4 = ipv4Of(ip);
-    if ((!mac && !ipv4) || (key && seen.has(key))) return;
-    if (key) seen.add(key);
-    hosts.push({ mac, name: labelOf(entry["X_TP_HostName"]), ipv4, ipv6: [], link, connectedSec: null, leaseSec: null, rssiDbm: null });
+    if ((!mac && !ipv4) || !admit(mac)) return;
+    const host = { mac, name: labelOf(entry["X_TP_HostName"]), ipv4, ipv6: [], link, connectedSec: null, leaseSec: null, rssiDbm: null };
+    hosts.push(host);
   };
-  for (const entry of instances(wifi)) {
+  for (const entry of hostInstances(wifi)) {
     const [, radio = "", bss = ""] = (entry["stack"] ?? "").split(",");
     add(entry, entry["X_TP_IPAddress"], bss === "1" ? (MESH_RADIOS[radio] ?? "wifi") : "wifi");
   }
-  for (const entry of instances(wired)) add(entry, entry["IPAddress"], "lan");
+  for (const entry of hostInstances(wired)) add(entry, entry["IPAddress"], "lan");
   return hosts;
 }
 

@@ -1,0 +1,212 @@
+import { randomBytes } from "node:crypto";
+import { normalizeMac } from "./access-state.ts";
+import { CpeControlValidationError } from "./control-error.ts";
+import type { TerminalTopologySnapshot } from "./cpe-domain.ts";
+import { MAX_LOCAL_NICKNAMES, nicknameMatches, type NicknameChange, type NicknameOption, type NicknameUpdate } from "./device-nickname.ts";
+import type { MutexSessionScheduler } from "./scheduler.ts";
+import { NicknameUnsupported } from "./session-errors.ts";
+
+type Patch = NonNullable<NicknameUpdate["patch"]>;
+type Selection = {
+  router: string;
+  observation: number;
+  mac: string;
+  reported: string;
+  masked: boolean;
+  native: NicknameOption | undefined;
+  local: string | undefined;
+  option: NicknameOption;
+};
+
+function stale(): never {
+  throw new CpeControlValidationError("Refresh the device list and select the device again.");
+}
+
+/**
+ * Local names are keyed by router and unicast MAC. Only a fresh, unique row
+ * may issue a selection. The original router selection stays private so a
+ * client cannot accidentally bypass conflict resolution with a cached draft.
+ */
+export class LocalNicknames {
+  readonly #scheduler: MutexSessionScheduler;
+  #rows = new Map<string, Selection>();
+  #rejected = new Map<string, string>();
+  #tail: Promise<void> = Promise.resolve();
+
+  constructor(scheduler: MutexSessionScheduler) { this.#scheduler = scheduler; }
+
+  // The host list, encrypted name set and the selection resulting from a
+  // completed write must advance together, even across two browser tabs.
+  #serial<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.#tail.then(work);
+    this.#tail = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  #selection(row: Omit<Selection, "option">, previous?: Selection, matched = false): Selection {
+    const { router, observation, mac, reported, native, local } = row;
+    const available = native && !matched && this.#rejected.get(router + mac) !== native.revision;
+    if (available && !local) return { ...row, option: native };
+    const mode = available ? "conflict" : "local";
+    const same = previous && previous.masked === row.masked && previous.router === router && previous.observation === observation && previous.mac === mac &&
+      previous.local === local && previous.reported === reported && previous.native?.revision === native?.revision &&
+      previous.option.mode === mode;
+    const option: NicknameOption = {
+      revision: same ? previous.option.revision : randomBytes(32).toString("hex"),
+      canRestore: mode === "local" && !!local,
+      mode,
+      ...(mode === "conflict" ? row.masked ? { routerNameMasked: true as const } : { routerName: reported } : {}),
+    };
+    return { ...row, option };
+  }
+
+  read(read: () => Promise<TerminalTopologySnapshot | null>): Promise<TerminalTopologySnapshot | null> {
+    return this.#serial(async () => {
+      const snap = await read();
+      if (!snap) return null;
+      const { device, nicknameScope: router, stateStore } = this.#scheduler;
+      if (!router) {
+        this.#rows.clear();
+        return snap;
+      }
+      const observation = device.observation;
+      const names = stateStore.getState().localNicknames;
+      const saved = new Map(names.filter(row => row.router === router).map(row => [row.mac, row.name]));
+      const retired = new Set<string>();
+      const counts = new Map<string, number>();
+      for (const host of snap.hosts) {
+        const mac = normalizeMac(host.macAddress);
+        if (mac) counts.set(mac, host.ambiguousMac ? 2 : (counts.get(mac) ?? 0) + 1);
+      }
+      const disabled = device.disabledByOwner("deviceNickname");
+      if (!disabled && saved.size) {
+        for (const host of snap.hosts) {
+          const mac = normalizeMac(host.macAddress);
+          const local = mac && saved.get(mac);
+          if (mac && local && counts.get(mac) === 1 && host.nickname && nicknameMatches.get(host.nickname)?.(local) &&
+              this.#rejected.get(router + mac) !== host.nickname.revision) retired.add(mac);
+        }
+        if (retired.size) {
+          try {
+            await stateStore.saveNicknames(names.filter(row => row.router !== router || !retired.has(row.mac)));
+            for (const mac of retired) saved.delete(mac);
+          } catch {
+            // The two names agree. Keep the durable local copy until a
+            // later read can retire it, without blocking the host list.
+          }
+        }
+      }
+      const next = new Map<string, Selection>();
+      const hosts = snap.hosts.map(host => {
+        const { nickname: native, ...raw } = host;
+        const masked = !!native && nicknameMatches.get(native)?.(host.displayName) === false;
+        if (native) nicknameMatches.delete(native);
+        const mac = normalizeMac(host.macAddress);
+        if (!mac || counts.get(mac) !== 1) return raw;
+        const local = saved.get(mac);
+        const reported = host.displayName;
+        const shown = local ? { ...raw, displayName: local, routerDisplayName: reported } : raw;
+        if (disabled) return shown;
+        const row = this.#selection({ router, observation, mac, reported, masked, native, local }, this.#rows.get(mac), !!local && retired.has(mac));
+        next.set(mac, row);
+        return { ...shown, nickname: row.option };
+      });
+      if (router !== this.#scheduler.nicknameScope || observation !== device.observation) return null;
+      this.#rows = next;
+      return { ...snap, hosts };
+    });
+  }
+
+  #assertCurrent(row: Selection): void {
+    const { device, nicknameScope, stateStore } = this.#scheduler;
+    if (row.router !== nicknameScope || row.observation !== device.observation || device.disabledByOwner("deviceNickname") ||
+        !stateStore.getState().latestTopology?.hosts.some(host => host.nickname?.revision === row.option.revision)) stale();
+  }
+
+  async #save(row: Selection, name: string | undefined): Promise<void> {
+    const { stateStore } = this.#scheduler;
+    try {
+      this.#assertCurrent(row);
+      const next = stateStore.getState().localNicknames.filter(entry => entry.router !== row.router || entry.mac !== row.mac);
+      if (name) {
+        if (next.length >= MAX_LOCAL_NICKNAMES) throw new CpeControlValidationError("The local nickname list is full. Remove an unused nickname first.");
+        next.push({ router: row.router, mac: row.mac, name });
+      }
+      if (row.local !== name) await stateStore.saveNicknames(next);
+      this.#scheduler.auditLocalNickname("applied");
+    } catch (error) {
+      this.#scheduler.auditLocalNickname("failed");
+      throw error;
+    }
+  }
+
+  #current(change: NicknameChange): Selection {
+    this.#scheduler.checkNicknameAccess(this.#rows.size > 0);
+    const row = [...this.#rows.values()].find(item => item.option.revision === change.revision);
+    if (!row || ("resolve" in change) !== (row.option.mode === "conflict")) stale();
+    this.#assertCurrent(row);
+    return row;
+  }
+
+  /** Reject invalid selections before a conflict can trigger a router read. */
+  checkSelection(change: NicknameChange): void {
+    this.#current(change);
+  }
+
+  change(change: NicknameChange, write: (target: NicknameChange) => Promise<NicknameUpdate>, patch: (result: Patch) => void): Promise<NicknameUpdate> {
+    return this.#serial(async () => {
+      const row = this.#current(change);
+      const show = (next: Selection) => {
+        this.#rows.set(next.mac, next);
+        patch({ displayName: next.local ?? next.reported, nickname: next.option, ...(next.local ? { routerDisplayName: next.reported } : {}) });
+      };
+      const save = async (name: string | undefined) => {
+        await this.#save(row, name);
+        show(this.#selection({ ...row, local: name }));
+        return { changed: row.local !== name, verified: true, storage: "local" as const };
+      };
+      if ("resolve" in change && change.resolve === "router") return await save(undefined);
+      if (row.option.mode === "local") {
+        if ("nickname" in change) return await save(change.nickname);
+        if (!row.local) stale();
+        return await save(undefined);
+      }
+      if (!row.native) stale();
+      const request = "resolve" in change ? { revision: row.native.revision, nickname: row.local ?? stale() } : change;
+      let result: NicknameUpdate;
+      try {
+        result = await write(request);
+      } catch (error) {
+        if (!(error instanceof NicknameUnsupported) || !("nickname" in request)) throw error;
+        this.#assertCurrent(row);
+        this.#rejected.set(row.router + row.mac, row.native.revision);
+        if (this.#rejected.size > MAX_LOCAL_NICKNAMES) this.#rejected.delete(this.#rejected.keys().next().value!);
+        try {
+          return await save(request.nickname);
+        } catch (failure) {
+          // A failed disk write must not re-enable the rejected router
+          // operation if the user retries in the same list.
+          show(this.#selection(row));
+          throw failure;
+        }
+      }
+      if (result.verified && result.patch) {
+        const { displayName, nickname } = result.patch;
+        const masked = nicknameMatches.get(nickname)?.(displayName) === false;
+        nicknameMatches.delete(nickname);
+        const updated = { ...row, reported: displayName, masked, native: nickname };
+        if (row.local) {
+          try { await this.#save(row, undefined); }
+          catch {
+            // The native write is already final. A later fresh list can
+            // retry local cleanup without issuing another router write.
+            show(this.#selection(updated, undefined, true));
+            return { changed: result.changed, verified: true, cleanupPending: true };
+          }
+        }
+        show(this.#selection({ ...updated, local: undefined }));
+      }
+      return { changed: result.changed, verified: result.verified };
+    });
+  }
+}

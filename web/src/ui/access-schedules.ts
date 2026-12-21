@@ -1,4 +1,4 @@
-import { accessHosts } from "../../../src/access-state.ts";
+import { accessHosts, routerLabel } from "../../../src/access-state.ts";
 import type { AccessScheduleResponse } from "../../../src/api-contract.ts";
 import { cleanDeviceName, findTimeRuleConflicts, normalizeMac } from "../../../src/access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledList, nativeWindow, ownsAccess } from "../../../src/access-schedule.ts";
@@ -141,7 +141,7 @@ export function openSchedules(ctx: AppContext): void {
     }
     const target = hosts.get(mac);
     if (!target) mac = "";
-    const name = cleanDeviceName(target?.displayName ?? "");
+    const name = cleanDeviceName(routerLabel(target));
     const timing: AccessTiming = kind === "pause" || kind === "grant" ? { kind, minutes } : { kind, weekMask, startTime, endTime };
     const native = ac.timeRules.supported ? nativeWindow(timing) : null;
     const rule = native && { ...native, name, macAddress: mac, enabled: true };
@@ -185,7 +185,7 @@ export function openSchedules(ctx: AppContext): void {
     }
     const save = button("save", a.save, async () => {
       const currentRouter = sameRouter(ctx, rule ? "accessReply" : undefined);
-      const body = [label(name, mac), t(kind) + " · " + schedule(timing), ...lines];
+      const body = [label(target?.displayName ?? "", mac), t(kind) + " · " + schedule(timing), ...lines];
       if (unconfirmedWrite(scheduler, [rule || layer === "wifi" ? "accessControl" : "firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
       if (!await ctx.confirm({ title: title(), body, confirmLabel: a.save, tone: "warning" }) || closed) return;
       if (rule) {

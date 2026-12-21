@@ -14,7 +14,7 @@ import {
   planWifiAccessChange,
   wifiFilterMode,
 } from "../../../src/access-plan.ts";
-import { accessHosts, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
+import { accessHosts, routerLabel, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
 import { canWrite, firewallEditor, unconfirmedWrite } from "../core/device-access-view.ts";
 import type { TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
@@ -49,9 +49,10 @@ function deviceChoices(ctx: AppContext): ReadonlyMap<string, TerminalHostEntry> 
   return picked;
 }
 
-function hostName(ctx: AppContext, mac: string): string {
+function hostName(ctx: AppContext, mac: string, forRouter = false): string {
   const normalized = normalizeMac(mac);
-  const name = normalized && deviceChoices(ctx).get(normalized)?.displayName;
+  const host = normalized ? deviceChoices(ctx).get(normalized) : undefined;
+  const name = forRouter ? routerLabel(host) : host?.displayName;
   return name && !normalizeMac(name) ? name : "";
 }
 
@@ -134,7 +135,7 @@ function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | 
   const t = texts(ctx);
   const state = snapshot.wifiMacFilter;
   const expectedMode = wifiFilterMode(state);
-  const args = { macAddress: host.macAddress, name: host.displayName, expectedMode };
+  const args = { macAddress: host.macAddress, name: routerLabel(host), expectedMode };
   try {
     const plan = planWifiAccessChange(state, { kind: action, ...args }, previewGuard(ctx.store.state.accessGuard, hosts(ctx)));
     if (!plan.write) return;
@@ -223,8 +224,8 @@ export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEnt
   // Behind a Mesh node the list may not reach it: say so before it is sent
   const mesh = hostLink(host) === "mesh-wifi" ? [t("mesh_note")] : [];
   await (action === "block"
-    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: host.displayName }, t("block_title", { name }), [t(inAllowMode ? "wifi_remove" : "block_body"), ...mesh], t("block"))
-    : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: host.displayName }, t("unblock_title", { name }), [t(inAllowMode ? "wifi_restore" : "unblock_body")], t("unblock")));
+    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: routerLabel(host) }, t("block_title", { name }), [t(inAllowMode ? "wifi_remove" : "block_body"), ...mesh], t("block"))
+    : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: routerLabel(host) }, t("unblock_title", { name }), [t(inAllowMode ? "wifi_restore" : "unblock_body")], t("unblock")));
 }
 
 /**
@@ -390,7 +391,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const apply = h("button", { class: "btn btn-warning btn-sm rounded-lg", attrs: { type: "button" }, data: { apply: firewall ? "allow" : "wifi" } }, t(firewall ? "fw_to_allow" : "allow_apply"));
     apply.addEventListener("click", () =>
       runBusy(apply, async () => {
-        const entries = [...picked].map((mac) => ({ macAddress: mac, name: saved.get(mac) ?? hostName(ctx, mac) }));
+        const entries = [...picked].map((mac) => ({ macAddress: mac, name: saved.get(mac) ?? hostName(ctx, mac, !firewall) }));
         const allowed = t(firewall ? "fw_allow" : "mode_allow") + " · " + entries.map(e => labelFor(ctx, e.macAddress, e.name)).join(t("list_joiner"));
         const ok = firewall
           ? await runFirewallChange(ctx, { kind: "mode", mode: "allow", entries }, t("fw_to_allow"), t("fw_to_allow"), t("fw_replace", { count: entries.length }) + " " + allowed)
@@ -429,7 +430,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     select.value = editor.mac;
     select.addEventListener("change", () => {
       editor.mac = select.value;
-      editor.name = hostName(ctx, editor.mac);
+      editor.name = hostName(ctx, editor.mac, !firewall);
       editor.autoName = true;
       render();
     });
@@ -478,7 +479,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       runBusy(add, async () => {
         const name = editor.name.trim();
         const address = normalizeMac(editor.mac) ?? editor.mac;
-        const title = t("add_entry_title", { name: deviceLabel(ctx, name, address), list: listName });
+        const title = t("add_entry_title", { name: labelFor(ctx, address, name), list: listName });
         const entries = [{ macAddress: editor.mac, name }];
         const ok = firewall
           ? await runFirewallChange(ctx, { kind: "entries", add: entries, expectedPolicy: firewall.policy }, title, t("add"))
@@ -681,7 +682,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       });
       return el;
     };
-    const input: TimeRuleInput = { macAddress: current.macAddress, name: owner?.name || hostName(ctx, current.macAddress), weekMask: current.weekMask, startTime: current.startTime, endTime: current.endTime, enabled: current.enabled };
+    const input: TimeRuleInput = { macAddress: current.macAddress, name: owner?.name ?? hostName(ctx, current.macAddress, true), weekMask: current.weekMask, startTime: current.startTime, endTime: current.endTime, enabled: current.enabled };
     let problem: string | null = null;
     if (current.macAddress) {
       try {

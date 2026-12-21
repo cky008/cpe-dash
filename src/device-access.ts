@@ -379,6 +379,11 @@ export class DeviceAccess {
     }
   }
 
+  disabledByOwner(feature: WriteFeature): boolean {
+    const model = this.current?.model;
+    return this.#disabled.some(d => d.model === model && d.feature === feature);
+  }
+
   writeState(feature: WriteFeature): WriteFeatureState {
     const current = this.current;
     if (!current) return "unknown";
@@ -398,7 +403,7 @@ export class DeviceAccess {
       if (capability?.evidence[feature] !== true) return "unsupported";
     }
     // Open by default; its owner's "off" for this model wins, over a write users verified too
-    if (this.#disabled.some((d) => d.model === current.model && d.feature === feature)) return "disabled";
+    if (this.disabledByOwner(feature)) return "disabled";
     return usersVerified ? "verified" : "enabled";
   }
 

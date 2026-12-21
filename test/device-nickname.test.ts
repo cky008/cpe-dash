@@ -16,8 +16,10 @@ describe("a name attached to one router host", () => {
       assert.ok(validDeviceName(nickname));
     }
     assert.deepEqual(readNickname({ revision, restore: true }), { revision, restore: true });
+    for (const resolve of ["router", "local"]) assert.deepEqual(readNickname({ revision, resolve }), { revision, resolve });
     for (const fields of [
       {}, { revision }, { revision, restore: false }, { revision, restore: "true" },
+      { revision, resolve: "other" }, { revision, resolve: "router", nickname: "A" }, { revision, resolve: "local", restore: true },
       { nickname: "A" }, { nickname: "A", revision: "x".repeat(64) },
       { revision, nickname: "A", restore: true }, { revision, restore: true, nickname: "" },
       ...[null, 3, "", "  ", "\n", "A\u0001", "\u202Eexample", "\ud800", "<b>", "x".repeat(33), "桌".repeat(11), " Desk ", "\u200b"].map(nickname => ({ revision, nickname })),

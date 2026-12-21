@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import net from "node:net";
 import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
-import { accessHosts } from "./access-state.ts";
+import { accessHosts, routerLabel } from "./access-state.ts";
 import { completeAccessGuard, cleanDeviceName, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, nativeWindow, temporaryActive } from "./access-schedule.ts";
 import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, ownsAccess, restoreSlots } from "./access-timer-state.ts";
@@ -148,7 +148,7 @@ export class AccessTimers {
     if (!host || (plan.layer === "wifi" && !host.medium.startsWith("WIFI_"))) invalidSchedule("Choose a device shown by this router");
     if (current.blocked !== (plan.timing.kind === "grant")) invalidSchedule("Check whether this device is already restricted");
     if (current.name !== cleanDeviceName(current.name)) invalidSchedule("Check the Wi-Fi label before scheduling access");
-    const name = cleanDeviceName(host.displayName || current.name);
+    const name = cleanDeviceName((plan.layer === "wifi" ? routerLabel(host) : host.displayName) || current.name);
     const listed = (plan.policy === "deny") === current.blocked;
     const prior = listed && plan.layer === "firewall" ? (ac.firewallNotes ?? ac.firewallHistory)?.find(
       e => e.macAddress === plan.macAddress && e.policy === plan.policy) : null;

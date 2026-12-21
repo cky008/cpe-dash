@@ -1,5 +1,6 @@
 import { currentRequesterIp } from "./audit-log.ts";
 import { onlineHost } from "./access-control.ts";
+import { routerLabel } from "./access-state.ts";
 import { type TimeRuleChange, normalizeMac } from "./access-plan.ts";
 import type { DeviceRef } from "./control-input.ts";
 import type { FengSuiCore } from "./core.ts";
@@ -95,7 +96,7 @@ export class AccessControlMcpTools implements McpToolProvider {
     }),
     firewallDeviceAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
-      const { target, ...binding } = this.#device(device);
+      const { target, ...binding } = this.#device(device, true);
       return this.#result(await this.#core.controls.setFirewallMacFilter({ kind: action, ...target, expectedMode }, { ...ctx, ...binding }));
     },
     firewallMacFilter: async (change, args) => {
@@ -137,17 +138,18 @@ export class AccessControlMcpTools implements McpToolProvider {
     };
   }
 
-  #nameOf(mac: string): string {
+  #nameOf(mac: string, localNote = false): string {
     const normalized = normalizeMac(mac);
-    return this.#core.monitor.getCachedTopology()?.hosts.find((h) => normalizeMac(h.macAddress) === normalized)?.displayName ?? "";
+    const host = this.#core.monitor.getCachedTopology()?.hosts.find((h) => normalizeMac(h.macAddress) === normalized);
+    return localNote ? host?.displayName ?? "" : routerLabel(host);
   }
 
   /** Preserve an address selection through the queue for the driver's final host check. */
-  #device(ref: DeviceRef) {
-    if ("macAddress" in ref) return { target: { macAddress: ref.macAddress, name: this.#nameOf(ref.macAddress) } };
+  #device(ref: DeviceRef, localNote = false) {
+    if ("macAddress" in ref) return { target: { macAddress: ref.macAddress, name: this.#nameOf(ref.macAddress, localNote) } };
     const host = onlineHost(this.#core.monitor.getCachedTopology()?.hosts ?? [], ref.ipv4Address);
     if (!host) throw new CpeControlValidationError("Choose one online device with a unique IPv4 address or supply its MAC address");
     const macAddress = normalizeMac(host.macAddress)!;
-    return { target: { macAddress, name: host.displayName }, expectedHost: { ipv4Address: ref.ipv4Address, macAddress } };
+    return { target: { macAddress, name: localNote ? host.displayName : routerLabel(host) }, expectedHost: { ipv4Address: ref.ipv4Address, macAddress } };
   }
 }

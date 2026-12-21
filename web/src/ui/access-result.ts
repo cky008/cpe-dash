@@ -124,13 +124,15 @@ export async function finishNickname(ctx: AppContext, current: ReturnType<typeof
   if (!current()) return;
   // The write has a definitive result. A failed cached read never
   // warrants sending it again, including while SSE reconnects.
-  if (result.verified && result.changed && selected()) {
+  if (result.verified && (result.changed || result.storage === "local") && selected()) {
     const before = ctx.store.state.topology;
     const cached = await ctx.api.topology().catch(() => null);
     if (!current(cached?.topology)) return;
     if (cached?.topology && ctx.store.state.topology === before) ctx.store.update({ topology: cached.topology }, ["topology"]);
-    if (selected()) return ctx.toast(t("topo.name_reload"), "warning");
+    if (selected() && !result.cleanupPending) return ctx.toast(t("topo.name_reload"), "warning");
   }
+  if (result.cleanupPending) return ctx.toast(t("topo.name_cleanup"), "warning");
+  if (result.storage === "local" && result.verified) return ctx.toast(t("topo.name_saved_here"), "success");
   if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
     ctx.toast(t(result.verified ? "topo.name_changed" : "topo.name_unknown"), result.verified ? "success" : "warning");
   }

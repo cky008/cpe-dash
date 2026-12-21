@@ -6,6 +6,25 @@ import { stripInvalidControlChars } from "../text-sanitize.ts";
 import type { DriverHost } from "./types.ts";
 import { ipv4Of, ipv6Of } from "../protocols/values.ts";
 
+const MAX_HOSTS = 256;
+
+/** Keep a bounded list but scan every MAC, including entries past the
+ * display limit. The caller appends the accepted row immediately. */
+export function hostAdmission(hosts: DriverHost[]): (mac: string) => boolean {
+  const seen = new Map<string, number>();
+  return raw => {
+    const mac = normalizeMac(raw);
+    const index = mac ? seen.get(mac) : undefined;
+    if (index !== undefined) {
+      hosts[index]!.ambiguousMac = true;
+      return false;
+    }
+    if (hosts.length >= MAX_HOSTS) return false;
+    if (mac) seen.set(mac, hosts.length);
+    return true;
+  };
+}
+
 /**
  * Connected devices of a router of a driver family in the shape the HiLink stack hands the console:
  * each MAC checked and written the one way (a device the router lists twice, wired and on Wi-Fi or in
@@ -14,7 +33,6 @@ import { ipv4Of, ipv6Of } from "../protocols/values.ts";
  * guessed one. Names come from the devices themselves: untrusted text, shown as text only.
  */
 
-const MAX_HOSTS = 256;
 const MAX_NAME = 64;
 
 const MEDIUM: Readonly<Record<NonNullable<DriverHost["link"]>, TerminalAccessMedium>> = { lan: "LAN_OTHER", wifi: "WIFI_OTHER", wifi_2_4: "WIFI_2_4G", wifi_5: "WIFI_5G" };
@@ -32,6 +50,7 @@ function entryOf(host: DriverHost, mac: string, active: boolean): TerminalHostEn
   return {
     macAddress: mac,
     displayName: nameOf(host.name),
+    ...(host.ambiguousMac ? { ambiguousMac: true } : {}),
     active,
     interfaceType: host.link === null ? "" : wifi ? "Wireless" : "Ethernet",
     layer2Interface: "",
@@ -51,24 +70,29 @@ function entryOf(host: DriverHost, mac: string, active: boolean): TerminalHostEn
 
 /** A DHCP lease can outlast the connection. Keep its addresses without claiming a live link. */
 export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>, source?: "dhcp-leases"): TerminalTopologySnapshot {
-  const seen = new Set<string>();
+  const seen = new Map<string, TerminalHostEntry>();
   const entries: TerminalHostEntry[] = [];
   const unidentified: TerminalAccessMedium[] = [];
   for (const host of hosts) {
     const mac = normalizeMac(host.mac);
+    const previous = mac && seen.get(mac);
+    if (previous) {
+      previous.ambiguousMac = true;
+      continue;
+    }
+    // Scan the remaining MACs for duplicates even after the visible cap.
+    if (entries.length + unidentified.length >= MAX_HOSTS) continue;
     if (mac === null) {
       // Ignore empty table rows. A live station with a real address or a named link
       // still contributes to the count, never to the list of access-control targets.
       if (source !== "dhcp-leases" && (ipv4Of(host.ipv4) || host.ipv6.some(ip => ipv6Of(ip)) || (host.link && nameOf(host.name)))) {
         unidentified.push(host.link === null ? "UNKNOWN" : MEDIUM[host.link]);
-        if (entries.length + unidentified.length >= MAX_HOSTS) break;
       }
       continue;
     }
-    if (seen.has(mac)) continue;
-    seen.add(mac);
-    entries.push(entryOf(host, mac, source !== "dhcp-leases"));
-    if (entries.length + unidentified.length >= MAX_HOSTS) break;
+    const entry = entryOf(host, mac, source !== "dhcp-leases");
+    seen.set(mac, entry);
+    entries.push(entry);
   }
   if (source === "dhcp-leases") {
     const snapshot = topologySnapshot(entries, { topLevelNodes: entries.length, totalActiveNodes: 0, meshChildNodes: 0, ethernetNodes: 0, wirelessNodes: 0 });

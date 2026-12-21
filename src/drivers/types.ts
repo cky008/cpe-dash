@@ -156,6 +156,8 @@ export interface DriverSms {
 
 /** A device the router lists as connected to it, as its own interface names it. */
 export interface DriverHost {
+  /** The source coalesced several entries with the same MAC. */
+  ambiguousMac?: true;
   /** As the router writes it; checked and normalised when the snapshot is made. */
   mac: string;
   name: string | null;
