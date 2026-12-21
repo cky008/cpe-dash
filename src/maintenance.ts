@@ -4,6 +4,8 @@ import net from "node:net";
 import path from "node:path";
 import { StorageCipher, assertKnownDataFormat, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
 import { gzipTimeSeries } from "./timeseries-gzip.ts";
+import { validLegacySeries } from "./timeseries.ts";
+import { historyLimits } from "./history-retention.ts";
 import { YEAR_ARCHIVE_VERSION } from "./year-archive.ts";
 import { type HistoryPart, HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
@@ -57,6 +59,42 @@ function dataFiles(config: DataConfig, parts: readonly string[] = []): Array<{ p
   ];
 }
 
+/** Backups are flat and portable to case-insensitive filesystems. Reserve even
+ * currently missing stores so restoring a subset cannot select a different target. */
+function checkBackupNames(config: DataConfig): void {
+  const base = (file: string) => path.basename(file).normalize("NFC").toLowerCase();
+  const names = new Set(["manifest.json"]);
+  const index = base(config.timeseriesFile);
+  for (const file of dataFiles(config)) {
+    const name = base(file.path);
+    if (!name || names.has(name) || isHistoryPart(index, name)) {
+      throw new Error("Duplicate or reserved data file name. Choose distinct basenames for all configured stores.");
+    }
+    names.add(name);
+  }
+}
+
+function embeddedHistory(state: unknown): boolean {
+  const record = state as { schemaVersion?: number; timeseries?: unknown } | null;
+  if (record?.timeseries == null) return false;
+  if (record.schemaVersion !== 1 || !validLegacySeries(record.timeseries)) throw new Error("Invalid embedded history in state backup");
+  return true;
+}
+
+/** Older releases saved the whole ring in one file. Check its contents before
+ * allowing a restore, key change or deletion of earlier backups. */
+function checkSingleHistory(data: unknown): void {
+  if (data == null) return;
+  const legacy = data as { format?: number; gzip?: string; snapshot?: unknown };
+  if (legacy.format === TIMESERIES_FORMAT) return;
+  try {
+    const snapshot: unknown = typeof legacy.gzip === "string"
+      ? JSON.parse(gzipTimeSeries.decompress(legacy.gzip, historyLimits().maxPlainBytes)) : legacy.snapshot;
+    if (legacy.format === 1 && validLegacySeries(snapshot)) return;
+  } catch { /* Report only the kind of store. */ }
+  throw new Error("Invalid single-file history in backup or data directory");
+}
+
 function quarantinedCopies(filePath: string): string[] {
   const dir = path.dirname(filePath);
   const prefix = `${path.basename(filePath)}.unreadable-`;
@@ -98,6 +136,7 @@ export function inspectDataFiles(config: DataConfig): DataFileReport[] {
   let indexDamaged = false;
   if (index.ok) {
     try {
+      checkSingleHistory(index.data);
       for (const p of historyParts(index.data)) parts.set(partPath(config.timeseriesFile, p.id), p);
     } catch { indexDamaged = true; }
   }
@@ -331,17 +370,19 @@ export function backupDataDir(
   config: DataConfig,
   opts: { outDir?: string; now?: () => number; keep?: number } = {}
 ): { dir: string; manifest: BackupManifest; pruned: string[] } {
+  checkBackupNames(config);
   const now = (opts.now ?? Date.now)();
   const outDir = opts.outDir ?? path.join(path.dirname(config.stateFile), "backups");
   const dir = path.join(outDir, `fengsui-backup-${stamp(now)}`);
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const files: BackupManifest["files"] = [];
+  const manifest: BackupManifest = { format: 1, createdAtIso: new Date(now).toISOString(), fengsuiVersion: FENGSUI_VERSION, files };
   const cipher = new StorageCipher(config.dataEncryptionKey);
   const copy = (from: string): string => {
     const name = path.basename(from);
     const target = path.join(dir, name);
-    fs.copyFileSync(from, target);
+    fs.copyFileSync(from, target, fs.constants.COPYFILE_EXCL);
     fs.chmodSync(target, 0o600);
     files.push({ name, bytes: fs.statSync(target).size, sha256: sha256(target) });
     return target;
@@ -357,6 +398,7 @@ export function backupDataDir(
           const data = cipher.readJsonFile(target);
           if (!data) throw new Error("Cannot verify a store for backup retention");
           assertKnownDataFormat(target, formatOf(data, file.formatKey), file.supported);
+          if (file.path === config.stateFile) embeddedHistory(data);
         }
         continue;
       }
@@ -368,6 +410,7 @@ export function backupDataDir(
           const index = copy(file.path);
           const data = cipher.readJsonFile<{format?: number}>(index);
           assertKnownDataFormat(index, data?.format, TIMESERIES_FORMAT);
+          if (opts.keep !== undefined) checkSingleHistory(data);
           for (const p of historyParts(data)) {
             const target = copy(partPath(file.path, p.id));
             readHistoryPart(target, p, cipher, gzipTimeSeries);
@@ -379,12 +422,12 @@ export function backupDataDir(
         }
       }
     }
+    if (opts.keep !== undefined && !files.length) throw new Error("An empty backup cannot replace earlier backups");
+    fs.writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });
     throw error;
   }
-  const manifest: BackupManifest = { format: 1, createdAtIso: new Date(now).toISOString(), fengsuiVersion: FENGSUI_VERSION, files };
-  fs.writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
   // Pruned only once the new backup is complete, so a failed one never costs an old one
   const pruned = opts.keep === undefined ? [] : pruneBackups(outDir, opts.keep);
   return { dir, manifest, pruned };
@@ -429,6 +472,7 @@ export function replaceFile(filePath: string, cipher: StorageCipher, data: unkno
  * the files it replaces are kept as `<name>.before-restore-<time>`.
  */
 export function restoreDataDir(config: DataConfig, backupDir: string, opts: { now?: () => number } = {}): { restored: string[]; movedAside: string[] } {
+  checkBackupNames(config);
   const now = (opts.now ?? Date.now)();
   const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, "manifest.json"), "utf8")) as Partial<BackupManifest>;
   if (manifest.format !== 1 || !Array.isArray(manifest.files)) throw new Error(`${backupDir} has no FengSui backup manifest`);
@@ -453,6 +497,8 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
     return { target: file.path, data: read.data };
   });
   const index = plan.find(step => step.target === config.timeseriesFile);
+  const embedded = !index && embeddedHistory(plan.find(step => step.target === config.stateFile)?.data);
+  checkSingleHistory(index?.data);
   const expected = historyParts(index?.data);
   const included = new Set(parts.map(p => p.name));
   if (included.size !== expected.length) throw new Error("Incomplete or unexpected history parts");
@@ -466,20 +512,24 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
   return withDataDirectoryLock(config, () => {
     const restored: string[] = [];
     const movedAside: string[] = [];
-    const old = index ? previousHistoryFiles(config.timeseriesFile, cipher) : [];
+    const old = index || embedded ? previousHistoryFiles(config.timeseriesFile, cipher) : [];
+    // A standalone index takes precedence over state.json. Keep it and its parts
+    // aside when restoring a snapshot from before the split. Copy before any
+    // replacement so a full disk or a name conflict leaves the live stores intact.
+    const retire = [...(embedded ? [config.timeseriesFile] : []), ...old]
+      .filter(file => !included.has(path.basename(file)) && fs.existsSync(file));
+    for (const file of retire) {
+      const aside = `${file}.before-restore-${now}`;
+      fs.copyFileSync(file, aside, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(aside, 0o600);
+      movedAside.push(path.basename(aside));
+    }
     for (const step of plan) {
       const aside = replaceFile(step.target, cipher, step.data, "before-restore", now);
       if (aside) movedAside.push(path.basename(aside));
       restored.push(path.basename(step.target));
     }
-    for (const target of old) {
-      if (included.has(path.basename(target)) || !fs.existsSync(target)) continue;
-      const aside = `${target}.before-restore-${now}`;
-      fs.copyFileSync(target, aside, fs.constants.COPYFILE_EXCL);
-      fs.chmodSync(aside, 0o600);
-      fs.rmSync(target);
-      movedAside.push(path.basename(aside));
-    }
+    for (const file of retire) fs.rmSync(file);
     return { restored, movedAside };
   });
 }
@@ -522,6 +572,7 @@ function historyForRekey(index: string, current: StorageCipher, old: StorageCiph
     }
   }
   assertKnownDataFormat(index, formatOf(data, "format"), TIMESERIES_FORMAT);
+  checkSingleHistory(data);
   const files = historyParts(data).map(p => {
     const file = partPath(index, p.id);
     try { readHistoryPart(file, p, current, gzipTimeSeries); }

@@ -199,6 +199,40 @@ describe("cpe-dash backup / restore", () => {
 });
 
 describe("keeping backups in check", () => {
+  it("reserves each backup basename before copying, restoring or pruning, including the manifest and part namespace", () => {
+    const fx = setup();
+    try {
+      const cipher = new StorageCipher(fx.config.dataEncryptionKey);
+      cipher.writeJsonFile(fx.config.yearReportsFile, { version: 1, entries: [] });
+      const outDir = path.join(fx.dir, "retained");
+      const good = backupDataDir(fx.config, { outDir, now: () => 10_000 });
+      const other = path.join(fx.dir, "other");
+      fs.mkdirSync(other);
+      for (const name of ["year-reports.json", "YEAR-REPORTS.json", "manifest.json", `timeseries.json.part-${"a".repeat(32)}`]) {
+        const config = { ...fx.config, smsFile: path.join(other, name) };
+        cipher.writeJsonFile(config.smsFile, { version: 1, messages: [] });
+        const bytes = fs.readFileSync(config.smsFile);
+        assert.throws(() => backupDataDir(config, { outDir, now: () => 20_000, keep: 1 }), /name|reserved/i);
+        assert.deepEqual(fs.readdirSync(outDir), [path.basename(good.dir)]);
+        assert.throws(() => restoreDataDir(config, good.dir), /name|reserved/i);
+        assert.deepEqual(fs.readFileSync(config.smsFile), bytes);
+      }
+    } finally { fx.cleanup(); }
+  });
+
+  it("does not prune the only good backup when the source has no stores", () => {
+    const fx = setup();
+    try {
+      const cipher = new StorageCipher(fx.config.dataEncryptionKey);
+      cipher.writeJsonFile(fx.files.contacts, { version: 1, contacts: [] });
+      const outDir = path.join(fx.dir, "retained");
+      const good = backupDataDir(fx.config, { outDir, now: () => 10_000 });
+      fs.rmSync(fx.files.contacts);
+      assert.throws(() => backupDataDir(fx.config, { outDir, now: () => 20_000, keep: 1 }), /empty|no stores/i);
+      assert.deepEqual(fs.readdirSync(outDir), [path.basename(good.dir)]);
+    } finally { fx.cleanup(); }
+  });
+
   it("keeps the newest n backups with --keep, after the new one is complete, and leaves anything else in the folder alone", () => {
     const fx = setup();
     try {
@@ -567,6 +601,70 @@ describe("maintenance of an encrypted history index", () => {
       const future = backupDataDir(f.config, { now: () => Date.now() + 2000 });
       assert.throws(() => restoreDataDir(target.config, future.dir), /newer|format/i);
     } finally { f.cleanup(); target.cleanup(); }
+  });
+
+  it("does not prune or restore from an unreadable single-file history", async () => {
+    const source = history(), dest = history();
+    try {
+      await source.add(42);
+      await dest.add(96);
+      const outDir = path.join(source.dir, "kept");
+      const good = backupDataDir(source.config, { outDir, now: () => 10_000 });
+      source.cipher.writeJsonFile(source.filePath, { format: 1, gzip: "broken" });
+      assert.throws(() => backupDataDir(source.config, { outDir, now: () => 20_000, keep: 1 }), /history/i);
+      assert.deepEqual(fs.readdirSync(outDir), [path.basename(good.dir)]);
+      const raw = backupDataDir(source.config);
+      assert.throws(() => restoreDataDir(dest.config, raw.dir), /history/i);
+      assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 96);
+      assert.ok((await runDoctor(source.config, { notices: [] })).some(c => c.level === "error" && /history/i.test(c.label)));
+    } finally { source.cleanup(); dest.cleanup(); }
+  });
+
+  it("restores embedded legacy curves over a newer index and keeps the replaced generation aside", async () => {
+    const source = history(), dest = history();
+    try {
+      const ring = new TimeSeriesRingBuffer();
+      const now = Date.now();
+      ring.push({ tsMs: now, downloadBps: 23, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 }, now);
+      const old = ring.toSnapshot(now);
+      delete old.hourSlots;
+      delete old.daySlots;
+      source.cipher.writeJsonFile(source.config.stateFile, { schemaVersion: 1, timeseries: old });
+      const { dir } = backupDataDir(source.config);
+      await dest.add(90);
+      const current = [dest.filePath, ...dest.files()];
+      const result = restoreDataDir(dest.config, dir, { now: () => 199 });
+      assert.deepEqual(result.restored, ["state.json"]);
+      for (const name of current) {
+        assert.ok(!fs.existsSync(name));
+        assert.ok(fs.existsSync(`${name}.before-restore-199`));
+        assert.ok(result.movedAside.includes(`${path.basename(name)}.before-restore-199`));
+      }
+      const next = new TimeSeriesRingBuffer();
+      const restored = dest.cipher.readJsonFile<{ timeseries: typeof old }>(dest.config.stateFile);
+      const store = dest.open();
+      store.restoreSeries(next, restored!.timeseries);
+      assert.equal(next.toSnapshot(now).fineSlots[0]?.dl.max, 23);
+      await store.saveSeries(next, now);
+      assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 23);
+    } finally { source.cleanup(); dest.cleanup(); }
+  });
+
+  it("leaves current curves in place for a partial state backup and rejects broken embedded history before restore", async () => {
+    const source = history(), dest = history();
+    try {
+      await dest.add(81);
+      source.cipher.writeJsonFile(source.config.stateFile, { schemaVersion: 1, timeseries: null });
+      const partial = backupDataDir(source.config, { now: () => 5000 });
+      restoreDataDir(dest.config, partial.dir);
+      assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 81);
+      const state = fs.readFileSync(dest.config.stateFile);
+      source.cipher.writeJsonFile(source.config.stateFile, { schemaVersion: 1, timeseries: { schemaVersion: 1, fineSlots: "broken" } });
+      const bad = backupDataDir(source.config, { now: () => 10000 });
+      assert.throws(() => restoreDataDir(dest.config, bad.dir), /embedded history/i);
+      assert.deepEqual(fs.readFileSync(dest.config.stateFile), state);
+      assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 81);
+    } finally { source.cleanup(); dest.cleanup(); }
   });
 
   it("backs up just the indexed parts and restores them in a clean directory, with the index last", async () => {

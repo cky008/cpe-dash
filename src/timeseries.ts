@@ -262,6 +262,17 @@ function cleanSlot(raw: TimeSeriesSlotRecord, step: number, latest: number): Tim
   return hasReadings(row) ? row : null;
 }
 
+/** An offline restore must not replace a usable newer index with a legacy snapshot
+ * the ring would silently ignore. A partial backup may omit the series entirely. */
+export function validLegacySeries(raw: unknown): boolean {
+  const snapshot = raw as Partial<SerializedTimeSeriesSnapshot> | null;
+  if (snapshot?.schemaVersion !== 1 || !Array.isArray(snapshot.fineSlots) || !Array.isArray(snapshot.coarseSlots)) return false;
+  if (snapshot.policy) readHistoryPolicy(snapshot.policy);
+  return ([["fine", snapshot.fineSlots], ["minute", snapshot.coarseSlots], ["hour", snapshot.hourSlots],
+    ["day", snapshot.daySlots]] as const).every(([tier, slots]) => slots === undefined ||
+      (Array.isArray(slots) && slots.every(row => cleanSlot(row, HISTORY_STEP[tier], Number.MAX_SAFE_INTEGER) !== null)));
+}
+
 /**
  * Each finer tier passes just its incoming delta to the next tier. A late sample, a partial hour
  * at shutdown and a full hour therefore use the same sum/count/min/max reduction, exactly once.
