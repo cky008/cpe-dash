@@ -24,3 +24,37 @@ describe("the one-key shortcuts preference", () => {
     assert.equal(loadPreferences(storage).singleKeyShortcuts, true);
   });
 });
+
+describe("the console's initial privacy setting", () => {
+  it("removes a previous opt-out even when storage is full and checks what actually persisted", () => {
+    const key = PREF_KEYS.maskOnOpen;
+    const saved = memoryStorage({ [key]: "0" });
+    const quota = () => { throw new Error("quota"); };
+    const full = { ...saved, setItem: quota };
+    assert.equal(savePreference({ ...full, removeItem: quota }, "maskOnOpen", true), false);
+    assert.equal(savePreference({ ...full, removeItem: () => undefined }, "maskOnOpen", true), false);
+    assert.equal(saved.getItem(key), "0");
+    assert.equal(savePreference(full, "maskOnOpen", true), true);
+    assert.equal(saved.getItem(key), null);
+    assert.equal(savePreference(full, "maskOnOpen", false), false);
+    assert.equal(savePreference({ ...saved, setItem: () => undefined }, "maskOnOpen", false), false);
+    assert.equal(savePreference({ ...saved, getItem: quota }, "maskOnOpen", true), false);
+    assert.equal(savePreference({ ...memoryStorage(), temporary: true }, "maskOnOpen", false), false);
+    assert.equal(loadPreferences(saved).maskOnOpen, true);
+  });
+
+  it("only starts unmasked after an explicit choice on this browser", () => {
+    assert.equal(DEFAULT_PREFERENCES.maskOnOpen, true);
+    for (const raw of ["", "false", "junk", "1", " 0"]) {
+      assert.equal(loadPreferences(memoryStorage({ [PREF_KEYS.maskOnOpen]: raw })).maskOnOpen, true);
+    }
+    const storage = memoryStorage();
+    assert.equal(loadPreferences(storage).maskOnOpen, true);
+    savePreference(storage, "maskOnOpen", false);
+    assert.equal(storage.getItem("fengsui.maskOnOpen"), "0");
+    assert.equal(loadPreferences(storage).maskOnOpen, false);
+    assert.equal(loadPreferences(memoryStorage()).maskOnOpen, true);
+    savePreference(storage, "maskOnOpen", true);
+    assert.equal(loadPreferences(storage).maskOnOpen, true);
+  });
+});

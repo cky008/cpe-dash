@@ -49,13 +49,13 @@ const LOGIN_KEYS: Readonly<Record<LoginMode, { note: MessageKey | null; code: Me
 
 function browserStorage(): KeyValueStorage {
   try {
-    const probe = "fengsui.probe";
-    window.localStorage.setItem(probe, "1");
-    window.localStorage.removeItem(probe);
+    // A full store can still be read and a previous choice to show identifiers removed.
+    window.localStorage.getItem("fengsui.probe");
     return window.localStorage;
   } catch {
     const memory = new Map<string, string>();
     return {
+      temporary: true,
       getItem: (key) => memory.get(key) ?? null,
       setItem: (key, value) => void memory.set(key, value),
       removeItem: (key) => void memory.delete(key),
@@ -116,7 +116,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     tr.setLocale(locale);
   };
   const store = new Store();
-  const privacy = new PrivacyState(true);
+  const privacy = new PrivacyState(prefs.maskOnOpen);
   const tickers = new Set<() => void>();
   setInterval(() => {
     if (document.hidden) return;
@@ -395,6 +395,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     sse?.stop();
     privacy.forgetDevices();
+    privacy.setGlobal(prefs.maskOnOpen);
     rememberSignedIn(storage, false);
     if (statusTimer) clearInterval(statusTimer);
     statusTimer = null;

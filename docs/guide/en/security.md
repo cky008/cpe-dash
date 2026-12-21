@@ -98,7 +98,8 @@ The [lock check](locking.md#lock-check) is on by default. During a rollback watc
 
 ## Privacy mode
 
-- The eye icon in the header hides IMEI, IMSI, phone numbers, MAC addresses, WAN addresses, and SMS contents, making it safe for screenshots and screen sharing.
+- In **Appearance → When opening the console**, choose **Mask details** or **Show all**. Details start masked. Your choice takes effect immediately and is saved in this browser. The header eye button temporarily changes visibility, including in data analysis. The eye in the analysis view affects only that visit.
+- The header eye button hides IMEI, IMSI, phone numbers, MAC addresses, WAN addresses and SMS contents. Check the screen before sharing it.
 - Token-authenticated API requests, real-time events, and MCP receive redacted data by default (`REDACT_SENSITIVE_IN_API=true`).
 
 ## Report security issues

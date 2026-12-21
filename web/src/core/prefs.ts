@@ -93,6 +93,8 @@ export interface Preferences {
   monthlyCapBytes: number | null;
   /** The "?" marks after technical terms (Settings → Appearance). */
   showHelp: boolean;
+  /** The global eye is temporary. Start unmasked only after an explicit preference. */
+  maskOnOpen: boolean;
   /** The SMS centre's one-key shortcuts, N and / (Settings → Appearance); off for voice input (WCAG 2.1.4). */
   singleKeyShortcuts: boolean;
   /** Grey the cards out while their readings are not being updated (Settings → Appearance); off unless turned on. */
@@ -111,6 +113,7 @@ export const DEFAULT_PREFERENCES: Readonly<Preferences> = {
   dailyCapBytes: null,
   monthlyCapBytes: null,
   showHelp: true,
+  maskOnOpen: true,
   singleKeyShortcuts: true,
   dimStale: false,
 };
@@ -128,11 +131,14 @@ export const PREF_KEYS = {
   dailyCapBytes: "fengsui.dailyCapBytes",
   monthlyCapBytes: "fengsui.monthlyCapBytes",
   showHelp: "fengsui.showHelp",
+  maskOnOpen: "fengsui.maskOnOpen",
   singleKeyShortcuts: "fengsui.singleKeyShortcuts",
   dimStale: "fengsui.dimStale",
 } as const satisfies Record<keyof Preferences, string>;
 
 export interface KeyValueStorage {
+  /** True when the page had to replace unavailable browser storage with an in-memory map. */
+  readonly temporary?: true;
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
   removeItem(key: string): void;
@@ -192,12 +198,12 @@ export function loadPreferences(storage: KeyValueStorage): Preferences {
     dailyCapBytes: parseCap(safeGet(storage, PREF_KEYS.dailyCapBytes)),
     monthlyCapBytes: parseCap(safeGet(storage, PREF_KEYS.monthlyCapBytes)),
     showHelp: safeGet(storage, PREF_KEYS.showHelp) !== "0",
+    maskOnOpen: safeGet(storage, PREF_KEYS.maskOnOpen) !== "0",
     singleKeyShortcuts: safeGet(storage, PREF_KEYS.singleKeyShortcuts) !== "0",
     dimStale: safeGet(storage, PREF_KEYS.dimStale) === "1",
   };
 }
 
-/** Persist one field; storage failures (private mode, quota) only lose persistence, never the change. */
 /**
  * The saved preferences, or the defaults when reaching storage throws at all (Safari's "Block all
  * cookies" throws on `window.localStorage` itself), so the caller can still follow the system theme.
@@ -210,15 +216,22 @@ export function preferencesFrom(storage: () => KeyValueStorage): Preferences {
   }
 }
 
-export function savePreference<K extends keyof Preferences>(storage: KeyValueStorage, key: K, value: Preferences[K]): void {
+/** Privacy needs a verified result. Removing the opt-out also works when the quota is full. */
+export function savePreference<K extends keyof Preferences>(storage: KeyValueStorage, key: K, value: Preferences[K]): boolean {
   const storageKey = PREF_KEYS[key];
   try {
+    if (key === "maskOnOpen") {
+      if (value) storage.removeItem(storageKey);
+      else storage.setItem(storageKey, "0");
+      return !storage.temporary && storage.getItem(storageKey) === (value ? null : "0");
+    }
     if (value === null) storage.removeItem(storageKey);
     else if (typeof value === "boolean") storage.setItem(storageKey, value ? "1" : "0");
     else if (typeof value === "object") storage.setItem(storageKey, JSON.stringify(value));
     else storage.setItem(storageKey, String(value));
+    return !storage.temporary;
   } catch {
-    // ignore: the in-memory preference still applies for this page
+    return false;
   }
 }
 

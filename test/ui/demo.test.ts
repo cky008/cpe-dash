@@ -215,6 +215,71 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("warns when this browser refuses to forget a saved choice to show all", async () => {
+    const page = await open("?router=security");
+    try {
+      await page.evaluate('document.querySelector("header [data-action=open-appearance]").click();true');
+      await page.waitUntil('document.querySelector("#appearanceDialog[open] [data-mask-on-open]")', "loaded preferences");
+      await page.click('#appearanceDialog [data-mask-on-open="0"]');
+      await page.evaluate(`window.restoreStore = Storage.prototype.removeItem;
+        Storage.prototype.removeItem = function (key) {
+          if (key === "fengsui.maskOnOpen") throw new DOMException("blocked", "SecurityError");
+          return window.restoreStore.call(this, key);
+        };true`);
+      await page.click('#appearanceDialog [data-mask-on-open="1"]');
+      assert.equal(await page.evaluate('document.querySelector("#privacyBtn").classList.contains("text-primary")'), false);
+      assert.equal(await page.evaluate('localStorage.getItem("fengsui.maskOnOpen")'), "0");
+      assert.ok(await page.evaluate('document.querySelector("#appearanceDialog [data-privacy-error]")?.textContent.length > 10'));
+      assert.ok(await page.evaluate('!document.querySelector("#appearanceDialog [data-mask-on-open][aria-pressed=true]")'));
+      await page.evaluate("Storage.prototype.removeItem = window.restoreStore;true");
+      await page.click('#appearanceDialog [data-mask-on-open="1"]');
+      assert.equal(await page.evaluate('localStorage.getItem("fengsui.maskOnOpen")'), null);
+      assert.ok(await page.evaluate('!document.querySelector("#appearanceDialog [data-privacy-error]")?.textContent'));
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await page.evaluate('if (window.restoreStore) Storage.prototype.removeItem = window.restoreStore;localStorage.removeItem("fengsui.maskOnOpen");true');
+    }
+  });
+
+  it("remembers the default visibility but not a temporary eye toggle across reloads", async () => {
+    const page = await open("?router=security");
+    const selection = "document.querySelector('#appearanceDialog [data-mask-on-open][aria-pressed=true]')";
+    const masked = () => page.evaluate<boolean>('!document.querySelector("#privacyBtn").classList.contains("text-primary")');
+    const choose = async (option: number) => {
+      await page.evaluate('document.querySelector("header [data-action=open-appearance]").click();true');
+      await page.waitUntil('document.querySelector("#appearanceDialog[open] [data-shortcuts-toggle]")', "loaded preferences");
+      assert.equal(await page.evaluate(`${selection}?.dataset.maskOnOpen`), String(1 - option));
+      await page.click(`#appearanceDialog [data-mask-on-open="${option}"]`);
+      assert.equal(await page.evaluate(`${selection}?.dataset.maskOnOpen`), String(option));
+      await page.evaluate('document.getElementById("appearanceDialog").close();true');
+      assert.equal(await masked(), !!option);
+    };
+    const reload = async () => {
+      await page.goto(`${base}/?router=security`);
+      await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "connected");
+    };
+    try {
+      await page.viewport({ width: 360, height: 800, mobile: true, scale: 1 });
+      assert.equal(await masked(), true);
+      await choose(0);
+      await page.click("#privacyBtn");
+      assert.equal(await masked(), true);
+      await reload();
+      assert.equal(await masked(), false);
+      await page.click('#analysisCard [data-action="open-year"]');
+      await page.waitUntil('document.querySelector("#yearDialog [data-year=devices]")', "analysis");
+      await page.click("#yearDialog [data-year=devices]");
+      assert.ok(await page.evaluate('document.querySelector("#yearDialog .yr-ranks").textContent.includes("studio-mac")'));
+      await page.evaluate('document.getElementById("yearDialog").close();true');
+      await choose(1);
+      await page.click("#privacyBtn");
+      assert.equal(await masked(), false);
+      await reload();
+      assert.equal(await masked(), true);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await page.evaluate('localStorage.removeItem("fengsui.maskOnOpen");true'); }
+  });
+
   it("follows the top privacy control for analysis rankings and resets only the local reveal on exit", async () => {
     const page = await open("?router=security");
     const globalEye = async () => { await page.evaluate('document.getElementById("privacyBtn").click();true'); };

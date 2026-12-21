@@ -45,6 +45,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
   const dialog = byId<HTMLDialogElement>("appearanceDialog");
   const t = (key: AppearanceTextKey, params?: MessageParams): string => interpolate(ctx.words.appearance[key], params);
   let slot: ThemeSlot = currentSlot(systemIsDark());
+  let privacyError = false;
 
   const save = (changes: Partial<Preferences>): void => {
     Object.assign(ctx.prefs, changes);
@@ -301,6 +302,21 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
         h(
           "section",
           null,
+          h("h4", { class: "fs-label mb-3" }, t("privacy")),
+          h("div", { class: "join w-full", attrs: { role: "group", "aria-label": t("privacy") } },
+            ...([true, false] as const).map(mask =>
+              h("button", { class: `btn btn-sm join-item flex-1 ${!privacyError && prefs.maskOnOpen === mask ? "btn-primary" : "btn-ghost"}`,
+                attrs: { type: "button", "aria-pressed": String(!privacyError && prefs.maskOnOpen === mask) }, data: { maskOnOpen: mask ? "1" : "0" } },
+              t(mask ? "mask" : "reveal"))
+            )
+          ),
+          h("p", { class: "text-xs muted mt-2" }, t("privacy_hint")),
+          h("p", { class: "text-xs text-error mt-2 empty:hidden", attrs: { role: "alert", "data-privacy-error": "" } },
+            privacyError ? t("privacy_error") : "")
+        ),
+        h(
+          "section",
+          null,
           h("h4", { class: "fs-label mb-3" }, t("help")),
           h("label", { class: "flex items-center justify-between gap-3 cursor-pointer" }, h("span", { class: "text-sm" }, t("help_toggle")), helpToggle()),
           h("p", { class: "text-xs muted mt-2" }, t("help_hint"))
@@ -349,7 +365,21 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
     const slotOption = el?.closest<HTMLElement>("[data-slot-option]")?.dataset["slotOption"];
     const scheme = el?.closest<HTMLElement>("[data-custom-scheme]")?.dataset["customScheme"];
     const locale = el?.closest<HTMLElement>("[data-locale-option]")?.dataset["localeOption"];
-    if (isThemeId(theme)) {
+    const mask = el?.closest<HTMLElement>("[data-mask-on-open]")?.dataset["maskOnOpen"];
+    if (mask === "1" || mask === "0") {
+      const masked = mask === "1";
+      privacyError = !savePreference(ctx.storage, "maskOnOpen", masked);
+      ctx.prefs.maskOnOpen = privacyError || masked;
+      ctx.privacy.setGlobal(masked);
+      const error = dialog.querySelector("[data-privacy-error]");
+      if (error) error.textContent = privacyError ? t("privacy_error") : "";
+      for (const button of dialog.querySelectorAll<HTMLButtonElement>("[data-mask-on-open]")) {
+        const selected = !privacyError && button.dataset["maskOnOpen"] === mask;
+        button.setAttribute("aria-pressed", String(selected));
+        button.classList.toggle("btn-primary", selected);
+        button.classList.toggle("btn-ghost", !selected);
+      }
+    } else if (isThemeId(theme)) {
       save(chooseTheme(choice(), slot, theme));
       applyTheme(ctx.prefs, true);
       render();
