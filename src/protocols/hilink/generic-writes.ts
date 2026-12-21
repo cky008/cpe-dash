@@ -127,6 +127,11 @@ export async function genericBandLock(
   } else {
     settleCheck(check, BigInt(`0x${read}`) === BigInt(`0x${mask}`));
   }
+  // An accepted command can leave the earlier mask untouched. Keep the
+  // mismatch in the write record, and the proven mask in the lock state.
+  if (check.readback === "mismatch" && before && read && lteMask(read) === before) {
+    return { bands: bandsOfMask(before, advertised), before };
+  }
   return { bands: target === "all" ? "all" : "savedMask" in target ? bandsOfMask(mask, advertised) : [...target], before };
 }
 

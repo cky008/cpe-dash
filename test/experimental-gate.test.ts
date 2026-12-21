@@ -183,6 +183,106 @@ before(() => {
 });
 after(() => restore());
 
+describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => {
+  for (const action of ["ignore", "refuse", "unlock", "unlock-refused", "manual", "switch-NR", "switch-LTE"]) {
+    it(`honors existing restrictions on a partially applied HiLink release (${action})`, async () => {
+      let releasing = false;
+      const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS,
+        writes: { shared: {}, modelWrite: path => releasing && path === (action === "switch-LTE" ? "/api/net/net-mode" : "/api/net/lock-freq")
+          ? action.includes("refuse") ? "100004" : true : undefined } });
+      const fx = fixture(cpe);
+      const { controls, monitor, scheduler } = fx.core;
+      let clock = Date.now();
+      const heal = new WanSelfHeal({ controls, monitor, scheduler, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+        now: () => clock, log: () => undefined });
+      controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      try {
+        assert.ok(await monitor.identifyDevice());
+        await controls.lockBands({ lteBands: [3], nrBands: [78] });
+        releasing = true;
+        const pending = action.startsWith("unlock") ? controls.unlockAllLocks() :
+          controls.lockBands(action.startsWith("switch") ? { lteBands: [1], nrBands: [41] } : { lteBands: "all", nrBands: "all" });
+        if (action.includes("refuse")) await assert.rejects(pending, /100004/);
+        else if (action === "switch-LTE") assert.deepEqual((await pending).lteBands, [3]);
+        else assert.deepEqual((await pending).nrBands, [78]);
+        releasing = false;
+        const lock = controls.getPersistedLockState();
+        assert.equal(lock.mode, "band_lock");
+        if (action === "manual") cpe.settings.netMode.LTEBand = "1";
+        cpe.setConnectionStatus("902");
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        const sent = cpe.stats.writes.length;
+        clock = Date.parse(lock.updatedAtIso) + 180_000;
+        await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        if (action === "manual") assert.equal(cpe.stats.writes.length, sent);
+        else assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"), fx.alerts.map(a => a.code).join(","));
+        assert.equal(cpe.settings.lockFreq.nr?.mode, action === "manual" ? 3 : 0);
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const model of ["H165-383", "H155-381"]) for (const scenario of [
+    "LTE release", "NR release", "LTE unlock", "NR unlock", "cell first", "bands first", "same only", "LTE ignored", "NR ignored",
+  ]) {
+    it(`honors existing restrictions and keeps unconfirmed releases watched on ${model} (${scenario})`, async () => {
+      const writes: FamilyWrites = { shared: {}, ignore: false };
+      const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes });
+      const fx = fixture(cpe);
+      const { controls, monitor, scheduler } = fx.core;
+      let clock = Date.now(), probes = 0;
+      const heal = new WanSelfHeal({ controls, monitor, scheduler, lockRollbackAfterMs: 180_000, reconnectAfterMs: 0,
+        now: () => clock, log: () => undefined, lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+      controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      const cell = () => controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+      const freq = model === "H155-381";
+      const repeat = !scenario.startsWith("LTE") && !scenario.startsWith("NR");
+      try {
+        if (repeat) {
+          if (freq) cpe.settings.lockFreq.lte = { mode: 3, entries: [{ band: 1 }, { band: 3 }] };
+          else cpe.settings.netMode.LTEBand = "5";
+        }
+        assert.ok(await monitor.identifyDevice());
+        await monitor.refreshTelemetry();
+        scheduler.on("control:applied", event => heal.noteControl(event));
+        if (repeat) {
+          if (scenario === "cell first") await cell();
+          await controls.lockBands({ lteBands: [1, 3] });
+          if (scenario === "bands first") await cell();
+        } else {
+          const lte = scenario.startsWith("LTE");
+          await controls.lockBands(lte ? { lteBands: [3] } : { nrBands: [78] });
+          writes.ignore = true;
+          if (scenario.endsWith("unlock")) await controls.unlockAllLocks();
+          else if (scenario.endsWith("ignored")) {
+            const state = await controls.lockBands(lte ? { lteBands: [1] } : { nrBands: [41] });
+            assert.deepEqual(lte ? state.lteBands : state.nrBands, lte ? [3] : [78]);
+          } else await controls.lockBands(lte ? { lteBands: "all" } : { nrBands: "all" });
+          writes.ignore = false;
+          assert.equal(scheduler.genericWrites.at(-1)?.readback, "mismatch");
+          assert.equal(controls.getPersistedLockState().mode, "band_lock");
+        }
+        const lock = controls.getPersistedLockState();
+        cpe.setConnectionStatus("902");
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        const requests = cpe.stats.requests.length;
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+        assert.equal(probes, scenario === "same only" ? 0 : 9);
+        if (scenario === "same only") assert.equal(cpe.stats.requests.length, requests);
+        else assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"), fx.alerts.map(a => a.code).join(","));
+        assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
+        if (freq) assert.deepEqual(cpe.settings.lockFreq.lte.entries.map(e => e.band), repeat ? [1, 3] : []);
+        else if (repeat) assert.equal(cpe.settings.netMode.LTEBand, "5");
+        else assert.notEqual(cpe.settings.netMode.LTEBand, "4");
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+});
+
 describe("experimental gate: by default", () => {
   it("carries a missing upload direction to telemetry and speed events without erasing a measured zero", async () => {
     const endpoints = { ...ENDPOINTS, "/api/monitoring/traffic-statistics": "<response><CurrentDownloadRate>0</CurrentDownloadRate></response>" };
@@ -1115,7 +1215,10 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       const state = await fx.core.controls.lockBands({ lteBands: "all" });
       assert.deepEqual([state.mode, state.lteBands, state.nrBands], ["band_lock", "all", [78]]);
       await fx.core.controls.lockBands({ lteBands: "all", nrBands: [78] });
-      assert.deepEqual(watched, [false, true, false]);
+      // Repeating the same 5G list added no restriction. Changing the
+      // 4G selection in the same command still needs a new watch.
+      await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+      assert.deepEqual(watched, [false, true, true, false]);
     } finally {
       await fx.cleanup();
     }

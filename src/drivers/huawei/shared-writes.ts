@@ -196,6 +196,36 @@ export function savedNrMask(before: LockFreqState): string {
   return bands ? bandsToHexMask(bands) : "all";
 }
 
+// One request can release both radios. A combined mismatch must not
+// erase the radio that ignored it, nor adopt an unrelated later edit.
+const frequencyResults = new WeakMap<WriteCheck, { before: LockFreqState; after: LockFreqState | null }>();
+
+export function confirmedFrequencyTargets(
+  check: WriteCheck, targets: { lte?: LockFreqBandTarget; nr?: LockFreqBandTarget }
+): typeof targets {
+  if (check.readback === "match") return targets;
+  const applied = { ...targets };
+  const reading = frequencyResults.get(check);
+  for (const key of ["lte", "nr"] as const) {
+    const after = reading?.after?.[key];
+    const before = reading?.before[key];
+    if (targets[key] === "all" || targets[key] === "cells") {
+      if (after?.mode !== 0) delete applied[key];
+    } else if (targets[key] && before && after && before.mode === after.mode && before.allBands === after.allBands &&
+      before.entries.length === after.entries.length && before.entries.every((e, i) =>
+        e.band === after.entries[i]?.band && e.pci === after.entries[i]?.pci && e.freq === after.entries[i]?.freq)) {
+      delete applied[key];
+    }
+  }
+  return applied;
+}
+
+export function remainingFrequency(check: WriteCheck): PersistedLockState | null {
+  const reading = frequencyResults.get(check);
+  if (!reading || check.readback === "match") return null;
+  return lockFreqStateAfter(reading.before, confirmedFrequencyTargets(check, { lte: "all", nr: "all" }));
+}
+
 /**
  * Lock 5G bands with the H168-383's `lock-freq` payload (`lock_mode` 3; `"all"`: every lock on it off,
  * as the H168-383's 5G unlock does), and read the lock back. Returns the lock read before.
@@ -207,6 +237,7 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);
+  frequencyResults.set(check, { before, after });
   if (after === null) settleCheck(check, null);
   else if (nrBands === "all") settleCheck(check, unlocked(after));
   else {
@@ -232,6 +263,7 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);
+  if (before) frequencyResults.set(check, { before, after });
   settleCheck(check, after === null ? null : unlocked(after));
 }
 
@@ -326,6 +358,7 @@ async function writeLockFreqSides(
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }));
   const after = await lockFreqOrNull(session);
+  frequencyResults.set(check, { before, after });
   if (after === null) settleCheck(check, null);
   else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, targets.lte?.checkBands === true)) && (nr === undefined || sideWritten(after.nr, nr, targets.nr?.checkBands === true)));
 }
