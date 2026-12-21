@@ -693,7 +693,7 @@ export class WanSelfHeal {
       const device = this.scheduler.device;
       const current = this.controls.getPersistedLockState();
       if (current.updatedAtIso === lock.lockUpdatedAtIso && at - lock.armedAtMs >= LOCK_SETTLE_MS &&
-          snap.bandConfig?.lteBandHex && (this.scheduler.driver.lteLockOnNetMode?.(device) ?? true) &&
+          snap.bandConfig?.lteBandHex && (this.scheduler.driver.lteLockOnNetMode?.(device, current) ?? true) &&
           lteMaskReplaced(current, snap.bandConfig.activeLteBands, device.generic ? device.experimentalLteBands ?? [] : undefined)) {
         this.#endWatch(lock);
         this.#log("[self-heal] the LTE mask changed on the router, keeping its new setting");

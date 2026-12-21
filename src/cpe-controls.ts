@@ -145,8 +145,9 @@ export class CpeControlService {
     // A model nobody verified unlocks to the bands it advertises, not the H168-383's
     const device = this.scheduler.device;
     const bands = device.generic ? (device.experimentalLteBands ?? []) : undefined;
-    const onNetMode = this.scheduler.driver.lteLockOnNetMode?.(device) ?? true;
-    return verifyLockState(this.getPersistedLockState(), telemetry, bands, onNetMode);
+    const lock = this.getPersistedLockState();
+    const onNetMode = this.scheduler.driver.lteLockOnNetMode?.(device, lock) ?? true;
+    return verifyLockState(lock, telemetry, bands, onNetMode);
   }
 
   async lockBands(command: BandLockCommand): Promise<PersistedLockState> {

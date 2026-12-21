@@ -170,7 +170,7 @@ export interface RouterDriver {
   checkSms?(prepared: PreparedSmsSubmission, device: DeviceAccess): void;
   checkAntennaMode?(mode: AntennaModeName): void;
   /** Whether this router keeps a 4G band lock in the LTE mask the polls read (left out: it does). */
-  lteLockOnNetMode?(device: DeviceAccess): boolean;
+  lteLockOnNetMode?(device: DeviceAccess, lock: PersistedLockState): boolean;
   /** The unread count the router gives without a login (left out: it gives none). */
   peekSmsUnread?(scheduler: LoginFreeProbe): Promise<SmsUnreadPeek | null>;
 }

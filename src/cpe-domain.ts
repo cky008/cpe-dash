@@ -344,6 +344,8 @@ export interface PersistedLockState {
   mode: "unlocked" | "band_lock" | "cell_lock";
   updatedAtIso: string;
   lteBands: number[] | "all";
+  /** When firmware supports different LTE lock forms, remember which one holds this lock. */
+  lteBandPath?: "net-mode" | "lock-freq";
   /** Configured bands and mode read back after a lock. The target cell's band is not a band setting. */
   bandReadback?: {
     lteBands: number[] | "all" | null;

@@ -67,6 +67,8 @@ You have three recovery options, from fastest to slowest:
 
 For an experimental cell lock on its own, FengSui asks the router to release the watched cells and keep the band selection and network mode. Some routers can only clear a 5G cell by resetting the bands too. When that could erase a separate selection, FengSui stops and alerts you. Check the router locally. Combining band and cell changes during the same watch can require a full unlock.
 
+Some ZTE zWRT recovery commands reset all bands. If that could erase a separate 5G NSA restriction, FengSui stops the automatic recovery and alerts you to check the bands on the router.
+
 On OpenWrt, a serving cell without a QModem data status counts as missing WAN information. Only during a lock watch, a fresh router reading with missing or negative WAN status triggers a check from the machine running FengSui. If there are no fresh readings at all, FengSui will not write on that basis. The Controls drawer shows the check under **WAN self-healing**.
 
 - At most once every 30 seconds, FengSui sends HTTPS `HEAD` requests to Cloudflare (`1.1.1.1`), Apple (`captive.apple.com`) and Google (`www.google.com`). Each round lasts at most 5 seconds. Any reply ends the round and defers rollback. Two minutes online ends the watch and keeps the lock.

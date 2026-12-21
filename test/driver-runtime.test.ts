@@ -2033,6 +2033,24 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     } finally { await fx.cleanup(); }
   });
 
+  for (const baseline of ["saved", "missing"] as const) {
+    it(`preserves an existing zWRT NSA restriction when the LTE and SA baseline is ${baseline}`, async () => {
+      const zwrt = zwrtRouter();
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      try {
+        zwrt.netinfo["nr5g_nsa_band_lock"] = "41";
+        let saved: SavedBandSetting | undefined;
+        fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+        const locked = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+        assert.deepEqual(saved, { lteMask: "all", nrMask: "all" });
+        zwrt.state.wwan["connect_status"] = "disconnected";
+        await assert.rejects(fx.core.controls.rollBackLocks(locked.updatedAtIso, baseline === "saved" ? saved : undefined, "band", () => true, true), /NSA/);
+        assert.ok(!zwrt.calls.some(call => call.method === "nwinfo_reset_band_cell_setting"));
+        assert.deepEqual([zwrt.netinfo["lte_band"], zwrt.netinfo["nr5g_sa_band_lock"], zwrt.netinfo["nr5g_nsa_band_lock"]], ["3", "78", "41"]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("protects the separate NSA setting when a zWRT band restore would reset every lock", async () => {
     const zwrt = zwrtRouter();
     const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });

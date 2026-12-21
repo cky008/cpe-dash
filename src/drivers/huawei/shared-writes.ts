@@ -103,7 +103,8 @@ export function changedLockFreq(state: LockFreqState | null, lock: PersistedLock
     if (!expected.length) return side.mode !== 0;
     if (side.mode !== 3) return true;
     const reported = sideBands(side);
-    return !!reported?.length && (expected.length !== reported.length || !expected.every(b => reported.includes(b)) || !allBandsAgree(side.allBands, expected));
+    if (!allBandsAgree(side.allBands, expected)) return true;
+    return !!reported?.length && (expected.length !== reported.length || !expected.every(b => reported.includes(b)));
   };
   const target = lock.cellLock;
   if (target) {

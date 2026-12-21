@@ -315,6 +315,13 @@ function zwrtRoaming(value: unknown): boolean | null {
   }
 }
 
+/** A global reset would also erase a separate NSA restriction. */
+function protectNsa(state: DriverLockState): void {
+  if (state.nrNsaBands !== undefined && state.nrNsaBands !== "all") {
+    throw new PartialRollbackConflict("This router cannot reset all bands without also resetting its independent NSA selection. Check the router settings.");
+  }
+}
+
 /** A band lock as the router reads it back: a list or a mask, empty for no lock (every band); `null` when absent. */
 function bandsOf(value: unknown): number[] | "all" | null {
   if (typeof value !== "string") return null;
@@ -621,13 +628,15 @@ class ZwrtSession implements DriverSessionHandle {
     if (!nrOnly && target.lte === "all" && Array.isArray(target.nr)) throw new CpeControlValidationError("Lock the NR bands together with a list of LTE bands on this router, or leave LTE unchanged");
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     let nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    if ((!nrOnly && lte === "all" && nr === null) || ((nrOnly || lte !== "all") && nr === "all")) {
+    const restoringAll = target.restore && !nrOnly && lte === "all" && nr === "all";
+    if (restoringAll || (!nrOnly && lte === "all" && nr === null) || ((nrOnly || lte !== "all") && nr === "all")) {
       const { state: now, unreadableCell } = await this.#readLocks();
       target.restore?.recheck(now);
+      if (restoringAll) protectNsa(now);
       if (nr === null && (unreadableCell || now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
-      if (nr === "all" && now.nrBands !== "all") {
+      if (!restoringAll && nr === "all" && now.nrBands !== "all") {
         const full = bandsOf(fieldOf(await this.#bandDefaults(), "default_nr5g_sa_band_lock"));
         if (!Array.isArray(full)) throw new CpeControlValidationError("This router did not report the list for every NR band: name the NR bands or unlock everything");
         nr = checkLockBands("NR", full, null);
@@ -671,6 +680,7 @@ class ZwrtSession implements DriverSessionHandle {
     const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
     restore?.recheck(before);
     const cells = restore?.cells;
+    if (restore && !cells) protectNsa(before);
     if (cells?.includes("NR")) {
       // The only documented NR release also resets every band list.
       if (before.lteBands !== "all" || before.nrBands !== "all" || (before.nrNsaBands !== undefined && before.nrNsaBands !== "all")) {

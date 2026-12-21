@@ -1210,6 +1210,58 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     } finally { await fx.cleanup(); }
   });
 
+  for (const original of ["net-mode", "lock-freq"] as const) {
+    it(`uses the actual H155 ${original} lock path after restarting the watch and a changed probe`, async () => {
+      const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H155-381", endpoints: ENDPOINTS, writes: { shared: {} } });
+      let hasFreq = original === "lock-freq";
+      const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+        if (!hasFreq && new URL(input instanceof Request ? input.url : input).pathname === "/api/net/lock-freq") {
+          return new Response("<error><code>100002</code></error>");
+        }
+        return await cpe.fetchImpl(input, init);
+      } });
+      const { monitor, controls, scheduler } = fx.core;
+      let clock = Date.now();
+      const session = () => new WanSelfHeal({ monitor, controls, scheduler, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+        now: () => clock, log: () => undefined, lockProbeFetch: async () => { throw new Error("offline"); } });
+      let heal = session();
+      controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      try {
+        cpe.settings.netMode.LTEBand = "5";
+        await monitor.identifyDevice();
+        await monitor.refreshTelemetry();
+        const lock = await controls.lockBands({ lteBands: [3] });
+        assert.deepEqual(cpe.stats.writes.map(w => w.path), [`/api/net/${original}`]);
+        assert.equal(cpe.settings.netMode.LTEBand, original === "net-mode" ? "4" : "5");
+        cpe.setConnectionStatus("902");
+        hasFreq = !hasFreq;
+        await monitor.identifyDevice();
+        assert.equal(scheduler.device.experimentalLockRats?.includes("LTE"), hasFreq);
+        const offline = await monitor.refreshTelemetry();
+        assert.ok(offline);
+        hasFreq = original === "lock-freq";
+        clock = Date.parse(lock.updatedAtIso) + 60_000;
+        heal = session();
+        heal.start();
+        assert.ok(heal.lockDeadlineMs);
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...offline, capturedAtMs: clock });
+        }
+        assert.deepEqual(cpe.stats.writes.map(w => w.path), Array<string>(2).fill(`/api/net/${original}`));
+        assert.equal(cpe.settings.netMode.LTEBand, "5");
+        assert.equal(cpe.settings.lockFreq.lte.mode, 0);
+        if (original === "net-mode") {
+          const restored = controls.getPersistedLockState();
+          assert.deepEqual(restored.lteBands, [1, 3]);
+          assert.equal(scheduler.driver.lteLockOnNetMode?.(scheduler.device, restored), true);
+        }
+        assert.equal(heal.lockDeadlineMs, null);
+        assert.equal(scheduler.genericWrites.at(-1)?.readback, "match");
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
   for (const model of ["H165-383", "H155-381"]) {
     for (const target of ["5G band", "5G cell", "4G cell", "4G band"] as const) {
       it(`rechecks ${model} ${target} rollback when identification lost lock-freq`, async () => {
@@ -1889,6 +1941,21 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     if (opts.poll !== false) await fx.core.monitor.refreshTelemetry();
     return { cpe, fx };
   }
+  for (const entries of [[], [{ band: 0 }]]) {
+    it(`honors a conflicting all_bands with ${entries.length ? "invalid" : "missing"} frequency entries`, async () => {
+      const { cpe, fx } = await h155();
+      try {
+        const lock = await fx.core.controls.lockBands({ lteBands: [3] });
+        cpe.setConnectionStatus("902");
+        cpe.settings.lockFreq.lte = { mode: 3, entries, allBands: "1" };
+        const before = posts(cpe);
+        const result = await fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "7fffffffffffffff" }, "band", () => true, true);
+        assert.deepEqual(result, { applied: false, skipped: "lock_changed" });
+        assert.deepEqual(posts(cpe), before);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   const MODE_08 = `<response><NetworkMode>08</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>200000000800800c5</LTEBand></response>`;
   const MODE_03 = `<response><NetworkMode>03</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>200000000800800c5</LTEBand></response>`;
 
