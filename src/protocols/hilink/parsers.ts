@@ -444,7 +444,8 @@ function classifyAccessMedium(
   interfaceType: string,
   ethernetSpeed: number | null,
   phyType: number | null,
-  frequency: string
+  frequency: string,
+  layer2Interface: string
 ): TerminalAccessMedium {
   if (interfaceType.toLowerCase() === "ethernet") {
     const speed = ethernetSpeed && ethernetSpeed > 0 ? ethernetSpeed : phyType ?? 0;
@@ -455,7 +456,11 @@ function classifyAccessMedium(
   const freqLower = frequency.toLowerCase();
   if (freqLower.startsWith("5ghz")) return "WIFI_5G";
   if (freqLower.startsWith("2.4ghz")) return "WIFI_2_4G";
-  return "WIFI_OTHER";
+  // A wireless client on a Mesh node can report LAN as its layer-2 port.
+  // Missing link information alone says nothing about Wi-Fi eligibility.
+  if (/^(?:wireless|wi-?fi|wifi7-mld|wlan)$/i.test(interfaceType) ||
+      /^(?:ssid|wlan)\d*$/i.test(layer2Interface) || freqLower.startsWith("6ghz")) return "WIFI_OTHER";
+  return "UNKNOWN";
 }
 
 function asString(obj: Record<string, unknown>, key: string): string {
@@ -515,7 +520,7 @@ function hostFromRecord(rec: Record<string, unknown>, idx: number, sanitize: boo
   const wifiRate = asNumberOrNull(rec, "rate");
   const rssi = asNumberOrNull(rec, "rssi");
 
-  const medium = classifyAccessMedium(interfaceType, ethernetSpeed, phyType, frequency);
+  const medium = classifyAccessMedium(interfaceType, ethernetSpeed, phyType, frequency, layer2Interface);
   const negotiatedRateMbps =
     interfaceType.toLowerCase() === "ethernet"
       ? (ethernetSpeed && ethernetSpeed > 0 ? ethernetSpeed : phyType)
@@ -566,7 +571,7 @@ export function parseHostInfoJsonList(rawJson: string): TerminalHostEntry[] | nu
 }
 
 /** Host fields read from the XML lists, by their `system/HostInfo` names (tags match whatever their case). */
-const HOST_XML_FIELDS = ["MACAddress", "IPAddress", "IPv6Address", "HostName", "ActualName", "Active", "InterfaceType", "Frequency", "LeaseTime", "AssociatedTime", "AddressSource"] as const;
+const HOST_XML_FIELDS = ["MACAddress", "IPAddress", "IPv6Address", "HostName", "ActualName", "Active", "InterfaceType", "Layer2Interface", "Frequency", "LeaseTime", "AssociatedTime", "AddressSource"] as const;
 
 /**
  * The XML device lists of other HiLink models (`lan/HostInfo`, `wlan/host-list`, appendix A.10):

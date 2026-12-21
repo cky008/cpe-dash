@@ -91,7 +91,7 @@ export function previewGuard(info: AccessGuardInfo | null, hosts: ReadonlyArray<
   const add = (mac: string | null, reason: ProtectedDevice["reason"]): void => {
     const macAddress = mac ? normalizeMac(mac) : null;
     if (!macAddress || protectedDevices.some((d) => d.macAddress === macAddress)) return;
-    const wireless = hosts.some(h => isWifiHost(h) && normalizeMac(h.macAddress) === macAddress);
+    const wireless = hosts.some(h => !h.medium.startsWith("LAN_") && normalizeMac(h.macAddress) === macAddress);
     protectedDevices.push({ macAddress, reason, wireless });
   };
   add(info?.daemonHostMac ?? null, "daemon-host");

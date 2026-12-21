@@ -637,7 +637,7 @@ export type AlertCode =
 
 | 路由 | 请求体 | 成功响应 |
 | :--- | :--- | :--- |
-| `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，基础读取 3 个 GET，支持断外网并开启这项功能时另读防火墙名单、容量与开关）+ `guard` |
+| `GET /api/access-control` | — | `AccessControlEndpointResponse`：缓存快照（服务启动时与每 `NEIGHBOR_SCAN_INTERVAL_MS` 随拓扑刷新，基础读取 3 个 GET，确认机型支持断外网时另读防火墙名单、容量与开关。关闭写入后仍要读取，用于显示限制和检查定时计划冲突）+ `guard` |
 | `POST /api/access-control/refresh` | `{}` | 同上，先做一次读取会话 |
 | `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。routerLog 只在调用时读取。启用脱敏时 lines 为空，保留行数、截断和脱敏标记。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
 | `POST /api/control/ip-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 整表替换并选用对应模式。每行含 enabled、protocol（both、tcp、udp 或 icmp），按需填 lan、wan、lanPorts、wanPorts 和 macAddress。旧版本、重复、保护冲突、空白名单都拒绝 |
@@ -653,8 +653,8 @@ export type AlertCode =
 
 - IP、域名、端口转发和 SIP ALG 的 `revision` 只适用于当前连接和当时读到的设置。重连或换机后重新读取并核对。IP 和域名的 `switches.main`、`switches.filter` 分开核对，总开关和分项开关都为真时 `active` 为真。不能确认某个开关时该项为 `null`。实验性防火墙开关涉及启用其他名单时，只要有一份无法核对，整次操作都不会提交。
 - `wifi-mac-filter` 和 `set_wifi_mac_filter` 接受 `expectedMode`。建议传入用户确认时的模式，名单模式变更后重新确认。
-- 两个单设备操作的 `expectedMode` 可传 `allow` 或 `deny`，Wi-Fi 另可传 `off`。传入时，当前模式与确认时不同，或开启 Wi-Fi 名单会连带拦截其他设备，就拒绝。控制台的「同时禁止连接 Wi-Fi」默认不勾选。勾选后先调用防火墙接口，只有 `verified: true` 才调用 Wi-Fi 接口。两项分别检查权限、执行和核对。第二项失败时保留第一项的结果，提示用户核对。恢复时也要明确勾选才会改 Wi-Fi。
-- **`firewallMacFilter`** 给出模式、条目及启用状态、容量（最多 32 条）、总开关与 MAC 过滤开关。两项都开时才生效。缺字段表示功能未启用，null 表示没读到完整名单。Wi-Fi 名单不受影响。
+- 两个单设备操作的 `expectedMode` 可传 `allow` 或 `deny`，Wi-Fi 另可传 `off`。传入时，当前模式与确认时不同，或开启 Wi-Fi 名单会连带拦截其他设备，就拒绝。只有确认通过无线接入的设备才显示「同时禁止连接 Wi-Fi」，默认不勾选。勾选后先调用防火墙接口，只有 `verified: true` 才调用 Wi-Fi 接口。两项分别检查权限、执行和核对。第二项失败时保留第一项的结果，提示用户核对。恢复时也要明确勾选才会改 Wi-Fi。
+- **`firewallMacFilter`** 给出模式、条目及启用状态、容量（最多 32 条）、总开关与 MAC 过滤开关。两项都开时才生效。未返回该字段表示本次没有读取这份名单，`null` 表示没读到完整名单。写入权限请看 `schedulerStatus.device.features.firewallMacFilter`。关闭写入不会停止路由器上已有的限制。Wi-Fi 名单单独生效。
   - 允许模式只让启用的条目上网，必须包含运行烽燧的主机和能按请求来源识别的设备，无论有线还是无线。禁止模式不能包含这些设备的启用条目。
   - 条目的 `name` 只保存在烽燧本地。`firewallNotes` 保留当前名单中由烽燧添加的条目及其原始备注、操作者和时间，直到条目移除。`firewallHistory` 单独记录最近 256 条核对成功的变更，包括名称、操作者、时间和动作。随运行状态加密保存，按脱敏设置隐藏名称、操作者和 MAC 后缀。
 - **`WifiMacFilterState`**
@@ -678,7 +678,7 @@ export type AlertCode =
 
 - **必须 `confirm: true`**：缺少时 `400 VALIDATION_ERROR`，不产生会话。前端每次写入前都会用同一份规划代码预览影响并弹出确认。
 - **一次控制会话完成整次变更**：先读 HostInfo（得到受保护设备）与当前状态，规划，写入，再回读核对；原有 Wi-Fi 与时段写入在已验证型号上回读与预期不符时返回 `502`（"router acknowledged … but did not apply it"）。写操作与遥测共用调度队列，真人在线时 `409`、熔断时 `423`。
-- **受保护设备**（服务端强制，`400 VALIDATION_ERROR`）：运行烽燧的主机（`IsLocalDevice`）与发出请求的设备（请求来源 IP 对应的局域网终端）不能被拉黑、不能被移出白名单、不能设置上网时段；启用白名单时名单不能为空，且必须包含受保护的 Wi-Fi 设备。路由器返回的终端列表无法解析、为空或没有标出 `IsLocalDevice` 时，凡可能让设备断网的写入（拉黑、切换黑 / 白名单、编辑名单、新建或修改上网时段）一律拒绝（`400`，不写入任何内容）；只会恢复上网的操作（恢复设备、关闭过滤、删除上网时段）不受影响。
+- **受保护设备**（服务端强制，`400 VALIDATION_ERROR`）：运行烽燧的主机（`IsLocalDevice`）与发出请求的设备（请求来源 IP 对应的局域网终端）不能被拉黑、不能被移出白名单、不能设置上网时段；启用白名单时名单不能为空，且必须包含受保护的 Wi-Fi 设备。接入方式未知的受保护设备也要保留。路由器返回的终端列表无法解析、为空或没有标出 `IsLocalDevice` 时，凡可能让设备断网的写入（拉黑、切换黑 / 白名单、编辑名单、新建或修改上网时段）一律拒绝（`400`，不写入任何内容）。恢复设备和关闭过滤不受这项限制。删除或转移时段时，若设备仍有其他生效时段，且允许上网的时间会缩短，也要检查设备保护。若有已启用的时段没有选中任何一天，先在路由器上核对，烽燧会拒绝修改。
 - **其他校验**：单播 MAC、名单容量、上网时段的星期 / 15 分钟步进 / 开始≠结束 / 结束≠`00:00`、同一设备的时段不能重叠（含跨天），规则数不超过 `maxRules`。
 - **写入后**：更新缓存并推送 SSE `access-control`，同时发出 `control:applied`（摘要中的 MAC 只保留厂商前缀）。
 - **脱敏**：Bearer 调用方在 `REDACT_SENSITIVE_IN_API=true` 时收到的 MAC 只保留 OUI、设备名为 `<REDACTED>`，`guard` 与 `alsoBlocked` 同样脱敏；Web 控制台收到原值。

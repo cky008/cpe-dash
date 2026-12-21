@@ -372,6 +372,45 @@ describe("console-owned access schedules", () => {
   const start = () => startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token, TRUSTED_PROXIES: "127.0.0.1" },
     { fault: (p, method) => p === "/api/system/HostInfo" && method === "GET" ? { body: hostList } : undefined });
 
+  for (const ending of ["expiry", "cancel"] as const) {
+    it(`preserves unrelated Wi-Fi labels during a temporary grant and at ${ending}`, async () => {
+      const fx = await start();
+      try {
+        const { monitor, controls, stateStore } = fx.stack;
+        await monitor.identifyDevice();
+        await monitor.refreshTelemetry();
+        const f = fx.cpe.router.macFilter;
+        f.enable = "1";
+        f.status = "2";
+        const peer = "00:00:5E:00:53:05";
+        const label = ending === "expiry" ? "  Extra  spaces " : "Tablet";
+        f.ssids[0]!.deny = [[macAddress, "Example"], [peer, label]];
+        const deny = f.ssids[0]!.deny;
+        let now = new Date(2026, 0, 5, 15).getTime();
+        const timers = new AccessTimers({
+          stateStore, now: () => now, connection: () => ({ key: "a".repeat(64), available: true }),
+          prepareSchedule: work => controls.prepareAccessSchedule(work),
+          readAccess: () => monitor.refreshAccessControl({ ignoreCooldown: true }),
+          readHosts: async () => (await monitor.refreshTopology({ ignoreCooldown: true }))?.hosts ?? null,
+          apply: (_, change, ctx) => controls.setWifiAccess(change, ctx),
+          notify: () => {},
+        });
+        const ip = "192.168.8.40";
+        await timers.change({ action: "create", layer: "wifi", macAddress, policy: "deny", timing: { kind: "grant", minutes: 1 } }, ip);
+        assert.equal(timers.list()[0]?.applied, true);
+        assert.deepEqual(deny, [[peer, label]]);
+        deny[0] = [peer, "Updated  label"];
+        if (ending === "expiry") {
+          now += 60_000;
+          await timers.tick();
+        } else await timers.change({ action: "cancel", id: timers.list()[0]!.id }, ip);
+        assert.deepEqual(deny, [[peer, "Updated  label"], [macAddress, "Example"]]);
+        assert.equal(timers.list().length, 0);
+        assert.equal(fx.cpe.stats.writes.length, 2);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("reserves the Wi-Fi restore slot against a manual add and another schedule in either mode", async () => {
     const other = "00:00:5E:00:53:05";
     for (const allow of [false, true]) {

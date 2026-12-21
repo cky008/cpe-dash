@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { parseHostInfoJson, parseHostListXml } from "../src/protocols/hilink/parsers.ts";
 import type { TerminalHostEntry, TimeRule } from "../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../web/src/core/access-view.ts";
 
@@ -27,6 +28,23 @@ function host(mac: string, over: Partial<TerminalHostEntry> = {}): TerminalHostE
 }
 
 describe("web core: access-control view helpers", () => {
+  it("offers Wi-Fi only with wireless evidence and protects an administrator on an unknown link", () => {
+    const rows = [{}, { InterfaceType: "Other", Layer2Interface: "LAN1" }, { InterfaceType: "Wireless", Layer2Interface: "LAN1" },
+      { InterfaceType: "wifi7-mld" }, { Layer2Interface: "SSID1" }, { Frequency: "6GHz" }, { Frequency: "5GHz" },
+      { Frequency: "2.4GHz" }, { InterfaceType: "Ethernet", Frequency: "5GHz" }];
+    const hosts = parseHostInfoJson(JSON.stringify(rows.map((row, i) => ({
+      ...row, MACAddress: `00:00:5E:00:53:0${i + 1}`, Active: true,
+    }))), { sanitize: false });
+    assert.deepEqual(hosts.map(hostLink), ["unknown", "unknown", "mesh-wifi", "wifi", "wifi", "wifi", "wifi", "wifi", "wired"]);
+    assert.deepEqual(wifiListCandidates(hosts, []), hosts.slice(2, 8));
+    const guard = previewGuard({ daemonHostMac: hosts[0]!.macAddress, requesterMac: null }, hosts);
+    assert.ok(guard.protectedDevices[0]!.wireless);
+    assert.equal(guard.onlineWifiMacs.length, 6);
+    const xml = "<response><Hosts><Host><MACAddress>00:00:5E:00:53:01</MACAddress></Host></Hosts></response>";
+    assert.equal(parseHostListXml(xml, { wifiOnly: false })?.[0]?.medium, "UNKNOWN");
+    assert.equal(parseHostListXml(xml, { wifiOnly: true })?.[0]?.medium, "WIFI_OTHER");
+  });
+
   it("offers the router UI's 15-minute grid and labels weekly masks", () => {
     assert.equal(QUARTER_TIMES.length, 96);
     assert.deepEqual([QUARTER_TIMES[0], QUARTER_TIMES[1], QUARTER_TIMES.at(-1)], ["00:00", "00:15", "23:45"]);

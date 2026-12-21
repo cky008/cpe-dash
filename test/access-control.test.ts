@@ -172,6 +172,21 @@ describe("guarding scheduled writes at the last router read", () => {
     });
   }
 
+  it("keeps a missing interface type out of Wi-Fi blocks while still protecting an unknown requester", async () => {
+    const rows = JSON.parse(HOSTS) as { MACAddress: string; InterfaceType?: string; Frequency?: string }[];
+    for (const host of rows.filter(h => h.MACAddress === PHONE || h.MACAddress === LAPTOP)) {
+      delete host.InterfaceType;
+      delete host.Frequency;
+    }
+    const { run, writes } = setup(p => p === "/api/system/HostInfo" ? { body: JSON.stringify(rows) } : undefined);
+    const { countsByMedium, hosts } = await run(s => fetchTerminalTopology(s, { tolerant: true }));
+    assert.equal(countsByMedium.UNKNOWN, 2);
+    assert.equal(accessGuardFromHosts(hosts, ctx.requesterIp).protectedDevices.find(d => d.macAddress === LAPTOP)?.wireless, true);
+    await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "Study", expectedMode: "off" }, ctx)), CpeControlValidationError);
+    await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "mode", mode: "allow", entries: [{ macAddress: TABLET, name: "Tablet" }] }, ctx)), CpeControlValidationError);
+    assert.equal(writes(wifi).length, 0);
+  });
+
   it("rejects manual Wi-Fi edits that would silently drop a malformed slot or an entire stored list", async () => {
     for (const body of [`<wifimacwhitelist><WifiMacFilterMac0>${LAPTOP}</WifiMacFilterMac0><WifiMacFilterMac1>broken</WifiMacFilterMac1><WifiMacFilterMac2>${PHONE}</WifiMacFilterMac2></wifimacwhitelist>`, ""]) {
       const { run, writes } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ?

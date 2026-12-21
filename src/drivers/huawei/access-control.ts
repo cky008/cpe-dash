@@ -16,7 +16,6 @@ import {
   type WifiFilterPlan,
   type WifiWriteResult,
   normalizeMac,
-  cleanDeviceName,
   planTimeRuleChange,
   planWifiAccessChange,
 } from "../../access-plan.ts";
@@ -59,7 +58,7 @@ async function optionalGet(session: EphemeralCpeSession, apiPath: string): Promi
  * did not parse, came back empty, lacks the mark or marks a host without a valid MAC would otherwise
  * leave nothing protected. Restoring access needs no guard.
  */
-async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext, canCutOff: boolean): Promise<AccessGuard & { wired: (mac: string) => boolean }> {
+async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext, canCutOff: boolean): Promise<AccessGuard & { nonWifi: (mac: string) => boolean }> {
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
   const guard = accessGuardFromHosts(hosts, ctx.requesterIp, ctx.schedule?.originalRequesterIp);
   if ((canCutOff || ctx.schedule) && !completeAccessGuard(guard)) {
@@ -82,8 +81,8 @@ async function readGuard(session: EphemeralCpeSession, ctx: AccessRequestContext
     }
   }
   const byMac = accessHosts(hosts);
-  const wired = (mac: string) => byMac.get(normalizeMac(mac) ?? "")?.medium.startsWith("LAN_") === true;
-  return { ...guard, wired, restoreSlots: ctx.restoreSlots?.() };
+  const nonWifi = (mac: string) => byMac.get(normalizeMac(mac) ?? "")?.medium.startsWith("WIFI_") === false;
+  return { ...guard, nonWifi, restoreSlots: ctx.restoreSlots?.() };
 }
 
 /**
@@ -242,10 +241,8 @@ export async function applyWifiAccessChange(
     throw new CpeControlValidationError("Check the Wi-Fi list before replacing any entries");
   }
   if (ctx.schedule) {
-    const entries = current.state.policy === "deny" ? current.state.denyList : current.state.allowList;
-    if (entries.some(e => e.name !== cleanDeviceName(e.name))) {
-      throw new CpeControlValidationError("Check the Wi-Fi list before scheduling a change");
-    }
+    // completeWifiList checked every slot. Only the scheduled device's entry must
+    // match its saved name. Unrelated labels are copied without reformatting.
     checkScheduledWrite(ctx.schedule, "wifi", change, wifiPosition(current.state, ctx.schedule.target));
   }
   let plan: WifiFilterPlan;
@@ -260,9 +257,9 @@ export async function applyWifiAccessChange(
   // Leave existing rows editable and let a verified timer restore the original state.
   if (!ctx.schedule && !restoresAccessOnly(change)) {
     const before = selected === "allow" ? current.state.allowList : current.state.denyList;
-    if ((change.kind === "block" && guard.wired(change.macAddress)) ||
-        plan.write.entries.some(e => !before.some(row => row.macAddress === e.macAddress) && guard.wired(e.macAddress))) {
-      throw new CpeControlValidationError("This device uses a wired connection. Use the firewall MAC list for internet access.");
+    if ((change.kind === "block" && guard.nonWifi(change.macAddress)) ||
+        plan.write.entries.some(e => !before.some(row => row.macAddress === e.macAddress) && guard.nonWifi(e.macAddress))) {
+      throw new CpeControlValidationError("No Wi-Fi connection is reported for this device. Use the firewall MAC list for internet access.");
     }
   }
 

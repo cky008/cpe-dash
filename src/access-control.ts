@@ -159,7 +159,8 @@ export function uniqueAddressOwner(hosts: readonly TerminalHostEntry[], address:
  */
 export function accessGuardFromHosts(hosts: ReadonlyArray<TerminalHostEntry>, requesterIp: string | null, otherPeer?: string): AccessGuard {
   const protectedDevices: ProtectedDevice[] = [];
-  const wireless = new Set(hosts.filter(isWireless).map(h => normalizeMac(h.macAddress)));
+  // Do not exclude a protected device from an allow list unless we know it is wired.
+  const wireless = new Set(hosts.filter(h => !h.medium.startsWith("LAN_")).map(h => normalizeMac(h.macAddress)));
   let unresolved = false;
   const add = (host: TerminalHostEntry, reason: ProtectedDevice["reason"]): void => {
     const macAddress = normalizeMac(host.macAddress);
