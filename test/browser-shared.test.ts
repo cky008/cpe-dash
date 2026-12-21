@@ -43,6 +43,7 @@ const BROWSER_SHARED_MODULES = [
   "src/router-trust.ts",
   "src/self-heal-status.ts",
   "src/access-plan.ts",
+  "src/access-schedule.ts",
   "src/network-rules.ts",
   "src/lan-settings.ts",
   "src/operations/lan.ts",

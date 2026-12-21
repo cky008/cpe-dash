@@ -502,6 +502,7 @@ export const zhCN = {
   "lan.old": "会替换原来的绑定。",
   "lan.read": "没读到完整设置，请刷新后核对。",
   "lan.verified": "已和路由器核对，设置一致。",
+  "topo.schedules": "定时访问控制",
   "topo.access": "访问控制",
 
   "ctl.title": "网络与安全控制",

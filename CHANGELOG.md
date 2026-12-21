@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Added
 
+- Set a bedtime, pause a device or grant access temporarily in **Access schedules**. Native time rules take priority. For other schedules FengSui needs an active device list and a running daemon. Review changes and restore or forget a saved schedule from the console.
 - Save a local, encrypted year in review from observed traffic, signal, connectivity and device activity. Each report stays as it was when generated. Existing reports survive changes to history retention.
 - Choose how long to keep each level in **Settings → History**. Adjust recording by category, see estimated disk use and review how many records a shorter window or erasure would affect before confirming.
 - Keep observed traffic by hour and day, radio and uptime statistics, connection changes, encrypted device and cell records and local activity counts. FengSui uses existing polls and leaves gaps where a router provides no readings.

@@ -504,6 +504,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "lan.old": "This will replace the previous reservation.",
   "lan.read": "Could not read all settings. Refresh to check.",
   "lan.verified": "Settings verified on the router.",
+  "topo.schedules": "Access schedules",
   "topo.access": "Access control",
 
   "ctl.title": "Network & security controls",

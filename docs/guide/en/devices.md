@@ -110,6 +110,18 @@ The list only works on wireless devices, so:
 
 This uses the router's parental control feature [[Huawei: Setting parental controls on a CPE](https://consumer.huawei.com/en/support/content/en-us00761375/)]. You can set permitted online times per device: select the days of the week and choose time slots in 15-minute increments. Schedules can span across midnight (such as 22:00 to 07:00 the next day). If time slots overlap for the same device, FengSui warns you of the conflict.
 
+## Pause for an hour, grant temporary access or set a bedtime
+
+Open **Connected devices → Access control → Access schedules**. Pick a device and check who will run the schedule. You can also find existing schedules in **Settings → Device**, even after turning off writes.
+
+- **Router.** When the router can express a schedule, FengSui saves an Internet time rule. A daily bedtime from 22:00 to 07:00 becomes an allowed window from 07:00 to 22:00 every day. Edit or remove it under Internet time. It uses the router's clock.
+- **FengSui.** A pause or grant lasts 1 to 1,440 minutes. FengSui also handles bedtimes on selected days and schedules on routers with no native time rules. It uses the host's local time. Overnight periods start on the selected days. Online hours block access outside the window, including on unselected days. Bedtime blocks access only during the selected periods.
+- **Check the list.** The firewall MAC list controls internet access. The Wi-Fi list controls wireless access. A pause adds the device to a deny list or removes it from an allow list. A grant needs a restricted device. FengSui needs an active list and a reliable reading of existing time rules. It leaves switches alone and avoids using IP addresses that can be reassigned to another device.
+
+**Keep FengSui running.** The current restriction or grant may last longer if FengSui is offline, paused or waiting for the router admin page. It checks what should apply when it resumes and skips missed periods. Up to eight local schedules can run, one per device. The limit of 12 starts per hour always leaves room for restores.
+
+Choose **End and restore** to undo the change. Check the router first if you changed routers, someone edited the list or FengSui could not verify a change. **Forget schedule** leaves the router as it is. You will need to restore access manually.
+
 ## Never get locked out
 
 Every modification executes within a single login session: "read devices → read current list → plan changes → write → read back to verify". Two devices are never blocked:

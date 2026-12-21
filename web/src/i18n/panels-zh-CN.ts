@@ -466,7 +466,56 @@ export const year = {
   sent: "发出",
 };
 
+export const schedule = {
+  pause: "限时暂停",
+  grant: "临时放行",
+  bedtime: "睡觉时间",
+  online: "允许上网时段",
+  when: "计划类型",
+  minutes: "时长（1–1440 分钟）",
+  duration: "{n} 分钟",
+  until: "预计在 {time} 恢复原名单",
+  layer: "使用哪一份名单",
+  firewall: "外网访问",
+  wifi: "Wi-Fi 接入",
+  add_deny: "加入黑名单",
+  del_deny: "移出黑名单",
+  add_allow: "加入白名单",
+  del_allow: "移出白名单",
+  native: "路由器只允许在 {days} {range} 上网。保存后在「上网时段」调整。",
+  daemon: "由烽燧执行，需保持烽燧运行。若离线或让位给路由器管理页，改动及恢复都可能延迟。",
+  clock: "按烽燧所在主机的时间执行，跨夜按开始日算。",
+  no_list: "没有可用名单。先启用防火墙 MAC 过滤，或为无线设备启用 Wi-Fi 名单。计划不会打开开关。",
+  check: "请检查名单、已有时段和设备保护状态。",
+  already: "这台设备已受限，可选临时放行。",
+  need_block: "临时放行需要先选已受限的设备和对应名单。",
+  invalid: "请选择重复日期和两个不同的时间。",
+  one: "每台设备只能有一份烽燧计划，请先处理现有计划。",
+  running: "已执行",
+  waiting: "等待执行",
+  pending: "正在核对",
+  ending: "等待恢复",
+  review: "已暂停，请核对",
+  connection: "路由器已变更",
+  disabled: "写入已关闭",
+  conflict: "现有规则有变",
+  protected: "需核对受保护的设备",
+  unverified: "写入结果不明",
+  limit: "已达每小时次数上限",
+  cancel: "结束并恢复",
+  restore: "撤销该计划的改动。若名单已变，烽燧将停止并提示核对。",
+  forget: "只删除计划",
+  leave: "删除烽燧的记录，路由器保持现状。以后需要手动恢复。",
+  saved: "烽燧的计划",
+  empty: "尚无烽燧执行的计划",
+  new_plan: "添加计划",
+  missing: "请刷新以读取设备与名单。",
+  no_write: "已关闭上网时段写入。",
+  review_active: "上网时段或其他名单仍可能限制这台设备。",
+};
+
 export interface PanelWords {
+  schedule: Readonly<typeof schedule>;
   year: Readonly<typeof year>;
   access: Readonly<typeof access>;
   accessErrors: Readonly<typeof accessErrors>;

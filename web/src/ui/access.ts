@@ -22,6 +22,7 @@ import { DASH } from "../core/format.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { maskValue } from "../core/privacy.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
+import { scheduleButton } from "./schedule-button.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { sensitive } from "./sensitive.ts";
@@ -762,6 +763,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
           "div",
           { class: "flex-1 overflow-y-auto px-5 py-4 space-y-6" },
           captured ? h("div", { class: "text-[0.6875rem] faint" }, t("updated", { time: new Date(captured).toLocaleTimeString(ctx.tr.locale, { hour12: false }) })) : null,
+          scheduleButton(ctx),
           firewallSection(),
           canWrite(ctx.store.state.scheduler, "accessControl") && !ctx.store.state.accessControl?.wifiUnavailable ? wifiSection() : null,
           canWrite(ctx.store.state.scheduler, "accessControl") ? rulesSection() : null

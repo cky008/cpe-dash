@@ -758,6 +758,108 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("previews a Wi-Fi pause on a phone, restores it, and sends a daily bedtime to the router", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const target = "02:00:5E:10:00:03";
+      const field = (key: string) => `#scheduleDialog [data-schedule="${key}"]`;
+      const change = async (key: string, value: string) => {
+        await page.evaluate(`(() => { const el=document.querySelector(${literal(field(key))}); el.value=${literal(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      };
+      const confirm = async (message: RegExp, ok = true) => {
+        await page.waitUntil(isOpen("confirmDialog"), "schedule confirmation");
+        assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), message);
+        await page.click(ok ? "#confirmOk" : "#confirmCancel");
+        await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+      };
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr') !== null", "the device table");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.waitUntil(`!!document.querySelector(${literal(field("device"))})`, "device picker");
+      const offered = await page.evaluate<string[]>(`[...document.querySelector(${literal(field("device"))}).options].map(o=>o.value)`);
+      assert.ok(!offered.includes("02:00:5E:10:00:01"), "host protected");
+      await change("device", target);
+      assert.equal(await page.evaluate<string>(`document.querySelector(${literal(field("layer"))}).value`), "wifi");
+      assert.equal(await page.evaluate<string>(`document.querySelector(${literal(field("minutes"))}).value`), "60");
+      assert.equal(await sidewaysOverflow(page), 0);
+      await page.click(field("save"));
+      await confirm(/FengSui.*running/i, false);
+      assert.equal(cpe.isWifiBlocked(target), false);
+      await page.click(field("save"));
+      await confirm(/60 min/);
+      await page.waitUntil(`!!document.querySelector(${literal(field("cancel"))})`, "active schedule");
+      assert.equal(cpe.isWifiBlocked(target), true);
+      assert.match(await page.evaluate<string>("document.getElementById('scheduleDialog').innerText"), /Wi-Fi.*deny list/i);
+      await page.click(field("cancel"));
+      await confirm(/restore/i);
+      await page.waitUntil(`!document.querySelector(${literal(field("cancel"))})`, "timer removed");
+      assert.equal(cpe.isWifiBlocked(target), false);
+      await change("device", target);
+      await change("kind", "bedtime");
+      assert.equal(await sidewaysOverflow(page), 0);
+      assert.ok(await page.evaluate<boolean>(`!!document.querySelector(${literal(field("native"))})`));
+      await page.click(field("save"));
+      await confirm(/router.*07:00.*22:00/i);
+      const rule = () => cpe.router.timeRules.rules.find(entry => entry.macs.includes(target));
+      await until(() => !!rule(), "native time rule");
+      assert.equal(rule()?.StartTime, "07:00");
+      assert.equal(rule()?.EndTime, "22:00");
+      assert.equal(cpe.router.timeRules.rules.length, 2, "keeps the existing rule on a different device");
+      assert.equal(d.stack.stateStore.getState().accessTimers.jobs.length, 0);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 2);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await closeDialogs(page); await d.close(); }
+  });
+
+  it("previews a temporary Wi-Fi grant, reports conflicts, and forgets only on a second decision", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const read = (key: string) => `document.querySelector('#scheduleDialog [data-schedule="${key}"]')`;
+      const change = async (key: string, value: string) => {
+        await page.evaluate(`(() => { const el=${read(key)}; el.value=${literal(value)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
+      };
+      const target = "02:00:5E:10:00:05";
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr') !== null", "the device table");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.waitUntil(`!!${read("device")}`, "device picker");
+      await change("device", "02:00:5E:10:00:04");
+      assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`), "router hours take priority");
+      await change("device", target);
+      assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`), "already blocked");
+      await change("kind", "grant");
+      await change("minutes", "1441");
+      assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`));
+      await change("minutes", "30");
+      assert.match(await page.evaluate<string>(`${read("local")}.textContent`), /remove from the deny list/i);
+      await page.click("#scheduleDialog [data-schedule=save]");
+      await page.waitUntil(isOpen("confirmDialog"), "confirm grant");
+      await page.click("#confirmOk");
+      await page.waitUntil(`!!${read("forget")}`, "grant saved");
+      assert.equal(cpe.isWifiBlocked(target), false);
+      for (const decision of ["Cancel", "Ok"]) {
+        await page.click("#scheduleDialog [data-schedule=forget]");
+        await page.waitUntil(isOpen("confirmDialog"), "forget confirmation");
+        assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /leave the router as it is/i);
+        await page.click("#confirm" + decision);
+        await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+        if (decision === "Cancel") await page.waitUntil(`${read("forget")}?.disabled === false`, "grant still listed");
+      }
+      await page.waitUntil(`!${read("forget")}`, "grant forgotten");
+      assert.equal(cpe.isWifiBlocked(target), false);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 1);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await closeDialogs(page); await d.close(); }
+  });
+
   it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
     const d = await world({ scenario: "security" });
     try {
