@@ -80,7 +80,7 @@ import {
   netModeKeepOf,
   prepareBandLockPayloads,
   prepareCellLockPayload,
-  readRouterModel,
+  readRouterIdentity,
   readWanRepairBlocker,
   rebootCpe,
   scanNeighborCells,
@@ -157,7 +157,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   async readModel(): Promise<{ model: string; softwareVersion: string | null; variant: string | null } | null> {
-    const reported = await readRouterModel(this.#session);
+    const { reported } = await readRouterIdentity(this.#session);
     return reported ? { ...reported, variant: null } : null;
   }
 
@@ -584,6 +584,11 @@ export class HilinkRouterSession implements RouterSession {
     const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session, request.hostChecked === true && request.checkCurrent !== undefined) : await readWanRepairBlocker(this.#session);
     if (skipped) return { outcome: { applied: false, skipped }, restored: false };
     return await checkedRollback(request, write.check, (verify) => this.#session.withFirstPostCheck(verify, async () => {
+      if (write.generic && request.checkIdentity) {
+        const { reported, imei } = await readRouterIdentity(this.#session);
+        const reason = request.checkIdentity(reported?.model ?? null, imei);
+        if (reason) throw new RollbackExpired(reason);
+      }
       const lockState = write.generic ? await this.#genericRollback(request, write) : await unlockAllRfLocks(this.#session, this.#modeKeep());
       if (write.generic) verifyRollbackReadback(write.check);
       return { outcome: { applied: true, lockState }, restored: write.generic && restore !== undefined };

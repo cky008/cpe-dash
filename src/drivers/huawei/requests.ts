@@ -422,11 +422,13 @@ export function hilinkRouterStatus(statusXml: string, pinXml = ""): RouterStatus
 /**
  * The model and firmware the router reports (`device/information`, else the model of
  * `device/basic_information`), for a write that must know which router it talks to before it writes
- * anything; `null` when neither names a model. Router error codes are tolerated, a broken session is not.
+ * anything. Keep the identifier inside the session for an active rollback's target check.
+ * Router error codes are tolerated, a broken session is not.
  */
-export async function readRouterModel(session: EphemeralCpeSession): Promise<{ model: string; softwareVersion: string | null } | null> {
+export async function readRouterIdentity(session: EphemeralCpeSession) {
   const info = await optionalGet(session, "/api/device/information");
-  return routerModelIn(info, "") ?? routerModelIn("", await optionalGet(session, "/api/device/basic_information"));
+  const reported = routerModelIn(info, "") ?? routerModelIn("", await optionalGet(session, "/api/device/basic_information"));
+  return { reported, imei: getXmlTag(info, "Imei")?.trim() || null };
 }
 
 /** The model and firmware `device/information` names, else the model `device/basic_information` names. */

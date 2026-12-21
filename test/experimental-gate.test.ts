@@ -710,6 +710,64 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     } finally { await fx.cleanup(); }
   });
 
+  for (const change of ["model", "modem", "missing"] as const) {
+    it(`verifies the HiLink identity in the final rollback session (${change})`, async () => {
+      const replacement = createCpeFamily({ login: "sha256", tokenFlow: "token", model: change === "model" ? MODEL : "H165-383",
+        firmware: "4.4.0.1", endpoints: H165_ENDPOINTS, writes: { shared: {} } });
+      let swapped = false, checks = 0;
+      const { cpe, fx } = await h165({}, original => async (input, init) => {
+        if (!swapped) return original(input, init);
+        if (String(input).endsWith("/api/device/information")) {
+          checks++;
+          if (change !== "model") {
+            const imei = change === "modem" ? "86".padEnd(15, "1") : "";
+            return new Response(`<response><DeviceName>H165-383</DeviceName><Imei>${imei}</Imei></response>`);
+          }
+        }
+        return replacement.fetchImpl(input, init);
+      });
+      const { controls, monitor, scheduler } = fx.core;
+      let clock = Date.now(), probes = 0;
+      const heal = new WanSelfHeal({ controls, monitor, scheduler, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+        now: () => clock, log: () => undefined, lockProbeFetch: async () => {
+          if (++probes === 7) swapped = true;
+          throw new Error("offline");
+        } });
+      controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      try {
+        cpe.settings.netMode.LTEBand = "5";
+        await monitor.refreshTelemetry();
+        const lock = await controls.lockBands({ lteBands: [3] });
+        cpe.setConnectionStatus("902");
+        replacement.settings.netMode.LTEBand = "4";
+        replacement.setConnectionStatus("902");
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        const offline = async (seconds: number[]) => {
+          for (const sec of seconds) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          }
+        };
+        await offline([120, 150, 180]);
+        assert.equal(probes, 9);
+        assert.equal(replacement.settings.netMode.LTEBand, "4");
+        assert.deepEqual(replacement.stats.writes, []);
+        assert.equal(checks, 1);
+        assert.ok(!fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"));
+        assert.equal(heal.lockDeadlineMs === null, change !== "missing");
+        if (change === "missing") {
+          swapped = false;
+          await offline([210, 240]);
+          assert.equal(cpe.settings.netMode.LTEBand, "4");
+          await offline([270]);
+          assert.equal(cpe.settings.netMode.LTEBand, "5");
+          assert.ok(fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"));
+        }
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
   it("reports a refused band rollback without a saved mask instead of claiming the lock came off", async () => {
     let omit = false;
     const { cpe, fx } = await h165({}, fetchImpl => async (input, init) => {
