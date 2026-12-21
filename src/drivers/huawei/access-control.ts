@@ -1,5 +1,5 @@
 import { checkScheduledWrite, firewallPosition, wifiPosition } from "../../access-schedule.ts";
-import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, accessGuardFromHosts } from "../../access-control.ts";
+import { type AccessControlSnapshot, type AccessRequestContext, type FirewallView, type FirewallResult, type TimeRulesState, type TimeRuleResult, accessGuardFromHosts } from "../../access-control.ts";
 import {
   type AccessGuard,
   type FirewallChange,
@@ -246,7 +246,7 @@ export async function applyTimeRuleChange(
   change: TimeRuleChange,
   ctx: AccessRequestContext,
   check?: WriteCheck
-): Promise<TimeRulesState> {
+): Promise<TimeRuleResult> {
   const guard = await readGuard(session, ctx, change.kind !== "delete");
   const current = parseTimeRules(await session.get(TIME_RULES));
   if (!current.supported) throw new CpeControlValidationError("This firmware does not offer internet time rules");
@@ -260,18 +260,18 @@ export async function applyTimeRuleChange(
   await session.postXml(TIME_RULES, buildTimeRuleRequest(write));
 
   const afterXml = await readBackOrNull(session, TIME_RULES, check);
-  if (afterXml === null) return current;
+  if (afterXml === null) return { ...current, verified: false };
   const after = parseTimeRules(afterXml);
   const known = new Set(current.rules.map((r) => r.id));
-  const applied =
+  const applied = after.supported && (
     write.action === "delete"
       ? !after.rules.some((r) => r.id === write.id)
       : write.action === "update"
         ? after.rules.some((r) => r.id === write.id && sameRule(r, write))
-        : after.rules.some((r) => !known.has(r.id) && sameRule(r, write));
+        : after.rules.some((r) => !known.has(r.id) && sameRule(r, write)));
   if (check) settleCheck(check, applied);
   else if (!applied) {
     throw new Error(`The router acknowledged the internet time rule ${write.action} but did not apply it (read-back differs)`);
   }
-  return after;
+  return { ...after, verified: applied };
 }

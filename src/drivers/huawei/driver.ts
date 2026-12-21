@@ -1,7 +1,7 @@
 import { applySecurityRules, checkSecurityActivation } from "./security-rules.ts";
 import { type SecurityChange } from "../../network-rules.ts";
 import { isLanSection, type LanSection, type LanSettings, type LanResult, type ReservationChange } from "../../lan-settings.ts";
-import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "../../access-control.ts";
+import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRuleResult } from "../../access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "../../access-plan.ts";
 import { type ApnRestore, type CellularSettingsSnapshot, type DataLimitSetting, FIVE_G_OPTION, type FiveGMode, type LinkChange, type NetworkMode, type OperatorChoice, type OperatorSelection, type SimPinOutcome, type SimSlotRef, type UssdAnswer, type UssdRequest } from "../../cellular.ts";
 import { type GenericBandTargets, assertOneCell, validateGenericBandLock } from "../../control-input.ts";
@@ -641,7 +641,7 @@ export class HilinkRouterSession implements RouterSession {
     return applyWifiAccessChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 
-  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRulesState> {
+  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRuleResult> {
     return applyTimeRuleChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 

@@ -19,6 +19,10 @@ export interface TimeRulesState {
   rules: TimeRule[];
 }
 
+export interface TimeRuleResult extends TimeRulesState {
+  verified: boolean;
+}
+
 export interface FirewallView extends FirewallTable {
   mainSwitch: boolean | null;
   macFilterSwitch: boolean | null;

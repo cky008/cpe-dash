@@ -1,6 +1,6 @@
 import { type SecurityChange } from "./network-rules.ts";
 import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
-import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
+import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRuleResult } from "./access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
 import type {
   ApnChoice,
@@ -95,7 +95,7 @@ export interface RouterSession {
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult>;
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult>;
-  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRulesState>;
+  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRuleResult>;
   sendSms(prepared: PreparedSmsSubmission, options: SubmitSmsOptions, write: WriteContext): Promise<SmsSendOutcome>;
   markSmsRead(indices: ReadonlyArray<number>, write: WriteContext): Promise<number>;
   deleteSms(indices: ReadonlyArray<number>, write: WriteContext): Promise<number>;

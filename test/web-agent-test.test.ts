@@ -106,6 +106,16 @@ describe("the agent test in the Device tab", () => {
     assert.equal(startTurnsOn(noAgentTestPlan(), "", true), false);
   });
 
+  it("names the access permission in confirmation even when router control was already granted", () => {
+    for (const includesControl of [false, true]) {
+      const value = plan({ settings: [], tokens: [{ id: "x", name: "QA", missing: includesControl ? ["control", "access", "sms-write"] : ["access", "sms-write"], agentUsedAtIso: null }] });
+      const line = agentStartBody(value, "x", zh).find(s => s.includes("QA")) ?? "";
+      assert.match(line, /管理设备上网/);
+      assert.equal(line.includes("改动路由器"), includesControl);
+      assert.doesNotMatch(line, /短信/);
+    }
+  });
+
   it("lists in the confirmation what the test sets, the risk and how it ends, with SMS as the option below", () => {
     const body = agentStartBody(plan(), "t1", zh);
     assert.deepEqual(body.slice(0, 4), ["烽燧会打开下面这些设置，并复制提示词：", "· 允许 AI 智能体测试这台路由器", "· 允许智能体改动路由器", "· 令牌「Claude」：可以改动路由器"]);

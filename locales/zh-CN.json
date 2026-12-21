@@ -68,6 +68,7 @@
     "reboot_confirm_required": "高危操作拦截：远程重启必须显式传入 confirm: true",
     "reboot_triggered": "路由器重启指令已下发，预计 45-90 秒后恢复连接",
     "reconnect_triggered": "蜂窝数据重拨指令已下发",
+    "access_submitted": "已提交路由器配置更改",
     "security_rules_updated": "已更新路由器安全规则",
     "dhcp_updated": "已更新固定 IP 绑定",
     "firewall_list_updated": "防火墙 MAC 名单已更新",

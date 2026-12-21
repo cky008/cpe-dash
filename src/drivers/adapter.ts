@@ -1,5 +1,5 @@
 import { isLanSection, type LanSection, type LanSettings, type LanResult } from "../lan-settings.ts";
-import type { AccessControlSnapshot, FirewallResult, TimeRulesState } from "../access-control.ts";
+import type { AccessControlSnapshot, FirewallResult, TimeRuleResult } from "../access-control.ts";
 import type { WifiWriteResult } from "../access-plan.ts";
 import {
   type ApnChoice,
@@ -551,7 +551,7 @@ export class DriverRouterSession implements RouterSession {
     return Promise.reject(noWrite("change the Wi-Fi MAC filter"));
   }
 
-  manageTimeRule(): Promise<TimeRulesState> {
+  manageTimeRule(): Promise<TimeRuleResult> {
     return Promise.reject(noWrite("change an internet time rule"));
   }
 }

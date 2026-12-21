@@ -1,6 +1,6 @@
 import { SECURITY_ACTIONS, type SecurityChange } from "./network-rules.ts";
 import type { LanSection, LanSettings, LanResult, ReservationChange } from "./lan-settings.ts";
-import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRulesState } from "./access-control.ts";
+import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRuleResult } from "./access-control.ts";
 import type { FirewallChange, TimeRuleChange, WifiAccessChange, WifiWriteResult } from "./access-plan.ts";
 import type {
   ApnChoice,
@@ -145,9 +145,9 @@ export interface RouterBackend {
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult>;
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, summary: (result: FirewallResult) => ControlSummary | null): Promise<FirewallResult>;
-  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<WifiWriteResult>;
+  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: (result: WifiWriteResult) => ControlSummary | null): Promise<WifiWriteResult>;
   /** Create, update or delete an internet time rule for one device. */
-  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<TimeRulesState>;
+  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, summary: (result: TimeRuleResult) => ControlSummary): Promise<TimeRuleResult>;
   /**
    * Send one message to the recipients of `prepared` (checked before any session is queued). Sent
    * once: after the router took it (`options.onAccepted`), nothing that goes wrong makes it a failed
@@ -377,11 +377,11 @@ export class SessionBackend implements RouterBackend {
     return this.#write("set_firewall_mac_filter", (session, write) => session.setFirewallMacFilter(change, ctx, write), summary);
   }
 
-  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<WifiWriteResult> {
+  setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, summary: (result: WifiWriteResult) => ControlSummary | null): Promise<WifiWriteResult> {
     return this.#write("set_wifi_access", (session, write) => session.setWifiAccess(change, ctx, write), summary);
   }
 
-  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, summary: () => ControlSummary): Promise<TimeRulesState> {
+  manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, summary: (result: TimeRuleResult) => ControlSummary): Promise<TimeRuleResult> {
     return this.#write("manage_time_rule", (session, write) => session.manageTimeRule(change, ctx, write), summary);
   }
 

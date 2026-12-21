@@ -328,7 +328,7 @@ export function readFirewallTable(args: Args, tool = false): FirewallChange {
   };
   if (args["mode"] !== undefined) {
     const mode = oneOf(args, "mode", ["allow", "deny"] as const);
-    if (args["expectedPolicy"] !== undefined || args["add"] !== undefined || args["remove"] !== undefined || args[tool ? "entries" : "macAddresses"] !== undefined) {
+    if (!Array.isArray(args[tool ? "macAddresses" : "entries"]) || args["expectedPolicy"] !== undefined || args["add"] !== undefined || args["remove"] !== undefined || args[tool ? "entries" : "macAddresses"] !== undefined) {
       throw new CpeControlValidationError("Supply the complete list for a mode change");
     }
     const entries = rows(tool ? "macAddresses" : "entries");

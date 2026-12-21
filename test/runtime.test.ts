@@ -18,7 +18,8 @@ import { redactTelemetry } from "../src/redact.ts";
 import { hashCredentialsFingerprint } from "../src/session-errors.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
-import { createStrictCpe } from "./helpers/strict-cpe.ts";
+import type { ControlAuditEvent } from "../src/scheduler.ts";
+import { createStrictCpe, type StrictFault } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 const BOT_TOKEN = "123456:TEST_TOKEN_abcdefghijklmnopqrstuv";
@@ -886,8 +887,10 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     { MACAddress: "00:00:5E:00:53:03", HostName: "phone", IPAddress: "192.168.8.30", Active: true, InterfaceType: "Wireless", Frequency: "5GHz", rate: 866 },
   ]);
 
-  async function startAccessStack(extraEnv: Record<string, string> = {}, firewall = false) {
+  async function startAccessStack(extraEnv: Record<string, string> = {}, firewall = false, fault?: (p: string, method: string) => StrictFault | undefined) {
     const cpe = createStrictCpe({ lan: firewall, fault: (p, method) => {
+      const problem = fault?.(p, method);
+      if (problem) return problem;
       if (method !== "GET") return undefined;
       if (p === "/api/system/HostInfo") return { body: ACCESS_HOSTS };
       if (firewall && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion></response>" };
@@ -911,6 +914,80 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     };
     return { cpe, stack, base, mcp, close, dir };
   }
+
+  it("keeps a firewall mode change from silently clearing a table when REST or MCP omitted its rows", async () => {
+    const { stack, cpe, mcp, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true);
+    try {
+      const initial = cpe.stats.challengeCalls;
+      const body = { mode: "deny", confirm: true };
+      const result = await fetch(base + "/api/control/firewall-mac-filter", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json" }, body: JSON.stringify(body),
+      });
+      assert.equal(result.status, 400);
+      assert.match(await mcp("tools/call", { name: "set_firewall_mac_filter", arguments: body }), /VALIDATION_ERROR/);
+      assert.equal(cpe.stats.challengeCalls, initial);
+      assert.equal(stack.scheduler.genericWrites.length, 0);
+      assert.match(await mcp("tools/call", { name: "set_firewall_mac_filter", arguments: { ...body, macAddresses: [] } }), /"verified":true/);
+    } finally { await close(); }
+  });
+
+  it("audits an unconfirmed REST or MCP edit once without claiming success or recording a phantom MAC event", async () => {
+    const fail = new Set(["/api/security/mac-filter", "/api/dhcp/static-addr-info"]);
+    const posted = new Set<string>();
+    const { stack, cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true, (p, method) => {
+      if (method === "POST" && fail.has(p)) posted.add(p);
+      else if (method === "GET" && posted.delete(p)) return { cpeError: "100003" };
+      return undefined;
+    });
+    try {
+      const audit: ControlAuditEvent[] = [];
+      stack.scheduler.on("control:audit", e => audit.push(e));
+      const macAddress = "00:00:5E:00:53:03";
+      const post = () => fetch(base + "/api/control/dhcp-reservation", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reserve", macAddress, ipAddress: "192.168.8.30", confirm: true }),
+      });
+      assert.match(await (await post()).text(), /"verified":false/);
+      assert.match(await (await post()).text(), /"changed":false/);
+      const reply = await fetch(base + "/mcp", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "set_firewall_mac_filter", arguments: { add: [macAddress], confirm: true } } }),
+      });
+      assert.match(await reply.text(), /"verified":false/);
+      assert.equal(audit.length, 2, "a fully verified no-op stays quiet");
+      assert.deepEqual(audit.map(e => e.actor.channel), ["token", "mcp"]);
+      for (const e of audit) {
+        assert.match(e.detail ?? "", /not checked/);
+        assert.doesNotMatch(e.detail ?? "", /updated|00:00:5E/i);
+      }
+      for (const path of fail) assert.equal(cpe.count(path, "POST"), 1);
+      assert.equal(stack.monitor.getCachedAccessControl()?.firewallHistory?.length ?? 0, 0);
+    } finally { await close(); }
+  });
+
+  it("reports an unconfirmed native time rule when read-back is missing or still has the old table", async () => {
+    for (const missing of [false, true]) {
+      let posted = false;
+      const { stack, cpe, base, close } = await startAccessStack({}, true, (p, method) => {
+        if (p === "/api/timerule/timerule") {
+          if (method === "POST") posted = true;
+          else if (posted) return missing ? { cpeError: "100003" } : { body: "<response><TimeRuleMaxNum>16</TimeRuleMaxNum><TimeControlRules/></response>" };
+        }
+        return undefined;
+      });
+      try {
+        const res = await fetch(base + "/api/control/time-rule", {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "create", confirm: true, rule: { macAddress: "00:00:5E:00:53:03", name: "phone", weekMask: "1111111", startTime: "07:00", endTime: "20:00" } }),
+        });
+        assert.equal(res.status, 200);
+        const value = await res.json() as { changed: boolean; verified: boolean };
+        assert.deepEqual([value.changed, value.verified], [false, false]);
+        assert.equal(stack.scheduler.genericWrites.at(-1)?.readback, missing ? "unknown" : "mismatch");
+        assert.equal(cpe.count("/api/timerule/timerule", "POST"), 1);
+      } finally { await close(); }
+    }
+  });
 
   it("gates new MAC writes on explicit evidence and keeps the H168-383 request sequence unchanged", async () => {
     const { cpe, stack, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });

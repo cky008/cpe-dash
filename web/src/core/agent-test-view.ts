@@ -61,10 +61,12 @@ function permissionList(permissions: ReadonlyArray<TokenPermission>, t: Text): s
  */
 export function agentStartBody(plan: AgentTestPlan, tokenId: string, t: Text): string[] {
   const token = plan.tokens.find((entry) => entry.id === tokenId) ?? null;
-  const routerPermission = token !== null && tokenGets(plan, tokenId, false).length > 0;
+  const permissions = tokenGets(plan, tokenId, false);
   const items = [
     ...plan.settings.map((key) => t(SETTING_KEYS[key])),
-    ...(token && routerPermission ? [t("agent_item_token", { name: token.name })] : []),
+    ...(token && permissions.length ? [permissions.length === 1 && permissions[0] === "control"
+      ? t("agent_item_token", { name: token.name })
+      : t("agent_item_token_perms", { name: token.name, permissions: permissionList(permissions, t) })] : []),
   ];
   return [
     t("agent_start_intro"),

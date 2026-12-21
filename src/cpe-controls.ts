@@ -315,7 +315,8 @@ export class CpeControlService {
   async setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
     requireAccessConfirmation(ctx.confirm);
     if (!ctx.schedule) this.#manualAccess("wifi", change);
-    const result = await this.#backend.setWifiAccess(change, ctx, () => wifiAccessSummary(change));
+    const result = await this.#backend.setWifiAccess(change, ctx, r =>
+      !r.verified ? summaryOf("controls.access_submitted") : r.plan.write ? wifiAccessSummary(change) : null);
     return {
       accessControl: await this.#foldAccessControl({ wifiMacFilter: result.wifiMacFilter }),
       changed: result.verified && result.plan.write !== null,
@@ -326,12 +327,12 @@ export class CpeControlService {
 
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {
     requireAccessConfirmation(ctx.confirm);
-    return this.#backend.setSecurityRules(change, ctx, result => result.changed ? summaryOf("controls.security_rules_updated") : null);
+    return this.#backend.setSecurityRules(change, ctx, result => accessSummary(result, "controls.security_rules_updated"));
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<LanResult> {
     requireAccessConfirmation(ctx.confirm);
-    return this.#backend.setDhcpReservation(change, ctx, result => result.changed ? summaryOf("controls.dhcp_updated") : null);
+    return this.#backend.setDhcpReservation(change, ctx, result => accessSummary(result, "controls.dhcp_updated"));
   }
 
   /** Remember only verified differences. A name and the actor stay in encrypted local state. */
@@ -339,8 +340,7 @@ export class CpeControlService {
     requireAccessConfirmation(ctx.confirm);
     const actor = currentActor();
     if (!ctx.schedule) this.#manualAccess("firewall", change);
-    const result = await this.#backend.setFirewallMacFilter(change, ctx, outcome =>
-      outcome.changed ? summaryOf("controls.firewall_list_updated") : null);
+    const result = await this.#backend.setFirewallMacFilter(change, ctx, outcome => accessSummary(outcome, "controls.firewall_list_updated"));
     const { before, after, changed, verified } = result;
     const history = this.monitor.getCachedAccessControl()?.firewallHistory ?? [];
     const events: FirewallEvent[] = [];
@@ -374,8 +374,9 @@ export class CpeControlService {
     if (change.kind !== "delete" && change.rule.enabled !== false) {
       this.#manualAccess("time", { kind: "block", macAddress: change.rule.macAddress, name: "" });
     }
-    const timeRules = await this.#backend.manageTimeRule(change, ctx, () => timeRuleSummary(change));
-    return { accessControl: await this.#foldAccessControl({ timeRules }), changed: true, alsoBlocked: [] };
+    const { verified, ...timeRules } = await this.#backend.manageTimeRule(change, ctx, r =>
+      r.verified ? timeRuleSummary(change) : summaryOf("controls.access_submitted"));
+    return { accessControl: await this.#foldAccessControl({ timeRules }), changed: verified, verified, alsoBlocked: [] };
   }
 
   // ------------------------------------------------------------------ cellular settings (`src/cellular.ts`)
@@ -531,6 +532,12 @@ export function linkSettingName(locale: "zh-CN" | "en", kind: LinkChangeKind): s
 /** A SIM slot as a summary names it. */
 function summaryOf(key: I18nKey, params: Record<string, string | number> = {}): ControlSummary {
   return { zh: t("zh-CN", key, params), en: t("en", key, params) };
+}
+
+/** A POST without a conclusive read-back is still audited with its actor and read-back suffix. */
+function accessSummary(result: { changed: boolean; verified: boolean }, key: I18nKey): ControlSummary | null {
+  if (!result.verified) return summaryOf("controls.access_submitted");
+  return result.changed ? summaryOf(key) : null;
 }
 
 /** Control summaries are broadcast and logged, so MACs keep only their vendor prefix. */
