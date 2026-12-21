@@ -2,7 +2,7 @@ import type { AppContext } from "./context.ts";
 import { byId, h, mount, show } from "./dom.ts";
 import { reportSeason } from "../core/year-season.ts";
 import { VIEW_EVENT } from "./header.ts";
-import type { YearPanel } from "./year.ts";
+import type { ReportView, YearPanel } from "./year.ts";
 
 const NOTICE = "fengsui.yearNotice";
 
@@ -13,7 +13,7 @@ export function mountReportLinks(ctx: AppContext, load: () => Promise<YearPanel>
   const dashboard = byId("dashboardView");
   let active = false;
   let panel: YearPanel | undefined;
-  let shown: HTMLElement | null = null;
+  let shown: ReportView | null = null;
   let entry = 0;
   let edition: number | null = null;
   let reminder: number | null = null;
@@ -52,26 +52,27 @@ export function mountReportLinks(ctx: AppContext, load: () => Promise<YearPanel>
       byId("reportTeaser").textContent = ctx.t("nav.year_teaser", { year: reminder });
       show(notice, true);
     }
-    if (!story.hidden && year === null) {
+    const target = !story.hidden ? (location.hash === "#year-archive" ? "archive" : "year") : !analysis.hidden ? "analysis" : null;
+    if (target === "year" && year === null) {
       location.replace("#");
       return;
     }
-    const target = !story.hidden ? story : !analysis.hidden ? analysis : null;
-    if (target === shown && (!target || !changed)) return;
+    if (target === shown && (!target || target === "archive" || !changed)) return;
     const run = ++entry;
     shown = target;
     if (!target) {
-      panel?.leave();
+      if ((history.state as { yearDialog?: unknown } | null)?.yearDialog === true && !dashboard.hidden) panel?.open();
+      else panel?.leave();
       return;
     }
     dismiss();
     void load().then(value => {
       if (run !== entry) return;
       panel = value;
-      value.enter(target === story ? "year" : "analysis", year);
+      value.enter(target, year);
     }, () => {
       if (run !== entry) return;
-      mount(target, h("a", { attrs: { href: "#" } }, ctx.t("nav.dashboard")));
+      mount(target === "analysis" ? analysis : story, h("a", { attrs: { href: "#" } }, ctx.t("nav.dashboard")));
     });
   }
 

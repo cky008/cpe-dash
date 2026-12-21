@@ -4,10 +4,11 @@ import type { MessageParams } from "../core/i18n.ts";
 import { type Scene, yearHighlights } from "../core/year-highlights.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon } from "./dom.ts";
-import { landscape } from "./year-landscape.ts";
+import type { landscape } from "./year-landscape.ts";
 import type { Chapter, YearWord } from "./year-charts.ts";
 
 interface Story {
+  art?: typeof landscape | undefined;
   ctx: AppContext;
   report: YearReport;
   head: HTMLElement;
@@ -35,10 +36,10 @@ export function breakdown(report: YearReport, t: Story["t"]) {
   return h("div", { class: "yr-transfer" }, text("down"), text("up"));
 }
 
-export function annualCover(title: string, intro: string, actions: HTMLElement, year?: number | null) {
+export function annualCover(title: string, intro: string, actions: HTMLElement, art?: typeof landscape) {
   return h("section", { class: "yr-card yr-cover", data: { scene: "usage", year: "empty" } },
     h("div", { class: "yr-copy" }, h("h2", null, title), h("p", null, intro), actions),
-    (year ?? new Date().getFullYear()) === 2026 && h("div", { class: "yr-art" }, landscape("usage")));
+    art && h("div", { class: "yr-art" }, art("usage")));
 }
 
 function chapterContent(scene: Scene, { ctx, report, t, details }: Story, f: ReturnType<typeof yearHighlights>) {
@@ -130,7 +131,7 @@ function chapterContent(scene: Scene, { ctx, report, t, details }: Story, f: Ret
 }
 
 /** A chapter is real scroll content. Native scrolling, keys, dots and contents
- * all move the same viewport. A story only uses the 2026 artwork for that edition. */
+ * all move the same viewport. Artwork never supplies dates or readings. */
 export function yearStory(options: Story): void {
   const { t, report, mountTo, head, actions, remember } = options;
   const facts = yearHighlights(report);
@@ -166,7 +167,7 @@ export function yearStory(options: Story): void {
     dots.append(h("button", { title: heading, attrs: { "aria-label": heading }, on }));
     const item = h("section", { class: "yr-card", data: { scene }, attrs: { "aria-label": label } },
       h("span", { class: "yr-seq", attrs: { "aria-hidden": "true" } }, pad(i + 1), h("i"), pad(n)),
-      text, report.year === 2026 && h("div", { class: "yr-art" }, landscape(scene, facts.hours)));
+      text, options.art && h("div", { class: "yr-art" }, options.art(scene, facts.hours)));
     track.append(item);
     return item;
   });

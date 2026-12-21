@@ -4,9 +4,14 @@ import { interpolate } from "../core/i18n.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount, svg } from "./dom.ts";
 import { type Chapter, type YearWord, yearPage } from "./year-pages.ts";
+import { yearTemplatePicker } from "../core/year-season.ts";
+import { landscape } from "./year-landscape.ts";
 import { annualCover, yearStory } from "./year-story.ts";
 
-type ReportView = "year" | "analysis";
+// A template can replace the whole story as well as the illustration on each detail page.
+const templates = [{ year: 2026, cover: annualCover, story: yearStory, art: landscape }];
+
+export type ReportView = "year" | "archive" | "analysis";
 export interface YearPanel {
   open(): void;
   enter(view: ReportView, season: number | null): void;
@@ -18,6 +23,7 @@ export function mountYear(ctx: AppContext): YearPanel {
   const story = byId("yearView"), analysis = byId("analysisView"), dialog = byId<HTMLDialogElement>("yearDialog");
   const t = (key: YearWord, params?: MessageParams): string => interpolate(ctx.tr.template(ctx.words.year, key, params), params);
   const stamp = (at: number) => new Date(at).toLocaleString(ctx.tr.locale);
+  const chooseTemplate = yearTemplatePicker(templates, ctx.storage);
   const chapters: Chapter[] = ["overview", "usage", "radio", "devices", "activity"];
   let view: ReportView | "dialog" | null = null, edition: number | null = null;
   let generation = 0;
@@ -73,10 +79,11 @@ export function mountYear(ctx: AppContext): YearPanel {
   function render(): void {
     if (!view) return;
     const isDialog = view === "dialog";
-    const isStory = view === "year";
+    const archived = view === "archive";
+    const isStory = view === "year" || archived;
     const main = isStory ? story : analysis;
     const report = data?.report;
-    const year = isStory ? edition : report?.year;
+    const year = view === "year" ? edition : report?.year;
     const title = year ? t(isStory ? "stories" : "detail_title", { year }) : ctx.t("nav.analysis");
     const logo = h("a", { class: "yr-logo", data: { year: "home" }, attrs: { href: "#", "aria-label": t("home") }, title: t("home") },
       svg("svg", { class: "fs-mark", "aria-hidden": "true", width: 23, height: 23 }, svg("use", { href: "#i-mark" })),
@@ -86,6 +93,8 @@ export function mountYear(ctx: AppContext): YearPanel {
       h("button", { class: "yr-locale", data: { action: "toggle-locale" }, attrs: { "aria-label": ctx.t("nav.language_switch") } },
         ctx.tr.locale === "zh-CN" ? "EN" : "中"));
     const mountTo = h("div", { class: "yr-surface" }, !isDialog && head);
+    const template = !isDialog && year ? chooseTemplate(year) : undefined;
+    if (template) mountTo.dataset.template = String(template.year);
     if (isDialog) {
       const close = ctx.t("common.close");
       const heading = h("div", { class: "yr-dialog-head" },
@@ -105,17 +114,23 @@ export function mountYear(ctx: AppContext): YearPanel {
     }
     const { reports, limit } = data;
     const select = h("select", { class: "select select-sm", attrs: { "aria-label": t("saved") } },
-      ...reports.filter(r => !isStory || r.year === edition).map(r =>
+      ...reports.filter(r => view !== "year" || r.year === edition).map(r =>
         h("option", { attrs: { value: r.id } }, `${r.year} · ${stamp(r.generatedAtMs)}`)));
     select.value = saved;
     select.addEventListener("change", () => { void load(select.value); });
     const create = h("button", { class: "yr-create", data: { year: "create" },
       on: { click: () => { void load(undefined, "create"); } } }, isStory && edition ? t("preview", { year: edition }) : t("create"));
     create.disabled = reports.length >= limit;
-    const actions = h("div", { class: "yr-actions" }, report && select, create,
-      report && h("button", { class: "yr-remove", data: { year: "delete" },
+    const actions = h("div", { class: "yr-actions" }, report && select,
+      isDialog && report && h("button", { class: "yr-link", data: { year: "archive" }, on: { click: () => {
+        // Back returns to the themed dialog. Neither the URL nor browser history needs a report ID.
+        history.replaceState({ yearDialog: true }, "");
+        location.hash = "year-archive";
+      } } }, ctx.t("nav.read_annual"), " ↗"),
+      !archived && create,
+      !archived && report && h("button", { class: "yr-remove", data: { year: "delete" },
         on: { click: () => { void load(saved, "delete"); } } }, t("delete")));
-    if (create.disabled) actions.append(h("p", { class: "basis-full" }, t("full", { count: limit })));
+    if (!archived && create.disabled) actions.append(h("p", { class: "basis-full" }, t("full", { count: limit })));
     if (ctx.demo) actions.append(h("p", { class: "basis-full text-xs" }, t("demo")));
     const details = (part: Chapter, day?: string) => {
       chapter = part;
@@ -129,15 +144,18 @@ export function mountYear(ctx: AppContext): YearPanel {
           h("h3", null, t("empty")), h("p", null, t("intro"))));
         return;
       }
-    } else if (!isStory) head.append(h("a", { class: "yr-pill", attrs: { href: edition && year === edition ? "#year" : "#" } },
-      icon("chevron-left"), edition && year === edition ? t("back") : ctx.t("nav.dashboard")));
+    } else if (!isStory) {
+      const href = !report ? "#" : year === edition ? "#year" : "#year-archive";
+      head.append(h("a", { class: "yr-pill", attrs: { href } },
+        icon("chevron-left"), report ? t("back") : ctx.t("nav.dashboard")));
+    }
     if (!report) {
-      mountTo.append(annualCover(isStory ? title : t("empty"), t("intro_year"), actions, year));
+      mountTo.append((template?.cover ?? annualCover)(isStory ? title : t("empty"), t("intro_year"), actions, template?.art));
       if (isStory) mountTo.append(h("a", { class: "yr-archive", attrs: { href: "#analysis" } }, ctx.t("nav.analysis")));
       return;
     }
     if (isStory) {
-      yearStory({ ctx, report, head, mountTo, actions, t, details, index: card, remember: i => { card = i; } });
+      (template?.story ?? yearStory)({ ctx, report, art: template?.art, head, mountTo, actions, t, details, index: card, remember: i => { card = i; } });
       return;
     }
     const tabs = h("div", { class: "yr-tabs", attrs: { role: "group", "aria-label": t("overview_label") } });
@@ -159,7 +177,7 @@ export function mountYear(ctx: AppContext): YearPanel {
         show(target);
         tabs.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
         tabs.scrollIntoView({ block: "nearest" });
-      }, date));
+      }, date, template?.art));
     };
     for (const part of chapters) tabs.append(h("button", { data: { year: part },
       on: { click: () => { date = undefined; show(part); } } }, t(part)));
@@ -176,6 +194,7 @@ export function mountYear(ctx: AppContext): YearPanel {
   // A queued close must not erase a newly opened report.
   dialog.addEventListener("close", () => {
     if (dialog.open || view !== "dialog") return;
+    if ((history.state as { yearDialog?: unknown } | null)?.yearDialog === true) history.replaceState(null, "");
     generation++;
     reset();
     view = null;
@@ -184,23 +203,32 @@ export function mountYear(ctx: AppContext): YearPanel {
   return {
     open() {
       if (dialog.open) return;
+      generation++;
       view = "dialog";
       edition = null;
-      void load();
+      reveal = false;
+      mount(story);
+      mount(analysis);
+      if (data?.report) render();
+      else void load();
       dialog.showModal();
     },
     enter(next, season) {
+      if (next === "archive" && !data?.report) {
+        location.replace("#analysis");
+        return;
+      }
       if (view === "dialog") {
         dialog.close();
         mount(dialog);
-        reset();
+        if (next !== "archive") reset();
       }
       generation++;
       view = next;
       edition = season;
       reveal = false;
-      mount(next === "year" ? analysis : story);
-      if (data?.report && (next === "analysis" || data.report.year === season)) render();
+      mount(next === "analysis" ? story : analysis);
+      if (data?.report && (next !== "year" || data.report.year === season)) render();
       else void load();
       window.scrollTo(0, 0);
     },

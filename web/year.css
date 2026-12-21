@@ -68,6 +68,8 @@
 .yr-actions { gap:.75rem; flex-wrap:wrap; }
 .yr-actions .select { color:var(--yr-ink); max-width:100%; min-width:0; }
 .yr-actions p { color:var(--yr-soft); }
+.yr-actions .yr-link { min-height:2.5rem; font-weight:600; }
+.yr-actions .yr-link:hover { text-decoration:underline; }
 .yr-remove { color:var(--color-error); padding:.55rem .3rem; margin-left:auto; font-size:.82rem; }
 .yr-create { padding:.58rem 1.1rem; border-radius:.8rem; background:var(--yr-link); color:var(--color-primary-content); font-weight:600; font-size:.85rem; }
 .yr-create:disabled { opacity:.62; }

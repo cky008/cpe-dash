@@ -8,7 +8,7 @@ import { type Scene, yearHighlights } from "../core/year-highlights.ts";
 import { type Child, h, icon } from "./dom.ts";
 import { type Chapter, type Words, type YearWord, bytes, connectionCharts, dailyCharts, hour, monthly, panel, ranking, slotLabel } from "./year-charts.ts";
 import { amount, breakdown } from "./year-story.ts";
-import { landscape } from "./year-landscape.ts";
+import type { landscape } from "./year-landscape.ts";
 
 export type { Chapter, YearWord };
 type Reading = number | null | undefined;
@@ -31,7 +31,7 @@ const fold = (label: string, ...content: Child[]) =>
 
 export function yearPage(
   r: YearReport, chapter: Chapter, locale: Locale, t: Words, reveal: boolean, toggle: () => void,
-  standalone: boolean, open: (part: Chapter, day?: string) => void, selected?: string,
+  standalone: boolean, open: (part: Chapter, day?: string) => void, selected?: string, art?: typeof landscape,
 ): HTMLElement {
   const time = (at: number) => new Date(at).toLocaleString(locale, { timeZoneName: "short" });
   const duration = (ms: Reading) => ms == null ? DASH : formatDuration(ms / 1000, locale);
@@ -72,7 +72,7 @@ export function yearPage(
     content.append(h("div", { class: "yr-hero", data: { scene } },
       h("div", { class: "yr-copy" }, h("h2", { class: "yr-kicker" }, label),
         typeof value === "string" ? h("p", { class: "yr-big" }, value) : value, below),
-      r.year === 2026 && landscape(scene)));
+      art?.(scene)));
   };
   if (chapter === "overview" || chapter === "usage") {
     if (u?.total.bytes == null && leading) hero("speed", t(rateLabel), speed(leading.peak),

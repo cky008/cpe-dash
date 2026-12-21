@@ -4,7 +4,7 @@ import { type HistoryDay, calendarDate, track } from "../src/history-period.ts";
 import { historyPreset } from "../src/history-retention.ts";
 import { buildYearReport } from "../src/year-report.ts";
 import { hourSlots, annualGrid, yearHighlights } from "../web/src/core/year-highlights.ts";
-import { reportSeason } from "../web/src/core/year-season.ts";
+import { reportSeason, yearTemplatePicker } from "../web/src/core/year-season.ts";
 
 function row(day: number, hour: number, bytes: number | null): HistoryDay {
   const d = new Date(2026, 8, day, hour), at = d.getTime();
@@ -13,6 +13,53 @@ function row(day: number, hour: number, bytes: number | null): HistoryDay {
 }
 const report = (days: HistoryDay[], hours: HistoryDay[] = []) => buildYearReport({
   days, hours, now: new Date(2026, 11, 25).getTime(), since: null, current: null, policy: historyPreset("standard"),
+});
+
+describe("annual report templates", () => {
+  const decks = [{ year: 2030 }, { year: 2026 }, { year: 2028 }];
+  it("uses an exact template before any saved fallback and never uses a future design", () => {
+    const store = { getItem: () => "2026", setItem: () => assert.fail() };
+    const choose = yearTemplatePicker(decks, store, () => assert.fail());
+    assert.equal(choose(2025), undefined);
+    assert.equal(choose(2028)?.year, 2028);
+    assert.equal(choose(2027)?.year, 2026);
+    assert.equal(yearTemplatePicker([], store)(2038), undefined);
+  });
+
+  it("draws from all earlier designs and remembers that one choice across visits to an edition", () => {
+    const values = new Map<string, string>();
+    const store = { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) };
+    const outcomes = new Set<number>();
+    for (const draw of [0, 0.99999]) {
+      values.clear();
+      let calls = 0;
+      const choose = yearTemplatePicker(decks, store, () => { calls++; return draw; });
+      const selected = choose(2029)!;
+      assert.equal(choose(2029), selected);
+      assert.equal(yearTemplatePicker([...decks].reverse(), store, () => assert.fail())(2029)?.year, selected.year);
+      assert.equal(calls, 1);
+      assert.equal(values.size, 1);
+      assert.deepEqual([...values.values()], [String(selected.year)]);
+      outcomes.add(selected.year);
+      assert.equal(yearTemplatePicker([...decks, { year: 2029 }], store)(2029)?.year, 2029);
+    }
+    assert.deepEqual(outcomes, new Set([2026, 2028]));
+  });
+
+  it("discards stale or future choices and stays consistent when local preferences are unavailable", () => {
+    for (const remembered of ["2030", "bogus", "2024"]) {
+      const storage = { getItem: () => remembered, setItem: () => { throw new Error("quota"); } };
+      const choose = yearTemplatePicker(decks, storage);
+      assert.equal(choose(2027)?.year, 2026);
+    }
+    const blocked = () => { throw new Error("no storage"); };
+    let calls = 0;
+    const choose = yearTemplatePicker(decks, { getItem: blocked, setItem: blocked }, () => calls++ / 2);
+    assert.equal(choose(2029), choose(2029));
+    assert.equal(calls, 1);
+    assert.ok(choose(2031));
+    assert.equal(calls, 2);
+  });
 });
 
 describe("annual story highlights", () => {

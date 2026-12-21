@@ -6,6 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type ChromeHandle, type Page, type Viewport, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
 import { OPENWRT_PASSWORD } from "../helpers/openwrt-router.ts";
 import { BRAND_SCENARIOS, DEMO_CERT_FINGERPRINT, type DemoDaemon, type DemoDaemonOptions, startDemoDaemon } from "../../scripts/demo-router.ts";
+import { TimeSeriesRingBuffer } from "../../src/timeseries.ts";
 import { calendarDate, dayStart, hourStart, track } from "../../src/history-period.ts";
 import { FEATURE_COLUMNS } from "../../src/features.ts";
 import { THEME_META, type ThemeId } from "../../web/src/core/prefs.ts";
@@ -1163,6 +1164,116 @@ describe("the console in a browser", () => {
       assert.deepEqual(d.stack.core.reports?.list(), []);
     } finally {
       await page.evaluate('localStorage.removeItem("fengsui.yearNotice"); true');
+      await page.goto(`${d.baseUrl}/`);
+    }
+  });
+
+  it("reuses a previous annual design on the cover, story and details while keeping the requested year and data", async () => {
+    const d = live(), archive = d.stack.core.reports!;
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: "Date.now = () => new Date(2038, 0, 5, 12).getTime();",
+    });
+    try {
+      await signIn(page, d, PHONE);
+      await page.click("#annualLink");
+      await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView .yr-cover')`, "next edition");
+      const cover = await page.evaluate<string>("document.querySelector('#yearView .yr-surface').dataset.template");
+      assert.ok(Number(cover) >= 2026 && Number(cover) <= 2037);
+      assert.equal(await page.evaluate("!!document.querySelector('#yearView .yr-art svg')"), true);
+      assert.match(await page.evaluate<string>("document.querySelector('#yearView h1').textContent"), /2037/);
+      await page.click('#yearView [data-year="home"]');
+      await page.waitUntil(visible("dashboardView"), "dashboard");
+      const timeseries = new TimeSeriesRingBuffer();
+      const at = new Date(2037, 11, 25, 16).getTime();
+      timeseries.journal.event("received", at);
+      const ref = await archive.capture({ timeseries, getCachedTelemetry: () => null }, at);
+      await page.click("#annualLink");
+      await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "previous design with new data");
+      assert.equal(await page.evaluate("document.querySelector('#yearView .yr-surface').dataset.template"), cover);
+      assert.equal(await page.evaluate("!!document.querySelector('#yearView .yr-card .yr-art svg')"), true);
+      await page.click('#yearView [data-year="details"]');
+      await page.waitUntil("!!document.querySelector('#analysisView .yr-hero')", "styled details");
+      assert.equal(await page.evaluate("document.querySelector('#analysisView .yr-surface').dataset.template"), cover);
+      assert.match(await page.evaluate<string>("document.querySelector('#analysisView h1').textContent"), /2037/);
+      assert.equal(await page.evaluate("document.querySelector('#analysisView select').value"), ref.id);
+      assert.equal(await page.evaluate("!!document.querySelector('#analysisView .yr-hero svg')"), true);
+      assert.equal(await page.evaluate("document.querySelector('#analysisView .yr-pill').hash"), "#year");
+      await page.evaluate("Date.now = () => new Date(2038, 1, 1, 12).getTime(); true");
+      await page.waitUntil("document.querySelector('#analysisView .yr-pill')?.hash === '#year-archive'", "keep a way back after January", 2200);
+      await page.click('#analysisView .yr-pill');
+      await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "saved report after rollover");
+      assert.equal(await page.evaluate("document.querySelector('#yearView select').value"), ref.id);
+      assert.equal(await sidewaysOverflow(page), 0);
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      for (const ref of archive.list()) await archive.delete(ref.id);
+      await page.evaluate('localStorage.removeItem("fengsui.yearTemplate.2037"); localStorage.removeItem("fengsui.yearNotice"); true');
+      await page.goto(`${d.baseUrl}/`);
+    }
+  });
+
+  it("opens the selected saved year outside the season and keeps the exact snapshot on return", async () => {
+    const d = live(), archive = d.stack.core.reports!;
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: "Date.now = () => new Date(2039, 3, 5, 12).getTime();",
+    });
+    try {
+      const timeseries = new TimeSeriesRingBuffer();
+      const save = (year: number, day: number) => {
+        const at = new Date(year, 11, day, 16).getTime();
+        timeseries.journal.event("received", at);
+        return archive.capture({ timeseries, getCachedTelemetry: () => null }, at);
+      };
+      const early = await save(2036, 12);
+      await save(2036, 30);
+      const later = await save(2037, 30);
+      const refs = archive.list();
+      const ready = (parent: string, id: string) => `document.querySelector('#${parent} .yr-actions select')?.value === ${literal(id)} && !!document.querySelector('#${parent} [data-year=overview]')`;
+      const pick = async (parent: string, id: string) => {
+        await page.evaluate(`(() => {
+          const s = document.querySelector('#${parent} .yr-actions select');
+          s.value = ${literal(id)};
+          s.dispatchEvent(new Event('change'));
+          return true;
+        })()`);
+        await page.waitUntil(ready(parent, id), "chosen snapshot");
+      };
+      await signIn(page, d, PHONE);
+      assert.equal(await page.evaluate('document.getElementById("annualLink").offsetWidth'), 0);
+      await page.click('header [data-action="open-year"]');
+      await page.waitUntil(ready("yearDialog", later.id), "latest snapshot");
+      await pick("yearDialog", early.id);
+      const link = '#yearDialog [data-year=archive]';
+      assert.match(await page.evaluate<string>(`document.querySelector('${link}')?.textContent ?? ''`), /year in review/i);
+      const opens = async (id: string, year: number) => {
+        await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView [data-year=details]')`, "archived story");
+        assert.equal(await page.evaluate("document.querySelector('#yearView .yr-actions select').value"), id);
+        assert.match(await page.evaluate<string>("document.querySelector('#yearView h1').textContent"), new RegExp(String(year)));
+        assert.equal(await page.evaluate("location.hash"), "#year-archive");
+        assert.equal(await page.evaluate("!!document.querySelector('#yearView [data-year=create]')"), false);
+        assert.equal(await sidewaysOverflow(page), 0);
+      };
+      await page.click(link);
+      await opens(early.id, early.year);
+      await page.evaluate("history.back(); true");
+      await page.waitUntil(`${isOpen("yearDialog")} && ${ready("yearDialog", early.id)}`, "back to the selected report");
+      await page.click(link);
+      await opens(early.id, early.year);
+      await page.click('#yearView [data-year=details]');
+      await page.waitUntil(ready("analysisView", early.id), "same report in detailed analysis");
+      await pick("analysisView", later.id);
+      await page.click('#analysisView .yr-pill');
+      await opens(later.id, later.year);
+      await page.click('#yearView [data-year=home]');
+      await page.waitUntil(visible("dashboardView"), "dashboard without a dialog");
+      assert.ok(!await page.evaluate<boolean>(isOpen("yearDialog")));
+      assert.deepEqual(archive.list(), refs);
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      for (const ref of archive.list()) await archive.delete(ref.id);
+      await page.evaluate('localStorage.removeItem("fengsui.yearTemplate.2036"); localStorage.removeItem("fengsui.yearTemplate.2037"); true');
       await page.goto(`${d.baseUrl}/`);
     }
   });

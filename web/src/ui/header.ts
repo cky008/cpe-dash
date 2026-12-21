@@ -69,7 +69,7 @@ export function mountHeader(ctx: AppContext): void {
   }
   const route = () => {
     if (location.hash === "#year" && reportSeason(ctx.now()) === null) history.replaceState(null, "", "#");
-    const view = location.hash === "#year" ? "year" : location.hash === "#analysis" ? "analysis" :
+    const view = location.hash === "#year" || location.hash === "#year-archive" ? "year" : location.hash === "#analysis" ? "analysis" :
       location.hash === "#sms" ? "sms" : "dashboard";
     setView(view, false);
   };
