@@ -678,7 +678,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           write(
             input,
             async () => {
-              const res = await ctx.api.security({ dmz: { enabled: next, ...(ip ? { ipAddress: ip } : {}) } });
+              const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, dmz: { enabled: next, ...(ip ? { ipAddress: ip } : {}) } });
               if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
             },
             true
@@ -717,7 +717,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
               write(
                 input,
                 async () => {
-                  const res = await ctx.api.security({ upnpEnabled: next });
+                  const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, upnpEnabled: next });
                   if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
                 },
                 true
@@ -749,7 +749,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 write(
                   input,
                   async () => {
-                    const res = await ctx.api.security({ firewall: { [key]: next } });
+                    const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, firewall: { [key]: next } });
                     if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
                   },
                   true

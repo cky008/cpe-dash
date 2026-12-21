@@ -309,6 +309,8 @@ export interface FirewallSwitchState {
 }
 
 export interface RouterSettingsSnapshot {
+  /** Optional identity of this router observation, for confirming security changes. */
+  routerRevision?: string;
   capturedAtIso: string;
   capturedAtMs: number;
   upnpEnabled: boolean;

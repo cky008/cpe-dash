@@ -1155,6 +1155,29 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("does not enable the replacement router's firewall list after confirming on the previous router", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const { scheduler, monitor } = d.stack;
+      await signIn(page, d);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      const button = "#accessDialog [data-section=firewall] [data-enable=macFilterSwitch]";
+      await page.waitUntil(`document.querySelector('${button}')`, "dormant firewall list");
+      await page.click(button);
+      await page.waitUntil(isOpen("confirmDialog"), "firewall switch");
+      await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+      await monitor.identifyDevice();
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('.toast-item') !== null", "switch result", 5000);
+      assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 0);
+      assert.equal(cpe.router.firewall.macFilter, 0);
+      assert.match(await page.evaluate<string>("document.querySelector('.toast-item').textContent"), /router.*changed/i);
+    } finally { await d.close(); }
+  });
+
   it("stops a combined block between lists after a switch to an identical router", async () => {
     const d = await world({ scenario: "security" });
     try {

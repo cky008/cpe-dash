@@ -503,7 +503,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         if (unconfirmedWrite(ctx.store.state.scheduler, ["securitySwitches"])) body.push(ctx.t("ctl.experimental_note"));
         if (!await ctx.confirm({ title, body, confirmLabel: title, tone: "warning" })) return;
         try {
-          const res = await ctx.api.security({ firewall: { [key]: true } });
+          const res = await ctx.api.security({ expectedRouter: ac.routerRevision, firewall: { [key]: true } });
           if (res.settings) ctx.store.update({ settings: res.settings }, ["settings"]);
           const latest = await ctx.api.refreshAccessControl();
           ctx.store.update({ accessControl: latest.accessControl, accessGuard: latest.guard }, ["accessControl"]);

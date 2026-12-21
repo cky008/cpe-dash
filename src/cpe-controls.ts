@@ -285,13 +285,13 @@ export class CpeControlService {
   }
 
   /** Apply the switches, then re-read the full settings in a second read session (`null` if skipped). */
-  async setSecuritySwitches(command: SecurityUpdateCommand): Promise<RouterSettingsSnapshot | null> {
+  async setSecuritySwitches({ expectedRouter, ...command }: SecurityUpdateCommand & { expectedRouter?: string }): Promise<RouterSettingsSnapshot | null> {
     validateSecurityUpdateCommand(command);
     if (command.firewall && (command.firewall.mainSwitch !== undefined || command.firewall.macFilterSwitch !== undefined) &&
         this.stateStore.getState().accessTimers.jobs.some(job => job.layer === "firewall")) {
       throw new CpeControlValidationError("End the firewall schedules before changing these switches");
     }
-    const write = () => this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { requesterIp: currentRequesterIp() });
+    const write = () => this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { expectedRouter, requesterIp: currentRequesterIp() });
     if (command.firewall) await this.#accessEdit(false, write);
     else await write();
     const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });

@@ -1276,6 +1276,37 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("binds switch confirmations to either settings or list snapshots on verified and experimental routers", async () => {
+    for (const experimental of [false, true]) {
+      const { stack, cpe, base, close } = await startAccessStack({}, experimental);
+      try {
+        const settings = () => stack.monitor.refreshSettings({ ignoreCooldown: true });
+        const access = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+        const a = access?.routerRevision;
+        assert.ok(a);
+        const first = await settings();
+        const post = (fields: object, expectedRouter: unknown) => fetch(base + "/api/control/security", {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: JSON.stringify({ ...fields, expectedRouter, confirm: true }),
+        });
+        await stack.scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+        await stack.monitor.identifyDevice();
+        for (const fields of [{ firewall: { mainSwitch: true } }, { firewall: { macFilterSwitch: true } }, { upnpEnabled: true }]) {
+          const stale = await post(fields, a);
+          assert.equal(stale.status, 400);
+          assert.match(await stale.text(), /router.*changed/i);
+        }
+        assert.equal((await post({ upnpEnabled: false }, "")).status, 400);
+        assert.equal(cpe.stats.writes.length, 0);
+        const b = (await settings())?.routerRevision;
+        assert.equal(first?.routerRevision, a);
+        assert.ok(b && b !== a);
+        assert.equal((await post({ upnpEnabled: true }, b)).status, 200);
+        assert.equal(cpe.stats.writes.length, 1);
+      } finally { await close(); }
+    }
+  });
+
   it("binds a security revision to one connection even on routers with identical rules", async () => {
     const { stack, cpe, close } = await startAccessStack({}, true);
     try {

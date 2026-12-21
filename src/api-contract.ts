@@ -913,6 +913,7 @@ export type UssdSendRequest = { action?: "send" | "reply"; code: string; confirm
 export type { ApnView, CellularSettingsSnapshot, DataLimitSetting, FiveGMode, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer };
 
 export interface SecurityControlRequest {
+  expectedRouter?: string;
   upnpEnabled?: boolean;
   dmz?: { enabled: boolean; ipAddress?: string };
   firewall?: Partial<FirewallSwitchState>;

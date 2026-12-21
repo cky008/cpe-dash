@@ -109,7 +109,7 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 
 The Permission column names what a token needs beyond reading. A request that changes something (a router setting, a message, a contact) needs `"confirm": true` in its body; without it the answer is `400 VALIDATION_ERROR` and nothing is done. The examples carry it. The request and answer fields of each endpoint are in the developer notes' [API contract](../../dev/api.md) (in Chinese).
 
-Before editing either MAC list or an internet time rule, call `POST /api/access-control/refresh`. You can pass `accessControl.routerRevision` from the response as `expectedRouter` on each write. Use the same value for both steps of a combined block. Switching routers invalidates the confirmation. A failed second step leaves the first change in place. Identify a time rule for deletion by its `id` alone.
+Before editing either MAC list or an internet time rule, call `POST /api/access-control/refresh`. You can pass `accessControl.routerRevision` from the response as `expectedRouter` on each write. Use the same value for both steps of a combined block. Switching routers invalidates the confirmation. A failed second step leaves the first change in place. Identify a time rule for deletion by its `id` alone. To change UPnP, DMZ or the firewall switches, you can pass `settings.routerRevision` from `POST /api/settings/refresh` as `expectedRouter` on `POST /api/control/security`.
 
 <!-- api-routes:begin -->
 ### Reading

@@ -188,8 +188,9 @@ export class HilinkRouterSession implements RouterSession {
     return fetchTerminalTopology(this.#session, { tolerant: this.#ctx.device.unverifiedModel });
   }
 
-  readSettings(): Promise<RouterSettingsSnapshot> {
-    return fetchRouterSettings(this.#session);
+  async readSettings(): Promise<RouterSettingsSnapshot> {
+    const settings = await fetchRouterSettings(this.#session);
+    return { ...settings, routerRevision: this.#accessRevision };
   }
 
   /** A draft belongs to this observation of the router. Only the authenticated revision
@@ -218,7 +219,7 @@ export class HilinkRouterSession implements RouterSession {
 
   #checkAccessRouter(ctx: AccessRequestContext): void {
     if (ctx.expectedRouter !== undefined && ctx.expectedRouter !== this.#accessRevision) {
-      throw new CpeControlValidationError("The router changed. Refresh access control before editing.");
+      throw new CpeControlValidationError("The router changed. Refresh the settings before editing.");
     }
   }
 
@@ -653,6 +654,7 @@ export class HilinkRouterSession implements RouterSession {
   // The switches and the access control: the H168-383's requests, on another model read back (`shared-writes.ts`)
 
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
+    this.#checkAccessRouter(ctx);
     if (!write.generic) return updateSecuritySettings(this.#session, command);
     await checkedSecuritySwitches(this.#session, write.check, command, async section => {
       const access = this.#ctx.device.writeAccess(section);
