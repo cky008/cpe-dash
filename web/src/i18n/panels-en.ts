@@ -31,6 +31,8 @@ export const access: PanelWords["access"] = {
   fw_allow_block: "Remove “{name}” from the firewall allow list?",
   fw_allow_restore: "Add “{name}” back to the firewall allow list?",
   fw_both: "Only the firewall changes by default. If checked, FengSui verifies that list first, then edits Wi-Fi. Time rules stay in place.",
+  fw_stopped: "Could not confirm the firewall change. The Wi-Fi request was not sent. Refresh Access control to check.",
+  fw_switched: "Firewall list updated. The router changed, so the Wi-Fi request was not sent.",
   fw_partial: "Firewall list updated. Could not verify the Wi-Fi change. Refresh Access control to check both lists.",
   fw_checked: "The firewall list was saved and verified.",
   fw_dual_done: "Both the firewall and Wi-Fi lists have been checked.",
@@ -151,6 +153,7 @@ export const accessErrors: PanelWords["accessErrors"] = {
   SAME_TIME: "Start and end must differ",
   END_MIDNIGHT: "00:00 is not accepted as an end time (latest is 23:45)",
   TIME_CONFLICT: "Overlaps another window of this device",
+  SHARED_RULE: "This window covers multiple devices. Edit it on the router. Deleting it here affects everyone listed.",
   RULE_NOT_FOUND: "This rule no longer exists; refresh",
   RULES_FULL: "The router's internet time table is full",
 };

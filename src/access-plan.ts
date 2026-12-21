@@ -79,6 +79,7 @@ export type AccessPlanErrorCode =
   | "SAME_TIME"
   | "END_MIDNIGHT"
   | "TIME_CONFLICT"
+  | "SHARED_RULE"
   | "RULE_NOT_FOUND"
   | "RULES_FULL";
 
@@ -440,6 +441,9 @@ export function planTimeRuleChange(
   }
   if (change.kind === "delete") throw new AccessPlanError("RULE_NOT_FOUND", `No internet time rule with ID "${change.id}"`);
 
+  if (existing && existing.devices.length !== 1) {
+    throw new AccessPlanError("SHARED_RULE", "This window covers multiple devices. Edit it in the router's own interface.");
+  }
   const input = normalizeTimeRuleInput(change.rule);
   const device = protectedFor(guard, input.macAddress);
   if (device) throw protectedError(device);

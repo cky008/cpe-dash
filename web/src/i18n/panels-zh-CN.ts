@@ -32,6 +32,8 @@ export const access = {
   fw_allow_block: "从防火墙允许名单移出「{name}」？",
   fw_allow_restore: "把「{name}」加回防火墙允许名单？",
   fw_both: "默认只改防火墙。勾选下方选项后，先核对防火墙名单，再改 Wi-Fi 名单。上网时段保持不变。",
+  fw_stopped: "防火墙名单的改动未能确认。没有发送 Wi-Fi 请求，请刷新访问控制核对。",
+  fw_switched: "防火墙名单已更新。路由器已切换，没有发送 Wi-Fi 请求。",
   fw_partial: "防火墙名单已更新。未能确认 Wi-Fi 变更，请刷新访问控制核对两份名单。",
   fw_checked: "防火墙名单已保存并核对。",
   fw_dual_done: "防火墙和 Wi-Fi 名单都已核对。",
@@ -152,6 +154,7 @@ export const accessErrors = {
   SAME_TIME: "开始和结束不能相同",
   END_MIDNIGHT: "结束时间不能是 00:00（最晚可选 23:45）",
   TIME_CONFLICT: "与这台设备已有的时段重叠",
+  SHARED_RULE: "多台设备共用这个时段，请到路由器页面修改。在这里删除会移除所有列出设备的这个时段。",
   RULE_NOT_FOUND: "这条规则已不存在，请刷新",
   RULES_FULL: "上网时段已达路由器上限",
 } satisfies Record<AccessPlanErrorCode, string>;

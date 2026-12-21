@@ -222,6 +222,13 @@ describe("access-plan: internet time rule changes", () => {
   ];
   const input = { macAddress: PHONE, name: "phone", weekMask: "0000011", startTime: "09:00", endTime: "21:00" };
 
+  it("never drops other members by replacing a shared schedule with a single-device edit", () => {
+    const shared = { ...existing[0]!, devices: [...existing[0]!.devices, { macAddress: LAPTOP, name: "Laptop" }] };
+    assert.throws(() => planTimeRuleChange([shared], 16, { kind: "update", id: shared.id, rule: { ...input, enabled: false } }, GUARD), /multiple devices/);
+    const deletion = planTimeRuleChange([shared], 16, { kind: "delete", id: shared.id }, GUARD);
+    assert.deepEqual(deletion.devices, shared.devices);
+  });
+
   it("plans create, update and delete writes the way the router UI sends them", () => {
     assert.deepEqual(planTimeRuleChange(existing, 16, { kind: "create", rule: input }, GUARD), {
       action: "create",

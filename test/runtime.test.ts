@@ -1792,6 +1792,8 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       assert.doesNotMatch(await call("get_access_control", {}), /Study tablet|00:00:5E:00:53:03/);
       assert.equal(cpe.count("/api/security/mac-filter", "POST"), 3);
       stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature: "firewallMacFilter" }]);
+      const readable = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.ok(readable?.firewallMacFilter?.entries.some(row => row.macAddress === target));
       const sessions = cpe.stats.challengeCalls;
       assert.equal((await post("device-access", { action: "unblock", macAddress: target, confirm: true })).status, 409);
       assert.match(await call("set_firewall_mac_filter", { remove: [target], confirm: true }), /DEVICE_WRITE_DISABLED/);

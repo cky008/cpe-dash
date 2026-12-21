@@ -230,7 +230,9 @@ export class HilinkRouterSession implements RouterSession {
   async readAccessControl(): Promise<AccessControlSnapshot> {
     const device = this.#ctx.device;
     const access = device.writeAccess("firewallMacFilter");
-    const snapshot = await fetchAccessControl(this.#session, device.confirmed && (access === "allowed" || access === "experimental"));
+    // Disabling writes does not remove a filter already enforced by the router.
+    // Read it for badges and schedule conflicts only on models that support it.
+    const snapshot = await fetchAccessControl(this.#session, device.confirmed && (access === "allowed" || access === "experimental" || access === "disabled"));
     return { ...snapshot, routerRevision: this.#accessRevision };
   }
 

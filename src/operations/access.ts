@@ -126,13 +126,13 @@ export const ACCESS_OPERATIONS = {
       group: "access",
       example: '{"action":"delete","id":"1","confirm":true}',
       needsState: true,
-      summary: { "zh-CN": "上网时段：新建、修改、删除（`create`、`update`、`delete`）", en: "Internet schedules: create, update, delete" },
+      summary: { "zh-CN": "新建或修改单设备上网时段，按 ID 删除整条时段会影响全部成员", en: "Create or update a single-device schedule. Deleting by ID removes the whole window for all members." },
     },
     mcp: {
       tool: "manage_internet_time_rule",
       title: "Create, Update or Delete an Internet Time Rule",
       description:
-        "Create, change or delete an internet time rule (parental control). A rule is an ALLOWED online window for one device on chosen weekdays: once a device has rules, it is cut off outside all of its windows. Times are HH:mm in 15-minute steps; an end before the start runs past midnight. get_access_control lists the rules and their ids.",
+        "Create or update a single-device internet time rule (parental control). Delete removes the whole rule by ID for all devices listed, including shared rules. A rule is an ALLOWED online window on chosen weekdays: once a device has rules, it is cut off outside all of its windows. Times are HH:mm in 15-minute steps; an end before the start runs past midnight. get_access_control lists the rules and their ids.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       properties: {
         action: { type: "string", enum: ["create", "update", "delete"], description: "'create' a rule, 'update' or 'delete' the one with id." },
