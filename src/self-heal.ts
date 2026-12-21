@@ -335,10 +335,10 @@ export class WanSelfHeal {
 
   /** All active watches share one router. An explicit change disarms the old ones
    * before a new action can inherit settings read from a different device. */
-  #bindChange(): void {
+  #bindChange(replacingLock = false): void {
     const next = this.#target(this.monitor.getCachedTelemetry(), false);
     const stored = this.scheduler.stateStore.getState().selfHealTarget;
-    if (stored && differentTarget(stored, next)) this.#onAnotherRouter();
+    if (stored && differentTarget(stored, next)) this.#retireTarget(replacingLock);
     const previous = this.scheduler.stateStore.getState().selfHealTarget;
     if (!previous || (!previous.hardware && next.hardware) || (!previous.model && next.model)) this.#saveTarget({ ...previous, ...next });
   }
@@ -377,7 +377,7 @@ export class WanSelfHeal {
    */
   guardExperimentalLock(change: ExperimentalLockChange): void {
     if (change.lock.mode === "unlocked") return;
-    this.#bindChange();
+    this.#bindChange(true);
     const appliedMs = Date.parse(change.lock.updatedAtIso);
     const at = Number.isFinite(appliedMs) ? appliedMs : this.#now();
     const kind = change.cell ? ("cell" as const) : ("band" as const);
@@ -584,7 +584,7 @@ export class WanSelfHeal {
     if (lock.mode === "unlocked") {
       this.#setWatch(null);
     } else if (event.action === "lock_band" || event.action === "lock_cell") {
-      this.#bindChange();
+      this.#bindChange(true);
       if (this.lockRollbackAfterMs <= 0) return;
       // An experimental lock's watch still open keeps its saved setting: the experimental lock that follows carries it on
       if (this.#lockWatch !== null && this.#lockWatch.minWindowMs > 0) return;
@@ -760,10 +760,21 @@ export class WanSelfHeal {
    * the address reports another model): every open watch ends without a write. What a watch would
    * put back was read on the earlier router, and is not this one's to be given.
    */
-  readonly #onAnotherRouter = (): void => {
+  readonly #onAnotherRouter = (): void => this.#retireTarget(false);
+
+  #retireTarget(replacingLock: boolean): void {
     this.#manualOnline = null;
     this.#decisionVersion += 1;
     this.#downSinceMs = null;
+    // A lock applied with rollback turned off has no watch yet. After switching
+    // routers it must stay retired even if the owner turns rollback on or restarts.
+    // A new lock that revealed the switch already belongs to the new router.
+    if (!this.#lockWatch && !replacingLock) {
+      const current = this.controls.getPersistedLockState();
+      if (current.mode !== "unlocked") {
+        this.scheduler.stateStore.update({ selfHealLockWatch: { lockUpdatedAtIso: current.updatedAtIso, settled: true } });
+      }
+    }
     this.#saveTarget(null);
     this.#statusSeen = false;
     this.#statuslessSinceMs = null;
@@ -774,7 +785,7 @@ export class WanSelfHeal {
     for (const watch of links) this.#endLinkWatch(watch);
     this.#log("[self-heal] the connection points at another router; the changes watched on the earlier one are not put back");
     this.#raise("warning", "ROLLBACK_WATCH_ENDED", "alerts.rollback_watch_ended");
-  };
+  }
 
   /** End `watch` if it is still the open one: a newer lock may have replaced it while a rollback waited. */
   #endWatch(watch: LockWatch): void {

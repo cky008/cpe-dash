@@ -155,8 +155,14 @@ export class CpeMonitor extends EventEmitter {
     });
     for (const event of ["connection:changed", "device:changed"]) {
       this.scheduler.on(event, () => {
+        // An identification or a write may precede the new router's first poll.
+        // None of them can use the previous router's identity, settings or devices.
         this.timeseries.journal.resetContinuity();
-        this.stateStore.update({ latestAccessControl: null });
+        this.#cellular = null;
+        this.#telemetryReadAtMs = null;
+        this.stateStore.update({
+          latestTelemetry: null, latestTopology: null, latestNeighbors: null, latestSettings: null, latestAccessControl: null,
+        });
       });
     }
     // A write (applied, refused or failed) or another router can change what is reported: the next refresh asked for reads it

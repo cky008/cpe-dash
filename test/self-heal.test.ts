@@ -95,7 +95,7 @@ function fixture(opts: { lockMin?: number; reconnectMin?: number; lock?: Persist
     scheduler: base.core.scheduler,
     monitor: base.core.monitor,
     controls,
-    lockRollbackAfterMs: (opts.lockMin ?? 0) * MIN,
+    lockRollbackAfterMs: () => (opts.lockMin ?? 0) * MIN,
     reconnectAfterMs: (opts.reconnectMin ?? 0) * MIN,
     now: () => clock,
     log: (line) => logs.push(line),
@@ -1401,6 +1401,75 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
       for (const fx of later) await fx.cleanup();
       await earlier.cleanup();
     }
+  });
+
+  it("keeps a dormant lock on its own router when rollback is enabled later, including across restart", async () => {
+    for (const change of ["connection:changed", "device:changed", null]) {
+      const settings = { lockMin: 0 };
+      const first = fixture(settings);
+      let next: ReturnType<typeof fixture> | undefined;
+      try {
+        first.heal.start();
+        first.lockAt(0, "lock_cell");
+        if (change) first.core.scheduler.emit(change, {});
+        await first.core.scheduler.stateStore.flushAsync();
+        settings.lockMin = 3;
+        first.setClock(T0 + MIN);
+        first.heal.reconfigure();
+        assert.equal(first.heal.lockDeadlineMs, change ? null : T0 + 3 * MIN);
+        await first.heal.stop();
+        next = fixture({ lockMin: 3, lock: bandLock(T0), stateFile: first.core.scheduler.stateStore.filePath });
+        next.setClock(T0 + 2 * MIN);
+        next.heal.start();
+        await next.at(3.1, "902");
+        assert.equal(next.calls.rollback, change ? 0 : 1);
+      } finally {
+        await next?.heal.stop();
+        await next?.cleanup();
+        await first.heal.stop();
+        await first.cleanup();
+      }
+    }
+  });
+
+  it("clears device snapshots when switching routers, even within the same brand", async () => {
+    const { core, cleanup } = createCore();
+    try {
+      const m = core.monitor;
+      assert.ok(await m.refreshTelemetry());
+      assert.ok(await m.refreshNeighbors());
+      assert.ok(await m.refreshTopology());
+      assert.ok(await m.refreshSettings());
+      assert.ok(await m.refreshAccessControl());
+      await core.scheduler.applyConnection({ url: "http://192.168.2.1", family: "huawei", username: "admin", password: "example" });
+      assert.deepEqual([m.getCachedNeighbors(), m.getCachedSettings(), m.getCachedTopology(), m.getCachedAccessControl(), m.getCachedTelemetry()],
+        [null, null, null, null, null]);
+    } finally { await cleanup(); }
+  });
+
+  it("does not bind a new lock to telemetry cached before the connection changed", async () => {
+    const fx = fixture({});
+    const snap = (at: number, imei: string) => {
+      const s = sample(at, "902");
+      return { ...s, device: { ...s.device, deviceName: "H155-381", imei } };
+    };
+    try {
+      const { scheduler, monitor } = fx.core;
+      fx.heal.start();
+      scheduler.noteRouterModel("H155-381", null);
+      scheduler.stateStore.update({ latestTelemetry: snap(T0 - MIN, "mock-radio-one") });
+      await scheduler.applyConnection({ url: "http://192.168.2.1", family: "huawei", username: "admin", password: "example" });
+      scheduler.noteRouterModel("H155-381", null);
+      const lock = bandLock(T0);
+      fx.setLock(lock);
+      fx.heal.guardExperimentalLock({ lock, saved: { lteMask: "4" } });
+      for (const min of [1, 2, 3]) {
+        fx.setClock(T0 + min * MIN);
+        await fx.heal.ingestTelemetry(snap(T0 + min * MIN, "mock-radio-two"));
+      }
+      assert.deepEqual(fx.restoreArgs, [{ lteMask: "4" }]);
+      assert.equal(monitor.getCachedTelemetry(), null, "the monitor awaits its own first reading of the new router");
+    } finally { await fx.heal.stop(); await fx.cleanup(); }
   });
 
   it("never restores another modem's mask after restart, even if identification ran before the first poll", async () => {
