@@ -33,7 +33,7 @@ cpe-dash/
 │   ├── router-status.ts    # 零依赖：路由器状态（电池、SIM 卡、飞行模式、漫游、路由器自己的负载与运行时间、固件更新、Wi-Fi 开关、按名字分开的温度传感器）的类型与共用规则（电量低、SIM 卡锁住）；各品牌的后端填同一个形状，路由器没报告的留 `null`；守护进程、控制台与在线演示共用
 │   ├── scheduler.ts        # MutexSessionScheduler：唯一的会话调度器（优先级队列、避让、熔断、写闸门）；拿到的是连接设置（地址、账号、密码、请求怎样发出）加品牌，当前连接（品牌的 RouterDriver、会话客户端、打开 RouterSession 的方式）由 drivers/connection.ts 按品牌建出；同品牌改凭据或地址在原连接上更新，换品牌在队列里换一个连接；所有品牌只有一条读路径（read）与一条写路径（control、refuse）
 │   ├── connection-pause.ts # 零依赖：暂停连接（「设置 → 路由器」）的上限、可选时长、状态与存盘记录的形状和校验；暂停本身在调度器里：到期前不开任何会话、不发任何请求（守护进程、控制台与在线演示共用）
-│   ├── year-report.ts · year-usage.ts · year-stats.ts · year-archive.ts # 年终总结只读本机已观测到的数字。按守护进程本地日期从当年 1 月 1 日算到生成一刻。加密快照独立保存在 year-reports.json（version 1），未经单独确认不删除旧报告。按 MAC 归并在线时长，报告不留 MAC，设备名和小区组合需要脱敏。
+│   ├── year-report.ts · year-usage.ts · year-stats.ts · year-archive.ts # 年终总结只读本机已观测到的数字。按守护进程本地日期从 1 月 1 日算到生成一刻。补存上一年时截至 12 月 31 日末，只用保存时尚未过期的记录，另记实际生成时间。加密快照独立保存在 year-reports.json（version 1），未经单独确认不删除旧报告。按 MAC 归并在线时长，报告不留 MAC，设备名和小区组合需要脱敏。
 │   ├── http-history.ts     # 历史设置只给登录的控制台。缩短保留期或清除某类历史时，先预览影响条数，再由同一会话另行确认同一组改动。加密索引发布成功后内存才切换。
 │   ├── cpe-monitor.ts      # 读侧（只面向 RouterBackend）：后台轮询、单飞刷新、快照缓存与时序写入；启动后识别路由器一次（当时连不上则在第一次读成功后补上；不进入轮询）
 │   ├── cpe-controls.ts     # 写侧：锁频锁站、解锁、自动回滚、重启、重拨、移动数据、路由器开关、Wi-Fi、天线、访问控制与蜂窝设置，全部经 RouterBackend（不分品牌，入队前校验）

@@ -112,14 +112,20 @@ export class YearArchive {
     this.#rotationPending = false;
   }
 
-  capture(source: ReportSource, at?: number): Promise<ReportRef> {
+  capture(source: ReportSource, at?: number, year?: number): Promise<ReportRef> {
     return this.#queue(async () => {
       if (this.#entries.length >= this.limit) throw full();
       const now = at ?? Date.now();
+      const currentYear = new Date(now).getFullYear();
+      if (year !== undefined && year !== currentYear && year !== currentYear - 1) {
+        throw new CpeControlValidationError("Choose this year or last year.");
+      }
+      // Retention is evaluated today, even when the report stops on December 31.
+      const through = year === currentYear - 1 ? new Date(currentYear, 0, 1).getTime() - 1 : now;
       const { journal, policy } = source.timeseries;
       const report = buildYearReport({
-        days: journal.days(now), hours: journal.hours(now), current: source.getCachedTelemetry(),
-        now, policy, since: since(this.#file),
+        days: journal.days(now), hours: journal.hours(now), current: through === now ? source.getCachedTelemetry() : null,
+        now: through, generatedAtMs: now, policy, since: since(this.#file),
       });
       if (!validReport(report)) throw damaged();
       const ref = { id: crypto.randomBytes(16).toString("hex"), year: report.year, generatedAtMs: now };

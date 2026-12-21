@@ -105,7 +105,7 @@ export function yearPage(
     attrs: { "aria-pressed": String(reveal) }, on: { click: toggle } }, icon(reveal ? "eye-off" : "eye"), t(reveal ? "hide" : "show"));
   const peak = () => stat(t("peak"), d?.peak, d?.at ? time(d.at) : null);
   const measured = (title: string, values: Usage) => stat(title, bytes(values.bytes), duration(values.measuredMs));
-  const together = () => stat(t("together"), f?.since ? duration(r.generatedAtMs - f.since) : DASH,
+  const together = () => stat(t("together"), f?.since ? duration((r.throughMs ?? r.generatedAtMs) - f.since) : DASH,
     f?.since ? t("since", { day: new Date(f.since).toLocaleDateString(locale) }) : null);
 
   if (chapter === "overview") {

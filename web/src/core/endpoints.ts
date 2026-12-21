@@ -208,7 +208,9 @@ export function createEndpoints(api: ApiClient) {
       return api.post<AccessScheduleResponse>("/api/console/access-schedules", { ...fields, confirm: true });
     },
     yearReports: (id?: string) => call<YearReportResponse>("yearReports", id ? { query: `id=${encodeURIComponent(id)}` } : undefined),
-    createYearReport: () => api.post<YearReportSaved>("/api/console/year-reports", { action: "create", confirm: true }),
+    createYearReport: (year?: number) => api.post<YearReportSaved>("/api/console/year-reports", {
+      action: "create", confirm: true, ...(year === undefined ? {} : { year }),
+    }),
     deleteYearReport: (id: string) => api.post<{ ok: true }>("/api/console/year-reports", { action: "delete", id, confirm: true }),
     timeseries: (query: string, options?: RequestOptions) => call<TimeSeriesEndpointResponse>("timeseries", { query, options }),
     neighbors: () => call<NeighborsEndpointResponse>("neighbors"),

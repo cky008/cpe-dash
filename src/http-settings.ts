@@ -333,8 +333,10 @@ export class SettingsHttpRoutes {
         const body = await ctx.readJsonBody();
         const { action, confirm, ...rest } = body;
         if (confirm !== true) throw new CpeControlValidationError("Confirm saving or deleting this year report.");
-        if (action === "create" && !Object.keys(rest).length) {
-          const saved = await archive.capture(monitor);
+        if (action === "create" && Object.keys(rest).every(key => key === "year")) {
+          const year = rest["year"];
+          if (year !== undefined && typeof year !== "number") throw new CpeControlValidationError("Choose a calendar year.");
+          const saved = await archive.capture(monitor, undefined, year);
           audit?.record({ action: "year-report.create", outcome: "applied", actor: CONSOLE });
           ctx.sendJson(200, { ok: true, saved });
         } else if (action === "delete" && Object.keys(rest).length === 1) {

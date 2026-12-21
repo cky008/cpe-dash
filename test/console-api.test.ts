@@ -972,6 +972,28 @@ describe("console-owned access schedules", () => {
 describe("year reports in the console, REST and MCP", () => {
   const write = "/api/console/year-reports", read = "/api/year-reports";
   const token = "legacy_full_token";
+  it("accepts a confirmed numeric report year only on creation and keeps the selected calendar year", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const year = new Date().getFullYear() - 1;
+      const create = { action: "create", confirm: true, year };
+      for (const patch of [{ year: String(year) }, { year: null }, { year: false }, { year: year - 1 },
+        { year: year + 2 }, { year: year + 0.1 }, { id: "fake" }, { confirm: false }]) {
+        assert.equal((await fx.post(write, { ...create, ...patch }, cookie)).status, 400);
+      }
+      const res = await fx.post(write, create, cookie);
+      assert.equal(res.status, 200);
+      const { saved } = await res.json() as { saved: { id: string; year: number } };
+      assert.equal(saved.year, year);
+      assert.equal((await fx.post(write, { ...create, action: "delete", id: saved.id }, cookie)).status, 400);
+      const result = await (await fx.get(read + "?id=" + saved.id, { cookie })).json() as YearReportResponse;
+      assert.equal(result.report?.through, `${year}-12-31`);
+      assert.equal(result.reports.length, 1);
+      assert.deepEqual(fx.cpe.stats.requests, []);
+    } finally { await fx.cleanup(); }
+  });
+
   for (const redact of [true, false]) it(`saves and deletes only in the console, reads frozen snapshots without a router session and respects redaction (${redact})`, async () => {
     const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token, REDACT_SENSITIVE_IN_API: String(redact) });
     try {

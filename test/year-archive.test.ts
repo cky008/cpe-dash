@@ -33,6 +33,39 @@ function fixture(demo = false) {
 }
 
 describe("frozen local year reports", () => {
+  it("freezes the preceding local year in January without borrowing this year's readings or timestamps", async () => {
+    const { archive, monitor, timeseries, open } = fixture();
+    const start = new Date(2027, 0, 1).getTime(), at = start + 600_000;
+    timeseries.journal.event("received", start - 100, 4);
+    timeseries.journal.event("received", start + 100, 9);
+    const latest = { ...monitor.getCachedTelemetry(), capturedAtMs: start + 100 };
+    const source = { timeseries, getCachedTelemetry: () => latest };
+    const ref = await archive.capture(source, at, 2026);
+    const current = await archive.capture(source, at + 1000);
+    assert.equal(ref.year, 2026);
+    assert.equal(ref.generatedAtMs, at);
+    assert.equal(current.year, 2027);
+    const stored = open();
+    stored.load();
+    const prior = stored.get(ref.id)!;
+    assert.equal(prior.generatedAtMs, at);
+    assert.equal(prior.through, "2026-12-31");
+    assert.equal(prior.throughMs, start - 1);
+    assert.equal(prior.fromMs, new Date(2026, 0, 1).getTime());
+    assert.equal(prior.messages?.received, 4);
+    assert.equal(prior.devices?.top[0]?.name, "Example desk");
+    assert.equal(prior.traffic, null);
+    assert.equal(stored.get(current.id)?.messages?.received, 9);
+    assert.ok(stored.get(current.id)?.traffic?.current);
+  });
+
+  it("refuses an older or future report year before reading the journal or adding an archive entry", async () => {
+    const { archive, monitor, now } = fixture();
+    for (const year of [2024, 2027, 2025.5, NaN]) await assert.rejects(archive.capture(monitor, now, year), /year/i);
+    assert.deepEqual(archive.list(), []);
+    assert.equal((await archive.capture(monitor, now, 2026)).year, 2026);
+  });
+
   it("removes embedded MAC addresses from names before freezing the yearly device list", async () => {
     const { archive, monitor, timeseries, open, now } = fixture();
     const names = ["Example-02005E100001", "Lab_02:00:5e:10:00:02", "Test-02-00-5E-10-00-03", "Desk 0200.5e10.0004", "Cam-0200-5E10-0005", "Lab_0200_5e10_0006", "Server 0200:5e10:0007"];

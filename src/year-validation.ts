@@ -33,6 +33,7 @@ function validTraffic(t: NonNullable<YearReport["traffic"]>, inside: (d: string)
  * current host may be in a different zone, including on the other side of midnight. */
 export function validReport(r: YearReport): boolean {
   if (!record(r) || !count(r.generatedAtMs) || !Number.isSafeInteger(r.fromMs) || r.fromMs > r.generatedAtMs ||
+    (r.throughMs !== undefined && (!count(r.throughMs) || r.throughMs < r.fromMs || r.throughMs > r.generatedAtMs)) ||
     !count(r.year) || !validDate(r.through) || r.through.slice(0, 4) !== String(r.year) ||
     !record(r.enabled) || !record(r.coverage) || typeof r.truncated !== "boolean") return false;
   const inside = (date: string) => validDate(date) && date.startsWith(`${r.year}-`) && date <= r.through;

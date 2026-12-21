@@ -8,8 +8,10 @@ interface YearInput {
   days: HistoryDay[];
   hours: HistoryPeriod[];
   policy: HistoryPolicy;
-  /** Time of generation. Only a snapshot made in this year belongs here. */
+  /** Inclusive end of the observation period in the daemon's local calendar. */
   now: number;
+  /** A closed year may be saved after midnight on January 1. */
+  generatedAtMs?: number;
   /** Birth time of the local data directory, when the file system reports one. */
   since: number | null;
   current: GlobalTelemetrySnapshot | null;
@@ -155,7 +157,7 @@ const recorded = (d: HistoryDay, key: HistoryCategory) => d[key] || (key === "tr
 
 /** Build once, only from observed periods and the switches in force now. No router requests,
  * no extrapolation and no references back into a journal still being updated by the poller. */
-export function buildYearReport({ days, hours, now, since, policy, current }: YearInput) {
+export function buildYearReport({ days, hours, now, generatedAtMs = now, since, policy, current }: YearInput) {
   const date = new Date(now);
   const year = date.getFullYear();
   const fromMs = new Date(year, 0, 1).getTime();
@@ -180,7 +182,7 @@ export function buildYearReport({ days, hours, now, since, policy, current }: Ye
   if (current && (current.capturedAtMs < fromMs || current.capturedAtMs > now)) current = null;
   const { router, limited } = coverage.router ? health(days) : { router: null, limited: false };
   return {
-    year, fromMs, generatedAtMs: now, through: end, firstDay, enabled, coverage,
+    year, fromMs, generatedAtMs, ...(generatedAtMs === now ? {} : { throughMs: now }), through: end, firstDay, enabled, coverage,
     truncated: limited || days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
     traffic: enabled.traffic ? yearUsage(days, hours, now, current, enabled.signal) : null,
     signal: coverage.signal ? signal(days) : null,
