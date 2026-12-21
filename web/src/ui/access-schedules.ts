@@ -1,4 +1,5 @@
-import type { AccessScheduleResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
+import { accessHosts } from "../../../src/access-state.ts";
+import type { AccessScheduleResponse } from "../../../src/api-contract.ts";
 import { cleanDeviceName, findTimeRuleConflicts, normalizeMac } from "../../../src/access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledList, nativeWindow, ownsAccess } from "../../../src/access-schedule.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
@@ -121,10 +122,10 @@ export function openSchedules(ctx: AppContext): void {
     const { scheduler, topology, accessControl: ac, accessGuard: guard } = ctx.store.state;
     const a = ctx.words.access;
     if (!ac || !topology || !guard) return h("p", { class: "text-sm muted" }, t("missing"));
-    const hosts = new Map<string, TerminalHostEntry>();
+    const hosts = accessHosts(topology.hosts);
     for (const host of topology.hosts) {
       const address = normalizeMac(host.macAddress);
-      if (address && !host.isLocalDevice && address !== guard.daemonHostMac && address !== guard.requesterMac) hosts.set(address, host);
+      if (address && (host.isLocalDevice || address === guard.daemonHostMac || address === guard.requesterMac)) hosts.delete(address);
     }
     const target = hosts.get(mac);
     if (!target) mac = "";

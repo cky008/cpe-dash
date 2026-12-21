@@ -141,6 +141,8 @@ export function parseTimeRules(xml: string): TimeRulesState {
     const id = leaf(row, "ID")?.trim();
     const enabled = leaf(row, "Enable");
     const weekMask = leaf(row, "WeekEnable") ?? "";
+    const mode = leaf(row, "TimeMode");
+    if (row?.has("TimeMode") && mode !== "1" && !(mode === "0" && weekMask === "1111111")) return unreadable;
     const startTime = leaf(row, "StartTime") ?? "";
     const endTime = leaf(row, "EndTime") ?? "";
     const time = /^(?:[01]?\d|2[0-3]):[0-5]\d$/;

@@ -260,13 +260,14 @@ export async function applyWifiAccessChange(
   return { wifiMacFilter: versionedLan(session, "access/wifi", after), ...(!complete ? { wifiUnavailable: true } : {}), plan, verified: applied };
 }
 
-function sameRule(rule: TimeRule, write: TimeRuleWrite): boolean {
+function sameRule(rule: TimeRule, write: Omit<TimeRule, "id">): boolean {
+  const members = new Set(write.devices.map(d => d.macAddress));
   return (
     rule.enabled === write.enabled &&
     rule.weekMask === write.weekMask &&
     rule.startTime === write.startTime &&
     rule.endTime === write.endTime &&
-    rule.devices.map((d) => d.macAddress).join(",") === write.devices.map((d) => d.macAddress).join(",")
+    rule.devices.length === members.size && rule.devices.every(d => members.has(d.macAddress))
   );
 }
 
@@ -293,13 +294,18 @@ export async function applyTimeRuleChange(
   const afterXml = await readBackOrNull(session, TIME_RULES, check);
   if (afterXml === null) return { ...current, verified: false };
   const after = parseTimeRules(afterXml);
-  const known = new Set(current.rules.map((r) => r.id));
-  const applied = after.supported && (
-    write.action === "delete"
-      ? !after.rules.some((r) => r.id === write.id)
-      : write.action === "update"
-        ? after.rules.some((r) => r.id === write.id && sameRule(r, write))
-        : after.rules.some((r) => !known.has(r.id) && sameRule(r, write)));
+  // ID order and the order of devices within a rule are immaterial.
+  // Removing the unchanged rows must leave exactly the requested edit.
+  const remaining = new Map(after.rules.map(r => [r.id, r]));
+  const intact = current.rules.every(old => {
+    if (old.id === write.id) return true;
+    const kept = remaining.get(old.id);
+    remaining.delete(old.id);
+    return kept && sameRule(kept, old);
+  });
+  const [changed] = remaining.values();
+  const applied = after.supported && intact && (write.action === "delete" ? remaining.size === 0 :
+    remaining.size === 1 && !!changed && (write.action === "create" || changed.id === write.id) && sameRule(changed, write));
   if (check) settleCheck(check, applied);
   else if (!applied) {
     throw new Error(`The router acknowledged the internet time rule ${write.action} but did not apply it (read-back differs)`);

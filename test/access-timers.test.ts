@@ -48,7 +48,7 @@ function setup() {
     { MACAddress: author, IPAddress: client, Active: true, InterfaceType: "Ethernet" },
     { MACAddress: target, IPAddress: "192.168.8.30", Active: true, HostName: "Example", InterfaceType: "Wireless", Frequency: "5GHz" },
   ]), { sanitize: false });
-  const rig = { at: at(5, 21), available: true, reachable: true, key: "a".repeat(64), verified: true, crash: false, reads: 0 };
+  const rig = { at: at(5, 21), available: true, reachable: true, key: "a".repeat(64), verified: true, ignored: false, crash: false, reads: 0 };
   const writes: string[] = [], alerts: string[] = [];
   const options: AccessTimersOptions = {
     stateStore, now: () => rig.at, connection: () => rig.reachable ? { key: rig.key, available: rig.available } : null,
@@ -63,6 +63,7 @@ function setup() {
       const saved = stateStore.getState().accessTimers.jobs.find(j => j.macAddress === change.macAddress && j.issue !== "connection")!;
       assert.equal(saved.pending, true);
       writes.push(layer + "/" + change.kind);
+      if (rig.ignored) return { changed: true, verified: false };
       if (layer === "firewall") {
         const f = ac.firewallMacFilter!;
         Object.assign(f, planFirewallChange(f, change, guard));
@@ -111,6 +112,36 @@ describe("access schedules in encrypted state", () => {
     assert.equal(ac.firewallMacFilter!.entries.length, 1);
     assert.deepEqual(load().getState().accessTimers.jobs, []);
     assert.deepEqual(rebooted.list(), []);
+  });
+
+  it("uses the current access medium for schedules regardless of the order of stale host rows", async () => {
+    for (const reverse of [true, false]) {
+      for (const current of ["wifi", "wired", "both", "offline"]) {
+        const { create, writes, service, ac, hosts } = setup();
+        const wifi = hosts.find(h => h.macAddress === target)!;
+        wifi.active = current === "wifi" || current === "both";
+        const wired = { ...wifi, active: current === "wired" || current === "both", displayName: "Wired", medium: "LAN_1000M" as const };
+        if (reverse) hosts.unshift(wired);
+        else hosts.push(wired);
+        const plan = { ...pause, layer: "wifi" as const };
+        if (current === "wired" || current === "both") {
+          await assert.rejects(create(plan));
+          ac.wifiMacFilter.policy = "allow";
+          if (current === "wired") {
+            await create();
+            assert.deepEqual(writes, ["firewall/block"]);
+            assert.equal(service.list()[0]?.name, "Wired");
+          } else {
+            await assert.rejects(create());
+            assert.deepEqual(writes, []);
+          }
+        } else {
+          await create(plan);
+          assert.deepEqual(writes, ["wifi/block"]);
+          assert.equal(service.list()[0]?.name, "Example");
+        }
+      }
+    }
   });
 
   it("gives a temporary exception to a blocked entry and restores its exact Wi-Fi name", async () => {
@@ -247,6 +278,35 @@ describe("access schedules in encrypted state", () => {
       assert.deepEqual(service.list(), []);
     }
   });
+
+  for (const outcome of ["unchanged", "restored", "protected", "changed"] as const) {
+    it(`requires a new owner confirmation after an unverified expiry and rechecks the ${outcome} row`, async () => {
+      const { rig, create, service, writes, ac } = setup();
+      const f = ac.firewallMacFilter!;
+      f.entries.push({ macAddress: target, active: true });
+      await create({ ...pause, timing: { kind: "grant", minutes: 1 } });
+      rig.ignored = true;
+      rig.at += 2 * minute;
+      await service.tick();
+      const job = service.list()[0]!;
+      assert.deepEqual([job.applied, job.issue, job.pending], [true, "unverified", true]);
+      rig.ignored = false;
+      rig.at += 10 * minute;
+      await service.tick();
+      assert.deepEqual(writes, ["firewall/unblock", "firewall/block"]);
+      if (outcome === "restored") f.entries.push({ macAddress: target, active: true });
+      if (outcome === "changed") f.policy = "allow";
+      await service.change({ action: "cancel", id: job.id }, outcome === "protected" ? "192.168.8.30" : client);
+      if (outcome === "changed" || outcome === "protected") {
+        assert.equal(service.list()[0]?.issue, outcome === "protected" ? "protected" : "conflict");
+        assert.equal(writes.length, 2);
+      } else {
+        assert.deepEqual(service.list(), []);
+        assert.deepEqual(f.entries, [{ macAddress: target, active: true }]);
+        assert.equal(writes.length, outcome === "restored" ? 2 : 3);
+      }
+    });
+  }
 
   it("recovers a crash between a durable reservation and confirmation by reading first", async () => {
     const { rig, options, create, service, writes, load } = setup();

@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import net from "node:net";
 import { type AccessControlSnapshot, type ListPosition, type ScheduledWrite, accessGuardFromHosts } from "./access-control.ts";
-import { completeAccessGuard, cleanDeviceName, normalizeMac, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
+import { accessHosts } from "./access-state.ts";
+import { completeAccessGuard, cleanDeviceName, planFirewallChange, planWifiAccessChange } from "./access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessPlanChange, checkScheduledList, invalidSchedule, temporaryActive } from "./access-schedule.ts";
 import { type AccessTimerState, type AccessTimerView, type SavedAccessTimer, type TimerIssue, MAX_ACCESS_STARTS, MAX_ACCESS_TIMERS, ownsAccess, restoreSlots } from "./access-timer-state.ts";
 import type { TerminalHostEntry } from "./cpe-domain.ts";
@@ -42,8 +43,8 @@ function guardFor(hosts: readonly TerminalHostEntry[], plan: AccessPlan, request
   const guard = accessGuardFromHosts(hosts, requesterIp, extraPeer);
   if (!completeAccessGuard(guard) ||
       guard.protectedDevices.some(d => d.macAddress === plan.macAddress)) invalidSchedule("Cannot protect the host and requester for this schedule");
-  const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
-  if (plan.layer === "wifi" && target.some(h => h.active && !h.medium.startsWith("WIFI_"))) {
+  const target = accessHosts(hosts).get(plan.macAddress);
+  if (plan.layer === "wifi" && target?.active && !target.medium.startsWith("WIFI_")) {
     invalidSchedule("A Wi-Fi schedule needs a wireless device");
   }
   return { guard, target };
@@ -115,8 +116,10 @@ export class AccessTimers {
       if (!job) invalidSchedule("Refresh the saved schedules");
       if (change.action === "forget" || (!job.pending && !job.applied)) return this.#remove(job.id);
       if (job.issue === "connection") invalidSchedule("This schedule belongs to another router");
-      // A cancellation remains due through downtime. A failed write is never silently repeated.
-      const ending = { ...job, issue: null, ending: true, endingPeer: requesterIp };
+      // Only a new explicit cancellation authorizes one new attempt at an
+      // uncertain restore. The original edit must have been confirmed. Read
+      // the live row again: if already restored, no new command is due.
+      const ending = { ...job, pending: job.pending && !job.applied, issue: null, ending: true, endingPeer: requesterIp };
       await this.#put(ending);
       await this.#step(ending);
     });
@@ -137,9 +140,8 @@ export class AccessTimers {
     if (!ac || !hosts || generation !== this.#generation || this.#opts.connection(plan.layer)?.key !== connection.key) {
       invalidSchedule("Refresh the current router and its devices");
     }
-    const { guard, target } = guardFor(hosts, plan, requesterIp);
+    const { guard, target: host } = guardFor(hosts, plan, requesterIp);
     const current = checkScheduledList(ac, plan, hosts);
-    const host = target[0];
     if (!host || (plan.layer === "wifi" && !host.medium.startsWith("WIFI_"))) invalidSchedule("Choose a device shown by this router");
     if (current.blocked !== (plan.timing.kind === "grant")) invalidSchedule("Check whether this device is already restricted");
     if (current.name !== cleanDeviceName(current.name)) invalidSchedule("Check the Wi-Fi label before scheduling access");

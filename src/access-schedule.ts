@@ -104,7 +104,7 @@ export function firewallPosition(list: FirewallView, { macAddress, policy }: Sch
 }
 
 export function checkScheduledList(
-  ac: AccessControlSnapshot, plan: AccessPlan, hosts: readonly { macAddress: string; medium: string }[] = [],
+  ac: AccessControlSnapshot, plan: AccessPlan, hosts: readonly { macAddress: string; medium: string; active?: boolean }[] = [],
   restoring = false,
 ): ListPosition {
   const { timeRules: rules, firewallMacFilter: fw, wifiMacFilter: wifi } = ac;
@@ -123,7 +123,8 @@ export function checkScheduledList(
     return wifiPosition(wifi, plan);
   }
   const target = hosts.filter(h => normalizeMac(h.macAddress) === plan.macAddress);
-  const wired = target.length > 0 && target.every(h => h.medium.startsWith("LAN_"));
+  const online = target.filter(h => h.active);
+  const wired = target.length > 0 && (online.length ? online : target).every(h => h.medium.startsWith("LAN_"));
   if (!fw || (!restoring && !wired && (ac.wifiUnavailable || isDeviceBlocked(wifi, plan.macAddress)))) invalidSchedule("Check the firewall and Wi-Fi restriction first");
   return firewallPosition(fw, plan);
 }

@@ -186,6 +186,34 @@ describe("guarding scheduled writes at the last router read", () => {
     assert.match(writes("/api/timerule/timerule")[0]!, /<StartTime>07:00/);
   });
 
+  for (const action of ["create", "delete", "update"] as const) {
+    it(`verifies every native rule after ${action}, including the effective week and the untouched devices`, async () => {
+      const row = (id: string, mac: string, start = "07:00", mode = "1") =>
+        `<TimeControlRule><ID>${id}</ID><Enable>1</Enable><TimeMode>${mode}</TimeMode><WeekEnable>1111100</WeekEnable><StartTime>${start}</StartTime><EndTime>20:00</EndTime><DevicesMACs><DevicesMAC>${mac}</DevicesMAC></DevicesMACs></TimeControlRule>`;
+      const kept = row("2", TABLET);
+      const old = action === "create" ? "" : row("1", PHONE);
+      const input = { name: "", macAddress: PHONE, weekMask: "1111100", startTime: "08:00", endTime: "20:00" };
+      for (const result of ["lost", "changed", "extra", "mode", "reordered"]) {
+        let written = false;
+        const { run } = setup((path, method) => {
+          if (path !== "/api/timerule/timerule") return;
+          if (method === "POST") { written = true; return { body: "<response>OK</response>" }; }
+          const target = action === "delete" ? "" : row("1", PHONE, "08:00");
+          const rest = result === "lost" ? "" : result === "changed" ? row("2", TABLET, "06:00") :
+            result === "mode" ? row("2", TABLET, "07:00", "0") : result === "extra" ? kept + row("3", LAPTOP) : kept;
+          const rows = written ? rest + target : old + kept;
+          return { body: `<response><TimeRuleMaxNum>16</TimeRuleMaxNum><TimeControlRules>${rows}</TimeControlRules></response>` };
+        });
+        const check = newWriteCheck();
+        const response = await run(s => applyTimeRuleChange(s, action === "create" ? { kind: action, rule: input } :
+          action === "delete" ? { kind: action, id: "1" } : { kind: action, id: "1", rule: input }, ctx, check));
+        assert.equal(response.verified, result === "reordered", result);
+        assert.equal(check.readback, result === "reordered" ? "match" : "mismatch", result);
+        assert.equal(check.endpoints.length, 1);
+      }
+    });
+  }
+
   it("requires a complete native table before confirming a deletion", async () => {
     let posts = 0;
     const { run } = setup((p, m) => {

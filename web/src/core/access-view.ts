@@ -1,3 +1,4 @@
+import { accessHosts } from "../../../src/access-state.ts";
 import { type AccessGuard, type ProtectedDevice, normalizeMac } from "../../../src/access-plan.ts";
 import type { AccessGuardInfo, TerminalHostEntry, TimeRule } from "../../../src/api-contract.ts";
 import type { Locale } from "./i18n.ts";
@@ -66,7 +67,7 @@ export function hostLink(host: TerminalHostEntry): HostLink {
 /** The devices "Choose from connected devices" offers for the Wi-Fi list: Wi-Fi devices not on it yet. */
 export function wifiListCandidates(hosts: ReadonlyArray<TerminalHostEntry>, listed: ReadonlyArray<string>): TerminalHostEntry[] {
   const onList = new Set(listed.map((mac) => normalizeMac(mac) ?? mac));
-  return hosts.filter((x) => {
+  return [...accessHosts(hosts).values()].filter((x) => {
     const link = hostLink(x);
     return (link === "wifi" || link === "mesh-wifi") && !onList.has(normalizeMac(x.macAddress) ?? x.macAddress);
   });
@@ -79,7 +80,7 @@ export function wifiListCandidates(hosts: ReadonlyArray<TerminalHostEntry>, list
 export function wifiListNote(hosts: ReadonlyArray<TerminalHostEntry>, mac: string): "wired" | "mesh" | null {
   const wanted = normalizeMac(mac);
   if (!wanted) return null;
-  const host = hosts.find((x) => normalizeMac(x.macAddress) === wanted);
+  const host = accessHosts(hosts).get(wanted);
   const link = host ? hostLink(host) : null;
   return link === "wired" ? "wired" : link === "mesh-wifi" ? "mesh" : null;
 }
@@ -90,8 +91,8 @@ export function previewGuard(info: AccessGuardInfo | null, hosts: ReadonlyArray<
   const add = (mac: string | null, reason: ProtectedDevice["reason"]): void => {
     const macAddress = mac ? normalizeMac(mac) : null;
     if (!macAddress || protectedDevices.some((d) => d.macAddress === macAddress)) return;
-    const host = hosts.find((h) => normalizeMac(h.macAddress) === macAddress);
-    protectedDevices.push({ macAddress, reason, wireless: host ? isWifiHost(host) : false });
+    const wireless = hosts.some(h => isWifiHost(h) && normalizeMac(h.macAddress) === macAddress);
+    protectedDevices.push({ macAddress, reason, wireless });
   };
   add(info?.daemonHostMac ?? null, "daemon-host");
   add(info?.requesterMac ?? null, "requester");

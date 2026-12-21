@@ -76,6 +76,26 @@ describe("web core: access-control view helpers", () => {
     assert.equal(hostLink(host("00:00:5E:00:53:08", { interfaceType: "", layer2Interface: "", medium: "UNKNOWN" })), "unknown");
   });
 
+  it("prefers the current link for each MAC in both orders, keeping offline-only choices and every guard", () => {
+    const mac = "00:00:5E:00:53:06";
+    for (const reverse of [true, false]) {
+      for (const wireless of [true, false]) {
+        const lan = host(mac.toLowerCase(), { medium: "LAN_1000M", active: !wireless, displayName: "LAN" });
+        const wifi = host(mac, { active: wireless, displayName: "Wi-Fi" });
+        const rows = reverse ? [lan, wifi] : [wifi, lan];
+        assert.deepEqual(wifiListCandidates(rows, []), wireless ? [wifi] : []);
+        assert.equal(wifiListNote(rows, mac), wireless ? null : "wired");
+        lan.active = wifi.active = true;
+        assert.deepEqual(wifiListCandidates(rows, []), []);
+        assert.equal(wifiListNote(rows, mac), "wired");
+        assert.ok(previewGuard(null, rows).onlineWifiMacs.includes(mac));
+        lan.active = wifi.active = false;
+        assert.deepEqual(wifiListCandidates(rows, []), [wifi]);
+        assert.equal(wifiListNote(rows, mac), null);
+      }
+    }
+  });
+
   it("offers only Wi-Fi devices for the Wi-Fi list and notes what it cannot do", () => {
     const hosts = [
       host("00:00:5E:00:53:01", { interfaceType: "Ethernet", layer2Interface: "LAN1", medium: "LAN_1000M" }),

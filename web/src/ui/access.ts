@@ -14,7 +14,7 @@ import {
   planWifiAccessChange,
   wifiFilterMode,
 } from "../../../src/access-plan.ts";
-import { firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
+import { accessHosts, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
 import { canWrite, unconfirmedWrite, writeState } from "../core/device-access-view.ts";
 import type { AccessControlChangeResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
@@ -46,9 +46,18 @@ function hosts(ctx: AppContext): ReadonlyArray<TerminalHostEntry> {
   return ctx.store.state.topology?.hosts ?? [];
 }
 
+// All labels in one render share the same immutable topology snapshot.
+const choices = new WeakMap<readonly TerminalHostEntry[], Map<string, TerminalHostEntry>>();
+function deviceChoices(ctx: AppContext): ReadonlyMap<string, TerminalHostEntry> {
+  const rows = hosts(ctx);
+  let picked = choices.get(rows);
+  if (!picked) choices.set(rows, picked = accessHosts(rows));
+  return picked;
+}
+
 function hostName(ctx: AppContext, mac: string): string {
   const normalized = normalizeMac(mac);
-  const name = normalized && hosts(ctx).find(x => normalizeMac(x.macAddress) === normalized)?.displayName;
+  const name = normalized && deviceChoices(ctx).get(normalized)?.displayName;
   return name && !normalizeMac(name) ? name : "";
 }
 
@@ -142,7 +151,7 @@ function firewallImpact(ctx: AppContext, state: FirewallTable): string[] {
 /** Offer a second, independent change only if its preview affects this device alone. */
 function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock", body: string[]) {
   const snapshot = ctx.store.state.accessControl;
-  if (!host.medium.startsWith("WIFI") || !snapshot?.routerRevision || snapshot.wifiUnavailable || !canWrite(ctx.store.state.scheduler, "accessControl")) return;
+  if (!wifiAction(ctx, host) || !snapshot?.routerRevision || snapshot.wifiUnavailable || !canWrite(ctx.store.state.scheduler, "accessControl")) return;
   const block = action === "block";
   if (block === wifiBlocked(ctx, host)) return;
   const t = texts(ctx);
@@ -222,6 +231,13 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
   }
 }
 
+function wifiAction(ctx: AppContext, host: TerminalHostEntry): boolean {
+  const mac = normalizeMac(host.macAddress);
+  if (!mac || !host.medium.startsWith("WIFI")) return false;
+  const current = deviceChoices(ctx).get(mac);
+  return !!current && current.medium.startsWith("WIFI") && (host.active || !current.active);
+}
+
 function wifiBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
   const filter = ctx.store.state.accessControl?.wifiMacFilter;
   return !ctx.store.state.accessControl?.wifiUnavailable && host.medium.startsWith("WIFI") && !!filter && isDeviceBlocked(filter, host.macAddress);
@@ -277,7 +293,7 @@ export const topologyAccess = {
     if (!fw && hostLink(host) === "wired") {
       return h("td", { class: "text-right" }, h("span", { class: "text-[0.6875rem] faint", title: t("wired_cell_title") }, t("wired_cell")), helpMark(ctx, "fw-mac"));
     }
-    if (!fw && (ctx.store.state.accessControl.wifiUnavailable || !host.medium.startsWith("WIFI"))) return h("td", { class: "text-right faint" }, DASH);
+    if (!fw && (ctx.store.state.accessControl.wifiUnavailable || !wifiAction(ctx, host))) return h("td", { class: "text-right faint" }, DASH);
     const blocked = fw && f ? firewallDenies(f, host.macAddress) : wifiBlocked(ctx, host);
     const guard = ctx.store.state.accessGuard;
     const mac = normalizeMac(host.macAddress);
@@ -371,7 +387,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const saved = new Map((firewall ? [] : ctx.store.state.accessControl?.wifiMacFilter.allowList ?? []).map(e => [e.macAddress, e.name]));
     const candidates = new Map<string, { active: boolean; displayName: string }>();
     for (const mac of [...saved.keys(), ...picked]) candidates.set(mac, { active: false, displayName: saved.get(mac) ?? "" });
-    for (const x of hosts(ctx)) {
+    for (const x of deviceChoices(ctx).values()) {
       const mac = normalizeMac(x.macAddress);
       if (mac && (firewall || x.medium.startsWith("WIFI") || candidates.has(mac)) && !candidates.get(mac)?.active) candidates.set(mac, x);
     }
@@ -434,7 +450,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const editor = firewall ? internet : wifi;
     const t = texts(ctx);
     const stored = list.map(e => e.macAddress);
-    const available = firewall ? hosts(ctx).filter(x => !stored.includes(normalizeMac(x.macAddress) ?? "")) : wifiListCandidates(hosts(ctx), stored);
+    const available = firewall ? [...deviceChoices(ctx).values()].filter(x => !stored.includes(normalizeMac(x.macAddress) ?? "")) : wifiListCandidates(hosts(ctx), stored);
     const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("add_pick") } }, h("option", { attrs: { value: "" } }, t("add_pick")));
     for (const x of available) {
       const mac = normalizeMac(x.macAddress);
@@ -665,7 +681,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const owner = rules.find(r => r.id === current.id)?.devices[0];
     const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("pick_device") } }, h("option", { attrs: { value: "" } }, t("pick_device")));
     if (owner) select.appendChild(h("option", { attrs: { value: current.macAddress } }, labelFor(ctx, current.macAddress, owner.name)));
-    else for (const x of hosts(ctx)) {
+    else for (const x of deviceChoices(ctx).values()) {
       const mac = normalizeMac(x.macAddress);
       if (mac) select.appendChild(h("option", { attrs: { value: mac } }, labelFor(ctx, mac, x.displayName)));
     }

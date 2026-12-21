@@ -70,3 +70,24 @@ export function isDeviceBlocked(state: WifiMacFilterState, macAddress: string): 
   const listed = (list: ReadonlyArray<MacFilterEntry>): boolean => list.some((e) => e.macAddress === mac);
   return state.policy === "deny" ? listed(state.denyList) : !listed(state.allowList);
 }
+
+/** A router can retain an offline row after the same device changes links.
+ * Use one representative for selection and naming. Keep all raw rows for
+ * protection: a second row may identify the requester or a wireless link. */
+export function accessHosts<T extends { macAddress: string; medium: string; active: boolean }>(hosts: readonly T[]): Map<string, T> {
+  const result = new Map<string, T>();
+  const priority = (h: T) => {
+    const wifi = h.medium.startsWith("WIFI");
+    const lan = h.medium.startsWith("LAN");
+    // A conflicting online wired row rules out Wi-Fi-only actions. When
+    // everything is offline, keep a known wireless device selectable.
+    return h.active ? lan ? 5 : wifi ? 3 : 4 : wifi ? 2 : lan ? 1 : 0;
+  };
+  for (const host of hosts) {
+    const mac = normalizeMac(host.macAddress);
+    if (!mac) continue;
+    const prior = result.get(mac);
+    if (!prior || priority(host) > priority(prior)) result.set(mac, host);
+  }
+  return result;
+}
