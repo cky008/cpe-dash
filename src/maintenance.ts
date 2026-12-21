@@ -203,9 +203,9 @@ export function listBackups(outDir: string): string[] {
 }
 
 /** Delete all but the newest `keep` backups in `outDir`; anything else in the folder is left alone. */
-export function pruneBackups(outDir: string, keep: number): string[] {
+export function pruneBackups(outDir: string, keep: number, checked?: ReadonlySet<string>): string[] {
   if (!Number.isSafeInteger(keep) || keep < 1) throw new Error(`Keep at least one backup (got ${keep})`);
-  const removed = listBackups(outDir).slice(keep);
+  const removed = listBackups(outDir).slice(keep).filter(name => !checked || checked.has(name));
   for (const name of removed) fs.rmSync(path.join(outDir, name), { recursive: true, force: true });
   return removed;
 }
@@ -366,6 +366,29 @@ export interface BackupManifest {
   files: Array<{ name: string; bytes: number; sha256: string }>;
 }
 
+/** Compare old store names with the new backup, including files no longer
+ * named by the current configuration. Only parts of the same index rotate. */
+function checkEarlierStores(dir: string, names: ReadonlySet<string>, index: string): void {
+  let previous: Set<string>;
+  try {
+    const file = path.join(dir, "manifest.json");
+    if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(file).isFile()) throw new Error();
+    const manifest = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<BackupManifest>;
+    if (manifest.format !== 1 || !Array.isArray(manifest.files)) throw new Error();
+    previous = new Set(manifest.files.map(entry => {
+      if (!entry || typeof entry.name !== "string" || !entry.name || path.basename(entry.name) !== entry.name) throw new Error();
+      return entry.name;
+    }));
+    if (previous.size !== manifest.files.length || fs.readdirSync(dir).some(name => name !== "manifest.json" && !previous.has(name))) throw new Error();
+  } catch {
+    throw new Error("Cannot verify an earlier backup manifest. Check that backup or omit --keep.");
+  }
+  for (const name of previous) {
+    if (names.has(name) || (names.has(index) && previous.has(index) && isHistoryPart(index, name))) continue;
+    throw new Error("A data file in an earlier backup is missing. Check the data directory, or omit --keep.");
+  }
+}
+
 /**
  * Copy the encrypted stores (still encrypted) into `<outDir>/fengsui-backup-<time>/` with a manifest
  * of sizes and SHA-256 sums. Safe next to a running daemon: every store is replaced atomically. With
@@ -382,6 +405,7 @@ export function backupDataDir(
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(dir, { mode: 0o700 });
   const files: BackupManifest["files"] = [];
+  const checked = new Set<string>();
   let embedded = false;
   const manifest: BackupManifest = { format: 1, createdAtIso: new Date(now).toISOString(), fengsuiVersion: FENGSUI_VERSION, files };
   const cipher = new StorageCipher(config.dataEncryptionKey);
@@ -447,12 +471,11 @@ export function backupDataDir(
         // individual parts (whose names change with each save). Older backups
         // may carry their only history inside the state file.
         const names = new Set(files.map(f => f.name));
-        const missing = dataFiles(config).map(f => path.basename(f.path)).filter(name => !names.has(name));
-        const noHistory = !embedded && !names.has(path.basename(config.timeseriesFile));
+        const indexName = path.basename(config.timeseriesFile);
+        const noHistory = !embedded && !names.has(indexName);
         for (const backup of previous.slice(opts.keep - 1)) {
-          if (missing.some(name => fs.existsSync(path.join(outDir, backup, name)))) {
-            throw new Error("A data file in an earlier backup is missing. Check the data directory, or omit --keep.");
-          }
+          checkEarlierStores(path.join(outDir, backup), names, indexName);
+          checked.add(backup);
           if (noHistory) {
             const file = path.join(outDir, backup, path.basename(config.stateFile));
             if (!fs.existsSync(file)) continue;
@@ -470,7 +493,8 @@ export function backupDataDir(
     throw error;
   }
   // Pruned only once the new backup is complete, so a failed one never costs an old one
-  const pruned = opts.keep === undefined ? [] : pruneBackups(outDir, opts.keep);
+  // A concurrent backup may have completed since the earlier directory listing.
+  const pruned = opts.keep === undefined ? [] : pruneBackups(outDir, opts.keep, checked);
   return { dir, manifest, pruned };
 }
 

@@ -47,6 +47,8 @@ If a file is busy, the new policy can take effect while old encrypted files stil
 
 A backup stores all files in one directory. Choose distinct file names even for stores configured in different directories. The names `manifest.json` and the history part names are reserved. Backup and restore stop before replacing files when names clash. If there are no stores or a store in a backup due for deletion is missing from this run, `--keep` leaves earlier backups intact. If the year report archive disappears, check the data directory. Deleting all reports through the console leaves a valid empty archive, so backups can still rotate.
 
+After a file rename, `--keep` checks each earlier manifest against the new backup. A missing store name or an unreadable manifest stops pruning. Rotating history parts can change names. Make a new backup without `--keep`, verify the migration and move the complete older backups to a separate protected directory before resuming automatic pruning.
+
 Earlier versions stored curves inside `state.json`. When the current data directory has neither that embedded history nor an index, `backup --keep` preserves earlier copies that contain or may contain the only curves, including copies it cannot open with the current key. An explicitly saved empty index counts as a valid replacement.
 
 When only unindexed parts remain, `rekey` first publishes a readable index from recoverable embedded curves. If it cannot do so, it stops before replacing the state or consuming a recovery copy. Keep the unindexed parts for separate recovery.

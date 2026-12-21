@@ -930,6 +930,55 @@ describe("maintenance of an encrypted history index", () => {
     } finally { source.cleanup(); dest.cleanup(); }
   });
 
+  for (const kind of ["stateFile", "smsFile", "timeseriesFile"] as const) {
+    it(`does not prune a previously named ${kind} after changing the configured filename`, async () => {
+      const f = history();
+      try {
+        await f.add(23);
+        const parts = f.files();
+        if (kind !== "timeseriesFile") {
+          fs.rmSync(f.filePath);
+          for (const file of parts) fs.rmSync(file);
+        }
+        f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1, timeseries: kind === "stateFile" ? f.ring.toSnapshot() : null });
+        if (kind === "smsFile") f.cipher.writeJsonFile(f.config.smsFile, { version: 1, messages: [] });
+        const old = backupDataDir(f.config, { now: () => 10_000 });
+        const pathBefore = f.config[kind];
+        const renamed = { ...f.config, [kind]: path.join(path.dirname(pathBefore), "renamed.json") };
+        fs.rmSync(pathBefore);
+        if (kind === "timeseriesFile") {
+          await new EncryptedTimeSeriesStore({ filePath: renamed.timeseriesFile, cipher: f.cipher, compression: gzipTimeSeries })
+            .saveSeries(new TimeSeriesRingBuffer(), Date.now());
+        } else {
+          f.cipher.writeJsonFile(renamed[kind], kind === "smsFile" ? { version: 1, messages: [] } : { schemaVersion: 1, timeseries: null });
+        }
+        const partial = backupDataDir(renamed, { now: () => 20_000 });
+        assert.throws(() => backupDataDir(renamed, { keep: 1, now: () => 30_000 }), /missing/i);
+        assert.ok(fs.existsSync(path.join(old.dir, path.basename(pathBefore))));
+        assert.ok(fs.existsSync(partial.dir));
+        assert.equal(listBackups(path.dirname(old.dir)).length, 2);
+      } finally { f.cleanup(); }
+    });
+  }
+
+  it("stops retention when a prior manifest cannot identify its stores", async () => {
+    const f = history();
+    try {
+      await f.add(1);
+      const old = backupDataDir(f.config, { now: () => 10_000 });
+      const file = path.join(old.dir, "manifest.json");
+      await f.add(2);
+      for (const bad of ["{", "{}", '{"format":1,"files":[null]}', '{"format":1,"files":[]}']) {
+        fs.writeFileSync(file, bad);
+        assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 20_000 }), /manifest/i);
+        assert.ok(fs.existsSync(old.dir));
+      }
+      fs.writeFileSync(file, JSON.stringify(old.manifest));
+      const replacement = backupDataDir(f.config, { keep: 1, now: () => 20_000 });
+      assert.deepEqual(replacement.pruned, [path.basename(old.dir)]);
+    } finally { f.cleanup(); }
+  });
+
   it("retains a legacy backup if a new state lost its embedded history without an index", async () => {
     const f = history();
     try {
