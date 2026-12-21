@@ -63,7 +63,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, bandsEdited, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, partialBands, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -462,26 +462,38 @@ export class DriverRouterSession implements RouterSession {
       const kept = retainedCellLock(write.check, previous, before, watched);
       return kept ? { ...kept, separateBandLock: true, lteBands: bands.lteBands, nrBands: bands.nrBands } : bands;
     };
+    const progress = (left: DriverLockState | null): BandLockOutcome | undefined => {
+      if (!before || !left?.lteBands) return;
+      const lteChanged = !sameBands(left.lteBands, before.lteBands, left.supportedLte);
+      const nsaChanged = left.nrNsaBands && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa);
+      const nrChanged = (left.nrBands && !sameBands(left.nrBands, before.nrBands, left.supportedNr)) || nsaChanged;
+      const mode = left.networkMode === before.networkMode ? null : left.networkMode;
+      if (!lteChanged && !nrChanged && !mode) return;
+      const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: mode };
+      // SA and NSA share a single pending bit. Never retire it while one
+      // subcommand still has the old restriction.
+      const nrFree = sameBands("all", left.nrBands, left.supportedNr) &&
+        (left.nrNsaBands === undefined || sameBands("all", left.nrNsaBands, left.supportedNrNsa));
+      const nr = nrChanged && (target.nr !== "all" || nrFree) ? target.nr : null;
+      const guardedBands = bandRestrictions(pending, { lte: lteChanged ? target.lte : null, nr, networkMode: mode }, true, before);
+      const state = withCell(driverBandLockState(applied, left, write.check), guardedBands);
+      const relaxed = !Object.keys(guardedBands).length;
+      return { state, guardedBands, saved: savedBandSetting(applied, before, true), experimental: true, ...changed,
+        ...(relaxed ? { widensOnly: true, ...(pending && state.cellLock ? { onlyCells: true } : {}) } : {}) };
+    };
     try {
       await this.#session.setBandLock(requested, write.check);
     } catch (error) {
-      // A later rejection does not undo an earlier lock. Watch exactly the
-      // confirmed restrictions, preserving what the other radio had before.
-      const left = await lockProgress(write.check, before, requested, () => this.#session.lockState());
-      if (before && left?.lteBands) {
-        const lteChanged = Array.isArray(left.lteBands) && !sameBands(left.lteBands, before.lteBands, left.supportedLte);
-        const nrChanged = (Array.isArray(left.nrBands) && !sameBands(left.nrBands, before.nrBands, left.supportedNr)) ||
-          (Array.isArray(left.nrNsaBands) && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa));
-        if (lteChanged || nrChanged) {
-          const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
-          const guardedBands = bandRestrictions(pending, { ...applied, lte: lteChanged ? applied.lte : null }, false);
-          const state = withCell(driverBandLockState(applied, left, write.check), guardedBands);
-          ctx.partlyApplied?.({ state, guardedBands, saved: savedBandSetting(applied, before, true), experimental: true, ...changed });
-        }
-      }
+      // A later rejection never undoes a confirmed earlier change.
+      const partial = progress(await lockProgress(write.check, before, requested, () => this.#session.lockState()));
+      if (partial) ctx.partlyApplied?.(partial);
       throw error;
     }
     const matched = write.check.readback === "match";
+    if (!matched && before) {
+      const partial = progress(partialBands(write.check, before, requested));
+      if (partial) return partial;
+    }
     // A failed attempt to release the selected radio is not evidence that
     // it is now free. Keep the last target for an independent recheck at
     // the deadline. A different lock will still cancel the rollback.
@@ -553,8 +565,19 @@ export class DriverRouterSession implements RouterSession {
     return allowed;
   }
 
-  async unlockAll(write: WriteContext): Promise<PersistedLockState> {
-    await this.#session.unlockAll(write.check, undefined, this.#unlockMode(write));
+  async unlockAll(write: WriteContext, previous?: PersistedLockState, partlyApplied?: (state: PersistedLockState) => void): Promise<PersistedLockState> {
+    try {
+      await this.#session.unlockAll(write.check, undefined, this.#unlockMode(write));
+    } catch (error) {
+      if (previous && previous.mode !== "unlocked") {
+        const left = await unfinishedUnlock(write.check, previous, () => this.#session.lockState());
+        if (left !== previous) partlyApplied?.(left);
+      }
+      throw error;
+    }
+    if (previous && previous.mode !== "unlocked" && write.check.readback !== "match") {
+      return await unfinishedUnlock(write.check, previous);
+    }
     return genericLockState("all");
   }
 

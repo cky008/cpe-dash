@@ -342,7 +342,8 @@ export class SessionBackend implements RouterBackend {
   }
 
   unlockAll(summary: LockSummary): Promise<PersistedLockState> {
-    return this.#write("unlock_rf_locks", (session, write) => session.unlockAll(write), summary);
+    return this.#write("unlock_rf_locks", (session, write) =>
+      session.unlockAll(write, this.#scheduler.stateStore.getState().lockState, summary), summary);
   }
 
   async rollBackLocks(request: RollbackRequest, summary: (outcome: WanRepairOutcome, restored: boolean) => ControlSummary | null): Promise<WanRepairOutcome> {

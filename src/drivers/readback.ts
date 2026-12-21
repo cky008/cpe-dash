@@ -117,6 +117,64 @@ export async function lockProgress(
   if (!before || !done) return null;
   const after = await read().catch(() => null);
   if (!after) return null;
+  return confirmedSteps(check, before, target, after, done);
+}
+
+// A form can be acknowledged but only partly applied. Keep the original
+// evidence for every field except those that match our exact request.
+const incomplete = new WeakMap<WriteCheck, DriverLockState>();
+export function partialBands(check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget): DriverLockState | null {
+  const after = incomplete.get(check);
+  if (!after) return null;
+  const requested: LockPart[] = target.keepLte ? [] : ["lteBands"];
+  if (target.nr !== null) requested.push("nrBands", "nrNsaBands");
+  const left = confirmedSteps(check, before, target, after, requested);
+  if (target.networkMode !== null && after.networkMode === target.networkMode && before.networkMode !== target.networkMode) {
+    const updated = { ...(left ?? before), networkMode: target.networkMode };
+    rememberConfiguredBands(check, updated);
+    return updated;
+  }
+  return left;
+}
+
+/** An incomplete manual unlock keeps the same watch and timestamp. Record
+ * only the steps known to be released, not unrelated settings the owner
+ * may have changed. A subsequent recovery rechecks that exact remainder. */
+export async function unfinishedUnlock(
+  check: WriteCheck, previous: PersistedLockState, readAfterError?: () => Promise<DriverLockState>
+): Promise<PersistedLockState> {
+  const done = readAfterError && acceptedSteps.get(check);
+  const old = previous.bandReadback;
+  if (!old || (readAfterError && !done)) return previous;
+  const after = readAfterError ? await readAfterError().catch(() => null) : incomplete.get(check);
+  if (!after) return previous;
+  const evidence = { ...old };
+  const state = { ...previous, bandReadback: evidence };
+  for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
+    if ((done && !done.has(key)) || !old[key]) continue;
+    const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
+    const current = after[key];
+    if (!current || !sameBands("all", current, supported)) continue;
+    evidence[key] = current;
+    if (key === "lteBands") state.lteBands = "all";
+    if (key === "nrBands") state.nrBands = [];
+  }
+  if (!done && after.networkMode === "auto") evidence.networkMode = "auto";
+  if (state.cellLock) {
+    const key = state.cellLock.rat === "LTE" ? "lteCell" : "nrCell";
+    if ((!done || done.has(key)) && after[key]?.locked === false) {
+      state.cellLock = null;
+      state.mode = "band_lock";
+      evidence.cellFields = { ...old.cellFields, [key]: [] };
+    }
+  }
+  return state;
+}
+
+function confirmedSteps(
+  check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget | null,
+  after: DriverLockState, done: Iterable<LockPart>
+): DriverLockState | null {
   const left = { ...before };
   let changed = false;
   for (const key of done) {
@@ -316,6 +374,7 @@ export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, 
   if (target.nrNsa != null) results.push(sameBands(target.nrNsa, after.nrNsaBands ?? null, after.supportedNrNsa));
   if (target.networkMode !== null) results.push(after.networkMode === null ? null : after.networkMode === target.networkMode);
   if (!results.includes(false)) rememberConfiguredBands(check, after);
+  if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);
 }
 
@@ -370,6 +429,7 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
   if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
   for (const cell of [after.lteCell, after.nrCell]) if (cell) results.push(!cell.locked);
   if (opts.mode) results.push(after.networkMode === null ? null : after.networkMode === "auto");
+  if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);
 }
 

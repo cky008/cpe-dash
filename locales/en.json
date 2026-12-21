@@ -64,6 +64,7 @@
   "controls": {
     "band_lock_applied": "Band lock applied: {summary}",
     "cell_lock_applied": "{rat} cell/frequency lock applied: Band {band}, ARFCN {arfcn}",
+    "unlock_incomplete": "The router did not confirm a full unlock. Check the current bands and cells.",
     "unlock_all_applied": "Cleared the locks FengSui supports on this router",
     "reboot_confirm_required": "Safety guard: reboot requires explicit confirm: true",
     "reboot_triggered": "Router reboot command dispatched; link will recover in ~45-90s",

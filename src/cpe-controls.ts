@@ -176,7 +176,9 @@ export class CpeControlService {
     // watch to the new timestamp. A separate band mask can leave both cells in place.
     let settled: NonNullable<PersistedLockState["cellLock"]>[] = [];
     const retained = (lock: PersistedLockState, changed?: true, cleared?: ExperimentalLockChange["clearedCells"]) => {
-      if (changed || !lock.cellLock) return {};
+      // An independently edited mask or mode ends the old band watch.
+      // Keep any settled cell the driver still identifies as the same one.
+      if (!lock.cellLock || (changed && !settled.includes(lock.cellLock))) return {};
       const kept = settled.filter(cell => !cleared?.includes(cell.rat));
       return kept.length ? { retainedCells: kept } : {};
     };
@@ -196,11 +198,11 @@ export class CpeControlService {
         },
         guardedCells: at => settled.length === 2 ? { retained: settled[0]! } : this.#guardedCells(at),
         cachedTelemetry: () => this.monitor.getCachedTelemetry(),
-        partlyApplied: ({ state, saved, previousChanged, clearedCells, guardedBands }) => {
+        partlyApplied: ({ state, saved, previousChanged, clearedCells, guardedBands, widensOnly: relaxed, onlyCells }) => {
           // The original error still reaches the caller and audit. Only a
           // confirmed restriction enters the fallback watch.
           this.stateStore.update({ lockState: state });
-          this.onExperimentalLock?.({ lock: state, saved, ...release, ...(guardedBands ? { guardedBands } : {}), ...retained(state, previousChanged, clearedCells), ...(previousChanged ? { previousChanged } : {}) });
+          this.onExperimentalLock?.({ lock: state, saved, ...(relaxed ? { widensOnly: true } : release), ...(onlyCells ? { onlyCells } : {}), ...(guardedBands ? { guardedBands } : {}), ...retained(state, previousChanged, clearedCells), ...(previousChanged ? { previousChanged } : {}) });
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
@@ -238,10 +240,7 @@ export class CpeControlService {
 
   async unlockAllLocks(): Promise<PersistedLockState> {
     return await this.#backend.unlockAll((state) =>
-      this.#commitLockState(state, {
-        zh: t("zh-CN", "controls.unlock_all_applied"),
-        en: t("en", "controls.unlock_all_applied"),
-      })
+      this.#commitLockState(state, summaryOf(state.mode === "unlocked" ? "controls.unlock_all_applied" : "controls.unlock_incomplete"))
     );
   }
 

@@ -64,6 +64,7 @@
   "controls": {
     "band_lock_applied": "频段锁定已下发：{summary}",
     "cell_lock_applied": "{rat} 小区/频点锁定已下发：Band {band}, ARFCN {arfcn}",
+    "unlock_incomplete": "路由器未确认解除全部锁定。请核对当前频段和小区。",
     "unlock_all_applied": "已解除烽燧在这台路由器上支持的锁定",
     "reboot_confirm_required": "高危操作拦截：远程重启必须显式传入 confirm: true",
     "reboot_triggered": "路由器重启指令已下发，预计 45-90 秒后恢复连接",
