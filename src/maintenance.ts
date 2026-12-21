@@ -6,7 +6,7 @@ import { StorageCipher, assertKnownDataFormat, liveLockHolder, readPlaintextStor
 import { gzipTimeSeries } from "./timeseries-gzip.ts";
 import { validLegacySeries } from "./timeseries.ts";
 import { historyLimits } from "./history-retention.ts";
-import { YEAR_ARCHIVE_VERSION } from "./year-archive.ts";
+import { YEAR_ARCHIVE_VERSION, verifyYearArchive } from "./year-archive.ts";
 import { type HistoryPart, HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
@@ -154,10 +154,10 @@ export function inspectDataFiles(config: DataConfig): DataFileReport[] {
     if (format !== null && format > file.supported) return { ...base, status: "too-new", format };
     if (file.path === config.timeseriesFile && indexDamaged) return { ...base, status: "damaged", format };
     const part = parts.get(file.path);
-    if (part) {
-      try { readHistoryPart(file.path, part, cipher, gzipTimeSeries); }
-      catch { return { ...base, status: "damaged", format }; }
-    }
+    try {
+      if (part) readHistoryPart(file.path, part, cipher, gzipTimeSeries);
+      if (file.path === config.yearReportsFile) verifyYearArchive(read.data, fs.statSync(file.path).size, gzipTimeSeries);
+    } catch { return { ...base, status: "damaged", format }; }
     return { ...base, status: "ok", format };
   });
 }
@@ -291,7 +291,7 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     } else if (file.status === "missing") checks.push({ level: "info", label: `${file.name}: not created yet` });
     else if (file.status === "ok") checks.push({ level: "ok", label: `${file.name}: decrypts with the current key (format ${file.format ?? "?"})` });
     else if (file.status === "plaintext") checks.push({ level: "error", label: `${file.name}: stored without encryption: FengSui moves it aside at its next start`, hint: PLAINTEXT_HINT });
-    else if (file.status === "damaged") checks.push({ level: "error", label: `${file.name}: damaged or mismatched history data`, hint: "restore a complete backup" });
+    else if (file.status === "damaged") checks.push({ level: "error", label: `${file.name}: damaged or mismatched ${file.path === config.yearReportsFile ? "year reports" : "history data"}`, hint: "restore a complete backup" });
     else if (file.status === "too-new") checks.push({ level: "error", label: `${file.name}: written by a newer FengSui (format ${file.format})`, hint: "run the newer version, or restore a backup" });
     else checks.push({ level: "error", label: `${file.name}: cannot be decrypted with the current DATA_ENCRYPTION_KEY`, hint: "put the old key in FENGSUI_OLD_DATA_KEY and run: cpe-dash rekey" });
     const keyMismatch = file.quarantined.filter((copy) => !file.quarantinedPlaintext.includes(copy));
@@ -399,6 +399,7 @@ export function backupDataDir(
           if (!data) throw new Error("Cannot verify a store for backup retention");
           assertKnownDataFormat(target, formatOf(data, file.formatKey), file.supported);
           if (file.path === config.stateFile) embeddedHistory(data);
+          if (file.path === config.yearReportsFile) verifyYearArchive(data, fs.statSync(target).size, gzipTimeSeries);
         }
         continue;
       }
@@ -494,6 +495,7 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
     // This version would refuse to start on it: restore it with the version that wrote it
     const format = formatOf(read.data, file.formatKey);
     if (format !== null && format > file.supported) throw new Error(`${entry.name} was written by a newer FengSui (format ${format}); restore this backup with that version`);
+    if (file.path === config.yearReportsFile) verifyYearArchive(read.data, entry.bytes, gzipTimeSeries);
     return { target: file.path, data: read.data };
   });
   const index = plan.find(step => step.target === config.timeseriesFile);

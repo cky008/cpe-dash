@@ -23,3 +23,11 @@ export class HttpPayloadError extends Error {
     this.statusCode = statusCode;
   }
 }
+
+/** A reset cannot complete while a store still needs the old encryption key. */
+export class StorageReloadError extends Error {
+  constructor() {
+    super("Could not save all encrypted data. Check storage and retry the configuration reload before restarting.");
+    this.name = "StorageReloadError";
+  }
+}

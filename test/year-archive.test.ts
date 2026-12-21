@@ -87,6 +87,24 @@ describe("frozen local year reports", () => {
     assert.throws(() => cipher.readJsonFile(filePath));
   });
 
+  it("keeps a failed key rotation pending until a subsequent drain can publish it", async () => {
+    const { archive, monitor, now, open, filePath, cipher } = fixture();
+    const ref = await archive.capture(monitor, now);
+    const nextCipher = new StorageCipher("replacement-key");
+    fs.renameSync(filePath, filePath + ".old");
+    fs.mkdirSync(filePath);
+    await assert.rejects(archive.rotateEncryptionKey(nextCipher));
+    await assert.rejects(archive.drain());
+    assert.deepEqual(archive.list(), [ref]);
+    fs.rmdirSync(filePath);
+    fs.renameSync(filePath + ".old", filePath);
+    await archive.drain();
+    const after = open(nextCipher);
+    after.load();
+    assert.deepEqual(after.list(), [ref]);
+    assert.throws(() => cipher.readJsonFile(filePath));
+  });
+
   it("leaves all published snapshots intact when an edit fails, and refuses unreadable or newer formats", async () => {
     const { archive, monitor, now, open, filePath, cipher } = fixture();
     const ref = await archive.capture(monitor, now);

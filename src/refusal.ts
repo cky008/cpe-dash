@@ -1,5 +1,5 @@
 import type { ApiErrorEnvelope } from "./api-contract.ts";
-import { CpeControlValidationError, HttpPayloadError } from "./control-error.ts";
+import { CpeControlValidationError, HttpPayloadError, StorageReloadError } from "./control-error.ts";
 import {
   BrowserSessionYieldedError,
   CircuitBreakerOpenError,
@@ -31,6 +31,7 @@ export interface Refusal {
 }
 
 export type RefusalCode =
+  | "INTERNAL_ERROR"
   | "BAD_PAYLOAD"
   | "VALIDATION_ERROR"
   | "BROWSER_SESSION_YIELDED"
@@ -61,6 +62,11 @@ export function refusalOf(err: unknown, ctx: RefusalContext | null = null): Refu
     messageZh,
     details,
   });
+  if (err instanceof StorageReloadError) return refusal(500, "INTERNAL_ERROR", err.message, "部分加密数据未能保存。请检查存储空间和权限，在重启前重新加载配置。");
+  // Native filesystem messages include absolute paths, sometimes both sides of an atomic rename.
+  if (err instanceof Error && "path" in err && "syscall" in err) {
+    return refusal(500, "INTERNAL_ERROR", "Could not access local data. Check storage space and permissions.", "无法读写本地数据。请检查存储空间和权限。");
+  }
   if (err instanceof HttpPayloadError) return refusal(err.statusCode, "BAD_PAYLOAD", err.message);
   if (err instanceof CpeControlValidationError || err instanceof TimeSeriesValidationError) return refusal(400, "VALIDATION_ERROR", err.message);
   if (err instanceof BrowserSessionYieldedError) return refusal(err.statusCode, "BROWSER_SESSION_YIELDED", err.messageEn, err.messageZh, ctx ? { avoidance: ctx.avoidance() } : {});

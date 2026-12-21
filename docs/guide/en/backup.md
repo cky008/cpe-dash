@@ -41,6 +41,8 @@ docker exec cpe-dash node dist/cli.js backup
 
 FengSui stores the history policy and an encrypted index in `timeseries.json`. Its encrypted parts sit beside it as `timeseries.json.part-*`. The backup command uses the current key to read the index and copies the files it names. It retries if the daemon replaces the index during the copy. Each copied part must decrypt, decompress and match the index. If a part is missing or damaged, the backup stops and earlier copies stay in place. With `--keep`, FengSui also checks the other stores against the current key and supported formats before pruning. **For a manual copy, stop the daemon first and copy the entire directory.**
 
+`doctor`, `backup --keep` and `restore` check each year report inside its encrypted archive. A damaged report stops pruning or replacement. You can still copy the original archive by omitting `--keep`.
+
 A backup stores all files in one directory. Choose distinct file names even for stores configured in different directories. The names `manifest.json` and the history part names are reserved. Backup and restore stop before replacing files when names clash. If there are no stores, `--keep` leaves earlier backups intact.
 
 Back up before upgrading. The first successful save migrates a single history file or the samples in `state.json`. To downgrade, restore the pre-upgrade backup. Earlier releases cannot read the new index. Restore checks that every part belongs to the index and is present before replacing anything. When an older backup has its curves only in `state.json`, restore sets the current index and parts aside so the embedded curves load on startup. A partial backup without any curves leaves the current history in place. Shorter retention and erasure leave old backups and files set aside by restore intact.
@@ -91,6 +93,8 @@ Before restoring, FengSui verifies the manifest, current key, and data format. R
 4. Start the daemon: `docker compose start cpe-dash`
 
 FengSui can also recover `*.unreadable-*` files moved aside at startup because of a key mismatch. Before replacing a history index, it verifies every part referenced by the replacement with the current or previous key. A missing, damaged or mismatched part stops the rotation before any store changes. Keep both keys and restore a complete backup if needed.
+
+If you reload a changed key through `/api/session/reset-breaker` while FengSui is running, a failed save returns 500 and leaves the breaker in place. Some files may still use the old key. Keep both keys, check free space and write permissions, then retry the reload before restarting. A graceful shutdown also retries any pending key change for year reports.
 
 ## If data cannot be opened
 

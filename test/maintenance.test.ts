@@ -707,6 +707,26 @@ describe("maintenance of an encrypted history index", () => {
     } finally { f.cleanup(); target.cleanup(); }
   });
 
+  it("validates the reports inside an encrypted archive before pruning or replacing anything", async () => {
+    const source = history(), dest = history();
+    try {
+      const file = source.config.yearReportsFile;
+      const empty = { version: 1, entries: [] };
+      source.cipher.writeJsonFile(file, empty);
+      dest.cipher.writeJsonFile(dest.config.yearReportsFile, empty);
+      const old = backupDataDir(source.config, { now: () => 10_000 });
+      const broken = { id: "a".repeat(32), year: 2026, generatedAtMs: 1, gzip: "bad" };
+      source.cipher.writeJsonFile(file, { version: 1, entries: [broken] });
+      assert.throws(() => backupDataDir(source.config, { keep: 1, now: () => 20_000 }), /report/i);
+      assert.deepEqual(fs.readdirSync(path.dirname(old.dir)), [path.basename(old.dir)]);
+      const raw = backupDataDir(source.config);
+      assert.throws(() => restoreDataDir(dest.config, raw.dir), /report/i);
+      assert.deepEqual(dest.cipher.readJsonFile(dest.config.yearReportsFile), empty);
+      const checks = await runDoctor(source.config, { notices: [] });
+      assert.ok(checks.some(c => c.level === "error" && /year-reports.*damaged/i.test(c.label)));
+    } finally { source.cleanup(); dest.cleanup(); }
+  });
+
   it("does not prune the only good year archive when its new copy fails to decrypt", () => {
     const f = history();
     try {

@@ -238,6 +238,43 @@ describe("createFengSuiRuntime", () => {
     } finally { await stack.close(); removeTempDir(dir); }
   });
 
+  it("refuses a reset when re-encryption fails and completes the report write on shutdown", async () => {
+    const mock = createMockSmsCpe({ messages: [] });
+    const dir = tempDir("fengsui-rotate-");
+    const env = baseEnv(dir, mock.password);
+    const envPath = writeEnv(dir, env);
+    const config = loadConfig({ envPath, ignoreProcessEnv: true });
+    const stack = createFengSuiRuntime({
+      config, envPath, fetchImpl: mock.fetchImpl, notifyFetchImpl: createNotifyFetch().fetchImpl, log: () => undefined,
+    });
+    try {
+      const bound = await stack.httpServer.listen();
+      const file = config.yearReportsFile;
+      const ref = await stack.core.reports!.capture(stack.core.monitor);
+      const key = "runtime_data_key_v2";
+      writeEnv(dir, { ...env, DATA_ENCRYPTION_KEY: key });
+      fs.renameSync(file, file + ".old");
+      fs.mkdirSync(file);
+      try {
+        const res = await fetch(`http://${bound.host}:${bound.port}/api/session/reset-breaker`, {
+          method: "POST",
+          headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: '{"confirm":true}',
+        });
+        assert.equal(res.status, 500);
+        const body = await res.text();
+        assert.match(body, /configuration reload/);
+        assert.ok(!body.includes(file) && !body.includes(key));
+      } finally {
+        fs.rmdirSync(file);
+        fs.renameSync(file + ".old", file);
+        await stack.close();
+      }
+      const saved = StorageCipher.fromSecret(key).readJsonFile<{ entries: Array<{ id: string }> }>(file);
+      assert.equal(saved?.entries[0]?.id, ref.id);
+    } finally { removeTempDir(dir); }
+  });
+
   it("re-encrypts every store when reset-breaker reloads .env, while tokens and linked chats stay the console's", async () => {
     const mock = createMockSmsCpe({ messages: [] });
     const dir = tempDir("fengsui-rotate-");

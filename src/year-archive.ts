@@ -10,6 +10,7 @@ import type { TimeSeriesCompression } from "./timeseries-store.ts";
 import { type YearReport, buildYearReport } from "./year-report.ts";
 
 export const YEAR_ARCHIVE_VERSION = 1;
+const MAX_ENTRIES = 48;
 const MAX_DOCUMENT = 32 * 1024 * 1024;
 const MAX_REPORT = 3 * 1024 * 1024;
 export interface ReportRef { id: string; year: number; generatedAtMs: number }
@@ -27,6 +28,35 @@ function since(filePath: string): number | null {
 const full = () => new CpeControlValidationError("The year report archive is full. Delete an old report before saving another.");
 const damaged = () => new Error("Cannot read the year report archive. Check the encrypted file or restore a backup.");
 
+function decode(entry: StoredReport, compression: TimeSeriesCompression | null): YearReport {
+  try {
+    const text = "text" in entry ? entry.text : compression?.decompress(entry.gzip, MAX_REPORT);
+    if (!text || Buffer.byteLength(text) > MAX_REPORT) throw damaged();
+    const data = JSON.parse(text) as YearReport;
+    if (data.generatedAtMs !== entry.generatedAtMs || !Number.isSafeInteger(data.generatedAtMs) ||
+      data.year !== entry.year || !Number.isSafeInteger(data.year) || data.through.slice(0, 4) !== String(data.year) ||
+      HISTORY_CATEGORIES.some(k => typeof data.enabled[k] !== "boolean" || (!data.enabled[k] && data[k] !== null))) throw damaged();
+    return data;
+  } catch { throw damaged(); }
+}
+
+/**
+ * Check exactly what a future daemon will have to open. Maintenance can validate a
+ * backup without loading a live store or quarantining any files.
+ */
+export function verifyYearArchive(data: unknown, bytes: number, compression: TimeSeriesCompression | null, limit = MAX_ENTRIES): StoredReport[] {
+  const document = data as Partial<Document> | null;
+  if (bytes > MAX_DOCUMENT || document?.version !== YEAR_ARCHIVE_VERSION ||
+    !Array.isArray(document.entries) || document.entries.length > limit) throw damaged();
+  const ids = new Set<string>();
+  for (const entry of document.entries) {
+    if (!entry || typeof entry.id !== "string" || !/^[0-9a-f]{32}$/.test(entry.id) || ids.has(entry.id)) throw damaged();
+    ids.add(entry.id);
+    decode(entry, compression);
+  }
+  return document.entries;
+}
+
 /** Separate from rolling retention. Only a deliberate save, deletion or rekey writes this file.
  * Keep just the packed representations in memory. A reader always gets its own fresh result. */
 export class YearArchive {
@@ -38,43 +68,24 @@ export class YearArchive {
   #entries: StoredReport[] = [];
   #saving: Promise<void> = Promise.resolve();
   #ready = false;
+  #rotationPending = false;
 
   constructor(options: { filePath: string; cipher: StorageCipher; demo?: boolean; compression?: TimeSeriesCompression | null }) {
     this.#file = options.filePath;
     this.#cipher = options.cipher;
     this.#writer = new AtomicFileWriter(this.#file);
     this.#compression = options.compression ?? null;
-    this.limit = options.demo ? 5 : 48;
+    this.limit = options.demo ? 5 : MAX_ENTRIES;
   }
 
   load(): void {
     this.#ready = false;
-    if (fs.existsSync(this.#file) && fs.statSync(this.#file).size > MAX_DOCUMENT) throw damaged();
+    const bytes = fs.existsSync(this.#file) ? fs.statSync(this.#file).size : 0;
+    if (bytes > MAX_DOCUMENT) throw damaged();
     const document = this.#cipher.readJsonFileOrQuarantine<Document>(this.#file);
     assertKnownDataFormat(this.#file, document?.version, YEAR_ARCHIVE_VERSION);
-    if (document) {
-      if (document.version !== YEAR_ARCHIVE_VERSION || !Array.isArray(document.entries) || document.entries.length > this.limit) throw damaged();
-      const ids = new Set<string>();
-      for (const entry of document.entries) {
-        if (!entry || !/^[0-9a-f]{32}$/.test(entry.id) || ids.has(entry.id)) throw damaged();
-        ids.add(entry.id);
-        this.#decode(entry);
-      }
-    }
-    this.#entries = document?.entries ?? [];
+    this.#entries = document === null ? [] : verifyYearArchive(document, bytes, this.#compression, this.limit);
     this.#ready = true;
-  }
-
-  #decode(entry: StoredReport): YearReport {
-    try {
-      const text = "text" in entry ? entry.text : this.#compression?.decompress(entry.gzip, MAX_REPORT);
-      if (!text || Buffer.byteLength(text) > MAX_REPORT) throw damaged();
-      const data = JSON.parse(text) as YearReport;
-      if (data.generatedAtMs !== entry.generatedAtMs || !Number.isSafeInteger(data.generatedAtMs) ||
-        data.year !== entry.year || !Number.isSafeInteger(data.year) || data.through.slice(0, 4) !== String(data.year) ||
-        HISTORY_CATEGORIES.some(k => typeof data.enabled[k] !== "boolean" || (!data.enabled[k] && data[k] !== null))) throw damaged();
-      return data;
-    } catch { throw damaged(); }
   }
 
   list(): ReportRef[] {
@@ -83,7 +94,7 @@ export class YearArchive {
 
   get(id: string): YearReport | null {
     const entry = this.#entries.find(v => v.id === id);
-    return entry ? this.#decode(entry) : null;
+    return entry ? decode(entry, this.#compression) : null;
   }
 
   #queue<T>(run: () => Promise<T>): Promise<T> {
@@ -100,6 +111,7 @@ export class YearArchive {
     if (Buffer.byteLength(body) > MAX_DOCUMENT) throw full();
     await this.#writer.write(() => body);
     this.#entries = entries;
+    this.#rotationPending = false;
   }
 
   capture(source: ReportSource, at?: number): Promise<ReportRef> {
@@ -132,9 +144,18 @@ export class YearArchive {
   rotateEncryptionKey(cipher: StorageCipher): Promise<void> {
     return this.#queue(async () => {
       this.#cipher = cipher;
-      if (this.#entries.length || fs.existsSync(this.#file)) await this.#publish(this.#entries);
+      if (this.#entries.length || fs.existsSync(this.#file)) {
+        this.#rotationPending = true;
+        await this.#publish(this.#entries);
+      }
     });
   }
 
-  drain(): Promise<void> { return this.#saving; }
+  drain(): Promise<void> {
+    // A failed edit never entered #entries. Retry only an outstanding key change,
+    // serialized behind all edits so a newer snapshot cannot be overwritten.
+    return this.#queue(async () => {
+      if (this.#rotationPending) await this.#publish(this.#entries);
+    });
+  }
 }

@@ -54,6 +54,14 @@ const CASES: ReadonlyArray<[Error, string, number]> = [
 ];
 
 describe("the shared refusal table", () => {
+  it("reports storage failures without including native file names in the response", () => {
+    const err = Object.assign(new Error("EACCES rename /private/example/store"), { path: "/private/example/store", syscall: "rename" });
+    const refusal = refusalOf(err);
+    assert.equal(refusal?.status, 500);
+    assert.equal(refusal?.errorCode, "INTERNAL_ERROR");
+    assert.doesNotMatch(JSON.stringify(restEnvelopeOf(refusal!)), /private|example|rename/);
+  });
+
   it("gives each refusal its code and status, with its own English and Chinese sentences", () => {
     for (const [err, code, status] of CASES) {
       const refusal = refusalOf(err, { avoidance: () => AVOIDANCE });

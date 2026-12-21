@@ -9,6 +9,7 @@ import { ConsoleSettings, type ScryptCost } from "./console-settings.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "./core.ts";
 import type { CpeControlService } from "./cpe-controls.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
+import { StorageReloadError } from "./control-error.ts";
 import { StorageCipher, onStorageWriteFailure, quarantinedSince } from "./encrypted-file.ts";
 import { YearArchive } from "./year-archive.ts";
 import { FengSuiApi } from "./http-api.ts";
@@ -541,15 +542,12 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     selfHealStatus,
     awaitingSetup: () => awaitingSetup,
     async applyConfig(reloaded: AppConfig): Promise<void> {
-      stateStore.rotateEncryptionKey(reloaded.dataEncryptionKey);
-      // Re-encrypt now rather than at the next periodic flush (up to 10 min away), so a crash in
-      // between cannot leave state.json under a key the reloaded .env no longer provides.
-      await stateStore.flushAsync().catch(() => undefined);
       envBehaviour = behaviourFromConfig(reloaded);
       applyBehaviour(resolveBehaviour(envBehaviour, settings.behaviourOverrides));
       // Re-encrypt immediately: DATA_ENCRYPTION_KEY defaults to CPE_PASSWORD, so fixing the password
       // changes the key, and files left under the old key would be unreadable after a restart.
-      const rekeyed: Array<Promise<void>> = [];
+      stateStore.rotateEncryptionKey(reloaded.dataEncryptionKey);
+      const rekeyed: Array<Promise<void>> = [stateStore.flushAsync()];
       if (sms) {
         sms.rotateEncryptionKey(reloaded.dataEncryptionKey);
         rekeyed.push(sms.mirror.flush(), sms.contacts.flush());
@@ -563,7 +561,11 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       audit.rotateEncryptionKey(nextCipher);
       timeseriesStore.rotateEncryptionKey(nextCipher);
       rekeyed.push(settings.flush(), audit.flush(), monitor.flushTimeseries(), reports.rotateEncryptionKey(nextCipher));
-      await Promise.allSettled(rekeyed);
+      // Do not clear the breaker if any store could still require the previous key.
+      // Let every pending save finish, then report a failure without exposing file paths.
+      if ((await Promise.allSettled(rekeyed)).some(result => result.status === "rejected")) {
+        throw new StorageReloadError();
+      }
     },
     start(): void {
       if (started) return;
