@@ -104,9 +104,13 @@ describe("the live demo in a browser", () => {
     await page.viewport({ width: 390, height: 844, mobile: true, scale: 1 });
     await page.goto(`${base}/?router=security#year`);
     await page.waitUntil(`document.querySelector("#yearView [data-year=create]:enabled")`, "December edition", 30_000);
+    assert.deepEqual((await page.evaluate<Answer>(api("GET", "/api/year-reports"))).json["reports"], []);
+    assert.ok(!await page.evaluate<boolean>("!!document.querySelector('#confirmDialog[open]')"));
+    await page.click("#yearView .yr-menu summary");
     await page.click("#yearView [data-year=create]");
     await page.waitUntil(`document.querySelector("#confirmDialog[open]")`, "confirmed only");
     await page.click("#confirmOk");
+    await page.waitUntil(`!!document.querySelector("#yearView [data-year=copies]")?.value`, "saved a copy");
     await page.waitUntil(`document.querySelectorAll(".yr-card .yr-land").length === 7`, "seven illustrated chapters");
     const speed = await page.evaluate<string>('document.querySelector("#yearView [data-scene=speed]").textContent');
     for (const word of ["下载", "上传", "峰值", "平均", "Mbps"]) assert.ok(speed.includes(word), word);
@@ -137,6 +141,14 @@ describe("the live demo in a browser", () => {
     await page.waitUntil('document.querySelector("#analysisView .yr-picker select")', "analysis date");
     assert.equal(await page.evaluate<string>('document.querySelector(".yr-picker select").value'), "2026-12-16");
     assert.equal(await page.evaluate<number>('document.querySelectorAll("[data-chart=hours] button:enabled").length'), 24);
+    assert.ok(await page.evaluate<boolean>(`(() => {
+      const ticks = [...document.querySelectorAll('[data-chart=hours] .yr-tick')].filter(el => el.textContent);
+      return ticks.length === 8 && ticks.every(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length === 1;
+      });
+    })()`), "an hour label stays on one line on a phone");
     await page.click("#analysisView a[href='#year']");
     await page.waitUntil('document.querySelector(".yr-active")?.dataset.scene === "day"', "return to same chapter");
     await page.viewport({ width: 1440, height: 900, mobile: false, scale: 1 });
@@ -154,6 +166,42 @@ describe("the live demo in a browser", () => {
       document.documentElement.style.setProperty("--dl","#113355");
       return [bar, bar.firstElementChild].map(el => getComputedStyle(el).backgroundColor);
     })()`), ["rgb(40, 87, 176)", "rgb(232, 99, 48)"], "the standalone page keeps the report palette");
+    assert.deepEqual(page.exceptions, []);
+  });
+
+  it("defaults January analysis to last year, reads this year on request and keeps multiple copies separate", async () => {
+    assert.ok(chrome);
+    const page = await openPage(chrome);
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `
+      const clock = Date.now, offset = new Date(2027, 0, 5, 12).getTime() - clock();
+      Date.now = () => clock() + offset;
+      localStorage.setItem("fengsui.locale","zh-CN");` });
+    await page.viewport({ width: 390, height: 844, mobile: true, scale: 1 });
+    await page.goto(`${base}/?router=security`);
+    await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "live", 30000);
+    await page.click('header [data-action="open-year"]');
+    const chosen = "document.querySelector('#yearDialog [data-year=year]')";
+    const read = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
+    await page.waitUntil(`${chosen}?.value === "2026"`, "last year");
+    assert.match(await read(), /查看 2026 年度报告/);
+    assert.match(await read(), /2026-01-01 至 2026-12-31/);
+    const choices = () => page.evaluate(`[...${chosen}.options].map(o => o.value)`);
+    assert.deepEqual(await choices(), ["2027", "2026"]);
+    assert.deepEqual((await page.evaluate<Answer>(api("GET", "/api/year-reports"))).json["reports"], []);
+    for (const n of [1, 2]) {
+      await page.click('#yearDialog [data-year=create]');
+      await page.waitUntil("document.querySelector('#confirmDialog[open]')", "confirm saving this year");
+      assert.match(await page.evaluate<string>("document.getElementById('confirmBody').innerText"), /2026/);
+      await page.click("#confirmOk");
+      await page.waitUntil(`document.querySelector('#yearDialog [data-year=copies]')?.options.length === ${n + 1}`, "saved copy");
+      assert.deepEqual(await choices(), ["2027", "2026"]);
+      await page.click('#yearDialog [data-year=refresh]');
+      await page.waitUntil("!!document.querySelector('#yearDialog [data-year=create]')", "live view again");
+    }
+    await page.evaluate(`${chosen}.value = "2027"; ${chosen}.dispatchEvent(new Event("change")); true`);
+    await page.waitUntil(`${chosen}?.value === "2027" && !!document.querySelector('#yearDialog [data-year=create]')`, "current year");
+    assert.match(await read(), /2027-01-01 至 2027-01-05/);
+    assert.equal(await page.evaluate("!!document.querySelector('#yearDialog [data-year=copies]')"), false);
     assert.deepEqual(page.exceptions, []);
   });
 

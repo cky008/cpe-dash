@@ -98,7 +98,7 @@ The bridge itself does not connect to the router. It forwards requests to the da
 
 `get_device_report` returns the desensitized device report that compatibility reports share: model, firmware, which endpoints answered, the state of each write feature on this router, and the recent experimental write results.
 
-`get_year_report` lists the reports saved in the console. Pass an `id` for a summary, and a local `date` in `YYYY-MM-DD` for one day’s hourly readings. This tool cannot generate or delete reports. The default privacy setting hides device names and cell combinations.
+`get_year_report` lists saved copies. Pass a `year` string such as `2026` to read retained history. Use `auto` for last year in January and this year otherwise. Pass an `id` instead to select a saved copy. With either selector, add a local `date` in `YYYY-MM-DD` for one day’s hourly readings. Only the console can save or delete copies. The default privacy setting hides device names and cell combinations.
 
 <a id="writes"></a>
 

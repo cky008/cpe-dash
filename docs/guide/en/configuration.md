@@ -151,21 +151,23 @@ Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. 
 
 ### Data analysis and year in review
 
-Choose **Data analysis → Create report** in the header or on the Data usage card. The dialog follows your console theme and covers January 1 through the time you save the report. Select a monthly bar for downloads and uploads. In Usage, choose a date to see its hours or a month to see its busiest day. Signal, connectivity, devices, cells and activity also have detailed views.
+Open **Data analysis** in the header or on the Data usage card. Each year appears once. January starts on the previous year. From February through December the default is the current year. Choose a year to switch. This year covers January 1 through the time you open or refresh the view. Past years cover January 1 through December 31. Gaps show where records are missing or have expired.
+
+The dialog follows your console theme. Select a monthly bar for downloads and uploads. In Usage, choose a date to see its hours or a month to see its busiest day. Signal, connectivity, devices, cells and activity also have detailed views.
 
 The header offers **Year in review** for the current year in December and the previous year in January. A reminder appears once per edition on the dashboard in this browser. You can dismiss it and still use the link until the end of January.
 
-You can revisit a saved report at any time. In **Data analysis**, select it by year and creation time, then choose **See your year in review ↗**. This opens that snapshot without creating or replacing a report. Use your browser’s Back button to return to the same selection.
+You can open the annual cards for any listed year from **Data analysis** all year round. For example, in January 2027 the link defaults to **Year in review · 2026 ↗**. Use your browser’s Back button to return to the same selection.
 
 If a design for that year is available, FengSui uses it. Otherwise it picks a previous design at random and remembers that choice for the year in this browser. Dates and statistics always come from the selected report. Scroll vertically through the 2026 landscape cards. The final card opens detailed analysis in the same style.
 
-Saving a report requires confirmation. In January, you can still create a report for the preceding year through December 31 using the history still available. The saved date shows when you actually created the report.
+To keep the details after history expires, select the year, choose **Save a copy** and confirm. Each save creates a separate encrypted copy on this computer. Select a saved copy by its timestamp. Choose **View latest data** to return to the records still available for that year. Opening the analysis or annual cards does not save a copy.
 
- Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Intervals that straddle January 1 are omitted when their bytes cannot be split. Download and upload figures are shown only when they cover the same intervals as the total. Billing cycles and lifetime readings appear separately. A dash means no reading. The heatmap adds recorded usage by weekday and hour. Hourly history may cover fewer days than daily totals. Peaks are the highest observed rates. Averages give each valid sample equal weight, including zero, and skip missing readings. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
+Check the first recorded date and each section’s coverage. Usage comes from changes between comparable counters. Intervals that straddle January 1 are omitted when their bytes cannot be split. Download and upload figures are shown only when they cover the same intervals as the total. Billing cycles and lifetime readings appear separately. A dash means no reading. The heatmap adds recorded usage by weekday and hour. Hourly history may cover fewer days than daily totals. Peaks are the highest observed rates. Averages give each valid sample equal weight, including zero, and skip missing readings. Days and hours follow the daemon’s calendar. Individual timestamps use your browser’s time zone.
 
-Device rankings use observed time online. Cells are grouped by combination. Each opening hides device names, cell details and sensor names. Check before sharing a screenshot. Time since setup uses the creation date of the current data directory. Moving the directory can change that date. Uptime this year counts recorded intervals separately.
+Device rankings use observed time online. Cells are grouped by combination. Each opening hides device names, cell details and sensor names. Check before sharing a screenshot. Time since setup uses the creation date of the current data directory. Moving the directory can change that date. Recorded uptime counts observed intervals in the selected year.
 
-Choose a saved report to revisit it. Each new copy stays separate, up to 48 reports and 32 MiB in total. Reports are encrypted locally and survive shorter retention, disabled categories and erasure of the underlying history. To remove one, select it, choose **Delete report** and confirm. Manage copies in backups separately.
+You can keep up to 48 copies and 32 MiB in total. Copies survive shorter retention, disabled categories and erasure of the underlying history. To remove one, select it, choose **Delete copy** and confirm. Manage copies in backups separately.
 
 ## Multi-instance and development
 

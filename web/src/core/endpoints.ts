@@ -208,7 +208,9 @@ export function createEndpoints(api: ApiClient) {
         : change;
       return api.post<AccessScheduleResponse>("/api/console/access-schedules", { ...fields, confirm: true });
     },
-    yearReports: (id?: string) => call<YearReportResponse>("yearReports", id ? { query: `id=${encodeURIComponent(id)}` } : undefined),
+    yearReports: (choice?: string | number) => call<YearReportResponse>("yearReports", choice === undefined ? undefined : {
+      query: typeof choice === "number" || choice === "auto" ? `year=${choice}` : `id=${encodeURIComponent(choice)}`,
+    }),
     createYearReport: (year?: number) => api.post<YearReportSaved>("/api/console/year-reports", {
       action: "create", confirm: true, ...(year === undefined ? {} : { year }),
     }),

@@ -1170,6 +1170,9 @@ describe("the console in a browser", () => {
 
   it("reuses a previous annual design on the cover, story and details while keeping the requested year and data", async () => {
     const d = live(), archive = d.stack.core.reports!;
+    const series = new TimeSeriesRingBuffer();
+    const preview = archive.preview;
+    archive.preview = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? new Date(2038, 0, 5, 12).getTime());
     const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
       source: "Date.now = () => new Date(2038, 0, 5, 12).getTime();",
     });
@@ -1183,10 +1186,10 @@ describe("the console in a browser", () => {
       assert.match(await page.evaluate<string>("document.querySelector('#yearView h1').textContent"), /2037/);
       await page.click('#yearView [data-year="home"]');
       await page.waitUntil(visible("dashboardView"), "dashboard");
-      const timeseries = new TimeSeriesRingBuffer();
+      const timeseries = series;
       const at = new Date(2037, 11, 25, 16).getTime();
       timeseries.journal.event("received", at);
-      const ref = await archive.capture({ timeseries, getCachedTelemetry: () => null }, at);
+      assert.deepEqual(archive.list(), []);
       await page.click("#annualLink");
       await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "previous design with new data");
       assert.equal(await page.evaluate("document.querySelector('#yearView .yr-surface').dataset.template"), cover);
@@ -1195,17 +1198,19 @@ describe("the console in a browser", () => {
       await page.waitUntil("!!document.querySelector('#analysisView .yr-hero')", "styled details");
       assert.equal(await page.evaluate("document.querySelector('#analysisView .yr-surface').dataset.template"), cover);
       assert.match(await page.evaluate<string>("document.querySelector('#analysisView h1').textContent"), /2037/);
-      assert.equal(await page.evaluate("document.querySelector('#analysisView select').value"), ref.id);
+      assert.equal(await page.evaluate("document.querySelector('#analysisView [data-year=year]').value"), "2037");
+      assert.deepEqual(archive.list(), []);
       assert.equal(await page.evaluate("!!document.querySelector('#analysisView .yr-hero svg')"), true);
       assert.equal(await page.evaluate("document.querySelector('#analysisView .yr-pill').hash"), "#year");
       await page.evaluate("Date.now = () => new Date(2038, 1, 1, 12).getTime(); true");
       await page.waitUntil("document.querySelector('#analysisView .yr-pill')?.hash === '#year-archive'", "keep a way back after January", 2200);
       await page.click('#analysisView .yr-pill');
       await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "saved report after rollover");
-      assert.equal(await page.evaluate("document.querySelector('#yearView select').value"), ref.id);
+      assert.equal(await page.evaluate("document.querySelector('#yearView [data-year=year]').value"), "2037");
       assert.equal(await sidewaysOverflow(page), 0);
       assert.deepEqual(page.exceptions, []);
     } finally {
+      archive.preview = preview;
       await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
       for (const ref of archive.list()) await archive.delete(ref.id);
       await page.evaluate('localStorage.removeItem("fengsui.yearTemplate.2037"); localStorage.removeItem("fengsui.yearNotice"); true');
@@ -1215,11 +1220,14 @@ describe("the console in a browser", () => {
 
   it("opens the selected saved year outside the season and keeps the exact snapshot on return", async () => {
     const d = live(), archive = d.stack.core.reports!;
+    const preview = archive.preview;
+    const series = new TimeSeriesRingBuffer();
+    archive.preview = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? new Date(2039, 3, 5, 12).getTime());
     const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
       source: "Date.now = () => new Date(2039, 3, 5, 12).getTime();",
     });
     try {
-      const timeseries = new TimeSeriesRingBuffer();
+      const timeseries = series;
       const save = (year: number, day: number) => {
         const at = new Date(year, 11, day, 16).getTime();
         timeseries.journal.event("received", at);
@@ -1229,10 +1237,17 @@ describe("the console in a browser", () => {
       await save(2036, 30);
       const later = await save(2037, 30);
       const refs = archive.list();
-      const ready = (parent: string, id: string) => `document.querySelector('#${parent} .yr-actions select')?.value === ${literal(id)} && !!document.querySelector('#${parent} [data-year=overview]')`;
-      const pick = async (parent: string, id: string) => {
+      const ready = (parent: string, id: string) => `document.querySelector('#${parent} [data-year=copies]')?.value === ${literal(id)} && !!document.querySelector('#${parent} [data-year=overview]')`;
+      const pick = async (parent: string, { year, id }: { year: number; id: string }) => {
         await page.evaluate(`(() => {
-          const s = document.querySelector('#${parent} .yr-actions select');
+          const s = document.querySelector('#${parent} [data-year=year]');
+          s.value = "${year}";
+          s.dispatchEvent(new Event('change'));
+          return true;
+        })()`);
+        await page.waitUntil(`document.querySelector('#${parent} [data-year=copies] option[value="${id}"]')`, "only this year's copies");
+        await page.evaluate(`(() => {
+          const s = document.querySelector('#${parent} [data-year=copies]');
           s.value = ${literal(id)};
           s.dispatchEvent(new Event('change'));
           return true;
@@ -1242,13 +1257,14 @@ describe("the console in a browser", () => {
       await signIn(page, d, PHONE);
       assert.equal(await page.evaluate('document.getElementById("annualLink").offsetWidth'), 0);
       await page.click('header [data-action="open-year"]');
-      await page.waitUntil(ready("yearDialog", later.id), "latest snapshot");
-      await pick("yearDialog", early.id);
+      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2039'", "current year first");
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('#yearDialog [data-year=year] option')].map(o => o.value)"), ["2039", "2037", "2036"]);
+      await pick("yearDialog", early);
       const link = '#yearDialog [data-year=archive]';
       assert.match(await page.evaluate<string>(`document.querySelector('${link}')?.textContent ?? ''`), /year in review/i);
       const opens = async (id: string, year: number) => {
         await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView [data-year=details]')`, "archived story");
-        assert.equal(await page.evaluate("document.querySelector('#yearView .yr-actions select').value"), id);
+        assert.equal(await page.evaluate("document.querySelector('#yearView [data-year=copies]').value"), id);
         assert.match(await page.evaluate<string>("document.querySelector('#yearView h1').textContent"), new RegExp(String(year)));
         assert.equal(await page.evaluate("location.hash"), "#year-archive");
         assert.equal(await page.evaluate("!!document.querySelector('#yearView [data-year=create]')"), false);
@@ -1262,7 +1278,7 @@ describe("the console in a browser", () => {
       await opens(early.id, early.year);
       await page.click('#yearView [data-year=details]');
       await page.waitUntil(ready("analysisView", early.id), "same report in detailed analysis");
-      await pick("analysisView", later.id);
+      await pick("analysisView", later);
       await page.click('#analysisView .yr-pill');
       await opens(later.id, later.year);
       await page.click('#yearView [data-year=home]');
@@ -1271,6 +1287,7 @@ describe("the console in a browser", () => {
       assert.deepEqual(archive.list(), refs);
       assert.deepEqual(page.exceptions, []);
     } finally {
+      archive.preview = preview;
       await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
       for (const ref of archive.list()) await archive.delete(ref.id);
       await page.evaluate('localStorage.removeItem("fengsui.yearTemplate.2036"); localStorage.removeItem("fengsui.yearTemplate.2037"); true');
@@ -1292,11 +1309,12 @@ describe("the console in a browser", () => {
       assert.equal(await page.evaluate<string>("location.hash"), "#year");
       assert.deepEqual(archive.list(), []);
       assert.match(await page.evaluate<string>("document.getElementById('yearView').innerText"), new RegExp(String(year)));
+      await page.evaluate("document.querySelector('#yearView .yr-menu summary')?.click(); true");
       await page.click('#yearView [data-year="create"]');
       await page.waitUntil(isOpen("confirmDialog"), "confirm the reporting year");
       assert.match(await page.evaluate<string>("document.getElementById('confirmBody').innerText"), new RegExp(String(year)));
       await page.click("#confirmOk");
-      await page.waitUntil(`!!document.querySelector('#yearView [data-year="details"]')`, "annual snapshot");
+      await page.waitUntil(`!!document.querySelector('#yearView [data-year="details"]') && !!document.querySelector('#yearView [data-year=copies]')?.value`, "annual snapshot");
       assert.equal(archive.list().length, 1);
       assert.equal(archive.list()[0]?.year, year);
       assert.ok(!await page.evaluate<boolean>('!!document.querySelector("#yearView [data-chart]")'));
@@ -1306,10 +1324,10 @@ describe("the console in a browser", () => {
       await page.click('#yearView [data-year="details"]');
       await page.waitUntil(`${visible("analysisView")} && !!document.querySelector('#analysisView [data-year="devices"]')`, "detail page");
       assert.equal(await page.evaluate<string>("location.hash"), "#analysis");
-      assert.equal(await page.evaluate<string>("document.querySelector('#analysisView select').value"), ref.id);
+      assert.equal(await page.evaluate<string>("document.querySelector('#analysisView [data-year=copies]').value"), ref.id);
       await page.evaluate("history.back(); true");
       await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView [data-year="details"]')`, "return to annual card");
-      assert.equal(await page.evaluate<string>("document.querySelector('#yearView select').value"), ref.id);
+      assert.equal(await page.evaluate<string>("document.querySelector('#yearView [data-year=copies]').value"), ref.id);
       await page.click('#yearView [data-year="home"]');
       await page.waitUntil(visible("dashboardView"), "back at dashboard");
       assert.equal(await page.evaluate<string>("document.getElementById('analysisView').innerText.trim()"), "");
@@ -1337,7 +1355,13 @@ describe("the console in a browser", () => {
     const click = (key: string) => page.click(`#yearDialog [data-year="${key}"]`);
     const open = async (parent = "header") => {
       await page.click(parent + ' [data-action="open-year"]');
-      await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('#yearDialog [data-year="create"]:enabled')`, "year archive ready");
+      await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('#yearDialog [data-year=year]')`, "calendar is ready");
+      await page.evaluate(`(() => {
+        const s = document.querySelector('#yearDialog [data-year=year]');
+        if (s.value !== "${time.getFullYear()}") { s.value = "${time.getFullYear()}"; s.dispatchEvent(new Event('change')); }
+        return true;
+      })()`);
+      await page.waitUntil(`document.querySelector('#yearDialog [data-year=year]')?.value === "${time.getFullYear()}" && !!document.querySelector('#yearDialog [data-year="create"]:enabled')`, "current year");
     };
     const body = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
     try {
@@ -1345,10 +1369,12 @@ describe("the console in a browser", () => {
       await open();
       assert.match(await body(), /data analysis/i);
       assert.equal(await page.evaluate<boolean>("document.getElementById('dashboardView').hidden"), false);
+      assert.match(await body(), /32\.00 MiB/);
+      assert.deepEqual(d.stack.core.reports?.list(), []);
       await click("create");
       await page.waitUntil(isOpen("confirmDialog"), "new annual snapshot prompt");
       await page.click("#confirmOk");
-      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="usage"]')`, "review generated");
+      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="delete"]')`, "copy selected after saving");
       const archive = d.stack.core.reports!;
       const end = archive.get(archive.list()[0]!.id)!.through;
       assert.ok((await body()).includes(`${end.slice(0, 4)}-01-01 to ${end}`), "use the report's local dates for both ends");
@@ -1403,7 +1429,14 @@ describe("the console in a browser", () => {
       assert.match(await body(), /B1@300#211/);
       await closeDialogs(page);
       await open("#dashboardView");
-      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="devices"]')`, "stored report");
+      assert.equal(await page.evaluate("document.querySelector('#yearDialog [data-year=copies]').value"), "");
+      await page.evaluate(`(() => {
+        const copies = document.querySelector('#yearDialog [data-year=copies]');
+        copies.selectedIndex = 1;
+        copies.dispatchEvent(new Event('change'));
+        return true;
+      })()`);
+      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="delete"]')`, "stored report");
       await click("devices");
       assert.doesNotMatch(await body(), /Example printer|B1@300/);
       await click("delete");
@@ -1413,7 +1446,8 @@ describe("the console in a browser", () => {
       await click("delete");
       await page.waitUntil(isOpen("confirmDialog"), "second confirmation");
       await page.click("#confirmOk");
-      await page.waitUntil(`!!document.querySelector('[data-year="empty"]')`, "report removed");
+      await page.waitUntil(`!!document.querySelector('#yearDialog [data-year=create]') && !document.querySelector('#yearDialog [data-year=copies]')`, "report removed");
+      assert.match(await body(), /32\.00 MiB/, "deleting a copy leaves the calendar view intact");
       assert.equal(d.stack.core.reports?.list().length, 0);
       assert.deepEqual(page.exceptions, []);
     } finally {

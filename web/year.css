@@ -67,6 +67,13 @@
 .yr-list [aria-current=true],.yr-list button:hover,.yr-mast :is(a,button,summary):hover { color:var(--yr-link); }
 .yr-actions { gap:.75rem; flex-wrap:wrap; }
 .yr-actions .select { color:var(--yr-ink); max-width:100%; min-width:0; }
+.yr-actions .yr-year { width:6.4rem; font-weight:650; }
+.yr-actions .yr-copies { width:auto; }
+.yr-update { display:inline-flex; align-items:center; justify-content:center; min-height:2.5rem; min-width:2.5rem; font-size:.84rem; color:var(--yr-soft); }
+.yr-update:hover { color:var(--yr-link); }
+.yr-dialog-head + .yr-surface .yr-update { margin-left:auto; }
+.yr-update svg { width:1rem; height:1rem; }
+.yr-actions:has(.yr-copies) .yr-remove { margin-left:0; }
 .yr-actions p { color:var(--yr-soft); }
 .yr-actions .yr-link { min-height:2.5rem; font-weight:600; }
 .yr-actions .yr-link:hover { text-decoration:underline; }
@@ -231,7 +238,7 @@ body:has(#appView:not(.hidden) #yearView:not(.hidden)) { display:flex; flex-dire
 .yr-stack { width:calc(100% - var(--inset) * 2); min-height:2px; display:block; border-radius:.25rem .25rem 0 0; overflow:hidden; background:var(--yr-down); opacity:.69; }
 .yr-stack > span { display:block; width:100%; background:var(--yr-up); }
 .yr-stack.total-only { background:var(--yr-soft); }
-.yr-tick { width:100%; color:var(--yr-soft); height:var(--ticks); padding-top:.45rem; font-size:.76rem; }
+.yr-tick { width:100%; white-space:nowrap; display:flex; justify-content:center; color:var(--yr-soft); height:var(--ticks); padding-top:.45rem; font-size:.76rem; }
 .yr-bars [aria-pressed=true] .yr-stack { outline:2px solid var(--yr-link); outline-offset:2px; opacity:1; }
 .yr-bars button:hover .yr-stack { opacity:1; }
 .yr-bars [aria-pressed=true] .yr-tick { color:var(--yr-link); font-weight:700; }
@@ -400,7 +407,10 @@ body:has(#appView:not(.hidden) #yearView:not(.hidden)) { display:flex; flex-dire
 }
 @container (max-width:36rem) {
   .yr-actions { gap:.56rem; }
-  .yr-actions .select { width:100%; }
+  .yr-actions .yr-copies { flex:1 1 8rem; }
+  .yr-actions:has(.yr-remove) .yr-copies { flex-basis:60%; }
+  .yr-actions:has(.yr-remove) .yr-update { margin-left:0; }
+  .yr-actions:has(.yr-remove) .yr-remove { margin-left:auto; }
   .yr-tabs,#analysisView .yr-tabs { gap:.3rem .9rem; font-size:.84rem; }
   .yr-tabs button { padding-block:.55rem; }
   .yr-hero { padding:1.6rem 1rem; }

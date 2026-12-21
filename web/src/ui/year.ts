@@ -28,6 +28,7 @@ export function mountYear(ctx: AppContext): YearPanel {
   let view: ReportView | "dialog" | null = null, edition: number | null = null;
   let generation = 0;
   let data: YearReportResponse | null = null;
+  let calendar: YearReportResponse["calendar"];
   let saved = "", error = "";
   let chapter: Chapter = "overview";
   let reveal = false, card = 0;
@@ -42,14 +43,14 @@ export function mountYear(ctx: AppContext): YearPanel {
     reveal = false;
   }
 
-  async function load(id?: string, action?: "create" | "delete"): Promise<void> {
+  async function load(id?: string, action?: "create" | "delete", selectedYear?: number): Promise<void> {
     const run = ++generation;
-    const year = view === "year" ? edition ?? undefined : undefined;
+    const year = selectedYear ?? (view === "year" ? edition ?? undefined : data?.report?.year);
     if (action) {
       const confirmed = await ctx.confirm({
         title: t(action), confirmLabel: t(action), tone: action === "delete" ? "error" : "primary",
         body: action === "delete" ? [t("delete_hint", { time: stamp(data!.report!.generatedAtMs) })] :
-          [year ? t("confirm_year", { year }) : t("create_hint"), ...(ctx.demo ? [t("demo")] : [])],
+          [t("confirm_year", { year: year! }), ...(ctx.demo ? [t("demo")] : [])],
       });
       if (!confirmed || run !== generation) return;
     }
@@ -62,13 +63,11 @@ export function mountYear(ctx: AppContext): YearPanel {
         id = undefined;
       }
       if (run !== generation) return;
-      const list = id ? null : await ctx.api.yearReports();
+      const value = await ctx.api.yearReports(id ?? year ?? "auto");
       if (run !== generation) return;
-      const choice = id ?? list?.reports.find(r => !year || r.year === year)?.id;
-      const value = choice ? await ctx.api.yearReports(choice) : list;
-      if (run !== generation) return;
+      if (value.calendar) calendar = value.calendar;
       data = value;
-      saved = choice ?? "";
+      saved = id ?? "";
     } catch (e) {
       if (run !== generation) return;
       error = ctx.describeError(e);
@@ -89,7 +88,8 @@ export function mountYear(ctx: AppContext): YearPanel {
       svg("svg", { class: "fs-mark", "aria-hidden": "true", width: 23, height: 23 }, svg("use", { href: "#i-mark" })),
       h("span", { class: "serif" }, ctx.t("app.brand")));
     const head = h("div", { class: "yr-mast" }, logo, h("h1", { attrs: { tabindex: "-1" } }, title),
-      ctx.demo && h("span", { class: "yr-demo" }, t("in_demo")),
+      (ctx.demo || saved) && h("span", { class: "yr-demo" },
+        [ctx.demo && t("in_demo"), saved && t("copy")].filter(Boolean).join(" · ")),
       h("button", { class: "yr-locale", data: { action: "toggle-locale" }, attrs: { "aria-label": ctx.t("nav.language_switch") } },
         ctx.tr.locale === "zh-CN" ? "EN" : "中"));
     const mountTo = h("div", { class: "yr-surface" }, !isDialog && head);
@@ -112,46 +112,52 @@ export function mountYear(ctx: AppContext): YearPanel {
       mountTo.append(h("p", { class: "yr-loading", attrs: { role: "status" } }, t("loading")));
       return;
     }
+    if (!report || !calendar) return;
     const { reports, limit } = data;
-    const select = h("select", { class: "select select-sm", attrs: { "aria-label": t("saved") } },
-      ...reports.filter(r => view !== "year" || r.year === edition).map(r =>
-        h("option", { attrs: { value: r.id } }, `${r.year} · ${stamp(r.generatedAtMs)}`)));
+    const copies = reports.filter(r => r.year === report.year);
+    const years = h("select", { class: "select select-sm yr-year", data: { year: "year" },
+      attrs: { "aria-label": t("year_label") } },
+      ...calendar.years.map(y => h("option", { attrs: { value: String(y) } }, String(y))));
+    years.value = String(report.year);
+    years.addEventListener("change", () => { void load(undefined, undefined, Number(years.value)); });
+    const select = h("select", { class: "select select-sm yr-copies", data: { year: "copies" }, attrs: { "aria-label": t("saved") } },
+      h("option", { attrs: { value: "" } }, saved ? t("live") : t("copies", { count: copies.length })),
+      ...copies.map(r => h("option", { attrs: { value: r.id } }, t("copy") + " · " + stamp(r.generatedAtMs))));
     select.value = saved;
-    select.addEventListener("change", () => { void load(select.value); });
+    select.addEventListener("change", () => { void load(select.value || undefined); });
+    const refresh = h("button", { class: "yr-update", data: { year: "refresh" }, title: saved ? t("live") : ctx.t("topo.refresh"),
+      attrs: { "aria-label": saved ? t("live") : ctx.t("topo.refresh") }, on: { click: () => { void load(); } } },
+      saved ? t("live") : icon("refresh"));
     const create = h("button", { class: "yr-create", data: { year: "create" },
-      on: { click: () => { void load(undefined, "create"); } } }, isStory && edition ? t("preview", { year: edition }) : t("create"));
-    create.disabled = reports.length >= limit;
-    const actions = h("div", { class: "yr-actions" }, report && select,
-      isDialog && report && h("button", { class: "yr-link", data: { year: "archive" }, on: { click: () => {
+      on: { click: () => { void load(undefined, "create"); } } }, t("create"));
+    create.disabled = reports.length >= limit || (!report.firstDay && report.year < calendar.currentYear - 1);
+    const actions = h("div", { class: "yr-actions" },
+      view !== "year" && years,
+      isDialog && h("button", { class: "yr-link", data: { year: "archive" }, on: { click: () => {
         // Back returns to the themed dialog. Neither the URL nor browser history needs a report ID.
         history.replaceState({ yearDialog: true }, "");
         location.hash = "year-archive";
-      } } }, ctx.t("nav.read_annual"), " ↗"),
-      !archived && create,
-      !archived && report && h("button", { class: "yr-remove", data: { year: "delete" },
+      } } }, t("see_year", { year: report.year }), " ↗"),
+      !archived && refresh,
+      !archived && !saved && create,
+      copies.length > 0 && select,
+      !archived && saved && h("button", { class: "yr-remove", data: { year: "delete" },
         on: { click: () => { void load(saved, "delete"); } } }, t("delete")));
-    if (!archived && create.disabled) actions.append(h("p", { class: "basis-full" }, t("full", { count: limit })));
+    if (!archived && !saved && reports.length >= limit) actions.append(h("p", { class: "basis-full" }, t("full", { count: limit })));
     if (ctx.demo) actions.append(h("p", { class: "basis-full text-xs" }, t("demo")));
     const details = (part: Chapter, day?: string) => {
       chapter = part;
       date = day;
       location.hash = "analysis";
     };
-    if (isDialog) {
-      mountTo.append(actions);
-      if (!report) {
-        mountTo.append(h("div", { class: "yr-block", data: { year: "empty" } },
-          h("h3", null, t("empty")), h("p", null, t("intro"))));
-        return;
-      }
-    } else if (!isStory) {
-      const href = !report ? "#" : year === edition ? "#year" : "#year-archive";
-      head.append(h("a", { class: "yr-pill", attrs: { href } },
-        icon("chevron-left"), report ? t("back") : ctx.t("nav.dashboard")));
+    if (isDialog) mountTo.append(actions);
+    else if (!isStory) {
+      const href = year === edition ? "#year" : "#year-archive";
+      head.append(h("a", { class: "yr-pill", attrs: { href } }, icon("chevron-left"), t("back")));
     }
-    if (!report) {
-      mountTo.append((template?.cover ?? annualCover)(isStory ? title : t("empty"), t("intro_year"), actions, template?.art));
-      if (isStory) mountTo.append(h("a", { class: "yr-archive", attrs: { href: "#analysis" } }, ctx.t("nav.analysis")));
+    if (isStory && !report.firstDay && !saved) {
+      mountTo.append((template?.cover ?? annualCover)(title, t("intro_year"), actions, template?.art));
+      mountTo.append(h("a", { class: "yr-archive", attrs: { href: "#analysis" } }, ctx.t("nav.analysis")));
       return;
     }
     if (isStory) {
@@ -192,17 +198,21 @@ export function mountYear(ctx: AppContext): YearPanel {
   ctx.privacy.onChange(() => { if (view === "analysis" || view === "dialog") conceal(); });
   ctx.tr.onChange(conceal);
   // A queued close must not erase a newly opened report.
-  dialog.addEventListener("close", () => {
+  const closed = () => {
     if (dialog.open || view !== "dialog") return;
     if ((history.state as { yearDialog?: unknown } | null)?.yearDialog === true) history.replaceState(null, "");
     generation++;
     reset();
     view = null;
+    calendar = undefined;
     mount(dialog);
-  });
+  };
+  dialog.addEventListener("close", closed);
   return {
     open() {
       if (dialog.open) return;
+      // The next click can run before the previous dialog's queued close event.
+      closed();
       generation++;
       view = "dialog";
       edition = null;
@@ -235,6 +245,7 @@ export function mountYear(ctx: AppContext): YearPanel {
     leave() {
       generation++;
       reset();
+      calendar = undefined;
       view = null;
       if (dialog.open) dialog.close();
       mount(dialog);

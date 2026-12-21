@@ -15,7 +15,7 @@ It brings scattered information from the router's own web page onto a single das
 ## What it can do
 
 - **Follow your signal**. See RSRP, SINR, modulation, transmit power, bands and bandwidth for 4G and 5G. The dashboard refreshes every 5 seconds.
-- **Explore your data**. Compare usage by month, day or hour and check peak and average speeds. In December and January, open your year in review. Choose what to record. The default keeps hourly history for 13 months and daily summaries for 5 years.
+- **Explore your data**. Compare usage by month, day or hour and check peak and average speeds. Revisit past years and save copies on demand. Choose what to record. The default keeps hourly history for 13 months and daily summaries for 5 years.
 - **Lock bands and cells**: Fix the router to specific bands or a specific cell. Preview before locking; if you lose connection after locking, you can set it to unlock automatically a few minutes later.
 - **Send and receive SMS**: Threaded view, one-click verification code copying, and contacts. Messages are stored encrypted on your hard drive.
 - **Manage connected devices**. On supported routers, block internet access or pause it on a schedule. You can also block Wi-Fi when you confirm. The device list shows which restrictions apply.
