@@ -72,6 +72,10 @@ Only during a lock watch, a fresh router reading with missing or negative WAN st
 - No device names, identifiers, router credentials or request body are sent. Redirects are never followed. Each service can see the public source IP. The check uses the host’s network path. A second uplink or VPN can mask an outage, and a firewall blocking all targets can look like one. To opt out, use **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. A console choice takes precedence.
 - With this check off, be ready to unlock manually if the router has no WAN status. Automatic redial and restoration of SIM slot, network mode, operator and APN settings still require a WAN reading from the router.
 
+FengSui ties pending changes to the router address, brand, model and, when available, a local digest of the modem identifier. A replacement router ends the watch. If an identifier goes missing, FengSui waits for a new reading. Two routers at the same address with the same model cannot be distinguished if neither supplies a unique identifier.
+
+Switching off mobile data or enabling airplane mode in FengSui ends pending repairs. Even after a restart FengSui holds off automatic redials until you reverse the setting or the router reports a sustained connection for two minutes.
+
 <a id="self-heal"></a>
 
 ## Automatic WAN reconnection

@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import { AccessTimers } from "./access-timers.ts";
 import type { CertificateTrust, RouterCertificate } from "./router-trust.ts";
 import path from "node:path";
@@ -322,9 +321,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       const status = scheduler.getStatus();
       if (!current || !model || !seen || observation !== scheduler.device.observation || !scheduler.device.confirmed || status.avoidance.active ||
           (status.mode !== "polling" && status.mode !== "idle")) return null;
-      const key = crypto.createHash("sha256").update(JSON.stringify([
-        new URL(current.url).origin, scheduler.getFamily(), model, seen.device.imei,
-      ])).digest("hex");
+      const key = scheduler.routerKey(model, seen.device.imei);
       // A missing identifier is inconclusive, including after a restart with stronger saved
       // bindings. Wait for a new poll. A model that never supplies one can use its model binding.
       if (!seen.device.imei && (hadIdentifier || stateStore.getState().accessTimers.jobs.some(

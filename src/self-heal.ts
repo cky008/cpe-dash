@@ -18,7 +18,7 @@ import {
 import { EXPERIMENT_GUARD_MIN, LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, type SelfHealStatus } from "./self-heal-status.ts";
 import { checkLockInternet, LOCK_PROBE_INTERVAL_MS, WAN_PROBE_FAILURES_BEFORE_DOWN } from "./wan-probe.ts";
 import type { PauseBlock } from "./connection-pause.ts";
-import type { AlertEventRecord, SelfHealLockWatchState, SelfHealReconnectState } from "./state-store.ts";
+import type { AlertEventRecord, SelfHealLockWatchState, SelfHealReconnectState, SelfHealTarget } from "./state-store.ts";
 
 export { LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
 
@@ -148,6 +148,7 @@ export class WanSelfHeal {
   #lockWatch: LockWatch | null = null;
   /** A change of policy or a recovery while queued also cancels a router-only decision. */
   #decisionVersion = 0;
+  #manualOnline: { since: number; last: number } | null = null;
   /** The settings watched after a change that can cut the WAN, one per kind. */
   readonly #linkWatches = new Map<LinkChangeKind, LinkWatch>();
   #downSinceMs: number | null = null;
@@ -253,6 +254,11 @@ export class WanSelfHeal {
     this.#restoreReconnects(this.scheduler.stateStore.getState().selfHealReconnect);
     this.#pickUpLockInPlace();
     this.#pickUpLinkWatches();
+    // Older versions only saved the last reading. Migrate its identity before a new
+    // identification or poll can replace it.
+    if ((this.#lockWatch || this.#linkWatches.size) && !this.scheduler.stateStore.getState().selfHealTarget) {
+      this.#saveTarget(this.#target(this.monitor.getCachedTelemetry(), true));
+    }
   }
 
   /**
@@ -307,6 +313,60 @@ export class WanSelfHeal {
     await this.#busy;
   }
 
+  /** Use only observations of the current router. Firmware can omit the identifier
+   * for an individual poll even on a modem which normally reports one. */
+  #target(snap: GlobalTelemetrySnapshot | null, fresh: boolean): SelfHealTarget {
+    const device = this.scheduler.device;
+    const confirmed = device.confirmed ? device.current?.model : undefined;
+    const name = snap?.device.deviceName?.trim();
+    const model = fresh ? name || confirmed : confirmed || name;
+    const imei = snap && !snap.device.sensitiveRedacted && (!confirmed || !name || confirmed === name) ? snap.device.imei?.trim() : "";
+    return {
+      connection: this.scheduler.routerKey(),
+      ...(model ? { model: this.scheduler.routerKey(model) } : {}),
+      ...(imei ? { hardware: this.scheduler.routerKey("", imei) } : {}),
+    };
+  }
+
+  #saveTarget(target: SelfHealTarget | null): void {
+    this.scheduler.stateStore.update({ selfHealTarget: target });
+    void this.scheduler.stateStore.flushAsync().catch(() => undefined);
+  }
+
+  /** All active watches share one router. An explicit change disarms the old ones
+   * before a new action can inherit settings read from a different device. */
+  #bindChange(): void {
+    const next = this.#target(this.monitor.getCachedTelemetry(), false);
+    const stored = this.scheduler.stateStore.getState().selfHealTarget;
+    if (stored && differentTarget(stored, next)) this.#onAnotherRouter();
+    const previous = this.scheduler.stateStore.getState().selfHealTarget;
+    if (!previous || (!previous.hardware && next.hardware) || (!previous.model && next.model)) this.#saveTarget({ ...previous, ...next });
+  }
+
+  #acceptRouter(snap: GlobalTelemetrySnapshot, at: number): boolean {
+    const stored = this.scheduler.stateStore.getState().selfHealTarget;
+    const current = this.#target(snap, true);
+    if (stored && differentTarget(stored, current)) {
+      this.#onAnotherRouter();
+      return false;
+    }
+    if ((stored?.hardware && !current.hardware) || (stored?.model && !current.model)) {
+      this.#decisionVersion += 1;
+      this.#resetLockProbe();
+      if (this.#lockWatch) {
+        this.#lockWatch.upSinceMs = null;
+        if (at - this.#lockWatch.deadlineMs > ROLLBACK_GIVE_UP_MS) this.#expireLock(this.#lockWatch);
+      }
+      for (const link of this.#linkWatches.values()) {
+        link.upSinceMs = null;
+        if (at - link.deadlineMs > ROLLBACK_GIVE_UP_MS) this.#endLinkWatch(link);
+      }
+      return false;
+    }
+    if (!stored || (!stored.model && current.model) || (!stored.hardware && current.hardware)) this.#saveTarget({ ...stored, ...current });
+    return true;
+  }
+
   /**
    * A band or cell lock on a router nobody verified, whoever asked for it: if the WAN is down and
    * not back within `EXPERIMENT_GUARD_MS`, whatever the self-healing settings say, a band lock is put
@@ -317,6 +377,7 @@ export class WanSelfHeal {
    */
   guardExperimentalLock(change: ExperimentalLockChange): void {
     if (change.lock.mode === "unlocked") return;
+    this.#bindChange();
     const appliedMs = Date.parse(change.lock.updatedAtIso);
     const at = Number.isFinite(appliedMs) ? appliedMs : this.#now();
     const kind = change.cell ? ("cell" as const) : ("band" as const);
@@ -344,6 +405,7 @@ export class WanSelfHeal {
    * keeps the value from before the first one: the last the WAN was seen up with.
    */
   guardLinkChange(notice: LinkChangeNotice): void {
+    this.#bindChange();
     const open = this.#linkWatches.get(notice.kind);
     const armedAtMs = Number.isFinite(notice.appliedAtMs) ? notice.appliedAtMs : this.#now();
     this.#linkWatches.set(notice.kind, {
@@ -477,13 +539,53 @@ export class WanSelfHeal {
     });
   }
 
+  #noteIntent(intent: NonNullable<ControlAppliedEvent["wanIntent"]>, mismatch: boolean): void {
+    this.#bindChange();
+    const target = this.scheduler.stateStore.getState().selfHealTarget;
+    if (!target) return;
+    const { disconnected, ...key } = target;
+    const next = { data: false, flight: false, ...disconnected };
+    const off = intent === "data_off" || intent === "flight_on";
+    if (!off && mismatch) return;
+    if (intent === "data_off" || intent === "data_on") next.data = off;
+    else next.flight = off;
+    this.#saveTarget(next.data || next.flight ? { ...key, disconnected: next } : key);
+    this.#manualOnline = null;
+    this.#downSinceMs = null;
+    if (!off) return;
+    this.#decisionVersion += 1;
+    if (this.#lockWatch) this.#endWatch(this.#lockWatch);
+    for (const link of this.#linkWatches.values()) this.#endLinkWatch(link);
+  }
+
+  /** Some modems report only a disconnected PPP link, not the owner's switch.
+   * Keep respecting that choice until explicitly reversed or sustained recovery. */
+  #stillDisconnected(at: number, up: boolean): boolean {
+    const target = this.scheduler.stateStore.getState().selfHealTarget;
+    if (!target?.disconnected) return false;
+    const last = this.#manualOnline;
+    if (!up) this.#manualOnline = null;
+    else if (!last || at < last.last || at - last.last > LOCK_EVIDENCE_GAP_MS) this.#manualOnline = { since: at, last: at };
+    else if (at - last.since >= LOCK_CONFIRM_MS) {
+      const connected = { ...target };
+      delete connected.disconnected;
+      this.#saveTarget(connected);
+      this.#manualOnline = null;
+      return false;
+    } else last.last = at;
+    return true;
+  }
+
   /** Arm the rollback for a new lock; any unlock (by anyone, through FengSui) disarms it. */
   noteControl(event: ControlAppliedEvent): void {
+    if (event.wanIntent) this.#noteIntent(event.wanIntent, event.check?.readback === "mismatch");
     const lock = event.lockState;
     if (!lock) return;
     if (lock.mode === "unlocked") {
       this.#setWatch(null);
-    } else if (this.lockRollbackAfterMs > 0 && (event.action === "lock_band" || event.action === "lock_cell")) {
+    } else if (event.action === "lock_band" || event.action === "lock_cell") {
+      this.#bindChange();
+      if (this.lockRollbackAfterMs <= 0) return;
       // An experimental lock's watch still open keeps its saved setting: the experimental lock that follows carries it on
       if (this.#lockWatch !== null && this.#lockWatch.minWindowMs > 0) return;
       const appliedMs = Date.parse(lock.updatedAtIso);
@@ -561,8 +663,22 @@ export class WanSelfHeal {
     if (!Number.isFinite(at) || this.#now() - at > STALE_SNAPSHOT_MS) return;
     const lock = this.#lockWatch;
     const watching = lock !== null || this.#linkWatches.size > 0;
+    if ((watching || this.scheduler.stateStore.getState().selfHealTarget?.disconnected) && !this.#acceptRouter(snap, at)) return;
     const manual = snap.status?.airplaneMode === true;
     const up = status === "901" && !this.#internetDown();
+    if (this.#stillDisconnected(at, up && !manual)) {
+      if (lock) this.#endWatch(lock);
+      for (const link of this.#linkWatches.values()) this.#endLinkWatch(link);
+      return;
+    }
+    if (manual) {
+      this.#downSinceMs = null;
+      for (const link of this.#linkWatches.values()) {
+        link.upSinceMs = null;
+        if (at >= link.deadlineMs) this.#endLinkWatch(link);
+      }
+      if (!lock) return;
+    }
     const probe = lock && at >= lock.armedAtMs && !manual && status !== "901" && this.#probeEnabled() ? this.#probeFetch : undefined;
     if (lock && at >= lock.armedAtMs) {
       const device = this.scheduler.device;
@@ -645,6 +761,10 @@ export class WanSelfHeal {
    * put back was read on the earlier router, and is not this one's to be given.
    */
   readonly #onAnotherRouter = (): void => {
+    this.#manualOnline = null;
+    this.#decisionVersion += 1;
+    this.#downSinceMs = null;
+    this.#saveTarget(null);
     this.#statusSeen = false;
     this.#statuslessSinceMs = null;
     const lock = this.#lockWatch;
@@ -715,10 +835,11 @@ export class WanSelfHeal {
       const restore = watch.restore ?? undefined;
       const probe = this.#probe;
       const version = this.#decisionVersion;
+      const observation = this.scheduler.device.observation;
       const enabled = this.#probeEnabled();
       const checkCurrent = () => {
         const now = this.#now();
-        return this.#decisionVersion === version && this.#lockWatch === watch && this.#probeEnabled() === enabled &&
+        return this.#decisionVersion === version && this.scheduler.device.observation === observation && this.#lockWatch === watch && this.#probeEnabled() === enabled &&
           now >= watch.deadlineMs && now - watch.deadlineMs <= ROLLBACK_GIVE_UP_MS && now >= at &&
           (probe ? this.#probe === probe && enabled && now - probe.at <= LOCK_PROBE_INTERVAL_MS : now - at <= STALE_SNAPSHOT_MS);
       };
@@ -891,6 +1012,12 @@ export class WanSelfHeal {
   #raise(severity: AlertEventRecord["severity"], code: string, key: I18nKey, params?: Readonly<Record<string, string | number>>): void {
     this.scheduler.raiseAlert({ severity, code, messageZh: t("zh-CN", key, params), messageEn: t("en", key, params) });
   }
+}
+
+function differentTarget(saved: SelfHealTarget, current: SelfHealTarget): boolean {
+  return saved.connection !== current.connection ||
+    (saved.model !== undefined && current.model !== undefined && saved.model !== current.model) ||
+    (saved.hardware !== undefined && current.hardware !== undefined && saved.hardware !== current.hardware);
 }
 
 /** The saved watch record when it is about the lock `lockUpdatedAtIso` and reads as one (state.json is input). */

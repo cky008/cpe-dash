@@ -30,6 +30,8 @@ export interface ControlSummary {
   en: string;
   /** Attached to the `control:applied` event (RF lock controls). */
   lockState?: PersistedLockState;
+  /** Only deliberate owner actions. Reconnects inside other operations must not change this. */
+  wanIntent?: "data_off" | "data_on" | "flight_on" | "flight_off";
 }
 
 /** Login-free CPE endpoints that may be probed outside the admin session (no queue, no slot). */

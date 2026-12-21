@@ -799,6 +799,110 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  it("disarms a persisted rollback before probing the same model at a different origin", async () => {
+    const dir = tempDir("fengsui-change-origin-");
+    let fx = runtimeFixture({ dir });
+    let clock = Date.now();
+    let probes = 0;
+    const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+      lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined,
+      lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+    let heal = recovery();
+    try {
+      fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      fx.state.lteBand = "3";
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      await fx.cleanup(true);
+      fx = runtimeFixture({ dir, url: "http://192.168.3.1" });
+      fx.state.lteBand = "1";
+      fx.state.serving = "none";
+      const snap = await fx.core.monitor.refreshTelemetry();
+      assert.ok(snap);
+      heal = recovery();
+      heal.start();
+      for (const min of [2, 2.5, 3]) {
+        clock = Date.parse(lock.updatedAtIso) + min * 60_000;
+        await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+      }
+      assert.equal(probes, 0);
+      assert.equal(fx.state.lteBand, "1");
+      assert.equal(heal.pauseBlock(), null);
+      assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  it("respects a manual data disconnect across restarts on a router with no data switch readback", async () => {
+    const zte = zteRouter();
+    const dir = tempDir("fengsui-intent-");
+    let clock = Date.now();
+    let probes = 0;
+    const start = () => {
+      const fx = runtimeFixture({ dir, family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+      const heal = new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+        lockRollbackAfterMs: 0, reconnectAfterMs: 3 * 60_000, now: () => clock, log: () => undefined,
+        lockProbeFetch: async () => { probes += 1; throw new Error("offline"); } });
+      fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      heal.start();
+      return { fx, heal };
+    };
+    let run = start();
+    try {
+      await run.fx.core.monitor.refreshTelemetry();
+      const lock = await run.fx.core.controls.lockBands({ lteBands: [1] });
+      await run.fx.core.controls.setMobileData(false);
+      const posts = () => zte.state.posts.map(p => p.goformId).filter(id => id !== "LOGOUT");
+      const manual = posts();
+      assert.equal(manual.at(-1), "DISCONNECT_NETWORK");
+      const down = await run.fx.core.monitor.refreshTelemetry();
+      assert.equal(down?.device.connectionStatus, "902");
+      assert.ok(down);
+      const tick = async (min: number) => {
+        clock = Date.parse(lock.updatedAtIso) + min * 60_000;
+        await run.heal.ingestTelemetry({ ...down, capturedAtMs: clock });
+      };
+      for (const min of [2, 2.5, 3, 6, 9]) await tick(min);
+      assert.deepEqual(posts(), manual);
+      assert.equal(probes, 0);
+      assert.equal(run.heal.pauseBlock(), null);
+      await run.heal.stop();
+      await run.fx.cleanup(true);
+      run = start();
+      for (const min of [10, 13, 16]) await tick(min);
+      assert.deepEqual(posts(), manual);
+      assert.equal(probes, 0);
+      await run.fx.core.controls.setMobileData(true);
+      for (const min of [17, 18]) await tick(min);
+      assert.equal(run.heal.status().reconnect.wanDownSinceIso, new Date(Date.parse(lock.updatedAtIso) + 17 * 60_000).toISOString());
+    } finally { await run.heal.stop(); await run.fx.cleanup(); }
+  });
+
+  it("ends pending changes on an explicit airplane-mode command, even when subsequent reports omit the flag", async () => {
+    const fx = runtimeFixture();
+    let clock = Date.now();
+    const heal = new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+      lockRollbackAfterMs: 0, reconnectAfterMs: 3 * 60_000, now: () => clock, log: () => undefined });
+    fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+    heal.start();
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [1] });
+      heal.guardLinkChange({ kind: "sim_slot", appliedAtMs: Date.parse(lock.updatedAtIso), change: null });
+      await fx.core.controls.setAirplaneMode(true, { confirm: true });
+      assert.equal(heal.pauseBlock(), null);
+      assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+      assert.equal(fx.stateStore.getState().selfHealLinkWatches.length, 0);
+      fx.state.serving = "none";
+      const down = await fx.core.monitor.refreshTelemetry();
+      assert.ok(down);
+      for (const min of [1, 4, 7]) {
+        clock = Date.parse(lock.updatedAtIso) + min * 60_000;
+        await heal.ingestTelemetry({ ...down, capturedAtMs: clock, status: null });
+      }
+      assert.equal(heal.status().reconnect.wanDownSinceIso, null);
+      assert.equal(fx.state.lteBand, "1");
+      assert.equal(fx.state.cfun, 4);
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
   it("ends the watch when the connection is pointed at another router: what was read on the earlier one is never written to this one", async () => {
     const fx = runtimeFixture();
     let clock = Date.now();

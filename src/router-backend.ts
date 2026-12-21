@@ -335,7 +335,7 @@ export class SessionBackend implements RouterBackend {
     // Restoring an old mask can impose a restriction. Only an actual unlock may use either
     // switch. Recheck the same permission if it changes during the driver's preparatory reads.
     const action = request.restore ? "lock_band" : "auto_unlock_rf_locks";
-    const checkCurrent = () => !gateRefuses(this.#scheduler.device.actionAccess(action)) && (request.checkCurrent?.() ?? true);
+    const checkCurrent = () => !this.#manualDisconnect() && !gateRefuses(this.#scheduler.device.actionAccess(action)) && (request.checkCurrent?.() ?? true);
     const done = await this.#write("auto_unlock_rf_locks",
       (session, write) => session.rollBackLocks({ ...request, checkCurrent }, write),
       (result) => summary(result.outcome, result.restored), request.restore ? "restoreBands" : undefined);
@@ -350,12 +350,18 @@ export class SessionBackend implements RouterBackend {
     return this.#write("reconnect_cellular", (session, write) => session.reconnect(write), summary);
   }
 
+  /** The owner may have switched mobile data off while a repair waited in the queue. */
+  #manualDisconnect(): WanRepairOutcome | null {
+    const off = this.#scheduler.stateStore.getState().selfHealTarget?.disconnected;
+    return off ? { applied: false, skipped: off.flight ? "airplane_mode" : "mobile_data_off" } : null;
+  }
+
   autoReconnect(summary: (outcome: WanRepairOutcome) => ControlSummary | null): Promise<WanRepairOutcome> {
-    return this.#write("auto_reconnect_cellular", (session, write) => session.autoReconnect(write), summary);
+    return this.#write("auto_reconnect_cellular", async (session, write) => this.#manualDisconnect() ?? await session.autoReconnect(write), summary);
   }
 
   setMobileData(enabled: boolean, summary: ControlSummary): Promise<{ mobileDataEnabled: boolean }> {
-    return this.#write("set_mobile_data", (session, write) => session.setMobileData(enabled, write), summary);
+    return this.#write("set_mobile_data", (session, write) => session.setMobileData(enabled, write), { ...summary, wanIntent: enabled ? "data_on" : "data_off" });
   }
 
   setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary, ctx: AccessRequestContext): Promise<void> {
@@ -436,7 +442,7 @@ export class SessionBackend implements RouterBackend {
   }
 
   revertLinkChange(change: LinkChange, summary: (outcome: WanRepairOutcome) => ControlSummary | null): Promise<WanRepairOutcome> {
-    return this.#write(LINK_REVERTS[change.kind], (session, write) => session.revertLinkChange(change, write), summary);
+    return this.#write(LINK_REVERTS[change.kind], async (session, write) => this.#manualDisconnect() ?? await session.revertLinkChange(change, write), summary);
   }
 
   enterSimPin(pin: string, summary: (outcome: SimPinOutcome) => ControlSummary): Promise<SimPinOutcome> {
@@ -448,7 +454,7 @@ export class SessionBackend implements RouterBackend {
   }
 
   setAirplaneMode(enabled: boolean, summary: ControlSummary): Promise<{ airplaneMode: boolean }> {
-    return this.#write("set_airplane_mode", (session, write) => session.setAirplaneMode(enabled, write), summary);
+    return this.#write("set_airplane_mode", (session, write) => session.setAirplaneMode(enabled, write), { ...summary, wanIntent: enabled ? "flight_on" : "flight_off" });
   }
 
   setRoaming(enabled: boolean, summary: ControlSummary): Promise<{ dataRoaming: boolean }> {

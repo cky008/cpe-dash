@@ -1403,6 +1403,118 @@ describe("WanSelfHeal and a lock on a router nobody verified", () => {
     }
   });
 
+  it("never restores another modem's mask after restart, even if identification ran before the first poll", async () => {
+    for (const replacement of ["model", "identifier", "same"] as const) {
+      const first = fixture({});
+      const lock = bandLock(T0);
+      let next: ReturnType<typeof fixture> | undefined;
+      const reading = (at: number, model: string, imei: string) => {
+        const snap = sample(at, "902");
+        return { ...snap, device: { ...snap.device, deviceName: model, imei } };
+      };
+      try {
+        first.core.scheduler.noteRouterModel("H165-383", null);
+        const initial = reading(T0 - MIN, "H165-383", "mock-radio-one");
+        first.core.scheduler.stateStore.update({ latestTelemetry: initial });
+        first.setLock(lock);
+        first.heal.guardExperimentalLock({ lock, saved: { lteMask: "4" } });
+        first.core.scheduler.stateStore.update({ latestTelemetry: null });
+        await first.core.scheduler.stateStore.flushAsync();
+        const p = { requests: 0 };
+        next = fixture({ lock, stateFile: first.core.scheduler.stateStore.filePath, lockProbeFetch: async () => {
+          p.requests += 1;
+          throw new Error("offline");
+        } });
+        const model = replacement === "model" ? "H155-381" : "H165-383";
+        next.core.scheduler.noteRouterModel(model, null);
+        next.setClock(T0 + MIN);
+        next.heal.start();
+        const read = async (min: number, imei: string) => {
+          const snap = reading(T0 + min * MIN, model, imei);
+          next?.setClock(snap.capturedAtMs);
+          await next?.heal.ingestTelemetry(snap);
+        };
+        for (const min of [2, 2.5, 3]) await read(min, "");
+        assert.equal(next.calls.rollback, 0, "missing a previously known identifier is inconclusive");
+        assert.equal(p.requests, 0);
+        for (const min of [3.5, 4, 4.5]) await read(min, replacement === "identifier" ? "mock-radio-two" : "mock-radio-one");
+        assert.deepEqual(next.restoreArgs, replacement === "same" ? [{ lteMask: "4" }] : []);
+        assert.equal(next.heal.pauseBlock(), null);
+        assert.doesNotMatch(JSON.stringify([next.heal.status(), next.alerts, next.logs]), /mock-radio/);
+      } finally {
+        await next?.heal.stop();
+        await next?.cleanup();
+        await first.cleanup();
+      }
+    }
+  });
+
+  it("requires sustained WAN recovery to clear an intentional disconnection without an explicit switch change", async () => {
+    const fx = fixture({ reconnectMin: 3 });
+    try {
+      const notify = (wanIntent: "data_off" | "flight_on" | "flight_off") => fx.heal.noteControl({
+        action: wanIntent === "data_off" ? "set_mobile_data" : "set_airplane_mode", wanIntent,
+        tsIso: new Date(T0).toISOString(), summaryZh: "", summaryEn: "",
+      });
+      notify("data_off");
+      notify("flight_on");
+      notify("flight_off");
+      await fx.at(1, "901");
+      await fx.at(5, "901");
+      await fx.at(6, "902");
+      await fx.at(9, "902");
+      assert.equal(fx.calls.reconnect, 0);
+      for (const min of [10, 11, 12]) await fx.at(min, "901");
+      await fx.at(13, "902");
+      await fx.at(16, "902");
+      assert.equal(fx.calls.reconnect, 1);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not revive a pending decision after the modem was identified as another model in the queue", async () => {
+    const fx = fixture({ lockMin: 3 });
+    let valid: boolean | undefined;
+    try {
+      fx.core.scheduler.noteRouterModel("H165-383", null);
+      fx.lockAt(0);
+      fx.rollbackPlan.push(async () => {
+        await Promise.resolve();
+        fx.core.scheduler.device.forget();
+        fx.core.scheduler.noteRouterModel("H155-381", null);
+        valid = fx.rollbackChecks[0]?.();
+        return { applied: false, skipped: "check_expired" };
+      });
+      await fx.at(3, "902");
+      assert.equal(valid, false);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("revokes a queued rollback if the next poll identifies a different modem", async () => {
+    const fx = fixture({ lockMin: 3 });
+    const result: Array<boolean | undefined> = [];
+    const read = async (min: number, imei: string) => {
+      const snap = sample(T0 + min * MIN, "902");
+      fx.setClock(snap.capturedAtMs);
+      await fx.heal.ingestTelemetry({ ...snap, device: { ...snap.device, deviceName: "H165-383", imei } });
+    };
+    try {
+      fx.lockAt(0);
+      await read(1, "mock-radio-one");
+      fx.rollbackPlan.push(async () => {
+        const check = fx.rollbackChecks[0];
+        result.push(check?.());
+        await Promise.resolve();
+        await read(3.1, "mock-radio-two");
+        result.push(check?.());
+        return { applied: false, skipped: "check_expired" };
+      });
+      await read(3, "mock-radio-one");
+      assert.deepEqual(result, [true, false]);
+      assert.equal(fx.calls.rollback, 1);
+      assert.equal(fx.heal.pauseBlock(), null);
+    } finally { await fx.cleanup(); }
+  });
+
   it("keeps the NR bands and the network mode from before a lock across a restart", async () => {
     const lock = bandLock(T0);
     const open = fixture({});

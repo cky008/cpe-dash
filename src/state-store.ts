@@ -60,6 +60,8 @@ export interface PersistedRuntimeState {
    * restart (a deploy, a crash loop) neither refills the day's budget nor shortens the next wait.
    */
   selfHealReconnect: SelfHealReconnectState | null;
+  /** Connection and modem for pending repairs and the owner's intentional disconnection. */
+  selfHealTarget: SelfHealTarget | null;
   /**
    * The lock self-heal's rollback watches (by the lock's `updatedAtIso`) and whether that watch has
    * ended (the WAN proved the lock, or it was rolled back or given up), so a restart neither drops an
@@ -101,6 +103,14 @@ export interface SelfHealReconnectState {
   reconnectsMs: number[];
   nextReconnectAtMs: number;
   backoffIndex: number;
+}
+
+/** Local digests only. An absent identifier may be learned later but never silently downgraded. */
+export interface SelfHealTarget {
+  connection: string;
+  model?: string;
+  hardware?: string;
+  disconnected?: { data: boolean; flight: boolean };
 }
 
 export interface SelfHealLockWatchState {
@@ -161,6 +171,7 @@ function createDefaultState(): PersistedRuntimeState {
     deviceReads: null,
     genericWrites: [],
     selfHealReconnect: null,
+    selfHealTarget: null,
     selfHealLockWatch: null,
     selfHealLinkWatches: [],
     connectionPause: null,

@@ -47,6 +47,7 @@ export interface ControlAppliedEvent {
   summaryZh: string;
   summaryEn: string;
   lockState?: PersistedLockState;
+  wanIntent?: ControlSummary["wanIntent"];
   /** Only a generic write on a model nobody verified (phase 3): the endpoints it wrote and its read-back. */
   check?: WriteCheck;
 }
@@ -513,6 +514,15 @@ export class MutexSessionScheduler extends EventEmitter {
   /** The family of the router connection in use. */
   getFamily(): RouterFamily {
     return this.#family;
+  }
+
+  /** Opaque connection binding for local automatic actions. No credentials enter it. */
+  routerKey(model = "", identifier = ""): string {
+    let origin = "";
+    try {
+      origin = new URL(this.#settings.cpeUrl).origin;
+    } catch { /* No configured connection has no origin. */ }
+    return crypto.createHash("sha256").update(JSON.stringify([origin, this.#family, model, identifier])).digest("hex");
   }
 
 
@@ -1328,6 +1338,7 @@ export class MutexSessionScheduler extends EventEmitter {
           summaryZh: `${resolvedSummary?.zh ?? actionName}${suffix.zh}`,
           summaryEn: `${resolvedSummary?.en ?? actionName}${suffix.en}`,
           lockState: resolvedSummary?.lockState,
+          ...(resolvedSummary?.wanIntent ? { wanIntent: resolvedSummary.wanIntent } : {}),
           ...(generic ? { check: { ...generic.check, endpoints: [...generic.check.endpoints] } } : {}),
         };
         this.#safeEmit("control:applied", appliedEvent);
