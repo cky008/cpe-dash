@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { StorageCipher, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
-import { TIMESERIES_FORMAT } from "./timeseries-store.ts";
+import { StorageCipher, assertKnownDataFormat, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
+import { gzipTimeSeries } from "./timeseries-gzip.ts";
+import { HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
@@ -41,7 +42,7 @@ export class DataDirectoryBusyError extends Error {
 }
 
 /** The encrypted stores of a data directory and the format each currently writes. */
-function dataFiles(config: DataConfig): Array<{ path: string; formatKey: "schemaVersion" | "version" | "format"; supported: number }> {
+function dataFiles(config: DataConfig, parts: readonly string[] = []): Array<{ path: string; formatKey: "schemaVersion" | "version" | "format"; supported: number }> {
   return [
     { path: config.stateFile, formatKey: "schemaVersion", supported: 1 },
     { path: config.smsFile, formatKey: "version", supported: 1 },
@@ -49,6 +50,7 @@ function dataFiles(config: DataConfig): Array<{ path: string; formatKey: "schema
     { path: config.telegramStateFile, formatKey: "version", supported: 1 },
     { path: config.settingsFile, formatKey: "format", supported: 1 },
     { path: config.auditFile, formatKey: "format", supported: 1 },
+    ...parts.map(file => ({ path: file, formatKey: "version" as const, supported: HISTORY_PART_VERSION })),
     { path: config.timeseriesFile, formatKey: "format", supported: TIMESERIES_FORMAT },
   ];
 }
@@ -74,6 +76,22 @@ function tryRead(cipher: StorageCipher, filePath: string): { ok: true; data: unk
   }
 }
 
+/** A quarantined index can still own the files needed to recover it with the old key. */
+function indexedFiles(index: string, keys: (StorageCipher | null)[], copies = false): string[] {
+  const paths = new Set<string>();
+  const sources = copies ? [...quarantinedCopies(index).map(name => path.join(path.dirname(index), name)), index] : [index];
+  for (const source of sources) {
+    for (const cipher of keys) {
+      if (!cipher) continue;
+      const read = tryRead(cipher, source);
+      if (!read.ok) continue;
+      for (const p of historyParts(read.data)) paths.add(partPath(index, p.id));
+      break;
+    }
+  }
+  return [...paths];
+}
+
 function formatOf(data: unknown, key: string): number | null {
   if (!data || typeof data !== "object") return null;
   const value = (data as Record<string, unknown>)[key];
@@ -82,7 +100,8 @@ function formatOf(data: unknown, key: string): number | null {
 
 export function inspectDataFiles(config: DataConfig): DataFileReport[] {
   const cipher = new StorageCipher(config.dataEncryptionKey);
-  return dataFiles(config).map((file) => {
+  const parts = indexedFiles(config.timeseriesFile, [cipher]);
+  return dataFiles(config, parts).map((file) => {
     const quarantined = quarantinedCopies(file.path);
     const dir = path.dirname(file.path);
     const quarantinedPlaintext = quarantined.filter((copy) => readPlaintextStore(path.join(dir, copy)) !== null);
@@ -167,7 +186,7 @@ function oldCopies(config: DataConfig, now: number): string[] {
   }
   return entries
     .map((name) => ({ name, match: KEPT_ASIDE.exec(name) }))
-    .filter(({ name, match }) => match !== null && names.has(name.slice(0, match.index)) && now - Number(match[1]) > OLD_COPY_MS)
+    .filter(({ name, match }) => match !== null && (names.has(name.slice(0, match.index)) || isHistoryPart(path.basename(config.timeseriesFile), name.slice(0, match.index))) && now - Number(match[1]) > OLD_COPY_MS)
     .sort((a, b) => Number(a.match?.[1]) - Number(b.match?.[1]))
     .map(({ name }) => name);
 }
@@ -222,7 +241,9 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     checks.push({ level: "error", label: "CPE_PASSWORD / DATA_ENCRYPTION_KEY is empty: no store can be decrypted", hint: "set DATA_ENCRYPTION_KEY in .env" });
   }
   for (const file of files) {
-    if (file.status === "missing") checks.push({ level: "info", label: `${file.name}: not created yet` });
+    if (file.status === "missing" && isHistoryPart(config.timeseriesFile, file.path)) {
+      checks.push({ level: "error", label: `${file.name}: missing history part`, hint: "restore a complete backup" });
+    } else if (file.status === "missing") checks.push({ level: "info", label: `${file.name}: not created yet` });
     else if (file.status === "ok") checks.push({ level: "ok", label: `${file.name}: decrypts with the current key (format ${file.format ?? "?"})` });
     else if (file.status === "plaintext") checks.push({ level: "error", label: `${file.name}: stored without encryption: FengSui moves it aside at its next start`, hint: PLAINTEXT_HINT });
     else if (file.status === "too-new") checks.push({ level: "error", label: `${file.name}: written by a newer FengSui (format ${file.format})`, hint: "run the newer version, or restore a backup" });
@@ -306,15 +327,47 @@ export function backupDataDir(
   const now = (opts.now ?? Date.now)();
   const outDir = opts.outDir ?? path.join(path.dirname(config.stateFile), "backups");
   const dir = path.join(outDir, `fengsui-backup-${stamp(now)}`);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(dir, { mode: 0o700 });
   const files: BackupManifest["files"] = [];
-  for (const file of dataFiles(config)) {
-    if (!fs.existsSync(file.path)) continue;
-    const name = path.basename(file.path);
+  const copy = (from: string): string => {
+    const name = path.basename(from);
     const target = path.join(dir, name);
-    fs.copyFileSync(file.path, target);
+    fs.copyFileSync(from, target);
     fs.chmodSync(target, 0o600);
     files.push({ name, bytes: fs.statSync(target).size, sha256: sha256(target) });
+    return target;
+  };
+  try {
+    for (const file of dataFiles(config)) {
+      if (!fs.existsSync(file.path)) continue;
+      if (file.path !== config.timeseriesFile) {
+        copy(file.path);
+        continue;
+      }
+      const cipher = new StorageCipher(config.dataEncryptionKey);
+      // The daemon may publish a new index and retire old parts while this command copies them.
+      // Retry from a fresh index. Never list or prune based on an incomplete backup.
+      for (let attempt = 0; ; attempt++) {
+        const first = files.length;
+        try {
+          const index = copy(file.path);
+          const data = cipher.readJsonFile<{format?: number}>(index);
+          assertKnownDataFormat(index, data?.format, TIMESERIES_FORMAT);
+          for (const p of historyParts(data)) {
+            const target = copy(partPath(file.path, p.id));
+            if (fs.statSync(target).size !== p.bytes) throw new Error("Incomplete history backup");
+          }
+          break;
+        } catch (error) {
+          if (attempt >= 2 || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          for (const f of files.splice(first)) fs.rmSync(path.join(dir, f.name), { force: true });
+        }
+      }
+    }
+  } catch (error) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw error;
   }
   const manifest: BackupManifest = { format: 1, createdAtIso: new Date(now).toISOString(), fengsuiVersion: FENGSUI_VERSION, files };
   fs.writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 });
@@ -366,12 +419,15 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
   const manifest = JSON.parse(fs.readFileSync(path.join(backupDir, "manifest.json"), "utf8")) as Partial<BackupManifest>;
   if (manifest.format !== 1 || !Array.isArray(manifest.files)) throw new Error(`${backupDir} has no FengSui backup manifest`);
   const cipher = new StorageCipher(config.dataEncryptionKey);
-  const targets = new Map(dataFiles(config).map((file) => [path.basename(file.path), file]));
+  const indexName = path.basename(config.timeseriesFile);
+  const parts = manifest.files.filter(entry => typeof entry?.name === "string" && isHistoryPart(indexName, entry.name));
+  if (new Set(manifest.files.map(e => e.name)).size !== manifest.files.length) throw new Error("Duplicate file in backup manifest");
+  const targets = new Map(dataFiles(config, parts.map(p => path.join(path.dirname(config.timeseriesFile), p.name))).map((file) => [path.basename(file.path), file]));
   const plan = manifest.files.map((entry) => {
     const file = targets.get(entry.name);
     if (!file) throw new Error(`${entry.name} is not a FengSui data file`);
     const source = path.join(backupDir, entry.name);
-    if (sha256(source) !== entry.sha256) throw new Error(`${entry.name} does not match its checksum in the manifest`);
+    if (!fs.lstatSync(source).isFile() || fs.statSync(source).size !== entry.bytes || sha256(source) !== entry.sha256) throw new Error(`${entry.name} does not match its checksum in the manifest`);
     if (readPlaintextStore(source)) {
       throw new Error(`${entry.name} is stored without encryption, which FengSui does not read; if it is yours, copy it into the data directory and run cpe-dash rekey --plaintext`);
     }
@@ -382,13 +438,33 @@ export function restoreDataDir(config: DataConfig, backupDir: string, opts: { no
     if (format !== null && format > file.supported) throw new Error(`${entry.name} was written by a newer FengSui (format ${format}); restore this backup with that version`);
     return { target: file.path, data: read.data };
   });
+  const index = plan.find(step => step.target === config.timeseriesFile);
+  const expected = historyParts(index?.data);
+  const included = new Set(parts.map(p => p.name));
+  if (included.size !== expected.length) throw new Error("Incomplete or unexpected history parts");
+  for (const p of expected) {
+    const name = partPath(indexName, p.id);
+    if (!included.has(name)) throw new Error("Missing history part");
+    readHistoryPart(path.join(backupDir, name), p, cipher, gzipTimeSeries);
+  }
+  // The index goes into place only after all of the files it names.
+  plan.sort((a, b) => Number(a === index) - Number(b === index));
   return withDataDirectoryLock(config, () => {
     const restored: string[] = [];
     const movedAside: string[] = [];
+    const old = index ? indexedFiles(config.timeseriesFile, [cipher]) : [];
     for (const step of plan) {
       const aside = replaceFile(step.target, cipher, step.data, "before-restore", now);
       if (aside) movedAside.push(path.basename(aside));
       restored.push(path.basename(step.target));
+    }
+    for (const target of old) {
+      if (included.has(path.basename(target)) || !fs.existsSync(target)) continue;
+      const aside = `${target}.before-restore-${now}`;
+      fs.copyFileSync(target, aside, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(aside, 0o600);
+      fs.rmSync(target);
+      movedAside.push(path.basename(aside));
     }
     return { restored, movedAside };
   });
@@ -415,7 +491,7 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
   const current = new StorageCipher(config.dataEncryptionKey);
   const old = oldKey ? new StorageCipher(oldKey) : null;
   return withDataDirectoryLock(config, () =>
-    dataFiles(config).map((file): RekeyResult => {
+    dataFiles(config, indexedFiles(config.timeseriesFile, [current, old], true)).map((file): RekeyResult => {
       const name = path.basename(file.path);
       for (const copy of quarantinedCopies(file.path)) {
         const copyPath = path.join(path.dirname(file.path), copy);

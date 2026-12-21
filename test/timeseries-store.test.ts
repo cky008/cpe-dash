@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { FIXTURE_DATA_KEY } from "../scripts/data-fixture.ts";
+import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import { loadConfig } from "../src/config.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { DataFormatTooNewError, StorageCipher } from "../src/encrypted-file.ts";
@@ -44,10 +46,19 @@ describe("the time series' own file", () => {
     await store.save(() => snapshot);
     assertSameSeries(store.load(), snapshot);
     const doc = cipher.readJsonFile<Record<string, unknown>>(filePath);
-    assert.deepEqual(Object.keys(doc ?? {}).sort(), ["format", "gzip"]);
+    assert.equal(doc?.format, 2);
+    assert.ok(Array.isArray(doc.parts) && doc.parts.length >= 9);
+    for (const { id } of doc.parts) {
+      const file = `${filePath}.part-${id}`;
+      assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+      const data = cipher.readJsonFile<{ version: number; id: string; gzip: string }>(file);
+      assert.ok(data?.version === 1 && data.id === id && data.gzip);
+      assert.ok(!fs.readFileSync(file, "utf8").includes("lteSinr"));
+    }
     assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
     // The whole series as state.json held it is many times the size
-    assert.ok(fs.statSync(filePath).size * 4 < cipher.serializeJson({ timeseries: snapshot }).length, "compressed");
+    const total = fs.readdirSync(dir).reduce((sum, name) => sum + fs.statSync(path.join(dir, name)).size, 0);
+    assert.ok(total * 4 < cipher.serializeJson({ timeseries: snapshot }).length, "compressed");
   });
 
   it("stores it as it is without compression, and reads a compressed one only with compression", async () => {
@@ -60,16 +71,16 @@ describe("the time series' own file", () => {
 
     const gzipped = path.join(dir, "gzipped.json");
     await new EncryptedTimeSeriesStore({ filePath: gzipped, cipher, compression: gzipTimeSeries }).save(() => snapshot);
-    assert.equal(new EncryptedTimeSeriesStore({ filePath: gzipped, cipher }).load(), null);
+    assert.throws(() => new EncryptedTimeSeriesStore({ filePath: gzipped, cipher }).load(), /history/i);
     const broken: TimeSeriesCompression = { compress: gzipTimeSeries.compress, decompress: () => "not json" };
-    assert.equal(new EncryptedTimeSeriesStore({ filePath: gzipped, cipher, compression: broken }).load(), null);
+    assert.throws(() => new EncryptedTimeSeriesStore({ filePath: gzipped, cipher, compression: broken }).load(), /history/i);
   });
 
   it("refuses a file a newer version wrote, and saves in order however long each compression takes", async () => {
     const dir = tempDir("fengsui-ts-store-order-");
     const cipher = StorageCipher.fromSecret("ts_store_key");
     const newer = path.join(dir, "newer.json");
-    cipher.writeJsonFile(newer, { format: 2 });
+    cipher.writeJsonFile(newer, { format: 3 });
     assert.throws(() => new EncryptedTimeSeriesStore({ filePath: newer, cipher }).load(), DataFormatTooNewError);
 
     const filePath = path.join(dir, "timeseries.json");
@@ -168,5 +179,154 @@ describe("the time series' own file", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("immutable encrypted history parts", () => {
+  function setup() {
+    const dir = tempDir("fengsui-parts-");
+    const filePath = path.join(dir, "timeseries.json");
+    const cipher = new StorageCipher(FIXTURE_DATA_KEY);
+    const open = (compression: TimeSeriesCompression = gzipTimeSeries) =>
+      new EncryptedTimeSeriesStore({ filePath, cipher, compression });
+    const files = () => fs.readdirSync(dir).sort();
+    const parts = () => files().filter(n => n.includes(".part-"));
+    const index = () => cipher.readJsonFile<{ format: number; parts: { id: string; start: number; tier: string; bytes: number }[] }>(filePath)!;
+    return { dir, cipher, filePath, open, files, parts, index };
+  }
+
+  it("migrates the former compressed file and the demo's plain snapshot, counting the open minute once", async () => {
+    const f = setup();
+    fs.copyFileSync(path.join(import.meta.dirname, "fixtures/history/timeseries-v1.json"), f.filePath);
+    const store = f.open();
+    const old = store.load()!;
+    assert.equal(old.fineSlots.length, 3);
+    assert.equal(old.coarseSlots.length, 3);
+    const demo = new EncryptedTimeSeriesStore({ filePath: path.join(f.dir, "demo"), cipher: f.cipher });
+    f.cipher.writeJsonFile(demo.filePath, { format: 1, snapshot: old });
+    assertSameSeries(demo.load(), old);
+    assert.equal(new EncryptedTimeSeriesStore({ filePath: f.filePath, cipher: f.cipher }).load(), null);
+    const ring = new TimeSeriesRingBuffer({ retentionHours: 120 });
+    store.restoreSeries(ring, null);
+    assert.equal(ring.policy.minuteHours, 120);
+    // A shorter initial minute setting must still give the old rows to the longer-lived parents.
+    const short = new TimeSeriesRingBuffer({ retentionHours: 1 });
+    f.open().restoreSeries(short, null);
+    assert.equal(short.toSnapshot(old.savedAtMs).daySlots?.length, 2);
+    assert.equal(short.toSnapshot(old.savedAtMs).coarseSlots.length, 2);
+    const now = old.savedAtMs;
+    assert.equal(ring.toSnapshot(now).hourSlots?.reduce((a,r) => a + r.sampleCount, 0), 4);
+    assert.equal(f.index().format, 1);
+    await store.saveSeries(ring, now);
+    assert.equal(f.index().format, 2);
+    assertSameSeries(f.open().load(), old);
+    const restored = new TimeSeriesRingBuffer({ retentionHours: 1 });
+    f.open().restoreSeries(restored, null);
+    assert.equal(restored.policy.minuteHours, 120);
+    assert.equal(restored.toSnapshot(now).daySlots?.at(-1)?.dl.max, 99);
+  });
+
+  it("changes just the open blocks and reuses the rest even across a restart", async () => {
+    const f = setup();
+    const ring = ringWith(24);
+    const store = f.open();
+    await store.saveSeries(ring, NOW);
+    const before = f.parts();
+    const again = f.open();
+    const next = new TimeSeriesRingBuffer();
+    again.restoreSeries(next, null);
+    await again.saveSeries(next, NOW);
+    assert.deepEqual(f.parts(), before);
+    next.push({ tsMs: NOW, downloadBps: 1e7, uploadBps: 0, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: null }, NOW);
+    await again.saveSeries(next, NOW);
+    assert.equal(f.parts().filter(n => !before.includes(n)).length, 4);
+    assert.equal(before.filter(n => !f.parts().includes(n)).length, 4);
+    assertSameSeries(f.open().load(), next.toSnapshot(NOW));
+    const later = NOW + 9 * DAY;
+    await again.saveSeries(next, later);
+    assert.ok(f.index().parts.every(p => p.tier === "hour" || p.tier === "day"));
+    assert.deepEqual(f.parts(), f.index().parts.map(p => `timeseries.json.part-${p.id}`).sort());
+    await again.saveSeries(next, NOW + 366 * DAY * 6);
+    assert.equal(f.parts().length, 0);
+  });
+
+  it("never revives retired part references when switching series in a save queue", async () => {
+    const f = setup();
+    const store = f.open();
+    const a = ringWith(1);
+    const b = new TimeSeriesRingBuffer();
+    await Promise.all([store.saveSeries(a, NOW), store.saveSeries(b, NOW), store.saveSeries(a, NOW)]);
+    assertSameSeries(f.open().load(), a.toSnapshot(NOW));
+  });
+
+  it("commits an index last, keeps the old generation on failure and discards unfinished parts", async () => {
+    const f = setup();
+    const ring = ringWith(1);
+    let fail = false, i = 0;
+    const store = f.open({ ...gzipTimeSeries, async compress(text) {
+      if (fail && ++i === 2) throw new Error("compression interrupted");
+      return gzipTimeSeries.compress(text);
+    } });
+    await store.saveSeries(ring, NOW);
+    const before = f.files();
+    const previous = fs.readFileSync(f.filePath);
+    fail = true;
+    ring.configure(historyPreset("compact"), NOW, ["signal"]);
+    await assert.rejects(store.saveSeries(ring, NOW), /interrupted/);
+    assert.deepEqual(f.files(), before);
+    assert.deepEqual(fs.readFileSync(f.filePath), previous);
+    assert.ok(f.open().load()?.fineSlots[0]?.lteRsrp.count);
+    fail = false;
+    await store.saveSeries(ring, NOW);
+    assert.equal(f.open().load()?.fineSlots[0]?.lteRsrp.count, 0);
+    assert.equal(f.open().load()?.policy?.hourMonths, 1);
+  });
+
+  it("freezes a consistent generation before compression, then re-encrypts every part on key change", async () => {
+    const f = setup();
+    const ring = ringWith(1);
+    const snapshot = ring.toSnapshot(NOW);
+    let first = true;
+    const store = f.open({ ...gzipTimeSeries, async compress(text) {
+      if (first) {
+        first = false;
+        ring.configure(historyPreset("compact"), NOW, ["signal"]);
+      }
+      return gzipTimeSeries.compress(text);
+    } });
+    await store.saveSeries(ring, NOW);
+    assertSameSeries(f.open().load(), snapshot);
+    const before = f.parts();
+    const cipher = new StorageCipher("next_fixture_key");
+    store.rotateEncryptionKey(cipher);
+    await store.saveSeries(ring, NOW);
+    assert.ok(f.parts().every(n => !before.includes(n)));
+    const copy = new EncryptedTimeSeriesStore({ filePath: f.filePath, cipher, compression: gzipTimeSeries });
+    assertSameSeries(copy.load(), ring.toSnapshot(NOW));
+    assert.equal(copy.load()?.daySlots?.at(-1)?.lteRsrp.count, 0);
+  });
+
+  it("rejects malformed, missing, swapped, oversize and too-new parts without replacing the index", async () => {
+    const f = setup();
+    await f.open().saveSeries(ringWith(1), NOW);
+    const doc = f.index();
+    for (const override of [{ id: "../escape" }, { bytes: 129 * 1024 * 1024 }, { start: 5 }]) {
+      f.cipher.writeJsonFile(f.filePath, { ...doc, parts: [{ ...doc.parts[0], ...override }] });
+      assert.throws(() => f.open().load(), /history/i);
+    }
+    f.cipher.writeJsonFile(f.filePath, { ...doc, parts: [doc.parts[0], doc.parts[0]] });
+    assert.throws(() => f.open().load(), /history/i);
+    f.cipher.writeJsonFile(f.filePath, doc);
+    const file = path.join(f.dir, f.parts()[0]!);
+    const data = f.cipher.readJsonFile<Record<string, unknown>>(file)!;
+    f.cipher.writeJsonFile(file, { ...data, version: 2 });
+    assert.throws(() => f.open().load(), DataFormatTooNewError);
+    fs.copyFileSync(path.join(f.dir, f.parts()[1]!), file);
+    assert.throws(() => f.open().load(), /history/i);
+    fs.rmSync(file);
+    const open = f.open();
+    assert.throws(() => open.load(), /history/i);
+    await assert.rejects(open.saveSeries(new TimeSeriesRingBuffer(), NOW + HOUR), /history/i);
+    assert.deepEqual(f.index(), doc);
   });
 });

@@ -37,6 +37,10 @@ Copy all encrypted files along with a SHA-256 verification manifest to `data/bac
 docker exec cpe-dash node dist/cli.js backup
 ```
 
+FengSui stores the history policy and an encrypted index in `timeseries.json`. Its encrypted parts sit beside it as `timeseries.json.part-*`. The backup command uses the current key to read the index and copies the files it names. It retries if the daemon replaces the index during the copy. A missing part fails the backup and keeps earlier backups. **For a manual copy, stop the daemon first and copy the entire directory.**
+
+Back up before upgrading. The first successful save migrates a single history file or the samples in `state.json`. To downgrade, restore the pre-upgrade backup. Earlier releases cannot read the new index. Restore checks that every part belongs to the index and is present before replacing anything. Shorter retention and erasure leave old backups and files set aside by restore intact.
+
 Backup files remain encrypted. Copy the backup directory to another drive or machine, and **store the key separately**.
 
 Each run adds a folder. Add `--keep <n>` to delete all but the newest `n` backups in that folder once the new one is complete (other files and folders there are left alone):

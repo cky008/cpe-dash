@@ -8,6 +8,9 @@ import { loadConfig } from "../src/config.ts";
 import { ConsoleSettings } from "../src/console-settings.ts";
 import { PlaintextStoreError, StorageCipher, quarantinedSince } from "../src/encrypted-file.ts";
 import { DataDirectoryBusyError, MANY_BACKUPS, OLD_COPY_MS, backupDataDir, formatDoctorReport, inspectDataFiles, listBackups, pruneBackups, rekeyDataDir, replaceFile, restoreDataDir, runDoctor } from "../src/maintenance.ts";
+import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
+import { EncryptedTimeSeriesStore, historyParts, partPath } from "../src/timeseries-store.ts";
+import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 function setup(extraEnv = "") {
@@ -521,5 +524,104 @@ describe("maintenance commands on the CLI", () => {
       else process.env["FENGSUI_OLD_DATA_KEY"] = saved;
       fx.cleanup();
     }
+  });
+});
+
+describe("maintenance of an encrypted history index", () => {
+  function history() {
+    const fx = setup();
+    const filePath = fx.config.timeseriesFile;
+    const ring = new TimeSeriesRingBuffer();
+    const cipher = new StorageCipher(fx.config.dataEncryptionKey);
+    const open = (key = cipher) => new EncryptedTimeSeriesStore({ filePath, cipher: key, compression: gzipTimeSeries });
+    const files = () => historyParts(cipher.readJsonFile(filePath)).map(p => partPath(filePath, p.id));
+    const store = open();
+    const now = Date.now();
+    const add = async (rate: number) => {
+      ring.push({ tsMs: now, downloadBps: rate, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 }, now);
+      await store.saveSeries(ring, now);
+    };
+    return { ...fx, add, open, files, cipher, filePath };
+  }
+
+  it("backs up just the indexed parts and restores them in a clean directory, with the index last", async () => {
+    const f = history();
+    const target = history();
+    try {
+      await f.add(32);
+      fs.writeFileSync(`${f.filePath}.part-${"0".repeat(32)}`, "unrelated");
+      const { dir, manifest } = backupDataDir(f.config);
+      assert.deepEqual(manifest.files.map(e => e.name).sort(), ["timeseries.json", ...f.files().map(p => path.basename(p))].sort());
+      assert.equal(inspectDataFiles(f.config).filter(d => d.status === "ok").length, 5);
+      const restored = restoreDataDir(target.config, dir);
+      assert.equal(restored.restored.at(-1), "timeseries.json");
+      assert.equal(target.open().load()?.daySlots?.[0]?.dl.max, 32);
+      await f.add(90);
+      const previous = f.files();
+      const replaced = restoreDataDir(f.config, dir, { now: () => 177 });
+      assert.equal(replaced.movedAside.length, 5);
+      assert.ok(previous.every(file => !fs.existsSync(file) && fs.existsSync(`${file}.before-restore-177`)));
+      assert.equal(f.open().load()?.daySlots?.[0]?.dl.max, 32);
+    } finally { f.cleanup(); target.cleanup(); }
+  });
+
+  it("refuses a partial, duplicate or unreferenced set of parts before making any change", async () => {
+    const f = history();
+    try {
+      await f.add(40);
+      const { dir, manifest } = backupDataDir(f.config);
+      const part = manifest.files.find(e => e.name.includes(".part-"))!;
+      const unreferenced = { ...part, name: `timeseries.json.part-${"e".repeat(32)}` };
+      fs.copyFileSync(path.join(dir, part.name), path.join(dir, unreferenced.name));
+      await f.add(61);
+      for (const files of [manifest.files.filter(e => e !== part), [...manifest.files, part], [...manifest.files, unreferenced]]) {
+        fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify({ ...manifest, files }));
+        assert.throws(() => restoreDataDir(f.config, dir), /history|duplicate/i);
+        assert.equal(f.open().load()?.hourSlots?.[0]?.dl.max, 61);
+        assert.ok(!fs.readdirSync(f.dataDir).some(n => n.includes("before-restore")));
+      }
+      fs.rmSync(f.files()[0]!);
+      assert.ok((await runDoctor(f.config, { notices: [] })).some(c => c.level === "error" && c.label.includes(".part-")));
+      assert.throws(() => backupDataDir(f.config, { outDir: path.join(f.dir, "unusable") }), /history|ENOENT/i);
+      assert.deepEqual(listBackups(path.join(f.dir, "unusable")), []);
+    } finally { f.cleanup(); }
+  });
+
+  it("retries a concurrent index swap without publishing a mix of old and new parts", async (t) => {
+    const f = history();
+    try {
+      await f.add(2);
+      const first = fs.readFileSync(f.filePath);
+      await f.add(56);
+      const copy = fs.copyFileSync;
+      let firstTime = true;
+      t.mock.method(fs, "copyFileSync", (from: string, to: string) => {
+        if (from === f.filePath && firstTime) {
+          fs.writeFileSync(to, first);
+          firstTime = false;
+        } else copy(from, to);
+      });
+      const { dir } = backupDataDir(f.config);
+      assert.equal(firstTime, false);
+      assert.equal(fs.readdirSync(dir).length, 6);
+      restoreDataDir(f.config, dir);
+      assert.equal(f.open().load()?.fineSlots?.[0]?.dl.max, 56);
+    } finally { f.cleanup(); }
+  });
+
+  it("recovers a quarantined history index under the old key and rekeys the parts it needs", async () => {
+    const f = history();
+    try {
+      await f.add(80);
+      const newer = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const cipher = new StorageCipher(newer.dataEncryptionKey);
+      assert.equal(f.open(cipher).load(), null);
+      const recovered = rekeyDataDir(newer, f.config.dataEncryptionKey);
+      assert.equal(recovered.filter(r => r.action === "rekeyed").length, 4);
+      assert.ok(recovered.some(r => r.name === "timeseries.json" && r.action === "recovered"));
+      assert.equal(f.open(cipher).load()?.daySlots?.[0]?.dl.max, 80);
+      assert.equal(rekeyDataDir(f.config, newer.dataEncryptionKey).filter(r => r.action === "rekeyed").length, 5);
+      assert.equal(f.open().load()?.daySlots?.[0]?.dl.max, 80);
+    } finally { f.cleanup(); }
   });
 });

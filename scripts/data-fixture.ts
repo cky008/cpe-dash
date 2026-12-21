@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isHistoryPart } from "../src/timeseries-store.ts";
 import { startDemoDaemon } from "./demo-router.ts";
 
 /**
@@ -45,12 +46,15 @@ async function main(outDir: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 8000));
     await daemon.stack.close();
     fs.mkdirSync(outDir, { recursive: true });
-    for (const name of STORES) {
+    const parts = fs.readdirSync(daemon.dataDir).filter(name => isHistoryPart("timeseries.json", name));
+    if (!parts.length) throw new Error("The demo daemon wrote no history parts");
+    const names = [...STORES, "timeseries.json", ...parts];
+    for (const name of names) {
       const from = path.join(daemon.dataDir, name);
       if (!fs.existsSync(from)) throw new Error(`The daemon wrote no ${name}`);
       fs.copyFileSync(from, path.join(outDir, name));
     }
-    console.log(`Wrote ${STORES.join(", ")} to ${outDir}`);
+    console.log(`Wrote ${names.join(", ")} to ${outDir}`);
   } finally {
     await daemon.close();
   }

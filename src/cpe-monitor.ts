@@ -153,7 +153,8 @@ export class CpeMonitor extends EventEmitter {
     this.scheduler.init();
     const state = this.stateStore.getState();
     // Its own file first; an earlier version kept the series in state.json, read once from there
-    this.timeseries.restoreSnapshot(this.#timeseriesStore?.load() ?? state.timeseries);
+    if (this.#timeseriesStore?.restoreSeries) this.#timeseriesStore.restoreSeries(this.timeseries, state.timeseries);
+    else this.timeseries.restoreSnapshot(this.#timeseriesStore?.load() ?? state.timeseries);
     // Before v1.0.1, REDACT_SENSITIVE_IN_API masked snapshots at capture time, topology included
     // (with look-alike names and MACs). Serve nothing until the next sweep rather than serve those.
     if (state.latestTelemetry?.device.sensitiveRedacted) {
@@ -250,7 +251,8 @@ export class CpeMonitor extends EventEmitter {
       this.stateStore.update({ timeseries: this.timeseries.toSnapshot() });
       return;
     }
-    await store.save(() => this.timeseries.toSnapshot());
+    if (store.saveSeries) await store.saveSeries(this.timeseries);
+    else await store.save(() => this.timeseries.toSnapshot());
     // Saved in its own file: the copy an earlier version kept in state.json goes at its next save
     if (this.stateStore.getState().timeseries !== null) this.stateStore.update({ timeseries: null });
   }

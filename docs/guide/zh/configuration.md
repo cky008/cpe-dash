@@ -124,8 +124,8 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 
 | 设置 | 默认值 | 说明 |
 | :--- | :--- | :--- |
-| `STATE_FILE` | `./data/state.json` | 加密的运行状态（缓存、告警）；历史曲线存在它旁边的 `timeseries.json`。容器里是 `/app/data/state.json` |
-| `HISTORY_RETENTION_HOURS` | `168` | 历史曲线保留多久（7 天） |
+| `STATE_FILE` | `./data/state.json` | 加密的运行状态（缓存、告警）；历史曲线存在它旁边的 `timeseries.json` 索引和加密分片里。容器里是 `/app/data/state.json` |
+| `HISTORY_RETENTION_HOURS` | `168` | 首次启动或升级时，分钟档的初始保留时长（7 天）。已有保留设置后，以加密索引中的设置为准 |
 | `STATE_FLUSH_INTERVAL_MS` | `600000` | 多久把状态和历史曲线写一次硬盘（10 分钟；停止时总会写）。NAS 开了硬盘休眠、又没有别的写入时，可以调大到几小时，避免反复唤醒硬盘 |
 
 ## 多机与开发

@@ -9,7 +9,7 @@ export const gzipTimeSeries: TimeSeriesCompression = {
   async compress(text: string): Promise<string> {
     return (await gzip(text)).toString("base64");
   },
-  decompress(base64: string): string {
-    return zlib.gunzipSync(Buffer.from(base64, "base64")).toString("utf8");
+  decompress(base64: string, limit = 192 * 1024 * 1024): string {
+    return zlib.gunzipSync(Buffer.from(base64, "base64"), { maxOutputLength: limit }).toString("utf8");
   },
 };

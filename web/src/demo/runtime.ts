@@ -123,7 +123,7 @@ export async function startDemoRuntime(opts: DemoRuntimeOptions): Promise<DemoRu
     await saved.flush();
   }
 
-  const services = assembleServices({ config, fetchImpl: router.fetchImpl, notifyFetchImpl: offlineTelegram(), log: () => undefined, scryptCost: DEMO_SCRYPT_COST });
+  const services = assembleServices({ config, demo: true, fetchImpl: router.fetchImpl, notifyFetchImpl: offlineTelegram(), log: () => undefined, scryptCost: DEMO_SCRYPT_COST });
   const { settings, monitor, sms } = services;
   // The household is set up already: a console password, two tokens, contacts, a day of history
   settings.markReviewed();

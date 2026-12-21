@@ -26,7 +26,7 @@ import { SmsService, type SmsUpdatedEvent } from "./sms/service.ts";
 import { SseEventBus } from "./sse-bus.ts";
 import { EncryptedStateStore } from "./state-store.ts";
 import { TimeSeriesRingBuffer } from "./timeseries.ts";
-import { EncryptedTimeSeriesStore, type TimeSeriesCompression } from "./timeseries-store.ts";
+import { EncryptedTimeSeriesStore, isHistoryPart, type TimeSeriesCompression } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { WanProbe } from "./wan-probe.ts";
 
@@ -74,6 +74,7 @@ export interface ServicesOptions {
   scryptCost?: ScryptCost;
   /** How `timeseries.json` is compressed (the daemon: gzip); absent, it is stored uncompressed (the live demo). */
   timeseriesCompression?: TimeSeriesCompression | null;
+  demo?: boolean;
 }
 
 export interface FengSuiServices {
@@ -132,11 +133,11 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   });
 
   const timeseries = new TimeSeriesRingBuffer({
-    retentionHours: config.historyRetentionHours,
+    retentionHours: config.historyRetentionHours, demo: options.demo,
   });
 
   const cipher = new StorageCipher(config.dataEncryptionKey);
-  const timeseriesStore = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, compression: options.timeseriesCompression ?? null });
+  const timeseriesStore = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, demo: options.demo, compression: options.timeseriesCompression ?? null });
   // First start with this store: carry the .env setup over once; the console is authoritative after
   const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher, ...(options.scryptCost ? { scryptCost: options.scryptCost } : {}) });
   if (!settings.load()) {
@@ -208,6 +209,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   const writeFailuresSaid = new Map<string, number>();
   let stopWriteFailureReports: (() => void) | null = null;
   const reportWriteFailure = (filePath: string, err: unknown): void => {
+    if (isHistoryPart(config.timeseriesFile, filePath)) filePath = config.timeseriesFile;
     if (!ownStores.has(path.resolve(filePath))) return;
     const file = path.basename(filePath);
     const reason = err && typeof err === "object" && "code" in err && typeof err.code === "string" ? err.code : "unknown error";

@@ -25,7 +25,7 @@ cpe-dash/
 │   ├── sanitize.ts         # 敏感标识符（IMEI/IMSI/MAC/IP/TAC/CellID/口令/手机号）自动化脱敏引擎（探针输出与抓包审计）
 │   ├── redact.ts           # REDACT_SENSITIVE_IN_API 输出边界：Bearer API / SSE / MCP 拿脱敏副本，Web 控制台拿原值
 │   ├── encrypted-file.ts   # StorageCipher: scrypt + HKDF-SHA256 + AES-256-GCM (0600) 落盘加密、原子写入与单进程文件锁
-│   ├── state-store.ts · timeseries.ts  # 加密运行时状态（熔断锁存、锁定状态、缓存快照、告警）与四档时序（5 秒 / 分钟 / 小时 / 天，保留策略在 history-retention.ts）；时序单独存在 timeseries.json（timeseries-store.ts，守护进程用 timeseries-gzip.ts 压缩），只由定期落盘与停止时写
+│   ├── state-store.ts · timeseries.ts  # 加密运行时状态（熔断锁存、锁定状态、缓存快照、告警）与四档时序（5 秒 / 分钟 / 小时 / 天，保留策略在 history-retention.ts）；timeseries.json 保存加密索引（format 2）与保留策略，旁边的 timeseries.json.part-* 各自加密（version 1，守护进程用 timeseries-gzip.ts 压缩），timeseries-store.ts 只重写变化的分片，新索引原子替换成功后才删旧分片
 │   ├── session-client.ts   # 所有品牌共用的会话客户端：互斥、限时、免登录检查后让位（第 1 层）与登录应答让位（第 2 层）、只交一次密码、108006 / 108007 熔断（重启后接着锁）、finally 注销（会话被截断时先限时等它的工作收尾，注销的请求发出时这次会话的工作已经停下）；各品牌只提供自己的检查、登录与注销（SessionProtocol）
 │   ├── router-trust.ts · pinned-fetch.ts  # 管理页只能用 HTTPS、证书由路由器自己签发时的信任：router-trust.ts 零依赖，是证书指纹（SHA-256，64 位十六进制）的规整与显示、证书摘要的形状，以及守护进程按来源记下「信任哪一张」的 CertificateTrust（正在用的路由器一张，测试连接期间另有候选的一张）；pinned-fetch.ts 只在守护进程里（node:tls）：对有信任指纹的来源先完成握手、核对证书指纹，一致才发请求（createRouterFetch），以及只握手不发请求地读出路由器出示的证书（peekCertificate）；其余请求照旧走全局 fetch。由 cli.ts 放进连接设置，在线演示没有
 │   ├── session-errors.ts   # 所有品牌的会话都可能遇到的错误：路由器错误码（CpeApiError，用 HiLink 的编号）、登录应答无法判断时记的代码（LOGIN_UNCONFIRMED_CODE）、请求没有应答、应答读不懂、会话没有加密通道、会话超时与重入、登录方式定不下来（LoginMethodError：密码没有发出；各品牌的登录都抛它，调度器只认这一个）
@@ -191,7 +191,7 @@ cpe-dash/
    - `npm run test:browser`：浏览器测试（`test/ui/`，无头 Chrome，对着刚构建的控制台、真实守护进程与模拟路由器，以及先构建出来的在线演示；演示包超过它的体积上限即失败），同样核对测试数下限；本机没有 Chrome 时设 `CHROME_PATH`，不得跳过；
    - `npm run audit:secrets`：工作区与全量 Git 历史零密钥、零敏感指纹、零 `.js` 混入。
 4. **CI 在三个 Node 版本上各跑一遍门禁**：`22.12.0`（正好是 `engines` 的下限，不是最新的 22）、`24.x`（Claude Desktop 自带的 Node，扩展在它上面运行）、`26.x`（镜像用的 LTS）；同一个任务里还打一次 Claude Desktop 扩展（`npm run build:mcpb`）。
-5. **数据格式号与旧数据样本**：`data/` 里每个加密文件带一个格式号（`state.json` 的 `schemaVersion`，`settings.json` 与 `audit.json` 的 `format`，其余的 `version`），各自的当前值写在 store 里（`assertKnownDataFormat`）和 `src/maintenance.ts` 的 `dataFiles()` 里。只加字段、旧版本读到也不会误解的改动，格式号不变；改了一个字段的含义、删了字段或换了结构时，把这个文件的格式号加 1，在它的 `load()` 里写从旧格式到新格式的迁移，两处的当前值一起改：旧版本看到更新的格式号会拒绝读取，而不是带着误解覆盖它。每次发版用 `node --experimental-strip-types scripts/data-fixture.ts test/fixtures/data/<版本>` 在发版提交上生成这个版本写出的数据（真实守护进程对着演示路由器，公开的测试密钥 `FIXTURE_DATA_KEY`，只有占位数据）并提交；`test/data-upgrade.test.ts` 要求以后每个版本都能原样读出全部样本，什么都不隔离。
+5. **数据格式号与旧数据样本**：`data/` 里每个加密文件带一个格式号（`state.json` 的 `schemaVersion`，`settings.json`、`audit.json` 与 `timeseries.json` 的 `format`，其余的 `version`），各自的当前值写在 store 里（`assertKnownDataFormat`）和 `src/maintenance.ts` 的 `dataFiles()` 里。只加字段、旧版本读到也不会误解的改动，格式号不变；改了一个字段的含义、删了字段或换了结构时，把这个文件的格式号加 1，在它的 `load()` 里写从旧格式到新格式的迁移，两处的当前值一起改：旧版本看到更新的格式号会拒绝读取，而不是带着误解覆盖它。每次发版用 `node --experimental-strip-types scripts/data-fixture.ts test/fixtures/data/<版本>` 在发版提交上生成这个版本写出的数据（真实守护进程对着演示路由器，公开的测试密钥 `FIXTURE_DATA_KEY`，只有占位数据）并提交；`test/data-upgrade.test.ts` 要求以后每个版本都能原样读出全部样本，什么都不隔离。
 
 ---
 

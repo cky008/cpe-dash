@@ -11,6 +11,8 @@ import { TelegramStateStore } from "../src/notify/telegram-bot.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
+import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
+import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 /** One folder per release, each the data directory that release's own daemon wrote (scripts/data-fixture.ts). */
@@ -47,6 +49,10 @@ describe("data written by every earlier release", () => {
 
         // The stores themselves load what the release wrote
         const cipher = new StorageCipher(FIXTURE_DATA_KEY);
+        if (written.has("timeseries.json")) {
+          const history = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, compression: gzipTimeSeries }).load();
+          assert.ok(history?.fineSlots.length, "the release's telemetry history");
+        }
         const state = new EncryptedStateStore({ filePath: config.stateFile, encryptionKey: FIXTURE_DATA_KEY }).load();
         assert.equal(state.lockState.mode, "band_lock");
         assert.deepEqual(state.lockState.lteBands, [3]);
