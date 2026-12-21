@@ -34,6 +34,9 @@ import {
   savePreference,
 } from "../web/src/core/prefs.ts";
 import { type EventSourceLike, SSE_EVENT_NAMES, SseClient, type SseEvent, type SseStatus, backoffDelayMs, liveStreamPill } from "../web/src/core/sse.ts";
+import { accessErrors as enErrors } from "../web/src/i18n/panels-en.ts";
+import { accessErrors as zhErrors } from "../web/src/i18n/panels-zh-CN.ts";
+import { type AppContext, sameRouter } from "../web/src/ui/context.ts";
 import { LIVE_CAPACITY, MAX_ALERTS, Store, appendLive, initialState, mergeAlerts, reduceSseEvent, seedLive, unreadBadgeCount, unseenAlertCount } from "../web/src/core/store.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
@@ -897,6 +900,38 @@ describe("web core: state store and SSE reducer", () => {
     for (const name of ["sms:new", "sms:sent", "sms:sync"] as const) {
       assert.deepEqual(reduceSseEvent(state, { name, data: {} as never }).topics, ["smsMessages"]);
     }
+  });
+
+  it("explains the empty allow list guard for both wired internet and Wi-Fi devices", () => {
+    assert.match(zhErrors.EMPTY_ALLOW_LIST, /至少.*设备/);
+    assert.match(enErrors.EMPTY_ALLOW_LIST, /at least one/i);
+    for (const copy of [zhErrors, enErrors]) assert.doesNotMatch(copy.EMPTY_ALLOW_LIST, /Wi.Fi/i);
+  });
+
+  for (const section of ["topology", "accessControl"] as const) it(`accepts a new ${section} observation after resuming without accepting stale writes or replies`, () => {
+    const store = new Store();
+    const messages: string[] = [];
+    const ctx = { store, t: () => "changed", toast: (s: string) => messages.push(s) } as unknown as AppContext;
+    const token = (routerRevision: string, capturedAtMs = 10) => ({ routerRevision, capturedAtMs });
+    const set = (id: string, time?: number) => store.update({ [section]: token(id, time) }, [section]);
+    set("old");
+    const write = sameRouter(ctx);
+    const refresh = sameRouter(ctx, section);
+    const next = token("resumed", 20);
+    assert.ok(refresh(next), "the current REST refresh can advance a stale observation when SSE is down");
+    assert.ok(!write(next), "a write still requires the exact original observation");
+    set("resumed", 20);
+    assert.ok(refresh(next), "the matching new SSE snapshot can arrive first");
+    assert.ok(!write());
+    assert.ok(!refresh(token("old")), "do not replace the new snapshot");
+    const older = sameRouter(ctx, section);
+    set("resumed", 30);
+    assert.ok(!older(next), "a newer snapshot wins on the same connection");
+    const delayed = sameRouter(ctx, section);
+    store.apply(reduceSseEvent(store.state, { name: "router:changed", data: {} }));
+    set("resumed", 20);
+    assert.ok(!delayed(next));
+    assert.equal(messages.at(-1), "changed");
   });
 
   it("clears the old router's devices and guards even when the new list arrives first", () => {

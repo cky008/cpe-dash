@@ -37,7 +37,7 @@ export function mountTopology(ctx: AppContext): void {
   const refresh = (button: HTMLButtonElement): void =>
     runBusy(button, async () => {
       try {
-        const current = sameRouter(ctx);
+        const current = sameRouter(ctx, "topology");
         const res = await ctx.api.refreshTopology();
         if (!current(res.topology)) return;
         ctx.store.update({ topology: res.topology, scheduler: res.schedulerStatus }, ["topology", "scheduler"]);

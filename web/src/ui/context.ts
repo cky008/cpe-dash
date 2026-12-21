@@ -46,15 +46,21 @@ export interface AppContext {
 
 /** Capture before a request or a confirmation. A late reply must not replace the new
  * router's device list or guard, even when both routers list the same clients. */
-export function sameRouter(ctx: AppContext) {
-  const snapshot = () => ctx.store.state.accessControl?.routerRevision ?? ctx.store.state.topology?.routerRevision;
-  const epoch = ctx.store.state.routerEpoch;
-  const before = snapshot();
-  return (reply?: { routerRevision?: string } | null, message?: string): boolean => {
-    const current = snapshot();
+export function sameRouter(ctx: AppContext, refresh?: "topology" | "accessControl") {
+  const start = ctx.store.state;
+  const before = start.accessControl?.routerRevision ?? start.topology?.routerRevision;
+  return (reply?: { routerRevision?: string; capturedAtMs?: number } | null, message?: string): boolean => {
+    const state = ctx.store.state;
+    const current = state.accessControl?.routerRevision ?? state.topology?.routerRevision;
     const expected = before ?? current;
-    if (ctx.store.state.routerEpoch === epoch && (!before || !current || current === before)
-      && (!reply || !expected || reply.routerRevision === expected)) return true;
+    if (state.routerEpoch === start.routerEpoch) {
+      // Only a new read may advance the observation after a pause. A push
+      // already received for this observation wins over an older response.
+      if (refresh) {
+        if (state.topology === start.topology && state.accessControl === start.accessControl) return true;
+        if (reply && current === reply.routerRevision) return (reply.capturedAtMs ?? 0) >= (state[refresh]?.capturedAtMs ?? 0);
+      } else if ((!before || !current || current === before) && (!reply || !expected || reply.routerRevision === expected)) return true;
+    }
     ctx.toast(message ?? ctx.t("topo.switched"), "warning");
     return false;
   };

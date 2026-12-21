@@ -56,7 +56,7 @@ export function openSchedules(ctx: AppContext): void {
     return el;
   };
   const readLists = async (fresh = false): Promise<void> => {
-    const currentRouter = sameRouter(ctx);
+    const currentRouter = sameRouter(ctx, fresh ? "accessControl" : undefined);
     const res = fresh ? await ctx.api.refreshAccessControl() : await ctx.api.accessControl();
     if (!closed && currentRouter(res.accessControl)) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
   };
@@ -66,8 +66,9 @@ export function openSchedules(ctx: AppContext): void {
     if (closed || !currentRouter()) return;
     jobs = result.jobs;
     if (fresh) {
+      const current = sameRouter(ctx, "topology");
       const { topology } = await ctx.api.refreshTopology();
-      if (closed || !currentRouter(topology)) return;
+      if (closed || !current(topology)) return;
       ctx.store.update({ topology }, ["topology"]);
     }
     if (!closed) await readLists(fresh);

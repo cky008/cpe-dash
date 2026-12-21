@@ -403,6 +403,10 @@ describe("local network and access control in a browser", () => {
       assert.equal(await sidewaysOverflow(page), 0);
       await page.click("#lanDialog [data-action=reserve]");
       await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
+      const badge = (await page.evaluate<string>(row + ".textContent")).match(/#\d+ · [0-9A-F:]+:\*\*:\*\*:\*\*/i)?.[0];
+      assert.ok(badge);
+      const confirmation = () => page.evaluate<string>("document.getElementById('confirmBody').innerText");
+      assert.ok((await confirmation()).includes(badge), "the same masked device number follows the selected row");
       await page.click("#confirmCancel");
       assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 0);
       await page.click("#lanDialog [data-action=reserve]");
@@ -414,6 +418,7 @@ describe("local network and access control in a browser", () => {
       assert.equal(cpe.router.reservations.length, 1);
       await page.click("#lanDialog [data-action=release]");
       await page.waitUntil(isOpen("confirmDialog"), "confirm removal");
+      assert.ok((await confirmation()).includes(badge));
       await page.click("#confirmOk");
       await until(() => cpe.router.reservations.length === 0, "reservation removed");
       assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 2);
@@ -443,6 +448,25 @@ describe("local network and access control in a browser", () => {
         await page.evaluate(`(() => {const e=${get(k)};e.value=${literal(v)};e.dispatchEvent(new Event('change'));return true;})()`);
         assert.equal(await page.evaluate<boolean>(get("save") + ".disabled"), false, v);
       }
+    } finally { await d.close(); }
+  });
+
+  it("distinguishes a missing time rule feature from an incomplete read", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const { monitor } = d.stack;
+      const missing = { supported: false, maxRules: 0, rules: [] };
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      monitor.patchCachedAccessControl({ timeRules: missing });
+      await signIn(page, d, PHONE);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      const content = "document.getElementById('accessDialog').textContent";
+      await page.waitUntil(content + ".includes('Internet time')", "time section");
+      assert.match(await page.evaluate<string>(content), /could not read internet time/i);
+      monitor.patchCachedAccessControl({ timeRules: { ...missing, knownAbsent: true } });
+      await page.waitUntil(content + ".includes('This firmware has no internet time rules')", "confirmed missing feature");
+      assert.doesNotMatch(await page.evaluate<string>(content), /could not read internet time/i);
     } finally { await d.close(); }
   });
 

@@ -7,7 +7,7 @@ import { displayValue } from "../core/privacy.ts";
 import { DASH } from "../core/format.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
-import { revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
+import { deviceLabel, revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
 import { watchDialogsForToasts } from "./services.ts";
 import { kv, runBusy } from "./widgets.ts";
@@ -88,7 +88,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       const label = t(reserve ? "lan.reserve" : "lan.release");
       return action(reserve ? "reserve" : "release", label, () => {
         const mask = ctx.privacy.isMasked("topology");
-        const body = [visibleDeviceName(ctx, name) || t("topo.unnamed"), displayValue("mac", input.macAddress, mask), displayValue("ip", address, mask)];
+        const body = [deviceLabel(ctx, name, input.macAddress), displayValue("ip", address, mask)];
         if (replacing) body.push(t("lan.old"));
         body.push(t("lan.renew"));
         return write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({ ...input, revision, confirm: true }));

@@ -336,7 +336,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
   const refresh = (button: HTMLButtonElement): void =>
     runBusy(button, async () => {
       try {
-        const currentRouter = sameRouter(ctx);
+        const currentRouter = sameRouter(ctx, "accessControl");
         const res = await ctx.api.refreshAccessControl();
         if (!currentRouter(res.accessControl)) return;
         ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
@@ -779,7 +779,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const tr = ac?.timeRules;
     const head = h("div", { class: "flex items-center gap-2" }, icon("history", "text-primary"), h("h4", { class: "font-semibold" }, t("rules_title")), helpMark(ctx, "time-rule"), tr?.supported ? h("span", { class: "text-xs faint" }, t("rules_count", { count: tr.rules.length, max: tr.maxRules })) : null);
     if (!ac || !tr) return h("section", { class: "space-y-3" }, head, h("div", { class: "text-sm muted" }, t("loading")));
-    if (!tr.supported) return h("section", { class: "space-y-3" }, head, h("div", { class: "text-sm muted" }, t("rules_unsupported")));
+    if (!tr.supported) return h("section", { class: "space-y-3" }, head, h("div", { class: "text-sm muted" }, t(tr.knownAbsent ? "rules_unsupported" : "rules_unread")));
     const addBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1 ml-auto", attrs: { type: "button" } }, icon("plus"), t("add_rule"));
     addBtn.disabled = tr.rules.length >= tr.maxRules || draft !== null;
     addBtn.addEventListener("click", () => {

@@ -2126,6 +2126,23 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  for (const kind of ["wifi", "time"] as const) it(`preserves a verified ${kind} edit when reading the missing initial snapshot fails`, async t => {
+    const { stack, cpe, close } = await startAccessStack();
+    try {
+      stack.stateStore.update({ latestAccessControl: null });
+      const missing = t.mock.method(stack.monitor, "refreshAccessControl", async () => { throw new Error("offline"); });
+      const device = { macAddress: "00:00:5E:00:53:03", name: "Study tablet" };
+      const ctx = { requesterIp: null, confirm: true };
+      const result = kind === "wifi" ? await stack.controls.setWifiAccess({ kind: "block", ...device }, ctx)
+        : await stack.controls.manageTimeRule({ kind: "create", rule: { ...device, weekMask: "1111100", startTime: "07:00", endTime: "21:00" } }, ctx);
+      assert.equal(result.verified, true);
+      assert.equal(result.changed, true);
+      assert.equal(result.accessControl, null);
+      assert.equal(missing.mock.callCount(), 1);
+      assert.equal(cpe.count(kind === "wifi" ? "/api/wlan/multi-macfilter-settings" : "/api/timerule/timerule", "POST"), 1);
+    } finally { await close(); }
+  });
+
   for (const fails of [false, true]) it(`keeps verified local names when the first snapshot ${fails ? "fails" : "is skipped"} without leaking them to the next router`, async t => {
     const { stack, dir, close } = await startAccessStack({}, true);
     try {

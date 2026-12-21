@@ -600,8 +600,7 @@ export class CpeControlService {
     if (this.monitor.patchCachedAccessControl(patch)) return this.monitor.getCachedAccessControl();
     // The verified edit and its journal are already saved locally. A missing
     // initial snapshot must not turn it into a failed write or invite a retry.
-    const refresh = this.monitor.refreshAccessControl({ ignoreCooldown: true });
-    return patch.firewallHistory ? await refresh.catch(() => null) : await refresh;
+    return await this.monitor.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
   }
 
   /** Persist the applied lock state before `control:applied` is broadcast with it. */

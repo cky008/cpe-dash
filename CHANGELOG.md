@@ -25,7 +25,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Changed
 
-- The console and online demo gzip limits are now 256 KiB and 560 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
+- The console and online demo gzip limits are now 280 KiB and 592 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
 - History now uses encrypted time ranges. A save replaces only changed parts. Back up before upgrading. Backup, restore, doctor and rekey include the indexed parts.
 - **The Wi-Fi list now only offers Wi-Fi devices.** "Choose from connected devices" in Access control lists wireless devices only (Wi-Fi 7 multi-link devices included). A typed MAC that belongs to a known wired device is not added; the panel says the Wi-Fi list cannot keep it out and where its internet can be cut instead. A wired device already on the list is marked "Wired: this list has no effect on it".
 - **Devices on a Mesh node's Wi-Fi are marked.** The H168-383 reports a device on the Wi-Fi of a Mesh node behind one of its LAN ports. FengSui still lists it as a Wi-Fi device, marks it "via a Mesh node", and its Block confirmation says that whether the router's Wi-Fi list reaches it has not been checked yet.
