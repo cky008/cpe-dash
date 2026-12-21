@@ -24,7 +24,7 @@ import { OPENWRT_PASSWORD, type OpenwrtRouterOptions, openwrtRouter } from "./he
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
-import { tplinkRouter } from "./helpers/tplink-router.ts";
+import { TPLINK_PASSWORD, TPLINK_URL, tplinkRouter } from "./helpers/tplink-router.ts";
 import { TOZED_PASSWORD, TOZED_URL, tozedRouter } from "./helpers/tozed-router.ts";
 import { ZTE_PASSWORD, zteRouter } from "./helpers/zte-goform-router.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
@@ -1696,6 +1696,34 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       } finally { await fx.cleanup(); }
     }
   });
+
+  for (const form of ["mr", "ex"] as const) {
+    it(`keeps a TP-Link ${form} cell lock with no reported WAN state when host checks are off`, async () => {
+      const router = tplinkRouter({ form, omitWanStatus: true, networkType: "3" });
+      const fx = runtimeFixture({ family: "tplink", username: form === "mr" ? "admin" : "user",
+        url: TPLINK_URL, password: TPLINK_PASSWORD, fetchImpl: router.mock.fetchImpl });
+      const { scheduler, monitor, controls } = fx.core;
+      let clock = Date.now(), probes = 0;
+      const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+        now: () => clock, log: () => undefined, lockProbeEnabled: () => false,
+        lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+      controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      try {
+        const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+        assert.equal(probes, 0);
+        assert.equal(controls.getPersistedLockState().mode, "cell_lock");
+        assert.equal(snap.device.connectionStatus, "");
+        assert.deepEqual(await controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, false), { applied: false, skipped: "check_expired" });
+        assert.ok(!fx.applied.some(e => e.action === "auto_unlock_rf_locks"));
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
 
   for (const family of ["pinsu", "tozed", "nradio", "fiberhome", "mr", "nx"] as const) {
     it(`uses a targeted cell release on ${family} without resetting the mode or other bands`, async () => {

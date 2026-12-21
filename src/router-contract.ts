@@ -35,6 +35,8 @@ export interface ControlSummary {
   en: string;
   /** Attached to the `control:applied` event (RF lock controls). */
   lockState?: PersistedLockState;
+  /** A request only freeing bands may leave an older lock in place. */
+  widensOnly?: true;
   /** Only deliberate owner actions. Reconnects inside other operations must not change this. */
   wanIntent?: "data_off" | "data_on" | "flight_on" | "flight_off";
 }

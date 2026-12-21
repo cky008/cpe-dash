@@ -991,6 +991,32 @@ describe("guarded automatic writes through the control queue", () => {
     }
   });
 
+  for (const missing of ["status", "data"] as const) {
+    it(`holds a verified HiLink rollback when the last ${missing} reading disappears`, async () => {
+      let incomplete = true;
+      const dead = createCore((path, method, headers) => {
+        if (incomplete && !headers.get("update-cookie") &&
+            path === (missing === "status" ? "/api/monitoring/status" : "/api/dialup/mobile-dataswitch")) {
+          return { body: "<response></response>" };
+        }
+        return down("1")(path, method, headers);
+      });
+      try {
+        const watched = dead.core.controls.getPersistedLockState().updatedAtIso;
+        const rollBack = (hostChecked: boolean) => dead.core.controls.rollBackLocks(watched, undefined, "cell", () => true, hostChecked);
+        const waiting = { applied: false, skipped: "check_expired" };
+        assert.deepEqual(await rollBack(false), waiting);
+        if (missing === "data") assert.deepEqual(await rollBack(true), waiting);
+        assert.equal(dead.cpe.stats.writes.length, 0);
+        // Missing WAN can be replaced only by recent independent evidence.
+        // Missing data-switch permission always needs a new, explicit reply.
+        incomplete = missing === "status";
+        assert.equal((await rollBack(incomplete)).applied, true);
+        assert.deepEqual(dead.cpe.stats.writes.map(w => w.path), ["/api/net/lock-freq", "/api/net/net-mode"]);
+      } finally { await dead.cleanup(); }
+    });
+  }
+
   it("drops a queued HiLink rollback if its connectivity evidence expired during the session", async () => {
     const dead = createCore(down("1"));
     try {

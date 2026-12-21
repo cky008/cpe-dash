@@ -151,6 +151,12 @@ export class CpeControlService {
   }
 
   async lockBands(command: BandLockCommand): Promise<PersistedLockState> {
+    // The scheduler announces success before the experimental callback runs.
+    // Both watches must distinguish releasing one radio from placing a new lock.
+    const widensOnly = (command.lteBands === undefined || command.lteBands === "all") &&
+      (command.nrBands === undefined || command.nrBands === "all") &&
+      (command.networkMode === undefined || command.networkMode === "00");
+    const release = widensOnly ? { widensOnly: true as const } : {};
     const { state, experimental, saved } = await this.#backend.lockBands(
       command,
       {
@@ -160,22 +166,21 @@ export class CpeControlService {
           // The original error still reaches the caller and audit. Only a
           // confirmed restriction enters the fallback watch.
           this.stateStore.update({ lockState: state });
-          this.onExperimentalLock?.({ lock: state, saved });
+          this.onExperimentalLock?.({ lock: state, saved, ...release });
           void this.stateStore.flushAsync().catch(() => undefined);
         },
       },
       (state) => {
         const summaryText = `LTE=${JSON.stringify(state.lteBands)}, NR=${JSON.stringify(state.nrBands)}`;
-        return this.#commitLockState(state, {
+        return { ...this.#commitLockState(state, {
           zh: t("zh-CN", "controls.band_lock_applied", { summary: summaryText }),
           en: t("en", "controls.band_lock_applied", { summary: summaryText }),
-        });
+        }), ...release };
       }
     );
     // A lock on a router nobody verified is watched, and undone if the WAN stays down; a request that only
     // takes a lock off opens no watch of its own (its undo would put that lock back), but keeps an open one going
-    const widensOnly = (command.lteBands === undefined || command.lteBands === "all") && (command.nrBands === undefined || command.nrBands === "all");
-    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...(widensOnly ? { widensOnly: true } : {}) });
+    if (experimental) this.onExperimentalLock?.({ lock: state, saved, ...release });
     return state;
   }
 

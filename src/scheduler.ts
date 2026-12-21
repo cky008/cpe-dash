@@ -47,6 +47,7 @@ export interface ControlAppliedEvent {
   summaryZh: string;
   summaryEn: string;
   lockState?: PersistedLockState;
+  widensOnly?: true;
   wanIntent?: ControlSummary["wanIntent"];
   /** Only a generic write on a model nobody verified (phase 3): the endpoints it wrote and its read-back. */
   check?: WriteCheck;
@@ -1383,6 +1384,7 @@ export class MutexSessionScheduler extends EventEmitter {
           summaryZh: `${resolvedSummary?.zh ?? actionName}${suffix.zh}`,
           summaryEn: `${resolvedSummary?.en ?? actionName}${suffix.en}`,
           lockState: resolvedSummary?.lockState,
+          ...(resolvedSummary?.widensOnly ? { widensOnly: true as const } : {}),
           ...(resolvedSummary?.wanIntent ? { wanIntent: resolvedSummary.wanIntent } : {}),
           ...(generic ? { check: { ...generic.check, endpoints: [...generic.check.endpoints] } } : {}),
         };

@@ -403,7 +403,11 @@ export class WanSelfHeal {
       this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, change.cell ? change.lock.cellLock : null);
       return;
     }
-    if (change.widensOnly) return;
+    if (change.widensOnly) {
+      // A partially applied command can reach this callback without an applied event.
+      if (!this.#lockWatch) this.#settleRetainedLock(change.lock);
+      return;
+    }
     this.#arm(change.lock, at, EXPERIMENT_GUARD_MS, change.saved, kind);
   }
 
@@ -594,6 +598,10 @@ export class WanSelfHeal {
       this.#setWatch(null);
     } else if (event.action === "lock_band" || event.action === "lock_cell") {
       this.#bindChange(true);
+      if (event.widensOnly && !this.#lockWatch) {
+        this.#settleRetainedLock(lock);
+        return;
+      }
       if (this.lockRollbackAfterMs <= 0) return;
       // An experimental lock's watch still open keeps its saved setting: the experimental lock that follows carries it on
       if (this.#lockWatch !== null && this.#lockWatch.minWindowMs > 0) return;
@@ -782,7 +790,7 @@ export class WanSelfHeal {
     if (!this.#lockWatch && !replacingLock) {
       const current = this.controls.getPersistedLockState();
       if (current.mode !== "unlocked") {
-        this.scheduler.stateStore.update({ selfHealLockWatch: { lockUpdatedAtIso: current.updatedAtIso, settled: true } });
+        this.#settleRetainedLock(current);
       }
     }
     this.#saveTarget(null);
@@ -795,6 +803,14 @@ export class WanSelfHeal {
     for (const watch of links) this.#endLinkWatch(watch);
     this.#log("[self-heal] the connection points at another router; the changes watched on the earlier one are not put back");
     this.#raise("warning", "ROLLBACK_WATCH_ENDED", "alerts.rollback_watch_ended");
+  }
+
+  /** A new timestamp for an older restriction must not reopen its watch on restart. */
+  #settleRetainedLock(lock: PersistedLockState): void {
+    const store = this.scheduler.stateStore;
+    if (watchRecordFor(store.getState().selfHealLockWatch, lock.updatedAtIso)?.settled) return;
+    store.update({ selfHealLockWatch: { lockUpdatedAtIso: lock.updatedAtIso, settled: true } });
+    void store.flushAsync().catch(() => undefined);
   }
 
   /** End `watch` if it is still the open one: a newer lock may have replaced it while a rollback waited. */

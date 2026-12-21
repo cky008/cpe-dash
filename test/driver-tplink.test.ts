@@ -196,6 +196,21 @@ describe("tp-link: the two request forms", () => {
 describe("tp-link: what the router answers, read into FengSui's shapes", () => {
   const info = { modelName: "Archer NX200", hardwareVersion: "Archer v2.0", softwareVersion: "1.3.0" };
 
+  for (const key of ["connectionStatus", "connStatusV4"]) {
+    it(`requires every enabled WAN to report ${key} before declaring an outage`, () => {
+      const row = (status: string, enable = "1") => ({ enable, [key]: status });
+      const state = (...wan: Record<string, string>[]) => parseTplinkTelemetry({ ...none, wan }).wan.connected;
+      assert.equal(state({ enable: "1" }), null);
+      assert.equal(state(row("")), null);
+      assert.equal(state(row("  "), row("Disconnected")), null);
+      assert.equal(state(row("Unknown"), row("Disconnected")), null);
+      assert.equal(state(row("Connecting"), row("Disconnected")), false);
+      assert.equal(state(row("Disconnected"), row("", "0")), false);
+      assert.equal(state(row("Disconnected"), row(""), row("Connected")), true);
+      assert.equal(state({ connectionStatus: "", connStatusV4: "Connected" }), true);
+    });
+  }
+
   it("reads the serving cells of the EX and NX series: the 4G anchor, its second carrier, and the 5G leg", () => {
     const t = parseTplinkTelemetry({
       ...none,

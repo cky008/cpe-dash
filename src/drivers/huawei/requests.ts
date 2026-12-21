@@ -766,11 +766,17 @@ export async function triggerCellularReconnect(
 /**
  * Re-read the WAN inside the control session before an automatic repair writes: the decision was
  * taken on telemetry up to one poll old, and switching mobile data off on purpose must never be
- * undone. Unreadable values do not block (the repair only restores the default state).
+ * undone. Lock rollback needs explicit mobile data permission and either WAN
+ * evidence or a current host check. Keep both reads in the verified sequence.
  */
-export async function readWanRepairBlocker(session: EphemeralCpeSession): Promise<WanRepairSkipReason | null> {
-  if (getXmlTag(await session.get("/api/monitoring/status"), "ConnectionStatus") === "901") return "wan_up";
-  if (getXmlTag(await session.get("/api/dialup/mobile-dataswitch"), "dataswitch") === "0") return "mobile_data_off";
+export async function readWanRepairBlocker(
+  session: EphemeralCpeSession, lock?: { hostChecked: boolean }
+): Promise<WanRepairSkipReason | "check_expired" | null> {
+  const status = getXmlTag(await session.get("/api/monitoring/status"), "ConnectionStatus");
+  if (status === "901") return "wan_up";
+  const data = getXmlTag(await session.get("/api/dialup/mobile-dataswitch"), "dataswitch");
+  if (data === "0") return "mobile_data_off";
+  if (lock && (data !== "1" || (!lock.hostChecked && !status?.trim()))) return "check_expired";
   return null;
 }
 

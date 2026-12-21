@@ -134,7 +134,15 @@ export function parseTplinkTelemetry(read: TplinkReadings): DriverTelemetry {
   const lte = lteCells[0] ?? (mode === "LTE" && cellHasData(summary) ? summary : null);
   const nr = nrCells[0] ?? (mode === "SA" && cellHasData(signal) ? signal : null);
   const wan = instances(read.wan).filter((entry) => entry["enable"] !== "0");
-  const up = wan.find((entry) => (entry["connectionStatus"] ?? entry["connStatusV4"]) === "Connected");
+  // An enabled row can include an address without a connection state. A
+  // connected row settles availability, but an outage needs every row.
+  const states = (entry: Record<string, string>) => [entry["connectionStatus"], entry["connStatusV4"]]
+    .filter(v => v !== undefined).map(v => v.trim().toLowerCase());
+  const up = wan.find(entry => states(entry).includes("connected"));
+  const down = !up && wan.length > 0 && wan.every(entry => {
+    const values = states(entry);
+    return values.length > 0 && values.every(v => /^(?:disconnected|connecting|disconnecting|pendingdisconnect|authenticating|unconfigured)$/.test(v));
+  });
   const sim = intOf(link?.["simStatus"]);
   return {
     model: labelOf(info?.["modelName"]),
@@ -152,7 +160,7 @@ export function parseTplinkTelemetry(read: TplinkReadings): DriverTelemetry {
       ...(lteCells.length === 0 && mode === "LTE" && bands.secondary !== null ? [carrierOfCell("LTE", { ...emptyCell(), band: bands.secondary })] : []),
     ],
     wan: {
-      connected: wan.length === 0 ? null : up !== undefined,
+      connected: up ? true : down ? false : null,
       ipv4: ipv4Of(up?.["externalIPAddress"] ?? up?.["connIPv4Address"]),
       ipv6: null,
       uptimeSec: null,

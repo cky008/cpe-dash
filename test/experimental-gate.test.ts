@@ -898,6 +898,48 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  for (const rollback of [0, 180_000]) {
+    it(`does not arm a new ${rollback} ms rollback or a host check when freeing just LTE`, async () => {
+      const { cpe, fx } = await h165();
+      const { scheduler, monitor, controls } = fx.core;
+      let clock = Date.now(), probes = 0;
+      const make = (delay: number) => new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: delay,
+        reconnectAfterMs: 0, now: () => clock, log: () => undefined,
+        lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+      let heal = make(rollback);
+      controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      try {
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        heal.start();
+        const original = await controls.lockBands({ lteBands: [1], nrBands: [78] });
+        for (const sec of [1, 61, 121]) {
+          clock = Date.parse(original.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock, device: { ...snap.device, connectionStatus: "901" } });
+        }
+        assert.equal(heal.lockDeadlineMs, null);
+        const wider = await controls.lockBands({ lteBands: "all" });
+        assert.deepEqual(wider.nrBands, [78]);
+        assert.equal(heal.lockDeadlineMs, null);
+        assert.deepEqual(scheduler.stateStore.getState().selfHealLockWatch, { lockUpdatedAtIso: wider.updatedAtIso, settled: true });
+        const sent = posts(cpe);
+        cpe.setConnectionStatus("902");
+        await heal.stop();
+        clock = Date.parse(wider.updatedAtIso) + 60_000;
+        heal = make(180_000);
+        heal.start();
+        assert.equal(heal.lockDeadlineMs, null);
+        for (const sec of [120, 150, 180]) {
+          clock = Date.parse(wider.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock, device: { ...snap.device, connectionStatus: "902" } });
+        }
+        assert.equal(probes, 0);
+        assert.deepEqual(posts(cpe), sent);
+        assert.deepEqual(controls.getPersistedLockState().nrBands, [78]);
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
   it("marks a request that only takes a lock off, so it opens no watch of its own", async () => {
     const { fx } = await h165();
     const watched: unknown[] = [];

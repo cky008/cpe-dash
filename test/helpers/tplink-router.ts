@@ -60,6 +60,8 @@ export interface TplinkRouterOptions {
   silentRefusal?: boolean;
   /** Objects this firmware lacks. */
   missing?: ReadonlyArray<string>;
+  /** An enabled WAN with an address but no reported connection state. */
+  omitWanStatus?: boolean;
   /** The host table lists no device (an EasyMesh controller firmware that lists its clients elsewhere). */
   emptyHostTable?: boolean;
   /** An object whose writes the router refuses. */
@@ -297,8 +299,8 @@ export function tplinkRouter(opts: TplinkRouterOptions = {}) {
         { stack: "4,0,0,0,0,0", networkType: "8", cellConnectionStatus: "0", band: "1", ARFCN: "428000", PCI: "5" },
       ];
     }
-    if (oid === "WAN_IP_CONN") return [{ stack: "1,1,1,0,0,0", enable: "0", externalIPAddress: "0.0.0.0", connectionStatus: "Unconfigured" }, { stack: "2,1,1,0,0,0", enable: "1", externalIPAddress: "198.51.100.42", connectionStatus: "Connected" }];
-    if (name === "ADT_WAN") return [{ stack: "1,0,0,0,0,0", enable: "1", connIPv4Address: "198.51.100.42", connStatusV4: "Connected" }];
+    if (oid === "WAN_IP_CONN") return [{ stack: "1,1,1,0,0,0", enable: "0", externalIPAddress: "0.0.0.0", connectionStatus: "Unconfigured" }, { stack: "2,1,1,0,0,0", enable: "1", externalIPAddress: "198.51.100.42", ...(opts.omitWanStatus ? {} : { connectionStatus: "Connected" }) }];
+    if (name === "ADT_WAN") return [{ stack: "1,0,0,0,0,0", enable: "1", connIPv4Address: "198.51.100.42", ...(opts.omitWanStatus ? {} : { connStatusV4: "Connected" }) }];
     // The Wi-Fi association table of the MR series: a station the host table has, and one it lacks
     if (oid === "LAN_WLAN_ASSOC_DEV") {
       return form === "mr"
