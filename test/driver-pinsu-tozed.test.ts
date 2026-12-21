@@ -197,7 +197,8 @@ describe("tozed: login and readings", () => {
     assert.equal(t?.nr?.cellId, "4096");
     assert.equal(t?.temperatureC, 54.2);
     assert.equal(t?.plmn, "27201");
-    assert.equal(t?.traffic?.totalDownloadBytes, BigInt(Math.round(1548.62 * 1024 * 1024)));
+    assert.equal(t?.traffic?.totalDownloadBytes, null);
+    assert.equal(t?.traffic?.sessionDownloadBytes, BigInt(Math.round(1548.62 * 1024 * 1024)));
     assert.equal(t?.traffic?.monthTotalBytes, BigInt(Math.round(48920.18 * 1024 * 1024)));
     assert.deepEqual(await client.withSession((s) => s.identify()), { model: "VN007+", softwareVersion: "2.10.22", hardwareVersion: null });
   });

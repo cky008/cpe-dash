@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
 import { parseNeighborCellsXml, parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
+import { parseTozedTelemetry } from "../src/drivers/tozed.ts";
 import { parseZwrtTelemetry } from "../src/drivers/zte/zwrt.ts";
 import { parseDecoHosts, parseDecoTelemetry } from "../src/drivers/tplink/deco.ts";
 import { parseDlinkTelemetry } from "../src/drivers/dlink/parts.ts";
@@ -325,6 +326,42 @@ describe("calendar history from observed samples", () => {
       const now = T + 10000;
       const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
       assert.equal(data.traffic?.total.bytes, 15);
+    }
+  });
+
+  for (const connection of [true, false]) for (const monthly of [true, false]) {
+    it(`does not bridge Tozed session counters across a disconnect (WAN ${connection}, monthly ${monthly})`, () => {
+      const rates = new CounterRates();
+      const ring = new TimeSeriesRingBuffer();
+      const policy = historyPreset("standard");
+      policy.categories.connection = connection;
+      ring.configure(policy, T);
+      for (const [i, flow] of [10, 10, 30, 32].entries()) {
+        const at = T + i * 5000;
+        const t = parseTozedTelemetry({ flow_dl: flow, flow_ul: 0, mon_total_flow: monthly ? [100, 100, 130, 132][i] : undefined },
+          null, { network_status: i === 1 ? 0 : 1 });
+        const measured = rates.apply(t, at);
+        assert.equal(measured.traffic?.downloadBytesPerSec, i === 3 ? Math.round(2 * 1024 ** 2 / 5) : null);
+        ring.recordTelemetry(driverTelemetrySnapshot(measured, at));
+      }
+      const now = T + 15000;
+      const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+      assert.equal(data.traffic?.total.bytes, (monthly ? 32 : 2) * 1024 ** 2);
+      assert.equal(data.traffic?.total.measuredMs, monthly ? 15000 : 5000);
+    });
+  }
+
+  it("preserves the two Tozed directions only when their increments reconcile with monthly usage", () => {
+    for (const month of [103, 105]) {
+      const ring = new TimeSeriesRingBuffer();
+      for (const i of [0, 1]) {
+        const sample = parseTozedTelemetry({ flow_dl: 10 + 2 * i, flow_ul: 1 + i, mon_total_flow: i ? month : 100 }, null, { network_status: 1 });
+        ring.recordTelemetry(driverTelemetrySnapshot(sample, T + 5000 * i));
+      }
+      const totals = ring.journal.days(T + 5000)[0]?.traffic;
+      assert.equal(totals?.bytes, (month - 100) * 1024 ** 2);
+      assert.equal(totals?.down, month === 103 ? 2 * 1024 ** 2 : null);
+      assert.equal(totals?.up, month === 103 ? 1024 ** 2 : null);
     }
   });
 
@@ -958,6 +995,113 @@ describe("calendar history from observed samples", () => {
       assert.equal(day.carriers?.[1]?.rsrq?.count, 2);
     }
   });
+
+  for (const banner of ["", "<band>20MHz@300(B1)</band>"]) for (const fallback of [false, true]) {
+    it(`distinguishes missing NSA cell information from LTE fallback (${banner ? "LTE banner" : "no banner"}, fallback ${fallback})`, () => {
+      const { journal } = new TimeSeriesRingBuffer();
+      for (const i of [0, 1, 2]) {
+        const row = sample(T + i * 5000);
+        const nr = i === 1 ? "" : "650000,N78,100MHz,211,-91dBm,-10dB,-70dBm,8dB;";
+        row.rf = parseRfSignalSnapshot({
+          signalXml: "<response><bandInfo>B1</bandInfo><pci>142</pci><earfcn>DL:300</earfcn><rsrp>-87dBm</rsrp>" +
+            banner + (i === 1 && fallback ? "" : "<nrrsrp>-91dBm</nrrsrp>") + "</response>",
+          plmnXml: "<response><Rat>7</Rat></response>",
+          secCellXml: `<response><nrseccell_list>${nr}</nrseccell_list></response>`,
+        });
+        journal.telemetry(row);
+      }
+      const day = journal.days(T + 10000)[0]!;
+      assert.equal(day.cells?.switches, fallback ? 2 : 0);
+      assert.equal(day.cells?.combinations.length, fallback ? 2 : 1);
+      assert.equal(!!day.cells?.truncated, !fallback);
+      assert.equal(day.signal?.modeMs?.NSA, fallback ? 5000 : 10000);
+      assert.equal(day.signal?.carrierMs?.[1], fallback ? 5000 : undefined);
+      assert.equal(day.signal?.carrierMs?.[2], 5000);
+    });
+  }
+
+  for (const extra of ["<nrsinr>8dB</nrsinr>", "<nrrsrq>-10dB</nrrsrq>"]) {
+    it(`does not lose an NR leg represented by ${extra} when RSRP is absent`, () => {
+      const { journal } = new TimeSeriesRingBuffer();
+      for (const i of [0, 1, 2]) {
+        const reading = sample(T + i * 5000);
+        const nr = i === 1 ? "" : "650000,N78,100MHz,211,-91dBm,-10dB,-70dBm,8dB;";
+        reading.rf = parseRfSignalSnapshot({
+          signalXml: "<response><bandInfo>B1</bandInfo><pci>142</pci><earfcn>DL:300</earfcn><rsrp>-87dBm</rsrp><nrrsrp>--</nrrsrp>" + extra + "</response>",
+          plmnXml: "<response><Rat>7</Rat></response>",
+          secCellXml: `<response><nrseccell_list>${nr}</nrseccell_list></response>`,
+        });
+        journal.telemetry(reading);
+      }
+      const day = journal.days(T + 10000)[0]!;
+      assert.equal(day.cells?.switches, 0);
+      assert.equal(day.cells?.truncated, true);
+      assert.deepEqual(day.signal?.modeMs, { NSA: 10000 });
+      assert.deepEqual(day.signal?.carrierMs, { 2: 5000 });
+    });
+  }
+
+  for (const standalone of [true, false]) for (const full of [true, false]) {
+    it(`counts ${standalone ? "SA" : "LTE"} secondaries even when the primary banner is ${full ? "complete" : "partial"}`, () => {
+      const { journal } = new TimeSeriesRingBuffer();
+      const pcc = standalone ? "100MHz@650000(N78)" : "20MHz@300(B1)";
+      const secondary = standalone ? "20MHz@155000(N28)" : "20MHz@1850(B3)";
+      const tag = standalone ? "nrseccell_list" : "lteseccell_list";
+      for (const at of [T, T + 5000]) {
+        const reading = sample(at);
+        reading.rf = parseRfSignalSnapshot({
+          signalXml: `<response><pci>142</pci><band>${pcc}${full ? " + " + secondary : ""}</band></response>`,
+          plmnXml: "<response><Rat>7</Rat></response>",
+          secCellXml: `<response><${tag}>${standalone ? "155000,N28" : "1850,B3"},20MHz,211,-91dBm,-10dB,-70dBm,8dB;</${tag}></response>`,
+        });
+        journal.telemetry(reading);
+      }
+      const day = journal.days(T + 5000)[0]!;
+      assert.deepEqual(day.signal?.modeMs, { [standalone ? "SA" : "LTE"]: 5000 });
+      assert.deepEqual(day.signal?.carrierMs, { 2: 5000 });
+      assert.equal(day.cells?.combinations[0]?.ms, 5000);
+    });
+  }
+
+  for (const mode of ["WCDMA", "SA", null]) {
+    it(`does not treat a generic RSSI as a separate LTE carrier (${mode ?? "unknown"})`, () => {
+      const { journal } = new TimeSeriesRingBuffer();
+      const primary = mode === "SA" ? "<bandInfo>N78</bandInfo><pci>142</pci><nrearfcn>640000</nrearfcn>" :
+        mode === "WCDMA" ? "<rscp>-78dBm</rscp><ecio>-6dB</ecio><sc>128</sc>" : "";
+      for (const at of [T, T + 5000]) {
+        const reading = sample(at);
+        reading.rf = parseRfSignalSnapshot({
+          signalXml: `<response>${primary}<rssi>-70dBm</rssi></response>`,
+          plmnXml: `<response><Rat>${mode === "SA" ? 11 : 2}</Rat></response>`,
+          secCellXml: mode === "SA" ? "<response><nrseccell_list>650000,N78,100MHz,211,-93dBm,-10dB,-70dBm,8dB;</nrseccell_list></response>" : "",
+        });
+        journal.telemetry(reading);
+      }
+      const day = journal.days(T + 5000)[0]!;
+      assert.deepEqual(day.signal?.modeMs, mode ? { [mode]: 5000 } : undefined);
+      assert.ok(!day.carriers?.some(c => c.name === "LTE"));
+      if (mode === "SA") {
+        assert.deepEqual(day.signal?.carrierMs, { 2: 5000 });
+        assert.equal(day.cells?.combinations[0]?.ms, 5000);
+        assert.equal(day.carriers?.[0]?.name, "NR SCC 1");
+      }
+    });
+  }
+
+  for (const mode of ["LTE", "SA"]) {
+    it(`keeps ${mode} duration separate from an unknown carrier count`, () => {
+      const { journal } = new TimeSeriesRingBuffer();
+      const { telemetry } = parseFiberhomeTelemetry({ WorkMode: mode, RxSpeed: "0" });
+      for (const at of [T, T + 5000]) {
+        const reading = driverTelemetrySnapshot(telemetry, at);
+        assert.equal(reading.rf.caComponentCount, 0);
+        journal.telemetry(reading);
+      }
+      const day = journal.days(T + 5000)[0]!;
+      assert.deepEqual(day.signal?.modeMs, { [mode]: 5000 });
+      assert.equal(day.signal?.carrierMs, undefined);
+    });
+  }
 
   it("records only known carrier fields, RAT and carrier durations, unique neighbours and cell switches", () => {
     const { journal } = new TimeSeriesRingBuffer();

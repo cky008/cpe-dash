@@ -193,8 +193,7 @@ export function parseTozedTelemetry(signal: Record<string, unknown>, board: Reco
     ulMcs: smallIntOf(v("ul_mcs_5g"), 31),
     mimoLayers: smallIntOf(v("rank_5g"), 8),
   };
-  const sessionDown = megabytesToBytes(v("flow_dl"));
-  const sessionUp = megabytesToBytes(v("flow_ul"));
+  const connected = tozedConnectedOf(status);
   const plmn = plmnCodeOf(v("network_operator"));
   return {
     model: board ? labelOf(board["board_type"]) : null,
@@ -207,15 +206,16 @@ export function parseTozedTelemetry(signal: Record<string, unknown>, board: Reco
     lte: cellHasData(lte) && mode !== "SA" ? lte : null,
     nr: cellHasData(nr) && (nrRsrp !== null || mode === "SA") ? nr : null,
     carriers: [],
-    wan: { connected: tozedConnectedOf(status), ipv4: null, ipv6: null, uptimeSec: null },
+    wan: { connected, ipv4: null, ipv6: null, uptimeSec: null },
     traffic: {
       downloadBytesPerSec: null,
       uploadBytesPerSec: null,
-      // The session's counters, in MB: the polls derive the rate from them
-      totalDownloadBytes: sessionDown,
-      totalUploadBytes: sessionUp,
-      sessionDownloadBytes: sessionDown,
-      sessionUploadBytes: sessionUp,
+      // These totals belong to a single connection. The monthly counter survives a reconnect.
+      counterSource: "session",
+      totalDownloadBytes: null,
+      totalUploadBytes: null,
+      sessionDownloadBytes: connected === false ? null : megabytesToBytes(v("flow_dl")),
+      sessionUploadBytes: connected === false ? null : megabytesToBytes(v("flow_ul")),
       sessionSeconds: null,
       monthDownloadBytes: null,
       monthUploadBytes: null,

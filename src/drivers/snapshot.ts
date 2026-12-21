@@ -292,14 +292,19 @@ export class CounterRates {
     if (this.#sim.changed(t.status?.sim, t.ids)) this.#last = null;
     if (uptime !== null) this.#uptime = uptime;
     const traffic = t.traffic;
-    if (!traffic || traffic.totalDownloadBytes === null || traffic.totalUploadBytes === null) return t;
+    if (!traffic) return t;
+    const session = traffic.counterSource === "session";
+    if (session && t.wan.connected === false) { this.#last = null; return t; }
+    const rx = session ? traffic.sessionDownloadBytes : traffic.totalDownloadBytes;
+    const tx = session ? traffic.sessionUploadBytes : traffic.totalUploadBytes;
+    if (rx === null || tx === null) return t;
     const previous = this.#last;
-    this.#last = { atMs: nowMs, down: traffic.totalDownloadBytes, up: traffic.totalUploadBytes, source: traffic.counterSource, model: t.model, modem };
+    this.#last = { atMs: nowMs, down: rx, up: tx, source: traffic.counterSource, model: t.model, modem };
     // Another counter than last time (the module moved between 4G and 5G): its totals are not comparable
     if (traffic.downloadBytesPerSec !== null || traffic.uploadBytesPerSec !== null || previous === null || previous.source !== traffic.counterSource) return t;
     const elapsedMs = nowMs - previous.atMs;
-    const down = traffic.totalDownloadBytes - previous.down;
-    const up = traffic.totalUploadBytes - previous.up;
+    const down = rx - previous.down;
+    const up = tx - previous.up;
     if (elapsedMs <= 0 || elapsedMs > measurementGap(intervalMs) || down < 0n || up < 0n) return t;
     const perSec = (bytes: bigint): number => Math.round((Number(bytes) * 1000) / elapsedMs);
     return { ...t, traffic: { ...traffic, downloadBytesPerSec: perSec(down), uploadBytesPerSec: perSec(up) } };

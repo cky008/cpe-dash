@@ -5,7 +5,7 @@ import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, 
 import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
 import {
   JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
-  journalStart, localMonthsBefore, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
+  journalStart, localMonthsBefore, measuredCarrierCount, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
 import { reportedWan } from "./router-status.ts";
@@ -434,6 +434,7 @@ export class HistoryJournal {
     const m = c.traffic ? measuredTraffic(s.traffic) : null;
     const cycle = m ? cycleReading(s, m) : null;
     const status = reportedWan(s.device);
+    const mode = c.signal || c.cells ? measuredMode(s.rf) : null;
     const now: Previous = {
       at, offset: offsetAt(at), day: calendarDate(new Date(at)), uptime: uptimeOf(s), observeRouter: c.router, traffic: m, cycle: cycle?.start ?? null,
       connected: !c.connection ? null : status === "901" ? true : status === "902" ? false : null,
@@ -441,7 +442,7 @@ export class HistoryJournal {
       plmn: c.connection ? s.rf.plmnNumeric?.trim() ?? "" : "",
       operator: c.connection ? s.rf.operatorName?.trim() ?? "" : "",
       v4: c.connection ? comparableWan(s.device.wanIpv4, 4) : "", v6: c.connection ? comparableWan(s.device.wanIpv6, 6) : "",
-      mode: c.signal ? measuredMode(s.rf) : null, carriers: c.signal ? s.rf.caComponentCount : 0,
+      mode: c.signal ? mode : null, carriers: c.signal ? measuredCarrierCount(s.rf, mode) : 0,
       cells: c.cells ? combinationOf(s.rf) : null,
     };
     const previous = this.#last && offsetAt(this.#last.at) === this.#last.offset ? this.#last : null;
@@ -549,7 +550,7 @@ export class HistoryJournal {
     }
     if (c.signal) recordCarriers(day, s);
     if (c.cells && !now.cells && s.rf.ratCode !== "NONE" &&
-      (s.rf.caComponentCount > 1 || s.rf.lteScc.length || s.rf.nrScc.length)) cellsOf(day).truncated = true;
+      (mode === "NSA" || s.rf.caComponentCount > 1 || s.rf.lteScc.length || s.rf.nrScc.length)) cellsOf(day).truncated = true;
     if (now.cells) {
       const entries = cellsOf(day);
       const combo = entries.combinations.find(v => v.key === now.cells);
@@ -631,9 +632,10 @@ function recordCarriers(d: HistoryDay, s: GlobalTelemetrySnapshot): void {
     if (hasNumber(sinr)) item.sinr = track(item.sinr, sinr, at);
     if (hasNumber(rssi)) item.rssi = track(item.rssi, rssi, at);
   };
-  record("LTE", rf.lteRsrpDbm, rf.lteRsrqDb, rf.lteSinrDb, rf.lteRssiDbm);
-  // On EN-DC the first NR cell is also the NR leg of the primary link.
   const mode = measuredMode(rf);
+  // Generic RSSI can describe a 3G or standalone NR connection.
+  record("LTE", rf.lteRsrpDbm, rf.lteRsrqDb, rf.lteSinrDb, mode === "LTE" || mode === "NSA" ? rf.lteRssiDbm : null);
+  // On EN-DC the first NR cell is also the NR leg of the primary link.
   const first = rf.nrScc[0];
   const fallback = mode === null && first && first.rsrpDbm === rf.nrRsrpDbm &&
     first.rsrqDb === rf.nrRsrqDb && first.sinrDb === rf.nrSinrDb;

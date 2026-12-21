@@ -71,6 +71,7 @@ export interface DriverTraffic {
   /**
    * Which of the router's counters the running totals come from, where it keeps more than one (a
    * module counts 4G and 5G apart): a rate is never taken across two of them.
+   * "session" derives the rate from the current connection only, with no running totals.
    */
   counterSource?: string;
   /** Today's traffic, both ways, where the router counts it. */

@@ -209,9 +209,11 @@ export function measuredMode(rf: RfSignalSnapshot): MeasuredMode | null {
   if (rf.ratCode === "SA" || rf.ratCode === "NSA" || rf.ratCode === "LTE" || rf.ratCode === "WCDMA") return rf.ratCode;
   // Numeric RATs alone do not distinguish standalone NR from an LTE anchor plus NR.
   // A carrier remains evidence of the link when the modem omits its power reading.
-  const lte = /^B\d+$/i.test(rf.pccBand) || rf.caCarriers.some(c => c.rat === "LTE") || rf.lteScc.length > 0 || rf.lteRsrpDbm !== null;
+  const lte = /^B\d+$/i.test(rf.pccBand) || rf.caCarriers.some(c => c.rat === "LTE") || rf.lteScc.length > 0 ||
+    [rf.lteRsrpDbm, rf.lteRsrqDb, rf.lteSinrDb].some(Number.isFinite);
   const primaryNr = /^N\d+$/i.test(rf.pccBand) || rf.caCarriers[0]?.rat === "NR";
-  const nr = primaryNr || rf.caCarriers.some(c => c.rat === "NR") || rf.nrScc.length > 0 || rf.nrRsrpDbm !== null;
+  const nr = primaryNr || rf.caCarriers.some(c => c.rat === "NR") || rf.nrScc.length > 0 ||
+    [rf.nrRsrpDbm, rf.nrRsrqDb, rf.nrSinrDb].some(Number.isFinite);
   if (lte) return nr ? "NSA" : "LTE";
   if (primaryNr) return "SA";
   return rf.wcdma ? "WCDMA" : null;
@@ -242,6 +244,17 @@ export function cellToken(band: string, arfcn: number | null, pci: number | null
   return `${name}@${arfcn}#${pci}`;
 }
 
+/** The banner can omit carriers present in the secondary cell list. */
+export function measuredCarrierCount(rf: RfSignalSnapshot, mode: MeasuredMode | null): number {
+  if (!rf.caComponentCount) return 0;
+  if (mode !== "NSA") return mode === "SA" || mode === "LTE"
+    ? Math.max(rf.caComponentCount, 1 + rf.nrScc.length + rf.lteScc.length) : rf.caComponentCount;
+  const primaryNr = /^N/i.test(rf.pccBand.trim());
+  const lte = Math.max(Number(!primaryNr) + rf.lteScc.length, rf.caCarriers.filter(c => c.rat === "LTE").length);
+  const nr = Math.max(Number(primaryNr) + rf.nrScc.length, rf.caCarriers.filter(c => c.rat === "NR").length);
+  return lte && nr ? Math.max(rf.caComponentCount, lte + nr) : 0;
+}
+
 export function combinationOf(rf: RfSignalSnapshot): string | null {
   if (rf.ratCode === "NONE") return null;
   const band = cellBand(rf.pccBand) ?? cellBand(rf.pccBand,
@@ -259,7 +272,9 @@ export function combinationOf(rf: RfSignalSnapshot): string | null {
     if (key !== primary) others.add(key);
   }
   // An incomplete secondary list must not look like a handover to the primary alone.
-  if (others.size + 1 < rf.caComponentCount || others.size > 7) return null;
+  const mode = measuredMode(rf);
+  if (mode === "NSA" && ![...others].some(key => key.startsWith(nr ? "B" : "N"))) return null;
+  if (others.size + 1 < measuredCarrierCount(rf, mode) || others.size > 7) return null;
   return [primary, ...[...others].sort()].join(" + ");
 }
 
@@ -316,11 +331,14 @@ export function byteDelta(a: TrafficMeasurement, b: TrafficMeasurement, sameDay:
   if (month && month.down !== null && month.up !== null) return month;
   if (month && month.reset) return month;
   if (running && (running.reset || running.bytes !== null)) return running;
-  if (month && month.bytes !== null) return month;
-  if (day) return day;
   const session = a.sessionSeconds !== null && b.sessionSeconds !== null && a.sessionSeconds > b.sessionSeconds
     ? { ...unknown, reset: true }
     : pair(change(a.sessionDownloadBytes, b.sessionDownloadBytes), change(a.sessionUploadBytes, b.sessionUploadBytes));
+  if (month && month.bytes !== null) {
+    if (a.counterSource === "session" && session?.bytes === month.bytes) return session;
+    return month;
+  }
+  if (day) return day;
   if (session && (session.reset || session.bytes !== null)) return session;
   return unknown;
 }
