@@ -41,6 +41,7 @@ cpe-dash/
 │   ├── network-rules.ts   # 安全规则的入参、版本与设备保护。协议和报文在 protocols/hilink/network-rules.ts，同会话核对在 drivers/huawei/security-rules.ts。仅在未验证型号上按探测结果默认开启已实现的写入，用户可以单项关闭。
 │   ├── lan-settings.ts    # 局域网与安全：按需读取、固定 IP 的入参和冲突检查。操作在 operations/lan.ts，驱动和报文分别在 drivers/huawei/lan-settings.ts、protocols/hilink/lan-settings.ts。只改选中的条目，同会话核对整表，H168-383 待逐项验证。
 │   ├── access-state.ts · access-plan.ts  # 零依赖：Wi-Fi MAC 过滤状态与访问控制规划（受保护设备、名单、上网时段冲突；前后端同一实现）
+│   ├── access-schedule.ts · access-timer-state.ts · access-timers.ts # 定时访问控制。原生时段优先，其他定时暂停和放行用已经启用的名单，在 state.json 加密保存和核对。定时器只调用现有控制服务，重启后按当前时段和实际名单处理。只有登录控制台并确认后才能创建和变更计划。
 │   ├── access-control.ts   # 访问控制里各品牌共用的部分：快照与请求上下文的类型、由已连接设备算出一次改动不能拦的设备（运行烽燧的那台、发起请求的那台）
 │   ├── core.ts             # FengSuiCore 装配（scheduler + monitor + controls）
 │   ├── router-family.ts    # 零依赖：路由器品牌（RouterFamily）、各品牌的常见地址 / 默认账号 / 读哪些功能、实现了哪些写入（都只用 features.ts 登记过的名字）、华为的通用写入在未验证型号上要识别探测先看到什么（`probe`）、短信的已读状态由路由器还是烽燧保管的事实（每个品牌一份；品牌下另一种接口写法能读写的另记一份，`variants`）、接口里不报告型号的品牌用什么名字代替型号（`unnamedModel`：品速，写闸门、设备报告和「设置 → 设备」都按这个名字）、控制台显示的名字、「自动识别」这个选项与识别的先后顺序（DETECTION_ORDER）

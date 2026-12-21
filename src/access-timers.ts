@@ -121,9 +121,9 @@ export class AccessTimers {
       if (change.action === "forget" || (!job.pending && !job.applied)) return this.#remove(job.id);
       if (job.issue === "connection") invalidSchedule("This schedule belongs to another router");
       // A cancellation remains due through downtime. A failed write is never silently repeated.
-      const ending = { ...job, issue: null, ending: true };
+      const ending = { ...job, issue: null, ending: true, endingPeer: requesterIp };
       await this.#put(ending);
-      await this.#step(ending, requesterIp);
+      await this.#step(ending);
     });
   }
 
@@ -161,11 +161,11 @@ export class AccessTimers {
       else planFirewallChange(ac.firewallMacFilter!, transition(job, true), guard);
     } catch { invalidSchedule("Check the list's capacity and protected devices before scheduling a change"); }
     await this.#put(job);
-    if (desired(job, this.#now())) await this.#step(job, undefined, { ac, hosts });
+    if (desired(job, this.#now())) await this.#step(job, { ac, hosts });
   }
 
   async #step(
-    job: SavedAccessTimer, peer?: string, readings?: { ac: AccessControlSnapshot; hosts: readonly TerminalHostEntry[] },
+    job: SavedAccessTimer, readings?: { ac: AccessControlSnapshot; hosts: readonly TerminalHostEntry[] },
   ): Promise<void> {
     const now = this.#now();
     if (job.issue || this.#stopped) return;
@@ -184,7 +184,7 @@ export class AccessTimers {
     if (this.#stopped) return;
     if (!ac || !hosts) { this.#retryAt = now + 60_000; return; }
     if (generation !== this.#generation) return this.#hold(job, "connection");
-    try { guardFor(hosts, job, job.requesterIp, peer); }
+    try { guardFor(hosts, job, job.requesterIp, job.endingPeer); }
     catch { return this.#hold(job, "protected"); }
     let live;
     try { live = checkScheduledList(ac, job); }
@@ -230,8 +230,8 @@ export class AccessTimers {
     let confirmed = false;
     try {
       const result = await this.#opts.apply(job.layer, transition(job, next), {
-        requesterIp: peer ?? job.requesterIp, confirm: true,
-        schedule: { target: job, expected: live, prepare },
+        requesterIp: job.endingPeer ?? job.requesterIp, confirm: true,
+        schedule: { target: job, originalRequesterIp: job.requesterIp, expected: live, prepare },
       });
       confirmed = reserved && result.verified === true && result.changed;
     } catch (error) {

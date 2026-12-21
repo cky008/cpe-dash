@@ -228,6 +228,8 @@ describe("web core: endpoint table", () => {
       telemetry: ["GET", "/api/telemetry"],
       refreshTelemetry: ["POST", "/api/telemetry/refresh", {}],
       sessionStatus: ["GET", "/api/session/status"],
+      accessSchedules: ["GET", "/api/console/access-schedules"],
+      changeAccessSchedule: ["POST", "/api/console/access-schedules", { action: "create", layer: "wifi", macAddress: "00:00:5E:00:53:03", policy: "deny", kind: "pause", minutes: 60, confirm: true }],
       yearReports: ["GET", "/api/year-reports?id=old"],
       createYearReport: ["POST", "/api/console/year-reports", { action: "create", confirm: true }],
       deleteYearReport: ["POST", "/api/console/year-reports", { action: "delete", id: "old", confirm: true }],
@@ -339,6 +341,8 @@ describe("web core: endpoint table", () => {
     await ep.telemetry();
     await ep.refreshTelemetry();
     await ep.sessionStatus();
+    await ep.accessSchedules();
+    await ep.changeAccessSchedule({ action: "create", layer: "wifi", macAddress: "00:00:5E:00:53:03", policy: "deny", timing: { kind: "pause", minutes: 60 } });
     await ep.yearReports("old");
     await ep.createYearReport();
     await ep.deleteYearReport("old");

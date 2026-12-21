@@ -246,9 +246,26 @@ export class CpeControlService {
     return await this.#backend.reconnect(summaryOf("controls.reconnect_triggered"));
   }
 
+  /** A timer owns only its selected device. Finish it or explicitly leave the list as
+   * it is before a manual change that would contradict a scheduled transition. */
+  #manualAccess(layer: "wifi" | "firewall" | "time", change: WifiAccessChange | FirewallChange): void {
+    const timers = this.stateStore.getState().accessTimers.jobs;
+    if (!timers.length) return;
+    const involved = (raw: string) => timers.some(job => job.macAddress === normalizeMac(raw));
+    const conflict = change.kind === "mode" ? timers.some(job => job.layer === layer) ||
+        change.entries?.some(e => involved(e.macAddress)) :
+      change.kind === "entries" ? change.add?.some(e => involved(e.macAddress)) || change.remove?.some(involved) :
+        involved(change.macAddress);
+    if (conflict) throw new CpeControlValidationError("End this device's access schedule before editing its access manually");
+  }
+
   /** Apply the switches, then re-read the full settings in a second read session (`null` if skipped). */
   async setSecuritySwitches(command: SecurityUpdateCommand): Promise<RouterSettingsSnapshot | null> {
     validateSecurityUpdateCommand(command);
+    if (command.firewall && (command.firewall.mainSwitch !== undefined || command.firewall.macFilterSwitch !== undefined) &&
+        this.stateStore.getState().accessTimers.jobs.some(job => job.layer === "firewall")) {
+      throw new CpeControlValidationError("End the firewall schedules before changing these switches");
+    }
     await this.#backend.setSecuritySwitches(command, summaryOf("controls.security_updated"), { requesterIp: currentRequesterIp() });
     const settings = await this.monitor.refreshSettings({ ignoreCooldown: true });
     const cached = command.firewall && this.monitor.getCachedAccessControl()?.firewallMacFilter;
@@ -296,6 +313,7 @@ export class CpeControlService {
    */
   async setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
     requireAccessConfirmation(ctx.confirm);
+    if (!ctx.schedule) this.#manualAccess("wifi", change);
     const result = await this.#backend.setWifiAccess(change, ctx, () => wifiAccessSummary(change));
     return {
       accessControl: await this.#foldAccessControl({ wifiMacFilter: result.wifiMacFilter }),
@@ -319,6 +337,7 @@ export class CpeControlService {
   async setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
     requireAccessConfirmation(ctx.confirm);
     const actor = currentActor();
+    if (!ctx.schedule) this.#manualAccess("firewall", change);
     const result = await this.#backend.setFirewallMacFilter(change, ctx, outcome =>
       outcome.changed ? summaryOf("controls.firewall_list_updated") : null);
     const { before, after, changed, verified } = result;
@@ -351,6 +370,9 @@ export class CpeControlService {
   /** Create, update or delete an internet time rule ("allowed online window") for one device. */
   async manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext & { confirm: boolean }): Promise<AccessControlResult> {
     requireAccessConfirmation(ctx.confirm);
+    if (change.kind !== "delete" && change.rule.enabled !== false) {
+      this.#manualAccess("time", { kind: "block", macAddress: change.rule.macAddress, name: "" });
+    }
     const timeRules = await this.#backend.manageTimeRule(change, ctx, () => timeRuleSummary(change));
     return { accessControl: await this.#foldAccessControl({ timeRules }), changed: true, alsoBlocked: [] };
   }

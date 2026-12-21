@@ -1,5 +1,6 @@
 import type { YearArchive } from "./year-archive.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
+import { parseAccessPlan } from "./access-schedule.ts";
 import { readYearQuery } from "./control-input.ts";
 import { type HistoryControl, HistoryEdits } from "./http-history.ts";
 import { normalizeFingerprint } from "./router-trust.ts";
@@ -33,6 +34,7 @@ import type { ApiRouteContext } from "./sms/http-routes.ts";
 const CONSOLE: AuditActor = { channel: "web" };
 
 export interface SettingsRoutesOptions {
+  accessTimers?: import("./access-timers.ts").AccessTimers;
   history?: HistoryControl;
   reports?: { archive: YearArchive; monitor: CpeMonitor };
   settings: ConsoleSettings;
@@ -119,11 +121,15 @@ export class SettingsHttpRoutes {
    * `true` when the route was handled. `sessionId` is the console session making the request;
    * `checkPassword` verifies a console password through the sign-in limiter of the caller's address.
    */
-  async handle(ctx: ApiRouteContext, sessionId: string, checkPassword: (candidate: string) => Promise<CredentialVerdict>): Promise<boolean> {
+  async handle(ctx: ApiRouteContext, sessionId: string, checkPassword: (candidate: string) => Promise<CredentialVerdict>, clientIp: string | null = null): Promise<boolean> {
     const { settings, audit } = this.#opts;
     if (ctx.method === "GET") {
       if (ctx.pathname === "/api/console") {
         ctx.sendJson(200, this.summary());
+        return true;
+      }
+      if (ctx.pathname === "/api/console/access-schedules" && this.#opts.accessTimers) {
+        ctx.sendJson(200, { ok: true, jobs: this.#opts.accessTimers.list() });
         return true;
       }
       if (ctx.pathname === "/api/console/tokens") {
@@ -302,6 +308,23 @@ export class SettingsHttpRoutes {
       }
       case "/api/console/agent-test": {
         this.#agentTest(ctx, await ctx.readJsonBody());
+        return true;
+      }
+      case "/api/console/access-schedules": {
+        const timers = this.#opts.accessTimers;
+        if (!timers) return false;
+        const { confirm, ...fields } = await ctx.readJsonBody();
+        if (confirm !== true) throw new CpeControlValidationError("Confirm this access schedule change");
+        const change = parseAccessPlan(fields);
+        const action = `access-schedule.${change.action}`;
+        try {
+          await timers.change(change, clientIp);
+          audit?.record({ action, outcome: "applied", actor: CONSOLE });
+        } catch (error) {
+          audit?.record({ action, outcome: error instanceof CpeControlValidationError ? "refused" : "failed", actor: CONSOLE });
+          throw error;
+        }
+        ctx.sendJson(200, { ok: true, jobs: timers.list() });
         return true;
       }
       case "/api/console/year-reports": {

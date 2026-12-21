@@ -22,6 +22,7 @@ export interface AccessTimerView extends AccessPlan {
 export interface SavedAccessTimer extends AccessTimerView {
   connection: string;
   requesterIp: string;
+  endingPeer?: string;
   /** Exact Wi-Fi label to put back when an allow entry or a temporary restriction is removed. */
   entryName: string;
 }
@@ -47,11 +48,12 @@ function saved(value: unknown): SavedAccessTimer | null {
       typeof requesterIp !== "string" || !net.isIP(requesterIp) ||
       typeof entryName !== "string" || entryName !== cleanDeviceName(entryName) ||
       typeof name !== "string" || name !== cleanDeviceName(name)) return null;
+  if (ending && (typeof r.endingPeer !== "string" || !net.isIP(r.endingPeer))) return null;
   try {
     const plan = parseAccessPlan({ ...r.timing, action: "create", layer: r.layer, policy: r.policy, macAddress: r.macAddress });
     if (plan.action !== "create" || plan.macAddress !== r.macAddress) return null;
     const { timing, layer, policy, macAddress } = plan;
-    return { id, timing, layer, policy, macAddress, name, entryName, createdAt, applied, pending, ending, issue, connection, requesterIp };
+    return { id, timing, layer, policy, macAddress, name, entryName, createdAt, applied, pending, ending, issue, connection, requesterIp, ...(ending ? { endingPeer: r.endingPeer } : {}) };
   } catch {
     return null;
   }

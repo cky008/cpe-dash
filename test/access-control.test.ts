@@ -169,6 +169,15 @@ describe("guarding scheduled writes at the last router read", () => {
     assert.equal(writes("/api/security/mac-filter").length, 0);
   });
 
+  it("still protects the original browser when a different one asks to end a grant", async () => {
+    const { run, writes, cpe } = setup();
+    cpe.router.firewall.macFilter = 1;
+    const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" },
+      originalRequesterIp: "192.168.8.30", prepare: async () => undefined };
+    await assert.rejects(run(s => applyFirewallChange(s, { kind: "block", macAddress: PHONE, name: "" }, { ...ctx, schedule }, newWriteCheck())), CpeControlValidationError);
+    assert.deepEqual(writes("/api/security/mac-filter"), []);
+  });
+
   it("protects every host matching the daemon flag or requester address, even with ambiguous DHCP records", async () => {
     const { run } = setup();
     const hosts = (await run(s => fetchTerminalTopology(s))).hosts;

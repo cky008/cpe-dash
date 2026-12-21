@@ -110,6 +110,7 @@ interface ApiCall {
 }
 
 export interface FengSuiApiOptions {
+  accessTimers?: import("./access-timers.ts").AccessTimers;
   core: FengSuiCore;
   /** The console login, Bearer tokens and router connection (`/api/console/*`). */
   settings: ConsoleSettings;
@@ -182,6 +183,7 @@ export class FengSuiApi {
     const { core, sseBus } = options;
     const unlinkTelegram = options.unlinkTelegram ?? null;
     this.#consoleRoutes = new SettingsHttpRoutes({
+      accessTimers: options.accessTimers,
       history: core.monitor,
       reports: core.reports && { archive: core.reports, monitor: core.monitor },
       settings: options.settings,
@@ -254,7 +256,8 @@ export class FengSuiApi {
         const handled = await this.#consoleRoutes.handle(
           { method, pathname, query: parseQueryNullProto(searchParams), readJsonBody: exchange.readJsonBody, sendJson: exchange.sendJson },
           caller.sessionId,
-          (candidate) => caller.checkPassword(candidate)
+          (candidate) => caller.checkPassword(candidate),
+          caller.clientIp
         );
         if (!handled) exchange.sendJson(404, { ok: false, errorCode: "NOT_FOUND", message: `Unknown ${method} endpoint ${pathname}` });
         return;

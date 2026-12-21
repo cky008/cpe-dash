@@ -16,8 +16,8 @@ import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 const PASSPHRASE = "a long console passphrase";
 
-async function startRuntime(extraEnv: Record<string, string>) {
-  const cpe = createStrictCpe();
+async function startRuntime(extraEnv: Record<string, string>, router: Parameters<typeof createStrictCpe>[0] = {}) {
+  const cpe = createStrictCpe(router);
   const dir = tempDir("fengsui-console-");
   const env: Record<string, string> = {
     CPE_URL: "http://192.168.8.1",
@@ -354,6 +354,89 @@ describe("one-time codes and the sign-in limit", () => {
     } finally {
       await fx.cleanup();
     }
+  });
+});
+
+describe("console-owned access schedules", () => {
+  const route = "/api/console/access-schedules";
+  const token = "legacy_full_token";
+  const macAddress = "00:00:5E:00:53:03";
+  const body = { action: "create", layer: "wifi", macAddress, policy: "deny", kind: "pause", minutes: 60, confirm: true };
+  const hostList = JSON.stringify([
+    { MACAddress: "00:00:5E:00:53:01", HostName: "Studio", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true },
+    { MACAddress: macAddress, HostName: "Test client 03", IPAddress: "192.168.8.30", Active: true, InterfaceType: "Wireless", Frequency: "5GHz" },
+    { MACAddress: "00:00:5E:00:53:04", HostName: "Desk", IPAddress: "192.168.8.40", Active: true, InterfaceType: "Ethernet" },
+  ]);
+  const start = () => startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: token, TRUSTED_PROXIES: "127.0.0.1" },
+    { fault: (p, method) => p === "/api/system/HostInfo" && method === "GET" ? { body: hostList } : undefined });
+
+  it("only lets the signed-in console schedule, uses existing audited operations and protects the initiating device", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const list = async () => (await (await fx.get(route, { cookie })).json()) as { jobs: import("../src/access-timer-state.ts").AccessTimerView[] };
+      assert.equal((await fx.get(route, { token })).status, 403);
+      assert.equal((await fetch(fx.base + route, { method: "POST", headers: { Authorization: "Bearer " + token,
+        "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" }, body: JSON.stringify(body) })).status, 403);
+      assert.deepEqual((await list()).jobs, []);
+      assert.equal((await fx.post(route, { ...body, confirm: false }, cookie)).status, 400);
+      assert.equal((await fx.post(route, { ...body, requesterIp: "192.168.8.14" }, cookie)).status, 400);
+      assert.deepEqual(fx.cpe.stats.requests, []);
+      await fx.stack.monitor.identifyDevice();
+      await fx.stack.monitor.refreshTelemetry();
+      const request = async (ip: string) => {
+        const headers = { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", "X-Forwarded-For": ip, Origin: fx.base };
+        const web = fx.cookieOf(await fetch(fx.base + "/api/auth/login", { method: "POST", headers, body: JSON.stringify({ password: token }) }));
+        return fetch(fx.base + route, { method: "POST", headers: { ...headers, Cookie: web }, body: JSON.stringify(body) });
+      };
+      assert.equal((await request("192.168.8.40")).status, 400, "never enable a dormant list");
+      fx.cpe.router.macFilter.enable = "1";
+      assert.equal((await request("192.168.8.30")).status, 400, "the current browser");
+      assert.equal((await fx.post(route, { ...body, layer: "firewall" }, cookie)).status, 400, "an unverified feature on a verified model");
+      assert.equal((await fx.post(route, { ...body, kind: "online", weekMask: "1111111", startTime: "08:00", endTime: "22:00", minutes: undefined }, cookie)).status, 400, "use native time rules");
+      assert.equal(fx.cpe.stats.writes.length, 0);
+      assert.equal((await request("192.168.8.40")).status, 200);
+      const { jobs } = await list();
+      assert.equal(jobs.length, 1);
+      assert.equal(jobs[0]!.applied, true);
+      assert.doesNotMatch(JSON.stringify(jobs), /requesterIp|192\.168|connection|entryName/);
+      assert.equal(fx.cpe.isWifiBlocked(macAddress), true);
+      const manual = await fx.post("/api/control/wifi-access", { action: "unblock", macAddress }, cookie);
+      assert.equal(manual.status, 400, "a manual edit cannot race a scheduled end");
+      await assert.rejects(fx.stack.controls.manageTimeRule({ kind: "create", rule: {
+        macAddress, name: "", weekMask: "1111111", startTime: "08:00", endTime: "20:00",
+      } }, { requesterIp: null, confirm: true }));
+      assert.equal((await fx.post(route, { action: "cancel", id: jobs[0]!.id, confirm: true }, cookie)).status, 200);
+      assert.deepEqual((await list()).jobs, []);
+      assert.equal(fx.cpe.isWifiBlocked(macAddress), false);
+      assert.deepEqual(fx.cpe.stats.writes.map(w => w.path), Array(2).fill("/api/wlan/multi-macfilter-settings"));
+      const events = fx.stack.audit.list().filter(e => e.action.startsWith("access-schedule.") || e.action === "set_wifi_access");
+      assert.ok(events.some(e => e.action === "access-schedule.create" && e.channel === "web" && e.outcome === "applied"));
+      assert.ok(events.some(e => e.action === "access-schedule.cancel" && e.channel === "web"));
+      assert.equal(events.filter(e => e.action === "set_wifi_access" && e.channel === "system").length, 2);
+      assert.doesNotMatch(JSON.stringify(events), /Test client 03|00:00:5E:00:53:03|192\.168\.8\.40/);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("keeps an ambiguous change visible, warns once and lets the owner leave the router as it is", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      await fx.stack.monitor.identifyDevice();
+      await fx.stack.monitor.refreshTelemetry();
+      fx.cpe.router.macFilter.enable = "1";
+      assert.equal((await fx.post(route, body, cookie)).status, 200);
+      fx.cpe.router.macFilter.enable = "0";
+      const job = fx.stack.stateStore.getState().accessTimers.jobs[0]!;
+      const end = { action: "cancel", id: job.id, confirm: true };
+      const result = await fx.post(route, end, cookie);
+      assert.equal(result.status, 200);
+      assert.equal(((await result.json()) as { jobs: { issue: string }[] }).jobs[0]?.issue, "conflict");
+      assert.ok(fx.stack.scheduler.getRecentAlerts().some(a => a.code === "ACCESS_SCHEDULE_PAUSED"));
+      assert.equal((await fx.post(route, { ...end, action: "forget" }, cookie)).status, 200);
+      assert.equal(fx.stack.stateStore.getState().accessTimers.jobs.length, 0);
+      assert.equal(fx.cpe.stats.writes.length, 1);
+    } finally { await fx.cleanup(); }
   });
 });
 

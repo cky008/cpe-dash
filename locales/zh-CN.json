@@ -142,6 +142,7 @@
   },
   "alerts": {
     "cpe_unreachable": "CPE 已连续 {seconds} 秒无法访问：{reason}",
+    "access_schedule_paused": "有一条定时访问规则暂停了。设备可能仍受限制或仍在临时放行。请打开「访问控制」检查计划和当前名单。",
     "rollback_watch_ended": "烽燧现在连接的是另一台路由器，之前那台路由器上还在看守的改动不会再自动改回。要是那项改动让之前那台断了网，请在那台路由器上改回",
     "connection_paused": "已暂停连接路由器 {minutes} 分钟：这段时间烽燧不登录路由器，不读取也不改动，到时间自动恢复",
     "cpe_recovered": "CPE 已恢复访问（中断约 {seconds} 秒）",

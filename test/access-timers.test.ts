@@ -294,6 +294,20 @@ describe("access schedules in encrypted state", () => {
     assert.deepEqual(writes, ["firewall/block", "firewall/unblock"]);
   });
 
+  it("protects the cancelling browser too, even if a temporary exception ends after a pause and restart", async () => {
+    const { rig, ac, create, service, writes, load, options } = setup();
+    ac.firewallMacFilter!.entries = [{ macAddress: target, active: true }];
+    await create({ ...pause, timing: { kind: "grant", minutes: 30 } });
+    rig.reachable = false;
+    await service.change({ action: "cancel", id: service.list()[0]!.id }, "192.168.8.30");
+    const resumed = new AccessTimers({ ...options, stateStore: load() });
+    rig.reachable = true;
+    await resumed.tick();
+    assert.deepEqual(writes, ["firewall/unblock"]);
+    assert.equal(resumed.list()[0]!.issue, "protected");
+    assert.ok(!JSON.stringify(resumed.list()).includes("192.168"));
+  });
+
   it("does not reserve after stop, does not act on a different router even if the old one returns", async () => {
     const { service, rig, create, writes } = setup();
     await create({ ...pause, timing: bedtime });

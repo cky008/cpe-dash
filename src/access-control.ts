@@ -69,6 +69,7 @@ export interface ListPosition { blocked: boolean; name: string }
 
 export interface ScheduledWrite {
   target: ScheduledTarget;
+  originalRequesterIp?: string;
   expected: ListPosition;
   prepare(): Promise<void>;
 }

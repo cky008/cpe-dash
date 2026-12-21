@@ -120,6 +120,7 @@ export type I18nKey =
   | "sms.marked_read_summary"
   | "sms.deleted_summary"
   | "alerts.cpe_unreachable"
+  | "alerts.access_schedule_paused"
   | "alerts.rollback_watch_ended"
   | "alerts.connection_paused"
   | "alerts.cpe_recovered"

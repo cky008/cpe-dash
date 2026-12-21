@@ -1035,3 +1035,9 @@ export interface YearReportSaved {
   ok: true;
   saved: import("./year-archive.ts").ReportRef;
 }
+
+/** Encrypted owner preferences. A token never sees schedules or their device names. */
+export interface AccessScheduleResponse {
+  ok: true;
+  jobs: import("./access-timer-state.ts").AccessTimerView[];
+}

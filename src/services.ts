@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
+import { AccessTimers } from "./access-timers.ts";
 import type { CertificateTrust, RouterCertificate } from "./router-trust.ts";
 import path from "node:path";
 import { AgentTestService } from "./agent-test-service.ts";
 import { AlertEngine } from "./alert-engine.ts";
-import { AuditLog } from "./audit-log.ts";
+import { AuditLog, runAsActor } from "./audit-log.ts";
 import { type BehaviourValues, behaviourFromConfig, resolveBehaviour } from "./behaviour-settings.ts";
 import { ConsoleSettings, type ScryptCost } from "./console-settings.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "./core.ts";
@@ -298,6 +300,40 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     batteryLowPercent: config.alertBatteryLowPercent,
   });
 
+  // Use only existing access operations, including their scheduler, write gates, audit and
+  // read-back. The binding is private and deliberately changes with a replacement router.
+  const accessTimers = new AccessTimers({
+    stateStore,
+    connection(layer) {
+      const current = settings.cpe;
+      const model = scheduler.device.current?.model;
+      const seen = monitor.getCachedTelemetry();
+      const status = scheduler.getStatus();
+      if (!current || !model || !seen || !scheduler.device.confirmed || status.avoidance.active ||
+          (status.mode !== "polling" && status.mode !== "idle")) return null;
+      const key = crypto.createHash("sha256").update(JSON.stringify([
+        new URL(current.url).origin, scheduler.getFamily(), model, seen.device.imei,
+      ])).digest("hex");
+      const grant = scheduler.device.writeAccess(layer === "wifi" ? "accessControl" : "firewallMacFilter");
+      return { key, available: grant === "allowed" || grant === "experimental" };
+    },
+    readAccess: () => monitor.refreshAccessControl(),
+    readHosts: async () => (await monitor.refreshTopology())?.hosts ?? null,
+    apply: (layer, change, ctx) => runAsActor({ channel: "system", label: "Access schedule" }, () => layer === "wifi"
+      ? controls.setWifiAccess(change, ctx)
+      : controls.setFirewallMacFilter(change, ctx)),
+    notify: () => {
+      scheduler.raiseAlert({
+        code: "ACCESS_SCHEDULE_PAUSED", severity: "warning",
+        messageZh: t("zh-CN", "alerts.access_schedule_paused"),
+        messageEn: t("en", "alerts.access_schedule_paused"),
+      });
+    },
+  });
+  const disarmTimers = () => { void accessTimers.disconnect().catch(() => undefined); };
+  scheduler.on("connection:changed", disarmTimers);
+  scheduler.on("device:changed", disarmTimers);
+
   // Opt-in check that the internet answers through the router (WAN_PROBE_URL); nothing is sent unless it is set
   const wanProbe = config.wanProbeUrl ? new WanProbe({ url: config.wanProbeUrl, fetchImpl: options.notifyFetchImpl, log }) : null;
   // Opt-in automatic router writes (lock rollback, WAN redial); off unless turned on
@@ -426,6 +462,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
 
   // The REST API behind the sign-in; the daemon's HTTP server (or the demo's page) hands it each request
   const api = new FengSuiApi({
+    accessTimers,
     core,
     settings,
     sseBus,
@@ -523,6 +560,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       notificationHub?.start();
       alertEngine.start();
       selfHeal.start();
+      accessTimers.start();
       wanProbe?.start();
       agentTest.start();
       if (quarantined.length > 0) {
@@ -564,10 +602,14 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       // No new automatic write starts; one in flight ends with the scheduler below
       sms?.forwarding.stop();
       wanProbe?.stop();
+      scheduler.off("connection:changed", disarmTimers);
+      scheduler.off("device:changed", disarmTimers);
+      const timersStopped = accessTimers.stop();
       const selfHealStopped = selfHeal.stop();
       // Queued requests answer 503 now; the in-flight session gets its grace, is cancelled and logs out
       await step(() => stopFengSuiCore(core));
       await step(() => selfHealStopped);
+      await step(() => timersStopped);
       await step(() => telegramBot?.drain());
       await step(() => sms?.stop());
       await step(() => transportClosed);

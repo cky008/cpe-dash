@@ -142,6 +142,7 @@
   },
   "alerts": {
     "cpe_unreachable": "CPE unreachable for {seconds}s: {reason}",
+    "access_schedule_paused": "An access schedule paused. A restriction or temporary exception may still be active. Check the schedule and current list in Access control.",
     "rollback_watch_ended": "FengSui is now connected to another router, so the change it was watching on the earlier one will not be put back automatically. If that change cut the earlier router's internet, undo it on that router",
     "connection_paused": "The connection to the router is paused for {minutes} minutes: until then FengSui does not sign in to the router, read from it or change it, and then it carries on by itself",
     "cpe_recovered": "CPE reachable again after ~{seconds}s",

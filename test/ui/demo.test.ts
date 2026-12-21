@@ -200,6 +200,33 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("respects the lab list switch, owner opt-out and manual restore of a timed exception", async () => {
+    const page = await open("?router=security");
+    const route = "/api/console/access-schedules";
+    const macAddress = "02:00:5E:10:00:02";
+    const create = { action: "create", layer: "firewall", macAddress, policy: "deny", kind: "pause", minutes: 60, confirm: true };
+    const send = (body: object) => page.evaluate<Answer>(api("POST", route, body));
+    assert.equal((await send(create)).status, 400, "never enable the firewall for a schedule");
+    const activate = await page.evaluate<Answer>(api("POST", "/api/control/security", { firewall: { macFilterSwitch: true }, confirm: true }));
+    assert.equal(activate.status, 200);
+    const started = await send(create);
+    assert.equal(started.status, 200);
+    const first = (r: Answer) => (r.json["jobs"] as import("../../src/access-timer-state.ts").AccessTimerView[])[0];
+    const job = first(started)!;
+    assert.equal(job.applied, true);
+    assert.equal(job.issue, null);
+    const change = (enabled: boolean) => page.evaluate<Answer>(api("POST", "/api/console/experimental", { feature: "firewallMacFilter", enabled }));
+    assert.equal((await change(false)).status, 200);
+    const end = { action: "cancel", id: job.id, confirm: true };
+    assert.equal(first(await send(end))?.issue, "disabled");
+    assert.equal((await change(true)).status, 200);
+    assert.equal(first(await send(end)), undefined);
+    const after = await page.evaluate<Answer>(api("GET", "/api/access-control"));
+    const access = after.json["accessControl"] as import("../../src/access-control.ts").AccessControlSnapshot;
+    assert.deepEqual(access.firewallMacFilter?.entries, []);
+    assert.deepEqual(page.exceptions, []);
+  });
+
   it("edits a wired device on the security demo without touching Wi-Fi", async () => {
     const page = await open("?router=security");
     const result = await page.evaluate<Answer>(api("POST", "/api/control/firewall-device-access", { action: "block", macAddress: "02:00:5E:10:00:02", confirm: true }));
