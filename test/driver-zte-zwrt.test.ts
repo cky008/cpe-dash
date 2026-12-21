@@ -142,6 +142,16 @@ describe("zte-zwrt: writes", () => {
     assert.deepEqual(check.endpoints, ["zte-zwrt:zte_nwinfo_api.nwinfo_set_lte_ext_band", "zte-zwrt:zte_nwinfo_api.nwinfo_set_nrbandlock", "zte-zwrt:zte_nwinfo_api.nwinfo_set_netselect"]);
   });
 
+  it("restores only the mode when LTE is already unrestricted and NR was kept", async () => {
+    const { netinfo, client, calls } = zwrtRouter();
+    netinfo["nr5g_sa_band_lock"] = "78";
+    const check = newCheck();
+    await client.withSession(s => s.setBandLock({ lte: "all", keepLte: true, nr: null, networkMode: "auto" }, check));
+    assert.deepEqual(check.endpoints, ["zte-zwrt:zte_nwinfo_api.nwinfo_set_netselect"]);
+    assert.equal(netinfo["nr5g_sa_band_lock"], "78");
+    assert.ok(!calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
+  });
+
   it("distinguishes an explicit unlock from malformed or missing G5 cell data (#45)", async () => {
     for (const raw of ["", "0", "0,0,0"]) assert.deepEqual(parseZwrtLockState({ lock_nr_cell: raw }).nrCell, { locked: false });
     for (const raw of [";", "142,?,78", "142,0,78", "142,650000", "0,0,0;142,650000,78"]) {

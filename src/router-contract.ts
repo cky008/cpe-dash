@@ -99,6 +99,8 @@ export interface SmsSendOutcome {
 
 /** What a band lock may need of the daemon's own records (read inside the write's session, never before it queues). */
 export interface LockContext {
+  /** An earlier step was accepted and read back, but a later step failed. */
+  partlyApplied?(outcome: BandLockOutcome): void;
   /** The lock state FengSui last applied. */
   previousLock(): PersistedLockState;
   /** The latest poll. */
@@ -125,7 +127,7 @@ export interface BandLockOutcome extends LockOutcome {
  * and stays as it is when the setting is written back).
  */
 export interface SavedBandSetting {
-  /** The LTE bands, as a hexadecimal band mask (`bandsToHex`). */
+  /** The LTE bands as a hexadecimal mask, or `all` for a driver restoring just part of a lock. */
   lteMask: string;
   /** The NR bands: `"all"` or a hexadecimal band mask. */
   nrMask?: string;

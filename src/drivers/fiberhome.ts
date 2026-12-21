@@ -9,7 +9,7 @@ import { bandsToList, checkCellLock, checkLockBands, listToBands } from "./bands
 import { neighbourOf, ratOfChannel } from "./cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, signedInElsewhere, wrongPassword } from "./login.ts";
-import { noteSent, settleBandLock, settleCellLock, settleCellLocks, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleCellLocks, settleRestart, settleUnlock } from "./readback.ts";
 import { countListed, dateOfParts, settleSmsListing, storedIndices, wireMessage } from "./sms.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
@@ -843,11 +843,14 @@ class FiberhomeSession implements DriverSessionHandle {
     const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, null);
     if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
     const none = lte === "all" && nr === "all";
-    await this.#write(check, "app_set_lockband", {
-      lockBandEnable: none ? "0" : "1",
-      LTELockBAND: lte === "all" ? "" : bandsToList(lte, ","),
-      NRLockBAND: nr === "all" ? "" : bandsToList(nr, ","),
-    });
+    if (!target.keepLte || target.nr !== null) {
+      await this.#write(check, "app_set_lockband", {
+        lockBandEnable: none ? "0" : "1",
+        LTELockBAND: lte === "all" ? "" : bandsToList(lte, ","),
+        NRLockBAND: nr === "all" ? "" : bandsToList(nr, ","),
+      });
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
     if (target.networkMode !== null) await this.#write(check, "app_set_network_info", { ...MODES[target.networkMode] });
     settleBandLock(check, { lte, nr: target.nr === null ? null : nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
@@ -873,12 +876,24 @@ class FiberhomeSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck): Promise<void> {
     const before = await this.lockState();
-    if (before.lteBands !== "all" || before.nrBands !== "all") await this.#write(check, "app_set_lockband", { lockBandEnable: "0", LTELockBAND: "", NRLockBAND: "" });
+    if (before.lteBands !== "all" || before.nrBands !== "all") {
+      await this.#write(check, "app_set_lockband", { lockBandEnable: "0", LTELockBAND: "", NRLockBAND: "" });
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
     if (await this.#listModel()) {
-      if (before.lteCell?.locked !== false || before.nrCell?.locked !== false) await this.#write(check, "app_set_cell_list", { enable: "0", lock_cell: [] });
+      if (before.lteCell?.locked !== false || before.nrCell?.locked !== false) {
+        await this.#write(check, "app_set_cell_list", { enable: "0", lock_cell: [] });
+        acceptedLockStep(check, "lteCell", "nrCell");
+      }
     } else {
-      if (before.lteCell?.locked !== false) await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "1", LockArfcn: "0", LockPci: "" });
-      if (before.nrCell?.locked !== false) await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "2", LockArfcn: "0", LockPci: "" });
+      if (before.lteCell?.locked !== false) {
+        await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "1", LockArfcn: "0", LockPci: "" });
+        acceptedLockStep(check, "lteCell");
+      }
+      if (before.nrCell?.locked !== false) {
+        await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "2", LockArfcn: "0", LockPci: "" });
+        acceptedLockStep(check, "nrCell");
+      }
     }
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "app_set_network_info", { ...MODES.auto });

@@ -9,7 +9,7 @@ import { hexToBands } from "../band-mask.ts";
 import { neighbourOf, servingModeOf } from "./cells.ts";
 import type { DriverCredentials, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "./login.ts";
-import { noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
 import { dateOfParts, settleSmsListing, textOfUcs2Hex, wireMessage } from "./sms.ts";
 import { settleNothingToRead } from "./cellular.ts";
 import { USSD_POLLS, USSD_POLL_MS, emptyUssd, settleUssd, ussdText } from "../protocols/ussd.ts";
@@ -345,12 +345,15 @@ class TozedSession implements DriverSessionHandle {
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, before.supportedLte);
     const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, before.supportedNr);
     if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
-    await this.#post(check, 161, {
-      band5gRadio: nr === "all" ? "0" : "1",
-      band4gRadio: lte === "all" ? "0" : "1",
-      lock5gBand: nr === "all" ? "" : bandsToHex(nr),
-      lock4gBand: lte === "all" ? "" : bandsToHex(lte),
-    });
+    if (!target.keepLte || target.nr !== null) {
+      await this.#post(check, 161, {
+        band5gRadio: nr === "all" ? "0" : "1",
+        band4gRadio: lte === "all" ? "0" : "1",
+        lock5gBand: nr === "all" ? "" : bandsToHex(nr),
+        lock4gBand: lte === "all" ? "" : bandsToHex(lte),
+      });
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
     if (target.networkMode !== null) await this.#post(check, 218, { ...MODES[target.networkMode] });
     settleBandLock(check, { lte, nr: target.nr === null ? null : nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
@@ -403,9 +406,18 @@ class TozedSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck): Promise<void> {
     const before = await this.lockState();
-    if (before.lteBands !== "all" || before.nrBands !== "all") await this.#post(check, 161, { band5gRadio: "0", band4gRadio: "0", lock5gBand: "", lock4gBand: "" });
-    if (before.lteCell?.locked !== false) await this.#post(check, 160, { lte_lock_sw: "0", lte_lock_freq: "", lte_lock_pci: "", subcmd: 0 });
-    if (before.nrCell?.locked !== false) await this.#post(check, 160, { nr_lock_sw: "0", nr_lock_freq: "", nr_lock_pci: "", subcmd: 1 });
+    if (before.lteBands !== "all" || before.nrBands !== "all") {
+      await this.#post(check, 161, { band5gRadio: "0", band4gRadio: "0", lock5gBand: "", lock4gBand: "" });
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
+    if (before.lteCell?.locked !== false) {
+      await this.#post(check, 160, { lte_lock_sw: "0", lte_lock_freq: "", lte_lock_pci: "", subcmd: 0 });
+      acceptedLockStep(check, "lteCell");
+    }
+    if (before.nrCell?.locked !== false) {
+      await this.#post(check, 160, { nr_lock_sw: "0", nr_lock_freq: "", nr_lock_pci: "", subcmd: 1 });
+      acceptedLockStep(check, "nrCell");
+    }
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#post(check, 218, { ...MODES.auto });
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });

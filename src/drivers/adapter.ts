@@ -60,7 +60,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { configuredBands, changedDriverLock, checkedRollback, guardCommand, settleRestart } from "./readback.ts";
+import { configuredBands, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -428,7 +428,7 @@ export class DriverRouterSession implements RouterSession {
    * A RAT the command leaves out keeps the bands the router reports before the write; the band setting
    * read before it (`savedBandSetting`) is what the lock is put back to if the WAN stays down.
    */
-  async lockBands(command: BandLockCommand, _ctx: LockContext, write: WriteContext): Promise<BandLockOutcome> {
+  async lockBands(command: BandLockCommand, ctx: LockContext, write: WriteContext): Promise<BandLockOutcome> {
     const target = readDriverBandLockTarget(command, ROUTER_FAMILY_FACTS[this.family]);
     const before = await this.#session.lockState().catch((): DriverLockState | null => null);
     // The bands a command leaves out are the router's to keep: unread, they would be overwritten with a guess
@@ -439,7 +439,24 @@ export class DriverRouterSession implements RouterSession {
     }
     const lte = target.lte ?? before?.lteBands ?? "all";
     const saved = savedBandSetting(target, before);
-    await this.#session.setBandLock({ lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode }, write.check);
+    const requested = { lte, ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode };
+    try {
+      await this.#session.setBandLock(requested, write.check);
+    } catch (error) {
+      // A later rejection does not undo an earlier lock. Watch exactly the
+      // confirmed restrictions, preserving what the other radio had before.
+      const left = await lockProgress(write.check, before, requested, () => this.#session.lockState());
+      if (before && left?.lteBands) {
+        const lteChanged = Array.isArray(left.lteBands) && !sameBands(left.lteBands, before.lteBands, left.supportedLte);
+        const nrChanged = Array.isArray(left.nrBands) && !sameBands(left.nrBands, before.nrBands, left.supportedNr);
+        if (lteChanged || nrChanged) {
+          const applied = { lte: left.lteBands, nr: nrChanged ? left.nrBands : null, networkMode: null };
+          const state = { ...driverBandLockState(applied, left), ...configuredBands(write.check) };
+          ctx.partlyApplied?.({ state, saved: savedBandSetting(applied, before, true), experimental: true });
+        }
+      }
+      throw error;
+    }
     return { state: { ...driverBandLockState({ ...target, lte }, before), ...configuredBands(write.check) }, experimental: true, saved };
   }
 
@@ -497,19 +514,37 @@ export class DriverRouterSession implements RouterSession {
     return await checkedRollback(request, write.check, async () => {
       const current = await this.#session.lockState().catch(() => null);
       if (changedDriverLock(request.currentLock(), current, request.guardedCells)) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
-      if (saved) {
-        try {
-          await this.#session.setBandLock(saved, write.check);
-          // A part the lock left alone was left alone again: on record as the router reports it now, not as every band
-          const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-          return { outcome: { applied: true, lockState: driverBandLockState(saved, after) }, restored: true };
-        } catch (err) {
-          // A setting this router's own forms cannot write back, refused before it is sent: the documented way back instead
-          if (!(err instanceof CpeControlValidationError)) throw err;
+      let target = saved;
+      try {
+        if (saved) {
+          try {
+            const remaining = remainingBands(saved, current);
+            await this.#session.setBandLock(remaining, write.check);
+            const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
+            return { outcome: { applied: true, lockState: driverBandLockState(saved, after) }, restored: true };
+          } catch (err) {
+            // Only a form rejected before any command can fall back to unlocking.
+            if (!(err instanceof CpeControlValidationError) || write.check.endpoints.length) throw err;
+            target = null;
+          }
         }
+        await this.#session.unlockAll(write.check);
+        return { outcome: { applied: true, lockState: genericLockState("all") }, restored: false };
+      } catch (error) {
+        const left = await lockProgress(write.check, current, target, () => this.#session.lockState());
+        if (left) {
+          const lock = request.currentLock();
+          const cell = lock.cellLock;
+          const cleared = cell && (cell.rat === "LTE" ? left.lteCell : left.nrCell)?.locked === false;
+          request.partlyUndone?.({
+            ...lock, ...configuredBands(write.check),
+            lteBands: left.lteBands ?? lock.lteBands,
+            nrBands: left.nrBands === "all" ? [] : left.nrBands ?? lock.nrBands,
+            ...(cleared ? { cellLock: null, mode: "band_lock" as const } : {}),
+          });
+        }
+        throw error;
       }
-      await this.#session.unlockAll(write.check);
-      return { outcome: { applied: true, lockState: genericLockState("all") }, restored: false };
     });
   }
 
@@ -641,9 +676,9 @@ async function redial(session: DriverSession, check: WriteCheck, wait: DriverWai
  * bands were on every band or unread, or when a part the lock changes could not be read before it:
  * writing back half of the setting would leave the other half as the lock set it.
  */
-function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState | null): SavedBandSetting | null {
-  if (!before || !Array.isArray(before.lteBands) || before.lteBands.length === 0) return null;
-  const saved: SavedBandSetting = { lteMask: bandsToHex(before.lteBands) };
+function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState | null, partial = false): SavedBandSetting | null {
+  if (!before?.lteBands || (before.lteBands === "all" ? !partial : !before.lteBands.length)) return null;
+  const saved: SavedBandSetting = { lteMask: before.lteBands === "all" ? "all" : bandsToHex(before.lteBands) };
   if (target.nr !== null) {
     const nr = before.nrBands;
     if (nr === null || (Array.isArray(nr) && nr.length === 0)) return null;
@@ -656,9 +691,19 @@ function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState
   return saved;
 }
 
+/** Independent forms can skip fields a previous step already restored. A
+ * combined form still receives its LTE value and can keep the current NR list. */
+function remainingBands(saved: DriverBandLockTarget, current: DriverLockState | null): DriverBandLockTarget {
+  if (!current) return saved;
+  const keepLte = sameBands(saved.lte, current.lteBands, current.supportedLte) === true;
+  const keepNr = saved.nr !== null && sameBands(saved.nr, current.nrBands, current.supportedNr) === true;
+  return { lte: saved.lte, keepLte, nr: keepNr ? null : saved.nr,
+    networkMode: current.networkMode === saved.networkMode ? null : saved.networkMode };
+}
+
 /** A saved band setting as the lock that writes it back; `null` when a part of it reads as no bands (then every lock is taken off). */
 function bandLockOfSaved(saved: SavedBandSetting): DriverBandLockTarget | null {
-  const lte = hexToBands(saved.lteMask);
+  const lte = saved.lteMask === "all" ? "all" : hexToBands(saved.lteMask);
   if (lte === null || lte.length === 0) return null;
   let nr: number[] | "all" | null = null;
   if (saved.nrMask !== undefined) {

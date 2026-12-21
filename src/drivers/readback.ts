@@ -75,7 +75,7 @@ export function noteSent(check: WriteCheck, family: DriverFamily, command: strin
   if (!check.endpoints.includes(label)) check.endpoints.push(label);
 }
 
-function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<number> | "all" | null, supported?: number[] | null): boolean | null {
+export function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<number> | "all" | null, supported?: number[] | null): boolean | null {
   if (got === null) return null;
   if (wanted === "all" || got === "all") {
     if (wanted === got) return true;
@@ -85,6 +85,49 @@ function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<num
   const a = [...new Set(wanted)].sort((x, y) => x - y);
   const b = [...new Set(got)].sort((x, y) => x - y);
   return a.length === b.length && a.every((band, i) => band === b[i]);
+}
+
+type LockPart = "lteBands" | "nrBands" | "nrNsaBands" | "lteCell" | "nrCell";
+const acceptedSteps = new WeakMap<WriteCheck, Set<LockPart>>();
+
+/** Track acknowledgements separately from attempted commands. Nothing about
+ * these intermediate steps belongs in the externally visible endpoint list. */
+export function acceptedLockStep(check: WriteCheck, ...parts: LockPart[]): void {
+  let done = acceptedSteps.get(check);
+  if (!done) acceptedSteps.set(check, done = new Set());
+  for (const part of parts) done.add(part);
+}
+
+/** Keep only acknowledged changes also confirmed by a fresh read in this
+ * session. Unrelated edits remain different from the baseline on the next try. */
+export async function lockProgress(
+  check: WriteCheck, before: DriverLockState | null, target: DriverBandLockTarget | null,
+  read: () => Promise<DriverLockState>
+): Promise<DriverLockState | null> {
+  const done = acceptedSteps.get(check);
+  if (!before || !done) return null;
+  const after = await read().catch(() => null);
+  if (!after) return null;
+  const left = { ...before };
+  let changed = false;
+  for (const key of done) {
+    if (key === "lteCell" || key === "nrCell") {
+      if (!target && before[key]?.locked && after[key]?.locked === false) {
+        left[key] = after[key];
+        changed = true;
+      }
+      continue;
+    }
+    const now = after[key], was = before[key];
+    const wanted = !target ? "all" : key === "lteBands" ? target.lte : target.nr;
+    const supported = key === "lteBands" ? after.supportedLte : after.supportedNr;
+    if (now == null || was == null || wanted === null || !sameBands(wanted, now, supported) || sameBands(was, now, supported)) continue;
+    left[key] = now;
+    changed = true;
+  }
+  if (!changed) return null;
+  rememberConfiguredBands(check, left);
+  return left;
 }
 
 interface CellPair { arfcn: number | null; pci: number | null; band?: number | null }
@@ -210,8 +253,8 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
 export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean }): void {
   if (!after) return settle(check, []);
-  const results: Array<boolean | null> = [sameBands("all", after.lteBands)];
-  if (opts.nr) results.push(sameBands("all", after.nrBands));
+  const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
+  if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
   if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands));
   for (const cell of [after.lteCell, after.nrCell]) if (cell) results.push(!cell.locked);
   if (opts.mode) results.push(after.networkMode === null ? null : after.networkMode === "auto");

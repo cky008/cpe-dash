@@ -46,7 +46,7 @@ const BASE_SA = FIBERHOME_BASE_SA;
  * the page each call must name, the login with its lock, the readings and the writes, stored and read
  * back. Tests only.
  */
-export function fiberhomeRouter(opts: { model?: string; status?: Record<string, string>; login?: Record<string, string>; airplane?: string; airplaneSticks?: boolean; header?: Record<string, string> | null } = {}) {
+export function fiberhomeRouter(opts: { invalidAnswer?: string; model?: string; status?: Record<string, string>; login?: Record<string, string>; airplane?: string; airplaneSticks?: boolean; header?: Record<string, string> | null } = {}) {
   const base = { ...BASE_SA, modelName: opts.model ?? "LG6121F" };
   let sid = 0;
   let current = "";
@@ -92,6 +92,7 @@ export function fiberhomeRouter(opts: { model?: string; status?: Record<string, 
     }
     if (body.ajaxmethod.startsWith("app_get_")) return { json: store[body.ajaxmethod] ?? {} };
     writes.push({ method: body.ajaxmethod, data: body.dataObj ?? {} });
+    if (body.ajaxmethod === opts.invalidAnswer) return { json: [] };
     if (body.ajaxmethod === "app_set_lockband") store["app_get_lockband"] = { ...body.dataObj };
     if (body.ajaxmethod === "app_set_network_info") store["app_get_network_info"] = { ...body.dataObj };
     if (body.ajaxmethod === "app_set_lockcell") store["app_get_lockcell"] = { ...body.dataObj };

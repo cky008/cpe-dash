@@ -56,7 +56,7 @@ import { bandsToList, checkCellLock, checkLockBands, listToBands } from "./bands
 import { settleNothingToRead } from "./cellular.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, wrongPassword } from "./login.ts";
-import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleCellLocks, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleCellLocks, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { type AssembledSms, assembleSegments, settleSmsCount, storedIndices } from "./sms.ts";
 import type { LanHttp } from "../protocols/transport.ts";
 import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../protocols/ubus.ts";
@@ -634,20 +634,24 @@ export class OpenwrtSession implements DriverSessionHandle {
     }
 
     // Quectel Band Lock. "all" is the module's own capability list, written back as it reports it
-    const wantsAll = lte === "all" || nr === "all";
+    const wantsAll = (!target.keepLte && lte === "all") || nr === "all";
     const caps = wantsAll ? await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "") : "";
     const lteList = lte === "all" ? (caps.match(/"lte_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(lte, ":");
     const nrList = nr === null ? null : nr === "all" ? (caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(nr, ":");
-    if ((lte === "all" && lteList === null) || (nr === "all" && nrList === null)) {
+    if ((!target.keepLte && lte === "all" && lteList === null) || (nr === "all" && nrList === null)) {
       throw new CpeAnswerFormatError("The module named no capability band list to unlock to: nothing was written");
     }
     const send = async (label: string, cmd: string): Promise<void> => {
       noteSent(check, FAMILY, label);
       if (isAtError(await this.#ubus.execAt(cmd))) throw new CpeApiError("at-error", `${label} refused`);
     };
-    if (lteList !== null) await send("AT+QNWPREFCFG/lte_band", `AT+QNWPREFCFG="lte_band",${lteList}`);
+    if (!target.keepLte && lteList !== null) {
+      await send("AT+QNWPREFCFG/lte_band", `AT+QNWPREFCFG="lte_band",${lteList}`);
+      acceptedLockStep(check, "lteBands");
+    }
     if (nrList !== null) {
       await send("AT+QNWPREFCFG/nr5g_band", `AT+QNWPREFCFG="nr5g_band",${nrList}`);
+      acceptedLockStep(check, "nrBands");
       await send("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nrList}`);
     }
     if (target.networkMode !== null) {

@@ -30,7 +30,7 @@ import {
 import { carriersFromRows, neighbourOf, ratOf, ratOfChannel, servingModeOf } from "../cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, md5Hex, sha256Hex, signedInElsewhere, wrongPassword } from "../login.ts";
-import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
 import { settleSmsListing, storedIndices, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
@@ -1049,11 +1049,15 @@ class ZteGoformSession implements DriverSessionHandle {
     await this.#ensureDeveloperMode(check);
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    const lteForm = zteLteBandForm(this.#branch, lte);
-    await this.#post(check, lteForm.goformId, lteForm.fields);
+    if (!target.keepLte) {
+      const lteForm = zteLteBandForm(this.#branch, lte);
+      await this.#post(check, lteForm.goformId, lteForm.fields);
+      acceptedLockStep(check, "lteBands");
+    }
     if (nr !== null) {
       const nrForm = zteNrBandForm(this.#branch, nr);
       await this.#post(check, nrForm.goformId, nrForm.fields);
+      acceptedLockStep(check, "nrBands");
     }
     if (bearer !== null) await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", bearer]]);
     settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
@@ -1074,24 +1078,34 @@ class ZteGoformSession implements DriverSessionHandle {
     if (before.lteBands !== "all") {
       const form = zteLteBandForm(this.#branch, "all");
       await this.#post(check, form.goformId, form.fields);
+      acceptedLockStep(check, "lteBands");
     }
     if (before.nrBands !== "all") {
       const form = zteNrBandForm(this.#branch, "all");
       await this.#post(check, form.goformId, form.fields);
+      acceptedLockStep(check, "nrBands");
     }
     const lteLocked = before.lteCell?.locked !== false;
     const nrLocked = before.nrCell?.locked !== false;
     if (this.#branch === 3 || this.#branch === 4) {
-      if (lteLocked || nrLocked) await this.#post(check, "UNLOCK_ALL_CELL", []);
+      if (lteLocked || nrLocked) {
+        await this.#post(check, "UNLOCK_ALL_CELL", []);
+        acceptedLockStep(check, "lteCell", "nrCell");
+      }
     } else {
       // Zeros clear a cell lock, as the community's ZTE script and notes library B write it (library A
       // wrote ones; the read-back takes either as no lock)
-      if (lteLocked)
+      if (lteLocked) {
         await this.#post(check, "LTE_LOCK_CELL_SET", [
           ["lte_pci_lock", "0"],
           ["lte_earfcn_lock", "0"],
         ]);
-      if (nrLocked) await this.#post(check, "NR5G_LOCK_CELL_SET", [["nr5g_cell_lock", "0,0,0,0"]]);
+        acceptedLockStep(check, "lteCell");
+      }
+      if (nrLocked) {
+        await this.#post(check, "NR5G_LOCK_CELL_SET", [["nr5g_cell_lock", "0,0,0,0"]]);
+        acceptedLockStep(check, "nrCell");
+      }
     }
     // The mode goes back to automatic only when it is known to be something else
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";

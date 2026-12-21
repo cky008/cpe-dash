@@ -286,6 +286,8 @@ describe("drivers: login outcomes and read-backs", () => {
     assert.equal(check.readback, "unknown");
     settleCellLock(check, { rat: "LTE", band: 1, arfcn: 300, pci: 211, scsKhz: null }, state({ lteCell: null }));
     assert.equal(check.readback, "unknown");
+    settleUnlock(check, state({ lteBands: [1, 3], supportedLte: [3, 1], nrBands: [41, 78], supportedNr: [41, 78] }), { nr: true, mode: false });
+    assert.equal(check.readback, "match");
     settleUnlock(check, state({ lteBands: "all", nrBands: "all", networkMode: "auto" }), { nr: true, mode: true });
     assert.equal(check.readback, "match");
     settleUnlock(check, state({ lteBands: "all", nrBands: "all", nrCell: { locked: true, arfcn: 1, pci: 1, band: 78 } }), { nr: true, mode: false });

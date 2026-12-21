@@ -151,7 +151,17 @@ export class CpeControlService {
   async lockBands(command: BandLockCommand): Promise<PersistedLockState> {
     const { state, experimental, saved } = await this.#backend.lockBands(
       command,
-      { previousLock: () => this.getPersistedLockState(), cachedTelemetry: () => this.monitor.getCachedTelemetry() },
+      {
+        previousLock: () => this.getPersistedLockState(),
+        cachedTelemetry: () => this.monitor.getCachedTelemetry(),
+        partlyApplied: ({ state, saved }) => {
+          // The original error still reaches the caller and audit. Only a
+          // confirmed restriction enters the fallback watch.
+          this.stateStore.update({ lockState: state });
+          this.onExperimentalLock?.({ lock: state, saved });
+          void this.stateStore.flushAsync().catch(() => undefined);
+        },
+      },
       (state) => {
         const summaryText = `LTE=${JSON.stringify(state.lteBands)}, NR=${JSON.stringify(state.nrBands)}`;
         return this.#commitLockState(state, {

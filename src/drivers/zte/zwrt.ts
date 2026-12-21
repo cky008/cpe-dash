@@ -15,7 +15,7 @@ import { carrierOf, carriersFromRows, servingModeOf } from "../cells.ts";
 import { zwrtNeighbors } from "./neighbors.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "../login.ts";
-import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
 import { settleSmsListing, storedIndices, textOfUcs2Hex, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
@@ -620,7 +620,7 @@ class ZwrtSession implements DriverSessionHandle {
     if (!nrOnly && target.lte === "all" && Array.isArray(target.nr)) throw new CpeControlValidationError("Lock the NR bands together with a list of LTE bands on this router, or leave LTE unchanged");
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     let nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    if ((lte === "all" && nr === null) || ((nrOnly || lte !== "all") && nr === "all")) {
+    if ((!nrOnly && lte === "all" && nr === null) || ((nrOnly || lte !== "all") && nr === "all")) {
       const { state: now, unreadableCell } = await this.#readLocks();
       if (nr === null && (unreadableCell || now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
@@ -633,13 +633,18 @@ class ZwrtSession implements DriverSessionHandle {
     }
     if (!nrOnly && lte === "all" && (nr === null || nr === "all")) {
       await this.#write(check, "nwinfo_reset_band_cell_setting", {});
+      acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
     } else {
-      if (!nrOnly && lte !== "all") await this.#write(check, "nwinfo_set_lte_ext_band", { lte_band: bandsToList(lte, ",") });
+      if (!nrOnly && lte !== "all") {
+        await this.#write(check, "nwinfo_set_lte_ext_band", { lte_band: bandsToList(lte, ",") });
+        acceptedLockStep(check, "lteBands");
+      }
       if (nr !== null && nr !== "all") {
         const bands = bandsToList(nr, ",");
         const model = textOf((await this.#commonInfo())["model_name"]) ?? "";
         if (SA_BAND_LOCK_MODELS.test(model)) await this.#write(check, "nwinfo_set_sa_bandlock", { nr5g_sa_band_lock: bands });
         else await this.#write(check, "nwinfo_set_nrbandlock", { nr5g_band: bands, nr5g_type: "0" });
+        acceptedLockStep(check, "nrBands");
       }
     }
     if (target.networkMode !== null) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT[target.networkMode] });
@@ -663,8 +668,12 @@ class ZwrtSession implements DriverSessionHandle {
   async unlockAll(check: WriteCheck): Promise<void> {
     const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
     // The reset is not on record as clearing an LTE cell lock: the page's own unlock (zeros) first
-    if (before.lteCell?.locked === true) await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" });
+    if (before.lteCell?.locked === true) {
+      await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" });
+      acceptedLockStep(check, "lteCell");
+    }
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
+    acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
     const reply = await this.#readLocks().catch(() => null);

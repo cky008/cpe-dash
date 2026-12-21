@@ -17,6 +17,8 @@ import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.t
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
+import { FIBERHOME_PASSWORD, FIBERHOME_URL, fiberhomeRouter } from "./helpers/fiberhome-router.ts";
+import { PINSU_PASSWORD, PINSU_URL, pinsuRouter } from "./helpers/pinsu-router.ts";
 import { NRADIO_PASSWORD, NRADIO_URL, nradioRouter as nradioModule } from "./helpers/nradio-router.ts";
 import { OPENWRT_PASSWORD, type OpenwrtRouterOptions, openwrtRouter } from "./helpers/openwrt-router.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
@@ -972,6 +974,180 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       assert.equal(heal.pauseBlock(), null);
       assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
     } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  for (const family of ["fiberhome", "pinsu", "tozed"] as const) {
+    it(`protects a combined band selection on ${family} if the mode command fails`, async () => {
+      const fixture = family === "fiberhome"
+        ? { router: fiberhomeRouter({ invalidAnswer: "app_set_network_info" }), url: FIBERHOME_URL, password: FIBERHOME_PASSWORD }
+        : family === "pinsu"
+          ? { router: pinsuRouter({ refuse: "mnet_set_prefer_net_mode" }), url: PINSU_URL, password: PINSU_PASSWORD }
+          : { router: tozedRouter({ refuse: 218 }), url: TOZED_URL, password: TOZED_PASSWORD };
+      const fx = runtimeFixture({ family, fetchImpl: fixture.router.mock.fetchImpl, url: fixture.url, username: "admin", password: fixture.password });
+      try {
+        let saved: SavedBandSetting | undefined;
+        fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+        await assert.rejects(fx.core.controls.lockBands({ lteBands: [3], nrBands: [78], networkMode: "03" }));
+        const lock = fx.core.controls.getPersistedLockState();
+        assert.deepEqual([lock.lteBands, lock.nrBands], [[3], [78]]);
+        assert.deepEqual(saved, { lteMask: "all", nrMask: "all" });
+        assert.equal(fx.applied.length, 0);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("resumes only a rejected mode change when the combined bands were restored", async () => {
+    const opts = { refuse: -1 };
+    const tozed = tozedRouter(opts);
+    const fx = runtimeFixture({ family: "tozed", fetchImpl: tozed.mock.fetchImpl, url: TOZED_URL, username: "admin", password: TOZED_PASSWORD });
+    try {
+      tozed.state[161] = { ...tozed.state[161], band_4g_switch: "1", band_4g_mask: bandsToHex([1, 3, 7]) };
+      let saved: SavedBandSetting | undefined;
+      fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+      const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78], networkMode: "03" });
+      tozed.state[113] = { network_status: "0" };
+      opts.refuse = 218;
+      const undo = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true);
+      await assert.rejects(undo());
+      assert.deepEqual(fx.core.controls.getPersistedLockState().lteBands, [1, 3, 7]);
+      opts.refuse = -1;
+      assert.ok((await undo()).applied);
+      assert.equal(tozed.posts.filter(p => p["cmd"] === 161).length, 2);
+    } finally { await fx.cleanup(); }
+  });
+
+  for (const driver of ["zte-zwrt", "openwrt"] as const) {
+    for (const failingLock of [true, false]) it(`tracks accepted steps on ${driver} after NR fails during ${failingLock ? "lock" : "restore"}`, async () => {
+      const opts = { fail: "" };
+      const zwrt = zwrtRouter(opts);
+      zwrt.netinfo["lte_band"] = "1,3,7";
+      zwrt.netinfo["nr5g_sa_band_lock"] = "41,78";
+      const errors: string[] = [];
+      const fx = driver === "zte-zwrt"
+        ? runtimeFixture({ family: driver, fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD })
+        : runtimeFixture({ atErrors: errors });
+      const lteWrites = () => driver === "zte-zwrt"
+        ? zwrt.calls.filter(c => c.method === "nwinfo_set_lte_ext_band").length
+        : fx.state.executedCommands.filter(c => c.startsWith('AT+QNWPREFCFG="lte_band",')).length;
+      const fail = () => {
+        opts.fail = "zte_nwinfo_api.nwinfo_set_sa_bandlock";
+        errors.push('AT+QNWPREFCFG="nr5g_band",');
+      };
+      try {
+        let saved: SavedBandSetting | undefined;
+        fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+        if (failingLock) fail();
+        const writing = fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+        if (failingLock) await assert.rejects(writing);
+        else await writing;
+        const lock = fx.core.controls.getPersistedLockState();
+        assert.deepEqual(lock.lteBands, [3]);
+        assert.deepEqual(lock.nrBands, failingLock ? [41, 78] : [78]);
+        assert.equal(saved?.lteMask, bandsToHex([1, 3, 7]));
+        assert.equal(saved?.nrMask, failingLock ? undefined : bandsToHex([41, 78]));
+        zwrt.state.wwan["connect_status"] = "disconnected";
+        fx.state.serving = "none";
+        const undo = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true);
+        if (!failingLock) {
+          fail();
+          await assert.rejects(undo());
+          assert.deepEqual(fx.core.controls.getPersistedLockState().lteBands, [1, 3, 7]);
+        }
+        errors.length = 0;
+        opts.fail = "";
+        assert.ok((await undo()).applied);
+        assert.equal(lteWrites(), 2);
+        assert.deepEqual(fx.core.controls.getPersistedLockState().nrBands, [41, 78]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const saved of [false, true]) it(`resumes only the remaining NR step of a goform rollback (saved=${saved})`, async () => {
+    const refuse: string[] = [];
+    const zte = zteRouter({ refuse });
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+    const writes = () => zte.state.posts.map(p => p.goformId).filter(id => id !== "LOGOUT" && id !== "DEVELOPER_OPTION_LOGIN");
+    try {
+      if (saved) {
+        zte.state.values["lte_band_lock"] = "0x5";
+        zte.state.values["nr5g_band_mask"] = "41,78";
+      }
+      let restore: SavedBandSetting | undefined;
+      fx.core.controls.onExperimentalLock = change => { restore = change.saved ?? undefined; };
+      const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+      assert.equal(!!restore, saved);
+      zte.state.values["ppp_status"] = "ppp_disconnected";
+      const nr = "WAN_PERFORM_NR5G_BAND_LOCK_MERGE";
+      const undo = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, restore, "band", () => true, true);
+      refuse.push(nr);
+      const n = writes().length;
+      await assert.rejects(undo(), /failure/);
+      assert.deepEqual(writes().slice(n), ["BAND_SELECT", nr]);
+      const partial = fx.core.controls.getPersistedLockState();
+      assert.equal(partial.updatedAtIso, lock.updatedAtIso);
+      assert.deepEqual(partial.lteBands, saved ? [1, 3] : "all");
+      assert.deepEqual(partial.bandReadback?.lteBands, partial.lteBands);
+      assert.deepEqual(partial.nrBands, [78]);
+      refuse.length = 0;
+      const expected = zte.state.values["lte_band_lock"]!;
+      zte.state.values["lte_band_lock"] = "0x40";
+      assert.deepEqual(await undo(), { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(writes().slice(n), ["BAND_SELECT", nr]);
+      zte.state.values["lte_band_lock"] = expected;
+      const result = await undo();
+      assert.ok(result.applied);
+      assert.deepEqual(result.lockState?.nrBands, saved ? [41, 78] : []);
+      assert.deepEqual(writes().slice(n), ["BAND_SELECT", nr, nr]);
+    } finally { await fx.cleanup(); }
+  });
+
+  for (const first of [true, false]) it(`guards only a confirmed partial goform lock after rejection (first=${first})`, async () => {
+    const nr = "WAN_PERFORM_NR5G_BAND_LOCK_MERGE";
+    const refuse = [first ? "BAND_SELECT" : nr];
+    const zte = zteRouter({ refuse });
+    const dir = tempDir("fengsui-half-lock-");
+    let clock = Date.now();
+    const start = () => {
+      const fx = runtimeFixture({ dir, family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+      const heal = new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+        lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+      fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+      heal.start();
+      return { fx, heal };
+    };
+    let run = start();
+    try {
+      await run.fx.core.monitor.refreshTelemetry();
+      const writes = () => zte.state.posts.map(p => p.goformId).filter(id => id !== "LOGOUT" && id !== "DEVELOPER_OPTION_LOGIN");
+      const n = writes().length;
+      await assert.rejects(run.fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] }), /failure/);
+      assert.equal(run.fx.applied.length, 0);
+      assert.equal(run.fx.audits.at(-1)?.outcome, "failed");
+      const lock = run.fx.core.controls.getPersistedLockState();
+      if (first) {
+        assert.equal(lock.mode, "unlocked");
+        assert.equal(run.heal.lockDeadlineMs, null);
+        assert.deepEqual(writes().slice(n), ["BAND_SELECT"]);
+        return;
+      }
+      assert.equal(lock.mode, "band_lock");
+      assert.deepEqual([lock.lteBands, lock.nrBands], [[3], []]);
+      assert.equal(run.heal.lockDeadlineMs, Date.parse(lock.updatedAtIso) + 180_000);
+      assert.equal(run.fx.stateStore.getState().selfHealLockWatch?.settled, false);
+      assert.deepEqual(writes().slice(n), ["BAND_SELECT", nr]);
+      await run.heal.stop();
+      await run.fx.cleanup(true);
+      refuse.length = 0;
+      zte.state.values["ppp_status"] = "ppp_disconnected";
+      clock = Date.parse(lock.updatedAtIso) + 181_000;
+      run = start();
+      const down = await run.fx.core.monitor.refreshTelemetry();
+      assert.ok(down);
+      await run.heal.ingestTelemetry({ ...down, capturedAtMs: clock });
+      assert.equal(run.heal.lockDeadlineMs, null);
+      assert.equal(run.fx.core.controls.getPersistedLockState().mode, "unlocked");
+      assert.deepEqual(writes().slice(n), ["BAND_SELECT", nr, "BAND_SELECT"]);
+    } finally { await run.heal.stop(); await run.fx.cleanup(); }
   });
 
   it("respects a manual data disconnect across restarts on a router with no data switch readback", async () => {

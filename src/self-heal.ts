@@ -1075,7 +1075,7 @@ function savedSettingRecord(saved: SavedBandSetting | null): Pick<SelfHealLockWa
  */
 function savedSettingOf(record: SelfHealLockWatchState | null): SavedBandSetting | null {
   const lteMask = record?.restoreLteMask;
-  if (typeof lteMask !== "string" || !/^[0-9a-f]{1,32}$/i.test(lteMask)) return null;
+  if (typeof lteMask !== "string" || (lteMask !== "all" && !/^[0-9a-f]{1,32}$/i.test(lteMask))) return null;
   const saved: SavedBandSetting = { lteMask };
   const nrMask: unknown = record?.restoreNrMask;
   if (nrMask !== undefined) {

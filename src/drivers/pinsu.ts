@@ -6,7 +6,7 @@ import type { WcdmaSignal } from "../cpe-domain.ts";
 import { checkCellLock, checkLockBands } from "./bands.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverSessionClosedError, hmacMd5Hex, loginLocked, loginUnplaced, wrongPassword } from "./login.ts";
-import { noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, jsonAnswer } from "../protocols/transport.ts";
@@ -318,10 +318,13 @@ class PinsuSession implements DriverSessionHandle {
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, before.supportedLte);
     const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, before.supportedNr);
     if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
-    await this.#write(check, "mnet_set_band_lock_switch", {
-      mnet_band_lock_type: `${lte === "all" ? "unlock" : "lock"},${nr === "all" ? "unlock" : "lock"}`,
-      mnet_band_lock_info: pinsuBandClauses(lte === "all" ? [] : lte, nr === "all" ? [] : nr),
-    });
+    if (!target.keepLte || target.nr !== null) {
+      await this.#write(check, "mnet_set_band_lock_switch", {
+        mnet_band_lock_type: `${lte === "all" ? "unlock" : "lock"},${nr === "all" ? "unlock" : "lock"}`,
+        mnet_band_lock_info: pinsuBandClauses(lte === "all" ? [] : lte, nr === "all" ? [] : nr),
+      });
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
     if (target.networkMode !== null) await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: ACQ_ORDER[target.networkMode], mnet_band: "auto", mnet_scan_mode: "auto" });
     settleBandLock(check, { lte, nr: target.nr === null ? null : nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
@@ -361,9 +364,18 @@ class PinsuSession implements DriverSessionHandle {
 
   async unlockAll(check: WriteCheck): Promise<void> {
     const before = await this.lockState();
-    if (before.lteBands !== "all" || before.nrBands !== "all") await this.#write(check, "mnet_set_band_lock_switch", { mnet_band_lock_type: "unlock,unlock", mnet_band_lock_info: "" });
-    if (before.lteCell?.locked !== false) await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "13", mnet_cell_lock_type: "1" });
-    if (before.nrCell?.locked !== false) await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "14", mnet_cell_lock_type: "1" });
+    if (before.lteBands !== "all" || before.nrBands !== "all") {
+      await this.#write(check, "mnet_set_band_lock_switch", { mnet_band_lock_type: "unlock,unlock", mnet_band_lock_info: "" });
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
+    if (before.lteCell?.locked !== false) {
+      await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "13", mnet_cell_lock_type: "1" });
+      acceptedLockStep(check, "lteCell");
+    }
+    if (before.nrCell?.locked !== false) {
+      await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "14", mnet_cell_lock_type: "1" });
+      acceptedLockStep(check, "nrCell");
+    }
     const resetMode = before.networkMode !== null && before.networkMode !== "auto";
     if (resetMode) await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: "auto", mnet_band: "auto", mnet_scan_mode: "auto" });
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
