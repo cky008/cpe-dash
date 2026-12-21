@@ -1,0 +1,73 @@
+import { HISTORY_CATEGORIES } from "./history-retention.ts";
+import {
+  amounts, count, decimal, maybeAmount, record, validCycle, validDate, validDevice, validExtremes,
+  validHour, validUsage, value,
+} from "./history-validation.ts";
+import type { YearReport } from "./year-report.ts";
+import type { HourUsage } from "./year-usage.ts";
+import type { Extremes } from "./history-period.ts";
+
+const list = <T>(a: T[], test: (item: T) => boolean) => Array.isArray(a) && a.every(test);
+const metric = (r: Extremes | null) => r === null || validExtremes(r);
+const hour = (h: HourUsage) => validUsage(h) && count(h.at) && validHour(h.hour) && maybeAmount(h.meanBps);
+
+function validTraffic(t: NonNullable<YearReport["traffic"]>, inside: (d: string) => boolean, months: number): boolean {
+  const { current, busiestDay, favoriteHour } = t;
+  return [t.total, t.weekday, t.weekend].every(validUsage) &&
+    list(t.months, m => validUsage(m) && count(m.month)) && t.months.length === months &&
+    t.months.every((m, i) => m.month === i + 1) &&
+    list(t.days, d => validUsage(d) && inside(d.date) && list(d.hours, hour)) && t.days.length <= 366 &&
+    list(t.heatmap, row => list(row, maybeAmount) && row.length === 24) && t.heatmap.length === 7 &&
+    list(t.cycles, validCycle) &&
+    (current === null || (record(current) && count(current.at) &&
+      [current.totalDown, current.totalUp].every(n => n === null || decimal(n)) &&
+      (current.cycle === null || validCycle(current.cycle)))) &&
+    (t.byRat === null || amounts(t.byRat)) &&
+    (busiestDay === null || (record(busiestDay) && inside(busiestDay.date) && maybeAmount(busiestDay.bytes))) &&
+    [t.busiestHour, t.fastestHour].every(h => h === null || hour(h)) &&
+    (favoriteHour === null || (record(favoriteHour) && validHour(favoriteHour.hour) && count(favoriteHour.days) && value(favoriteHour.bytes))) &&
+    count(t.resets) && metric(t.dl) && metric(t.ul);
+}
+
+/** The calendar labels are frozen in the time zone used when saving. The
+ * current host may be in a different zone, including on the other side of midnight. */
+export function validReport(r: YearReport): boolean {
+  if (!record(r) || !count(r.generatedAtMs) || !Number.isSafeInteger(r.fromMs) || r.fromMs > r.generatedAtMs ||
+    !count(r.year) || !validDate(r.through) || r.through.slice(0, 4) !== String(r.year) ||
+    !record(r.enabled) || !record(r.coverage) || typeof r.truncated !== "boolean") return false;
+  const inside = (date: string) => validDate(date) && date.startsWith(`${r.year}-`) && date <= r.through;
+  const starts: string[] = [];
+  for (const key of HISTORY_CATEGORIES) {
+    const coverage = r.coverage[key];
+    if (typeof r.enabled[key] !== "boolean" || (r[key] !== null && (!r.enabled[key] || !record(r[key])))) return false;
+    if (coverage !== undefined) {
+      if (!record(coverage) || !r[key] || !inside(coverage.firstDay) || !inside(coverage.lastDay) ||
+        coverage.firstDay > coverage.lastDay || !count(coverage.days) || !coverage.days || coverage.days > 366) return false;
+      starts.push(coverage.firstDay);
+    } else if (key !== "service" && key !== "traffic" && r[key] !== null) return false;
+  }
+  if (r.firstDay !== (starts.sort()[0] ?? null)) return false;
+  const { traffic, signal, devices, cells, connection, router, service, messages } = r;
+  if (traffic && !validTraffic(traffic, inside, Number(r.through.slice(5, 7)))) return false;
+  if (signal && (!metric(signal.lte) || !metric(signal.nr) || !amounts(signal.modeMs) || !amounts(signal.carrierMs) ||
+    ![signal.worstLteDay, signal.worstNrDay].every(d => d === null || (record(d) && inside(d.date) && Number.isFinite(d.mean))) ||
+    !list(signal.carriers, c => record(c) && typeof c.name === "string" && [c.rsrp, c.rsrq, c.sinr, c.rssi].every(metric)))) return false;
+  if (devices && (!count(devices.distinct) || ![devices.peak, devices.at, devices.average].every(maybeAmount) ||
+    !amounts(devices.media) || typeof devices.truncated !== "boolean" ||
+    !list(devices.top, d => validDevice(d) && count(d.days)) || devices.top.length > 10)) return false;
+  if (cells && (![cells.distinct, cells.neighbors, cells.switches].every(maybeAmount) || typeof cells.truncated !== "boolean" ||
+    !list(cells.top, c => record(c) && typeof c.key === "string" && count(c.samples) && value(c.ms)) || cells.top.length > 10)) return false;
+  if (connection) {
+    const { longest, mostDrops, ...totals } = connection;
+    if (!amounts(totals) || (longest !== null && (!record(longest) || !count(longest.at) || !value(longest.durationMs) ||
+      typeof longest.complete !== "boolean")) || (mostDrops !== null && (!record(mostDrops) || !inside(mostDrops.date) || !count(mostDrops.count)))) return false;
+  }
+  if (router && (![router.battery, router.cpu, router.memory, router.temperature].every(metric) || !maybeAmount(router.lastUptimeSec) ||
+    (router.observedMs !== undefined && !value(router.observedMs)) ||
+    !list(router.sensors, s => record(s) && typeof s.name === "string" && validExtremes(s.temperature)))) return false;
+  if (service) {
+    const { since, ...totals } = service;
+    if (!maybeAmount(since) || !amounts(totals)) return false;
+  }
+  return !messages || amounts(messages);
+}

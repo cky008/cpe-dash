@@ -32,6 +32,22 @@ function fixture(demo = false) {
 }
 
 describe("frozen local year reports", () => {
+  it("checks all levels of a saved report before accepting it on restart", async () => {
+    const { filePath, cipher, archive, monitor, timeseries, open, now } = fixture(true);
+    timeseries.recordTelemetry(monitor.getCachedTelemetry());
+    const ref = await archive.capture(monitor, now);
+    const report = archive.get(ref.id)!;
+    const valid = report.traffic!;
+    assert.ok(valid.days[0]?.hours.length);
+    for (const partial of [{ days: [null] }, { days: [{ ...valid.days[0], hours: [null] }] },
+      { heatmap: [[]] }, { months: [null] }, { cycles: [{ bytes: {} }] }, { current: {} }, { total: {} },
+      { dl: { count: 1 } }, { favoriteHour: [] }]) {
+      const text = JSON.stringify({ ...report, traffic: { ...valid, ...partial } });
+      cipher.writeJsonFile(filePath, { version: 1, entries: [{ ...ref, text }] });
+      assert.throws(() => open().load(), /report/);
+    }
+  });
+
   for (const demo of [false, true]) it(`saves distinct, encrypted snapshots and deletes only the selected report (demo=${demo})`, async () => {
     const { filePath, archive, timeseries, open, now, monitor } = fixture(demo);
     assert.deepEqual(archive.list(), []);

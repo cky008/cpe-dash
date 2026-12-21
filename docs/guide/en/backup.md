@@ -47,6 +47,8 @@ If a file is busy, the new policy can take effect while old encrypted files stil
 
 A backup stores all files in one directory. Choose distinct file names even for stores configured in different directories. The names `manifest.json` and the history part names are reserved. Backup and restore stop before replacing files when names clash. If there are no stores, `--keep` leaves earlier backups intact.
 
+After a failed decryption, FengSui sets the affected file aside as `*.unreadable-<time>`. While such copies remain beside the stores, `backup --keep` stops before pruning, even if the daemon has created fresh files. Run `doctor` and check recovery with the original key. Keep any unresolved copies and history parts together in a separate, protected directory. A backup without `--keep` copies only the active files and their referenced parts.
+
 Back up before upgrading. The first successful save migrates a single history file or the samples in `state.json`. To downgrade, restore the pre-upgrade backup. Earlier releases cannot read the new index. Restore checks that every part belongs to the index and is present before replacing anything. When an older backup has its curves only in `state.json`, restore sets the current index and parts aside so the embedded curves load on startup. A partial backup without any curves leaves the current history in place. Shorter retention and erasure leave old backups and files set aside by restore intact.
 
 Backup files remain encrypted. Copy the backup directory to another drive or machine, and **store the key separately**.

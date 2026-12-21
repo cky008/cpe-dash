@@ -4,7 +4,7 @@ import path from "node:path";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
-import { HISTORY_CATEGORIES } from "./history-retention.ts";
+import { validReport } from "./year-validation.ts";
 import type { TimeSeriesRingBuffer } from "./timeseries.ts";
 import type { TimeSeriesCompression } from "./timeseries-store.ts";
 import { type YearReport, buildYearReport } from "./year-report.ts";
@@ -33,9 +33,7 @@ function decode(entry: StoredReport, compression: TimeSeriesCompression | null):
     const text = "text" in entry ? entry.text : compression?.decompress(entry.gzip, MAX_REPORT);
     if (!text || Buffer.byteLength(text) > MAX_REPORT) throw damaged();
     const data = JSON.parse(text) as YearReport;
-    if (data.generatedAtMs !== entry.generatedAtMs || !Number.isSafeInteger(data.generatedAtMs) ||
-      data.year !== entry.year || !Number.isSafeInteger(data.year) || data.through.slice(0, 4) !== String(data.year) ||
-      HISTORY_CATEGORIES.some(k => typeof data.enabled[k] !== "boolean" || (!data.enabled[k] && data[k] !== null))) throw damaged();
+    if (!validReport(data) || data.generatedAtMs !== entry.generatedAtMs || data.year !== entry.year) throw damaged();
     return data;
   } catch { throw damaged(); }
 }
@@ -123,6 +121,7 @@ export class YearArchive {
         days: journal.days(now), hours: journal.hours(now), current: source.getCachedTelemetry(),
         now, policy, since: since(this.#file),
       });
+      if (!validReport(report)) throw damaged();
       const ref = { id: crypto.randomBytes(16).toString("hex"), year: report.year, generatedAtMs: now };
       const text = JSON.stringify(report);
       if (Buffer.byteLength(text) > MAX_REPORT) throw new CpeControlValidationError("This year report is too large to save.");

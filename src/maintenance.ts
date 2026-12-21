@@ -96,7 +96,7 @@ function checkSingleHistory(data: unknown): void {
   throw new Error("Invalid single-file history in backup or data directory");
 }
 
-function quarantinedCopies(filePath: string): string[] {
+function quarantinedCopies(filePath: string, strict = false): string[] {
   const dir = path.dirname(filePath);
   const prefix = `${path.basename(filePath)}.unreadable-`;
   try {
@@ -104,7 +104,8 @@ function quarantinedCopies(filePath: string): string[] {
       .readdirSync(dir)
       .filter((name) => name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)))
       .sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)));
-  } catch {
+  } catch (error) {
+    if (strict && (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     return [];
   }
 }
@@ -424,7 +425,14 @@ export function backupDataDir(
         }
       }
     }
-    if (opts.keep !== undefined && !files.length) throw new Error("An empty backup cannot replace earlier backups");
+    if (opts.keep !== undefined) {
+      // A restart may already have published a fresh, empty store. A valid
+      // replacement alone cannot prove the previous generation was recovered.
+      if (dataFiles(config).some(file => quarantinedCopies(file.path, true).length)) {
+        throw new Error("Cannot prune backups with unreadable stores set aside. Run doctor and check recovery, or omit --keep.");
+      }
+      if (!files.length) throw new Error("An empty backup cannot replace earlier backups");
+    }
     fs.writeFileSync(path.join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   } catch (error) {
     fs.rmSync(dir, { recursive: true, force: true });

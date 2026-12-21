@@ -1,3 +1,4 @@
+import { validPeriod } from "./history-validation.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
 import {
@@ -570,19 +571,4 @@ function recordCarriers(d: HistoryDay, s: GlobalTelemetrySnapshot): void {
     if (c === leg) continue;
     record(`${c.rat} SCC ${i + 1}`, c.rsrpDbm, c.rsrqDb, c.sinrDb, c.rssiDbm);
   }
-}
-
-/** Structural limits are checked again on restore, including for the demo's uncompressed parts. */
-export function validPeriod(row: HistoryDay): boolean {
-  return !!row && Number.isSafeInteger(row.epochMs) && row.epochMs > 0 &&
-    Number.isSafeInteger(row.first) && row.first >= row.epochMs && Number.isSafeInteger(row.last) && row.last >= row.first &&
-    typeof row.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(row.date) &&
-    Number.isInteger(row.hour) && row.hour >= 0 && row.hour < 24 &&
-    (!row.clients || (Array.isArray(row.clients) && row.clients.length <= 128)) &&
-    (!row.cells || (Array.isArray(row.cells.combinations) && row.cells.combinations.length <= 64 &&
-      Array.isArray(row.cells.neighbors) && row.cells.neighbors.length <= 256)) &&
-    (!row.cycles || (Array.isArray(row.cycles) && row.cycles.length <= 8 && row.cycles.every(c => /^\d{1,42}$/.test(c.bytes) &&
-      (c.firstBytes === undefined || /^\d{1,42}$/.test(c.firstBytes)) && (c.separate === undefined || c.separate === true) &&
-      (c.closed === undefined || c.closed === true)))) &&
-    (!row.outages || (Array.isArray(row.outages) && row.outages.length <= 128));
 }

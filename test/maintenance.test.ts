@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { describe, it } from "node:test";
 import { parseCliCommand, runCli, runMaintenance } from "../src/cli.ts";
+import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
 import { loadConfig } from "../src/config.ts";
 import { ConsoleSettings } from "../src/console-settings.ts";
 import { PlaintextStoreError, StorageCipher, quarantinedSince } from "../src/encrypted-file.ts";
 import { DataDirectoryBusyError, MANY_BACKUPS, OLD_COPY_MS, backupDataDir, formatDoctorReport, inspectDataFiles, listBackups, pruneBackups, rekeyDataDir, replaceFile, restoreDataDir, runDoctor } from "../src/maintenance.ts";
 import { YearArchive } from "../src/year-archive.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
-import { EncryptedTimeSeriesStore, historyParts, partPath } from "../src/timeseries-store.ts";
+import { EncryptedTimeSeriesStore, type HistoryPart, historyParts, partPath } from "../src/timeseries-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
@@ -577,7 +579,7 @@ describe("maintenance of an encrypted history index", () => {
       ring.push({ tsMs: now, downloadBps: rate, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 }, now);
       await store.saveSeries(ring, now);
     };
-    return { ...fx, add, open, files, cipher, filePath };
+    return { ...fx, add, open, files, cipher, filePath, ring };
   }
 
   it("backs up the year archive separately and checks its version before restoring or rekeying", async () => {
@@ -618,6 +620,24 @@ describe("maintenance of an encrypted history index", () => {
       assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 96);
       assert.ok((await runDoctor(source.config, { notices: [] })).some(c => c.level === "error" && /history/i.test(c.label)));
     } finally { source.cleanup(); dest.cleanup(); }
+  });
+
+  it("blocks partial channels and malformed journal members in embedded or standalone legacy snapshots", async () => {
+    const source = history();
+    try {
+      await source.add(42);
+      source.ring.journal.event("received", Date.now());
+      const snapshot = source.ring.toSnapshot();
+      const incomplete = { ...snapshot.fineSlots[0], dl: { count: 1, sum: 42 } };
+      for (const damaged of [{ ...snapshot, fineSlots: [incomplete] }, { ...snapshot, journal: { usageDay: [null], usageHour: [] } }]) {
+        source.cipher.writeJsonFile(source.filePath, { format: 1, snapshot: damaged });
+        assert.throws(() => source.open().load(), /history/i);
+        source.cipher.writeJsonFile(source.filePath, { format: 1, snapshot });
+        assert.equal(source.open().load()?.fineSlots[0]?.dl.max, 42);
+        source.cipher.writeJsonFile(source.config.stateFile, { schemaVersion: 1, timeseries: damaged });
+        assert.throws(() => backupDataDir(source.config, { keep: 1 }), /history/i);
+      }
+    } finally { source.cleanup(); }
   });
 
   it("restores embedded legacy curves over a newer index and keeps the replaced generation aside", async () => {
@@ -726,6 +746,50 @@ describe("maintenance of an encrypted history index", () => {
     } finally { f.cleanup(); target.cleanup(); }
   });
 
+  for (const tier of ["fine", "usageDay"] as const) it(`checks the actual ${tier} rows even with matching lengths and checksums`, async () => {
+    const f = history(), dest = history();
+    try {
+      f.ring.journal.event("reads", Date.now());
+      await f.add(32);
+      await dest.add(49);
+      const old = backupDataDir(f.config, { now: () => 10_000 });
+      const { dir, manifest } = backupDataDir(f.config, { now: () => 20_000 });
+      const index = f.cipher.readJsonFile<{ parts: HistoryPart[] }>(f.filePath)!;
+      const p = index.parts.find(part => part.tier === tier)!;
+      const file = partPath(f.filePath, p.id);
+      const doc = f.cipher.readJsonFile<{ gzip: string }>(file)!;
+      const [row] = JSON.parse(gzipTimeSeries.decompress(doc.gzip)) as { epochMs: number }[];
+      const broken = tier === "fine" ? [
+        { epochMs: row!.epochMs }, { ...row, dl: { count: 1, sum: 5000 } }, { ...row, dl: null }, { ...row, sampleCount: 0 },
+      ] : [
+        { ...row, clients: [null] }, { ...row, sensors: [{}] }, { ...row, carriers: [null] }, { ...row, outages: [null] },
+        { ...row, traffic: {} }, { ...row, cells: { neighbors: [], combinations: [null], switches: 1 } },
+        { ...row, cycles: [{ bytes: "0" }] }, { ...row, date: "2026-02-31" }, { ...row, messages: { sent: "bad" } }, null,
+      ];
+      for (const invalid of broken) {
+        const text = JSON.stringify([invalid]);
+        f.cipher.writeJsonFile(file, { ...doc, gzip: await gzipTimeSeries.compress(text) });
+        p.plainBytes = Buffer.byteLength(text);
+        p.bytes = fs.statSync(file).size;
+        f.cipher.writeJsonFile(f.filePath, index);
+        for (const edited of [f.filePath, file]) {
+          const meta = manifest.files.find(m => m.name === path.basename(edited))!;
+          const bytes = fs.readFileSync(edited);
+          fs.writeFileSync(path.join(dir, meta.name), bytes);
+          meta.bytes = bytes.length;
+          meta.sha256 = createHash("sha256").update(bytes).digest("hex");
+        }
+        fs.writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
+        assert.throws(() => f.open().load(), /history/i);
+        assert.ok(inspectDataFiles(f.config).some(d => d.path === file && d.status !== "ok"));
+        assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 30_000 }), /history/i);
+        assert.ok(fs.existsSync(old.dir));
+        assert.throws(() => restoreDataDir(dest.config, dir), /history/i);
+        assert.equal(dest.open().load()?.fineSlots[0]?.dl.max, 49);
+      }
+    } finally { f.cleanup(); dest.cleanup(); }
+  });
+
   it("checks a same-size but mismatched history part before publishing or pruning a backup", async () => {
     const f = history();
     const target = history();
@@ -743,6 +807,39 @@ describe("maintenance of an encrypted history index", () => {
       restoreDataDir(target.config, old.dir);
       assert.equal(target.open().load()?.daySlots?.[0]?.dl.max, 32);
     } finally { f.cleanup(); target.cleanup(); }
+  });
+
+  it("refuses readable archives with damaged sections before retention, restore and rekey", async () => {
+    const source = history(), dest = history();
+    try {
+      const file = source.config.yearReportsFile;
+      const archive = new YearArchive({ filePath: file, cipher: source.cipher, compression: gzipTimeSeries });
+      archive.load();
+      const timeseries = new TimeSeriesRingBuffer();
+      const at = Date.now();
+      timeseries.journal.topology({ ...driverTopologySnapshot([]), capturedAtMs: at });
+      const ref = await archive.capture({ timeseries, getCachedTelemetry: () => null }, at);
+      const old = backupDataDir(source.config, { now: () => 10_000 });
+      restoreDataDir(dest.config, old.dir);
+      const good = fs.readFileSync(dest.config.yearReportsFile);
+      const report = archive.get(ref.id)!;
+      const next = { ...source.config, dataEncryptionKey: "after_rotation" };
+      let now = 20_000;
+      for (const invalid of [{ devices: {} }, { traffic: {} }, { devices: { ...report.devices, top: [null] } },
+        { coverage: null }, { coverage: { devices: {} } }, { cells: {} }, { router: { sensors: [null] } }]) {
+        const gzip = await gzipTimeSeries.compress(JSON.stringify({ ...report, ...invalid }));
+        source.cipher.writeJsonFile(file, { version: 1, entries: [{ ...ref, gzip }] });
+        const before = fs.readFileSync(file);
+        assert.throws(() => backupDataDir(source.config, { keep: 1, now: () => now }), /report/i);
+        assert.ok(fs.existsSync(old.dir));
+        const raw = backupDataDir(source.config, { now: () => now });
+        now += 10_000;
+        assert.throws(() => restoreDataDir(dest.config, raw.dir), /report/i);
+        assert.deepEqual(fs.readFileSync(dest.config.yearReportsFile), good);
+        assert.throws(() => rekeyDataDir(next, source.config.dataEncryptionKey), /report/i);
+        assert.deepEqual(fs.readFileSync(file), before);
+      }
+    } finally { source.cleanup(); dest.cleanup(); }
   });
 
   it("validates the reports inside an encrypted archive before pruning or replacing anything", async () => {
@@ -868,6 +965,44 @@ describe("maintenance of an encrypted history index", () => {
           assert.deepEqual(fs.readFileSync(pending), candidate);
           assert.deepEqual(fs.readFileSync(f.config.stateFile), state);
         }
+      } finally { f.cleanup(); }
+    }
+  });
+
+  it("keeps the last complete backup across quarantine and the first flush of a replacement", async () => {
+    for (const reports of [true, false]) {
+      const f = history();
+      try {
+        const file = reports ? f.config.yearReportsFile : f.filePath;
+        const archive = () => new YearArchive({ filePath: file, cipher: f.cipher, compression: gzipTimeSeries });
+        f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1 });
+        if (reports) {
+          const a = archive();
+          a.load();
+          await a.capture({ timeseries: new TimeSeriesRingBuffer(), getCachedTelemetry: () => null });
+        } else await f.add(23);
+        const good = backupDataDir(f.config, { now: () => 10_000 });
+        fs.writeFileSync(file, "broken");
+        if (reports) archive().load();
+        else f.open().load();
+        assert.equal(fs.existsSync(file), false);
+        assert.equal(quarantinedSince(file, 0).length, 1);
+        const prune = () => backupDataDir(f.config, { keep: 1, now: () => 30_000 });
+        assert.throws(prune, /quarantin|unreadable/i);
+        const partial = backupDataDir(f.config, { now: () => 20_000 });
+        assert.deepEqual(partial.manifest.files.map(f => f.name), ["state.json"]);
+        if (reports) f.cipher.writeJsonFile(file, { version: 1, entries: [] });
+        else await f.open().saveSeries(new TimeSeriesRingBuffer());
+        assert.throws(prune, /quarantin|unreadable/i);
+        assert.equal(fs.existsSync(good.dir), true);
+        restoreDataDir(f.config, good.dir);
+        if (reports) {
+          const a = archive();
+          a.load();
+          assert.equal(a.list().length, 1);
+        } else assert.equal(f.open().load()?.fineSlots[0]?.dl.max, 23);
+        fs.renameSync(path.join(f.dataDir, quarantinedSince(file, 0)[0]!), path.join(f.dir, "isolated"));
+        assert.equal(prune().pruned.length, 2);
       } finally { f.cleanup(); }
     }
   });

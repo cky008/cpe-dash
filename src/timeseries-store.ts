@@ -1,10 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat, reportStorageWriteFailure } from "./encrypted-file.ts";
-import { validPeriod } from "./history-journal.ts";
+import { validPeriod } from "./history-validation.ts";
 import { JOURNAL_SHARD, JOURNAL_LIMIT, periodKey, type JournalBlock, type JournalTier, type HistoryDay } from "./history-period.ts";
 import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryCategory, type HistoryTier } from "./history-retention.ts";
-import { TimeSeriesRingBuffer, validLegacySeries, type HistoryBlock, type SerializedTimeSeriesSnapshot, type TimeSeriesSlotRecord } from "./timeseries.ts";
+import { TimeSeriesRingBuffer, validLegacySeries, validStoredSlot, type HistoryBlock, type SerializedTimeSeriesSnapshot, type TimeSeriesSlotRecord } from "./timeseries.ts";
 
 export const TIMESERIES_FORMAT = 2;
 export const HISTORY_PART_VERSION = 1;
@@ -133,11 +133,11 @@ export function readHistoryPart(file: string, p: HistoryPart, cipher: StorageCip
   const labels = new Set<string>();
   for (const r of rows) {
     if (isJournal(p.tier)) {
-      if (!("date" in r) || !validPeriod(r)) throw invalid();
+      if (!r || typeof r !== "object" || !("date" in r) || !validPeriod(r)) throw invalid();
       const key = periodKey(r.epochMs, r.date, r.hour);
       if (labels.has(key)) throw invalid();
       labels.add(key);
-    } else if (r?.epochMs === previous) throw invalid();
+    } else if (!r || typeof r !== "object" || !("sampleCount" in r) || !validStoredSlot(r) || r.epochMs === previous) throw invalid();
     if (!Number.isSafeInteger(r?.epochMs) || r.epochMs % step || r.epochMs < previous || r.epochMs < p.start || r.epochMs >= p.start + size) throw invalid();
     previous = r.epochMs;
   }

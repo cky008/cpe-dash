@@ -1,4 +1,5 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
+import { validPeriod } from "./history-validation.ts";
 import { HistoryJournal } from "./history-journal.ts";
 import type { JournalSnapshot } from "./history-period.ts";
 import { measuredTraffic } from "./traffic-measurements.ts";
@@ -245,6 +246,23 @@ function erase(row: TimeSeriesSlotRecord, categories: readonly HistoryCategory[]
   }
 }
 
+/** A stored row is complete. Empty accumulators use JSON null for the
+ * non-finite sentinels. An incomplete nonempty channel would be lost by cleanSlot. */
+export function validStoredSlot(row: TimeSeriesSlotRecord): boolean {
+  if (!row || !Number.isSafeInteger(row.epochMs) || row.epochMs <= 0 ||
+    !Number.isSafeInteger(row.sampleCount) || row.sampleCount <= 0) return false;
+  for (const group of Object.values(channels)) {
+    for (const key of group) {
+      const a = row[key];
+      if (!a || !Number.isSafeInteger(a.count) || a.count < 0 || a.count > row.sampleCount || !Number.isFinite(a.sum)) return false;
+      if (a.count === 0) {
+        if (a.sum !== 0 || !((a.min === null && a.max === null) || (a.min === Infinity && a.max === -Infinity))) return false;
+      } else if (!Number.isFinite(a.min) || !Number.isFinite(a.max) || a.min > a.max) return false;
+    }
+  }
+  return !!hasReadings(row);
+}
+
 function cleanSlot(raw: TimeSeriesSlotRecord, step: number, latest: number): TimeSeriesSlotRecord | null {
   if (!raw || !Number.isSafeInteger(raw.epochMs) || raw.epochMs <= 0 || raw.epochMs > latest ||
     !Number.isSafeInteger(raw.sampleCount) || raw.sampleCount <= 0) return null;
@@ -268,9 +286,10 @@ export function validLegacySeries(raw: unknown): boolean {
   const snapshot = raw as Partial<SerializedTimeSeriesSnapshot> | null;
   if (snapshot?.schemaVersion !== 1 || !Array.isArray(snapshot.fineSlots) || !Array.isArray(snapshot.coarseSlots)) return false;
   if (snapshot.policy) readHistoryPolicy(snapshot.policy);
-  return ([["fine", snapshot.fineSlots], ["minute", snapshot.coarseSlots], ["hour", snapshot.hourSlots],
-    ["day", snapshot.daySlots]] as const).every(([tier, slots]) => slots === undefined ||
-      (Array.isArray(slots) && slots.every(row => cleanSlot(row, HISTORY_STEP[tier], Number.MAX_SAFE_INTEGER) !== null)));
+  if (snapshot.journal !== undefined && ![snapshot.journal?.usageHour, snapshot.journal?.usageDay].every(rows =>
+    Array.isArray(rows) && rows.every(validPeriod))) return false;
+  return [snapshot.fineSlots, snapshot.coarseSlots, snapshot.hourSlots, snapshot.daySlots].every(slots =>
+    slots === undefined || (Array.isArray(slots) && slots.every(validStoredSlot)));
 }
 
 /**
