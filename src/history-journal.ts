@@ -352,8 +352,13 @@ export class HistoryJournal {
     const cells = cellsOf(day);
     cells.scanned = true;
     for (const cell of [...s.lteNeighbors, ...s.nrNeighbors]) {
-      const token = cellToken(cell.band, cell.arfcn, cell.pci);
-      if (!token || cells.neighbors.includes(token)) continue;
+      const token = cellToken(cell.band, cell.arfcn, cell.pci, cell.rat);
+      if (!token) {
+        cells.unidentifiedNeighbors = true;
+        cells.truncated = true;
+        continue;
+      }
+      if (cells.neighbors.includes(token)) continue;
       if (cells.neighbors.length < 256) cells.neighbors.push(token);
       else cells.truncated = true;
     }
@@ -543,6 +548,8 @@ export class HistoryJournal {
       else day.truncated = true;
     }
     if (c.signal) recordCarriers(day, s);
+    if (c.cells && !now.cells && s.rf.ratCode !== "NONE" &&
+      (s.rf.caComponentCount > 1 || s.rf.lteScc.length || s.rf.nrScc.length)) cellsOf(day).truncated = true;
     if (now.cells) {
       const entries = cellsOf(day);
       const combo = entries.combinations.find(v => v.key === now.cells);

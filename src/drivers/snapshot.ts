@@ -93,6 +93,7 @@ export function driverRfSnapshot(t: DriverTelemetry): RfSignalSnapshot {
     operatorName: t.operatorName ?? "",
     plmnNumeric: t.plmn ?? "",
     ratCode: t.mode ?? "",
+    ...(t.mode === null ? { modeUnreported: true as const } : {}),
     caBannerRaw: components.map((c) => `${c.bandwidthMhz}MHz@${c.arfcn}(${c.band})`).join(" + "),
     caCarriers: components,
     caActive: componentCount > 1,

@@ -40,7 +40,9 @@ async function main(): Promise<void> {
   const telemetry = client.getTelemetry();
   const servingBand = getXmlTag(raw.signalXml, "bandInfo") ?? "--";
   const servingPci = getXmlTag(raw.signalXml, "pci") ?? "--";
-  const { lteNeighbors, nrNeighbors } = parseNeighborCellsXml(raw.nbrXml);
+  const scan = parseNeighborCellsXml(raw.nbrXml);
+  if (!scan) throw new Error("The router did not return a readable neighbour list");
+  const { lteNeighbors, nrNeighbors } = scan;
 
   console.log(`Ephemeral Session Hold Time : ${telemetry.lastSessionHoldMs} ms (logged out in finally)`);
   console.log(`Serving Primary Cell        : Band=${servingBand}, PCI=${servingPci}`);

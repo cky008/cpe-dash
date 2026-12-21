@@ -124,6 +124,7 @@ export interface HistoryDay extends HistoryPeriod {
     neighbors: string[];
     switches: number;
     scanned?: true;
+    unidentifiedNeighbors?: true;
     compared?: true;
     truncated?: true;
   };
@@ -204,7 +205,7 @@ export function track(prev: Extremes | undefined, value: number, time: number): 
 
 export function measuredMode(rf: RfSignalSnapshot): MeasuredMode | null {
   // Some modems leave the last serving band in the no-service response.
-  if (rf.ratCode === "NONE") return null;
+  if (rf.ratCode === "NONE" || rf.modeUnreported) return null;
   if (rf.ratCode === "SA" || rf.ratCode === "NSA" || rf.ratCode === "LTE" || rf.ratCode === "WCDMA") return rf.ratCode;
   // Numeric RATs alone do not distinguish standalone NR from an LTE anchor plus NR.
   // A carrier remains evidence of the link when the modem omits its power reading.
@@ -224,23 +225,42 @@ export function mediumOf(host: TerminalHostEntry): Medium {
   return "other";
 }
 
-export function cellToken(band: string, arfcn: number | null, pci: number | null): string | null {
-  const name = band.trim().toUpperCase();
-  if (!/^[BN]\d{1,3}$/.test(name) || arfcn === null || !Number.isSafeInteger(arfcn) || arfcn < 0 || arfcn > 3279165 ||
+/** HiLink can report the same band as e.g. 78, n78 or N78. Only infer the prefix from a known radio. */
+function cellBand(band: string, rat?: "LTE" | "NR"): string | null {
+  const match = /^([BN]?)(\d{1,3})$/.exec(band.trim().toUpperCase());
+  if (!match || !Number(match[2])) return null;
+  const expected = rat === "NR" ? "N" : rat === "LTE" ? "B" : null;
+  if (expected && match[1] && match[1] !== expected) return null;
+  const prefix = match[1] || expected;
+  return prefix ? prefix + Number(match[2]) : null;
+}
+
+export function cellToken(band: string, arfcn: number | null, pci: number | null, rat?: "LTE" | "NR"): string | null {
+  const name = cellBand(band, rat);
+  if (!name || arfcn === null || !Number.isSafeInteger(arfcn) || arfcn < 0 || arfcn > 3279165 ||
     pci === null || !Number.isSafeInteger(pci) || pci < 0 || pci > (name.startsWith("B") ? 503 : 1007)) return null;
   return `${name}@${arfcn}#${pci}`;
 }
 
 export function combinationOf(rf: RfSignalSnapshot): string | null {
   if (rf.ratCode === "NONE") return null;
-  const band = rf.pccBand.trim().toUpperCase();
+  const band = cellBand(rf.pccBand) ?? cellBand(rf.pccBand,
+    rf.ratCode === "SA" ? "NR" : rf.ratCode === "LTE" || rf.ratCode === "NSA" ? "LTE" : undefined);
+  if (!band) return null;
   const nr = band.startsWith("N");
   const raw = nr ? rf.nrArfcnRaw : rf.earfcnRaw;
-  const channel = rf.caCarriers.find(c => c.band.trim().toUpperCase() === band)?.arfcn ?? Number(/(?:^|DL:\s*)(\d{1,7})\b/i.exec(raw)?.[1]);
+  const channel = rf.caCarriers.find(c => cellBand(c.band, c.rat) === band)?.arfcn ?? Number(/(?:^|DL:\s*)(\d{1,7})\b/i.exec(raw)?.[1]);
   const primary = cellToken(band, channel, rf.pci);
   if (!primary) return null;
-  const others = [...rf.lteScc, ...rf.nrScc].map(c => cellToken(c.band, c.arfcn, c.pci)).filter((v): v is string => !!v && v !== primary);
-  return [primary, ...new Set(others.sort().slice(0, 7))].join(" + ");
+  const others = new Set<string>();
+  for (const cell of [...rf.lteScc, ...rf.nrScc]) {
+    const key = cellToken(cell.band, cell.arfcn, cell.pci, cell.rat);
+    if (!key) return null;
+    if (key !== primary) others.add(key);
+  }
+  // An incomplete secondary list must not look like a handover to the primary alone.
+  if (others.size + 1 < rf.caComponentCount || others.size > 7) return null;
+  return [primary, ...[...others].sort()].join(" + ");
 }
 
 const combined = (x: bigint | null, y: bigint | null) => x !== null && y !== null ? x + y : null;

@@ -15,6 +15,7 @@ import type {
   TerminalHostEntry,
   TopologySummary,
 } from "../../cpe-domain.ts";
+import { readTableXml, singleField } from "./table-xml.ts";
 import { getXmlBlocks, getXmlTag } from "./xml.ts";
 
 export interface TrafficSnapshot {
@@ -238,11 +239,15 @@ function parseNbrCsvRows(csv: string | null | undefined, rat: "LTE" | "NR"): Nei
 export function parseNeighborCellsXml(xml: string): {
   lteNeighbors: NeighborCellEntry[];
   nrNeighbors: NeighborCellEntry[];
-} {
-  return {
-    lteNeighbors: parseNbrCsvRows(getXmlTag(xml, "nbrcell_ltelist"), "LTE"),
-    nrNeighbors: parseNbrCsvRows(getXmlTag(xml, "nbrcell_nrlist"), "NR"),
-  };
+} | null {
+  const root = readTableXml(xml);
+  const lte = singleField(root, "nbrcell_ltelist"), nr = singleField(root, "nbrcell_nrlist");
+  if (lte === null || nr === null || (lte === undefined && nr === undefined)) return null;
+  const lteNeighbors = parseNbrCsvRows(lte, "LTE"), nrNeighbors = parseNbrCsvRows(nr, "NR");
+  // An explicitly empty list is an observation. A nonempty reply we could
+  // not parse would incorrectly record a zero and replace the last scan.
+  if ((lte && !lteNeighbors.length) || (nr && !nrNeighbors.length)) return null;
+  return { lteNeighbors, nrNeighbors };
 }
 
 /** Some NSA modems repeat the LTE downlink in nrearfcn. A single distinct NR carrier can supply the missing channel. */
@@ -563,15 +568,21 @@ function hostFromRecord(rec: Record<string, unknown>, idx: number, sanitize: boo
   };
 }
 
-/** `system/HostInfo` on a model nobody verified: `null` unless the answer is a JSON list. */
+/** Only a genuine empty list means no devices. Ignore unrecognised rows alongside usable hosts. */
 export function parseHostInfoJsonList(rawJson: string): TerminalHostEntry[] | null {
   if (!rawJson || rawJson.length > MAX_JSON_LEN) return null;
   try {
-    if (!Array.isArray(JSON.parse(rawJson))) return null;
+    const items: unknown = JSON.parse(rawJson);
+    if (!Array.isArray(items)) return null;
+    const hosts: TerminalHostEntry[] = [];
+    for (const row of items) {
+      if (!row || typeof row !== "object" || Array.isArray(row) || !HOST_XML_FIELDS.some(key => Object.hasOwn(row, key))) continue;
+      hosts.push(hostFromRecord(row as Record<string, unknown>, hosts.length + 1, false));
+    }
+    return !items.length || hosts.length ? hosts : null;
   } catch {
     return null;
   }
-  return parseHostInfoJson(rawJson, { sanitize: false });
 }
 
 /** Host fields read from the XML lists, by their `system/HostInfo` names (tags match whatever their case). */

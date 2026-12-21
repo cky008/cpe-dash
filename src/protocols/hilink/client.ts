@@ -22,7 +22,7 @@ import type { ApiErrorTally, LoginScheme, TokenFlow } from "../../device-profile
 import { readBoundedResponseText } from "../../http-body.ts";
 import type { CpeLoginState, EncryptionType } from "../../types.ts";
 import { type SessionAttempt, type SessionAttemptContext, SessionClient, type SessionPrecheck, type SessionProtocol } from "../../session-client.ts";
-import { CpeApiError, CpeEncryptionUnavailableError, CpeSessionClosedError, CpeTransportError, LOGIN_UNCONFIRMED_CODE, LoginMethodError } from "../../session-errors.ts";
+import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, CpeSessionClosedError, CpeTransportError, LOGIN_UNCONFIRMED_CODE, LoginMethodError } from "../../session-errors.ts";
 import { MAX_XML_BYTES, buildXmlRequest, getXmlTag, parseXmlError } from "./xml.ts";
 
 
@@ -328,6 +328,9 @@ export class EphemeralCpeSession {
       if (!foreign) this.#onApiError?.("GET", apiPath, err.code);
       throw new CpeApiError(err.code, apiPath, err);
     }
+    // Preserve HiLink error codes above, even on a failing HTTP status.
+    // A proxy's error response must not be used as live data.
+    if (!foreign && !res.ok) throw new CpeAnswerFormatError(`Unexpected router GET status ${res.status}`);
     return text;
   }
 

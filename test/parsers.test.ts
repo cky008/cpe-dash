@@ -211,6 +211,7 @@ describe("Neighbor Cell, Dual-Period Traffic & Terminal Topology Parsers", () =>
       <nbrcell_nrlist>650000,N78,211,-93dBm,-10dB,-70dBm,8dB;</nbrcell_nrlist>
     </response>`;
     const parsed = parseNeighborCellsXml(nbrXml);
+    assert.ok(parsed);
     assert.equal(parsed.lteNeighbors.length, 2);
     assert.equal(parsed.nrNeighbors.length, 1);
     assert.deepEqual(parsed.lteNeighbors[0], {

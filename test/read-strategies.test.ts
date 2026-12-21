@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { CpeApiError } from "../src/session-errors.ts";
+import { CpeAnswerFormatError, CpeApiError } from "../src/session-errors.ts";
 import { DeviceAccess, isReadRecord } from "../src/device-access.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { parseHostInfoJsonList, parseHostListXml } from "../src/protocols/hilink/parsers.ts";
@@ -367,6 +367,50 @@ describe("read strategies on models nobody verified", () => {
       await fx.cleanup();
     }
   });
+
+  const emptyScan = "<response><nbrcell_ltelist /><nbrcell_nrlist></nbrcell_nrlist></response>";
+  for (const [label, status, hosts, cells] of [
+    ["HTTP error page", 503, "<html>offline</html>", "<html>offline</html>"],
+    ["HTTP failure with an empty list", 503, "[]", emptyScan],
+    ["unrelated answer", 200, "{}", "<response><result>OK</result></response>"],
+    ["malformed records", 200, "[null,{}]", "<response><nbrcell_nrlist>busy</nbrcell_nrlist></response>"],
+    ["truncated reply", 200, "[", "<response><nbrcell_ltelist></nbrcell_ltelist>"],
+    ["login page", 200, "<html>login</html>", "<html>login</html>"],
+  ] as const) {
+    it(`does not record ${label} as zero devices or neighbours on H168-383`, async () => {
+      const cpe = createStrictCpe();
+      let valid = false;
+      const fx = readFixture({ password: cpe.password, fetchImpl: async (input, init) => {
+        const path = new URL(input instanceof Request ? input.url : input).pathname;
+        if (path === "/api/system/HostInfo") return new Response(valid ? "[]" : hosts, { status: valid ? 200 : status });
+        if (path === "/api/device/nbrcellinfo") return new Response(valid ? emptyScan : cells, { status: valid ? 200 : status });
+        return await cpe.fetchImpl(input, init);
+      } });
+      try {
+        const { monitor } = fx.core;
+        await monitor.refreshTelemetry();
+        const checkInvalid = async () => {
+          await assert.rejects(monitor.refreshNeighbors(), CpeAnswerFormatError);
+          await assert.rejects(monitor.refreshTopology(), CpeAnswerFormatError);
+        };
+        await checkInvalid();
+        const categories = () => monitor.timeseries.journal.days(Date.now()).map(day => [day.devices, day.cells?.scanned]);
+        assert.ok(categories().every(([devices, scan]) => !devices && !scan));
+        valid = true;
+        const neighbors = await monitor.refreshNeighbors(), topology = await monitor.refreshTopology();
+        assert.equal(neighbors?.totalCount, 0);
+        assert.deepEqual(topology?.hosts, []);
+        const recorded = structuredClone(categories());
+        assert.ok(recorded.some(([devices]) => devices));
+        assert.ok(recorded.some(([, scan]) => scan));
+        valid = false;
+        await checkInvalid();
+        assert.deepEqual(categories(), recorded);
+        assert.deepEqual(monitor.getCachedNeighbors(), neighbors);
+        assert.deepEqual(monitor.getCachedTopology(), topology);
+      } finally { await fx.cleanup(); }
+    });
+  }
 
   it("leaves the H168-383 on its verified reads: an error still fails the read and nothing is recorded", async () => {
     const cpe = createStrictCpe({ fault: (p) => (p === "/api/device/nbrcellinfo" ? { cpeError: "100002" } : undefined) });

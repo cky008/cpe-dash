@@ -187,7 +187,7 @@ export function yearPage(
       d?.top.length ? group(t("top"), ...d.top.map((v, i) =>
         row(`#${i + 1} ${reveal && v.name ? v.name : ""}`, duration(v.onlineMs),
           `${t("seen", { day: new Date(v.first).toLocaleDateString(locale) })} · ${t("coverage", { count: v.days })}`))) : null),
-      area("cells", "cells", c?.truncated && info(t("limited")),
+      area("cells", "cells", c?.truncated && info(t("limitedCells")),
         c && grid(stat(t("cells"), c.distinct), stat(t("switches"), c.switches), stat(t("adjacent"), c.neighbors)),
         ...c?.top.map((v, i) => row(`#${i + 1} ${reveal ? v.key : ""}`, duration(v.ms), t("samples", { count: v.samples }))) ?? []));
   }

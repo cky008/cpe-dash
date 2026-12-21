@@ -79,6 +79,8 @@ export interface RfSignalSnapshot {
   operatorName: string;
   plmnNumeric: string;
   ratCode: string;
+  /** A driver can report one radio's signal without knowing the serving mode. */
+  modeUnreported?: true;
   caBannerRaw: string;
   caCarriers: CaBannerComponent[];
   caActive: boolean;

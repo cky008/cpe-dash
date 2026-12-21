@@ -3,13 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
-import { parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
+import { parseNeighborCellsXml, parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
-import { parseDecoTelemetry } from "../src/drivers/tplink/deco.ts";
 import { parseZwrtTelemetry } from "../src/drivers/zte/zwrt.ts";
-import { parseDecoHosts } from "../src/drivers/tplink/deco.ts";
+import { parseDecoHosts, parseDecoTelemetry } from "../src/drivers/tplink/deco.ts";
 import { parseDlinkTelemetry } from "../src/drivers/dlink/parts.ts";
-import { parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
+import { parseFiberhomeProTelemetry, parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
 import { CounterRates, driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -76,6 +75,41 @@ describe("calendar history from observed samples", () => {
       assert.deepEqual([usage?.bytes, usage?.measuredMs], [5000, 5000]);
       assert.equal(usage?.down, source === "day" ? null : 2000, "use one counter family");
     }
+  });
+
+  for (const [missing, count] of [["none", 2], ["some", 2], ["all", null]] as const) {
+    it(`normalizes numeric HiLink neighbour bands with ${missing} identities missing`, () => {
+      const ring = new TimeSeriesRingBuffer();
+      const push = (lte: string, nr: string) => {
+        const parsed = parseNeighborCellsXml(`<response><nbrcell_ltelist>${lte}</nbrcell_ltelist><nbrcell_nrlist>${nr}</nbrcell_nrlist></response>`);
+        assert.ok(parsed);
+        ring.journal.neighbors({ capturedAtMs: T, capturedAtIso: new Date(T).toISOString(),
+          ...parsed, totalCount: parsed.lteNeighbors.length + parsed.nrNeighbors.length });
+      };
+      if (missing !== "none") push("300,1,--,-83,-8,-65,11;", "650000,--,211,-91,-9,-70,8;");
+      if (missing !== "all") push("300,1,142,-83,-8,-65,11;", "650000,78,211,-91,-9,-70,8;");
+      const read = () => buildYearReport({ days: ring.journal.days(T), hours: [], now: T, policy: ring.policy, since: null, current: null }).cells;
+      assert.deepEqual([read()?.neighbors, read()?.truncated], [count, missing !== "none"]);
+      push("300,b1,142,-83,-8,-65,11;", "650000,N78,211,-91,-9,-70,8;");
+      assert.equal(read()?.neighbors, 2);
+      assert.deepEqual(ring.journal.days(T)[0]?.cells?.neighbors, ["B1@300#142", "N78@650000#211"]);
+    });
+  }
+
+  it("recognizes secondary cells across HiLink numeric and prefixed band notation", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const now = T + 10_000;
+    for (const [n, band, pci] of [[0, "N78", 211], [1, "78", 211], [2, "78", 142]] as const) {
+      const row = sample(T + n * 5000);
+      row.rf = parseRfSignalSnapshot({
+        signalXml: "<response><bandInfo>B1</bandInfo><pci>111</pci><earfcn>DL:300</earfcn></response>",
+        secCellXml: `<response><nrseccell_list>650000,${band},100MHz,${pci},-91,-9,-70,8;</nrseccell_list></response>`,
+      });
+      ring.recordTelemetry(row);
+    }
+    const report = buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null });
+    assert.deepEqual(report.cells?.top.map(c => [c.key, c.samples]), [["B1@300#111 + N78@650000#211", 2], ["B1@300#111 + N78@650000#142", 1]]);
+    assert.equal(report.cells?.switches, 1);
   });
 
   it("records whether an empty neighbour scan or a comparison between cells actually took place", () => {
@@ -780,6 +814,52 @@ describe("calendar history from observed samples", () => {
         assert.equal(c?.roamingMs, expected);
         assert.equal(c?.onlineMs, connected ? 5000 : undefined);
       }
+    });
+  }
+
+  for (const [field, rat] of [["SSB_RSRP", "NR"], ["RSRP", "LTE"]] as const) {
+    it(`keeps a FiberHome Pro ${rat} reading and usage without inferring the operating mode or carrier count`, () => {
+      const ring = new TimeSeriesRingBuffer();
+      const now = T + 5000;
+      for (const [at, rx] of [[T, "100"], [now, "5100"]] as const) {
+        ring.recordTelemetry(driverTelemetrySnapshot(parseFiberhomeProTelemetry({
+          [field]: "-79", BAND: rat === "NR" ? "78" : "1", MonthRxBytes: rx, MonthTxBytes: "500",
+        }), at));
+      }
+      const days = ring.journal.days(now), hours = ring.journal.hours(now);
+      for (const period of [days[0], hours[0]]) {
+        assert.equal(period?.traffic?.bytes, 5000);
+        assert.equal(period?.traffic?.byRat, undefined);
+        assert.equal(period?.signal?.modeMs, undefined);
+        assert.equal(period?.signal?.carrierMs, undefined);
+      }
+      const report = buildYearReport({ days, hours, now, policy: ring.policy, since: null, current: null });
+      assert.deepEqual(report.signal?.modeMs, {});
+      assert.deepEqual(report.signal?.carrierMs, {});
+      assert.deepEqual(days[0]?.carriers?.map(c => [c.name, c.rsrp?.count]), [[rat, 2]]);
+    });
+  }
+
+  for (const gap of ["PCI", "reading", "single"] as const) {
+    it(`distinguishes a missing secondary cell from an actual switch to one carrier (${gap})`, () => {
+      const ring = new TimeSeriesRingBuffer();
+      const now = T + 10_000;
+      const single = gap === "single";
+      for (const n of [0, 1, 2]) {
+        const row = sample(T + n * 5000);
+        const band = n === 1 && single ? "" : " + 100MHz@650000(N78)";
+        row.rf = parseRfSignalSnapshot({
+          signalXml: `<response><bandInfo>B1</bandInfo><pci>142</pci><earfcn>DL:300</earfcn><band>20MHz@300(B1)${band}</band><rsrp>-87dBm</rsrp></response>`,
+          secCellXml: n === 1 && gap !== "PCI" ? "" :
+            `<response><nrseccell_list>650000,N78,100MHz,${n === 1 ? "--" : "211"},-93dBm,-10dB,-70dBm,8dB;</nrseccell_list></response>`,
+        });
+        ring.recordTelemetry(row);
+      }
+      const report = buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null });
+      assert.equal(report.cells?.distinct, single ? 2 : 1);
+      assert.equal(report.cells?.switches, single ? 2 : null);
+      assert.equal(report.cells?.truncated, !single);
+      assert.equal(report.cells?.top.reduce((sum, row) => sum + row.ms, 0), single ? 10000 : 0);
     });
   }
 

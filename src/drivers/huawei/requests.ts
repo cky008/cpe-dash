@@ -25,7 +25,6 @@ import {
 } from "../../cpe-domain.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import {
-  parseHostInfoJson,
   parseHostInfoJsonList,
   parseHostListXml,
   parseNeighborCellsXml,
@@ -446,7 +445,9 @@ export async function scanNeighborCells(
   session: EphemeralCpeSession
 ): Promise<NeighborScanSnapshot> {
   const xml = await session.get("/api/device/nbrcellinfo");
-  const { lteNeighbors, nrNeighbors } = parseNeighborCellsXml(xml);
+  const scan = parseNeighborCellsXml(xml);
+  if (!scan) throw new CpeAnswerFormatError("Unexpected neighbour list from /api/device/nbrcellinfo");
+  const { lteNeighbors, nrNeighbors } = scan;
   const nowMs = Date.now();
   return {
     capturedAtIso: new Date(nowMs).toISOString(),
@@ -466,7 +467,9 @@ export async function fetchTerminalTopology(session: EphemeralCpeSession, option
     session.get("/api/system/HostInfo"),
     optionalGet(session, "/api/system/topology"),
   ]);
-  return topologySnapshot(parseHostInfoJson(hostInfoJson, { sanitize: false }), summarizeTopologyJson(topologyJson));
+  const hosts = parseHostInfoJsonList(hostInfoJson);
+  if (!hosts) throw new CpeAnswerFormatError("Unexpected device list from /api/system/HostInfo");
+  return topologySnapshot(hosts, summarizeTopologyJson(topologyJson));
 }
 
 /**

@@ -47,7 +47,7 @@ export function validPeriod(row: HistoryDay): boolean {
     !count(devices.sum))) return false;
   if (router !== undefined && (!record(router) || ![router.temperature, router.cpu, router.memory, router.battery].every(metric) ||
     !optional(router.uptimeSec, value) || !optional(router.observedMs, value))) return false;
-  if (cells !== undefined && (!record(cells) || !count(cells.switches) || ![cells.scanned, cells.compared, cells.truncated].every(flag) ||
+  if (cells !== undefined && (!record(cells) || !count(cells.switches) || ![cells.scanned, cells.unidentifiedNeighbors, cells.compared, cells.truncated].every(flag) ||
     !Array.isArray(cells.combinations) || !limited(cells.combinations, 64, c =>
       record(c) && typeof c.key === "string" && count(c.samples) && value(c.ms)) ||
     !Array.isArray(cells.neighbors) || !limited(cells.neighbors, 256, n => typeof n === "string"))) return false;
