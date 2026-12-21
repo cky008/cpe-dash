@@ -402,7 +402,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       lte: serving.lte,
       nr: serving.nr,
       carriers,
-      wan: await this.#wanStatus(serving.mode !== "NONE"),
+      wan: await this.#wanStatus(serving.mode !== "NONE" ? true : serving.noService ? false : null),
       traffic: counter && counterCmd ? counterTraffic(counter, counterCmd.command) : null,
       temperatureC: temp,
       signalBars: null,
@@ -469,7 +469,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       lte: cc.lte,
       nr: cc.nr,
       carriers,
-      wan: await this.#wanStatus(cc.mode !== "NONE"),
+      wan: await this.#wanStatus(cc.mode !== "NONE" ? true : null),
       traffic: null,
       temperatureC: temp,
       signalBars: null,
@@ -827,7 +827,7 @@ export class OpenwrtSession implements DriverSessionHandle {
 
   /** Keep the radio-based fallback for old displays, but mark it so it
    * cannot establish that the WAN has recovered after a lock. */
-  async #wanStatus(serving: boolean): Promise<DriverTelemetry["wan"]> {
+  async #wanStatus(serving: boolean | null): Promise<DriverTelemetry["wan"]> {
     const connected = await this.#dataUp().catch(() => null);
     return { connected: connected ?? serving, ...(connected === null && serving ? { inferred: true } : {}),
       ipv4: null, ipv6: null, uptimeSec: null };

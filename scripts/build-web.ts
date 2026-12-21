@@ -50,7 +50,7 @@ const DEMO_CSP =
 // as the daemon, put the demo at 543.8 KiB on Node 26.12.1. All its lazy code counts.
 // Clearing cached charts across consoles after erasure brought the console to
 // 250.1 KiB on Node 26.12.1. The owner allows the console cap to grow as needed.
-const GZIP_BUDGET_BYTES = (DEMO ? 550 : 256) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 560 : 256) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

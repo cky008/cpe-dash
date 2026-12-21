@@ -32,6 +32,8 @@ export interface OpenwrtRouterOptions {
   cgmm?: string;
   /** `AT+QENG="servingcell"` answers `ERROR` (a module without Quectel's query). */
   qengError?: boolean;
+  /** Synthetic serving-cell reply for a missing or unrecognised radio reading. */
+  servingReply?: string;
   /** Commands (by prefix) the module answers `ERROR` to. */
   atErrors?: ReadonlyArray<string>;
   refuseCommand?: (cmd: string) => boolean;
@@ -236,6 +238,7 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
       const cmd = String(args["cmd"] ?? "");
       state.executedCommands.push(cmd);
       if (opts.refuseCommand?.(cmd) || opts.atErrors?.some((prefix) => cmd.startsWith(prefix))) return reply("ERROR\n");
+      if (opts.servingReply !== undefined && (cmd === 'AT+QENG="servingcell"' || cmd === "AT+GTCCINFO?")) return reply(opts.servingReply);
       const sms = smsAnswer(cmd);
       if (sms !== null) return reply(sms);
 

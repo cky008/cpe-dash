@@ -79,6 +79,8 @@ export function quectelLteSinr(rawVal: unknown): number | null {
 // --------------------------------------------------------------------------
 
 export interface QuectelServingCellParsed {
+  /** An explicit no-service state, distinct from a missing or unrecognised radio reply. */
+  noService?: true;
   mode: "SA" | "NSA" | "LTE" | "NONE";
   plmn: string | null;
   lte: DriverCell | null;
@@ -89,6 +91,7 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("+QENG:"));
   if (lines.length === 0) return { mode: "NONE", plmn: null, lte: null, nr: null };
 
+  let noService = false;
   let saLine: string[] | null = null;
   let lteLine: string[] | null = null;
   let nsaNrLine: string[] | null = null;
@@ -98,6 +101,7 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
     const fields = splitAtCsv(content);
     const tag = fields[0]?.toUpperCase();
     if (tag === "SERVINGCELL") {
+      if (fields[1] === "SEARCH" || fields[1] === "LIMSRV") noService = true;
       const subTag = fields[2]?.toUpperCase();
       if (subTag === "NR5G-SA") saLine = fields;
       else if (subTag === "LTE") lteLine = fields;
@@ -197,7 +201,7 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
     return { mode: "LTE", plmn, lte, nr: null };
   }
 
-  return { mode: "NONE", plmn: null, lte: null, nr: null };
+  return { mode: "NONE", plmn: null, lte: null, nr: null, ...(noService ? { noService: true } : {}) };
 }
 
 /**

@@ -162,18 +162,52 @@ function sameCells(expected: readonly CellPair[], reported: readonly CellPair[])
 }
 
 // Read-back evidence belongs to the lock state. Keep it out of write records and endpoint audits.
-type ConfiguredBands = NonNullable<PersistedLockState["bandReadback"]>;
-const bandSettings = new WeakMap<WriteCheck, ConfiguredBands>();
+const configuredLocks = new WeakMap<WriteCheck, DriverLockState>();
 
 function rememberConfiguredBands(check: WriteCheck, after: DriverLockState | null): void {
-  if (!after) return;
-  const { lteBands, nrBands, nrNsaBands, networkMode } = after;
-  bandSettings.set(check, { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode });
+  if (after) configuredLocks.set(check, after);
 }
 
 export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "bandReadback"> {
-  const saved = bandSettings.get(check);
-  return saved ? { bandReadback: saved } : {};
+  const saved = configuredLocks.get(check);
+  if (!saved) return {};
+  const { lteBands, nrBands, nrNsaBands, networkMode } = saved;
+  const cellFields: NonNullable<NonNullable<PersistedLockState["bandReadback"]>["cellFields"]> = {};
+  for (const key of ["lteCell", "nrCell"] as const) {
+    const cell = saved[key];
+    if (cell) cellFields[key] = cell.locked ? (["arfcn", "pci", "band", "scsKhz"] as const).filter(field => cell[field] != null) : [];
+  }
+  return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields } };
+}
+
+/** Band selection and cell locking can be independent. Carry only the exact
+ * previously requested target that the band command's own readback confirms. */
+export function cellStillLocked(check: WriteCheck, previous: PersistedLockState): boolean {
+  const target = previous.cellLock;
+  const after = configuredLocks.get(check);
+  if (previous.mode !== "cell_lock" || !target || !after) return false;
+  const cell = target.rat === "LTE" ? after.lteCell : after.nrCell;
+  if (!cell?.locked) return false;
+  if (target.pci === null) return cell.pci === null && cell.arfcn === target.arfcn && !cell.others?.length && sameTuning(target, cell);
+  return sameCells([target, ...(target.more ?? [])], [cell, ...(cell.others ?? [])]) === true;
+}
+
+/** Require only fields the driver previously reported. An explicit unlock is a
+ * real reading and goes through the normal comparison with the watched target. */
+export function missingLockReadback(lock: PersistedLockState, current: DriverLockState, preserveMode: boolean): boolean {
+  const saved = lock.bandReadback;
+  if (!saved) return false;
+  if (!preserveMode && saved.networkMode !== null && current.networkMode === null) return true;
+  for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
+    if (saved[key]?.length && !current[key]?.length) return true;
+  }
+  for (const key of ["lteCell", "nrCell"] as const) {
+    const fields = saved.cellFields?.[key];
+    if (!fields) continue;
+    const cell = current[key];
+    if (!cell || (cell.locked && fields.some(field => cell[field] == null))) return true;
+  }
+  return false;
 }
 
 function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolean {

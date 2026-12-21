@@ -388,7 +388,8 @@ export class WanSelfHeal {
     this.#bindChange(true);
     const appliedMs = Date.parse(change.lock.updatedAtIso);
     const at = Number.isFinite(appliedMs) ? appliedMs : this.#now();
-    const kind = change.cell ? ("cell" as const) : ("band" as const);
+    const retainedCell = change.widensOnly && change.lock.mode === "cell_lock" && this.#lockWatch?.kind === "cell";
+    const kind = change.cell || retainedCell ? ("cell" as const) : ("band" as const);
     // A watch still open from an earlier experimental lock: the WAN has not proved that lock, so what the
     // rollback puts back stays the setting from before it (read right after it, the new one would restore it)
     const open = this.#lockWatch !== null && this.#lockWatch.minWindowMs > 0 ? this.#lockWatch : null;

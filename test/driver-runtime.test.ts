@@ -518,6 +518,42 @@ describe("driver runtime: writes", () => {
     }
   });
 
+  for (const [field, query, replacement] of [
+    ["lteBand", 'AT+QNWPREFCFG="lte_band"', "7"],
+    ["nrBand", 'AT+QNWPREFCFG="nr5g_band"', "41"],
+    ["nsaBand", 'AT+QNWPREFCFG="nsa_nr5g_band"', "28"],
+    ["modePref", 'AT+QNWPREFCFG="mode_pref"', "LTE"],
+    ["lock4g", 'AT+QNWLOCK="common/4g"', "1,300,142"],
+    ["lock5g", 'AT+QNWLOCK="common/5g"', "211,650000,30,78"],
+  ] as const) {
+    it(`waits through a missing ${field} read and checks a manual change on the next rollback attempt`, async () => {
+      let missing = false;
+      const writes: string[] = [];
+      const fx = runtimeFixture({ refuseCommand: cmd => {
+        if (/^AT\+(?:QNWPREFCFG|QNWLOCK)="[^"]+",/.test(cmd)) writes.push(cmd);
+        return missing && cmd === query;
+      } });
+      try {
+        const { controls } = fx.core;
+        const isCell = field === "lock4g" || field === "lock5g";
+        const lock = field === "lock4g" ? await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 })
+          : field === "lock5g" ? await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 })
+          : await controls.lockBands({ lteBands: [3], nrBands: [78] });
+        writes.length = 0;
+        fx.state.serving = "none";
+        fx.state[field] = replacement;
+        const attempt = () => controls.rollBackLocks(lock.updatedAtIso, undefined, isCell ? "cell" : "band", () => true);
+        missing = true;
+        assert.deepEqual(await attempt(), { applied: false, skipped: "check_expired" });
+        assert.deepEqual(writes, []);
+        missing = false;
+        assert.deepEqual(await attempt(), { applied: false, skipped: "lock_changed" });
+        assert.deepEqual(writes, []);
+        assert.equal(fx.state[field], replacement);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("rechecks deliberate disconnection and fresh evidence before an internet-based rollback writes", async () => {
     const fx = runtimeFixture({ qmodem: true });
     try {
@@ -977,6 +1013,56 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   }
 
+  for (const restart of [false, true]) {
+    it(`preserves a confirmed cell and its scoped fallback when bands are widened${restart ? " across a restart" : ""}`, async () => {
+      const dir = tempDir("fengsui-cell-widen-");
+      let fx = runtimeFixture({ dir });
+      let clock = Date.now();
+      const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+        lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+      let heal = recovery();
+      try {
+        fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        heal.start();
+        const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+        const lock = await fx.core.controls.lockBands({ lteBands: "all", nrBands: "all" });
+        assert.equal(fx.state.lock4g, "1,1850,211");
+        assert.equal(lock.mode, "cell_lock");
+        assert.deepEqual(lock.cellLock, cell.cellLock);
+        assert.equal(fx.stateStore.getState().selfHealLockWatch?.kind, "cell");
+        const { lteBand, nrBand, nsaBand, lock4g } = fx.state;
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = runtimeFixture({ dir });
+          Object.assign(fx.state, { lteBand, nrBand, nsaBand, lock4g });
+          heal = recovery();
+          heal.start();
+        }
+        fx.state.serving = "none";
+        const snap = await fx.core.monitor.refreshTelemetry();
+        assert.ok(snap);
+        clock = Date.parse(lock.updatedAtIso) + 3 * 60_000;
+        await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        assert.equal(fx.state.lock4g, "0");
+        assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand], [lteBand, nrBand, nsaBand]);
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  it("does not adopt a cell the owner replaced outside FengSui while widening bands", async () => {
+    const fx = runtimeFixture();
+    try {
+      const net = safetyNet(fx);
+      await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+      fx.state.lock4g = "1,300,142";
+      const all = await fx.core.controls.lockBands({ lteBands: "all", nrBands: "all" });
+      assert.equal(all.cellLock, null);
+      await net.downAfter(all, 3);
+      assert.equal(fx.state.lock4g, "1,300,142");
+    } finally { await fx.cleanup(); }
+  });
+
   it("never adopts an existing lock as a second target from this watch", async () => {
     const fx = runtimeFixture();
     try {
@@ -1323,8 +1409,9 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
   for (const brand of ["quectel", "fibocom"] as const) {
     for (const change of ["band", "spacing"] as const) {
       it(`preserves a later NR ${change} edit on ${brand} with the same channel and PCI`, async () => {
-        const fx = runtimeFixture(brand === "fibocom" ? { brand, ati: "Fibocom Wireless Inc.\nFM160-EAU\n\nOK\n" } : { brand });
+        const fx = runtimeFixture(brand === "fibocom" ? { brand, qmodem: true, ati: "Fibocom Wireless Inc.\nFM160-EAU\n\nOK\n" } : { brand });
         try {
+          fx.state.dial.up = false;
           const net = safetyNet(fx);
           const lock = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
           const field = brand === "fibocom" ? "fibocomCellLock" : "lock5g";
@@ -1390,6 +1477,52 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
   }
 
   for (const brand of ["quectel", "fibocom"] as const) {
+    it(`does not mistake an empty or unrecognised ${brand} radio reply for a reported WAN outage`, async () => {
+      for (const servingReply of ["", "OK\n", "unrecognised\nOK\n"]) {
+        const fx = runtimeFixture({ brand, servingReply });
+        let clock = Date.now();
+        const { scheduler, monitor, controls } = fx.core;
+        const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+          now: () => clock, log: () => undefined, lockProbeEnabled: () => false, lockProbeFetch: async () => assert.fail("disabled") });
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        try {
+          const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+          const snap = await monitor.refreshTelemetry();
+          assert.ok(snap);
+          assert.equal(snap.device.connectionStatus, "");
+          clock = Date.parse(lock.updatedAtIso) + 180_000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          assert.deepEqual(await controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true), { applied: false, skipped: "check_expired" });
+          assert.deepEqual(fx.applied.map(e => e.action), ["lock_cell"]);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      }
+    });
+
+    it(`accepts fresh host evidence or QModem No with no ${brand} radio reading`, async () => {
+      for (const qmodem of [false, true]) {
+        const fx = runtimeFixture({ brand, qmodem, servingReply: "OK\n" });
+        let clock = Date.now(), probes = 0;
+        const { scheduler, monitor, controls } = fx.core;
+        const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+          now: () => clock, log: () => undefined, lockProbeEnabled: () => !qmodem,
+          lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        try {
+          fx.state.dial.up = false;
+          const lock = await controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+          const snap = await monitor.refreshTelemetry();
+          assert.ok(snap);
+          assert.equal(snap.device.connectionStatus, qmodem ? "902" : "");
+          for (const sec of [120, 150, 180]) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          }
+          assert.equal(probes, qmodem ? 0 : 9);
+          assert.equal(fx.applied.at(-1)?.action, "auto_unlock_rf_locks");
+        } finally { await heal.stop(); await fx.cleanup(); }
+      }
+    });
+
     it(`checks the host route on ${brand} with a serving cell and no WAN reading, but trusts explicit QModem status`, async () => {
       for (const qmodem of [false, true]) {
         const fx = runtimeFixture({ brand, qmodem });
@@ -1443,7 +1576,8 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
 
   for (const brand of ["quectel", "fibocom"] as const) {
     it(`does not reset ${brand} bands during a targeted cell release`, async () => {
-      const fx = runtimeFixture({ brand });
+      const fx = runtimeFixture({ brand, qmodem: brand === "fibocom" });
+      fx.state.dial.up = false;
       const net = safetyNet(fx);
       try {
         const original = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.fibocomAct];

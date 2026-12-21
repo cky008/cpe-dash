@@ -61,7 +61,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, configuredBands, configuredSpacing, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, cellStillLocked, configuredBands, configuredSpacing, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -461,7 +461,12 @@ export class DriverRouterSession implements RouterSession {
       }
       throw error;
     }
-    return { state: { ...driverBandLockState({ ...target, lte }, before), ...configuredBands(write.check) }, experimental: true, saved };
+    const previous = ctx.previousLock();
+    const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") && target.networkMode === null;
+    const state = widening && cellStillLocked(write.check, previous)
+      ? { ...previous, updatedAtIso: new Date().toISOString() }
+      : driverBandLockState({ ...target, lte }, before);
+    return { state: { ...state, ...configuredBands(write.check) }, experimental: true, saved };
   }
 
   /**
@@ -524,6 +529,9 @@ export class DriverRouterSession implements RouterSession {
     const skipped = request.checkIdentity?.(telemetry.model ?? unnamedModel(this.family), telemetry.ids?.imei ?? null);
     if (skipped) return { outcome: { applied: false, skipped }, restored: restoring };
     const hostChecked = request.hostChecked === true && request.checkCurrent !== undefined;
+    if (telemetry.wan.connected === null && !hostChecked) {
+      return { outcome: { applied: false, skipped: "check_expired" }, restored: restoring };
+    }
     if (telemetry.wan.connected === true && !(hostChecked && telemetry.wan.inferred)) {
       return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
     }
@@ -535,14 +543,17 @@ export class DriverRouterSession implements RouterSession {
         ? (["LTE", "NR"] as const).filter(rat => watched.cellLock?.rat === rat || request.guardedCells?.[rat]?.rat === rat)
         : undefined;
       if (cells?.length === 0) throw new RollbackExpired("lock_changed");
+      // A mode we cannot reset need not be present to release a lock.
+      // Keep that decision even if the switch is enabled after this read.
+      const preserveMode = !saved && (!!cells || gateRefuses(this.#ctx.device.writeAccess("networkMode")));
       const restore: DriverRestore = {
         cells,
         requireBandWrite: () => write.requireFeature?.("bandLock"),
         recheck: state => {
           const lock = request.currentLock();
-          if (lock.updatedAtIso !== request.lockUpdatedAtIso || changedDriverLock(lock, state, request.guardedCells)) {
-            throw new RollbackExpired("lock_changed");
-          }
+          if (lock.updatedAtIso !== request.lockUpdatedAtIso) throw new RollbackExpired("lock_changed");
+          if (missingLockReadback(lock, state, preserveMode)) throw new RollbackExpired();
+          if (changedDriverLock(lock, state, request.guardedCells)) throw new RollbackExpired("lock_changed");
         },
       };
       // A transport failure is not an empty set of locks. Defer until a fresh reading.
@@ -569,7 +580,7 @@ export class DriverRouterSession implements RouterSession {
             target = null;
           }
         }
-        await this.#session.unlockAll(write.check, restore, cells ? () => false : this.#unlockMode(write));
+        await this.#session.unlockAll(write.check, restore, preserveMode ? () => false : this.#unlockMode(write));
         verifyOutcome();
         const lockState = cells
           ? { ...genericLockState(current.lteBands ?? watched.lteBands, Array.isArray(current.nrBands) ? current.nrBands : current.nrBands === "all" ? [] : watched.nrBands), ...configuredBands(write.check) }

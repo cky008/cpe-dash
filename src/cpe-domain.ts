@@ -350,6 +350,8 @@ export interface PersistedLockState {
     nrBands: number[] | "all" | null;
     nrNsaBands?: number[] | "all" | null;
     networkMode: DriverNetworkMode | null;
+    /** Fields present in this readback. A later missing reply cannot prove a lock is unchanged. */
+    cellFields?: Partial<Record<"lteCell" | "nrCell", ("arfcn" | "pci" | "band" | "scsKhz")[]>>;
   };
   /** A separate LTE mask was read alongside the cell lock or explicitly written later. */
   explicitLteMask?: true;
