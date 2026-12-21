@@ -522,6 +522,26 @@ describe("the console in a browser", () => {
     await page.evaluate("document.querySelector('#topologyCard input.toggle').click(); true");
   });
 
+  it("distinguishes a one-way live speed from zero on the traffic card and the chart", async () => {
+    const d = await world();
+    try {
+      await signIn(page, d);
+      const ms = Date.now() + 60_000;
+      const send = (tsMs: number, direction: string) => d.stack.monitor.emit("speed", {
+        tsMs, tsIso: new Date(tsMs).toISOString(), downloadBps: 0, uploadBps: 0,
+        downloadRateFormatted: "", uploadRateFormatted: "", unreportedRates: [direction],
+      });
+      const dl = "document.querySelector('#chartsCard b.is-dl')?.textContent";
+      const ul = "document.querySelector('#chartsCard b.is-ul')?.textContent";
+      const missing = "document.querySelector('#trafficCard .num.faint')?.parentElement.textContent";
+      await page.waitUntil(`${dl} && ${ul}`, "live rate labels");
+      send(ms, "upload");
+      await page.waitUntil(`Number(${dl}) === 0 && ${ul} === '—' && ${missing}?.includes('Upload')`, "missing upload", 3500);
+      send(ms + 5000, "download");
+      await page.waitUntil(`Number(${ul}) === 0 && ${dl} === '—' && ${missing}?.includes('Download')`, "missing download", 3500);
+    } finally { await d.close(); }
+  });
+
   it("keeps the router log hidden until revealed and shows it as inert text on a phone", async () => {
     const d = await world({ scenario: "security" });
     try {

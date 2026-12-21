@@ -11,9 +11,23 @@ const measurements = new WeakMap<TrafficTelemetryDto, TrafficMeasurement>();
 
 export function rememberTraffic(view: TrafficTelemetryDto, values: TrafficMeasurement | null): TrafficTelemetryDto {
   if (values) measurements.set(view, values);
+  if (values?.downloadBytesPerSec == null) {
+    (view.unreportedRates ??= []).push("download");
+    view.downloadRateFormatted = "--";
+  }
+  if (values?.uploadBytesPerSec == null) {
+    (view.unreportedRates ??= []).push("upload");
+    view.uploadRateFormatted = "--";
+  }
   return view;
 }
 
 export function measuredTraffic(view: TrafficTelemetryDto): TrafficMeasurement | null {
   return measurements.get(view) ?? null;
 }
+
+/** A counter delta and the usage history that consumes it must span the same
+ * continuous observation window. Allow modest jitter in reported uptime. */
+export const measurementGap = (intervalMs: number) => Math.max(15_000, Math.min(600_000, intervalMs * 3));
+export const uptimeRestarted = (before: number | null | undefined, now: number | null) =>
+  before != null && now !== null && before > now + 30;

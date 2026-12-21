@@ -234,7 +234,7 @@ curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 | 事件 | 什么时候发 |
 | :--- | :--- |
 | `hello` | 连上时先发一次：当前的状态、信号、锁定和短信计数 |
-| `speed` | 每次读到信号（默认每 5 秒）：上下行速率 |
+| `speed` | 有速率读数时发送（默认每 5 秒）。缺测的方向列在 `unreportedRates`（`download` 或 `upload`）里，对应的数值 0 仅为兼容旧客户端 |
 | `telemetry` | 紧跟 `speed`：完整的信号和状态，与 `GET /api/telemetry` 的 `telemetry` 相同 |
 | `neighbors` | 附近的小区扫描完成（默认每 60 秒） |
 | `topology` | 已连接设备读完（默认每 60 秒） |

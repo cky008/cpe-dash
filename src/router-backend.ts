@@ -75,7 +75,7 @@ export interface RouterBackend {
   /** Who the router is and what it can do: once at start, and when the console tests the connection. */
   identify(priority: SchedulerPriority): Promise<DeviceProbeResult | null>;
   /** The 5 s poll: signal, carriers, traffic, temperature (`smsCounters`: also the SMS counts, where the family has SMS). */
-  readTelemetry(opts: ReadRequest & { smsCounters: boolean }): Promise<GlobalTelemetrySnapshot | null>;
+  readTelemetry(opts: ReadRequest & { smsCounters: boolean; pollIntervalMs?: number }): Promise<GlobalTelemetrySnapshot | null>;
   readNeighbors(opts: ReadRequest): Promise<NeighborScanSnapshot | null>;
   readTopology(opts: ReadRequest): Promise<TerminalTopologySnapshot | null>;
   readSettings(opts: ReadRequest): Promise<RouterSettingsSnapshot | null>;
@@ -248,9 +248,9 @@ export class SessionBackend implements RouterBackend {
     return this.#scheduler.read((session) => session.identify("startup"), { priority });
   }
 
-  readTelemetry(opts: ReadRequest & { smsCounters: boolean }): Promise<GlobalTelemetrySnapshot | null> {
+  readTelemetry(opts: ReadRequest & { smsCounters: boolean; pollIntervalMs?: number }): Promise<GlobalTelemetrySnapshot | null> {
     const scheduler = this.#scheduler;
-    return scheduler.read((session) => scheduler.readSection("telemetry", () => session.readTelemetry({ smsCounters: opts.smsCounters })), { priority: "normal", ignoreCooldown: opts.ignoreCooldown });
+    return scheduler.read((session) => scheduler.readSection("telemetry", () => session.readTelemetry({ smsCounters: opts.smsCounters, pollIntervalMs: opts.pollIntervalMs })), { priority: "normal", ignoreCooldown: opts.ignoreCooldown });
   }
 
   readNeighbors(opts: ReadRequest): Promise<NeighborScanSnapshot | null> {

@@ -23,8 +23,8 @@ import type { SseEvent, SseStatus } from "./sse.ts";
 
 export interface LiveSample {
   tsMs: number;
-  downloadBps: number;
-  uploadBps: number;
+  downloadBps: number | null;
+  uploadBps: number | null;
 }
 
 export interface AppState {
@@ -121,7 +121,7 @@ export function seedLive(
   const seeded: LiveSample[] = [];
   for (const point of [...history].sort((a, b) => a.tsMs - b.tsMs)) {
     if (point.tsMs + bucketMs > firstLiveMs || point.tsMs === seeded.at(-1)?.tsMs) continue;
-    if (point.dlAvgBps === null || point.ulAvgBps === null) continue;
+    if (point.dlAvgBps === null && point.ulAvgBps === null) continue;
     seeded.push({ tsMs: point.tsMs, downloadBps: point.dlAvgBps, uploadBps: point.ulAvgBps });
   }
   const merged = [...seeded, ...live];
@@ -161,7 +161,11 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
     case "speed":
       return {
         patch: {
-          live: appendLive(state.live, { tsMs: event.data.tsMs, downloadBps: event.data.downloadBps, uploadBps: event.data.uploadBps }),
+          live: appendLive(state.live, {
+            tsMs: event.data.tsMs,
+            downloadBps: event.data.unreportedRates?.includes("download") ? null : event.data.downloadBps,
+            uploadBps: event.data.unreportedRates?.includes("upload") ? null : event.data.uploadBps,
+          }),
         },
         topics: ["live"],
       };

@@ -198,25 +198,25 @@ export function mountCharts(ctx: AppContext): void {
       fromMs,
       toMs,
       series: [
-        { key: "dl", label: ctx.t("chart.download"), cls: "is-dl", value: (s) => toMbps(s.downloadBps), area: true },
-        { key: "ul", label: ctx.t("chart.upload"), cls: "is-ul", value: (s) => toMbps(s.uploadBps), area: true },
+        { key: "dl", label: ctx.t("chart.download"), cls: "is-dl", value: (s) => s.downloadBps === null ? null : toMbps(s.downloadBps), area: true },
+        { key: "ul", label: ctx.t("chart.upload"), cls: "is-ul", value: (s) => s.uploadBps === null ? null : toMbps(s.uploadBps), area: true },
       ],
       maxGapMs: 20_000,
       zeroBased: true,
       formatY: mbpsTick,
       formatTooltip: (s) => [
-        [ctx.t("chart.download"), joinScaled(formatBitRate(s.downloadBps)), "is-dl"],
-        [ctx.t("chart.upload"), joinScaled(formatBitRate(s.uploadBps)), "is-ul"],
+        [ctx.t("chart.download"), rate(s.downloadBps), "is-dl"],
+        [ctx.t("chart.upload"), rate(s.uploadBps), "is-ul"],
       ],
       emptyText: ctx.t("chart.waiting_live"),
       summarize,
     });
-    const dl = formatBitRate(last?.downloadBps ?? 0);
-    const ul = formatBitRate(last?.uploadBps ?? 0);
+    const dl = last?.downloadBps == null ? null : formatBitRate(last.downloadBps);
+    const ul = last?.uploadBps == null ? null : formatBitRate(last.uploadBps);
     mount(
       liveNow,
-      h("span", { class: "inline-flex items-baseline gap-1 fs-chart" }, h("span", { class: "size-2 rounded-full is-dl self-center", style: "background: currentColor" }), ctx.t("chart.download"), h("b", { class: "num is-dl" }, last ? dl.value : DASH), h("span", { class: "text-xs faint" }, dl.unit)),
-      h("span", { class: "inline-flex items-baseline gap-1 fs-chart" }, h("span", { class: "size-2 rounded-full is-ul self-center", style: "background: currentColor" }), ctx.t("chart.upload"), h("b", { class: "num is-ul" }, last ? ul.value : DASH), h("span", { class: "text-xs faint" }, ul.unit))
+      h("span", { class: "inline-flex items-baseline gap-1 fs-chart" }, h("span", { class: "size-2 rounded-full is-dl self-center", style: "background: currentColor" }), ctx.t("chart.download"), h("b", { class: "num is-dl" }, dl?.value ?? DASH), h("span", { class: "text-xs faint" }, dl?.unit ?? "")),
+      h("span", { class: "inline-flex items-baseline gap-1 fs-chart" }, h("span", { class: "size-2 rounded-full is-ul self-center", style: "background: currentColor" }), ctx.t("chart.upload"), h("b", { class: "num is-ul" }, ul?.value ?? DASH), h("span", { class: "text-xs faint" }, ul?.unit ?? ""))
     );
   };
 

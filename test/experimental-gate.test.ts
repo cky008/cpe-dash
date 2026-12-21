@@ -132,6 +132,28 @@ before(() => {
 after(() => restore());
 
 describe("experimental gate: by default", () => {
+  it("carries a missing upload direction to telemetry and speed events without erasing a measured zero", async () => {
+    const endpoints = { ...ENDPOINTS, "/api/monitoring/traffic-statistics": "<response><CurrentDownloadRate>0</CurrentDownloadRate></response>" };
+    const f = fixture(createCpeFamily({ login: "sha256", tokenFlow: "token", model: MODEL, firmware: "11.0", endpoints }));
+    try {
+      await f.core.monitor.identifyDevice();
+      const ticks: { downloadBps: number; unreportedRates?: string[] }[] = [];
+      f.core.monitor.on("speed", tick => ticks.push(tick));
+      const first = await f.core.monitor.refreshTelemetry();
+      assert.deepEqual(first?.traffic.unreportedRates, ["upload"]);
+      assert.deepEqual(ticks[0]?.unreportedRates, ["upload"]);
+      assert.equal(ticks[0]?.downloadBps, 0);
+      endpoints["/api/monitoring/traffic-statistics"] = "<response><CurrentUploadRate>10</CurrentUploadRate></response>";
+      const second = await f.core.monitor.refreshTelemetry();
+      assert.deepEqual(second?.traffic.unreportedRates, ["download"]);
+      assert.deepEqual(ticks[1]?.unreportedRates, ["download"]);
+      endpoints["/api/monitoring/traffic-statistics"] = "<response><CurrentConnectTime>100</CurrentConnectTime></response>";
+      const last = await f.core.monitor.refreshTelemetry();
+      assert.deepEqual(last?.traffic.unreportedRates, ["download", "upload"]);
+      assert.equal(ticks.length, 2);
+    } finally { await f.cleanup(); }
+  });
+
   it("has the writes FengSui implements for the model on, and refuses the rest before any session", async () => {
     const { cpe, fx } = await identified();
     try {

@@ -8,13 +8,12 @@ import {
 } from "./history-period.ts";
 import { reportedSlot } from "./router-status.ts";
 import { recoverDay } from "./history-recovery.ts";
-import { measuredTraffic, type TrafficMeasurement } from "./traffic-measurements.ts";
+import { measuredTraffic, measurementGap, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
 
 const tiers = ["usageHour", "usageDay"] as const;
 const startOfBlock = (tier: JournalTier, at: number) => Math.floor(at / JOURNAL_SHARD[tier]) * JOURNAL_SHARD[tier];
 const empty = (r: HistoryDay) => !HISTORY_CATEGORIES.some(k => r[k]) && !r.cycles && !r.sensors && !r.carriers && !r.clients && !r.outages;
 const hasNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
-const gap = (intervalMs: number) => Math.max(15_000, Math.min(600_000, intervalMs * 3));
 const trafficOf = (r: HistoryPeriod): PeriodTraffic => r.traffic ??= { bytes: null, down: null, up: null, measuredMs: 0, resets: 0 };
 const cellsOf = (r: HistoryDay) => r.cells ??= { combinations: [], neighbors: [], switches: 0 };
 const uptimeOf = (s: GlobalTelemetrySnapshot) => s.status?.system?.uptimeSec ??
@@ -358,7 +357,7 @@ export class HistoryJournal {
       client.medium = mediumOf(h);
       known.set(mac, client);
       const old = prev?.known.get(mac);
-      if (prev && old && at - prev.at <= gap(intervalMs)) {
+      if (prev && old && at - prev.at <= measurementGap(intervalMs)) {
         const duration = Math.min(at - prev.at, at - day.epochMs);
         client.onlineMs += duration;
         if (old !== client) {
@@ -399,9 +398,9 @@ export class HistoryJournal {
       cells: c.cells ? combinationOf(s.rf) : null,
     };
     const previous = this.#last && offsetAt(this.#last.at) === this.#last.offset ? this.#last : null;
-    const prev = previous && at - previous.at <= gap(intervalMs) ? previous : null;
+    const prev = previous && at - previous.at <= measurementGap(intervalMs) ? previous : null;
     this.#last = now;
-    const reboot = previous?.uptime != null && now.uptime !== null && previous.uptime > now.uptime + 30;
+    const reboot = uptimeRestarted(previous?.uptime, now.uptime);
     const current = this.#pair(at);
     const day = current[1];
     if (cycle) {

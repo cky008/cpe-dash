@@ -131,11 +131,11 @@ export class DriverRouterSession implements RouterSession {
    * the HiLink stack produces, so the cache, the history, the alerts and the console need nothing per
    * family. The SMS counts ride on this session (no login of their own) and never cost the poll its readings.
    */
-  async readTelemetry(opts: { smsCounters: boolean }): Promise<GlobalTelemetrySnapshot> {
+  async readTelemetry(opts: { smsCounters: boolean; pollIntervalMs?: number }): Promise<GlobalTelemetrySnapshot> {
     const raw = await this.#session.telemetry();
     const nowMs = Date.now();
     const sms = opts.smsCounters && !this.#ctx.device.skips("sms") ? await this.#smsCounters() : null;
-    return driverTelemetrySnapshot(this.#rates.apply(raw, nowMs), nowMs, sms);
+    return driverTelemetrySnapshot(this.#rates.apply(raw, nowMs, opts.pollIntervalMs), nowMs, sms);
   }
 
   /** The SMS counts of this session: `null` where the router has no SMS, or this read of them failed. */

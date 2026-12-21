@@ -4,6 +4,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
 import { parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
+import { parseDlinkTelemetry } from "../src/drivers/dlink/parts.ts";
 import { parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
 import { CounterRates, driverNeighbourSnapshot, driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
@@ -247,6 +248,39 @@ describe("calendar history from observed samples", () => {
         assert.deepEqual(report.traffic?.cycles.map(c => c.bytes), ["140", "10000000130"]);
       } finally { await stopFengSuiCore(core); }
     }
+  });
+
+  it("excludes cross-reboot counter rates from curves and yearly peaks, and resumes on the next poll", () => {
+    for (const interval of [5000, 60_000]) {
+      const rates = new CounterRates();
+      const ring = new TimeSeriesRingBuffer();
+      for (const [ms, uptime, rx] of [[0, 6000, 100], [60_000, 20, 60000100], [65_000, 25, 60000110]] as const) {
+        const raw = parseDlinkTelemetry({ system_uptime: uptime }, null, { rx, tx: 0 }, null);
+        const snapshot = driverTelemetrySnapshot(rates.apply(raw, T + ms, interval), T + ms);
+        ring.recordTelemetry(snapshot, interval);
+      }
+      const now = T + 65_000;
+      const report = buildYearReport({ days: ring.journal.days(now), hours: ring.journal.hours(now), now, policy: ring.policy, since: null, current: null });
+      assert.equal(report.connection?.reboots, 1);
+      assert.equal(report.traffic?.total.bytes, 10);
+      assert.equal(report.traffic?.total.measuredMs, 5000);
+      assert.equal(report.traffic?.dl?.max, 16);
+      assert.deepEqual(ring.toSnapshot(now).fineSlots.filter(s => s.dl.count).map(s => s.dl.max), [16]);
+    }
+  });
+
+  it("uses the configured polling gap, handles a reboot with missing counters and keeps measured rates", () => {
+    const rates = new CounterRates();
+    const raw = (uptime: number, rx: number | null) => parseDlinkTelemetry({ system_uptime: uptime }, null, rx === null ? null : { rx, tx: 0 }, null);
+    rates.apply(raw(1000, 0), T);
+    assert.equal(rates.apply(raw(1600, 18000), T + 600_000).traffic?.downloadBytesPerSec, null);
+    assert.equal(rates.apply(raw(1630, 18030), T + 630_000, 30_000).traffic?.downloadBytesPerSec, 1);
+    rates.apply(raw(1, null), T + 635_000);
+    assert.equal(rates.apply(raw(6, 88000), T + 640_000).traffic?.downloadBytesPerSec, null);
+    assert.equal(rates.apply(raw(11, 88005), T + 645_000).traffic?.downloadBytesPerSec, 1);
+    const measured = raw(12, 88006);
+    measured.traffic!.downloadBytesPerSec = 26;
+    assert.equal(rates.apply(measured, T + 700_000).traffic?.downloadBytesPerSec, 26);
   });
 
   it("does not turn a SIM slot change into a new annual download record", () => {

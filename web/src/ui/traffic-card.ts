@@ -118,13 +118,16 @@ export function mountTrafficCard(ctx: AppContext, openYear: () => void): void {
     // A model nobody verified may lack the counters (or the month statistics, which also hold today)
     const noRates = telemetry?.unavailable?.includes("traffic") === true;
     const noMonth = telemetry?.unavailable?.includes("month") === true;
-    const last = ctx.store.state.live.at(-1);
-    const dl = formatBitRate(last?.downloadBps ?? traffic?.downloadBps ?? 0);
-    const ul = formatBitRate(last?.uploadBps ?? traffic?.uploadBps ?? 0);
-    const rate = (value: { value: string; unit: string }, color: string): HTMLElement =>
-      noRates
-        ? h("div", { class: "num text-2xl font-semibold faint" }, DASH, h("span", { class: "block text-[0.6875rem] font-normal" }, ctx.t("dev.part_unavailable")))
-        : h("div", { class: "num text-2xl font-semibold", style: `color: var(${color})` }, value.value, h("span", { class: "text-xs font-normal muted ml-1" }, value.unit));
+    const sample = ctx.store.state.live.at(-1);
+    const live = sample && (!telemetry || sample.tsMs >= telemetry.capturedAtMs) ? sample : null;
+    const dl = live ? live.downloadBps : traffic?.unreportedRates?.includes("download") ? null : traffic?.downloadBps;
+    const ul = live ? live.uploadBps : traffic?.unreportedRates?.includes("upload") ? null : traffic?.uploadBps;
+    const rate = (bps: number | null | undefined, color: string): HTMLElement => {
+      if ((!live && noRates) || bps == null) return h("div", { class: "num text-2xl font-semibold faint" }, DASH,
+        !live && noRates ? h("span", { class: "block text-[0.6875rem] font-normal" }, ctx.t("dev.part_unavailable")) : null);
+      const value = formatBitRate(bps);
+      return h("div", { class: "num text-2xl font-semibold", style: `color: var(${color})` }, value.value, h("span", { class: "text-xs font-normal muted ml-1" }, value.unit));
+    };
     const routerCap = routerMonthlyCapBytes(traffic?.dataLimitRaw ?? "");
     const monthlyCap = ctx.prefs.monthlyCapBytes ?? routerCap;
     const dailyCap = ctx.prefs.dailyCapBytes;

@@ -72,7 +72,7 @@ export interface RouterSession {
   identify(origin: ProbeOrigin): Promise<DeviceProbeResult>;
   /** The console's connection test: what logged in (model, firmware, how the login went) and the start-up identification. */
   testIdentity(): Promise<{ identified: TestedIdentity; probe: DeviceProbeResult }>;
-  readTelemetry(opts: { smsCounters: boolean }): Promise<GlobalTelemetrySnapshot>;
+  readTelemetry(opts: { smsCounters: boolean; pollIntervalMs?: number }): Promise<GlobalTelemetrySnapshot>;
   readNeighbors(): Promise<NeighborScanSnapshot>;
   readTopology(): Promise<TerminalTopologySnapshot>;
   readSettings(): Promise<RouterSettingsSnapshot>;

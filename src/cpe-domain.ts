@@ -214,6 +214,8 @@ export interface BandConfigSnapshot {
 }
 
 export interface TrafficTelemetryDto {
+  /** Numeric fields keep their legacy zero placeholders for missing directions. */
+  unreportedRates?: ("download" | "upload")[];
   downloadBytesPerSec: number;
   uploadBytesPerSec: number;
   downloadBps: number;

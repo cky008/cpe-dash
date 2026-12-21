@@ -757,6 +757,24 @@ describe("web core: state store and SSE reducer", () => {
     assert.equal(LIVE_CAPACITY, 720);
   });
 
+  it("keeps measured zeroes and single directions in the live history and the event stream", () => {
+    const history = seedLive([], [
+      { tsMs: 1, dlAvgBps: 9872, ulAvgBps: null },
+      { tsMs: 2, dlAvgBps: null, ulAvgBps: 0 },
+      { tsMs: 3, dlAvgBps: null, ulAvgBps: null },
+    ], 1);
+    assert.deepEqual(history, [
+      { tsMs: 1, downloadBps: 9872, uploadBps: null },
+      { tsMs: 2, downloadBps: null, uploadBps: 0 },
+    ]);
+    const state = initialState();
+    for (const [i, direction] of ["upload", "download"].entries()) {
+      const data = { tsMs: i + 1, tsIso: "", downloadBps: 9872, uploadBps: 0, downloadRateFormatted: "", uploadRateFormatted: "",
+        unreportedRates: direction === "upload" ? ["upload" as const] : ["download" as const] };
+      assert.deepEqual(reduceSseEvent(state, { name: "speed", data }).patch.live, [history[i]]);
+    }
+  });
+
   it("seeds the live ring with history buckets that ended before the first live sample", () => {
     assert.deepEqual(seedLive([], [{ tsMs: 50, dlAvgBps: null, ulAvgBps: null }], 1000), [], "unrecorded traffic is never a zero sample");
     const bucket = (tsMs: number, dl: number) => ({ tsMs, dlAvgBps: dl, ulAvgBps: dl / 10 });

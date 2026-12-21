@@ -2,7 +2,7 @@ import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TelemetryPart, Traf
 import type { DeviceProbeResult, LoginScheme, ProbeOrigin } from "../device-profile.ts";
 import { type RouterStatusSnapshot, emptyRouterStatus, hasRouterStatus, partOrNull, reportedSlot } from "../router-status.ts";
 import type { SmsCounters } from "../sms/types.ts";
-import { rememberTraffic } from "../traffic-measurements.ts";
+import { measurementGap, rememberTraffic, uptimeRestarted } from "../traffic-measurements.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../units.ts";
 import type { DriverIdentity, DriverTelemetry } from "./types.ts";
 import type { DriverCarrier, DriverCell, DriverNeighbour } from "../protocols/readings.ts";
@@ -275,22 +275,26 @@ export function driverNeighbourSnapshot(list: ReadonlyArray<DriverNeighbour>, no
 
 /**
  * Rates from running byte counters, for routers that report counters but no rate: the difference
- * to the previous poll over the time between them. The first poll, a counter that went backwards
- * (a redial reset it) or a gap over ten minutes gives no rate rather than a wrong one.
+ * to the previous poll over the time between them. Start over on reboot,
+ * counter reset, modem or SIM change, or a gap beyond the history window.
  */
 export class CounterRates {
   #slot: string | null = null;
+  #uptime: number | null = null;
   #last: { atMs: number; down: bigint; up: bigint; source: string | undefined; model: string | null; modem: string } | null = null;
 
-  apply(t: DriverTelemetry, nowMs: number): DriverTelemetry {
+  apply(t: DriverTelemetry, nowMs: number, intervalMs = 5000): DriverTelemetry {
     // Drop the baseline before looking at counters. A new modem's first poll can lack traffic.
     const modem = t.ids?.imei ?? "";
     if (this.#last && (t.model !== this.#last.model || modem !== this.#last.modem)) this.reset();
+    const uptime = t.status?.system?.uptimeSec ?? null;
+    if (uptimeRestarted(this.#uptime, uptime)) this.reset();
     const slot = reportedSlot(t.status?.sim);
     if (slot !== null) {
       if (this.#slot && slot !== this.#slot) this.reset();
       this.#slot = slot;
     }
+    if (uptime !== null) this.#uptime = uptime;
     const traffic = t.traffic;
     if (!traffic || traffic.totalDownloadBytes === null || traffic.totalUploadBytes === null) return t;
     const previous = this.#last;
@@ -300,13 +304,14 @@ export class CounterRates {
     const elapsedMs = nowMs - previous.atMs;
     const down = traffic.totalDownloadBytes - previous.down;
     const up = traffic.totalUploadBytes - previous.up;
-    if (elapsedMs <= 0 || elapsedMs > 600_000 || down < 0n || up < 0n) return t;
+    if (elapsedMs <= 0 || elapsedMs > measurementGap(intervalMs) || down < 0n || up < 0n) return t;
     const perSec = (bytes: bigint): number => Math.round((Number(bytes) * 1000) / elapsedMs);
     return { ...t, traffic: { ...traffic, downloadBytesPerSec: perSec(down), uploadBytesPerSec: perSec(up) } };
   }
 
   reset(): void {
     this.#slot = null;
+    this.#uptime = null;
     this.#last = null;
   }
 }

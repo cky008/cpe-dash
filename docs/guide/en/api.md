@@ -234,7 +234,7 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 | Event | When it is sent |
 | :--- | :--- |
 | `hello` | First, on connecting: the current state, signal, locks and SMS counts |
-| `speed` | Each signal read (every 5 seconds by default): download and upload rates |
+| `speed` | Rates when available (every 5 seconds by default). For a direction listed in `unreportedRates` (`download` or `upload`), zero is a placeholder for older clients |
 | `telemetry` | Right after `speed`: the full signal and state, as `telemetry` in `GET /api/telemetry` |
 | `neighbors` | A scan for nearby cells finished (every 60 seconds by default) |
 | `topology` | The connected devices were read (every 60 seconds by default) |
