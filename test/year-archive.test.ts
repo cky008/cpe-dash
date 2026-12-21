@@ -56,6 +56,39 @@ describe("frozen local year reports", () => {
     for (const year of [NaN, 2028, 2026.1, 101, Infinity]) assert.throws(() => archive.preview(monitor, year, feb), /year/i);
   });
 
+  it("counts both recorded parts of a repeated local date during partial expiry, in previews and copies", async () => {
+    const { archive, monitor, timeseries, open } = fixture();
+    const zone = process.env["TZ"];
+    try {
+      timeseries.configure({ ...timeseries.policy, hourMonths: 36, dayYears: 1 }, Date.UTC(2025, 0, 1));
+      for (const [tz, when] of [["Asia/Shanghai", "2025-12-21T02:00:00"], ["UTC", "2025-12-21T23:00:00"]] as const) {
+        process.env["TZ"] = tz;
+        const at = new Date(when).getTime();
+        const value = { date: "2025-12-21", first: at, last: at + 5000, messages: { received: 5 },
+          traffic: { bytes: 1000, down: 900, up: 100, measuredMs: 5000, resets: 0 } };
+        const before = timeseries.journal.snapshot(at);
+        timeseries.journal.restore({
+          usageDay: [...before.usageDay, { ...value, epochMs: new Date(at).setHours(0), hour: 0 }],
+          usageHour: [...before.usageHour, { ...value, epochMs: at, hour: new Date(at).getHours() }],
+        }, timeseries.policy, at + 5000);
+      }
+      for (const date of [20, 21, 22]) {
+        const now = Date.UTC(2026, 11, date, 12);
+        assert.equal(timeseries.journal.days(now).length, 22 - date);
+        const report = archive.preview(monitor, 2025, now).report;
+        assert.equal(report.traffic?.total.bytes, 2000);
+        assert.equal(report.traffic?.days[0]?.hours.length, 2);
+        assert.equal(report.messages?.received, 10);
+        assert.equal(report.truncated, date > 20);
+        const copy = await archive.capture(monitor, now, 2025);
+        const disk = open();
+        disk.load();
+        assert.equal(disk.get(copy.id)?.traffic?.total.bytes, 2000);
+        assert.equal(disk.get(copy.id)?.messages?.received, 10);
+      }
+    } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+  });
+
   it("recovers expired days only from retained hours and lets an hours-only year be saved", async () => {
     const { archive, monitor, timeseries, open } = fixture();
     const at = new Date(2026, 11, 21, 12).getTime();

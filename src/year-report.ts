@@ -1,6 +1,6 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { type ClientDay, type HistoryDay, type HistoryPeriod, type Medium, calendarDate } from "./history-period.ts";
-import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
+import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
 import { recoverDay } from "./history-recovery.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 import { yearUsage } from "./year-usage.ts";
@@ -50,16 +50,28 @@ function signal(days: HistoryDay[]) {
   };
 }
 
-function connections(days: HistoryDay[], retained: HistoryDay[], from: number, now: number) {
+function connections(days: HistoryDay[], retained: HistoryDay[], year: number, generatedAtMs: number) {
   const totals = sumKeys(["statusReads", "onlineMs", "offlineMs", "drops", "reboots", "roamingMs", "roamingChanges",
     "ipChanges", "operatorChanges", "heals", "redials"] as const, days.map(d => d.connection));
-  // An outage belongs to its starting day. Last year's last one can overlap this
-  // year, without a second drop. Count only the duration inside the report.
-  const longest = maximum(retained.flatMap(d => d.outages ?? []).flatMap(o => {
-    const end = o.at + o.durationMs;
-    if (o.at > now || end <= from) return [];
-    const at = Math.max(from, o.at);
-    return [{ at, durationMs: Math.min(now, end) - at, complete: o.complete && end <= now }];
+  // Continuous outages belong to the zone where the journal observed them.
+  // Use the recorded New Year midnight when a run crosses it. If that day
+  // is absent, project from the outage's own local midnight, never today's.
+  const boundaries = [year, year + 1].map(y => retained.filter(d => d.date === `${y}-01-01`));
+  const longest = maximum(retained.flatMap(d => {
+    if (!d.outages?.length || Number(d.date.slice(0, 4)) > year) return [];
+    const offset = d.epochMs - Date.parse(d.date);
+    return d.outages.flatMap(o => {
+      const end = o.at + o.durationMs;
+      const midnight = (side: 0 | 1) => {
+        const observed = boundaries[side]!.find(r => o.at <= r.epochMs && r.first <= end);
+        return observed?.epochMs ?? Date.UTC(year + side, 0, 1) + offset;
+      };
+      const from = d.date.startsWith(`${year}-`) ? d.epochMs : midnight(0);
+      const until = Math.min(generatedAtMs, midnight(1));
+      const at = Math.max(from, o.at);
+      if (at >= until || end <= from) return [];
+      return [{ at, durationMs: Math.min(until, end) - at, complete: o.complete && end <= until }];
+    });
   }), o => o.durationMs);
   const mostDrops = maximum([...byDate(days)].map(([date, group]) => ({
     date, count: group.reduce((n, d) => n + (d.connection?.drops ?? 0), 0),
@@ -173,9 +185,16 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
   hours = hours.filter(inRange).sort(asc);
   // Hourly history can outlive daily history. A day already measured by
   // both tiers counts once. Missing day-only details remain unknown.
-  const known = new Set(days.map(d => d.date));
+  const known = byDate(days);
   for (const [label, rows] of byDate(hours)) {
-    if (!known.has(label)) days.push(recoverDay(rows[0]!, rows));
+    // A time-zone change can create multiple daily records with one date
+    // and different expiry times. Recover just their uncovered intervals.
+    const daily = known.get(label);
+    // Matching local midnights identify the same bucket. On a clock
+    // change the offset can differ, so also compare observed intervals.
+    const missing = rows.filter(h => !daily?.some(d =>
+      d.epochMs === h.epochMs - h.hour * HOUR || (d.first <= h.first && d.last >= h.last)));
+    if (missing.length) days.push(recoverDay(missing[0]!, missing));
   }
   days.sort(asc);
   const coverage: Partial<Record<HistoryCategory, Coverage>> = {};
@@ -196,7 +215,7 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
     truncated: limited || days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
     traffic: enabled.traffic ? yearUsage(days, hours, date.getMonth() + 1, generatedAtMs, current, enabled.signal) : null,
     signal: coverage.signal ? signal(days) : null,
-    connection: coverage.connection ? connections(days, retained, fromMs, now) : null,
+    connection: coverage.connection ? connections(days, retained, year, generatedAtMs) : null,
     devices: coverage.devices ? devices(days) : null,
     cells: coverage.cells ? cells(days) : null,
     router,

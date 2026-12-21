@@ -669,6 +669,37 @@ describe("calendar history from observed samples", () => {
     }
   });
 
+  for (const [capture, review, start] of [
+    ["UTC", "Asia/Shanghai", "2025-12-31T20:20:00"],
+    ["Asia/Shanghai", "UTC", "2026-01-01T01:15:00"],
+    ["UTC", "Asia/Shanghai", "2025-12-31T23:59:50"],
+    ["Asia/Shanghai", "UTC", "2025-12-31T23:59:50"],
+  ] as const) it(`clips outages at the recorded New Year (${start}, ${capture} to ${review})`, () => {
+    const zone = process.env["TZ"];
+    try {
+      process.env["TZ"] = capture;
+      const ring = new TimeSeriesRingBuffer();
+      const at = new Date(start).getTime(), boundary = new Date(2026, 0, 1).getTime();
+      for (const t of [boundary - 86400000, at, at + 5000, at + 10000, at + 15000, boundary + 86400000]) {
+        const s = sample(t);
+        s.device.connectionStatus = t === at + 5000 || t === at + 10000 ? "902" : "901";
+        ring.journal.telemetry(s);
+      }
+      process.env["TZ"] = review;
+      const generatedAtMs = new Date(2026, 0, 5).getTime();
+      for (const year of [2025, 2026]) {
+        const now = year === 2025 ? new Date(2026, 0, 1).getTime() - 1 : generatedAtMs;
+        const data = buildYearReport({ days: ring.journal.days(generatedAtMs), hours: ring.journal.hours(generatedAtMs),
+          policy: ring.policy, now, generatedAtMs, since: null, current: null });
+        const from = year === 2025 ? at + 5000 : Math.max(boundary, at + 5000);
+        const to = year === 2025 ? Math.min(at + 15000, boundary) : at + 15000;
+        const durationMs = Math.max(0, to - from);
+        assert.equal(data.connection?.offlineMs ?? 0, durationMs);
+        assert.deepEqual(data.connection?.longest, durationMs ? { at: from, durationMs, complete: to === at + 15000 } : null);
+      }
+    } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+  });
+
   it("clips a continuing outage to the year without counting another drop on New Year's Day", () => {
     const midnight = new Date(2026, 0, 1).getTime();
     const ring = new TimeSeriesRingBuffer();

@@ -36,15 +36,25 @@ function pickable(container: HTMLElement, onPick: (button: HTMLButtonElement) =>
     const items = [...container.querySelectorAll<HTMLButtonElement>("button[data-slot]:enabled")];
     const current = items.indexOf(e.target);
     if (current < 0) return;
-    const weekly = stride === 24;
-    const shift: Record<string, number> = {
-      ArrowLeft: weekly ? -1 : -stride, ArrowRight: weekly ? 1 : stride, ArrowDown: weekly ? stride : 1, ArrowUp: weekly ? -stride : -1,
-      Home: -current, End: items.length - 1 - current,
-    };
-    const delta = shift[e.key];
-    if (delta === undefined) return;
+    // Use the physical coordinates of the grid. Missing samples don't
+    // shorten a week or change the weekday of a later observation.
+    let next: HTMLButtonElement | undefined;
+    if (e.key === "Home") next = items[0];
+    else if (e.key === "End") next = items.at(-1);
+    else {
+      const horizontal = e.key === "ArrowLeft" || e.key === "ArrowRight";
+      if (!horizontal && e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+      const step = e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1;
+      const position = (b: HTMLButtonElement) => Number(b.dataset.position ?? b.dataset.slot);
+      const across = horizontal === (stride === 24);
+      const axis = (pos: number) => across ? Math.floor(pos / stride) : pos % stride;
+      const line = axis(position(e.target));
+      for (let i = current + step; items[i]; i += step) {
+        if (stride === 1 || axis(position(items[i]!)) === line) { next = items[i]; break; }
+      }
+    }
     e.preventDefault();
-    const next = items[Math.min(items.length - 1, Math.max(0, current + delta))]!;
+    if (!next) return;
     choose(next);
     next.focus();
   });
@@ -225,7 +235,10 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     tile.style.gridArea = `${day + 2}/${col}`;
     tile.dataset.shade = shade(value, scale);
     dayGrid.append(tile);
-    if (i != null && tile instanceof HTMLButtonElement) available.set(i, tile);
+    if (i != null && tile instanceof HTMLButtonElement) {
+      tile.dataset.position = String(week * 7 + day);
+      available.set(i, tile);
+    }
   }
   chooseIndex(byDate.get(selected ?? "") ?? byDate.get(u.busiestDay?.date ?? "") ?? days.length - 1);
   const legend = h("div", { class: "yr-scale" }, t("low"),

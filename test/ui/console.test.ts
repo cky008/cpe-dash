@@ -1218,11 +1218,56 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("follows actual rows and columns through gaps in both usage heatmaps", async () => {
+    const d = live(), archive = d.stack.core.reports!;
+    const preview = archive.preview;
+    const series = new TimeSeriesRingBuffer();
+    const clock = new Date(2026, 3, 4, 12).getTime();
+    const usageHour = [5, 6, 7, 8, 9, 10, 11, 12, 19, 26, 40, 47].map(date => {
+      const first = new Date(2026, 0, date, 9);
+      return { epochMs: first.getTime(), date: calendarDate(first), hour: 9, first: first.getTime(), last: first.getTime() + 5000,
+        traffic: { bytes: 1000, down: 900, up: 100, measuredMs: 5000, resets: 0 } };
+    });
+    series.journal.restore({ usageHour, usageDay: [] }, series.policy, clock);
+    archive.preview = (_, year) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, clock);
+    try {
+      await signIn(page, d, PHONE);
+      await page.click('[data-action="open-year"]');
+      await page.waitUntil("!!document.querySelector('#yearDialog [data-year=usage]')", "usage tab");
+      await page.click('#yearDialog [data-year=usage]');
+      const move = async (chart: string, slot: number, key: string, next: number) => {
+        const grid = `#yearDialog [data-chart="${chart}"]`;
+        const result = await page.evaluate<number>(`(() => {
+          const btn = document.querySelector('${grid} [data-slot="${slot}"]');
+          btn.click();
+          btn.focus();
+          btn.dispatchEvent(new KeyboardEvent("keydown", {key: "${key}", bubbles: true}));
+          return Number(document.querySelector('${grid} button[aria-pressed=true][data-slot]').dataset.slot);
+        })()`);
+        assert.equal(result, next, `${chart} ${slot} ${key}`);
+      };
+      await move("week", 9, "ArrowDown", 33);
+      await move("week", 33, "ArrowUp", 9);
+      await move("week", 9, "ArrowRight", 9);
+      await move("week", 9, "End", 153);
+      await move("days", 0, "ArrowRight", 7);
+      await move("days", 7, "ArrowRight", 8);
+      await move("days", 9, "ArrowRight", 10);
+      await move("days", 10, "ArrowLeft", 9);
+      await move("days", 0, "ArrowDown", 1);
+      await move("days", 11, "Home", 0);
+    } finally {
+      archive.preview = preview;
+      await page.goto(`${d.baseUrl}/`);
+    }
+  });
+
   it("opens the selected saved year outside the season and keeps the exact snapshot on return", async () => {
     const d = live(), archive = d.stack.core.reports!;
     const preview = archive.preview;
     const series = new TimeSeriesRingBuffer();
-    archive.preview = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? new Date(2039, 3, 5, 12).getTime());
+    let clock = new Date(2039, 3, 5, 12).getTime();
+    archive.preview = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? clock);
     const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
       source: "Date.now = () => new Date(2039, 3, 5, 12).getTime();",
     });
@@ -1285,11 +1330,12 @@ describe("the console in a browser", () => {
       await page.waitUntil(visible("dashboardView"), "dashboard without a dialog");
       assert.ok(!await page.evaluate<boolean>(isOpen("yearDialog")));
       assert.deepEqual(archive.list(), refs);
-      series.journal.restore(undefined, series.policy, new Date(2039, 3, 5).getTime());
+      clock = new Date(2038, 11, 31, 23, 59).getTime();
+      series.journal.restore(undefined, series.policy, clock);
       await page.click('[data-view="sms"]');
       await page.waitUntil(visible("smsView"), "SMS inbox");
       await page.click('header [data-action="open-year"]');
-      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2039'", "opened from SMS");
+      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2038'", "opened from SMS");
       await pick("yearDialog", later);
       await page.click(link);
       await opens(later.id, later.year);
@@ -1297,9 +1343,10 @@ describe("the console in a browser", () => {
       await page.waitUntil(`${visible("smsView")} && ${isOpen("yearDialog")} && ${ready("yearDialog", later.id)}`, "back to the copy on the SMS page");
       await page.click('#yearDialog [data-year=delete]');
       await page.waitUntil(isOpen("confirmDialog"), "delete only remaining copy of a past year");
+      clock = new Date(2039, 0, 1, 0, 1).getTime();
       await page.click("#confirmOk");
-      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2039'", "select the default when the old year is gone");
-      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('#yearDialog [data-year=year] option')].map(o => o.value)"), ["2039", "2036"]);
+      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2038'", "select the January default when the old year is gone");
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('#yearDialog [data-year=year] option')].map(o => o.value)"), ["2039", "2038", "2036"]);
       assert.deepEqual(archive.list(), refs.filter(ref => ref.year !== 2037));
       assert.deepEqual(page.exceptions, []);
     } finally {
