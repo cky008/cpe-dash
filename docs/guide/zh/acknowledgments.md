@@ -125,3 +125,13 @@ order: 23
 感谢 [tcpqueue/quectel-rgmii-toolkit-Rust](https://github.com/tcpqueue/quectel-rgmii-toolkit-Rust)：烽燧为移远模组的流量计数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [asterfusion/Helium_DPU](https://github.com/asterfusion/Helium_DPU)：烽燧为移远模组的流量计数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+## 历史记录
+
+[vnStat](https://github.com/vergoh/vnstat) 说明了怎样按数据精度分别设置保留期。
+
+[Prometheus](https://github.com/prometheus/prometheus) 介绍了怎样提前计算常用指标。
+
+[Grafana](https://github.com/grafana/grafana) 说明了怎样按图表宽度取点。
+
+[nlbwmon](https://github.com/jow-/nlbwmon) 记录了按结算日分期统计流量的做法。

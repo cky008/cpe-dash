@@ -12,10 +12,17 @@ import {
   tickNumber,
   timeTicks,
 } from "../web/src/core/chart.ts";
+import { chartTime } from "../web/src/core/format.ts";
 import { brushToRange, checkCustomRange, clampBrush, timeseriesQuery } from "../web/src/core/time-range.ts";
 
 describe("web core: chart geometry", () => {
   it("scales, rounds steps and builds covering ticks", () => {
+    const t = new Date(2026, 10, 9, 20, 1).getTime();
+    assert.equal(chartTime(t, 3_600_000), "20:01");
+    assert.equal(chartTime(t, 24 * 3_600_000), "11-09 20:01");
+    assert.equal(chartTime(t, 7 * 86_400_000), "11-09");
+    assert.equal(chartTime(t, 365 * 86_400_000), "2026-11");
+    assert.equal(chartTime(t, 365 * 86_400_000, true), "2026-11-09 20:01");
     const s = linearScale(0, 10, 100, 0);
     assert.equal(s(5), 50);
     assert.equal(linearScale(3, 3, 0, 10)(99), 5);
@@ -36,7 +43,10 @@ describe("web core: chart geometry", () => {
     assert.equal(ticks[0], Date.UTC(2026, 9, 31, 10, 10));
     assert.equal((ticks[1] ?? 0) - (ticks[0] ?? 0), 10 * 60_000);
     assert.deepEqual(timeTicks(10, 10), []);
-    assert.ok(timeTicks(0, 400 * 86_400_000, 6, () => 0).length > 6);
+    for (const days of [30, 365, 400, 1800, 3660]) {
+      const result = timeTicks(0, days * 86_400_000, 6, () => 0);
+      assert.ok(result.length >= 2 && result.length <= 6, "long-range ticks must fit the plot");
+    }
     // Without an offset function, the browser's own zone: whatever it is, the ticks fall inside the range in order
     const local = timeTicks(from, from + 86_400_000, 6);
     assert.ok(local.length >= 4 && local.every((t, i) => t >= from && t <= from + 86_400_000 && (i === 0 || t > (local[i - 1] ?? 0))));
@@ -133,12 +143,13 @@ describe("web core: history ranges", () => {
   it("checks custom ranges like the daemon clips them", () => {
     const now = 1_000_000_000_000;
     const hour = 3_600_000;
+    assert.deepEqual(checkCustomRange(now - 8760 * hour, now, now), { ok: true, fromMs: now - 8760 * hour, toMs: now });
     assert.deepEqual(checkCustomRange(now - hour, now, now), { ok: true, fromMs: now - hour, toMs: now });
-    assert.deepEqual(checkCustomRange(now - 200 * hour, now + hour, now), { ok: true, fromMs: now - 168 * hour, toMs: now });
+    assert.deepEqual(checkCustomRange(now - 200 * hour, now + hour, now, 168 * hour), { ok: true, fromMs: now - 168 * hour, toMs: now });
     assert.deepEqual(checkCustomRange(null, now, now), { ok: false, reason: "invalid" });
     assert.deepEqual(checkCustomRange(now, now - 1, now), { ok: false, reason: "order" });
     assert.deepEqual(checkCustomRange(now + 1, now + hour, now), { ok: false, reason: "future" });
-    assert.deepEqual(checkCustomRange(now - 300 * hour, now - 200 * hour, now), { ok: false, reason: "too_old" });
+    assert.deepEqual(checkCustomRange(now - 300 * hour, now - 200 * hour, now, 168 * hour), { ok: false, reason: "too_old" });
     assert.deepEqual(checkCustomRange(now - 10_000, now, now), { ok: false, reason: "too_short" });
   });
 

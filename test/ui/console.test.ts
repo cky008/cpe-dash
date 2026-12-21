@@ -430,6 +430,16 @@ describe("the console in a browser", () => {
     await page.viewport(DESKTOP);
   });
 
+  it("offers week, month and year history on a phone without crowding the plot", async () => {
+    await signIn(page, live(), PHONE);
+    for (const range of ["7d", "30d", "1y", "1h"]) {
+      await page.clickText("#chartsCard button", range);
+      await page.waitUntil(`[...document.querySelectorAll('#chartsCard button[aria-pressed=true]')].some(b=>b.textContent === ${literal(range)})`, "history " + range);
+      assert.equal(await sidewaysOverflow(page), 0);
+    }
+    await page.viewport(DESKTOP);
+  });
+
   it("labels the history chart's lines, and gives the signal view colours of its own instead of download blue and upload orange", async () => {
     await signIn(page, live());
     const legend = "[...document.querySelectorAll('#chartsCard .fs-legend li')].map((li) => li.textContent)";
@@ -1872,11 +1882,11 @@ describe("the console in a browser", () => {
     const current = "[...document.querySelectorAll('[data-view][aria-current=page]')].map((b) => b.dataset.view)";
     assert.deepEqual(await page.evaluate<string[]>(current), ["dashboard"]);
     // The chart's range and metric: exactly one of each pressed, and a click moves it
-    await page.waitUntil("document.querySelectorAll('#chartsCard .join button[aria-pressed]').length >= 4", "the chart's controls");
-    const pressed = "[...document.querySelectorAll('#chartsCard .join button[aria-pressed=true]')].map((b) => b.textContent.trim())";
+    await page.waitUntil("document.querySelectorAll('#chartsCard button[aria-pressed]').length >= 4", "the chart's controls");
+    const pressed = "[...document.querySelectorAll('#chartsCard button[aria-pressed=true]')].map((b) => b.textContent.trim())";
     const before = await page.evaluate<string[]>(pressed);
     assert.equal(before.length, 2, before.join(" | "));
-    await page.evaluate("[...document.querySelectorAll('#chartsCard .join button[aria-pressed=false]')].find((b) => b.textContent.trim() === 'Signal').click(); true");
+    await page.evaluate("[...document.querySelectorAll('#chartsCard button[aria-pressed=false]')].find((b) => b.textContent.trim() === 'Signal').click(); true");
     await page.waitUntil(`${pressed}.includes('Signal')`, "Signal pressed");
     assert.equal((await page.evaluate<string[]>(pressed)).length, 2);
     // Appearance: the language, the follow-system choice and the accent swatch
@@ -1994,8 +2004,8 @@ describe("the console in a browser", () => {
     assert.deepEqual(caps, ["true", "capsError", null, true, "polite"]);
     await closeDialogs(page);
     // The chart's own range: an end before its start marks both fields
-    await page.waitUntil("[...document.querySelectorAll('#chartsCard .join button')].some((b) => b.textContent.trim() === 'Custom')", "the custom range button");
-    await page.evaluate("[...document.querySelectorAll('#chartsCard .join button')].find((b) => b.textContent.trim() === 'Custom').click(); true");
+    await page.waitUntil("[...document.querySelectorAll('#chartsCard button')].some((b) => b.textContent.trim() === 'Custom')", "the custom range button");
+    await page.evaluate("[...document.querySelectorAll('#chartsCard button')].find((b) => b.textContent.trim() === 'Custom').click(); true");
     await page.evaluate(`(() => {
       const [from, to] = document.querySelectorAll('#chartsCard input[type=datetime-local]');
       const at = (h) => { const t = new Date(Date.now() - h * 3600000); t.setSeconds(0, 0); return new Date(t.getTime() - t.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
@@ -2060,7 +2070,7 @@ describe("the console in a browser", () => {
     })`);
     assert.deepEqual(shape, { labelsHidden: true, tipsHidden: true, overview: "true", status: "polite" });
     // The signal view words its own lines
-    await page.evaluate("[...document.querySelectorAll('#chartsCard .join button')].find((b) => b.textContent.trim() === 'Signal').click(); true");
+    await page.evaluate("[...document.querySelectorAll('#chartsCard button')].find((b) => b.textContent.trim() === 'Signal').click(); true");
     await page.waitUntil(`/RSRP: now .+ dBm/.test(${charts}[1].getAttribute('aria-label') ?? '')`, "the signal chart in words");
   });
 

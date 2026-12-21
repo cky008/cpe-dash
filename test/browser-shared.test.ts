@@ -59,6 +59,7 @@ const BROWSER_SHARED_MODULES = [
   "src/experimental-switch.ts",
   "src/features.ts",
   "src/feedback.ts",
+  "src/history-retention.ts",
   "src/firmware.ts",
   "src/operations/access.ts",
   "src/operations/cellular-settings.ts",

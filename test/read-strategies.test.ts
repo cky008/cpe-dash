@@ -161,7 +161,8 @@ describe("read strategies on models nobody verified", () => {
       await fy.core.monitor.identifyDevice();
       const snap = await fy.core.monitor.refreshTelemetry();
       assert.deepEqual(snap?.unavailable, ["traffic"]);
-      assert.deepEqual([fy.core.monitor.queryTimeSeries({ preset: "1h" }).points.length, speed.length], [0, 0]);
+      const point = fy.core.monitor.queryTimeSeries({ preset: "1h" }).points[0];
+      assert.deepEqual([point?.dlAvgBps, point?.ulPeakBps, point?.lteRsrpAvgDbm, speed.length], [null, null, -97, 0]);
     } finally {
       await fy.cleanup();
     }

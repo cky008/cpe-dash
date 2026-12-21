@@ -335,7 +335,7 @@ export const zhCN = {
   "chart.range_invalid": "请选择完整的开始与结束时间",
   "chart.range_order": "结束时间必须晚于开始时间",
   "chart.range_future": "开始时间不能晚于现在",
-  "chart.range_too_old": "超出保留期（默认 7 天）",
+  "chart.range_too_old": "超出历史记录的保留期",
   "chart.range_too_short": "时间跨度至少 1 分钟",
 
   "nb.title": "附近的小区",

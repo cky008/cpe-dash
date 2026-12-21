@@ -337,7 +337,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "chart.range_invalid": "Pick both a start and an end",
   "chart.range_order": "The end must be after the start",
   "chart.range_future": "The start cannot be in the future",
-  "chart.range_too_old": "Beyond the retention window (7 days by default)",
+  "chart.range_too_old": "Outside the saved history window",
   "chart.range_too_short": "The range must span at least 1 minute",
 
   "nb.title": "Nearby cells",

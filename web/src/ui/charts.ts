@@ -44,7 +44,7 @@ export function mountCharts(ctx: AppContext): void {
   let preset: TimeSeriesPreset = "1h";
   let custom: { fromMs: number; toMs: number } | null = null;
   let metric: Metric = "throughput";
-  let base: { fromMs: number; toMs: number; points: TimeSeriesBucketPoint[]; bucketMs: number } | null = null;
+  let base: { retainedFromMs: number; fromMs: number; toMs: number; points: TimeSeriesBucketPoint[]; bucketMs: number } | null = null;
   let zoomed: { fromMs: number; toMs: number; points: TimeSeriesBucketPoint[]; bucketMs: number } | null = null;
   let requestSeq = 0;
 
@@ -55,7 +55,7 @@ export function mountCharts(ctx: AppContext): void {
   const fromInput = h("input", { class: "input input-xs rounded-md num", attrs: { type: "datetime-local" } });
   const toInput = h("input", { class: "input input-xs rounded-md num", attrs: { type: "datetime-local" } });
   const customRow = h("form", { class: "hidden flex flex-wrap items-center gap-2 text-xs" });
-  const presetBar = h("div", { class: "join" });
+  const presetBar = h("div", { class: "flex flex-wrap gap-0.5 min-w-0" });
   const metricBar = h("div", { class: "join" });
   const resetZoom = h("button", { class: "btn btn-ghost btn-xs rounded-md hidden", attrs: { type: "button" } });
   const brush = new Brush(overview.el, (win) => onBrush(win));
@@ -63,13 +63,14 @@ export function mountCharts(ctx: AppContext): void {
   brush.describe(() => ({ start: ctx.t("chart.brush_start"), end: ctx.t("chart.brush_end") }), (at) => (base ? formatClock(base.fromMs + at * (base.toMs - base.fromMs), true) : `${Math.round(at * 100)}%`));
   ctx.tr.onChange(() => brush.refresh());
 
+  const rate = (bps: number | null) => bps === null ? DASH : joinScaled(formatBitRate(bps));
   const throughputSeries = (peaks: boolean): ReadonlyArray<Series<TimeSeriesBucketPoint>> => [
-    { key: "dl", label: ctx.t("chart.download"), cls: "is-dl", value: (p) => toMbps(p.dlAvgBps), area: true },
-    { key: "ul", label: ctx.t("chart.upload"), cls: "is-ul", value: (p) => toMbps(p.ulAvgBps), area: true },
+    { key: "dl", label: ctx.t("chart.download"), cls: "is-dl", value: (p) => p.dlAvgBps === null ? null : toMbps(p.dlAvgBps), area: true },
+    { key: "ul", label: ctx.t("chart.upload"), cls: "is-ul", value: (p) => p.ulAvgBps === null ? null : toMbps(p.ulAvgBps), area: true },
     ...(peaks
       ? [
-          { key: "dlPeak", label: `${ctx.t("chart.download")} ${ctx.t("chart.peak")}`, cls: "is-dl", value: (p: TimeSeriesBucketPoint) => toMbps(p.dlPeakBps), peak: true },
-          { key: "ulPeak", label: `${ctx.t("chart.upload")} ${ctx.t("chart.peak")}`, cls: "is-ul", value: (p: TimeSeriesBucketPoint) => toMbps(p.ulPeakBps), peak: true },
+          { key: "dlPeak", label: `${ctx.t("chart.download")} ${ctx.t("chart.peak")}`, cls: "is-dl", value: (p: TimeSeriesBucketPoint) => p.dlPeakBps === null ? null : toMbps(p.dlPeakBps), peak: true },
+          { key: "ulPeak", label: `${ctx.t("chart.upload")} ${ctx.t("chart.peak")}`, cls: "is-ul", value: (p: TimeSeriesBucketPoint) => p.ulPeakBps === null ? null : toMbps(p.ulPeakBps), peak: true },
         ]
       : []),
   ];
@@ -82,8 +83,8 @@ export function mountCharts(ctx: AppContext): void {
   const historyTooltip = (p: TimeSeriesBucketPoint): ReadonlyArray<[string, string, string]> =>
     metric === "throughput"
       ? [
-          [ctx.t("chart.download"), `${joinScaled(formatBitRate(p.dlAvgBps))} · ${ctx.t("chart.peak")} ${joinScaled(formatBitRate(p.dlPeakBps))}`, "is-dl"],
-          [ctx.t("chart.upload"), `${joinScaled(formatBitRate(p.ulAvgBps))} · ${ctx.t("chart.peak")} ${joinScaled(formatBitRate(p.ulPeakBps))}`, "is-ul"],
+          [ctx.t("chart.download"), `${rate(p.dlAvgBps)} · ${ctx.t("chart.peak")} ${rate(p.dlPeakBps)}`, "is-dl"],
+          [ctx.t("chart.upload"), `${rate(p.ulAvgBps)} · ${ctx.t("chart.peak")} ${rate(p.ulPeakBps)}`, "is-ul"],
         ]
       : [
           [ctx.t("chart.nr_rsrp"), formatSigned(p.nrRsrpAvgDbm, "dBm", 1), "is-nr"],
@@ -152,7 +153,7 @@ export function mountCharts(ctx: AppContext): void {
     try {
       const res = await ctx.api.timeseries(timeseriesQuery(preset, custom, maxPoints()), background ? { priority: "low" } : undefined);
       if (seq !== requestSeq) return;
-      base = { fromMs: res.fromMs, toMs: res.toMs, points: res.points, bucketMs: res.bucketMs };
+      base = { retainedFromMs: res.retainedFromMs, fromMs: res.fromMs, toMs: res.toMs, points: res.points, bucketMs: res.bucketMs };
       brush.refresh();
       if (brush.window) await loadZoom(brush.window);
       else zoomed = null;
@@ -223,7 +224,7 @@ export function mountCharts(ctx: AppContext): void {
     mount(
       presetBar,
       ...[...FIXED_PRESETS, "custom" as const].map((p) => {
-        const button = h("button", { class: `btn btn-xs join-item ${p === preset ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(p === preset) } }, p === "custom" ? ctx.t("chart.custom") : p);
+        const button = h("button", { class: `btn btn-xs ${p === preset ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(p === preset) } }, p === "custom" ? ctx.t("chart.custom") : p);
         button.addEventListener("click", () => {
           preset = p;
           customRow.classList.toggle("hidden", p !== "custom");
@@ -243,7 +244,7 @@ export function mountCharts(ctx: AppContext): void {
     mount(
       metricBar,
       ...(["throughput", "signal"] as const).map((m) => {
-        const button = h("button", { class: `btn btn-xs join-item ${m === metric ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(m === metric) } }, ctx.t(m === "throughput" ? "chart.metric_throughput" : "chart.metric_signal"));
+        const button = h("button", { class: `btn btn-xs ${m === metric ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(m === metric) } }, ctx.t(m === "throughput" ? "chart.metric_throughput" : "chart.metric_signal"));
         button.addEventListener("click", () => {
           metric = m;
           renderControls();
@@ -264,7 +265,7 @@ export function mountCharts(ctx: AppContext): void {
 
   customRow.addEventListener("submit", (event) => {
     event.preventDefault();
-    const check = checkCustomRange(parseDateTimeLocalValue(fromInput.value), parseDateTimeLocalValue(toInput.value), ctx.now());
+    const check = checkCustomRange(parseDateTimeLocalValue(fromInput.value), parseDateTimeLocalValue(toInput.value), ctx.now(), base ? ctx.now() - base.retainedFromMs : undefined);
     if (!check.ok) {
       rangeError.textContent = ctx.t(RANGE_ERRORS[check.reason]);
       for (const input of [fromInput, toInput]) {

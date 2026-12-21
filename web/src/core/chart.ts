@@ -43,6 +43,7 @@ export function niceTicks(min: number, max: number, maxTicks = 4): { ticks: numb
 const TIME_STEPS_MS = [
   60_000, 2 * 60_000, 5 * 60_000, 10 * 60_000, 15 * 60_000, 30 * 60_000, 3_600_000, 2 * 3_600_000, 3 * 3_600_000,
   6 * 3_600_000, 12 * 3_600_000, 86_400_000, 2 * 86_400_000,
+  ...[5, 7, 14, 30, 60, 90, 180, 365, 730].map(days => days * 86_400_000),
 ];
 
 /**
@@ -57,7 +58,7 @@ export function timeTicks(
 ): number[] {
   if (!(toMs > fromMs)) return [];
   const span = toMs - fromMs;
-  const step = TIME_STEPS_MS.find((s) => span / s <= maxTicks) ?? TIME_STEPS_MS[TIME_STEPS_MS.length - 1] ?? 86_400_000;
+  const step = TIME_STEPS_MS.find((s) => span / s <= maxTicks && (s <= 2 * 86_400_000 || span / s < maxTicks)) ?? TIME_STEPS_MS[TIME_STEPS_MS.length - 1] ?? 86_400_000;
   const ticks: number[] = [];
   // Walk the wall clock (local time written as if it were UTC) in clock steps and turn each wall time back into
   // an instant with the offset in force at that instant: a range across a daylight saving change keeps its

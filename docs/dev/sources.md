@@ -1194,3 +1194,31 @@ HiLink 管理页全局配置的 `systemlog_enabled` 是日志菜单标记。设�
 管理页的全局配置在 `advanceset/security` 下列出各个页面。若烽燧认得这份菜单，即使某个隐藏页面的接口还会应答，也不提供相应的新面板或写入。旧固件没有这套菜单时沿用接口和模块开关判断。只记录已知项目是否出现，不记录菜单文字和链接。
 
 页面内的选项另看 `/api/security/feature-switch`。IP 页按白名单、IPv6 和地址范围标记显示，域名页分别检查两份名单能否指定设备。UPnP 列表既要有显示标记，又要开关当前启用。每次打开时重新检查，矛盾的开关不能当成已开。
+
+## 28. 历史数据该留多久（2026-12-20）
+
+### 先看已有做法
+
+- [vnStat 2.13 默认配置](https://github.com/vergoh/vnstat/blob/master/cfg/vnstat.conf)（[GPL-2.0](https://github.com/vergoh/vnstat/blob/master/COPYING)）将分辨率与期限分开。5 分钟档 48 小时、小时档 4 天、日档 62 天、月档 25 个月，年度不限，另留 20 个最高用量日。烽燧要查今年任何一天的具体小时，因此不能直接沿用它的小时期限。
+- [Prometheus 存储](https://prometheus.io/docs/prometheus/latest/storage/)和[预计算规则](https://prometheus.io/docs/prometheus/latest/configuration/recording_rules/)（[Apache-2.0](https://github.com/prometheus/prometheus)）分开处理保留与汇总。未设时间和容量时留 15 天，长期查询可提前计算常用指标。这里将分钟、小时和日汇总写在采样侧，查询无需读完整年的细格。
+- [Grafana 图表查询](https://grafana.com/docs/grafana/latest/visualizations/panels-visualizations/query-transform-data/)（[AGPL-3.0](https://github.com/grafana/grafana)）按屏幕可用像素限制点数，可以用均值或极值缩减返回量。烽燧继续按图表宽度取点，每次最多 1,440 点，合并时保留峰值。
+- [OpenWrt 的 nlbwmon 配置](https://github.com/openwrt/packages/blob/master/net/nlbwmon/files/nlbwmon.config)（[ISC](https://github.com/openwrt/packages/blob/master/net/nlbwmon/Makefile)）默认每月 1 日起算，保留 10 期，可按账单日调整。这里把自然月和路由器报告的结算周期分开。
+- [Pixel 的移动流量统计](https://support.google.com/pixelphone/answer/2819524?hl=en)允许选时段，[Apple 支持文档](https://support.apple.com/en-us/109323)说明了怎样手动清零。不能把清零后的累计值当成过去一整个月的用量。运营商账单以运营商为准。
+
+只参考这些公开说明和默认值。没有移植代码或测试数据。
+
+### 设计前的容量测量
+
+用本机 Node、固定种子的合成数据和仓库的 gzip、StorageCipher 预估。7 个通道是上下行速率、LTE 和 NR 的 RSRP、SINR、最高温度。每格 7 × 4 个浮点数加时间和样本数，仅按数值算 240 字节。跑满一天，每 5 秒一笔。按 720 个细格、1,440 个分钟格和 720 个模拟小时格分别打包，小时样本数设为 720。先压缩、转 Base64 再加密，含信封。用保留引用的 Map 和显式 GC 测读取后的堆增量。下表只算曲线，实际压缩率随读数变化。
+
+| 粒度 | 每格 JSON / 加密后 / 堆（字节） | 全留一年的格数（365 天） | 每年磁盘 |
+| --- | --- | --- | --- |
+| 5 秒 | 422 / 91 / 688 | 6,307,200 | 547 MiB |
+| 分钟 | 453 / 120 / 876 | 525,600 | 60 MiB |
+| 小时 | 471 / 126 / 876 | 8,760 | 1.05 MiB |
+| 每天 | 按小时格预估 | 365 | 45 KiB |
+
+细格留一周要 120,960 格，分钟留 90 天要 129,600 格，仅这两层就会常驻约 188 MiB。按容量和排障需求，选以下边界。备份直接复制加密文件，一份完整备份约多占一份历史大小，还需另计其他文件。连续写入时，每 10 分钟保存一次。每次重写全年分钟格会写约 8.5 GiB/天。初步测算只改 1 小时的细格、6 小时的分钟格、7 天的小时格和 31 天的日格，7 通道的完整活动分片合计约 131 KiB，最多约 19 MiB/天，另计索引、较长周期的统计和文件系统写入。长期开机后用量主要取决于设备数和小区变化。初步用 8,640 个内存小时格分组求和约 0.4 ms，完整查询另测。
+
+- 默认 5 秒 3 小时、分钟 7 天，沿用已有的短期排障窗口。小时 13 个月保证跨年回顾，日汇总 5 年便于看年际变化。省空间留 3 小时、1 天、1 个月、1 年。详细留 24 小时、30 天、36 个月、10 年，这也限定了每层的自定义上限。设备与小区另设保留期，默认各 13 个月，避免长期保留家庭作息和位置线索。各类记录默认全开。
+- 小时和天都从逐次采样的增量汇总，保存和、次数和极值。关闭的通道、路由器没提供的读数和没有采样的时段都不假设为零。迁移只使用原有观测，延长保留期不会重建已删细节。

@@ -1,13 +1,14 @@
+import { FIXED_WINDOWS } from "../../../src/history-retention.ts";
 import type { TimeSeriesPreset } from "../../../src/api-contract.ts";
 
 /** History presets and custom ranges, validated with the daemon's `GET /api/timeseries` rules. */
 
 export type FixedPreset = Exclude<TimeSeriesPreset, "custom">;
 
-export const FIXED_PRESETS: ReadonlyArray<FixedPreset> = ["1h", "6h", "12h", "24h"];
+export const FIXED_PRESETS: ReadonlyArray<FixedPreset> = FIXED_WINDOWS;
 
-/** Default `HISTORY_RETENTION_HOURS` (168 h): older data is gone from the rings. */
-export const DEFAULT_RETENTION_MS = 168 * 3_600_000;
+/** Before the first response, let the daemon clip ranges to its actual retention. */
+export const DEFAULT_RETENTION_MS = 3660 * 86_400_000;
 
 /** Shortest range worth a query (two 5 s samples). */
 export const MIN_RANGE_MS = 60_000;

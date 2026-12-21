@@ -407,19 +407,19 @@ export type AlertCode =
 >
 > **停机语义**（`SIGTERM` / `SIGINT`，整个过程控制在 `docker stop` 的 10s 宽限内）：先停止接受新连接并停止 Telegram 长轮询；排队中的 CPE 请求立即返回 `503 QUEUE_FULL`；在途会话有 2s 宽限自然完成（避免把一次控制写切成两半），之后被取消，`finally` 登出照常执行，路由器的管理员槽位在进程退出前释放；被取消的请求返回 `503`：读取是 `QUEUE_FULL`，已经进了会话的写入是 `WRITE_OUTCOME_UNKNOWN`（可能已经生效，`retrySafe: false`）。随后刷新加密存储，剩余 HTTP 连接最多再等 5s。启动失败（如端口被占用）时按同样的顺序关闭后再退出。
 
-#### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `custom`）
+#### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `7d` / `30d` / `1y` / `custom`）
 - **Query 参数**（整数参数必须是严格十进制整数字符串，否则返回 `400 BAD_PAYLOAD`）：
-  - `preset`: `"1h"`（默认，`10s` 桶）| `"6h"`（`60s` 桶）| `"12h"`（`120s` 桶）| `"24h"`（`300s` 桶）| `"custom"`；其他取值返回 `400 VALIDATION_ERROR`
-  - `fromMs` / `toMs`: `preset=custom` 时必填（缺失返回 `400 VALIDATION_ERROR`）。服务端将区间裁剪到保留期（`HISTORY_RETENTION_HOURS`，默认 `168h`）之内且 `toMs` 不超过当前时间 `+5s`；裁剪后须满足 `fromMs < toMs`
+  - `preset`: `"1h"`（默认，`10s` 桶）| `"6h"`（`60s` 桶）| `"12h"`（`120s` 桶）| `"24h"`（`300s` 桶）| `"7d"`（30 分钟）| `"30d"`（2 小时）| `"1y"`（365 天，每天一格）| `"custom"`；其他取值返回 `400 VALIDATION_ERROR`
+  - `fromMs` / `toMs`: `preset=custom` 时必填（缺失返回 `400 VALIDATION_ERROR`）。服务端将区间裁剪到保留期（返回 `retainedFromMs` 为可查询的最早边界）之内且 `toMs` 不超过当前时间 `+5s`；裁剪后须满足 `fromMs < toMs`
   - `bucketMs`: 可选，期望的聚合桶宽（毫秒）
   - `maxPoints`: 可选，返回点数上限，越界值钳制到 `1..1440`，默认 `360`
-- **实际桶宽**：响应中的 `bucketMs` 为服务端最终采用值，即 `max(请求或预设桶宽, ceil(跨度 / maxPoints))` 向上取整到 `5s`（细粒度环）或 `60s`（分钟环）步长，可能大于请求值。
+- **实际桶宽**：响应中的 `bucketMs` 为服务端最终采用值，即 `max(请求或预设桶宽, ceil(跨度 / maxPoints))` 向上取整到覆盖查询起点的最细档（5 秒、分钟、小时或天）的步长，可能大于请求值。
 - **空桶省略**：没有样本的时间桶（例如服务停止或 CPE 不可达期间）不会出现在 `points` 中。`points` 按 `tsMs` 升序排列，前端绘图须按 `tsMs` 间隔自行断线，不能假设点位等距连续。
 
 类型定义以源码为准：[`TimeSeriesBucketPoint`](../../src/timeseries.ts) · [`TimeSeriesEndpointResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
 - **`TimeSeriesBucketPoint`**
-  - `tsMs`：桶起点，对齐到 floor(ts / bucketMs) * bucketMs
+  - `tsMs`：桶起点，通常按桶宽对齐。达到点数上限时允许从查询起点对齐，避免丢失最早的数据。没有速率读数时平均值和峰值都为 null
   - `nrRsrpAvgDbm`：NSA 空闲回落期间保持 null，绝不被拉向 0 dBm
   - `temperatureAvgCelsius`：硬件不支持时保持 null，前端请隐藏或显示 N/A
 

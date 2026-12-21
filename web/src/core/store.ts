@@ -121,6 +121,7 @@ export function seedLive(
   const seeded: LiveSample[] = [];
   for (const point of [...history].sort((a, b) => a.tsMs - b.tsMs)) {
     if (point.tsMs + bucketMs > firstLiveMs || point.tsMs === seeded.at(-1)?.tsMs) continue;
+    if (point.dlAvgBps === null || point.ulAvgBps === null) continue;
     seeded.push({ tsMs: point.tsMs, downloadBps: point.dlAvgBps, uploadBps: point.ulAvgBps });
   }
   const merged = [...seeded, ...live];

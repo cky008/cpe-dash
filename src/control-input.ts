@@ -10,6 +10,7 @@ import { nrBandInfo } from "./rf-math.ts";
 import type { DriverCellLockTarget } from "./drivers/types.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { RouterFamilyFacts } from "./router-family.ts";
+import { HISTORY_WINDOWS } from "./history-retention.ts";
 import { TimeSeriesValidationError, type TimeSeriesPreset } from "./timeseries.ts";
 
 /**
@@ -21,7 +22,6 @@ import { TimeSeriesValidationError, type TimeSeriesPreset } from "./timeseries.t
 
 type Args = Fields;
 
-const TIME_SERIES_PRESETS: ReadonlyArray<TimeSeriesPreset> = ["1h", "6h", "12h", "24h", "custom"];
 const ANTENNA_MODES: ReadonlyArray<AntennaModeName> = ["auto", "internal", "external", "hybrid"];
 const FIREWALL_KEYS: ReadonlySet<string> = new Set<keyof FirewallSwitchState>([
   "mainSwitch",
@@ -254,7 +254,7 @@ export function readTimeSeriesArgs(args: Args): TimeSeriesWindow {
 /** Omitted -> `"1h"`; anything else must be one of the supported presets. */
 export function readTimeSeriesPreset(value: unknown): TimeSeriesPreset {
   if (value === undefined) return "1h";
-  const preset = TIME_SERIES_PRESETS.find((p) => p === value);
+  const preset = HISTORY_WINDOWS.find((p) => p === value);
   if (preset === undefined) {
     throw new TimeSeriesValidationError(`Unsupported time-series preset "${String(value)}"`);
   }

@@ -11,6 +11,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - See UPnP port mappings beside the switch on routers that offer them. FengSui reads the list only when you open it.
 - Edit SIP ALG on compatible HiLink routers after checking the uplink, with a separate confirmation and read-back.
 - Read recent router logs on demand on supported HiLink models. Privacy mode hides whole lines and FengSui does not store them.
+- View up to a year of signal, speed and temperature in the dashboard. Select exact dates for longer ranges. The API and MCP also accept 7d, 30d and 1y and still return at most 1,440 points.
 - On supported HiLink routers, reserve a connected device’s IPv4 address and view the DHCP pool, lease and DNS. The H168-383 still needs an attended check.
 - On HiLink routers that report the feature, use **Block internet** to manage wired and wireless devices. The firewall list keeps LAN access available. For a wireless device you can also block Wi-Fi in the same confirmation. Each list keeps its own mode. Separate labels show which restrictions apply. Switches, local encrypted labels and history, and separate REST and MCP controls are included. Try it on the fictional HiLink Lab demo. H168-383 support awaits an attended check.
 

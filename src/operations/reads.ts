@@ -1,3 +1,4 @@
+import { HISTORY_WINDOWS } from "../history-retention.ts";
 import { readTimeSeriesArgs, readTimeSeriesQuery } from "../control-input.ts";
 import { type OperationTable, flag } from "./record.ts";
 
@@ -44,17 +45,17 @@ export const READ_OPERATIONS = {
       path: "/api/timeseries",
       group: "read",
       summary: {
-        "zh-CN": "历史：速率、RSRP、SINR。`?preset=1h`（或 `6h`、`12h`、`24h`），或 `?preset=custom&fromMs=…&toMs=…`",
-        en: "History: rates, RSRP and SINR. `?preset=1h` (or `6h`, `12h`, `24h`), or `?preset=custom&fromMs=…&toMs=…`",
+        "zh-CN": "查看历史速率、RSRP 和 SINR。`?preset=1h`（或 `6h`、`12h`、`24h`、`7d`、`30d`、`1y`），或 `?preset=custom&fromMs=…&toMs=…`",
+        en: "Read historical rates, RSRP and SINR. `?preset=1h` (or `6h`, `12h`, `24h`, `7d`, `30d`, `1y`), or `?preset=custom&fromMs=…&toMs=…`",
       },
     },
     mcp: {
       tool: "query_telemetry_history",
       title: "Query Signal and Speed History",
-      description: "Return the history FengSui keeps of the download and upload rates, the 4G and 5G RSRP and SINR, and the temperature, as time buckets over the last hour, 6, 12 or 24 hours, or a custom window. Use it to see when the signal or speed changed, before and after a band or cell lock for example. Reads FengSui's own records, not the router.",
+      description: "Return the history FengSui keeps of the download and upload rates, the 4G and 5G RSRP and SINR, and the temperature, as time buckets over the last hour, 6, 12 or 24 hours, 7, 30 or 365 days, or a custom window. Use it to see when the signal or speed changed, before and after a band or cell lock for example. Reads FengSui's own records, not the router.",
       annotations: READ_ONLY,
       properties: {
-        preset: { type: "string", enum: ["1h", "6h", "12h", "24h", "custom"], description: "The window to return, ending now: '1h' (default), '6h', '12h' or '24h'; 'custom' takes fromMs and toMs." },
+        preset: { type: "string", enum: HISTORY_WINDOWS, description: "Choose a window ending now (default 1h). The custom window takes fromMs and toMs." },
         fromMs: { type: "integer", description: "Start of a custom window, as a Unix time in milliseconds (required with preset 'custom')." },
         toMs: { type: "integer", description: "End of a custom window, as a Unix time in milliseconds (required with preset 'custom')." },
         bucketMs: { type: "integer", minimum: 1, description: "Width of each time bucket in milliseconds (optional; chosen from the window when omitted)." },

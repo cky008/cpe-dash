@@ -115,7 +115,7 @@ curl -X POST \
 | 方法 | 路径 | 需要的权限 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/telemetry` | 任何令牌 | 最新的信号、载波、速率、流量和 WAN 状态，以及锁定状态和最近的告警 |
-| `GET` | `/api/timeseries` | 任何令牌 | 历史：速率、RSRP、SINR。`?preset=1h`（或 `6h`、`12h`、`24h`），或 `?preset=custom&fromMs=…&toMs=…` |
+| `GET` | `/api/timeseries` | 任何令牌 | 查看历史速率、RSRP 和 SINR。`?preset=1h`（或 `6h`、`12h`、`24h`、`7d`、`30d`、`1y`），或 `?preset=custom&fromMs=…&toMs=…` |
 | `GET` | `/api/neighbors` | 任何令牌 | 附近的基站（上一次扫描的结果） |
 | `GET` | `/api/topology` | 任何令牌 | 已连接设备 |
 | `GET` | `/api/settings` | 任何令牌 | 路由器设置：UPnP、DMZ、防火墙、Wi-Fi 7、天线、移动数据 |

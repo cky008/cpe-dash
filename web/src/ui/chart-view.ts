@@ -1,6 +1,6 @@
 import { type BrushWindow, clampBrush } from "../core/time-range.ts";
 import { type Point, areaPath, linearScale, monotonePath, nearestIndex, niceTicks, scaleValues, splitByGap, timeTicks } from "../core/chart.ts";
-import { formatClock } from "../core/format.ts";
+import { chartTime } from "../core/format.ts";
 import { h, svg } from "./dom.ts";
 // Its own line: the import above is one that other changes touch
 import { summaryLines } from "../core/chart.ts";
@@ -123,7 +123,7 @@ export class TimeChart<T extends { tsMs: number }> {
     const x = linearScale(spec.fromMs, spec.toMs, 0, VB_W);
     const y = linearScale(bottom, top, VB_H - PAD_BOTTOM, PAD_TOP);
 
-    this.#drawGrid(ticks.map((t, i) => ({ y: y(t), label: spec.formatY(t, i === ticks.length - 1) })), timeTicks(spec.fromMs, spec.toMs, 6).map((t) => ({ x: x(t), label: formatClock(t, spec.toMs - spec.fromMs > 20 * 3_600_000) })));
+    this.#drawGrid(ticks.map((t, i) => ({ y: y(t), label: spec.formatY(t, i === ticks.length - 1) })), timeTicks(spec.fromMs, spec.toMs, this.el.clientWidth < 480 ? 4 : 6).map((t) => ({ x: x(t), label: chartTime(t, spec.toMs - spec.fromMs) })));
 
     const live = new Set<string>();
     for (const s of spec.series) {
@@ -209,7 +209,7 @@ export class TimeChart<T extends { tsMs: number }> {
     const rows = spec.formatTooltip(item).map(([label, value, cls]) =>
       h("div", { class: "flex items-center gap-2" }, h("span", { class: `size-2 rounded-full ${cls}`, style: "background: currentColor" }), h("span", { class: "opacity-70" }, label), h("span", { class: "num ml-auto pl-3" }, value))
     );
-    this.#tooltip.replaceChildren(h("div", { class: "num opacity-70 mb-1" }, formatClock(item.tsMs, true)), ...rows);
+    this.#tooltip.replaceChildren(h("div", { class: "num opacity-70 mb-1" }, chartTime(item.tsMs, spec.toMs - spec.fromMs, true)), ...rows);
     this.#tooltip.classList.remove("hidden");
     const px = (vbX / VB_W) * rect.width;
     // Right of the point in the chart's left half, left of it in the right half: decided by position, not by

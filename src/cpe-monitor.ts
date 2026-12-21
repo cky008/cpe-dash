@@ -361,21 +361,22 @@ export class CpeMonitor extends EventEmitter {
         this.scheduler.noteRouterModel(snap.device.deviceName, snap.device.softwareVersion);
         this.stateStore.update({ latestTelemetry: snap });
         this.#telemetryReadAtMs = this.#now();
-        // A model without traffic counters has no throughput to chart: no sample rather than a made-up zero
-        if (snap.unavailable?.includes("traffic")) {
-          this.#safeEmit("telemetry", snap);
-          return;
-        }
+        // A router without rates can still supply signal or temperature, never a made-up zero.
+        const hasRates = !snap.unavailable?.includes("traffic");
         this.timeseries.push({
           tsMs: snap.capturedAtMs,
-          downloadBps: snap.traffic.downloadBps,
-          uploadBps: snap.traffic.uploadBps,
+          downloadBps: hasRates ? snap.traffic.downloadBps : null,
+          uploadBps: hasRates ? snap.traffic.uploadBps : null,
           lteRsrpDbm: snap.rf.lteRsrpDbm,
           lteSinrDb: snap.rf.lteSinrDb,
           nrRsrpDbm: snap.rf.nrRsrpDbm,
           nrSinrDb: snap.rf.nrSinrDb,
           temperatureCelsius: snap.thermal.temperatureCelsius,
         });
+        if (!hasRates) {
+          this.#safeEmit("telemetry", snap);
+          return;
+        }
         const speedTick: SpeedTickPayload = {
           tsMs: snap.capturedAtMs,
           tsIso: snap.capturedAtIso,

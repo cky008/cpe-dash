@@ -46,7 +46,7 @@ describe("telemetry snapshots never fabricate data from failed reads", () => {
       assert.equal(fx.core.monitor.getCachedTelemetry()?.capturedAtMs, good.capturedAtMs, "cache keeps the last real snapshot");
       const points = fx.core.monitor.queryTimeSeries({ preset: "1h" }).points;
       assert.equal(points.length, pointsBefore);
-      assert.ok(points.every((pt) => pt.dlAvgBps > 0), "no 0 bps sample from a broken session");
+      assert.ok(points.every((pt) => pt.dlAvgBps !== null && pt.dlAvgBps > 0), "no 0 bps sample from a broken session");
       assert.equal(fx.core.scheduler.getStatus().mode, "cpe_unreachable");
       assert.equal(fx.cpe.isSlotTaken(), false, "the failed session still logged out");
     } finally {

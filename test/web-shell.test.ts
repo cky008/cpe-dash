@@ -742,6 +742,7 @@ describe("web core: state store and SSE reducer", () => {
   });
 
   it("seeds the live ring with history buckets that ended before the first live sample", () => {
+    assert.deepEqual(seedLive([], [{ tsMs: 50, dlAvgBps: null, ulAvgBps: null }], 1000), [], "unrecorded traffic is never a zero sample");
     const bucket = (tsMs: number, dl: number) => ({ tsMs, dlAvgBps: dl, ulAvgBps: dl / 10 });
     // A fresh page: everything the 5 s tier holds, in order, without duplicate buckets
     assert.deepEqual(seedLive([], [bucket(10_000, 8), bucket(0, 1), bucket(5_000, 4), bucket(5_000, 4)], 5_000), [

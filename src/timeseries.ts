@@ -1,9 +1,15 @@
-export type TimeSeriesPreset = "1h" | "6h" | "12h" | "24h" | "custom";
+import {
+  HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, DAY, HOUR, type HISTORY_WINDOWS,
+  type HistoryCategory, type HistoryCounts, type HistoryPolicy, type HistoryTier,
+  initialHistory, historyStart, readHistoryPolicy,
+} from "./history-retention.ts";
+
+export type TimeSeriesPreset = typeof HISTORY_WINDOWS[number];
 
 export interface TimeSeriesSampleInput {
   tsMs: number;
-  downloadBps: number;
-  uploadBps: number;
+  downloadBps: number | null;
+  uploadBps: number | null;
   lteRsrpDbm: number | null;
   lteSinrDb: number | null;
   nrRsrpDbm: number | null;
@@ -34,10 +40,10 @@ export interface TimeSeriesBucketPoint {
   tsMs: number;
   tsIso: string;
   sampleCount: number;
-  dlAvgBps: number;
-  dlPeakBps: number;
-  ulAvgBps: number;
-  ulPeakBps: number;
+  dlAvgBps: number | null;
+  dlPeakBps: number | null;
+  ulAvgBps: number | null;
+  ulPeakBps: number | null;
   lteRsrpAvgDbm: number | null;
   lteRsrpMinDbm: number | null;
   lteSinrAvgDb: number | null;
@@ -63,6 +69,7 @@ export interface TimeSeriesQueryResult {
   toMs: number;
   bucketMs: number;
   points: TimeSeriesBucketPoint[];
+  retainedFromMs: number;
 }
 
 export interface SerializedTimeSeriesSnapshot {
@@ -71,11 +78,15 @@ export interface SerializedTimeSeriesSnapshot {
   lastClosedMinuteMs: number;
   fineSlots: TimeSeriesSlotRecord[];
   coarseSlots: TimeSeriesSlotRecord[];
+  /** Absent in older snapshots kept in state.json or the original timeseries.json. */
+  policy?: HistoryPolicy;
+  hourSlots?: TimeSeriesSlotRecord[];
+  daySlots?: TimeSeriesSlotRecord[];
 }
 
-export const FINE_STEP_MS = 5_000;
+export const FINE_STEP_MS = HISTORY_STEP.fine;
 export const FINE_CAPACITY = 2_161; // 3 hours + 1 guard slot
-export const COARSE_STEP_MS = 60_000;
+export const COARSE_STEP_MS = HISTORY_STEP.minute;
 const MAX_FUTURE_SKEW_MS = 5 * 60_000;
 const CLOCK_STEP_CONFIRM_SAMPLES = 3;
 
@@ -86,6 +97,9 @@ const PRESET_CONFIG: Readonly<
   "6h": { spanMs: 6 * 60 * 60_000, defaultBucketMs: 60_000 },
   "12h": { spanMs: 12 * 60 * 60_000, defaultBucketMs: 120_000 },
   "24h": { spanMs: 24 * 60 * 60_000, defaultBucketMs: 300_000 },
+  "7d": { spanMs: 7 * DAY, defaultBucketMs: 30 * 60_000 },
+  "30d": { spanMs: 30 * DAY, defaultBucketMs: 2 * HOUR },
+  "1y": { spanMs: 365 * DAY, defaultBucketMs: DAY },
 };
 
 function emptyAccumulator(): ChannelAccumulator {
@@ -173,10 +187,10 @@ function slotToBucketPoint(slot: TimeSeriesSlotRecord): TimeSeriesBucketPoint {
     tsMs: slot.epochMs,
     tsIso: new Date(slot.epochMs).toISOString(),
     sampleCount: slot.sampleCount,
-    dlAvgBps: slot.dl.count > 0 ? Math.round(slot.dl.sum / slot.dl.count) : 0,
-    dlPeakBps: slot.dl.count > 0 ? Math.round(slot.dl.max) : 0,
-    ulAvgBps: slot.ul.count > 0 ? Math.round(slot.ul.sum / slot.ul.count) : 0,
-    ulPeakBps: slot.ul.count > 0 ? Math.round(slot.ul.max) : 0,
+    dlAvgBps: slot.dl.count > 0 ? Math.round(slot.dl.sum / slot.dl.count) : null,
+    dlPeakBps: slot.dl.count > 0 ? Math.round(slot.dl.max) : null,
+    ulAvgBps: slot.ul.count > 0 ? Math.round(slot.ul.sum / slot.ul.count) : null,
+    ulPeakBps: slot.ul.count > 0 ? Math.round(slot.ul.max) : null,
     lteRsrpAvgDbm:
       slot.lteRsrp.count > 0 ? roundMetric(slot.lteRsrp.sum / slot.lteRsrp.count) : null,
     lteRsrpMinDbm: slot.lteRsrp.count > 0 ? roundMetric(slot.lteRsrp.min) : null,
@@ -199,401 +213,332 @@ export class TimeSeriesValidationError extends Error {
   }
 }
 
+/** The retained records are grouped in the same fixed windows as the encrypted files. */
+export interface HistoryBlock {
+  tier: HistoryTier;
+  start: number;
+  revision: number;
+  rows: Map<number, TimeSeriesSlotRecord>;
+}
+const align = (time: number, step: number) => Math.floor(time / step) * step;
+const emptyCounts = (): HistoryCounts => ({ fine: 0, minute: 0, hour: 0, day: 0 });
+const hasReadings = (row: TimeSeriesSlotRecord) =>
+  row.dl.count || row.ul.count || row.lteRsrp.count || row.lteSinr.count || row.nrRsrp.count || row.nrSinr.count || row.temp.count;
+const channels = {
+  traffic: ["dl", "ul"], signal: ["lteRsrp", "lteSinr", "nrRsrp", "nrSinr"], router: ["temp"],
+} as const;
+
+function erase(row: TimeSeriesSlotRecord, categories: readonly HistoryCategory[]): void {
+  for (const key of categories) {
+    if (key === "traffic" || key === "signal" || key === "router") {
+      for (const channel of channels[key]) row[channel] = emptyAccumulator();
+    }
+  }
+}
+
+function cleanSlot(raw: TimeSeriesSlotRecord, step: number, latest: number): TimeSeriesSlotRecord | null {
+  if (!raw || !Number.isSafeInteger(raw.epochMs) || raw.epochMs <= 0 || raw.epochMs > latest ||
+    !Number.isSafeInteger(raw.sampleCount) || raw.sampleCount <= 0) return null;
+  const row = createEmptySlot(align(raw.epochMs, step));
+  row.sampleCount = raw.sampleCount;
+  for (const group of Object.values(channels)) {
+    for (const key of group) {
+      const acc = raw[key];
+      if (acc && Number.isSafeInteger(acc.count) && acc.count > 0 && acc.count <= row.sampleCount &&
+        Number.isFinite(acc.sum) && Number.isFinite(acc.min) && Number.isFinite(acc.max) && acc.min <= acc.max) {
+        row[key] = cloneAccumulator(acc);
+      }
+    }
+  }
+  return hasReadings(row) ? row : null;
+}
+
 /**
- * Dual-Tier Fixed-Memory Circular Ring Buffer:
- * - Tier 1 (`fineRing`): `5s` slots covering `3h` (`2,161` slots).
- * - Tier 2 (`coarseRing`): `60s` roll-up slots covering up to `7d` (`10,081` slots by default).
- * - Maintains per-channel `{sum, count, min, max}` so `null` NR/temperature channels never skew averages.
- * - Joins Tier 2 + Tier 1 seamlessly at a deterministic seam without gaps or double-counting.
+ * Each finer tier passes just its incoming delta to the next tier. A late sample, a partial hour
+ * at shutdown and a full hour therefore use the same sum/count/min/max reduction, exactly once.
+ * An expired block is dropped as a unit. Boundary rows are excluded even before their file expires.
  */
 export class TimeSeriesRingBuffer {
-  readonly fineCapacity: number;
-  readonly coarseCapacity: number;
-  #fineSlots: Array<TimeSeriesSlotRecord | null>;
-  #coarseSlots: Array<TimeSeriesSlotRecord | null>;
-  #openMinute: TimeSeriesSlotRecord | null;
-  #lastClosedMinuteMs: number;
-  #lastAcceptedTsMs: number;
-  #backwardRejects: number;
+  readonly demo: boolean;
+  readonly #levels: Record<HistoryTier, Map<number, HistoryBlock>> = {
+    fine: new Map(), minute: new Map(), hour: new Map(), day: new Map(),
+  };
+  #policy: HistoryPolicy;
+  #revision = 0;
+  #lastAcceptedTsMs = 0;
+  #backwardRejects = 0;
+  #lastPruned = 0;
 
-  constructor(opts: { retentionHours?: number } = {}) {
-    const retentionHours = Math.max(1, Math.min(24 * 30, opts.retentionHours ?? 168));
-    this.fineCapacity = FINE_CAPACITY;
-    this.coarseCapacity = retentionHours * 60 + 1;
-    this.#fineSlots = Array.from({ length: this.fineCapacity }, () => null);
-    this.#coarseSlots = Array.from({ length: this.coarseCapacity }, () => null);
-    this.#openMinute = null;
-    this.#lastClosedMinuteMs = 0;
-    this.#lastAcceptedTsMs = 0;
-    this.#backwardRejects = 0;
+  constructor(opts: { retentionHours?: number; demo?: boolean } = {}) {
+    this.demo = opts.demo ?? false;
+    this.#policy = initialHistory(opts.retentionHours, this.demo);
   }
 
-  #dropSlotsNewerThan(cutoffMs: number): void {
-    const keep = (s: TimeSeriesSlotRecord | null): TimeSeriesSlotRecord | null =>
-      s && s.epochMs > cutoffMs ? null : s;
-    this.#fineSlots = this.#fineSlots.map(keep);
-    this.#coarseSlots = this.#coarseSlots.map(keep);
-    if (this.#openMinute && this.#openMinute.epochMs > cutoffMs) {
-      this.#openMinute = null;
+  get policy(): HistoryPolicy { return { ...this.#policy, categories: { ...this.#policy.categories } }; }
+  get fineCapacity(): number { return this.#policy.fineHours * 720 + 1; }
+  get coarseCapacity(): number { return this.#policy.minuteHours * 60 + 1; }
+
+  #add(tier: HistoryTier, delta: TimeSeriesSlotRecord, replace = false): void {
+    const epoch = align(delta.epochMs, HISTORY_STEP[tier]);
+    const start = align(epoch, HISTORY_SHARD[tier]);
+    let block = this.#levels[tier].get(start);
+    if (!block) {
+      block = { tier, start, revision: 0, rows: new Map() };
+      this.#levels[tier].set(start, block);
     }
-    if (this.#lastClosedMinuteMs > cutoffMs) {
-      this.#lastClosedMinuteMs = 0;
-    }
+    const current = block.rows.get(epoch);
+    if (!replace && current) mergeSlotInto(current, delta);
+    else block.rows.set(epoch, { ...cloneSlot(delta), epochMs: epoch });
+    block.revision = ++this.#revision;
   }
 
-  #fineIndex(epochMs: number): number {
-    const stepIndex = Math.floor(epochMs / FINE_STEP_MS);
-    return ((stepIndex % this.fineCapacity) + this.fineCapacity) % this.fineCapacity;
+  #get(tier: HistoryTier, epoch: number): TimeSeriesSlotRecord | undefined {
+    return this.#levels[tier].get(align(epoch, HISTORY_SHARD[tier]))?.rows.get(epoch);
   }
 
-  #coarseIndex(epochMs: number): number {
-    const stepIndex = Math.floor(epochMs / COARSE_STEP_MS);
-    return ((stepIndex % this.coarseCapacity) + this.coarseCapacity) % this.coarseCapacity;
+  #horizon(tier: HistoryTier, now: number, policy = this.#policy): number {
+    return align(historyStart(tier, policy, now), HISTORY_STEP[tier]);
   }
 
-  #sealOpenMinute(): void {
-    if (!this.#openMinute || this.#openMinute.sampleCount === 0) return;
-    const idx = this.#coarseIndex(this.#openMinute.epochMs);
-    const existing = this.#coarseSlots[idx];
-    if (existing && existing.epochMs === this.#openMinute.epochMs) {
-      mergeSlotInto(existing, this.#openMinute);
-    } else {
-      this.#coarseSlots[idx] = cloneSlot(this.#openMinute);
-    }
-    const closedEnd = this.#openMinute.epochMs + COARSE_STEP_MS;
-    if (closedEnd > this.#lastClosedMinuteMs) {
-      this.#lastClosedMinuteMs = closedEnd;
-    }
-    this.#openMinute = null;
+  /** The store snapshots only changed blocks. The writer owns the copy before it yields. */
+  blocks(now: number): HistoryBlock[] {
+    this.#expire(now);
+    return HISTORY_TIERS.flatMap(tier => [...this.#levels[tier].values()]);
   }
 
-  /**
-   * Append a telemetry sample in O(1) time.
-   */
-  push(sample: TimeSeriesSampleInput, wallNowMs = Date.now()): boolean {
-    if (!Number.isFinite(sample.tsMs) || sample.tsMs <= 0) {
-      return false;
-    }
-    if (sample.tsMs > wallNowMs + MAX_FUTURE_SKEW_MS) {
-      return false;
-    }
-    if (this.#lastAcceptedTsMs > 0 && sample.tsMs < this.#lastAcceptedTsMs - COARSE_STEP_MS) {
-      // Drop stray out-of-order late samples; rebase if clock stepped backwards sustainably (>= 3 polls)
-      this.#backwardRejects += 1;
-      if (this.#backwardRejects < CLOCK_STEP_CONFIRM_SAMPLES) {
-        return false;
+  #expire(now: number): void {
+    for (const tier of HISTORY_TIERS) {
+      const start = this.#horizon(tier, now);
+      for (const block of this.#levels[tier].values()) {
+        if (block.start + HISTORY_SHARD[tier] <= start) this.#levels[tier].delete(block.start);
       }
-      this.#dropSlotsNewerThan(sample.tsMs + COARSE_STEP_MS);
-      this.#lastAcceptedTsMs = sample.tsMs;
     }
-    this.#backwardRejects = 0;
-    if (sample.tsMs > this.#lastAcceptedTsMs) {
-      this.#lastAcceptedTsMs = sample.tsMs;
-    }
+    this.#lastPruned = now;
+  }
 
-    const fineEpoch = Math.floor(sample.tsMs / FINE_STEP_MS) * FINE_STEP_MS;
-    const fIdx = this.#fineIndex(fineEpoch);
-    let fSlot = this.#fineSlots[fIdx];
-    if (!fSlot || fSlot.epochMs !== fineEpoch) {
-      fSlot = createEmptySlot(fineEpoch);
-      this.#fineSlots[fIdx] = fSlot;
-    }
-
-    fSlot.sampleCount += 1;
-    addScalar(fSlot.dl, Math.max(0, sample.downloadBps));
-    addScalar(fSlot.ul, Math.max(0, sample.uploadBps));
-    addScalar(fSlot.lteRsrp, sample.lteRsrpDbm);
-    addScalar(fSlot.lteSinr, sample.lteSinrDb);
-    addScalar(fSlot.nrRsrp, sample.nrRsrpDbm);
-    addScalar(fSlot.nrSinr, sample.nrSinrDb);
-    addScalar(fSlot.temp, sample.temperatureCelsius);
-
-    const minuteEpoch = Math.floor(sample.tsMs / COARSE_STEP_MS) * COARSE_STEP_MS;
-    if (this.#openMinute && this.#openMinute.epochMs !== minuteEpoch) {
-      if (minuteEpoch > this.#openMinute.epochMs) {
-        this.#sealOpenMinute();
-      } else {
-        // Same-minute or slightly earlier within 60s tolerance -> merge directly into coarse ring
-        const cIdx = this.#coarseIndex(minuteEpoch);
-        let cSlot = this.#coarseSlots[cIdx];
-        if (!cSlot || cSlot.epochMs !== minuteEpoch) {
-          cSlot = createEmptySlot(minuteEpoch);
-          this.#coarseSlots[cIdx] = cSlot;
+  counts(now = Date.now(), policy = this.#policy): HistoryCounts {
+    const counts = emptyCounts();
+    for (const tier of HISTORY_TIERS) {
+      const cutoff = this.#horizon(tier, now, policy);
+      for (const block of this.#levels[tier].values()) {
+        if (block.start >= cutoff) counts[tier] += block.rows.size;
+        else if (block.start + HISTORY_SHARD[tier] > cutoff) {
+          for (const t of block.rows.keys()) if (t >= cutoff) counts[tier]++;
         }
-        cSlot.sampleCount += 1;
-        addScalar(cSlot.dl, Math.max(0, sample.downloadBps));
-        addScalar(cSlot.ul, Math.max(0, sample.uploadBps));
-        addScalar(cSlot.lteRsrp, sample.lteRsrpDbm);
-        addScalar(cSlot.lteSinr, sample.lteSinrDb);
-        addScalar(cSlot.nrRsrp, sample.nrRsrpDbm);
-        addScalar(cSlot.nrSinr, sample.nrSinrDb);
-        addScalar(cSlot.temp, sample.temperatureCelsius);
-        return true;
       }
     }
+    return counts;
+  }
 
-    if (!this.#openMinute) {
-      this.#openMinute = createEmptySlot(minuteEpoch);
+  preview(policy: HistoryPolicy, now = Date.now()): HistoryCounts {
+    const current = this.counts(now);
+    const next = this.counts(now, readHistoryPolicy(policy, this.demo));
+    for (const tier of HISTORY_TIERS) current[tier] = Math.max(0, current[tier] - next[tier]);
+    return current;
+  }
+
+  configure(policy: HistoryPolicy, now = Date.now(), forget: readonly HistoryCategory[] = []): void {
+    const next = readHistoryPolicy(policy, this.demo);
+    for (const tier of HISTORY_TIERS) {
+      // Extending the window must not expose stale rows from the oldest, partly expired file.
+      const oldest = Math.max(this.#horizon(tier, now), this.#horizon(tier, now, next));
+      for (const block of this.#levels[tier].values()) {
+        if (block.start >= oldest && !forget.length) continue;
+        for (const [t, row] of block.rows) {
+          if (forget.length) erase(row, forget);
+          if (t < oldest || !hasReadings(row)) block.rows.delete(t);
+        }
+        block.revision = ++this.#revision;
+        if (!block.rows.size) this.#levels[tier].delete(block.start);
+      }
     }
-    this.#openMinute.sampleCount += 1;
-    addScalar(this.#openMinute.dl, Math.max(0, sample.downloadBps));
-    addScalar(this.#openMinute.ul, Math.max(0, sample.uploadBps));
-    addScalar(this.#openMinute.lteRsrp, sample.lteRsrpDbm);
-    addScalar(this.#openMinute.lteSinr, sample.lteSinrDb);
-    addScalar(this.#openMinute.nrRsrp, sample.nrRsrpDbm);
-    addScalar(this.#openMinute.nrSinr, sample.nrSinrDb);
-    addScalar(this.#openMinute.temp, sample.temperatureCelsius);
+    this.#policy = next;
+    this.#expire(now);
+  }
 
+  /** Derive only missing parents, never add a legacy fine tail to its already stored minutes. */
+  #fillMissingParents(): void {
+    for (let i = 1; i < HISTORY_TIERS.length; i++) {
+      const parent = HISTORY_TIERS[i]!;
+      const missing = new Set<number>();
+      for (const block of this.#levels[HISTORY_TIERS[i - 1]!].values()) {
+        for (const row of block.rows.values()) {
+          const epoch = align(row.epochMs, HISTORY_STEP[parent]);
+          if (!missing.has(epoch) && this.#get(parent, epoch)) continue;
+          missing.add(epoch);
+          this.#add(parent, row);
+        }
+      }
+    }
+  }
+
+  #rewind(now: number): void {
+    for (const tier of HISTORY_TIERS) {
+      const cutoff = align(now, HISTORY_STEP[tier]);
+      for (const block of this.#levels[tier].values()) {
+        if (block.start + HISTORY_SHARD[tier] <= cutoff) continue;
+        for (const t of block.rows.keys()) if (t >= cutoff) block.rows.delete(t);
+        block.revision = ++this.#revision;
+        if (!block.rows.size) this.#levels[tier].delete(block.start);
+      }
+    }
+    this.#fillMissingParents();
+    this.#lastAcceptedTsMs = now;
+  }
+
+  push(sample: TimeSeriesSampleInput, wallNowMs = Date.now()): boolean {
+    const ts = sample.tsMs;
+    if (!Number.isSafeInteger(ts) || ts <= 0 || ts > wallNowMs + MAX_FUTURE_SKEW_MS) return false;
+    if (this.#lastAcceptedTsMs > 0 && ts < this.#lastAcceptedTsMs - COARSE_STEP_MS) {
+      if (++this.#backwardRejects < CLOCK_STEP_CONFIRM_SAMPLES) return false;
+      this.#rewind(ts);
+    }
+    this.#backwardRejects = 0;
+    this.#lastAcceptedTsMs = Math.max(ts, this.#lastAcceptedTsMs);
+    if (ts - this.#lastPruned >= HOUR || ts < this.#lastPruned - COARSE_STEP_MS) this.#expire(ts);
+    const enabled = this.#policy.categories;
+    const delta = createEmptySlot(ts);
+    delta.sampleCount = 1;
+    if (enabled.traffic) {
+      if (sample.downloadBps !== null) addScalar(delta.dl, Math.max(0, sample.downloadBps));
+      if (sample.uploadBps !== null) addScalar(delta.ul, Math.max(0, sample.uploadBps));
+    }
+    if (enabled.signal) {
+      addScalar(delta.lteRsrp, sample.lteRsrpDbm);
+      addScalar(delta.lteSinr, sample.lteSinrDb);
+      addScalar(delta.nrRsrp, sample.nrRsrpDbm);
+      addScalar(delta.nrSinr, sample.nrSinrDb);
+    }
+    if (enabled.router) addScalar(delta.temp, sample.temperatureCelsius);
+    if (hasReadings(delta)) for (const tier of HISTORY_TIERS) this.#add(tier, delta);
     return true;
   }
 
-  /**
-   * Query multi-resolution aggregated points for `1h / 6h / 12h / 24h` presets or `custom` `[fromMs, toMs]`.
-   */
+  /** Use a parent directly if the whole interval goes in one bucket. When a query needs finer
+   * detail, descend only while its children still cover it. Never add both a parent and its tail. */
   query(params: TimeSeriesQueryParams = {}): TimeSeriesQueryResult {
-    const preset: TimeSeriesPreset = params.preset ?? "1h";
-    if (!["1h", "6h", "12h", "24h", "custom"].includes(preset)) {
+    const preset = params.preset ?? "1h";
+    if (preset !== "custom" && !Object.hasOwn(PRESET_CONFIG, preset)) {
       throw new TimeSeriesValidationError(`Unsupported time-series preset "${String(preset)}"`);
     }
-
-    const nowMs = params.nowMs ?? (this.#lastAcceptedTsMs > 0 ? Math.max(Date.now(), this.#lastAcceptedTsMs) : Date.now());
-    if (!Number.isFinite(nowMs) || nowMs <= 0) {
-      throw new TimeSeriesValidationError("Invalid reference timestamp nowMs");
+    const now = params.nowMs ?? Math.max(this.#lastAcceptedTsMs, Date.now());
+    if (!Number.isSafeInteger(now) || now <= 0 || now > 8.64e15 - DAY) throw new TimeSeriesValidationError("Invalid reference timestamp nowMs");
+    const cutoff = HISTORY_TIERS.map(tier => this.#horizon(tier, now));
+    const cfg = preset === "custom" ? undefined : PRESET_CONFIG[preset];
+    const start = cfg ? now - cfg.spanMs : params.fromMs;
+    const end = cfg ? now : params.toMs;
+    if (start === undefined || end === undefined || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+      throw new TimeSeriesValidationError("Custom time-series query requires finite integer fromMs and toMs");
     }
-
-    const maxRetentionSpanMs = (this.coarseCapacity - 1) * COARSE_STEP_MS;
-    const minAllowedFromMs = nowMs - maxRetentionSpanMs;
-
-    let fromMs: number;
-    let toMs: number;
-    let requestedBucketMs: number;
-
-    if (preset === "custom") {
-      if (
-        params.fromMs === undefined ||
-        params.toMs === undefined ||
-        !Number.isFinite(params.fromMs) ||
-        !Number.isFinite(params.toMs)
-      ) {
-        throw new TimeSeriesValidationError(
-          "Custom time-series query requires finite integer fromMs and toMs"
-        );
+    const fromMs = Math.max(start, Math.min(...cutoff));
+    const toMs = Math.min(end, now + FINE_STEP_MS);
+    if (fromMs >= toMs) throw new TimeSeriesValidationError("fromMs must be strictly less than toMs");
+    const maxPoints = Number.isFinite(params.maxPoints) ? Math.min(1440, Math.max(1, Math.trunc(params.maxPoints!))) : 360;
+    const request = params.bucketMs && Number.isSafeInteger(params.bucketMs) && params.bucketMs > 0
+      ? params.bucketMs : cfg?.defaultBucketMs ?? FINE_STEP_MS;
+    const span = toMs - fromMs;
+    const step = HISTORY_STEP[HISTORY_TIERS.find((_, i) => cutoff[i]! <= fromMs) ?? "day"];
+    const bucketMs = Math.ceil(Math.max(request, span / maxPoints) / step) * step;
+    const target = new Map<number, TimeSeriesSlotRecord>();
+    // Include a sample exactly at the right edge in the last bucket even at the point limit.
+    const origin = Math.max(align(fromMs, bucketMs), toMs - maxPoints * bucketMs);
+    const bucketOf = (t: number) => origin + Math.min(maxPoints - 1, Math.floor((t - origin) / bucketMs)) * bucketMs;
+    const add = (row: TimeSeriesSlotRecord) => {
+      if (row.epochMs < fromMs || row.epochMs > toMs) return;
+      const key = bucketOf(row.epochMs);
+      let value = target.get(key);
+      if (!value) {
+        value = createEmptySlot(key);
+        target.set(key, value);
       }
-      fromMs = Math.max(minAllowedFromMs, Math.trunc(params.fromMs));
-      toMs = Math.min(nowMs + FINE_STEP_MS, Math.trunc(params.toMs));
-      if (fromMs >= toMs) {
-        throw new TimeSeriesValidationError("fromMs must be strictly less than toMs");
-      }
-      requestedBucketMs =
-        params.bucketMs !== undefined && Number.isFinite(params.bucketMs) && params.bucketMs > 0
-          ? Math.trunc(params.bucketMs)
-          : 0;
-    } else {
-      const cfg = PRESET_CONFIG[preset];
-      toMs = nowMs;
-      fromMs = nowMs - cfg.spanMs;
-      requestedBucketMs =
-        params.bucketMs !== undefined && Number.isFinite(params.bucketMs) && params.bucketMs > 0
-          ? Math.trunc(params.bucketMs)
-          : cfg.defaultBucketMs;
-    }
-
-    const maxPoints =
-      params.maxPoints !== undefined && Number.isFinite(params.maxPoints)
-        ? Math.max(1, Math.min(1440, Math.trunc(params.maxPoints)))
-        : 360;
-
-    const spanMs = Math.max(FINE_STEP_MS, toMs - fromMs);
-    const minBucketForCap = Math.ceil(spanMs / maxPoints);
-
-    // Find oldest valid fine slot within the last 3h window
-    const fineHorizonMs = nowMs - (this.fineCapacity - 1) * FINE_STEP_MS;
-    let oldestFineMs = Number.POSITIVE_INFINITY;
-    for (const slot of this.#fineSlots) {
-      if (slot && slot.sampleCount > 0 && slot.epochMs >= fineHorizonMs) {
-        if (slot.epochMs < oldestFineMs) {
-          oldestFineMs = slot.epochMs;
-        }
-      }
-    }
-
-    // Determine whether the requested window is purely covered by fine slots
-    const fullyInFine = oldestFineMs <= fromMs;
-    const baseStepMs = fullyInFine ? FINE_STEP_MS : spanMs <= 3 * 60 * 60_000 && requestedBucketMs < COARSE_STEP_MS ? FINE_STEP_MS : COARSE_STEP_MS;
-    const rawBucketMs = Math.max(requestedBucketMs, minBucketForCap, baseStepMs);
-    const bucketMs = Math.ceil(rawBucketMs / baseStepMs) * baseStepMs;
-
-    // Single-pass unified join:
-    // Use `coarseRing` for slots `< seamMs` and `fineRing` for slots `>= seamMs`
-    // where `seamMs` aligns to minute boundaries so no minute is split or double-counted!
-    const seamMs = Number.isFinite(oldestFineMs)
-      ? Math.ceil(oldestFineMs / COARSE_STEP_MS) * COARSE_STEP_MS
-      : Number.POSITIVE_INFINITY;
-
-    const bucketMap = new Map<number, TimeSeriesSlotRecord>();
-    const addSourceSlot = (slot: TimeSeriesSlotRecord): void => {
-      if (slot.sampleCount <= 0) return;
-      if (slot.epochMs < fromMs || slot.epochMs > toMs) return;
-      const alignedBucketTs = Math.floor(slot.epochMs / bucketMs) * bucketMs;
-      let target = bucketMap.get(alignedBucketTs);
-      if (!target) {
-        target = createEmptySlot(alignedBucketTs);
-        bucketMap.set(alignedBucketTs, target);
-      }
-      mergeSlotInto(target, slot);
+      mergeSlotInto(value, row);
     };
 
-    if (fromMs < seamMs) {
-      const coarseHorizonMs = nowMs - maxRetentionSpanMs;
-      for (const slot of this.#coarseSlots) {
-        if (
-          slot &&
-          slot.sampleCount > 0 &&
-          slot.epochMs >= coarseHorizonMs &&
-          slot.epochMs < seamMs
-        ) {
-          addSourceSlot(slot);
-        }
+    const visit = (level: number, row: TimeSeriesSlotRecord): void => {
+      if (level === 0) { add(row); return; }
+      const left = row.epochMs;
+      const right = left + HISTORY_STEP[HISTORY_TIERS[level]!] - 1;
+      let next = level - 1;
+      for (let i = next - 1; i >= 0 && cutoff[next]! > left; i--) {
+        if (cutoff[i]! < cutoff[next]!) next = i;
       }
-      if (
-        this.#openMinute &&
-        this.#openMinute.sampleCount > 0 &&
-        this.#openMinute.epochMs < seamMs
-      ) {
-        addSourceSlot(this.#openMinute);
+      const child = HISTORY_TIERS[next]!;
+      const size = HISTORY_STEP[child];
+      const first = Math.max(left, cutoff[next]!);
+      const complete = right <= toMs || toMs >= now;
+      if (first > right || (left >= fromMs && complete && bucketOf(left) === bucketOf(Math.min(right, toMs)))) {
+        if (complete) add(row);
+        return;
       }
-    }
-
-    for (const slot of this.#fineSlots) {
-      if (
-        slot &&
-        slot.sampleCount > 0 &&
-        slot.epochMs >= fineHorizonMs &&
-        slot.epochMs >= (fromMs > seamMs - COARSE_STEP_MS ? fromMs : seamMs)
-      ) {
-        addSourceSlot(slot);
+      const children: TimeSeriesSlotRecord[] = [];
+      let seen = 0;
+      for (let t = first; t <= right; t += size) {
+        const part = this.#get(child, t);
+        if (!part) continue;
+        seen += part.sampleCount;
+        if (t <= toMs && t + size > fromMs) children.push(part);
       }
-    }
-
-    const sortedEpochs = [...bucketMap.keys()].sort((a, b) => a - b);
-    const points = sortedEpochs
-      .slice(-maxPoints)
-      .map((epoch) => slotToBucketPoint(bucketMap.get(epoch)!));
-
-    return {
-      preset,
-      fromMs,
-      toMs,
-      bucketMs,
-      points,
+      // A partly expired hour may have a few minutes left. Use it whole when the request includes
+      // its start. For a zoom inside that hour, return only the actual finer observations available.
+      if (seen < row.sampleCount && left >= fromMs && complete) add(row);
+      else for (const part of children) visit(next, part);
     };
+
+    // Windows can be configured independently, including a fine tier longer than the minute tier.
+    // Scan the coarsest available roots, and earlier rows of any longer-lived child.
+    let stop = toMs + 1;
+    for (let i = HISTORY_TIERS.length - 1; i >= 0 && stop > fromMs; i--) {
+      const tier = HISTORY_TIERS[i]!;
+      const lo = Math.max(align(fromMs, HISTORY_STEP[tier]), cutoff[i]!);
+      for (const block of this.#levels[tier].values()) {
+        if (block.start >= stop || block.start + HISTORY_SHARD[tier] <= lo) continue;
+        for (const row of block.rows.values()) if (row.epochMs >= lo && row.epochMs < stop) visit(i, row);
+      }
+      stop = Math.min(stop, cutoff[i]!);
+    }
+    const points = [...target.values()].sort((a, b) => a.epochMs - b.epochMs).map(slotToBucketPoint);
+    return { preset, fromMs, toMs, bucketMs, retainedFromMs: Math.min(...cutoff), points };
   }
 
-  /**
-   * Export non-empty slots into a schema-versioned snapshot safe for encrypted persistence.
-   */
   toSnapshot(nowMs = Date.now()): SerializedTimeSeriesSnapshot {
-    const fineHorizonMs = nowMs - (this.fineCapacity - 1) * FINE_STEP_MS;
-    const coarseHorizonMs = nowMs - (this.coarseCapacity - 1) * COARSE_STEP_MS;
-
-    const fineSlots = this.#fineSlots
-      .filter((s): s is TimeSeriesSlotRecord => Boolean(s && s.sampleCount > 0 && s.epochMs >= fineHorizonMs))
-      .map(cloneSlot)
-      .sort((a, b) => a.epochMs - b.epochMs);
-
-    const coarseList: TimeSeriesSlotRecord[] = [];
-    for (const s of this.#coarseSlots) {
-      if (s && s.sampleCount > 0 && s.epochMs >= coarseHorizonMs) {
-        coarseList.push(cloneSlot(s));
+    const rows = (tier: HistoryTier) => {
+      const start = this.#horizon(tier, nowMs);
+      const result: TimeSeriesSlotRecord[] = [];
+      for (const block of this.#levels[tier].values()) {
+        for (const row of block.rows.values()) if (row.epochMs >= start) result.push(cloneSlot(row));
       }
-    }
-    if (this.#openMinute && this.#openMinute.sampleCount > 0) {
-      const idx = coarseList.findIndex((c) => c.epochMs === this.#openMinute!.epochMs);
-      if (idx >= 0) {
-        mergeSlotInto(coarseList[idx]!, this.#openMinute);
-      } else {
-        coarseList.push(cloneSlot(this.#openMinute));
-      }
-    }
-    coarseList.sort((a, b) => a.epochMs - b.epochMs);
-
+      return result.sort((a, b) => a.epochMs - b.epochMs);
+    };
     return {
-      schemaVersion: 1,
-      savedAtMs: nowMs,
-      lastClosedMinuteMs: this.#lastClosedMinuteMs,
-      fineSlots,
-      coarseSlots: coarseList,
+      schemaVersion: 1, savedAtMs: nowMs, lastClosedMinuteMs: align(this.#lastAcceptedTsMs, COARSE_STEP_MS),
+      policy: this.policy, fineSlots: rows("fine"), coarseSlots: rows("minute"), hourSlots: rows("hour"), daySlots: rows("day"),
     };
   }
 
-  /**
-   * Hydrate ring buffers from a saved snapshot, validating finite numeric bounds to prevent NaN/null corruption.
-   */
   restoreSnapshot(snapshot: SerializedTimeSeriesSnapshot | null | undefined): void {
     if (!snapshot || snapshot.schemaVersion !== 1) return;
-
-    const sanitizeAcc = (raw: ChannelAccumulator | undefined): ChannelAccumulator => {
-      if (
-        !raw ||
-        !Number.isFinite(raw.count) ||
-        raw.count <= 0 ||
-        !Number.isFinite(raw.sum) ||
-        !Number.isFinite(raw.min) ||
-        !Number.isFinite(raw.max)
-      ) {
-        return emptyAccumulator();
+    if (snapshot.policy) this.#policy = readHistoryPolicy(snapshot.policy, this.demo);
+    const latest = Date.now() + MAX_FUTURE_SKEW_MS;
+    const asOf = Number.isSafeInteger(snapshot.savedAtMs) && snapshot.savedAtMs > 0 ? Math.min(snapshot.savedAtMs, latest) : Date.now();
+    const restore = (tier: HistoryTier, rows: TimeSeriesSlotRecord[] | undefined) => {
+      this.#levels[tier].clear();
+      if (!Array.isArray(rows)) return;
+      // Hand old minutes to the new hourly and daily reducers before applying a shorter seed.
+      const oldest = !snapshot.hourSlots && tier === "minute"
+        ? align(asOf - 720 * HOUR, COARSE_STEP_MS) : this.#horizon(tier, asOf);
+      for (const row of rows) {
+        const clean = cleanSlot(row, HISTORY_STEP[tier], latest);
+        if (!clean || clean.epochMs < oldest) continue;
+        this.#add(tier, clean, true);
+        this.#lastAcceptedTsMs = Math.max(this.#lastAcceptedTsMs, clean.epochMs);
       }
-      return {
-        sum: raw.sum,
-        count: Math.trunc(raw.count),
-        min: raw.min,
-        max: raw.max,
-      };
     };
-
-    const sanitizeSlot = (s: TimeSeriesSlotRecord): TimeSeriesSlotRecord | null => {
-      if (!s || !Number.isFinite(s.epochMs) || s.epochMs <= 0 || !Number.isFinite(s.sampleCount) || s.sampleCount <= 0) {
-        return null;
-      }
-      return {
-        epochMs: Math.trunc(s.epochMs),
-        sampleCount: Math.trunc(s.sampleCount),
-        dl: sanitizeAcc(s.dl),
-        ul: sanitizeAcc(s.ul),
-        lteRsrp: sanitizeAcc(s.lteRsrp),
-        lteSinr: sanitizeAcc(s.lteSinr),
-        nrRsrp: sanitizeAcc(s.nrRsrp),
-        nrSinr: sanitizeAcc(s.nrSinr),
-        temp: sanitizeAcc(s.temp),
-      };
-    };
-
-    const maxRestoreEpochMs = Date.now() + MAX_FUTURE_SKEW_MS;
-
-    if (Array.isArray(snapshot.coarseSlots)) {
-      for (const rawSlot of snapshot.coarseSlots) {
-        const clean = sanitizeSlot(rawSlot);
-        if (!clean || clean.epochMs > maxRestoreEpochMs) continue;
-        const cEpoch = Math.floor(clean.epochMs / COARSE_STEP_MS) * COARSE_STEP_MS;
-        clean.epochMs = cEpoch;
-        this.#coarseSlots[this.#coarseIndex(cEpoch)] = clean;
-        if (cEpoch > this.#lastAcceptedTsMs) this.#lastAcceptedTsMs = cEpoch;
-      }
-    }
-
-    if (Array.isArray(snapshot.fineSlots)) {
-      for (const rawSlot of snapshot.fineSlots) {
-        const clean = sanitizeSlot(rawSlot);
-        if (!clean || clean.epochMs > maxRestoreEpochMs) continue;
-        const fEpoch = Math.floor(clean.epochMs / FINE_STEP_MS) * FINE_STEP_MS;
-        clean.epochMs = fEpoch;
-        this.#fineSlots[this.#fineIndex(fEpoch)] = clean;
-        if (fEpoch > this.#lastAcceptedTsMs) this.#lastAcceptedTsMs = fEpoch;
-      }
-    }
-
-    if (Number.isFinite(snapshot.lastClosedMinuteMs) && snapshot.lastClosedMinuteMs > 0) {
-      this.#lastClosedMinuteMs = Math.trunc(snapshot.lastClosedMinuteMs);
-    }
+    this.#lastAcceptedTsMs = 0;
+    restore("fine", snapshot.fineSlots);
+    restore("minute", snapshot.coarseSlots);
+    restore("hour", snapshot.hourSlots);
+    restore("day", snapshot.daySlots);
+    if (!snapshot.hourSlots || !snapshot.daySlots) this.#fillMissingParents();
+    this.#expire(asOf);
   }
 }

@@ -100,6 +100,14 @@ export function formatClock(ms: number, withDate: boolean): string {
   return withDate ? `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${time}` : time;
 }
 
+/** Long windows need dates instead of repeated midnight ticks. Tooltips keep the precise local time. */
+export function chartTime(ms: number, span: number, tooltip = false): string {
+  if (tooltip) return toDateTimeLocalValue(ms).replace("T", " ");
+  if (span >= 200 * 86_400_000) return toDateTimeLocalValue(ms).slice(0, 7);
+  if (span >= 6 * 86_400_000) return formatClock(ms, true).slice(0, 5);
+  return formatClock(ms, span > 20 * 3_600_000);
+}
+
 /** Value for an `<input type="datetime-local">` in local time. */
 export function toDateTimeLocalValue(ms: number): string {
   const d = new Date(ms);

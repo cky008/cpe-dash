@@ -125,3 +125,13 @@ Thanks to [dr-dolomite/QManager-RM520N](https://github.com/dr-dolomite/QManager-
 Thanks to [tcpqueue/quectel-rgmii-toolkit-Rust](https://github.com/tcpqueue/quectel-rgmii-toolkit-Rust): FengSui consulted the interface notes it collects when adding traffic counters for Quectel modules. FengSui contains none of its code and does not depend on it.
 
 Thanks to [asterfusion/Helium_DPU](https://github.com/asterfusion/Helium_DPU): FengSui consulted the interface notes it collects when adding traffic counters for Quectel modules. FengSui contains none of its code and does not depend on it.
+
+## History
+
+[vnStat](https://github.com/vergoh/vnstat) documents keeping different resolutions for different lengths of time.
+
+[Prometheus](https://github.com/prometheus/prometheus) explains how to precompute common queries.
+
+[Grafana](https://github.com/grafana/grafana) explains how to size a query to the chart.
+
+[nlbwmon](https://github.com/jow-/nlbwmon) documents accounting periods that follow the billing date.
