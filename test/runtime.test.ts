@@ -1641,6 +1641,38 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("stops a combined security change at the next independent command if a related write was switched off", async () => {
+    let interrupt: (() => void) | null = null;
+    const { stack, cpe, base, close } = await startAccessStack({}, true, (p, method) => {
+      if (method === "POST" && p === "/api/security/upnp") interrupt?.();
+      return undefined;
+    });
+    try {
+      const audits: string[] = [];
+      stack.scheduler.on("control:audit", e => { if (e.action === "set_security_switches") audits.push(e.outcome); });
+      cpe.router.firewall.ipFilter = 0;
+      for (const feature of ["securitySwitches", "ipFilter"] as const) {
+        stack.scheduler.device.setDisabledWrites([]);
+        interrupt = () => stack.scheduler.device.setDisabledWrites([{ model: "HiLink Lab", feature }]);
+        const res = await fetch(base + "/api/control/security", {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+          body: JSON.stringify({ upnpEnabled: false, firewall: { mainSwitch: true, ipFilterSwitch: true }, confirm: true }),
+        });
+        assert.equal(cpe.router.firewall.ipFilter, 0);
+        assert.equal(res.status, 409);
+        const body = await res.text();
+        assert.match(body, /DEVICE_WRITE_DISABLED/);
+        assert.match(body, /already sent/i);
+        assert.match(body, /"retrySafe":false/);
+        const last = stack.scheduler.genericWrites.at(-1);
+        assert.deepEqual([last?.outcome, last?.endpoints], ["failed", ["/api/security/upnp"]]);
+      }
+      assert.equal(cpe.count("/api/security/upnp", "POST"), 2);
+      assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 0);
+      assert.deepEqual(audits, ["failed", "failed"]);
+    } finally { await close(); }
+  });
+
   it("checks dormant IP rules and explicit opt-outs before any combined switch write", async () => {
     const { cpe, stack, base, close } = await startAccessStack({}, true);
     try {

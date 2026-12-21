@@ -677,7 +677,7 @@ export class HilinkRouterSession implements RouterSession {
       write.requireFeature?.(section);
       if (section === "firewallMacFilter") await checkFirewallActivation(this.#session, ctx);
       else await checkSecurityActivation(this.#session, section, ctx);
-    });
+    }, write.recheck);
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {

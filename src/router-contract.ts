@@ -26,6 +26,8 @@ export interface WriteContext {
   readonly check: WriteCheck;
   /** A switch may also activate a dormant list with its own opt-out. */
   readonly requireFeature?: (feature: WriteFeature) => void;
+  /** Before each further, independent command after one was already sent. */
+  readonly recheck?: () => void;
 }
 
 export interface ControlSummary {

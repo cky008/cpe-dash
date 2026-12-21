@@ -496,7 +496,7 @@ const bit = (on: boolean): string => (on ? "1" : "0");
  * changed; every read happens before the first write, so a failed one writes nothing. Each setting is
  * read back: all of them as written is a match.
  */
-export async function checkedSecuritySwitches(session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand, beforeActivation?: (section: "firewallMacFilter" | "ipFilter" | "domainFilter") => Promise<void>): Promise<void> {
+export async function checkedSecuritySwitches(session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand, beforeActivation?: (section: "firewallMacFilter" | "ipFilter" | "domainFilter") => Promise<void>, recheck?: () => void): Promise<void> {
   validateSecurityUpdateCommand(command);
   const writes: Array<{ path: string; settings: Record<string, string> }> = [];
   if (command.upnpEnabled !== undefined) {
@@ -541,8 +541,12 @@ export async function checkedSecuritySwitches(session: EphemeralCpeSession, chec
   }
   const parts: Array<boolean | null> = [];
   for (const { path, settings } of writes) {
-    check.endpoints.push(path);
-    await session.postXml(path, settings);
+    // These are independent settings. Once the first is sent, an opt-out
+    // must stop any remaining command, even if a token read was in flight.
+    await session.withFirstPostCheck(() => {
+      if (check.endpoints.length) recheck?.();
+      check.endpoints.push(path);
+    }, () => session.postXml(path, settings));
   }
   for (const { path, settings } of writes) parts.push(await settingsWritten(session, path, settings));
   settleCheck(check, parts.includes(false) ? false : parts.includes(null) ? null : true);

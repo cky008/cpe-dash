@@ -8,6 +8,7 @@ import {
   CpeNotConfiguredError,
   DeviceNotIdentifiedError,
   DeviceReadOnlyError,
+  PartialControlError,
   PeerDaemonStandbyError,
   SchedulerQueueFullError,
   SchedulerStoppedError,
@@ -72,6 +73,10 @@ export function refusalOf(err: unknown, ctx: RefusalContext | null = null): Refu
   if (err instanceof BrowserSessionYieldedError) return refusal(err.statusCode, "BROWSER_SESSION_YIELDED", err.messageEn, err.messageZh, ctx ? { avoidance: ctx.avoidance() } : {});
   if (err instanceof CpeNotConfiguredError) return refusal(err.statusCode, "CPE_NOT_CONFIGURED", err.message);
   // The write gate: no implementation for this unverified model, or turned off by its owner; and a write never goes to a router whose model is unknown
+  if (err instanceof PartialControlError) {
+    const cause = refusalOf(err.reason);
+    if (cause) return refusal(cause.status, cause.errorCode, err.message, "写入权限已变化。部分请求已经发出，请先刷新路由器设置，核对结果后再操作。", { ...cause.details, retrySafe: false });
+  }
   if (err instanceof DeviceReadOnlyError) {
     return refusal(err.statusCode, err.errorCode, err.messageEn, err.messageZh, { model: err.model, ...(err.feature ? { feature: err.feature } : {}) });
   }

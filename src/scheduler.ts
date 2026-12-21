@@ -166,6 +166,16 @@ export class DeviceWriteDisabledError extends DeviceReadOnlyError {
   }
 }
 
+/** A refusal after an earlier independent operation in the same request went through. */
+export class PartialControlError extends Error {
+  readonly reason: DeviceReadOnlyError | DeviceNotIdentifiedError;
+
+  constructor(reason: DeviceReadOnlyError | DeviceNotIdentifiedError) {
+    super("Write permission changed. Some changes were already sent. Refresh the router settings before trying again.");
+    this.reason = reason;
+  }
+}
+
 /**
  * A write whose own session could not read the router's model (it had not been seen in this run):
  * nothing was written (`409 DEVICE_NOT_IDENTIFIED`).
@@ -1288,6 +1298,13 @@ export class MutexSessionScheduler extends EventEmitter {
           const write: WriteContext = {
             generic: verified ? this.device.generic : true, lteBands: verified ? this.device.experimentalLteBands : null,
             check: newWriteCheck(), requireFeature: feature => related.add(feature),
+            recheck: () => {
+              try { verify(); }
+              catch (error) {
+                if (error instanceof DeviceReadOnlyError || error instanceof DeviceNotIdentifiedError) throw new PartialControlError(error);
+                throw error;
+              }
+            },
           };
           gate.write = write;
           if (!write.generic) return await fn(session, write);
@@ -1382,7 +1399,7 @@ export class MutexSessionScheduler extends EventEmitter {
           throw err;
         }
         // Refused by the write gate in a session that logged in and read fine
-        if (err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError) {
+        if (err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError || err instanceof PartialControlError) {
           this.#clearAvoidanceIfActive();
           this.#setMode("idle");
           throw err;
