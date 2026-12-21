@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { type AccessTimerState, restoreAccessTimers } from "./access-timer-state.ts";
-import type { AccessControlSnapshot } from "./access-control.ts";
+import type { AccessControlSnapshot, FirewallJournal } from "./access-control.ts";
 import { LINK_CHANGE_KINDS, type LinkChange, type LinkChangeKind, isLinkChange } from "./cellular.ts";
 import { type ConnectionPauseRecord, isPauseRecord } from "./connection-pause.ts";
 import type {
@@ -38,6 +38,8 @@ export interface PersistedRuntimeState {
   latestSettings: RouterSettingsSnapshot | null;
   accessTimers: AccessTimerState;
   latestAccessControl: AccessControlSnapshot | null;
+  /** A verified write may arrive before the first full access snapshot. */
+  pendingFirewall: FirewallJournal | null;
   recentAlerts: AlertEventRecord[];
   timeseries: SerializedTimeSeriesSnapshot | null;
   /** The unverified model / firmware build `FIRMWARE_UNVERIFIED` was raised for (once per build). */
@@ -165,6 +167,7 @@ function createDefaultState(): PersistedRuntimeState {
     latestSettings: null,
     accessTimers: { jobs: [], starts: [] },
     latestAccessControl: null,
+    pendingFirewall: null,
     recentAlerts: [],
     timeseries: null,
     firmwareNotice: null,

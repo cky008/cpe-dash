@@ -1,6 +1,6 @@
 import type { LanSection, LanSettings } from "./lan-settings.ts";
 import { EventEmitter } from "node:events";
-import type { AccessControlSnapshot } from "./access-control.ts";
+import { type AccessControlSnapshot, type FirewallJournal, firewallNotes } from "./access-control.ts";
 import type { CellularSettingsSnapshot } from "./cellular.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, RouterSettingsSnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
@@ -164,7 +164,7 @@ export class CpeMonitor extends EventEmitter {
         this.#cellular = null;
         this.#telemetryReadAtMs = null;
         this.stateStore.update({
-          latestTelemetry: null, latestTopology: null, latestNeighbors: null, latestSettings: null, latestAccessControl: null,
+          latestTelemetry: null, latestTopology: null, latestNeighbors: null, latestSettings: null, latestAccessControl: null, pendingFirewall: null,
         });
       });
     }
@@ -496,11 +496,13 @@ export class CpeMonitor extends EventEmitter {
       },
       async () => {
         const snap = await this.#backend.readAccessControl({ ignoreCooldown: opts.ignoreCooldown });
-        const history = this.getCachedAccessControl()?.firewallHistory;
-        return snap && history ? { ...snap, firewallHistory: history } : snap;
+        const journal = this.getFirewallJournal();
+        if (!snap || !journal.firewallHistory) return snap;
+        const table = snap.firewallMacFilter ?? this.getCachedAccessControl()?.firewallMacFilter;
+        return { ...snap, firewallHistory: journal.firewallHistory, firewallNotes: firewallNotes(table, journal) };
       },
       (snap) => {
-        this.stateStore.update({ latestAccessControl: snap });
+        this.stateStore.update({ latestAccessControl: snap, pendingFirewall: null });
         this.#safeEmit("access-control", snap);
       }
     );
@@ -549,9 +551,19 @@ export class CpeMonitor extends EventEmitter {
     this.#cellular = { ...this.#cellular, snapshot: { ...cached, dataRoaming, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() } };
   }
 
-  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory">>): boolean {
+  getFirewallJournal(): FirewallJournal {
+    const { latestAccessControl, pendingFirewall } = this.stateStore.getState();
+    return latestAccessControl ?? pendingFirewall ?? {};
+  }
+
+  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory" | "firewallNotes">>): boolean {
     const current = this.stateStore.getState().latestAccessControl;
-    if (!current) return false;
+    if (!current) {
+      if (patch.firewallHistory && patch.firewallNotes) {
+        this.stateStore.update({ pendingFirewall: { firewallHistory: patch.firewallHistory, firewallNotes: patch.firewallNotes } });
+      }
+      return false;
+    }
     const nowMs = Date.now();
     const next: AccessControlSnapshot = { ...current, ...patch, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() };
     if (!next.wifiUnavailable) delete next.wifiUnavailable;

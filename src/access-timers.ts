@@ -147,7 +147,7 @@ export class AccessTimers {
     if (current.name !== cleanDeviceName(current.name)) invalidSchedule("Check the Wi-Fi label before scheduling access");
     const name = cleanDeviceName(host.displayName || current.name);
     const listed = (plan.policy === "deny") === current.blocked;
-    const prior = listed && plan.layer === "firewall" ? ac.firewallHistory?.find(
+    const prior = listed && plan.layer === "firewall" ? (ac.firewallNotes ?? ac.firewallHistory)?.find(
       e => e.macAddress === plan.macAddress && e.policy === plan.policy) : null;
     const original = prior?.action === "add" ? cleanDeviceName(prior.name) : "";
     const job: SavedAccessTimer = {
@@ -230,14 +230,27 @@ export class AccessTimers {
       }
       reserved = true;
     };
+    let missedWindow = false;
+    const checkBeforeSend = (): void => {
+      if (reserved && stillDue()) return;
+      missedWindow = true;
+      invalidSchedule("The scheduled edit is no longer due");
+    };
     let confirmed = false;
     try {
       const result = await this.#opts.apply(job.layer, transition(job, next), {
         requesterIp: job.endingPeer ?? job.requesterIp, confirm: true,
-        schedule: { target: job, originalRequesterIp: job.requesterIp, expected: live, prepare },
+        schedule: { target: job, originalRequesterIp: job.requesterIp, expected: live, prepare, checkBeforeSend },
       });
       confirmed = reserved && result.verified === true && result.changed;
     } catch (error) {
+      // A late token can cross either edge of a window. Only this pre-send
+      // refusal proves the old row is intact even after durable reservation.
+      if (missedWindow) {
+        await this.#put(job, previousStarts);
+        if (!job.applied && finished(job, this.#now())) await this.#remove(job.id);
+        return;
+      }
       // An explicit refusal at the first command guarantees that nothing went out.
       // Keep the plan on hold, without spending a start or recording an uncertain write.
       if (error instanceof DeviceWriteDisabledError) {

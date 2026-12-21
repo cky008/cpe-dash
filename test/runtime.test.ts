@@ -1870,6 +1870,58 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("keeps the active note and author independently of the 256 latest firewall changes", async () => {
+    const { stack, cpe, dir, close } = await startAccessStack({}, true);
+    try {
+      const macAddress = "00:00:5E:00:53:03";
+      const others = Array.from({ length: 31 }, (_, i) => ({ macAddress: `02:00:5E:10:01:${String(i + 10)}`, name: "Example" }));
+      const ctx = { requesterIp: null, confirm: true };
+      const first = await stack.controls.setFirewallMacFilter({ kind: "block", macAddress, name: "Study tablet" }, ctx);
+      const note = first.accessControl?.firewallHistory?.[0];
+      assert.equal(note?.name, "Study tablet");
+      for (let i = 0; i < 5; i++) {
+        await stack.controls.setFirewallMacFilter({ kind: "entries", add: others }, ctx);
+        await stack.controls.setFirewallMacFilter({ kind: "entries", remove: others.map(row => row.macAddress) }, ctx);
+      }
+      const ac = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(ac?.firewallHistory?.length, 256);
+      assert.ok(!ac?.firewallHistory?.some(row => row.macAddress === macAddress));
+      assert.deepEqual(ac?.firewallNotes, [note]);
+      const filePath = path.join(dir, "data", "state.json");
+      assert.deepEqual(new EncryptedStateStore({ filePath, encryptionKey: "runtime_data_key_v1" }).load().latestAccessControl?.firewallNotes, [note]);
+      const saved = cpe.router.firewallList.rows;
+      cpe.router.firewallList.rows = [];
+      assert.deepEqual((await stack.monitor.refreshAccessControl({ ignoreCooldown: true }))?.firewallNotes, []);
+      cpe.router.firewallList.rows = saved;
+      assert.deepEqual((await stack.monitor.refreshAccessControl({ ignoreCooldown: true }))?.firewallNotes, [], "a row added outside FengSui is not the previous local edit");
+    } finally { await close(); }
+  });
+
+  for (const fails of [false, true]) it(`keeps verified local names when the first snapshot ${fails ? "fails" : "is skipped"} without leaking them to the next router`, async t => {
+    const { stack, dir, close } = await startAccessStack({}, true);
+    try {
+      stack.stateStore.update({ latestAccessControl: null });
+      const missing = t.mock.method(stack.monitor, "refreshAccessControl", async () => {
+        if (fails) throw new Error("offline");
+        return null;
+      });
+      const macAddress = "00:00:5E:00:53:03";
+      const result = await stack.controls.setFirewallMacFilter({ kind: "block", macAddress, name: "Study tablet" }, { requesterIp: null, confirm: true });
+      assert.equal(result.verified, true);
+      assert.equal(result.accessControl, null);
+      missing.mock.restore();
+      const filePath = path.join(dir, "data", "state.json");
+      assert.doesNotMatch(fs.readFileSync(filePath, "utf8"), /Study tablet/);
+      const reopened = new EncryptedStateStore({ filePath, encryptionKey: "runtime_data_key_v1" }).load();
+      assert.match(JSON.stringify(reopened), /Study tablet/);
+      const fresh = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(fresh?.firewallNotes?.[0]?.name, "Study tablet");
+      assert.equal(fresh?.firewallHistory?.[0]?.name, "Study tablet");
+      stack.scheduler.emit("device:changed", stack.scheduler.device.snapshot());
+      assert.doesNotMatch(JSON.stringify(stack.stateStore.getState()), /Study tablet/);
+    } finally { await close(); }
+  });
+
   it("changes a firewall list via REST and MCP with independent permissions, encrypted labels and masked copies", async () => {
     const { cpe, stack, base, mcp, close, dir } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {

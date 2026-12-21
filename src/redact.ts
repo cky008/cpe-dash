@@ -1,7 +1,7 @@
 import type { YearReport } from "./year-report.ts";
 import type { LanResult, LanSettings } from "./lan-settings.ts";
 import { isIP } from "node:net";
-import type { AccessControlSnapshot } from "./access-control.ts";
+import type { AccessControlSnapshot, FirewallEvent } from "./access-control.ts";
 import type { MacFilterEntry } from "./access-plan.ts";
 import type { AuditEntry } from "./audit-log.ts";
 import type { GlobalTelemetrySnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
@@ -76,12 +76,12 @@ export function redactTopology(snap: TerminalTopologySnapshot): TerminalTopology
 
 /** Redacted copy of the Wi-Fi MAC filter lists and time rules: MACs keep their OUI, labels are hidden. */
 export function redactAccessControl(snap: AccessControlSnapshot): AccessControlSnapshot {
+  const redactEvent = (event: FirewallEvent): FirewallEvent => ({ ...event, macAddress: maskMacTail(event.macAddress), name: redactWhole(event.name), actor: redactWhole(event.actor) });
   const entry = (e: MacFilterEntry): MacFilterEntry => ({ macAddress: maskMacTail(e.macAddress), name: redactWhole(e.name) });
   return {
     ...snap,
-    ...(snap.firewallHistory ? {
-      firewallHistory: snap.firewallHistory.map(event => ({ ...event, macAddress: maskMacTail(event.macAddress), name: redactWhole(event.name), actor: redactWhole(event.actor) })),
-    } : {}),
+    ...(snap.firewallHistory ? { firewallHistory: snap.firewallHistory.map(redactEvent) } : {}),
+    ...(snap.firewallNotes ? { firewallNotes: snap.firewallNotes.map(redactEvent) } : {}),
     ...(snap.firewallMacFilter ? {
       firewallMacFilter: {
         ...snap.firewallMacFilter,

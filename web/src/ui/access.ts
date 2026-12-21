@@ -579,7 +579,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const listName = t(f.policy === "allow" ? "fw_allow" : "fw_deny");
     const rows = f.entries.map(entry => {
       const mac = entry.macAddress;
-      const event = history.find(e => e.macAddress === mac && e.policy === f.policy);
+      const event = (ac?.firewallNotes ?? history).find(e => e.macAddress === mac && e.policy === f.policy);
       const name = visibleDeviceName(ctx, (event?.action === "add" && event.name) || hostName(ctx, mac) || mac);
       const remove = h("button", { class: "btn btn-ghost btn-xs rounded-lg text-error", attrs: { type: "button" } }, icon("trash"), t("remove"));
       remove.addEventListener("click", () => runBusy(remove, async () => {
@@ -587,13 +587,14 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       }));
       return h("li", { class: "flex items-center gap-2 py-1.5" },
         h("div", { class: "min-w-0 flex-1" }, h("div", { class: "text-sm truncate" }, name, deviceTag(mac)),
-          h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", mac, "topology"), entry.active ? null : " · " + t("fw_inactive"))), remove);
+          h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", mac, "topology"), entry.active ? null : " · " + t("fw_inactive")),
+          event?.action === "add" ? h("div", { class: "text-[0.6875rem] faint break-words" }, new Date(event.atIso).toLocaleString(ctx.tr.locale), " · ", visibleDeviceName(ctx, event.actor || event.channel)) : null), remove);
     });
     const details = history.length ? h("details", { class: "text-xs" },
       h("summary", { class: "cursor-pointer py-1 font-medium" }, t("fw_history")),
       h("ol", { class: "max-h-64 overflow-auto divide-y divide-base-content/10" }, ...history.map(e =>
         h("li", { class: "py-2" }, h("div", { class: "truncate" }, [t(e.action === "add" ? "fw_added" : "fw_removed"), t(e.policy === "deny" ? "fw_deny" : "fw_allow"), visibleDeviceName(ctx, e.name) || labelFor(ctx, e.macAddress)].join(" · ")),
-          h("div", { class: "faint truncate" }, new Date(e.atIso).toLocaleString(ctx.tr.locale), " · ", e.actor || e.channel, " · ", sensitive(ctx, "mac", e.macAddress, "topology")))))) : null;
+          h("div", { class: "faint truncate" }, new Date(e.atIso).toLocaleString(ctx.tr.locale), " · ", visibleDeviceName(ctx, e.actor || e.channel), " · ", sensitive(ctx, "mac", e.macAddress, "topology")))))) : null;
     section.append(h("div", { class: "join" }, policy("deny"), policy("allow")),
       h("p", { class: "text-xs faint" }, t(f.policy === "allow" ? "fw_allow_desc" : "fw_deny_desc")));
     const picker = allowPicker(true);

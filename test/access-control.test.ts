@@ -232,16 +232,39 @@ describe("guarding scheduled writes at the last router read", () => {
       "<wifimacblacklist><WifiMacFilterMac0>02:00:5E:10:00:01</WifiMacFilterMac0><extension/></wifimacblacklist>"]) {
       const { run, writes } = setup(p => p === "/api/wlan/multi-macfilter-settings-ex" ?
         { body: `<response><Ssids><Ssid><Index>0</Index>${body}</Ssid></Ssids><enable>1</enable><wifimacfilterstatus>2</wifimacfilterstatus></response>` } : undefined);
-      const schedule = { target, expected: { blocked: false, name: "" }, prepare: async () => undefined };
+      const schedule = { target, expected: { blocked: false, name: "" }, checkBeforeSend: () => {}, prepare: async () => undefined };
       await assert.rejects(run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "Example" }, { ...ctx, schedule })), CpeControlValidationError);
       assert.equal(writes(wifi).length, 0);
     }
   });
 
+  for (const layer of ["wifi", "firewall"] as const) {
+    it(`checks the ${layer} schedule again inside the final POST before sending`, async () => {
+      const { run, writes, cpe } = setup();
+      cpe.router.firewall.macFilter = 1;
+      if (layer === "wifi") await run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "Example" }, ctx));
+      const path = layer === "wifi" ? wifi : "/api/security/mac-filter";
+      const before = writes(path).length;
+      let posting = false;
+      const schedule = {
+        target: { ...target, layer }, expected: layer === "wifi" ? { blocked: true, name: "Example" } : { blocked: false, name: "" },
+        prepare: async () => {},
+        checkBeforeSend: () => { if (posting) throw new Error("window closed"); },
+      };
+      await assert.rejects(run(async s => {
+        const post = s.postXml.bind(s);
+        s.postXml = async (...args) => { posting = true; return await post(...args); };
+        if (layer === "wifi") await applyWifiAccessChange(s, { kind: "unblock", macAddress: PHONE }, { ...ctx, schedule });
+        else await applyFirewallChange(s, { kind: "block", macAddress: PHONE, name: "" }, { ...ctx, schedule }, newWriteCheck());
+      }), /window closed/);
+      assert.equal(writes(path).length, before);
+    });
+  }
+
   it("never enables a filter and checks a Wi-Fi label before removing the exact row", async () => {
     const { run, writes } = setup();
     let prepared = 0;
-    const schedule = { target, expected: { blocked: true, name: "Original" }, prepare: async () => { prepared++; } };
+    const schedule = { target, expected: { blocked: true, name: "Original" }, checkBeforeSend: () => {}, prepare: async () => { prepared++; } };
     const restore = () => run(s => applyWifiAccessChange(s, { kind: "unblock", macAddress: PHONE }, { ...ctx, schedule }));
     await assert.rejects(restore, CpeControlValidationError);
     await run(s => applyWifiAccessChange(s, { kind: "block", macAddress: PHONE, name: "New" }, ctx));
@@ -258,7 +281,7 @@ describe("guarding scheduled writes at the last router read", () => {
   it("never trusts ambiguous, nested or incomplete switches for a scheduled firewall edit", async () => {
     const main = "<FirewallMainSwitch>1</FirewallMainSwitch>";
     const filter = "<firewallmacfilterswitch>1</firewallmacfilterswitch>";
-    const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" }, prepare: async () => {} };
+    const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" }, checkBeforeSend: () => {}, prepare: async () => {} };
     for (const fields of [main + main + filter, main + filter + filter, `<extra>${main}</extra>${filter}`, main + filter + "<extra>"]) {
       const { run, writes } = setup(p => p === "/api/security/firewall-switch" ? { body: `<response>${fields}</response>` } : undefined);
       const table = (await run(s => fetchAccessControl(s, true))).firewallMacFilter;
@@ -273,7 +296,7 @@ describe("guarding scheduled writes at the last router read", () => {
     const { cpe, run, writes } = setup();
     let prepared = 0;
     const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" },
-      prepare: async () => { prepared++; throw new Error("storage"); } };
+      checkBeforeSend: () => {}, prepare: async () => { prepared++; throw new Error("storage"); } };
     const apply = (macAddress: string) => run(s => applyFirewallChange(s, { kind: "block", macAddress, name: "" }, { ...ctx, schedule }, newWriteCheck()));
     await assert.rejects(apply(PHONE), CpeControlValidationError);
     cpe.router.firewall.macFilter = 1;
@@ -288,7 +311,7 @@ describe("guarding scheduled writes at the last router read", () => {
     const { run, writes, cpe } = setup();
     cpe.router.firewall.macFilter = 1;
     const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" },
-      originalRequesterIp: "192.168.8.30", prepare: async () => undefined };
+      originalRequesterIp: "192.168.8.30", checkBeforeSend: () => {}, prepare: async () => undefined };
     await assert.rejects(run(s => applyFirewallChange(s, { kind: "block", macAddress: PHONE, name: "" }, { ...ctx, schedule }, newWriteCheck())), CpeControlValidationError);
     assert.deepEqual(writes("/api/security/mac-filter"), []);
   });
@@ -314,7 +337,7 @@ describe("guarding scheduled writes at the last router read", () => {
     const { run, writes, cpe } = setup(p => p === "/api/system/HostInfo" ? { body: HOSTS.replace(LAPTOP, "") } : undefined);
     cpe.router.firewall.macFilter = 1;
     const schedule = { target: { ...target, layer: "firewall" as const }, expected: { blocked: false, name: "" },
-      originalRequesterIp: ctx.requesterIp, prepare: async () => undefined };
+      originalRequesterIp: ctx.requesterIp, checkBeforeSend: () => {}, prepare: async () => undefined };
     const proxy = { requesterIp: "100.64.0.7" };
     const block = { kind: "block", macAddress: PHONE, name: "" } as const;
     await assert.rejects(run(s => applyFirewallChange(s, block, { ...proxy, schedule }, newWriteCheck())), CpeControlValidationError);

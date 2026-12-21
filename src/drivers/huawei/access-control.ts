@@ -149,6 +149,22 @@ export async function checkFirewallActivation(
   }
 }
 
+async function postAccessList(
+  session: EphemeralCpeSession, ctx: AccessRequestContext, check: WriteCheck | undefined, path: string, request: Record<string, unknown>,
+): Promise<void> {
+  const { schedule } = ctx;
+  if (!schedule) {
+    check?.endpoints.push(path);
+    await session.postXml(path, request);
+    return;
+  }
+  await schedule.prepare();
+  await session.withFirstPostCheck(() => {
+    schedule.checkBeforeSend();
+    check?.endpoints.push(path);
+  }, () => session.postXml(path, request));
+}
+
 /** A local note never goes on the wire. Unknown fields or a missing list prevent any POST. */
 export async function applyFirewallChange(
   session: EphemeralCpeSession, change: FirewallChange, ctx: AccessRequestContext, check: WriteCheck
@@ -168,9 +184,7 @@ export async function applyFirewallChange(
     throw asValidationError(error);
   }
   if (!planned) return { before, after: before, changed: false, verified: true };
-  if (ctx.schedule) await ctx.schedule.prepare();
-  check.endpoints.push(FIREWALL_FILTER);
-  await session.postXml(FIREWALL_FILTER, buildFirewallMacFilterRequest(planned));
+  await postAccessList(session, ctx, check, FIREWALL_FILTER, buildFirewallMacFilterRequest(planned));
   const xml = await readBackOrNull(session, FIREWALL_FILTER, check);
   const table = xml === null ? null : parseFirewallMacFilter(xml);
   const after = table && firewallVersion(session, { ...before, ...table, maxEntries: before.maxEntries });
@@ -238,9 +252,7 @@ export async function applyWifiAccessChange(
   }
   if (!plan.write) return { wifiMacFilter: reviewed, plan, verified: true };
 
-  if (ctx.schedule) await ctx.schedule.prepare();
-  check?.endpoints.push(WIFI_FILTER_WRITE);
-  await session.postXml(WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[selected]));
+  await postAccessList(session, ctx, check, WIFI_FILTER_WRITE, buildWifiMacFilterRequest(plan.write, current.slots[selected]));
 
   const afterXml = await readBackOrNull(session, WIFI_FILTER_READ, check);
   // Another model's write the router took is not failed by a read-back that did not come

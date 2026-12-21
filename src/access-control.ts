@@ -49,7 +49,24 @@ export interface FirewallEvent {
   action: "add" | "remove";
 }
 
-export interface AccessControlSnapshot {
+export interface FirewallJournal {
+  firewallHistory?: FirewallEvent[];
+  /** The original verified add of each current row, independent of recent activity. */
+  firewallNotes?: FirewallEvent[];
+}
+
+/** A complete read retires notes for rows removed outside FengSui. A missing read proves nothing. */
+export function firewallNotes(table: FirewallTable | null | undefined, journal: FirewallJournal, additions: FirewallEvent[] = []): FirewallEvent[] {
+  const prior = journal.firewallNotes ?? journal.firewallHistory ?? [];
+  if (!table) return journal.firewallNotes ?? [];
+  const events = [...additions, ...prior];
+  return table.entries.flatMap(row => {
+    const event = events.find(e => e.policy === table.policy && e.macAddress === row.macAddress);
+    return event?.action === "add" ? [event] : [];
+  });
+}
+
+export interface AccessControlSnapshot extends FirewallJournal {
   /** Opaque binding of this read to one observation of the router. No device ID leaves the daemon. */
   routerRevision?: string;
   capturedAtIso: string;
@@ -57,7 +74,6 @@ export interface AccessControlSnapshot {
   wifiMacFilter: WifiMacFilterState;
   wifiUnavailable?: boolean;
   firewallMacFilter?: FirewallView | null;
-  firewallHistory?: FirewallEvent[];
   timeRules: TimeRulesState;
 }
 
@@ -87,6 +103,8 @@ export interface ScheduledWrite {
   originalRequesterIp?: string;
   expected: ListPosition;
   prepare(): Promise<void>;
+  /** Called synchronously after the router token is ready and before the setting leaves. */
+  checkBeforeSend(): void;
 }
 
 function isWireless(host: TerminalHostEntry): boolean {

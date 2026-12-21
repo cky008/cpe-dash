@@ -701,6 +701,66 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("keeps the same masked device number through LAN selection, staging and confirmation", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const current = await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+      const addresses = ["02:00:5E:10:00:03", "02:00:5E:10:00:04"];
+      assert.ok(current);
+      const hosts = current.hosts.filter(h => addresses.includes(h.macAddress));
+      assert.equal(hosts.length, 2);
+      for (const host of hosts) { host.displayName = "Studio"; host.ipv6Addresses = []; }
+      await signIn(page, d, PHONE);
+      const act = async (id: string) => {
+        const selector = "#lanDialog [data-action=" + id + "]";
+        await page.waitUntil(`document.querySelector('${selector}')?.disabled === false`, id, 4000);
+        await page.click(selector);
+      };
+      await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio')", "matching hosts");
+      await page.click("#topologyCard [data-action=lan]");
+      let selected = "";
+      for (const section of ["ipFilter", "domainFilter", "portForward"]) {
+        await act(section);
+        await act("add");
+        const domain = section === "domainFilter";
+        const selector = domain ? "#lanDialog fieldset label" : "#lanDialog select[name=host] option";
+        const choices = `[...document.querySelectorAll('${selector}')].filter(o=>o.textContent.includes('Studio'))`;
+        const labels = await page.evaluate<string[]>(choices + ".map(o=>o.textContent)");
+        assert.equal(labels.length, 2);
+        assert.equal(new Set(labels).size, 2, section);
+        const first = labels[0]!.match(/Studio · #\d+ · 02:00:5E:\*\*:\*\*:\*\*/)?.[0];
+        assert.ok(first);
+        selected ||= first;
+        assert.equal(first, selected);
+        if (domain) {
+          await page.evaluate(choices + "[0].querySelector('input').click(); document.querySelector('#lanDialog input[name=domain]').value = 'library.example.org'; true");
+        } else {
+          await page.evaluate(`(() => {
+            const option = ${choices}[0];
+            option.selected = true;
+            option.parentElement.dispatchEvent(new Event('change'));
+            if (${section === "portForward"}) for (const [key, val] of Object.entries({name:'Lab',wanPorts:'8443',lanPorts:'443'}))
+              document.querySelector('#lanDialog input[name=' + key + ']').value = val;
+            return true;
+          })()`);
+        }
+        await act("stage");
+        const staged = await page.evaluate<string>("document.querySelector('#lanDialog').textContent");
+        assert.ok(staged.includes(selected), section);
+        assert.equal(await sidewaysOverflow(page), 0);
+        await act("save");
+        await page.waitUntil(isOpen("confirmDialog"), "check " + section);
+        const confirmation = await page.evaluate<string>("document.querySelector('#confirmDialog').textContent");
+        assert.ok(confirmation.includes(selected), section);
+        for (const host of hosts) for (const address of [host.ipv4Address, host.macAddress]) {
+          assert.ok(address && ![...labels, staged, confirmation].some(text => text.includes(address)));
+        }
+        await page.click("#confirmCancel");
+        await act("reset");
+      }
+    } finally { await d.close(); }
+  });
+
   it("offers only identifiable online devices when binding an address for forwarding or filtering", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1433,6 +1493,10 @@ describe("the console in a browser", () => {
       assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#toasts').textContent"), /15 s/);
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
       await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('studio-mac')", "firewall list");
+      const note = d.stack.monitor.getCachedAccessControl()?.firewallNotes?.[0];
+      assert.ok(note);
+      d.stack.monitor.patchCachedAccessControl({ firewallHistory: [], firewallNotes: [{ ...note, name: "Study tablet", actor: "Example author" }] });
+      await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('Study tablet') && document.querySelector('" + panel + "')?.textContent.includes('Example author')", "original local note after history rolled over", 2500);
       const content = await page.evaluate<string>("document.getElementById('accessDialog').textContent");
       assert.ok(content.indexOf("Block internet") < content.indexOf("Wi-Fi access list"), content);
       await page.click(panel + " [data-enable=macFilterSwitch]");

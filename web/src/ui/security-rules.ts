@@ -1,11 +1,11 @@
 import type { LanChangeResponse, WriteFeature } from "../../../src/api-contract.ts";
-import { normalizeMac } from "../../../src/access-state.ts";
+import { accessHosts, normalizeMac } from "../../../src/access-state.ts";
 import { ruleAddresses, IP_PROTOCOLS, type Forward, type DomainRule, type IpRule, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
 import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
 import { h, mount } from "./dom.ts";
-import { visibleDeviceName } from "./sensitive.ts";
+import { deviceLabel } from "./sensitive.ts";
 
 interface Draft<T> { mode?: ListMode; rows?: T[] }
 
@@ -36,7 +36,6 @@ interface RuleEditor<T extends { enabled: boolean }> {
   feature: WriteFeature;
   heading?: string;
   removeOnly?: boolean;
-  confirmRows?: boolean;
   limit: number;
   mode: ListMode;
   allow: T[] | null;
@@ -103,7 +102,11 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
       try { send = opts.prepare(mode, rows); }
       catch { error(); return; }
       const body = [label(mode) + " · " + details, risk];
-      if (opts.confirmRows) for (const row of rows) body.push(t(row.enabled ? "lan.on" : "lan.offRule") + " · " + opts.describe(row));
+      const kept = new Set(rows.map(row => JSON.stringify(row)));
+      for (const original of opts[mode] ?? []) {
+        if (!kept.has(JSON.stringify(original))) body.push(t("lan.remove") + " · " + opts.describe(original));
+      }
+      for (const row of rows) body.push(t(row.enabled ? "lan.on" : "lan.offRule") + " · " + opts.describe(row));
       if (switching) body.push(t("lan.switchRisk"));
       if (opts.active === false) body.push(t("lan.inactive"));
       await panel.write(opts.feature, saveLabel, body, send);
@@ -122,8 +125,15 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
   return root;
 }
 
-function hostChoice(ctx: AppContext, fill: (ip: string, mac: string) => void, ipv6: boolean): HTMLElement {
+function ruleDevices(ctx: AppContext) {
+  const devices = accessHosts(ctx.store.state.topology?.hosts ?? []);
+  const label = (mac: string) => deviceLabel(ctx, devices.get(mac)?.displayName ?? "", mac);
+  return { devices, label };
+}
+
+function hostChoice(ctx: AppContext, fill: (ip: string, mac: string, label: string) => void, ipv6: boolean): HTMLElement {
   const { t, store } = ctx;
+  const { label } = ruleDevices(ctx);
   const pick = select("host", [t("lan.choose")], t("lan.choose"));
   const hosts = (store.state.topology?.hosts ?? []).flatMap(host => {
     const mac = normalizeMac(host.macAddress);
@@ -131,15 +141,15 @@ function hostChoice(ctx: AppContext, fill: (ip: string, mac: string) => void, ip
     // addresses are allowed to proceed without a MAC verification in the session.
     if (!host.active || !mac) return [];
     const addresses = ruleAddresses(host.ipv4Address, ipv6 ? host.ipv6Addresses : []);
-    return addresses.map(ip => ({ host, mac, ip }));
+    return addresses.map(ip => ({ mac, ip }));
   });
-  hosts.forEach(({ host, ip }, i) => {
+  hosts.forEach(({ mac, ip }, i) => {
     const value = displayValue("ip", ip, ctx.privacy.isMasked("topology"));
-    pick.append(h("option", { attrs: { value: String(i) } }, (visibleDeviceName(ctx, host.displayName) || t("topo.unnamed")) + " · " + value));
+    pick.append(h("option", { attrs: { value: String(i) } }, label(mac) + " · " + value));
   });
   pick.addEventListener("change", () => {
     const selected = hosts[pick.selectedIndex - 1];
-    if (selected) fill(selected.ip, selected.mac);
+    if (selected) fill(selected.ip, selected.mac, pick.selectedOptions[0]?.textContent ?? "");
     pick.selectedIndex = 0;
   });
   return field(t("lan.choose"), pick);
@@ -148,11 +158,12 @@ function hostChoice(ctx: AppContext, fill: (ip: string, mac: string) => void, ip
 export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
   const { ctx } = panel;
   const { t } = ctx;
+  const { label: device } = ruleDevices(ctx);
   const protocols = { both: "TCP/UDP", icmp: "ICMP", tcp: "TCP", udp: "UDP" };
   const format = (ip: string, ports: string) => (ip ? ctx.privacy.isMasked("topology") ? "••••" : ip : t("lan.any")) + (ports ? " · " + ports : "");
   return editor(panel, panel.drafts.ip, {
     ...state, feature: state.section, note: t("lan.ipNote"),
-    describe: r => protocols[r.protocol] + "\nLAN  " + format(r.lan, r.lanPorts) + "\nWAN  " + format(r.wan, r.wanPorts),
+    describe: r => protocols[r.protocol] + (r.macAddress ? "\n" + device(r.macAddress) : "") + "\nLAN  " + format(r.lan, r.lanPorts) + "\nWAN  " + format(r.wan, r.wanPorts),
     form: row => {
       const protocol = select("protocol", IP_PROTOCOLS.map(p => protocols[p]), protocols[row?.protocol ?? "both"]);
       const lan = textField("lan", row?.lan ?? "", 48);
@@ -162,11 +173,11 @@ export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
       let macAddress = row?.macAddress ?? "";
       let chosen = "";
       lan.addEventListener("input", () => { chosen = macAddress = lan.placeholder = ""; });
-      const choose = hostChoice(ctx, (ip, mac) => {
+      const choose = hostChoice(ctx, (ip, mac, label) => {
         chosen = ip;
         macAddress = mac;
         lan.value = ctx.privacy.isMasked("topology") ? "" : ip;
-        lan.placeholder = displayValue("ip", ip, true);
+        lan.placeholder = label;
       }, state.ipv6);
       const ports = () => { local.disabled = remote.disabled = protocol.value === "ICMP"; };
       protocol.addEventListener("change", ports);
@@ -190,12 +201,7 @@ export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
   const { ctx } = panel;
   const { t } = ctx;
   const masked = ctx.privacy.isMasked("topology");
-  const devices = new Map<string, string>();
-  for (const host of ctx.store.state.topology?.hosts ?? []) {
-    const mac = normalizeMac(host.macAddress);
-    if (mac) devices.set(mac, visibleDeviceName(ctx, host.displayName));
-  }
-  const label = (mac: string) => [devices.get(mac), displayValue("mac", mac, masked)].filter(Boolean).join(" · ");
+  const { devices, label } = ruleDevices(ctx);
   return editor(panel, panel.drafts.domain, {
     ...state, feature: state.section, note: t("lan.domainNote"),
     risk: (mode, rows) => [t(mode === "allow" ? "lan.domainRisk" : "lan.domainBlock"),
@@ -232,13 +238,14 @@ export function portPanel(panel: LanPanel, state: PortForwards): HTMLElement {
   const reserved = state.excluded ? t("lan.reserved") + " · " + (state.excluded.join(", ") || t("lan.none")) : t("lan.noReserved");
   const wan = state.privateWan === null ? t("lan.unknownWan") : state.privateWan ? t("lan.privateWan") : "";
   const masked = ctx.privacy.isMasked("topology");
+  const { label: device } = ruleDevices(ctx);
   const ip = (value: string) => displayValue("ip", value, masked);
   const names = { tcp: "TCP", udp: "UDP", both: "TCP/UDP" };
   const editorView = editor(panel, panel.drafts.port, {
     feature: state.section, heading: t("lan.portForward"), limit: state.limit, mode: "deny", deny: state.rules, allow: null,
-    active: true, removeOnly: !state.excluded, confirmRows: true, note: reserved, risk: () => t("lan.expose"),
+    active: true, removeOnly: !state.excluded, note: reserved, risk: () => t("lan.expose"),
     describe: row => (masked ? "••••" : row.name) + " · " + names[row.protocol] + "\n" +
-      (row.remote ? ip(row.remote) : t("lan.allSources")) + " · WAN " + row.wanPorts + " → " + ip(row.lan) + " · " + row.lanPorts,
+      (row.remote ? ip(row.remote) : t("lan.allSources")) + " · WAN " + row.wanPorts + " → " + ip(row.lan) + " · " + row.lanPorts + (row.macAddress ? "\n" + device(row.macAddress) : ""),
     form: row => {
       const name = textField("name", row?.name ?? "", 128);
       const protocol = select("protocol", Object.values(names), names[row?.protocol ?? "tcp"]);
@@ -249,11 +256,11 @@ export function portPanel(panel: LanPanel, state: PortForwards): HTMLElement {
       let macAddress = row?.macAddress ?? "";
       let chosen = "";
       lan.addEventListener("input", () => { chosen = macAddress = lan.placeholder = ""; });
-      const choose = hostChoice(ctx, (address, mac) => {
+      const choose = hostChoice(ctx, (address, mac, label) => {
         chosen = address;
         macAddress = mac;
         lan.value = masked ? "" : address;
-        lan.placeholder = ip(address);
+        lan.placeholder = label;
       }, false);
       const view = h("div", { class: "space-y-3" }, muted(t("lan.forwardHint")), muted(reserved), field(t("lan.service"), name),
         field(t("lan.protocol"), protocol), field(t("lan.remote"), source), field(t("lan.wanPorts"), from), choose,

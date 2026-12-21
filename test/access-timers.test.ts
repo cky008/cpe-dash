@@ -243,6 +243,40 @@ describe("access schedules in encrypted state", () => {
     assert.ok(service.list()[0]!.issue);
   });
 
+  it("does not charge or send a start that expires between reservation and transmission", async () => {
+    const { options, writes, rig, load } = setup();
+    const timers = new AccessTimers({ ...options, apply: async (_layer, _change, ctx) => {
+      await ctx.schedule.prepare();
+      rig.at += 60 * minute;
+      ctx.schedule.checkBeforeSend();
+      writes.push("expired");
+      return { changed: true, verified: true };
+    } });
+    await timers.change(pause, client);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(timers.list(), []);
+    assert.deepEqual(load().getState().accessTimers.starts, []);
+  });
+
+  it("keeps a weekly block through a delayed restore that reached the next blocked window", async () => {
+    const { options, writes, rig, ac, load } = setup();
+    ac.timeRules = { supported: false, knownAbsent: true, maxRules: 0, rules: [] };
+    const timers = new AccessTimers({ ...options, apply: async (layer, change, ctx) => {
+      if (change.kind === "block") return await options.apply(layer, change, ctx);
+      await ctx.schedule.prepare();
+      rig.at += minute;
+      ctx.schedule.checkBeforeSend();
+      writes.push("late");
+      return { changed: true, verified: true };
+    } });
+    rig.at = at(5, 23);
+    await timers.change({ ...pause, layer: "wifi", timing: { ...bedtime, weekMask: "1111111" } }, client);
+    rig.at = at(6, 22, 29);
+    await timers.tick();
+    assert.deepEqual(writes, ["wifi/block"]);
+    assert.deepEqual(load().getState().accessTimers.jobs.map(j => [j.applied, j.pending, j.issue]), [[true, false, null]]);
+  });
+
   it("releases the reservation when a last-moment opt-out proves no timer write was sent", async () => {
     const { options, rig, writes } = setup();
     const service = new AccessTimers({ ...options, apply: async (_layer, _change, ctx) => {
@@ -603,7 +637,7 @@ describe("access schedules in encrypted state", () => {
       f.policy = policy;
       f.entries = [target, nas, author].slice(0, policy === "allow" ? 3 : 1).map(macAddress => ({ macAddress, active: true }));
       const name = "Study tablet";
-      ac.firewallHistory = [{ macAddress: target, policy, name, actor: "", action: "add", channel: "web", atIso: new Date(rig.at).toISOString() }];
+      ac[policy === "allow" ? "firewallHistory" : "firewallNotes"] = [{ macAddress: target, policy, name, actor: "", action: "add", channel: "web", atIso: new Date(rig.at).toISOString() }];
       const sent: string[] = [];
       const apply = options.apply;
       options.apply = async (...args) => { sent.push(args[1].name); return apply(...args); };
