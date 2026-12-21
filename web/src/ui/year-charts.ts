@@ -1,7 +1,7 @@
 import type { DayUsage, HourUsage, Usage } from "../../../src/year-usage.ts";
 import type { YearReport } from "../../../src/year-report.ts";
 import type { Locale, MessageParams } from "../core/i18n.ts";
-import { annualGrid, hourSlots } from "../core/year-highlights.ts";
+import { annualGrid, hourSlots, typedDay } from "../core/year-highlights.ts";
 import { DASH, formatBitRate, formatBytes, joinScaled } from "../core/format.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import { type Child, h, icon, mount } from "./dom.ts";
@@ -184,30 +184,46 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
   const { days } = u;
   const byDate = new Map(days.map((day, i) => [day.date, i]));
   const scale = Math.max(1, ...days.map(d => d.bytes ?? 0));
-  const select = h("select", { attrs: { "aria-label": t("date") } },
-    ...days.map(d => h("option", { attrs: { value: d.date } }, expanded ? d.date + " · " + bytes(d.bytes) : d.date)));
+  const hint = t("date_hint", { year });
+  const input = h("input", { title: hint, attrs: { type: "text", inputmode: "numeric", enterkeyhint: "go",
+    autocomplete: "off", placeholder: "YYYY-MM-DD", "aria-label": t("date"), "aria-description": hint } });
+  const calendar = h("input", { attrs: { type: "date", min: `${year}-01-01`, max: `${year}-12-31`, "aria-label": t("date_pick") } });
+  const field = h("div", { class: "yr-date" }, input,
+    h("span", { title: t("date_pick") }, icon("calendar"), calendar));
+  let last = "", previous = -1, following = -1;
   const dayGrid = h("div", { class: "yr-calendar", data: { chart: "days" }, style: `--weeks:${columns}` });
   const slide = h("div", { class: "yr-slide" }, dayGrid);
   const arrows = (key: "prev_day" | "next_day", delta: number) =>
     h("button", { title: t(key), data: { step: String(delta) }, attrs: { type: "button", "aria-label": t(key) },
-      on: { click: () => chooseIndex(select.selectedIndex + delta) } }, icon("chevron-left"));
+      on: { click: () => chooseIndex(delta < 0 ? previous : following) } }, icon("chevron-left"));
   const prev = arrows("prev_day", -1), next = arrows("next_day", 1);
   const body = h("div", null);
   const rowsByHour = h("div", { class: "yr-hours-detail", data: { year: "hours" } });
   let showRows = expanded;
+  const sync = (date: string | null) => {
+    calendar.value = date ?? "";
+    if (date) {
+      input.value = date;
+      input.removeAttribute("aria-invalid");
+    } else input.setAttribute("aria-invalid", "true");
+    previous = date ? days.findLastIndex(d => d.date < date) : -1;
+    following = date ? days.findIndex(d => d.date > date) : -1;
+    prev.disabled = previous < 0;
+    next.disabled = following < 0;
+    showRows = rowsByHour.querySelector("details")?.open ?? showRows;
+    for (const m of dayGrid.querySelectorAll("button[data-month]")) {
+      m.setAttribute("aria-pressed", String(m.getAttribute("data-month") === date?.slice(5, 7)));
+    }
+  };
   const selection = pickable(dayGrid, button => {
     const i = Number(button.dataset.slot);
-    select.selectedIndex = i;
-    prev.disabled = i === 0;
-    next.disabled = i === days.length - 1;
     const day = days[i]!;
+    last = day.date;
+    sync(last);
     const { chart, detail } = hourly(day, t, duration);
-    showRows = rowsByHour.querySelector("details")?.open ?? showRows;
     detail.open = showRows;
     mount(body, chart);
     mount(rowsByHour, day.hours.length > 0 && detail);
-    const month = days[i]!.date.slice(5, 7);
-    for (const m of dayGrid.querySelectorAll("button[data-month]")) m.setAttribute("aria-pressed", String(m.getAttribute("data-month") === month));
     requestAnimationFrame(() => {
       if (!button.isConnected) return;
       const left = button.getBoundingClientRect().left - slide.getBoundingClientRect().left;
@@ -219,7 +235,39 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     const tile = available.get(i);
     if (tile) selection.choose(tile);
   }
-  select.addEventListener("change", () => chooseIndex(select.selectedIndex));
+  function go(raw: string) {
+    const date = typedDay(raw, year);
+    const i = date ? byDate.get(date) : undefined;
+    if (i !== undefined) return chooseIndex(i);
+    // Keep an entry point for keyboard users, but no stale highlight or
+    // hourly details for a different date while this field has no match.
+    sync(date);
+    dayGrid.querySelector("[data-slot][aria-pressed=true]")?.setAttribute("aria-pressed", "false");
+    mount(body, h("div", { class: "yr-intraday" },
+      h("p", { class: "yr-note", attrs: { role: "status" } }, date ? t("date_missing", { date }) : hint)));
+    mount(rowsByHour);
+  }
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("change", () => go(input.value));
+  input.addEventListener("input", event => {
+    if (event instanceof InputEvent && event.isComposing) return;
+    if ((event instanceof InputEvent && event.inputType === "insertFromPaste") ||
+        /^(?:\d{8}|\d{4}-\d{2}-\d{2})$/.test(input.value)) go(input.value);
+  });
+  input.addEventListener("keydown", event => {
+    if (event.isComposing || (event.key !== "Enter" && event.key !== "Escape")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    go(event.key === "Enter" ? input.value : last);
+    input.select();
+  });
+  calendar.addEventListener("change", () => go(calendar.value || last));
+  calendar.addEventListener("click", event => {
+    if (calendar.showPicker && event.isTrusted) {
+      try { calendar.showPicker(); event.preventDefault(); }
+      catch { /* The browser still has the native date field. */ }
+    }
+  });
   for (const { date, week, weekday: day } of rows) {
     const col = week + 1, i = byDate.get(date), value = i == null ? null : days[i]!.bytes;
     if (date.endsWith("-01")) {
@@ -250,7 +298,7 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     h("span", { style: `grid-row:${i + 2}` }, weekday(i, locale))));
   return h("div", { class: "yr-flow" },
     panel(t("daily_title"), legend, note(t("chart_hint")), h("div", { class: "yr-daymap" }, labels, slide)),
-    h("div", { class: "yr-split" }, panel(t("hour_title"), h("div", { class: "yr-picker" }, prev, select, next), body),
+    h("div", { class: "yr-split" }, panel(t("hour_title"), h("div", { class: "yr-picker" }, prev, field, next), body),
       hourlyDays > 0 && weekGrid(u, t, locale, hourlyDays)), rowsByHour);
 }
 

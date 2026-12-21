@@ -1138,8 +1138,14 @@ describe("the console in a browser", () => {
     const at = async (year: number, month: number, expected: number | null): Promise<void> => {
       await page.evaluate(`Date.now = () => new Date(${year}, ${month - 1}, 1, 12).getTime(); true`);
       await page.waitUntil(`document.getElementById("annualLink")?.dataset.season === "${expected ?? ""}"`, "correct season");
-      assert.equal(await page.evaluate<boolean>('document.getElementById("annualLink").offsetWidth > 0'), expected !== null);
-      assert.ok(await page.evaluate<boolean>('!!document.querySelector("header [data-action=open-year]")?.offsetWidth'));
+      assert.equal(await page.evaluate<boolean>('document.getElementById("cardAnnualLink").offsetWidth > 0'), expected !== null);
+      assert.ok(await page.evaluate<boolean>(`(() => {
+        const card = document.querySelector('#caCard + #analysisCard');
+        const open = card?.querySelector('button[data-action=open-year]');
+        return document.querySelectorAll('[data-action=open-year]').length === 1 && open?.offsetWidth > 140 &&
+          open.offsetHeight >= 44 && !document.getElementById('annualLink').offsetWidth &&
+          document.querySelector('header.fs-header').offsetHeight <= 64 && card.scrollWidth <= card.clientWidth;
+      })()`));
       assert.equal(await sidewaysOverflow(page), 0);
     };
     try {
@@ -1151,6 +1157,22 @@ describe("the console in a browser", () => {
       assert.match(await page.evaluate<string>('document.getElementById("reportNotice").innerText'), /2036/);
       await page.click('#reportNotice button');
       assert.ok(!await page.evaluate<boolean>(visible("reportNotice")));
+      for (const width of [320, 390, 768, 1024, 1280, 1440, 1600]) {
+        await page.viewport({ width, height: 900, scale: 1, mobile: width < 600 });
+        assert.ok(await page.evaluate<boolean>(`(() => {
+          const box = id => document.getElementById(id).getBoundingClientRect();
+          const ca = box('caCard'), card = box('analysisCard');
+          const header = box('annualLink'), quick = box('cardAnnualLink');
+          return ca.left === card.left && ca.width === card.width && ca.bottom + 8 <= card.top &&
+            (header.width > 0) === (${width} >= 1280) && (quick.width > 0) === (${width} < 1280) &&
+            (quick.width === 0 || quick.height >= 44) &&
+            (!header.width || header.right < document.getElementById('controlsBtn').getBoundingClientRect().left) &&
+            document.querySelector('header.fs-header').offsetHeight <= 64 &&
+            (${width} < 1280 || Math.abs(card.bottom - box('identityCard').bottom) <= 1);
+        })()`), `${width}: a single row of header actions and a separate analysis card below aggregation`);
+        assert.equal(await sidewaysOverflow(page), 0);
+      }
+      await page.viewport(PHONE);
       await at(2037, 1, 2036);
       assert.ok(!await page.evaluate<boolean>(visible("reportNotice")));
       await at(2037, 2, null);
@@ -1178,7 +1200,7 @@ describe("the console in a browser", () => {
     });
     try {
       await signIn(page, d, PHONE);
-      await page.click("#annualLink");
+      await page.click("#cardAnnualLink");
       await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView .yr-cover')`, "next edition");
       const cover = await page.evaluate<string>("document.querySelector('#yearView .yr-surface').dataset.template");
       assert.ok(Number(cover) >= 2026 && Number(cover) <= 2037);
@@ -1190,7 +1212,7 @@ describe("the console in a browser", () => {
       const at = new Date(2037, 11, 25, 16).getTime();
       timeseries.journal.event("received", at);
       assert.deepEqual(archive.list(), []);
-      await page.click("#annualLink");
+      await page.click("#cardAnnualLink");
       await page.waitUntil("!!document.querySelector('#yearView [data-year=details]')", "previous design with new data");
       assert.equal(await page.evaluate("document.querySelector('#yearView .yr-surface').dataset.template"), cover);
       assert.equal(await page.evaluate("!!document.querySelector('#yearView .yr-card .yr-art svg')"), true);
@@ -1256,6 +1278,38 @@ describe("the console in a browser", () => {
       await move("days", 10, "ArrowLeft", 9);
       await move("days", 0, "ArrowDown", 1);
       await move("days", 11, "Home", 0);
+      const text = '#yearDialog .yr-picker input[type=text]';
+      const date = '#yearDialog .yr-picker input[type=date]';
+      const set = (value: string, method: "calendar" | "enter" | "paste") => page.evaluate(`(() => {
+        const input = document.querySelector('${method === "calendar" ? date : text}');
+        input.focus();
+        input.value = ${literal(value)};
+        input.dispatchEvent(${method === "calendar" ? 'new Event("change")' : method === "enter" ? 'new KeyboardEvent("keydown",{key:"Enter",bubbles:true})' : 'new InputEvent("input",{inputType:"insertFromPaste",bubbles:true})'});
+        return true;
+      })()`);
+      const picked = () => page.evaluate<string[]>(`[document.querySelector('${text}').value,document.querySelector('${date}').value,
+        document.querySelector('#yearDialog [data-chart=days] [data-slot][aria-pressed=true]')?.title?.slice(0,10) ?? "",
+        document.querySelector('#yearDialog .yr-hours-detail summary')?.textContent?.slice(0,10) ?? ""]`);
+      await set("0119", "enter");
+      assert.deepEqual(await picked(), Array(4).fill("2026-01-19"));
+      await set(" 2026/01/26 ", "paste");
+      assert.deepEqual(await picked(), Array(4).fill("2026-01-26"));
+      await set("2026-01-20", "calendar");
+      assert.deepEqual(await picked(), ["2026-01-20", "2026-01-20", "", ""]);
+      assert.ok(await page.evaluate("!!document.querySelector('#yearDialog .yr-intraday [role=status]') && !document.querySelector('#yearDialog [data-chart=hours]')"));
+      await page.click('#yearDialog .yr-picker [data-step="1"]');
+      assert.deepEqual(await picked(), Array(4).fill("2026-01-26"));
+      await page.click('#yearDialog .yr-picker [data-step="-1"]');
+      assert.deepEqual(await picked(), Array(4).fill("2026-01-19"));
+      await set("2027-02-12", "enter");
+      assert.equal(await page.evaluate(`document.querySelector('${text}').getAttribute("aria-invalid")`), "true");
+      assert.equal(await page.evaluate("!!document.querySelector('#yearDialog [data-chart=hours]')"), false);
+      await set("2026-01-05", "calendar");
+      assert.deepEqual(await picked(), Array(4).fill("2026-01-05"));
+      assert.ok(await page.evaluate(`document.querySelector('${date}').max === '2026-12-31' && document.querySelector('${date}').min === '2026-01-01' && document.querySelector('#yearDialog .yr-picker [data-step="-1"]').disabled`));
+      assert.equal(await sidewaysOverflow(page), 0);
+      assert.deepEqual(page.exceptions, []);
+
       await move("days", 9, "PageDown", 10);
       await move("days", 10, "PageUp", 9);
       await move("week", 9, "PageDown", 33);
@@ -1319,7 +1373,7 @@ describe("the console in a browser", () => {
       };
       await signIn(page, d, PHONE);
       assert.equal(await page.evaluate('document.getElementById("annualLink").offsetWidth'), 0);
-      await page.click('header [data-action="open-year"]');
+      await page.click('#analysisCard [data-action="open-year"]');
       await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2039'", "current year first");
       assert.deepEqual(await page.evaluate("[...document.querySelectorAll('#yearDialog [data-year=year] option')].map(o => o.value)"), ["2039", "2037", "2036"]);
       await pick("yearDialog", early);
@@ -1352,13 +1406,16 @@ describe("the console in a browser", () => {
       series.journal.restore(undefined, series.policy, clock);
       await page.click('[data-view="sms"]');
       await page.waitUntil(visible("smsView"), "SMS inbox");
-      await page.click('header [data-action="open-year"]');
-      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2038'", "opened from SMS");
+      assert.equal(await page.evaluate("document.getElementById('analysisCard').offsetWidth"), 0);
+      await page.click('[data-view="dashboard"]');
+      await page.waitUntil(visible("dashboardView"), "analysis lives on the dashboard");
+      await page.click('#analysisCard [data-action="open-year"]');
+      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2038'", "opened after returning to the dashboard");
       await pick("yearDialog", later);
       await page.click(link);
       await opens(later.id, later.year);
       await page.evaluate("history.back(); true");
-      await page.waitUntil(`${visible("smsView")} && ${isOpen("yearDialog")} && ${ready("yearDialog", later.id)}`, "back to the copy on the SMS page");
+      await page.waitUntil(`${visible("dashboardView")} && ${isOpen("yearDialog")} && ${ready("yearDialog", later.id)}`, "back to the copy on the dashboard");
       await page.click('#yearDialog [data-year=delete]');
       await page.waitUntil(isOpen("confirmDialog"), "delete only remaining copy of a past year");
       clock = new Date(2039, 0, 1, 0, 1).getTime();
@@ -1385,7 +1442,7 @@ describe("the console in a browser", () => {
     try {
       await signIn(page, d, PHONE);
       assert.ok(await page.evaluate<boolean>('!!document.querySelector("header #annualLink")'));
-      await page.click("#annualLink");
+      await page.click("#cardAnnualLink");
       await page.waitUntil(`${visible("yearView")} && !!document.querySelector('#yearView [data-year="create"]:enabled')`, "open annual page");
       assert.equal(await page.evaluate<string>("location.hash"), "#year");
       assert.deepEqual(archive.list(), []);
@@ -1434,7 +1491,7 @@ describe("the console in a browser", () => {
         devices: { peak: 2, at, samples: 1, sum: 2 },
         cells: { combinations: [{ key: "B1@300#211", samples: 2, ms: 5000 }], neighbors: [], switches: 1 } }] }, policy, at);
     const click = (key: string) => page.click(`#yearDialog [data-year="${key}"]`);
-    const open = async (parent = "header") => {
+    const open = async (parent = "#analysisCard") => {
       await page.click(parent + ' [data-action="open-year"]');
       await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('#yearDialog [data-year=year]')`, "calendar is ready");
       await page.evaluate(`(() => {
@@ -1497,7 +1554,8 @@ describe("the console in a browser", () => {
           assert.match(await body(), /including zero/);
           assert.match(await page.evaluate<string>('document.querySelector("#yearDialog [data-chart=hours] output").textContent'), /14\.0 Mbps/);
           assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-year=hours] details[open] tbody")'));
-          assert.match(await page.evaluate<string>('document.querySelector("#yearDialog .yr-picker option:checked").textContent'), /32\.00 MiB/);
+          assert.equal(await page.evaluate<string>('document.querySelector("#yearDialog .yr-picker input[type=text]").value'), period.date);
+          assert.match(await page.evaluate<string>('document.querySelector("#yearDialog .yr-day-sum strong").textContent'), /32\.00 MiB/);
           const stamp = `${period.date} ${String(time.getHours()).padStart(2, "0")}:00 (UTC`;
           assert.equal((await body()).split(stamp).length - 1, 2, "both summaries use the daemon's hour even in another zone");
           assert.ok((await page.evaluate<string>("document.querySelector('[data-year=hours] tbody th').title")).startsWith(stamp));

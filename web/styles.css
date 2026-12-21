@@ -1145,7 +1145,7 @@ body {
       padding-inline: 0.375rem;
     }
   }
-  /* A half-width desktop card can be narrower than a tablet. Keep the device action in view. */
+  /* Keep device actions visible on tablets and wrap long IPv6 addresses. */
   @container topology (width < 50rem) {
     #topologyCard :is(td, th) {
       padding-inline: 0.25rem;
@@ -2358,7 +2358,7 @@ dialog::backdrop {
  * classes so the markup around it stays as it is.
  */
 @media (min-width: 80rem) {
-  #dashboardView > section:has(> #caCard) {
+  #dashboardView > section:has(> #operatorCard) {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }

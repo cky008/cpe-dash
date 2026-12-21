@@ -151,11 +151,11 @@ Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. 
 
 ### Data analysis and year in review
 
-Open **Data analysis** in the header or on the Data usage card. Each year appears once. January starts on the previous year. From February through December the default is the current year. Choose a year to switch. This year covers January 1 through the time you open or refresh the view. Past years cover January 1 through December 31. Gaps show where records are missing or have expired.
+Open **Data analysis** below **Carrier aggregation**. Each year appears once. January starts on the previous year. From February through December the default is the current year. Choose a year to switch. This year covers January 1 through the time you open or refresh the view. Past years cover January 1 through December 31. Gaps show where records are missing or have expired.
 
 The dialog follows your console theme. Select a monthly bar for downloads and uploads. In Usage, choose a date to see its hours or a month to see its busiest day. Signal, connectivity, devices, cells and activity also have detailed views.
 
-The header offers **Year in review** for the current year in December and the previous year in January. A reminder appears once per edition on the dashboard in this browser. You can dismiss it and still use the link until the end of January.
+**Year in review** opens this year in December and last year in January. Find the link in the header on wide screens. On smaller screens, look on the right of the **Data analysis** card. A reminder appears once per edition on the dashboard in this browser. You can dismiss it and still use the link until the end of January.
 
 You can open the annual cards for any listed year from **Data analysis** all year round. For example, in January 2027 the link defaults to **Year in review · 2026 ↗**. Use your browser’s Back button to return to the same selection.
 

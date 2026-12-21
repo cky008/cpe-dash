@@ -44,6 +44,7 @@ export const zhCN = {
   "login.error_empty": "请输入控制台密码",
   "login.error_empty_code": "请输入设置码或重置码",
 
+  "nav.analysis_hint": "流量 · 信号 · 设备 · 运行",
   "nav.analysis": "数据分析",
   "nav.annual": "年度报告",
   "nav.read_annual": "查看年度报告",

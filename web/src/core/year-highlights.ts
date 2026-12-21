@@ -51,6 +51,18 @@ export function annualGrid(year: number) {
   return { rows, columns: Math.ceil((length + lead) / 7) };
 }
 
+/** A calendar date in the report's year, independent of the browser's locale and time zone. */
+export function typedDay(raw: string, year: number): string | null {
+  const text = raw.normalize("NFKC").trim();
+  const compact = /^(?:(\d{4}))?(\d{2})(\d{2})$/.exec(text);
+  const parts = compact ?? /^(?:(\d{4})[-./年])?(\d{1,2})[-./月](\d{1,2})日?$/.exec(text);
+  if (!parts || (parts[1] && Number(parts[1]) !== year)) return null;
+  const month = Number(parts[2]), day = Number(parts[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? date.toISOString().slice(0, 10) : null;
+}
+
 export function hourSlots(hours: HourUsage[]): (HourUsage | null)[] {
   const slots = Array.from({ length: 24 }, () => [] as HourUsage[]);
   for (const h of hours) slots[h.hour]!.push(h);

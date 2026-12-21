@@ -133,14 +133,12 @@ export function mountTrafficCard(ctx: AppContext): void {
     const routerCap = routerMonthlyCapBytes(traffic?.dataLimitRaw ?? "");
     const monthlyCap = ctx.prefs.monthlyCapBytes ?? routerCap;
     const dailyCap = ctx.prefs.dailyCapBytes;
-    const yearBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" },
-      data: { action: "open-year" } }, icon("activity"), ctx.t("nav.analysis"));
     const capsBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("sliders"), ctx.t("traffic.set_caps"));
     capsBtn.addEventListener("click", openCaps);
 
     mount(
       root,
-      cardHead(ctx.t("traffic.title"), yearBtn, capsBtn),
+      cardHead(ctx.t("traffic.title"), capsBtn),
       h(
         "div",
         { class: "fs-card-body space-y-3" },

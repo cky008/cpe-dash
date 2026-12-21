@@ -1,8 +1,23 @@
 /* The dashboard keeps its own theme. Only standalone report views use the light paper palette. */
-.fs-report-links { display:flex; align-items:center; gap:1rem; flex:none; font-size:.875rem; font-weight:550; }
-.fs-report-links :is(button,a) { line-height:2.5rem; white-space:nowrap; cursor:pointer; }
-.fs-report-links button:hover { color:var(--color-primary); }
-#annualLink,#reportNotice a { color:var(--color-primary); }
+#annualLink,#cardAnnualLink,#reportNotice a { color:var(--color-primary); }
+#annualLink,#cardAnnualLink { white-space:nowrap; font-size:.875rem; font-weight:550; flex:none; line-height:2.75rem; }
+#analysisCard { display:flex; align-items:center; }
+#analysisCard button {
+  display:flex; flex:1; min-width:0; align-self:stretch; align-items:center; gap:.75rem;
+  border-radius:inherit; padding:.9rem 1.1rem; text-align:start; font-size:.95rem; cursor:pointer;
+}
+.fs-analysis-icon { flex:none; width:2.3rem; padding:.5rem; border-radius:.75rem; color:var(--color-primary);
+  background:color-mix(in oklab,currentColor 10%,transparent); }
+#analysisCard button:hover { color:var(--color-primary); }
+#cardAnnualLink { border-left:1px solid var(--hairline); padding-inline:1rem; }
+@media (min-width:80rem) { #cardAnnualLink { display:none; } }
+@media (width < 80rem) {
+  #annualLink,#analysisCard:has(#cardAnnualLink:not(.hidden)) .ico { display:none; }
+}
+@media (max-width:24rem) {
+  #analysisCard button { padding:.85rem .75rem; gap:.6rem; }
+  #cardAnnualLink { padding-inline:.65rem; font-size:.8125rem; }
+}
 #reportNotice:not(.hidden) {
   display:flex; align-items:center; gap:1.2rem; position:relative; border-radius:1.1rem; padding:1.2rem 3.25rem 1.2rem 1.45rem;
   background:color-mix(in oklab,var(--color-primary) 9%,var(--color-base-100));
@@ -10,15 +25,15 @@
 }
 #reportNotice a { margin-left:auto; font-size:.9rem; font-weight:600; flex:none; }
 #reportNotice button { position:absolute; right:.5rem; top:.5rem; }
-#reportNotice a:hover,.fs-report-links a:hover { text-decoration:underline; text-underline-offset:.25em; }
+#reportNotice a:hover,#annualLink:hover,#cardAnnualLink:hover { text-decoration:underline; text-underline-offset:.25em; }
 #appView:has(.fs-report:not(.hidden)) > header { display:none; }
-@media (max-width:87.5rem) {
-  .fs-header:has(.fs-report-links) { padding-bottom:2.35rem; }
-  .fs-report-links { position:absolute; inset:auto 0 0; justify-content:center; gap:2.25rem; font-size:.82rem; }
-}
 @media (max-width:40rem) {
   #reportNotice:not(.hidden) { display:block; padding:.9rem 2.4rem .8rem 1rem; }
   #reportNotice a { display:inline-block; padding:.45rem 0 .2rem; }
+}
+@media (max-width:22rem) {
+  #analysisCard:has(#cardAnnualLink:not(.hidden)) .fs-analysis-icon { width:1.9rem; padding:.35rem; }
+  :lang(en) #analysisCard:has(#cardAnnualLink:not(.hidden)) .fs-analysis-icon { display:none; }
 }
 /* Both presentations render the same analysis and saved, encrypted snapshots. */
 .yr-surface {
@@ -253,13 +268,24 @@ body:has(#appView:not(.hidden) #yearView:not(.hidden)) { display:flex; flex-dire
 .yr-month { text-align:left; color:var(--yr-soft); font-size:.78rem; }
 .yr-month[aria-pressed=true] { color:var(--yr-link); font-weight:650; }
 .yr-picker { gap:.22rem; max-width:100%; }
-.yr-picker select { min-width:0; }
+.yr-date { min-width:0; overflow:hidden; background:var(--yr-paper); }
+.yr-date:focus-within { outline:2px solid var(--yr-link); outline-offset:2px; }
+.yr-date input[type=text] { min-width:0; width:7.25rem; padding:.4rem 0 .4rem .3rem; text-align:center;
+  font-size:1rem; font-weight:550; color:var(--yr-ink); font-variant-numeric:tabular-nums; background:transparent; }
+.yr-date input[type=text]:focus-visible { outline:none; }
+.yr-date span { position:relative; flex:none; width:2.25rem; align-self:stretch; display:grid; place-items:center; color:var(--yr-link); }
+.yr-date span:focus-within { background:color-mix(in oklab,var(--yr-link) 14%,transparent); }
+.yr-date input[type=date] { position:absolute; inset:0; width:100%; min-width:0; height:100%; opacity:0; cursor:pointer; }
+.yr-date ::-webkit-calendar-picker-indicator { position:absolute; inset:0; width:100%; height:100%; cursor:pointer; }
 .yr-picker button { flex:none; }
 .yr-hours-detail:not(:empty) { background:var(--yr-paper); border-radius:var(--yr-radius); padding:.3rem var(--yr-pad); }
 .yr-hours-detail .yr-fold { border:0; padding:0; }
 .yr-hours-detail:empty { display:none; }
-.yr-picker :is(button,select),.yr-reveal { border-radius:.625rem; border:1px solid var(--yr-line); min-height:2.28rem; display:flex; align-items:center; justify-content:center; }
-.yr-picker select { background:var(--yr-paper); color:var(--yr-ink); font-weight:550; padding:0 .4rem; font-size:.82rem; }
+.yr-picker :is(button,.yr-date),.yr-reveal { border-radius:.625rem; border:1px solid var(--yr-line); min-height:2.28rem; display:flex; align-items:center; justify-content:center; }
+@media (pointer:coarse) {
+  .yr-picker :is(button,.yr-date) { min-height:2.75rem; }
+  .yr-picker button,.yr-date span { min-width:2.4rem; }
+}
 .yr-picker button { width:2.2rem; }
 .yr-picker button:disabled { opacity:.48; }
 .yr-reveal { padding:.6rem 1rem; gap:.45rem; font-size:.85rem; }

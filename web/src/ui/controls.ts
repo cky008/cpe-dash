@@ -758,7 +758,18 @@ export function mountControls(ctx: AppContext): { open(): void } {
                   input,
                   async () => {
                     const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, firewall: { [key]: next } });
-                    if (res.settings && securityRouter(res.settings)) ctx.store.update({ settings: res.settings }, ["settings"]);
+                    if (!res.settings || !securityRouter(res.settings)) return;
+                    ctx.store.update({ settings: res.settings }, ["settings"]);
+                    if (key !== "mainSwitch" && key !== "macFilterSwitch") return;
+                    // The write already refreshed the list on the server. With
+                    // a disconnected event stream fetch just that cached copy.
+                    const list = ctx.store.state.accessControl?.firewallMacFilter;
+                    if (!list || list[key] === res.settings.firewall[key]) return;
+                    const current = sameRouter(ctx, "accessReply");
+                    const latest = await ctx.api.accessControl().catch(() => null);
+                    if (latest && current(latest.accessControl)) {
+                      ctx.store.update({ accessControl: latest.accessControl, accessGuard: latest.guard }, ["accessControl"]);
+                    }
                   },
                   true
                 );

@@ -46,6 +46,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "login.error_empty": "Enter the console password",
   "login.error_empty_code": "Enter the setup or reset code",
 
+  "nav.analysis_hint": "Traffic, signal, devices and activity",
   "nav.analysis": "Data analysis",
   "nav.annual": "Year in review",
   "nav.read_annual": "See your year in review",

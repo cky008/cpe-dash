@@ -49,6 +49,7 @@
       <symbol id="i-check-check" viewBox="0 0 24 24"><path d="M18 6 7 17l-5-5"/><path d="m22 10-7.5 7.5L13 16"/></symbol>
       <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></symbol>
       <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7"/><path d="M12 19V5"/></symbol>
+      <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-14 5h2m4 0h3"/></symbol>
       <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="M12 5v14"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7.5"/><path d="m20.5 20.5-4.2-4.2"/></symbol>
@@ -134,10 +135,7 @@
             <button type="button" data-view="dashboard" class="is-active" aria-current="page" data-i18n-aria="nav.dashboard"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-activity" /></svg><span class="hidden lg:inline" data-i18n="nav.dashboard">控制台</span></button>
             <button type="button" data-view="sms"><svg class="ico" aria-hidden="true" focusable="false"><use href="#i-message" /></svg><span class="hidden lg:inline" data-i18n="nav.sms">短信中心</span><span id="smsUnreadBadge" class="hidden badge badge-xs badge-secondary num rounded-full"></span></button>
           </nav>
-          <div class="fs-report-links">
-            <a id="annualLink" class="hidden" href="#year" data-action="open-annual"><span data-i18n="nav.annual">年度报告</span> <span aria-hidden="true">↗</span></a>
-            <button type="button" data-action="open-year" data-i18n="nav.analysis">数据分析</button>
-          </div>
+          <a id="annualLink" class="hidden" href="#year"><span data-i18n="nav.annual">年度报告</span> <span aria-hidden="true">↗</span></a>
           <div class="ml-auto flex min-w-0 items-center gap-0 sm:gap-1.5">
             <button type="button" id="readOnlyBadge" data-action="open-device" class="fs-pill fs-readonly hidden cursor-pointer" data-tone="warn">
               <svg class="ico" aria-hidden="true" focusable="false"><use href="#i-lock" /></svg><span class="hidden sm:inline" data-role="text"></span>
@@ -192,7 +190,25 @@
         <p id="staleNote" class="fs-stale-note hidden"></p>
         <section class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4">
           <article id="operatorCard" class="fs-card"></article>
-          <article id="caCard" class="fs-card"></article>
+          <div class="grid gap-4 grid-rows-[1fr_auto] min-w-0">
+            <article id="caCard" class="fs-card"></article>
+            <div id="analysisCard" class="fs-card">
+              <button type="button" data-action="open-year" aria-haspopup="dialog" aria-controls="yearDialog">
+                <svg class="fs-analysis-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="2" y="12" width="3.5" height="9" rx="1.25" opacity=".55"/>
+                  <rect x="7.5" y="6" width="3.5" height="15" rx="1.25"/>
+                  <rect x="13" y="9" width="3.5" height="12" rx="1.25" opacity=".7"/>
+                  <rect x="18.5" y="3" width="3.5" height="18" rx="1.25"/>
+                </svg>
+                <span>
+                  <span class="serif font-semibold" data-i18n="nav.analysis">数据分析</span>
+                  <span class="block text-xs muted mt-1" data-i18n="nav.analysis_hint">流量 · 信号 · 设备 · 运行</span>
+                </span>
+                <svg class="ico ml-auto rotate-180 muted" aria-hidden="true"><use href="#i-chevron-left" /></svg>
+              </button>
+              <a id="cardAnnualLink" class="hidden" href="#year"><span data-i18n="nav.annual">年度报告</span> <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
           <article id="identityCard" class="fs-card"></article>
           <article id="networkCard" class="fs-card"></article>
         </section>
@@ -204,9 +220,9 @@
           </div>
         </section>
         <section id="chartsCard" class="fs-card"></section>
-        <section class="grid grid-cols-1 2xl:grid-cols-12 gap-4">
-          <article id="neighborsCard" class="fs-card 2xl:col-span-7"></article>
-          <article id="topologyCard" class="fs-card 2xl:col-span-5"></article>
+        <section class="grid grid-cols-1 gap-4">
+          <article id="neighborsCard" class="fs-card"></article>
+          <article id="topologyCard" class="fs-card"></article>
         </section>
       </main>
 

@@ -79,7 +79,7 @@ function mountNotice(): void {
   bar.id = "demoNotice";
   bar.className = "relative z-40 flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 px-10 py-1.5 text-xs text-center bg-primary/10 text-base-content/80";
   const text = document.createElement("span");
-  const linkClass = "font-medium text-primary underline underline-offset-2 whitespace-nowrap";
+  const linkClass = "font-medium text-primary underline underline-offset-2 text-balance";
   // Tailwind utilities: the console's daisyUI build leaves its link component out
   const switchers = SWITCHES.map((world) => {
     const a = document.createElement("a");

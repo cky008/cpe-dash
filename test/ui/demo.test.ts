@@ -93,6 +93,19 @@ describe("the live demo in a browser", () => {
     }
   });
 
+  it("keeps the demo links clear of the close button and the analysis shortcut compact on a narrow phone", async () => {
+    const page = await open("?router=security");
+    await page.viewport({ width: 320, height: 740, mobile: true, scale: 1 });
+    const good = await page.evaluate<boolean>(`(() => {
+      const close = document.querySelector('#demoNotice button').getBoundingClientRect();
+      const links = [...document.querySelectorAll('#demoNotice a')];
+      const hint = document.querySelector('#analysisCard [data-i18n="nav.analysis_hint"]');
+      return links.length > 1 && links.every(a => a.getBoundingClientRect().right <= close.left) &&
+        hint.offsetHeight <= 2 * parseFloat(getComputedStyle(hint).lineHeight);
+    })()`);
+    assert.ok(good);
+  });
+
   it("reads the illustrated 2026 cards vertically and links to the correct day in both languages", async () => {
     assert.ok(chrome);
     const page = await openPage(chrome);
@@ -138,8 +151,17 @@ describe("the live demo in a browser", () => {
     await page.waitUntil('document.querySelector(".yr-active")?.dataset.scene === "day" && document.querySelector(".yr-track").scrollTop > 100', "second card");
     assert.ok(await page.evaluate<boolean>(layout), "only the second card is visible and vertically centered");
     await page.click("#yearView [data-year=read-day]");
-    await page.waitUntil('document.querySelector("#analysisView .yr-picker select")', "analysis date");
-    assert.equal(await page.evaluate<string>('document.querySelector(".yr-picker select").value'), "2026-12-16");
+    await page.waitUntil('document.querySelector("#analysisView .yr-picker input[type=text]")', "analysis date");
+    assert.equal(await page.evaluate<string>('document.querySelector(".yr-picker input[type=text]").value'), "2026-12-16");
+    await page.evaluate(`(() => {
+      const field = document.querySelector('.yr-picker input[type=text]');
+      field.value = '12月13日';
+      field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter'}));
+      return true;
+    })()`);
+    assert.equal(await page.evaluate<string>('document.querySelector(".yr-picker input[type=date]").value'), "2026-12-13");
+    assert.ok(await page.evaluate('document.querySelector(".yr-hours-detail summary").textContent.startsWith("2026-12-13")'));
+
     assert.equal(await page.evaluate<number>('document.querySelectorAll("[data-chart=hours] button:enabled").length'), 24);
     assert.ok(await page.evaluate<boolean>(`(() => {
       const ticks = [...document.querySelectorAll('[data-chart=hours] .yr-tick')].filter(el => el.textContent);
@@ -179,7 +201,7 @@ describe("the live demo in a browser", () => {
     await page.viewport({ width: 390, height: 844, mobile: true, scale: 1 });
     await page.goto(`${base}/?router=security`);
     await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "live", 30000);
-    await page.click('header [data-action="open-year"]');
+    await page.click('#analysisCard [data-action="open-year"]');
     const chosen = "document.querySelector('#yearDialog [data-year=year]')";
     const read = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
     await page.waitUntil(`${chosen}?.value === "2026"`, "last year");

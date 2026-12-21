@@ -659,7 +659,7 @@ describe("local network and access control in a browser", () => {
       await signIn(page, d, PHONE);
       await page.waitUntil("document.querySelector('#topologyCard tbody tr td:last-child button')", "device actions");
       const checkWidths = async () => {
-        for (const width of [320, 390, 640, 768, 1536, 1660]) {
+        for (const width of [320, 390, 600, 640, 768, 1024, 1440, 1536, 1660, 1920]) {
           await page.viewport({ width, height: 844, mobile: width < 600, scale: 1 });
           const overflow = await page.evaluate<number>(`(() => {
             const table = document.querySelector('#topologyCard table');
@@ -668,6 +668,21 @@ describe("local network and access control in a browser", () => {
             return Math.max(area.scrollWidth - area.clientWidth, ...cells.map(el => el.scrollWidth - el.clientWidth));
           })()`);
           assert.ok(overflow <= 1, `${width}px, ${overflow}px clipped from the device table`);
+          const stacked = await page.evaluate<boolean>(`(() => {
+            const nearby = document.querySelector('#neighborsCard').getBoundingClientRect();
+            const devices = document.querySelector('#topologyCard').getBoundingClientRect();
+            return devices.top >= nearby.bottom && Math.abs(nearby.width - devices.width) < 1;
+          })()`);
+          assert.ok(stacked, `${width}px, device inventory should have its own full row`);
+          if (width >= 640) {
+            assert.ok(await page.evaluate<boolean>(`(() => {
+              const row = document.querySelector('#topologyCard tbody tr');
+              const singleLine = el => !el.clientHeight || el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1;
+              const ip = row.children[2].firstElementChild;
+              const lease = row.children[4].firstElementChild;
+              return singleLine(ip) && singleLine(lease) && ip.scrollWidth <= ip.clientWidth + 1;
+            })()`), `${width}px, IPv4 and the lease should be readable`);
+          }
         }
       };
       await checkWidths();
@@ -1015,6 +1030,35 @@ describe("local network and access control in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("updates device enforcement from the controls drawer without a push stream", async () => {
+    const d = await world({ scenario: "security" });
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: "window.EventSource = class extends EventTarget { close() {} };",
+    });
+    try {
+      await signIn(page, d);
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const status = "document.querySelector('#topologyCard [data-firewall-status]')";
+      await page.waitUntil(`${status}?.textContent.includes("MAC filter is off")`, "device enforcement");
+      await page.click('[data-action="open-controls"]');
+      const toggle = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))?.querySelector('input')";
+      await page.waitUntil(`${toggle} && !${toggle}.disabled`, "MAC switch");
+      for (const active of [true, false]) {
+        await page.evaluate(toggle + ".click(); true");
+        await page.waitUntil(isOpen("confirmDialog"), "confirm MAC filter");
+        await page.click("#confirmOk");
+        await until(() => cpe.router.firewall.macFilter === Number(active), "MAC filter changed");
+        await page.waitUntil(active ? "!" + status : status + "?.textContent.includes('MAC filter is off')", "list and settings agree", 2500);
+        await page.waitUntil(`${toggle}.checked === ${active} && !${toggle}.disabled`, "confirmed value");
+      }
+      assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 2);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await d.close();
+    }
+  });
+
   it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1032,6 +1076,9 @@ describe("local network and access control in a browser", () => {
       const panel = "#accessDialog [data-section=firewall]";
       await page.waitUntil(row("studio-mac") + "?.lastElementChild.textContent.includes('Block internet')", "wired internet control", 4000);
       assert.equal(await page.evaluate<boolean>(row("nas-ds923") + ".lastElementChild.querySelector('button').disabled"), true);
+      const status = "document.querySelector('#topologyCard [data-firewall-status]')";
+      assert.match(await page.evaluate<string>(status + "?.textContent ?? ''"), /MAC filter is off/);
+      assert.doesNotMatch(await page.evaluate<string>(row("studio-mac") + ".textContent"), /List inactive/);
       await clickRow("studio-mac");
       await confirm(/not in effect/i);
       await until(() => cpe.router.firewallList.rows.length === 1, "one firewall entry");
@@ -1053,6 +1100,7 @@ describe("local network and access control in a browser", () => {
       await page.click(panel + " [data-enable=macFilterSwitch]");
       await confirm(/firewall/i);
       await until(() => cpe.router.firewall.macFilter === 1, "enforcement on");
+      await page.waitUntil("!" + status, "enforcement state is shared with the device list");
       await page.waitUntil(row("studio-mac") + ".textContent.includes('Internet blocked')", "firewall badge");
       await closeDialogs(page);
       await clickRow("studio-mac");

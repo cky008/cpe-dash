@@ -126,16 +126,16 @@ export function mountTopology(ctx: AppContext): void {
       h(
         "td",
         { class: "text-xs leading-tight hidden sm:table-cell" },
-        h("div", null, sensitive(ctx, "ip", host.ipv4Address, "topology")),
+        h("div", { class: "whitespace-nowrap" }, sensitive(ctx, "ip", host.ipv4Address, "topology")),
         ipv6 ? h("div", { class: "faint" }, sensitive(ctx, "ip", ipv6, "topology")) : null
       ),
       h(
         "td",
-        { class: "num text-xs hidden sm:table-cell" },
+        { class: "num text-xs whitespace-nowrap hidden sm:table-cell" },
         host.negotiatedRateMbps ? `${host.negotiatedRateMbps} Mbps` : DASH,
         host.rssi !== null && !medium.wired ? h("div", { class: "faint" }, `RSSI ${host.rssi}`) : null
       ),
-      h("td", { class: "text-right hidden sm:table-cell" }, lease),
+      h("td", { class: "text-right whitespace-nowrap hidden sm:table-cell" }, lease),
       locked ? null : access ? access.cell(ctx, host) : h("td", { class: "text-right faint" }, DASH)
     );
   };
@@ -182,12 +182,13 @@ export function mountTopology(ctx: AppContext): void {
         "div",
         { class: "space-y-2" },
         h("div", { class: "text-xs muted" }, leases ? ctx.t("topo.lease_only") : ctx.t("topo.summary", { active: wired + wireless + topology.countsByMedium.UNKNOWN, eth: wired, wifi: wireless }), topology.source === "wlan/host-list" ? h("span", { class: "faint" }, ` · ${ctx.t("dev.wifi_only")}`) : null),
+        !locked && access ? access.status(ctx) : null,
         topology.unidentifiedActive ? h("p", { class: "text-xs muted" }, ctx.t("topo.unidentified")) : null,
         hosts.length === 0
           ? topology.unidentifiedActive ? null : emptyState("network", ctx.t(leases ? "topo.no_leases" : "topo.empty"))
           : h(
               "div",
-              { class: "overflow-x-auto max-h-[26rem] overflow-y-auto @container/topology", data: { keepScroll: "" } },
+              { class: "overflow-x-auto max-h-[32rem] overflow-y-auto @container/topology", data: { keepScroll: "" } },
               h(
                 "table",
                 { class: "fs-table" },

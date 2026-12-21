@@ -34,6 +34,7 @@ export function mountReportLinks(ctx: AppContext, load: () => Promise<YearPanel>
     edition = year;
     link.dataset["season"] = year === null ? "" : String(year);
     show(link, year !== null);
+    show(byId("cardAnnualLink"), year !== null);
     if (changed) dismiss();
     if (year !== null && !dashboard.hidden && !document.hidden && year !== seen) {
       seen = year;

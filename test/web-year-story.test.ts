@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { type HistoryDay, calendarDate, track } from "../src/history-period.ts";
 import { historyPreset } from "../src/history-retention.ts";
 import { buildYearReport } from "../src/year-report.ts";
-import { hourSlots, annualGrid, yearHighlights } from "../web/src/core/year-highlights.ts";
+import { hourSlots, annualGrid, typedDay, yearHighlights } from "../web/src/core/year-highlights.ts";
 import { reportSeason, yearTemplatePicker } from "../web/src/core/year-season.ts";
 
 function row(day: number, hour: number, bytes: number | null): HistoryDay {
@@ -150,6 +150,17 @@ describe("annual story highlights", () => {
 });
 
 describe("analysis calendar", () => {
+  it("accepts typed and pasted dates only within the selected year and handles leap days", () => {
+    for (const raw of ["2028-02-29", " 2028/2/29 ", "2028.2.29", "2-29", "2/29", "0229", "20280229", "2028年2月29日", "２月２９日"]) {
+      assert.equal(typedDay(raw, 2028), "2028-02-29", raw);
+    }
+    for (const raw of ["", "2", "2028023", "230", "1/ 31", "2029-01-03", "2028-02-30", "04-31", "0000", "1331", "2028-99-99", "2-4x", "2028-01-02T00:00Z"]) {
+      assert.equal(typedDay(raw, 2028), null, raw);
+    }
+    assert.equal(typedDay("2027年2月29日", 2027), null);
+    assert.equal(typedDay("12/31", 2027), "2027-12-31");
+  });
+
   it("leaves unobserved hours blank and keeps both readings at a repeated hour in timestamp order", () => {
     const make = (at: number) => ({ hour: 1, bytes: 42, measuredMs: 2000, down: null, up: null, at, meanBps: null });
     const slots = hourSlots([make(7200000), make(3600000)]);

@@ -232,6 +232,14 @@ export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEnt
  * first paint (the table shows a dash until then), so the first-paint bundle stays small.
  */
 export const topologyAccess = {
+  status(ctx: AppContext): HTMLElement | null {
+    const f = ctx.store.state.accessControl?.firewallMacFilter;
+    if (!f || !firewallAvailable(ctx) || enforcement(ctx) === "on") return null;
+    const label = f.mainSwitch === false ? (f.macFilterSwitch === false ? "fw_both_off" : "fw_main_off")
+      : f.macFilterSwitch === false ? "fw_mac_off" : "fw_unknown";
+    return h("p", { class: "text-xs muted", data: { firewallStatus: "" } }, texts(ctx)(label));
+  },
+
   isBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
     return wifiBlocked(ctx, host) || internetBlocked(ctx, host);
   },
@@ -265,7 +273,7 @@ export const topologyAccess = {
     );
     button.disabled = reason !== null && !blocked;
     button.addEventListener("click", () => runBusy(button, () => confirmDeviceAccess(ctx, host, blocked ? "unblock" : "block")));
-    return h("td", { class: "text-right" }, button, fw && enforcement(ctx) !== "on" ? h("div", { class: "text-xs text-warning" }, blocked ? t(f?.policy === "allow" ? "fw_unlisted" : "fw_listed") + " · " : null, t(enforcement(ctx) === "off" ? "fw_paused" : "fw_unknown")) : null);
+    return h("td", { class: "text-right" }, button, fw && blocked && enforcement(ctx) !== "on" ? h("div", { class: "text-xs text-warning" }, t(f?.policy === "allow" ? "fw_unlisted" : "fw_listed") + " · ", t(enforcement(ctx) === "off" ? "fw_paused" : "fw_unknown")) : null);
   },
 };
 
