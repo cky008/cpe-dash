@@ -246,6 +246,7 @@ export class HistoryJournal {
     if (!this.#policy.categories.cells) return;
     const day = this.#period("usageDay", s.capturedAtMs);
     const cells = cellsOf(day);
+    cells.scanned = true;
     for (const cell of [...s.lteNeighbors, ...s.nrNeighbors]) {
       const token = cellToken(cell.band, cell.arfcn, cell.pci);
       if (!token || cells.neighbors.includes(token)) continue;
@@ -338,7 +339,8 @@ export class HistoryJournal {
       const delta = byteDelta(prev.traffic, m, prev.day === now.day, prev.cycle === now.cycle);
       // Counter bytes are indivisible observations. Assign them to the closing sample's hour
       // (an exact boundary closes the previous hour), never prorate a burst or integrate rates.
-      for (const r of this.#pair(at - 1)) {
+      const measured = delta.reset || delta.bytes !== null || delta.down !== null || delta.up !== null;
+      for (const r of measured ? this.#pair(at - 1) : []) {
         const traffic = trafficOf(r);
         if (delta.reset) traffic.resets++;
         if (delta.down !== null) traffic.down = (traffic.down ?? 0) + delta.down;
@@ -405,7 +407,10 @@ export class HistoryJournal {
       if (combo) combo.samples++;
       else if (entries.combinations.length < 64) entries.combinations.push({ key: now.cells, samples: 1, ms: 0 });
       else entries.truncated = true;
-      if (prev?.cells && prev.cells !== now.cells) entries.switches++;
+      if (prev?.cells && !reboot) {
+        entries.compared = true;
+        if (prev.cells !== now.cells) entries.switches++;
+      }
     }
     if (c.connection) {
       if (!prev || now.connected === null || reboot) this.#outage = null;

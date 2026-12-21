@@ -97,6 +97,8 @@ export interface HistoryDay extends HistoryPeriod {
     combinations: { key: string; samples: number; ms: number }[];
     neighbors: string[];
     switches: number;
+    scanned?: true;
+    compared?: true;
     truncated?: true;
   };
   truncated?: true;
@@ -242,8 +244,13 @@ export function byteDelta(a: TrafficMeasurement, b: TrafficMeasurement, sameDay:
   const day = sameDay && pair(null, null, change(a.todayBytes ?? null, b.todayBytes ?? null));
   if (month && month.down !== null && month.up !== null) return month;
   if (month && month.reset) return month;
-  if (running) return running;
-  if (day || month) return day || month || unknown;
-  if (a.sessionSeconds !== null && b.sessionSeconds !== null && a.sessionSeconds > b.sessionSeconds) return { ...unknown, reset: true };
-  return pair(change(a.sessionDownloadBytes, b.sessionDownloadBytes), change(a.sessionUploadBytes, b.sessionUploadBytes)) ?? unknown;
+  if (running && (running.reset || running.bytes !== null)) return running;
+  if (month && month.bytes !== null) return month;
+  if (day) return day;
+  const session = a.sessionSeconds !== null && b.sessionSeconds !== null && a.sessionSeconds > b.sessionSeconds
+    ? { ...unknown, reset: true }
+    : pair(change(a.sessionDownloadBytes, b.sessionDownloadBytes), change(a.sessionUploadBytes, b.sessionUploadBytes));
+  if (session && session.bytes !== null) return session;
+  // Preserve a partial reading only if no comparable family supplied the whole interval.
+  return running || month || session || unknown;
 }

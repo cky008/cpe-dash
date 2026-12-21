@@ -47,6 +47,37 @@ const desk: [string, string, TerminalHostEntry["medium"]] = ["02:00:5E:10:00:01"
 const radio: [string, string, TerminalHostEntry["medium"]] = ["02:00:5E:10:00:02", "Example speaker", "WIFI_5G"];
 
 describe("calendar history from observed samples", () => {
+  it("leaves an unobserved traffic channel absent and chooses complete intervals over single counters", () => {
+    const unreadable = { downloadBytesPerSec: null, uploadBytesPerSec: null };
+    const { journal } = new TimeSeriesRingBuffer();
+    journal.telemetry(sample(T, unreadable));
+    journal.telemetry(sample(T + 5000, unreadable));
+    assert.equal(journal.hours(T)[0]?.traffic, undefined);
+    assert.equal(journal.days(T)[0]?.traffic, undefined);
+    for (const source of ["day", "session"] as const) {
+      const current = new TimeSeriesRingBuffer().journal;
+      for (const n of [0, 1]) {
+        const totals = source === "day" ? { todayBytes: BigInt(n * 5000 + 1) }
+          : { sessionUploadBytes: BigInt(3000 * n), sessionDownloadBytes: BigInt(2000 * n) };
+        current.telemetry(sample(T + 5000 * n, { ...unreadable, ...totals, totalDownloadBytes: BigInt(8000 + 1000 * n) }));
+      }
+      const usage = current.days(T)[0]!.traffic;
+      assert.deepEqual([usage?.bytes, usage?.measuredMs], [5000, 5000]);
+      assert.equal(usage?.down, source === "day" ? null : 2000, "use one counter family");
+    }
+  });
+
+  it("records whether an empty neighbour scan or a comparison between cells actually took place", () => {
+    const { journal } = new TimeSeriesRingBuffer();
+    journal.telemetry(sample(T));
+    assert.equal(journal.days(T)[0]?.cells?.scanned, undefined);
+    assert.equal(journal.days(T)[0]?.cells?.compared, undefined);
+    journal.neighbors(driverNeighbourSnapshot([], T));
+    journal.telemetry(sample(T + 5000));
+    assert.equal(journal.days(T)[0]?.cells?.scanned, true);
+    assert.equal(journal.days(T)[0]?.cells?.compared, true);
+  });
+
   it("uses counter differences, even above the JS integer range, independently of rates", () => {
     const ring = new TimeSeriesRingBuffer();
     const start = 10n ** 17n;

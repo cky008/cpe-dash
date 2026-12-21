@@ -79,7 +79,7 @@ function devices(days: HistoryDay[]) {
 function cells(days: HistoryDay[]) {
   const pairs = new Map<string, { key: string; samples: number; ms: number }>();
   const neighbors = new Set<string>();
-  let switches = 0, truncated = false;
+  let switches = 0, truncated = false, compared = false, scanned = false;
   for (const { cells: c } of days) if (c) {
     for (const item of c.combinations) {
       const prev = pairs.get(item.key);
@@ -88,10 +88,12 @@ function cells(days: HistoryDay[]) {
     }
     for (const n of c.neighbors) neighbors.add(n);
     switches += c.switches;
+    compared ||= !!c.compared || c.switches > 0 || c.combinations.some(v => v.ms > 0);
+    scanned ||= !!c.scanned || c.neighbors.length > 0;
     truncated ||= !!c.truncated;
   }
   const top = [...pairs.values()].sort((a, b) => b.ms - a.ms || b.samples - a.samples).slice(0, 10);
-  return { distinct: pairs.size, top, neighbors: neighbors.size, switches, truncated };
+  return { distinct: pairs.size || null, top, neighbors: scanned ? neighbors.size : null, switches: compared ? switches : null, truncated };
 }
 
 function health(days: HistoryDay[]) {

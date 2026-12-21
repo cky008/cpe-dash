@@ -78,6 +78,30 @@ describe("year in review from local observations", () => {
     assert.equal(data.traffic?.byRat?.NSA, 7);
   });
 
+  it("preserves the final reading before resets even with an unchanged or missing cycle start", () => {
+    for (const start of [null, "2026-01-01"]) {
+      const reading = (at: number, bytes: string) => ({ at, bytes, start, over: null, limit: null });
+      const data = report([
+        period(t(1,1), { cycles: [reading(t(1,1), "1000"), reading(t(1,1) + 1, "20")] }),
+        period(t(1,2), { cycles: [reading(t(1,2), "25")] }),
+        period(t(1,3), { cycles: [reading(t(1,3), "2"), reading(t(1,3) + 1, "2000")] }),
+      ]);
+      assert.deepEqual(data.traffic?.cycles.map(c => c.bytes), ["1000", "25", "2", "2000"]);
+    }
+  });
+
+  it("distinguishes no scan from no neighbours, and no cell observations from no switches", () => {
+    const counts = (cells: HistoryDay["cells"]) => {
+      const found = report([period(t(1), { cells })]).cells;
+      return [found?.distinct, found?.neighbors, found?.switches];
+    };
+    const base = { combinations: [], neighbors: [], switches: 0 };
+    assert.deepEqual(counts({ ...base, scanned: true }), [null, 0, null]);
+    const one = { ...base, combinations: [{ key: "B1@300#10", samples: 1, ms: 0 }] };
+    assert.deepEqual(counts(one), [1, null, null]);
+    assert.deepEqual(counts({ ...one, compared: true }), [1, null, 0]);
+  });
+
   it("keeps the last cycle counter separate from calendar usage and does not infer a starting month for an unknown cycle", () => {
     const reading = (at: number, n: string, start: string | null) => period(at, { cycles: [{ at, start, bytes: n, over: null, limit: null }] });
     const data = report([reading(t(1), "50", "2025-12-15"), reading(t(1, 4), "75", "2025-12-15"),
