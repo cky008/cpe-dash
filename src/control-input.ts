@@ -401,12 +401,13 @@ export function readTimeRuleChange(args: Args): TimeRuleChange {
 /** A device an agent names: by its MAC address, or by its LAN IPv4 address, which the tool looks up in the connected devices. */
 export type DeviceRef = { readonly macAddress: string } | { readonly ipv4Address: string };
 
-/** `macAddress`, else `ipv4Address`. */
+/** Exactly one non-empty identifier. Do not silently drop a conflicting target. */
 export function readDeviceRef(args: Args): DeviceRef {
   const mac = optionalString(args, "macAddress", MAX_ACCESS_FIELD_CHARS);
-  if (mac !== undefined && mac.trim()) return { macAddress: mac };
-  const ip = optionalString(args, "ipv4Address", MAX_ACCESS_FIELD_CHARS);
-  if (ip !== undefined && ip.trim()) return { ipv4Address: ip.trim() };
+  const ip = optionalString(args, "ipv4Address", MAX_ACCESS_FIELD_CHARS)?.trim();
+  if (mac?.trim() && ip) throw new CpeControlValidationError('Specify only one of "macAddress" and "ipv4Address"');
+  if (mac?.trim()) return { macAddress: mac };
+  if (ip) return { ipv4Address: ip };
   throw new CpeControlValidationError('Specify "macAddress" or "ipv4Address"');
 }
 

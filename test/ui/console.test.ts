@@ -996,6 +996,67 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("keeps typed addresses in their original list across a redraw", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
+      const result = await page.evaluate<string[]>(`(() => {
+        const [internet, wifi] = ${inputs};
+        wifi.focus();
+        wifi.value = "02:00:5E:21";
+        wifi.dispatchEvent(new Event('input'));
+        internet.parentElement.querySelector("select").dispatchEvent(new Event("change"));
+        return [String(document.activeElement === ${inputs}[1]), ...${inputs}.map(m => m.value)];
+      })()`);
+      assert.deepEqual(result, ["true", "", "02:00:5E:21"]);
+    } finally { await d.close(); }
+  });
+
+  it("confirms the edited address, clears stale device names and keeps bare addresses private", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const mac = "02:00:5E:21:00:35";
+      const legacy = "02:00:5E:21:00:36";
+      const list = () => d.router.cpe!.router.macFilter.ssids[0]!.deny;
+      list().push([legacy, legacy]);
+      await signIn(page, d, PHONE);
+      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
+      const eye = "#accessDialog button[aria-pressed][aria-label]";
+      await page.click(eye);
+      for (const index of [0, 1]) {
+        const name = await page.evaluate<string>(`(() => {
+          const select = ${inputs}[${index}].parentElement.querySelector("select");
+          select.value = [...select.options].find(o => o.textContent.includes("tablet-upstairs")).value;
+          select.dispatchEvent(new Event("change", { bubbles:true }));
+          const input = ${inputs}[${index}];
+          input.value = "${mac}"; input.dispatchEvent(new Event("input"));
+          const box = input.parentElement;
+          box.querySelector("button").click();
+          return box.querySelectorAll("input")[1].value;
+        })()`);
+        assert.equal(name, "");
+        await page.waitUntil(isOpen("confirmDialog"), "confirm edited target");
+        const title = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
+        assert.ok(title.includes(mac) && !title.includes("tablet-upstairs"));
+        await page.click(index ? "#confirmOk" : "#confirmCancel");
+        await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+      }
+      await until(() => list().some(([address]) => address === mac), "manual Wi-Fi entry");
+      assert.deepEqual(list().find(([address]) => address === mac), [mac, ""]);
+      await page.waitUntil(`document.getElementById('accessDialog').textContent.includes('${mac}')`, "new entry visible");
+      await page.click(eye);
+      const masked = await page.evaluate<string>("document.getElementById('accessDialog').textContent");
+      assert.ok(!masked.includes(mac) && !masked.includes(legacy));
+    } finally { await d.close(); }
+  });
+
   it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
     const d = await world({ scenario: "security" });
     try {

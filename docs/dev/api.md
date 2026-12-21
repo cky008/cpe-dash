@@ -1227,6 +1227,8 @@ export interface McpToolErrorPayload {
 | `set_wifi_mac_filter` | `mode?`、`macAddresses?`（该模式的完整名单）、`add?` / `remove?`（MAC 数组）、`confirm: true` | 设备名从拓扑补齐 |
 | `manage_internet_time_rule` | `action`、`id?`、`macAddress` 或 `ipv4Address`、`weekMask`、`startTime`、`endTime`、`enabled?`、`confirm: true` | 规则语义为"允许上网时段" |
 
+按设备指定操作目标时，`macAddress` 与 `ipv4Address` 二选一。IPv4 地址必须对应唯一的在线设备，写入前会重新核对。离线设备请用 MAC 地址。`set_wifi_mac_filter` 还接受 `expectedMode`，在当前模式与预期不同时拒绝写入。
+
 写工具的结果为 `{ ok, untrustedDataNotice, changed, alsoBlocked, accessControl }`：回读的快照同样带设备名，所以同样附上不可信数据声明。HTTP MCP 和 REST 都按请求来源保护设备。经过转发或代理时，只能匹配到守护进程看到的来源。防火墙写入也返回 `verified`。
 
 ### 4.6 蜂窝设置工具（v1.9.0，[`src/mcp-cellular-tools.ts`](../../src/mcp-cellular-tools.ts)）

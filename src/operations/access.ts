@@ -21,7 +21,7 @@ import type { OperationTable } from "./record.ts";
 
 const DEVICE_PROPS = {
   macAddress: { type: "string", maxLength: 17, description: "The device's MAC address (AA:BB:CC:DD:EE:FF), as list_terminal_topology gives it." },
-  ipv4Address: { type: "string", maxLength: 15, description: "Use a LAN IPv4 address only for a single online device. FengSui checks it again before writing. Use macAddress for offline devices." },
+  ipv4Address: { type: "string", maxLength: 15, description: "Specify only one of macAddress and ipv4Address. Use a LAN IPv4 address only for a single online device. FengSui checks it again before writing. Use macAddress for offline devices." },
 } as const;
 
 const FIREWALL_MACS = { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 32, description: "Unicast MAC addresses of the devices to include in this edit." } as const;

@@ -7,7 +7,7 @@ import { displayValue } from "../core/privacy.ts";
 import { DASH } from "../core/format.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon, modalBackdrop, mount } from "./dom.ts";
-import { revealButton, sensitive } from "./sensitive.ts";
+import { revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
 import { kv, runBusy } from "./widgets.ts";
 
@@ -81,7 +81,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       const label = t(reserve ? "lan.reserve" : "lan.release");
       return action(reserve ? "reserve" : "release", label, () => {
         const mask = ctx.privacy.isMasked("topology");
-        const body = [name || t("topo.unnamed"), displayValue("mac", input.macAddress, mask), displayValue("ip", address, mask)];
+        const body = [visibleDeviceName(ctx, name) || t("topo.unnamed"), displayValue("mac", input.macAddress, mask), displayValue("ip", address, mask)];
         if (replacing) body.push(t("lan.old"));
         body.push(t("lan.renew"));
         return write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({ ...input, revision, confirm: true }));
@@ -92,7 +92,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     if (host && macAddress && editable && pool.enabled && old?.ipAddress !== host.ipv4Address) {
       const ipAddress = host.ipv4Address;
       rows.append(h("div", { class: "flex items-center gap-2 py-2" },
-        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "truncate font-medium" }, host.displayName || t("topo.unnamed")), ip(ipAddress)),
+        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "truncate font-medium" }, visibleDeviceName(ctx, host.displayName) || t("topo.unnamed")), ip(ipAddress)),
         change({ action: "reserve", macAddress, ipAddress, expectedIp: old?.ipAddress ?? "" }, ipAddress, host.displayName, !!old)));
     }
     rows.append(title(t("lan.reservations")));
@@ -101,7 +101,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     for (const r of reservations ?? []) {
       const name = r.name || ctx.store.state.topology?.hosts.find(h => normalizeMac(h.macAddress) === r.macAddress)?.displayName || "";
       rows.append(h("div", { class: "flex items-center gap-2 py-2" },
-        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "font-medium truncate" }, name || t("topo.unnamed")),
+        h("div", { class: "min-w-0 flex-1" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name) || t("topo.unnamed")),
           ip(r.ipAddress), h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", r.macAddress, "topology"))),
         editable ? change({ action: "remove", macAddress: r.macAddress, expectedIp: r.ipAddress }, r.ipAddress, name) : null));
     }
@@ -114,7 +114,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     for (const entry of entries) {
       const host = ctx.store.state.topology?.hosts.find(h => h.active && h.ipv4Address === entry.internalClient);
       rows.append(h("div", { class: "rounded-xl bg-base-200/50 p-3 space-y-1" },
-        h("div", { class: "text-sm font-bold break-all" }, host?.displayName || t("lan.upnpClient")),
+        h("div", { class: "text-sm font-bold break-all" }, visibleDeviceName(ctx, host?.displayName ?? "") || t("lan.upnpClient")),
         ip(entry.internalClient), h("p", { class: "num text-sm" }, entry.protocol + " · WAN " + entry.externalPort + " → LAN " + entry.internalPort),
         entry.description && !ctx.privacy.isMasked("topology") && h("p", { class: "text-xs muted break-all" }, entry.description)));
     }

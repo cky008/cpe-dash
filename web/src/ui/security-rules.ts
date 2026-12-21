@@ -5,6 +5,7 @@ import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
 import { h, mount } from "./dom.ts";
+import { visibleDeviceName } from "./sensitive.ts";
 
 interface Draft<T> { mode?: ListMode; rows?: T[] }
 
@@ -128,7 +129,7 @@ function hostChoice(ctx: AppContext, fill: (ip: string, mac: string) => void, ip
     [host.ipv4Address, ...(ipv6 ? host.ipv6Addresses.filter(a => /^[23]/.test(a)) : [])].filter(Boolean).map(ip => ({ host, ip })));
   hosts.forEach(({ host, ip }, i) => {
     const value = displayValue("ip", ip, ctx.privacy.isMasked("topology"));
-    pick.append(h("option", { attrs: { value: String(i) } }, (host.displayName || t("topo.unnamed")) + " · " + value));
+    pick.append(h("option", { attrs: { value: String(i) } }, (visibleDeviceName(ctx, host.displayName) || t("topo.unnamed")) + " · " + value));
   });
   pick.addEventListener("change", () => {
     const selected = hosts[pick.selectedIndex - 1];
@@ -186,7 +187,7 @@ export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
   const devices = new Map<string, string>();
   for (const host of ctx.store.state.topology?.hosts ?? []) {
     const mac = normalizeMac(host.macAddress);
-    if (mac) devices.set(mac, host.displayName);
+    if (mac) devices.set(mac, visibleDeviceName(ctx, host.displayName));
   }
   const label = (mac: string) => [devices.get(mac), displayValue("mac", mac, masked)].filter(Boolean).join(" · ");
   return editor(panel, panel.drafts.domain, {

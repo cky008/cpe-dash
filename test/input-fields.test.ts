@@ -75,8 +75,9 @@ describe("an agent's tool reads its arguments through a reader, never as sent", 
     assert.equal(toolInput("wifiAccess", { ...args, expectedMode: "off" }).expectedMode, "off");
   });
 
-  it("reads a device by its MAC, else its IPv4, for blocking and for a time rule", () => {
-    assert.deepEqual(readWifiAccessTool({ action: "block", macAddress: "02:00:5E:10:00:01", ipv4Address: "192.168.8.20" }), { action: "block", device: { macAddress: "02:00:5E:10:00:01" } });
+  it("requires one device identifier for blocking and for a time rule", () => {
+    assert.throws(() => readWifiAccessTool({ action: "block", macAddress: "02:00:5E:10:00:01", ipv4Address: "192.168.8.20" }), /only one/);
+    assert.deepEqual(readWifiAccessTool({ action: "block", macAddress: "02:00:5E:10:00:01" }), { action: "block", device: { macAddress: "02:00:5E:10:00:01" } });
     assert.deepEqual(readWifiAccessTool({ action: "unblock", macAddress: " ", ipv4Address: " 192.168.8.20 " }), { action: "unblock", device: { ipv4Address: "192.168.8.20" } });
     assert.throws(() => readWifiAccessTool({ action: "block" }), /Specify "macAddress" or "ipv4Address"/);
     assert.throws(() => readWifiAccessTool({ action: "kick", macAddress: "02:00:5E:10:00:01" }), /Field "action" must be one of block, unblock/);

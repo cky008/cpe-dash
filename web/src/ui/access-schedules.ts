@@ -4,10 +4,9 @@ import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledLis
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { dayNames, formatWeekMask, hostLink } from "../core/access-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
-import { maskValue } from "../core/privacy.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { sensitive } from "./sensitive.ts";
+import { sensitive, visibleDeviceName } from "./sensitive.ts";
 
 type Job = AccessScheduleResponse["jobs"][number];
 type Text = keyof AppContext["words"]["schedule"];
@@ -31,7 +30,7 @@ export function openSchedules(ctx: AppContext): void {
   let error = "";
   let closed = false;
   const stamp = (at: number) => new Date(at).toLocaleString(ctx.tr.locale, { hour12: false });
-  const label = (name: string, address: string) => name || (ctx.privacy.isMasked("topology") ? maskValue("mac", address) : address);
+  const label = (name: string, address: string) => visibleDeviceName(ctx, name || address);
   const schedule = (timing: AccessTiming) => "minutes" in timing ? t("duration", { n: timing.minutes })
     : formatWeekMask(timing.weekMask, ctx.tr.locale) + " · " + timing.startTime + "–" + timing.endTime +
       (timing.endTime < timing.startTime ? ctx.words.access.overnight_marker : "");

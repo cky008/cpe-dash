@@ -3,7 +3,7 @@ import { DASH, formatAgo, formatCountdown } from "../core/format.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, mount, setText } from "./dom.ts";
-import { sensitive } from "./sensitive.ts";
+import { sensitive, visibleDeviceName } from "./sensitive.ts";
 import { canWrite, unavailableSection } from "../core/device-access-view.ts";
 import { cardHead, emptyState, runBusy, unavailableState } from "./widgets.ts";
 
@@ -83,7 +83,7 @@ export function mountTopology(ctx: AppContext): void {
             "div",
             { class: "min-w-0" },
             // DHCP / mDNS names are untrusted: text node only (contract §2.3)
-            h("div", { class: "font-medium truncate" }, host.displayName || ctx.t("topo.unnamed")),
+            h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName) || ctx.t("topo.unnamed")),
             h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", host.macAddress, "topology")),
             // Phones hide the address column; the IPv4 stays visible under the name
             h("div", { class: "text-[0.6875rem] faint sm:hidden" }, sensitive(ctx, "ip", host.ipv4Address, "topology")),

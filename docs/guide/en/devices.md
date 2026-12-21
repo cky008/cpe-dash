@@ -76,7 +76,7 @@ For a wireless device, you can also check **Also block Wi-Fi**. FengSui updates 
 
 **Restore** restores internet access by default. Choose **Also restore Wi-Fi** to let the device join again, or edit the lists separately in **Access control**. Restoring removes the device from a deny list or adds it back to an allow list. Time rules still apply.
 
-When you specify a device by IPv4 over MCP, exactly one online device must use that address. FengSui checks again before writing. Use the MAC address for an offline device.
+In MCP, specify a device by either MAC address or IPv4 address. If you use IPv4, exactly one online device must use that address. FengSui checks again before writing. Use the MAC address for an offline device.
 
 Open **Access control → Block internet (firewall MAC filter)** to see the list.
 

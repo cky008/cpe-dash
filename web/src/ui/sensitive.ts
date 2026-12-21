@@ -12,6 +12,11 @@ export function sensitive(ctx: AppContext, kind: SensitiveKind, value: string, s
   return h("span", { class: "num select-all" }, displayValue(kind, value, ctx.privacy.isMasked(scope)));
 }
 
+/** A router or a previous entry can use the address itself as the device name. */
+export function visibleDeviceName(ctx: AppContext, name: string): string {
+  return ctx.privacy.isMasked("topology") ? name.replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi, mac => displayValue("mac", mac, true)) : name;
+}
+
 /** The eye buttons' names: one per scope, so a list of the page's buttons tells them apart. */
 const REVEAL_KEYS: Readonly<Record<string, MessageKey>> = {
   identity: "id.reveal_identity",

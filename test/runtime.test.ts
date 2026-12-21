@@ -1703,6 +1703,27 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("rejects two competing device identifiers in each access tool before starting a session", async () => {
+    const { cpe, mcp, stack, close } = await startAccessStack({
+      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+    }, true);
+    try {
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      const sessions = cpe.stats.challengeCalls;
+      const device = { confirm: true, macAddress: "00:00:5E:00:53:03", ipv4Address: "192.168.8.20" };
+      for (const name of ["set_device_firewall_access", "set_device_internet_access", "manage_internet_time_rule"]) {
+        const action = name === "manage_internet_time_rule"
+          ? { action: "create", weekMask: "1000000", startTime: "08:00", endTime: "22:00" } : { action: "block" };
+        const result = await mcp("tools/call", { name, arguments: { ...device, ...action } });
+        assert.match(result, /VALIDATION_ERROR/);
+        assert.doesNotMatch(result, /00:00:5E|192\.168/);
+      }
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
   it("refuses an agent's incomplete access-control call without opening a router session or writing", async () => {
     const { cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
     try {

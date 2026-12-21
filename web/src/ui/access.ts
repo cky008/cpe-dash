@@ -25,7 +25,7 @@ import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { revealButton, sensitive } from "./sensitive.ts";
+import { revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { runBusy } from "./widgets.ts";
 import { helpMark } from "./help.ts";
 
@@ -46,10 +46,14 @@ function hosts(ctx: AppContext): ReadonlyArray<TerminalHostEntry> {
   return ctx.store.state.topology?.hosts ?? [];
 }
 
-function labelFor(ctx: AppContext, mac: string, fallback = ""): string {
+function hostName(ctx: AppContext, mac: string): string {
   const normalized = normalizeMac(mac);
-  const host = hosts(ctx).find((x) => normalizeMac(x.macAddress) === normalized);
-  return host?.displayName || fallback || (ctx.privacy.isMasked("topology") ? maskValue("mac", mac) : mac);
+  const name = normalized && hosts(ctx).find(x => normalizeMac(x.macAddress) === normalized)?.displayName;
+  return name && !normalizeMac(name) ? name : "";
+}
+
+function labelFor(ctx: AppContext, mac: string, fallback = ""): string {
+  return visibleDeviceName(ctx, hostName(ctx, mac) || fallback || mac);
 }
 
 function describe(ctx: AppContext, err: unknown): string {
@@ -202,7 +206,7 @@ function internetBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
 /** The topology row's "Block" / "Restore" button. */
 export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock"): Promise<void> {
   const t = texts(ctx);
-  const name = host.displayName || labelFor(ctx, host.macAddress);
+  const name = visibleDeviceName(ctx, host.displayName || host.macAddress);
   if (firewallAvailable(ctx)) {
     const allow = ctx.store.state.accessControl?.firewallMacFilter?.policy === "allow";
     const title = action === "block" ? t(allow ? "fw_allow_block" : "fw_block_q", { name }) : t(allow ? "fw_allow_restore" : "fw_restore_q", { name });
@@ -272,7 +276,7 @@ interface RuleDraft {
 
 export function mountAccessPanel(ctx: AppContext): { open(): void } {
   const dialog = byId<HTMLDialogElement>("accessDialog");
-  const newEditor = () => ({ allowed: null as Set<string> | null, mac: "", name: "" });
+  const newEditor = () => ({ allowed: null as Set<string> | null, mac: "", name: "", autoName: false });
   const wifi = newEditor();
   const internet = newEditor();
   let draft: RuleDraft | null = null;
@@ -365,7 +369,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const apply = h("button", { class: "btn btn-warning btn-sm rounded-lg", attrs: { type: "button" }, data: { apply: firewall ? "allow" : "wifi" } }, t(firewall ? "fw_to_allow" : "allow_apply"));
     apply.addEventListener("click", () =>
       runBusy(apply, async () => {
-        const entries = [...picked].map((mac) => ({ macAddress: mac, name: labelFor(ctx, mac) }));
+        const entries = [...picked].map((mac) => ({ macAddress: mac, name: hostName(ctx, mac) }));
         const ok = firewall
           ? await runFirewallChange(ctx, { kind: "mode", mode: "allow", entries }, t("fw_to_allow"), t("fw_to_allow"), t("fw_replace", { count: entries.length }))
           : await runWifiChange(ctx, { kind: "mode", mode: "allow", entries }, t("mode_allow_title"), [t("mode_allow_body", { count: entries.length })], t("allow_apply"));
@@ -403,13 +407,15 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     select.value = editor.mac;
     select.addEventListener("change", () => {
       editor.mac = select.value;
-      editor.name = available.find(h => normalizeMac(h.macAddress) === editor.mac)?.displayName ?? "";
+      editor.name = hostName(ctx, editor.mac);
+      editor.autoName = true;
       render();
     });
     const macInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t("mac_placeholder"), "aria-label": t("mac_label"), autocomplete: "off", spellcheck: "false" } });
     const masked = ctx.privacy.isMasked("topology");
     // The address stays in the editor. A privacy change must not restore a focused field's old value.
-    macInput.dataset["focusKey"] = "mac-" + masked;
+    const focusKey = (firewall ? "internet-" : "wifi-") + masked;
+    macInput.dataset["focusKey"] = "mac-" + focusKey;
     const showMac = () => {
       const hide = masked && normalizeMac(editor.mac);
       macInput.value = hide ? "" : editor.mac;
@@ -430,16 +436,27 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     };
     macInput.addEventListener("input", () => {
       editor.mac = macInput.value;
+      if (editor.autoName) {
+        editor.autoName = false;
+        editor.name = nameInput.value = "";
+      }
       select.value = "";
       showHint();
     });
     const nameInput = h("input", { class: "input input-sm w-full", attrs: { type: "text", placeholder: t(firewall ? "fw_note" : "name_placeholder"), "aria-label": t(firewall ? "fw_note" : "name_placeholder"), maxlength: "32" } });
-    nameInput.value = editor.name;
-    nameInput.addEventListener("input", () => (editor.name = nameInput.value));
+    nameInput.dataset["focusKey"] = "name-" + focusKey;
+    const showName = () => { nameInput.value = visibleDeviceName(ctx, editor.name); };
+    showName();
+    nameInput.addEventListener("blur", showName);
+    nameInput.addEventListener("input", () => {
+      editor.autoName = false;
+      editor.name = nameInput.value;
+    });
     add.addEventListener("click", () =>
       runBusy(add, async () => {
-        const name = editor.name.trim() || (firewall ? "" : labelFor(ctx, editor.mac));
-        const title = t("add_entry_title", { name: name || labelFor(ctx, editor.mac), list: listName });
+        const name = editor.name.trim();
+        const address = normalizeMac(editor.mac) ?? editor.mac;
+        const title = t("add_entry_title", { name: visibleDeviceName(ctx, name ? `${name} (${address})` : address), list: listName });
         const entries = [{ macAddress: editor.mac, name }];
         const ok = firewall
           ? await runFirewallChange(ctx, { kind: "entries", add: entries, expectedPolicy: firewall.policy }, title, t("add"))
@@ -509,7 +526,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const rows = f.entries.map(entry => {
       const mac = entry.macAddress;
       const event = history.find(e => e.macAddress === mac && e.policy === f.policy);
-      const name = (event?.action === "add" && event.name) || labelFor(ctx, mac);
+      const name = (event?.action === "add" && visibleDeviceName(ctx, event.name)) || labelFor(ctx, mac);
       const remove = h("button", { class: "btn btn-ghost btn-xs rounded-lg text-error", attrs: { type: "button" } }, icon("trash"), t("remove"));
       remove.addEventListener("click", () => runBusy(remove, async () => {
         await runFirewallChange(ctx, { kind: "entries", remove: [mac], expectedPolicy: f.policy }, t("remove_entry_title", { name, list: listName }), t("remove"));
@@ -521,7 +538,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const details = history.length ? h("details", { class: "text-xs" },
       h("summary", { class: "cursor-pointer py-1 font-medium" }, t("fw_history")),
       h("ol", { class: "max-h-64 overflow-auto divide-y divide-base-content/10" }, ...history.map(e =>
-        h("li", { class: "py-2" }, h("div", { class: "truncate" }, [t(e.action === "add" ? "fw_added" : "fw_removed"), t(e.policy === "deny" ? "fw_deny" : "fw_allow"), e.name || labelFor(ctx, e.macAddress)].join(" · ")),
+        h("li", { class: "py-2" }, h("div", { class: "truncate" }, [t(e.action === "add" ? "fw_added" : "fw_removed"), t(e.policy === "deny" ? "fw_deny" : "fw_allow"), visibleDeviceName(ctx, e.name) || labelFor(ctx, e.macAddress)].join(" · ")),
           h("div", { class: "faint truncate" }, new Date(e.atIso).toLocaleString(ctx.tr.locale), " · ", e.actor || e.channel, " · ", sensitive(ctx, "mac", e.macAddress, "topology")))))) : null;
     section.append(h("div", { class: "join" }, policy("deny"), policy("allow")),
       h("p", { class: "text-xs faint" }, t(f.policy === "allow" ? "fw_allow_desc" : "fw_deny_desc")));
@@ -634,7 +651,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       });
       return el;
     };
-    const input: TimeRuleInput = { macAddress: current.macAddress, name: labelFor(ctx, current.macAddress), weekMask: current.weekMask, startTime: current.startTime, endTime: current.endTime, enabled: current.enabled };
+    const input: TimeRuleInput = { macAddress: current.macAddress, name: hostName(ctx, current.macAddress), weekMask: current.weekMask, startTime: current.startTime, endTime: current.endTime, enabled: current.enabled };
     let problem: string | null = null;
     if (current.macAddress) {
       try {
@@ -652,7 +669,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         const ok = await sendRule(
           current.id === null ? { action: "create", rule: input, confirm: true } : { action: "update", id: current.id, rule: input, confirm: true },
           t("rule_save_title"),
-          [t("rule_save_body", { name: input.name, days: formatWeekMask(input.weekMask, ctx.tr.locale), range: ruleRange(input) })],
+          [t("rule_save_body", { name: labelFor(ctx, current.macAddress), days: formatWeekMask(input.weekMask, ctx.tr.locale), range: ruleRange(input) })],
           t("save")
         );
         if (ok) {
