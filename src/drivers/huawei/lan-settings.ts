@@ -31,8 +31,10 @@ async function dhcp(session: EphemeralCpeSession, scope: string): Promise<DhcpSe
 export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection, scope = ""): Promise<LanSettings | null> {
   switch (section) {
     case "routerLog": {
-      const flags = globalMenu(await optional(session, "/config/global/config.xml"))?.filter(item => item.path === "systemlog_enabled");
-      if (flags?.length !== 1 || flags[0]?.raw.trim() !== "1") return null;
+      const menu = globalMenu(await optional(session, "/config/global/config.xml"));
+      if (!menu || menu.truncated) return null;
+      const flags = menu.leaves.filter(item => item.path === "systemlog_enabled");
+      if (flags.length !== 1 || flags[0]?.raw.trim() !== "1") return null;
       return parseRouterLog(await optional(session, ROUTER_LOG));
     }
     case "upnpMappings": {

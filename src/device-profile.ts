@@ -266,7 +266,7 @@ function unwrapCdata(raw: string): string {
  * literal text it holds, a `>` inside a quoted attribute does not end its tag, odd names and markup
  * are ignored, depth and leaf count are bounded. JSON and plain text are only classified.
  */
-export function readStructure(body: string): Structure {
+export function readStructure(body: string, include?: (path: string) => boolean): Structure {
   const text = body.trimStart();
   if (text.startsWith("{") || text.startsWith("[")) return { kind: "json", leaves: [], truncated: false };
   if (!text.startsWith("<")) return { kind: "text", leaves: [], truncated: false };
@@ -276,7 +276,7 @@ export function readStructure(body: string): Structure {
   let truncated = false;
   const pathOf = (extra: string | null): string => [...stack.slice(1).map((e) => e.name), ...(extra === null ? [] : [extra])].join(".");
   const record = (path: string, raw: string): void => {
-    if (path === "" || path.length > MAX_PATH_LENGTH) return;
+    if (path === "" || path.length > MAX_PATH_LENGTH || (include && !include(path))) return;
     if (leaves.length >= MAX_LEAVES) {
       truncated = true;
       return;
@@ -341,7 +341,7 @@ export function isResponseDocument(body: string): boolean {
 }
 
 /** Keep only known display bits. No log text, URLs or labels go into the report. */
-export function globalMenu(body: string): StructureLeaf[] | null {
+export function globalMenu(body: string): Structure | null {
   let text = body.trim();
   if (text.startsWith("<?xml")) {
     const end = text.indexOf("?>");
@@ -349,8 +349,9 @@ export function globalMenu(body: string): StructureLeaf[] | null {
     text = text.slice(end + 2).trimStart();
   }
   if (!/^<config[\s>]/.test(text) || !text.endsWith("</config>")) return null;
-  const { leaves, truncated } = readStructure(text);
-  if (truncated) return null;
+  // Unrelated labels must not use up the menu's own observation budget.
+  const { leaves, truncated } = readStructure(text, path =>
+    path === "systemlog_enabled" || SECURITY_MENU.some(tag => ("." + path).endsWith(".advanceset.security." + tag)));
   const flags = leaves.filter(item => item.path === "systemlog_enabled");
   for (const tag of SECURITY_MENU) {
     for (const item of leaves) {
@@ -359,7 +360,7 @@ export function globalMenu(body: string): StructureLeaf[] | null {
       flags.push({ path: "security." + tag, raw: name === tag || name === "1" ? "1" : "0" });
     }
   }
-  return flags;
+  return { kind: "xml", leaves: flags, truncated };
 }
 
 const NAMED_ENTITIES: Readonly<Record<string, string>> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
@@ -484,8 +485,8 @@ export async function probeDevice(
     if (path === "/config/global/config.xml") {
       const flags = globalMenu(body);
       endpoints.push({ path, state: flags ? "supported" : "unknown", code: null });
-      const fields = observeFields(flags ?? [], (tag, text) => allowedValue(path, tag, text));
-      observations.push({ path, format: flags ? "xml" : null, fields, truncated: false });
+      const fields = observeFields(flags?.leaves ?? [], (tag, text) => allowedValue(path, tag, text));
+      observations.push({ path, format: flags ? "xml" : null, fields, truncated: flags?.truncated ?? false });
       return;
     }
     const structure = readStructure(body);
@@ -601,9 +602,11 @@ function signReader(probe: DeviceProbeResult): (sign: ProbeSign) => EndpointStat
     return answered(path) && tags.every((tag) => seen.has(tag.toLowerCase()));
   };
   const holds = (sign: ProbeSign): boolean => (sign.all ?? []).every(has) && (sign.any === undefined || sign.any.some(has)) && (sign.lteBands !== true || (probe.lteBands?.length ?? 0) > 0);
-  const menu = probe.observations.find(o => o.path === "/config/global/config.xml")?.fields.filter(field => field.tag.startsWith("security."));
+  const config = probe.observations.find(o => o.path === "/config/global/config.xml");
+  const menu = config?.fields.filter(field => field.tag.startsWith("security."));
   return (sign: ProbeSign): EndpointState => {
     if (!holds(sign)) return "unknown";
+    if (config?.truncated && (sign.menu || sign.enabledSwitch?.path === config.path)) return "unknown";
     if (sign.menu && menu?.length) {
       const field = menu.find(item => item.tag === "security." + sign.menu);
       if (field?.count !== 1 || field.value !== "1") return "unsupported";

@@ -235,6 +235,40 @@ describe("LAN panels", () => {
     assert.equal(device.writeState("ipFilter"), "enabled", "an unrecognised layout is not evidence that a feature is hidden");
   });
 
+  for (const prefix of [true, false]) {
+    it(`honours explicit visibility bits ${prefix ? "before" : "after"} a large unrelated configuration`, async () => {
+      const device = new DeviceAccess();
+      device.see("B535-232", null);
+      const path = "/config/global/config.xml";
+      const flags = "<advanceset><security><sipalgsettings>0</sipalgsettings><lanipfilter>1</lanipfilter></security></advanceset><systemlog_enabled>1</systemlog_enabled>";
+      const others = "<unrelated>extra</unrelated>".repeat(500);
+      const body = "<config>" + (prefix ? flags + others : others + flags) + "</config>";
+      const probe = await probeDevice(fakeSession({ ...B535, ...LAN_ANSWERS, "/api/system/HostInfo": "[]", [path]: body }), { nowIso: NOW, origin: "startup" });
+      device.noteProbe(probe);
+      assert.equal(device.writeState("sipAlg"), "unsupported");
+      assert.ok(!device.lanSections.includes("sipAlg"));
+      assert.equal(device.writeState("ipFilter"), "enabled");
+      assert.ok(device.lanSections.includes("routerLog"));
+      const entry = probe.observations.find(r => r.path === path);
+      assert.equal(entry?.truncated, false);
+      assert.doesNotMatch(JSON.stringify(entry), /unrelated|extra/);
+    });
+  }
+
+  it("keeps a truncated menu distinct from a firmware without any menu", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    const path = "/config/global/config.xml";
+    const body = "<config><systemlog_enabled>1</systemlog_enabled><advanceset><security><sipalgsettings>1</sipalgsettings>" +
+      "<lanipfilter>1</lanipfilter>".repeat(401) + "<sipalgsettings>0</sipalgsettings></security></advanceset></config>";
+    const probe = await probeDevice(fakeSession({ ...B535, ...LAN_ANSWERS, "/api/system/HostInfo": "[]", [path]: body }), { nowIso: NOW, origin: "startup" });
+    device.noteProbe(probe);
+    assert.ok(probe.observations.find(r => r.path === path)?.truncated);
+    assert.equal(device.writeState("sipAlg"), "unsupported");
+    assert.ok(!device.lanSections.includes("sipAlg"));
+    assert.ok(!device.lanSections.includes("routerLog"));
+  });
+
   it("uses only the explicit router log menu flag during discovery and never requests the log itself", async () => {
     const device = new DeviceAccess();
     device.see("B535-232", null);
