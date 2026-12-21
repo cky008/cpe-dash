@@ -494,6 +494,19 @@ describe("tp-link: connected devices beyond the host table", () => {
     });
   });
 
+  it("still consults EasyMesh for addresses missing from the host table", async () => {
+    for (const unavailable of [true, false]) {
+      const { client } = tplinkRouter({ form: "ex", anonymousHostTable: true,
+        missing: unavailable ? ["WIFI_APDEV_ASSOCDEV", "WIFI_APDEV_ETHASSOCDEV"] : [] });
+      await client.withSession(async s => {
+        const hosts = await fullSession(s).hosts();
+        assert.equal(hosts.length, unavailable ? 1 : 3);
+        assert.equal(hosts[0]?.mac, unavailable ? "" : "02:00:5E:10:00:05");
+        assert.equal(hosts[0]?.ipv4, "192.168.1.105");
+      });
+    }
+  });
+
   it("reads the EasyMesh tables of the other form only when the host table lists nobody, or is refused", async () => {
     const full = tplinkRouter({ form: "ex" });
     await full.client.withSession(async (s) => {

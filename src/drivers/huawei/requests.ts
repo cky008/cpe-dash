@@ -16,7 +16,7 @@ import {
   SectionUnavailableError,
   type SecurityUpdateCommand,
   type TelemetryPart,
-  type TerminalHostEntry,
+  type TerminalAccessMedium,
   type TerminalTopologySnapshot,
   type TrafficTelemetryDto,
   type WanRepairSkipReason,
@@ -475,15 +475,15 @@ export async function fetchTerminalTopology(session: EphemeralCpeSession, option
  * first one the router answers with a list FengSui reads. None: `SectionUnavailableError`.
  */
 async function fetchHostListTolerant(session: EphemeralCpeSession): Promise<TerminalTopologySnapshot> {
-  const sources: ReadonlyArray<{ path: string; source: HostListSource | null; parse: (body: string) => TerminalHostEntry[] | null }> = [
-    { path: "/api/system/HostInfo", source: null, parse: parseHostInfoJsonList },
-    { path: "/api/lan/HostInfo", source: "lan/HostInfo", parse: (body) => parseHostListXml(body, { wifiOnly: false }) },
-    { path: "/api/wlan/host-list", source: "wlan/host-list", parse: (body) => parseHostListXml(body, { wifiOnly: true }) },
+  const sources: ReadonlyArray<{ path: string; source: HostListSource | null }> = [
+    { path: "/api/system/HostInfo", source: null },
+    { path: "/api/lan/HostInfo", source: "lan/HostInfo" },
+    { path: "/api/wlan/host-list", source: "wlan/host-list" },
   ];
   let code: string | null = null;
   // A list that came back unreadable says more about this model than an endpoint it lacks
   let unreadable = false;
-  for (const { path, source, parse } of sources) {
+  for (const { path, source } of sources) {
     let body: string;
     try {
       body = await session.get(path);
@@ -493,12 +493,13 @@ async function fetchHostListTolerant(session: EphemeralCpeSession): Promise<Term
       code = err.code;
       continue;
     }
-    const hosts = parse(body);
+    const unidentified: TerminalAccessMedium[] = [];
+    const hosts = source === null ? parseHostInfoJsonList(body) : parseHostListXml(body, { wifiOnly: source === "wlan/host-list", unidentified });
     if (hosts === null) {
       unreadable = true;
       continue;
     }
-    if (source !== null) return { ...topologySnapshot(hosts, summarizeTopologyJson("")), source };
+    if (source !== null) return { ...topologySnapshot(hosts, summarizeTopologyJson(""), unidentified), source };
     return topologySnapshot(hosts, summarizeTopologyJson(await optionalGet(session, "/api/system/topology")));
   }
   throw new SectionUnavailableError("The device list", unreadable ? null : code);

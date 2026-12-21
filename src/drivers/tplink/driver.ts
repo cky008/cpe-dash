@@ -1,3 +1,4 @@
+import { normalizeMac } from "../../access-state.ts";
 import type { ApnChoice, ApnRestore, ApnSetting, ApnView, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, UssdAnswer, UssdRequest } from "../../cellular.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { type AntennaModeName, SectionUnavailableError } from "../../cpe-domain.ts";
@@ -630,7 +631,7 @@ class TplinkSession implements DriverSessionHandle {
       return withTplinkStations(hosts, await this.#one(MR_STATIONS).catch(() => null));
     }
     // EX / NX: an EasyMesh controller firmware may leave the host table empty, or refuse it, and list its clients in the
-    // association tables only; a host table with devices is enough
+    // association tables only. A table with usable device addresses is enough.
     let listed: DriverHost[] | null = null;
     let refusal: unknown = null;
     try {
@@ -638,14 +639,17 @@ class TplinkSession implements DriverSessionHandle {
     } catch (err) {
       refusal = err;
     }
-    if (listed !== null && listed.length > 0) return listed;
+    if (listed?.some(h => normalizeMac(h.mac))) return listed;
     const wifi = await this.#one(MESH_WIFI).catch(() => undefined);
     const wired = await this.#one(MESH_WIRED).catch(() => undefined);
     if (wifi === undefined && wired === undefined) {
       if (listed === null) throw refusal;
       return listed;
     }
-    return parseTplinkMeshClients(wifi ?? null, wired ?? null);
+    const mesh = parseTplinkMeshClients(wifi ?? null, wired ?? null);
+    // Keep anonymous counts only where the mesh does not already list that IP.
+    const addresses = new Set(mesh.map(h => h.ipv4).filter(Boolean));
+    return mesh.concat((listed ?? []).filter(h => !addresses.has(h.ipv4)));
   }
 
   // ── SMS ────────────────────────────────────────────────────────────────────

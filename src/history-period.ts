@@ -203,6 +203,8 @@ export function track(prev: Extremes | undefined, value: number, time: number): 
 }
 
 export function measuredMode(rf: RfSignalSnapshot): MeasuredMode | null {
+  // Some modems leave the last serving band in the no-service response.
+  if (rf.ratCode === "NONE") return null;
   if (rf.ratCode === "SA" || rf.ratCode === "NSA" || rf.ratCode === "LTE" || rf.ratCode === "WCDMA") return rf.ratCode;
   // Numeric RATs alone do not distinguish standalone NR from an LTE anchor plus NR.
   // A carrier remains evidence of the link when the modem omits its power reading.
@@ -230,10 +232,12 @@ export function cellToken(band: string, arfcn: number | null, pci: number | null
 }
 
 export function combinationOf(rf: RfSignalSnapshot): string | null {
-  const nr = rf.pccBand.startsWith("N");
+  if (rf.ratCode === "NONE") return null;
+  const band = rf.pccBand.trim().toUpperCase();
+  const nr = band.startsWith("N");
   const raw = nr ? rf.nrArfcnRaw : rf.earfcnRaw;
-  const channel = rf.caCarriers.find(c => c.band === rf.pccBand)?.arfcn ?? Number(/(?:^|DL:\s*)(\d{1,7})\b/i.exec(raw)?.[1]);
-  const primary = cellToken(rf.pccBand, channel, rf.pci);
+  const channel = rf.caCarriers.find(c => c.band.trim().toUpperCase() === band)?.arfcn ?? Number(/(?:^|DL:\s*)(\d{1,7})\b/i.exec(raw)?.[1]);
+  const primary = cellToken(band, channel, rf.pci);
   if (!primary) return null;
   const others = [...rf.lteScc, ...rf.nrScc].map(c => cellToken(c.band, c.arfcn, c.pci)).filter((v): v is string => !!v && v !== primary);
   return [primary, ...new Set(others.sort().slice(0, 7))].join(" + ");

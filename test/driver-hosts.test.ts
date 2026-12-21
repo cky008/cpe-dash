@@ -3,6 +3,9 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
+import { parseDlinkHosts } from "../src/drivers/dlink/parts.ts";
+import { parseDecoHosts } from "../src/drivers/tplink/deco.ts";
+import { parseTplinkHosts, parseTplinkMeshClients } from "../src/drivers/tplink/parts.ts";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
 import type { DriverHost } from "../src/drivers/types.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
@@ -28,6 +31,37 @@ function host(overrides: Partial<DriverHost>): DriverHost {
 }
 
 describe("driver hosts: the snapshot", () => {
+  for (const [source, parse] of Object.entries({
+    deco: () => parseDecoHosts({ client_list: [
+      { online: true }, { online: false, ip: "192.0.2.7" },
+      { online: true, ip: "192.0.2.8" }, { online: true, mac: " ", ip: "192.0.2.9" }, { online: true, mac: MAC_A },
+    ] }),
+    tplink: () => parseTplinkHosts([
+      { active: "1" }, { active: "0", IPAddress: "192.0.2.7" },
+      { active: "1", IPAddress: "192.0.2.8" }, { active: "1", MACAddress: "", IPAddress: "192.0.2.9" },
+      { active: "1", MACAddress: "", physAddress: MAC_A },
+    ]),
+    mesh: () => parseTplinkMeshClients([
+      { active: "1" }, { active: "0", X_TP_IPAddress: "192.0.2.7" },
+      { active: "1", X_TP_IPAddress: "192.0.2.8" }, { active: "1", MACAddress: MAC_A },
+    ], [{ active: "1", MACAddress: "", IPAddress: "192.0.2.9" }]),
+    dlink: () => parseDlinkHosts({ lan_clilist: [{}, { hname: "ghost", mac: "" }, { ip: "192.0.2.8" },
+      { mac: " ", ip: "192.0.2.9" }, { mac: MAC_A }] }),
+  })) {
+    it(`counts confirmed ${source} clients with missing addresses without naming them or counting empty rows`, () => {
+      const snap = driverTopologySnapshot(parse());
+      assert.equal(snap.summary.totalActiveNodes, 3);
+      assert.equal(snap.unidentifiedActive, 2);
+      assert.deepEqual(snap.hosts.map(h => h.macAddress), [MAC_A]);
+      const ring = new TimeSeriesRingBuffer();
+      ring.journal.topology(snap);
+      const now = snap.capturedAtMs;
+      const stats = buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null }).devices;
+      assert.deepEqual([stats?.peak, stats?.distinct, stats?.truncated], [3, 1, true]);
+      assert.ok(!JSON.stringify([snap, stats]).includes("192.0.2."));
+    });
+  }
+
   it("writes each device once, with its link as the router names it and unknown when it names none", () => {
     const snap = driverTopologySnapshot([
       host({ mac: MAC_A.toLowerCase(), name: "laptop", ipv4: "192.168.0.20", link: "wifi_5", rssiDbm: -61.4 }),

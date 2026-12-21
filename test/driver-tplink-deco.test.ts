@@ -36,7 +36,7 @@ describe("tp-link deco: what the forms answer, read into FengSui's shapes", () =
     assert.deepEqual(["lte", "5g_sa", "5g_nr", "5g_nsa", "wcdma", "gsm"].map(mode), [["LTE", true, false], ["SA", false, true], ["SA", false, true], ["NSA", true, false], ["WCDMA", false, false], [null, false, false]]);
     // No SIM card: the page reports every reading as 0, and none of them is one
     const none = parseDecoTelemetry({ mobile_cpe: { signal_strength: 0, rsrp: 0, snr: 0, rssi: 0, rsrq: 0, sim_status: "absent", dial_status: "disconnected", data_usage: "0" } }, null, null);
-    assert.deepEqual([none.lte, none.nr, none.wan.connected, none.status?.sim?.state, none.traffic?.monthTotalBytes, none.signalBars], [null, null, false, "absent", 0n, null]);
+    assert.deepEqual([none.lte, none.nr, none.wan.connected, none.status?.sim?.state, none.traffic, none.signalBars], [null, null, false, "absent", null, null]);
     // Registered with a signal too weak to show a bar is still a reading
     assert.equal(parseDecoTelemetry({ mobile_cpe: { rsrp: -120, signal_strength: 0, network_type: "lte" } }, null, null).signalBars, 0);
     const states = ["locked", "error", "odd"].map((sim_status) => parseDecoTelemetry({ mobile_cpe: { sim_status } }, null, null).status?.sim?.state);

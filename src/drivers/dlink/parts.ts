@@ -156,9 +156,10 @@ export function parseDlinkHosts(answer: Record<string, unknown>): DriverHost[] {
     const list = fieldOf(answer, key);
     if (!Array.isArray(list)) continue;
     for (const entry of list.slice(0, 256)) {
-      const mac = textOf(fieldOf(entry, "mac"));
-      if (mac === null) continue;
-      hosts.push({ mac, name: labelOf(fieldOf(entry, "hname")), ipv4: ipv4Of(fieldOf(entry, "ip")), ipv6: [], link, connectedSec: null, leaseSec: nonNegativeOf(fieldOf(entry, "leasetm")), rssiDbm: null });
+      const mac = textOf(fieldOf(entry, "mac")) ?? "";
+      const ipv4 = ipv4Of(fieldOf(entry, "ip"));
+      if (!mac && !ipv4) continue;
+      hosts.push({ mac, name: labelOf(fieldOf(entry, "hname")), ipv4, ipv6: [], link, connectedSec: null, leaseSec: nonNegativeOf(fieldOf(entry, "leasetm")), rssiDbm: null });
     }
   }
   return hosts;

@@ -138,12 +138,13 @@ function health(days: HistoryDay[]) {
   const sensors = [...names].slice(0, 12).map(name => ({
     name, temperature: combine(values.filter(v => v.name === name).map(v => v.temperature))!,
   }));
-  return {
+  const router = {
     ...sumKeys(["observedMs"] as const, days.map(d => d.router)),
     temperature: combine(days.map(d => d.router?.temperature)), battery: combine(days.map(d => d.router?.battery)),
     cpu: combine(days.map(d => d.router?.cpu)), memory: combine(days.map(d => d.router?.memory)), sensors,
     lastUptimeSec: days.findLast(d => d.router?.uptimeSec !== undefined)?.router?.uptimeSec ?? null,
   };
+  return { router, limited: names.size > sensors.length };
 }
 
 interface Coverage { firstDay: string; lastDay: string; days: number }
@@ -176,15 +177,16 @@ export function buildYearReport({ days, hours, now, since, policy, current }: Ye
   }
   if (since !== null && (!Number.isFinite(since) || since <= 0 || since > now)) since = null;
   if (current && (current.capturedAtMs < fromMs || current.capturedAtMs > now)) current = null;
+  const { router, limited } = coverage.router ? health(days) : { router: null, limited: false };
   return {
     year, fromMs, generatedAtMs: now, through: end, firstDay, enabled, coverage,
-    truncated: days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
+    truncated: limited || days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
     traffic: enabled.traffic ? yearUsage(days, hours, now, current, enabled.signal) : null,
     signal: coverage.signal ? signal(days) : null,
     connection: coverage.connection ? connections(days, retained, fromMs, now) : null,
     devices: coverage.devices ? devices(days) : null,
     cells: coverage.cells ? cells(days) : null,
-    router: coverage.router ? health(days) : null,
+    router,
     service: enabled.service && (coverage.service || since !== null) ? {
       ...sumKeys(["upMs", "reads", "readOK", "writes", "alerts", "yields", "telegram"] as const, days.map(d => d.service)), since,
     } : null,

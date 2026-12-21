@@ -5,6 +5,8 @@ import { describe, it } from "node:test";
 import { type GlobalTelemetrySnapshot, type TerminalHostEntry, topologySnapshot } from "../src/cpe-domain.ts";
 import { parseRfSignalSnapshot } from "../src/protocols/hilink/parsers.ts";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
+import { parseDecoTelemetry } from "../src/drivers/tplink/deco.ts";
+import { parseZwrtTelemetry } from "../src/drivers/zte/zwrt.ts";
 import { parseDecoHosts } from "../src/drivers/tplink/deco.ts";
 import { parseDlinkTelemetry } from "../src/drivers/dlink/parts.ts";
 import { parseFiberhomeTelemetry } from "../src/drivers/fiberhome.ts";
@@ -249,6 +251,32 @@ describe("calendar history from observed samples", () => {
     assert.deepEqual(zero.unreportedUsage?.sort(), ["month", "monthUpload"]);
     assert.equal(zero.monthTotalFormatted, "--");
   });
+
+  for (const absent of [true, false]) {
+    it(`treats a Deco zero as ${absent ? "missing with no SIM" : "a real baseline with a ready SIM"}`, () => {
+      const ring = new TimeSeriesRingBuffer();
+      const push = (n: number, status: string, value: number) => {
+        const telemetry = parseDecoTelemetry({ mobile_cpe: { sim_status: status, data_usage: String(value),
+          downlink_rate: 0, uplink_rate: 0 } }, null, null);
+        const row = driverTelemetrySnapshot(telemetry, T + n * 5000);
+        ring.recordTelemetry(row);
+        return row;
+      };
+      const total = 12_948_105_728;
+      if (absent) push(0, "ready", total);
+      const zero = push(1, absent ? "absent" : "ready", 0);
+      push(2, "ready", total);
+      push(3, "ready", total + 100);
+      const now = T + 15_000;
+      const days = ring.journal.days(now);
+      const report = buildYearReport({ days, hours: ring.journal.hours(now), now, policy: ring.policy, since: null, current: null });
+      assert.equal(report.traffic?.total.bytes, absent ? 100 : total + 100);
+      assert.equal(days[0]?.traffic?.resets, 0);
+      assert.equal(zero.traffic.monthTotalFormatted === "--", absent);
+      assert.equal(zero.traffic.downloadRateFormatted === "--", absent);
+      assert.equal(zero.traffic.uploadRateFormatted === "--", absent);
+    });
+  }
 
   it("never fills a missing FiberHome direction with zero before comparing daily totals", () => {
     for (const field of ["todayRxBytes", "todayTxBytes"]) {
@@ -732,6 +760,87 @@ describe("calendar history from observed samples", () => {
     assert.equal(day.sensors?.[0]?.temperature.max, 25);
     assert.doesNotMatch(JSON.stringify(day), /192\.0\.2|198\.51\.100|Example|00102/);
   });
+
+  for (const [first, last, connected, expected] of [
+    ["1", "1", false, 5000], ["1", null, true, undefined], [null, "1", true, undefined],
+    ["0", "0", true, 0], ["1", "0", true, 5000],
+  ] as const) {
+    it(`tracks roaming ${first} to ${last} independently of ${connected ? "available" : "missing"} WAN status`, () => {
+      const ring = new TimeSeriesRingBuffer();
+      const now = T + 5000;
+      for (const [at, flag] of [[T, first], [now, last]] as const) {
+        ring.recordTelemetry(driverTelemetrySnapshot(parseZwrtTelemetry({ info: {}, device: null,
+          netinfo: flag === null ? {} : { simcard_roam: flag },
+          traffic: connected ? { ppp_status: "connected" } : {},
+        }), at));
+      }
+      const days = ring.journal.days(now), hours = ring.journal.hours(now);
+      const report = buildYearReport({ days, hours, now, policy: ring.policy, since: null, current: null });
+      for (const c of [hours[0]?.connection, days[0]?.connection, report.connection]) {
+        assert.equal(c?.roamingMs, expected);
+        assert.equal(c?.onlineMs, connected ? 5000 : undefined);
+      }
+    });
+  }
+
+  it("does not charge a no-service interval to the stale serving band on a zWRT router", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (const n of [0, 1]) {
+      const row = driverTelemetrySnapshot(parseZwrtTelemetry({ info: {}, device: null,
+        netinfo: { network_type: "NO_SERVICE", wan_active_band: "1", wan_active_channel: "300", lte_pci: "142" },
+        traffic: { ppp_status: "disconnected", total_rx_bytes: String(1000 + n * 25), total_tx_bytes: "55" },
+      }), T + n * 5000);
+      assert.equal(row.rf.ratCode, "NONE");
+      assert.equal(row.rf.pccBand, "B1");
+      ring.recordTelemetry(row);
+    }
+    const day = ring.journal.days(T + 5000)[0]!;
+    assert.equal(day.traffic?.bytes, 25);
+    assert.equal(day.traffic?.byRat, undefined);
+    assert.equal(day.signal?.modeMs, undefined);
+    assert.equal(day.signal?.carrierMs, undefined);
+    assert.equal(day.cells?.combinations.length ?? 0, 0);
+  });
+
+  for (const [ca, lte] of [[true, true], [false, true], [true, false], [false, false]] as const) {
+    it(`ignores case changes in an SA cell name (carrier list ${ca}, LTE channel ${lte})`, () => {
+      const ring = new TimeSeriesRingBuffer();
+      const now = T + 5000;
+      for (const [at, band] of [[T, "N78"], [now, "n78"]] as const) {
+        const row = sample(at);
+        row.rf = parseRfSignalSnapshot({
+          signalXml: `<response><bandInfo>${band}</bandInfo><pci>142</pci><nrrsrp>-91dBm</nrrsrp>` +
+            (ca ? "<band>100MHz@650000(n78)</band>" : "") + (lte ? "<earfcn>DL:300</earfcn>" : "") +
+            "<nrearfcn>650000</nrearfcn></response>",
+        });
+        ring.recordTelemetry(row);
+      }
+      const days = ring.journal.days(now);
+      const report = buildYearReport({ days, hours: [], now, policy: ring.policy, since: null, current: null });
+      assert.deepEqual([report.cells?.distinct, report.cells?.switches], [1, 0]);
+      assert.deepEqual(report.cells?.top.map(c => [c.key, c.samples, c.ms]), [["N78@650000#142", 2, 5000]]);
+    });
+  }
+
+  for (const power of [null, -78]) {
+    it(`does not copy an NR secondary signal into an SA primary with ${power === null ? "missing" : "partial"} readings`, () => {
+      const { journal } = new TimeSeriesRingBuffer();
+      for (const at of [T, T + 5000]) {
+        const row = sample(at);
+        row.rf = parseRfSignalSnapshot({
+          signalXml: `<response><bandInfo>N78</bandInfo><pci>142</pci><nrearfcn>640000</nrearfcn><nrrsrp>${power ?? "--"}</nrrsrp></response>`,
+          secCellXml: "<response><nrseccell_list>650000,N78,100MHz,211,-93dBm,-10dB,-70dBm,8dB;</nrseccell_list></response>",
+        });
+        assert.deepEqual([row.rf.nrRsrpDbm, row.rf.nrRsrqDb, row.rf.nrSinrDb], [power, null, null]);
+        journal.telemetry(row);
+      }
+      const day = journal.days(T + 5000)[0]!;
+      assert.deepEqual(day.signal?.modeMs, { SA: 5000 });
+      assert.equal(day.signal?.nr?.count, power === null ? undefined : 2);
+      assert.deepEqual(day.carriers?.map(c => [c.name, c.rsrp?.max, c.rsrq?.max, c.sinr?.max]),
+        [...(power === null ? [] : [["NR", power, undefined, undefined]]), ["NR SCC 1", -93, -10, 8]]);
+    });
+  }
 
   it("leaves an ambiguous NR-only reading unclassified and does not count the fallback carrier twice", () => {
     const { journal } = new TimeSeriesRingBuffer();

@@ -580,7 +580,11 @@ export class HistoryJournal {
           const conn = r.connection ??= {};
           if (prev.connected) conn.onlineMs = (conn.onlineMs ?? 0) + elapsed;
           else conn.offlineMs = (conn.offlineMs ?? 0) + elapsed;
-          if (prev.roaming) conn.roamingMs = (conn.roamingMs ?? 0) + elapsed;
+        }
+        // Some routers report SIM roaming independently of the data connection.
+        if (c.connection && prev.roaming !== null && now.roaming !== null) {
+          const conn = r.connection ??= {};
+          conn.roamingMs = (conn.roamingMs ?? 0) + (prev.roaming ? elapsed : 0);
         }
         if (prev.mode && now.mode) {
           const sig = r.signal ??= {};

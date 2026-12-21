@@ -75,14 +75,9 @@ export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>, source?
     return { ...snapshot, source };
   }
   const media = [...entries.map(e => e.medium), ...unidentified];
-  const snapshot = topologySnapshot(entries, {
+  return topologySnapshot(entries, {
     topLevelNodes: media.length, totalActiveNodes: media.length, meshChildNodes: 0,
     ethernetNodes: media.filter(m => m.startsWith("LAN_")).length,
     wirelessNodes: media.filter(m => m.startsWith("WIFI_")).length,
-  });
-  if (unidentified.length) {
-    snapshot.unidentifiedActive = unidentified.length;
-    for (const medium of unidentified) snapshot.countsByMedium[medium]++;
-  }
-  return snapshot;
+  }, unidentified);
 }

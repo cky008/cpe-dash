@@ -1,4 +1,5 @@
-import { arfcnOf } from "../values.ts";
+import { arfcnOf, ipv4Of, ipv6Of } from "../values.ts";
+import { normalizeMac } from "../../access-state.ts";
 import { decomposeLteEci } from "../../rf-math.ts";
 import { maskMacAddress, sanitizeFreeText, sanitizeIpToken } from "../../sanitize.ts";
 import { isResponseDocument } from "../../device-profile.ts";
@@ -282,6 +283,9 @@ export function parseRfSignalSnapshot(params: {
   const lteScc = fromCaScell.length > 0 ? fromCaScell : listed.lteScc;
   const { nrScc } = listed;
   const pccBand = getXmlTag(signalXml, "bandInfo") ?? caCarriers[0]?.band ?? "";
+  const ratCode = getXmlTag(plmnXml, "Rat") ?? getXmlTag(signalXml, "mode") ?? "";
+  // An NR primary has its own signal. On NSA the first NR cell supplies the NR leg.
+  const nrLeg = ratCode === "SA" || /^N\d+$/i.test(pccBand.trim()) ? null : nrScc[0];
   const earfcnRaw = getXmlTag(signalXml, "earfcn") ?? "";
 
   const pccDlBw = parseNumberWithUnit(getXmlTag(signalXml, "dlbandwidth"));
@@ -327,7 +331,7 @@ export function parseRfSignalSnapshot(params: {
   return {
     operatorName: getXmlTag(plmnXml, "FullName") ?? getXmlTag(plmnXml, "ShortName") ?? "",
     plmnNumeric: getXmlTag(plmnXml, "Numeric") ?? getXmlTag(signalXml, "plmn") ?? "",
-    ratCode: getXmlTag(plmnXml, "Rat") ?? getXmlTag(signalXml, "mode") ?? "",
+    ratCode,
     caBannerRaw,
     caCarriers,
     caActive: caComponentCount > 1,
@@ -345,9 +349,9 @@ export function parseRfSignalSnapshot(params: {
     lteRsrqDb: parseNumberWithUnit(getXmlTag(signalXml, "rsrq")),
     lteRssiDbm: parseNumberWithUnit(getXmlTag(signalXml, "rssi")),
     lteSinrDb: parseNumberWithUnit(getXmlTag(signalXml, "sinr")),
-    nrRsrpDbm: parseNumberWithUnit(getXmlTag(signalXml, "nrrsrp")) ?? nrScc[0]?.rsrpDbm ?? null,
-    nrRsrqDb: parseNumberWithUnit(getXmlTag(signalXml, "nrrsrq")) ?? nrScc[0]?.rsrqDb ?? null,
-    nrSinrDb: parseNumberWithUnit(getXmlTag(signalXml, "nrsinr")) ?? nrScc[0]?.sinrDb ?? null,
+    nrRsrpDbm: parseNumberWithUnit(getXmlTag(signalXml, "nrrsrp")) ?? nrLeg?.rsrpDbm ?? null,
+    nrRsrqDb: parseNumberWithUnit(getXmlTag(signalXml, "nrrsrq")) ?? nrLeg?.rsrqDb ?? null,
+    nrSinrDb: parseNumberWithUnit(getXmlTag(signalXml, "nrsinr")) ?? nrLeg?.sinrDb ?? null,
     transmissionMode: getXmlTag(signalXml, "transmode") ?? "",
     lteMimoRank: parseIntOrNull(getXmlTag(riXml, "ri")),
     nrMimoRank: parseIntOrNull(getXmlTag(signalXml, "nrrank")),
@@ -578,10 +582,10 @@ const HOST_XML_FIELDS = ["MACAddress", "IPAddress", "IPv6Address", "HostName", "
  * `<Hosts><Host>…</Host></Hosts>`, possibly one `<Host>` or none. The field names inside a host are
  * not documented; FengSui reads the `system/HostInfo` names whatever their case (our inference, not
  * verified on a device). `wifiOnly` lists associated Wi-Fi clients, so they count as active Wi-Fi.
- * A host without a MAC address is left out; `null` when the answer is no list, or holds hosts none
- * of which reads (never shown as "no devices").
+ * Active addresses with no usable MAC contribute to counts only. Without any
+ * identified hosts a nonempty answer is unreadable, so try the next list.
  */
-export function parseHostListXml(xml: string, opts: { wifiOnly: boolean }): TerminalHostEntry[] | null {
+export function parseHostListXml(xml: string, opts: { wifiOnly: boolean; unidentified?: TerminalAccessMedium[] }): TerminalHostEntry[] | null {
   if (!xml || !isResponseDocument(xml)) return null;
   const blocks = getXmlBlocks(xml, "Host");
   const hosts: TerminalHostEntry[] = [];
@@ -595,8 +599,9 @@ export function parseHostListXml(xml: string, opts: { wifiOnly: boolean }): Term
       rec["InterfaceType"] ??= "Wireless";
       rec["Active"] ??= "1";
     }
-    if (typeof rec["MACAddress"] !== "string" || rec["MACAddress"] === "") continue;
-    hosts.push(hostFromRecord(rec, hosts.length + 1, false));
+    const host = hostFromRecord(rec, hosts.length + 1, false);
+    if (normalizeMac(host.macAddress)) hosts.push(host);
+    else if (host.active && (ipv4Of(host.ipv4Address) || host.ipv6Addresses.some(ip => ipv6Of(ip)))) opts.unidentified?.push(host.medium);
   }
   return blocks.length > 0 && hosts.length === 0 ? null : hosts;
 }

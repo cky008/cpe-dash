@@ -180,6 +180,29 @@ describe("read strategies on models nobody verified", () => {
     }
   });
 
+  for (const wifiOnly of [false, true]) {
+    it(`counts anonymous live XML stations on ${wifiOnly ? "Wi-Fi fallback" : "LAN"} without making access targets`, async () => {
+      const known = "<Host><MACAddress>02:00:5E:10:00:05</MACAddress><Active>1</Active><InterfaceType>Wireless</InterfaceType></Host>";
+      const anonymous = "<Host><Active>1</Active><IPAddress>192.0.2.5</IPAddress><InterfaceType>Ethernet</InterfaceType></Host>";
+      const rows = known + (wifiOnly ? "<Host><IPAddress>192.0.2.6</IPAddress></Host>" : anonymous) +
+        "<Host><Active>1</Active><MACAddress>00:00:00:00:00:00</MACAddress><IPv6Address>2001:db8::8</IPv6Address><Frequency>5GHz</Frequency></Host>" +
+        "<Host><Active>0</Active><IPAddress>192.0.2.4</IPAddress></Host><Host><Active>1</Active><IPAddress>0.0.0.0</IPAddress></Host>";
+      const wrap = (body: string) => `<response><Hosts>${body}</Hosts></response>`;
+      const endpoints: Record<string, string> = wifiOnly ? { "/api/lan/HostInfo": wrap(anonymous), "/api/wlan/host-list": wrap(rows) } : { "/api/lan/HostInfo": wrap(rows) };
+      const fx = readFixture(createCpeFamily({ login: "scram", tokenFlow: "token", model: "B535-232", endpoints }));
+      try {
+        await fx.core.monitor.identifyDevice();
+        const snap = await fx.core.monitor.refreshTopology();
+        assert.ok(snap);
+        assert.equal(snap.source, wifiOnly ? "wlan/host-list" : "lan/HostInfo");
+        assert.deepEqual([snap.hosts.length, snap.unidentifiedActive], [1, 2]);
+        assert.deepEqual([snap.countsByMedium.WIFI_OTHER, snap.countsByMedium.WIFI_5G, snap.countsByMedium.LAN_OTHER], wifiOnly ? [2, 1, 0] : [1, 1, 1]);
+        const day = fx.core.monitor.timeseries.journal.days(snap.capturedAtMs)[0];
+        assert.deepEqual([day?.devices?.peak, day?.clients?.length, day?.clientsTruncated], [3, 1, true]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
   it("finds the device list through the endpoints other models use, and never shows an unreadable one as empty", async () => {
     const run = async (endpoints: Record<string, string | { cpeError: string }>) => {
       const cpe = createCpeFamily({ login: "scram", tokenFlow: "token", model: "B535-232", endpoints });

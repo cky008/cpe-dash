@@ -441,7 +441,7 @@ export function sectionUnavailableCode(err: unknown): string | null | undefined 
   return undefined;
 }
 
-export function topologySnapshot(hosts: TerminalHostEntry[], summary: TopologySummary): TerminalTopologySnapshot {
+export function topologySnapshot(hosts: TerminalHostEntry[], summary: TopologySummary, unidentified: readonly TerminalAccessMedium[] = []): TerminalTopologySnapshot {
   const countsByMedium: Record<TerminalAccessMedium, number> = {
     LAN_1000M: 0,
     LAN_100M: 0,
@@ -457,11 +457,13 @@ export function topologySnapshot(hosts: TerminalHostEntry[], summary: TopologySu
     }
   }
 
+  for (const medium of unidentified) countsByMedium[medium] += 1;
   const nowMs = Date.now();
   return {
     capturedAtIso: new Date(nowMs).toISOString(),
     capturedAtMs: nowMs,
     hosts,
+    ...(unidentified.length ? { unidentifiedActive: unidentified.length } : {}),
     summary,
     countsByMedium,
   };

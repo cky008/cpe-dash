@@ -64,6 +64,7 @@ export interface TplinkRouterOptions {
   omitWanStatus?: boolean;
   /** The host table lists no device (an EasyMesh controller firmware that lists its clients elsewhere). */
   emptyHostTable?: boolean;
+  anonymousHostTable?: boolean;
   /** An object whose writes the router refuses. */
   refuse?: string;
   ussdAnswer?: string | null;
@@ -321,6 +322,7 @@ export function tplinkRouter(opts: TplinkRouterOptions = {}) {
     if (name === "WIFI_APDEV_ETHASSOCDEV") return [{ stack: "1,1,0,0,0,0", MACAddress: "02:00:5E:10:00:07", IPAddress: "192.168.1.107", X_TP_HostName: "printer", active: "1" }];
     if (name === "HOST_ENTRY" || oid === "LAN_HOST_ENTRY") {
       if (opts.emptyHostTable) return [];
+      if (opts.anonymousHostTable) return [{ stack: "1,0,0,0,0,0", IPAddress: "192.168.1.105", active: "1" }];
       const mac = form === "mr" ? "MACAddress" : "physAddress";
       const type = form === "mr" ? "X_TP_ConnType" : "X_TP_LanConnType";
       return [

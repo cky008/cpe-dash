@@ -101,7 +101,9 @@ export function parseDecoTelemetry(internet: Json | null, wanIp: string | null, 
     nr: rsrp !== null && mode === "SA" ? cell : null,
     carriers: [],
     wan: { connected: dial === null ? null : dial === "connected", ipv4: wanIp, ipv6: null, uptimeSec: null },
-    traffic: isPlainObject(cpe)
+    // With no card the form fills counters and rates with zero. Never use
+    // those placeholders as the baseline for the next SIM reading.
+    traffic: sim !== "absent" && isPlainObject(cpe)
       ? {
           downloadBytesPerSec: nonNegativeOf(fieldOf(cpe, "downlink_rate")),
           uploadBytesPerSec: nonNegativeOf(fieldOf(cpe, "uplink_rate")),
@@ -130,13 +132,15 @@ export function parseDecoHosts(result: Json | null): DriverHost[] {
   if (!Array.isArray(list)) return [];
   const hosts: DriverHost[] = [];
   for (const entry of list.slice(0, 256)) {
-    const mac = textOf(fieldOf(entry, "mac"));
-    if (mac === null || fieldOf(entry, "online") !== true) continue;
+    if (fieldOf(entry, "online") !== true) continue;
+    const mac = textOf(fieldOf(entry, "mac")) ?? "";
+    const ipv4 = ipv4Of(fieldOf(entry, "ip"));
+    if (!mac && !ipv4) continue;
     const wire = textOf(fieldOf(entry, "wire_type"));
     // Wired, the band the mesh names, Wi-Fi where it names none, and nothing where it does not say how
     const band = textOf(fieldOf(entry, "connection_type")) ?? "";
     const link = wire === "wired" ? "lan" : (LINKS[band] ?? (wire === null ? null : "wifi"));
-    hosts.push({ mac: mac.replace(/-/g, ":"), name: decodedName(fieldOf(entry, "name")), ipv4: ipv4Of(fieldOf(entry, "ip")), ipv6: [], link, ...(link === "wifi" && band === "band6" ? { frequency: "6GHz" as const } : {}), connectedSec: null, leaseSec: null, rssiDbm: null });
+    hosts.push({ mac: mac.replace(/-/g, ":"), name: decodedName(fieldOf(entry, "name")), ipv4, ipv6: [], link, ...(link === "wifi" && band === "band6" ? { frequency: "6GHz" as const } : {}), connectedSec: null, leaseSec: null, rssiDbm: null });
   }
   return hosts;
 }

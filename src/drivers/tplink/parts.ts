@@ -1,3 +1,4 @@
+import { normalizeMac } from "../../access-state.ts";
 import { type DriverCarrier, type DriverCell, emptyCell } from "../../protocols/readings.ts";
 import { arfcnOf, bandOf, counterOf, identityOf, intOf, ipv4Of, labelOf, nonNegativeOf, numberOf, pciOf, rsrpOf, rsrqOf, rssiOf, sinrOf, smallIntOf, textOf } from "../../protocols/values.ts";
 import type { SimState } from "../../router-status.ts";
@@ -200,13 +201,14 @@ const LINKS: Readonly<Record<string, DriverHost["link"]>> = { "0": "lan", "1": "
 export function parseTplinkHosts(result: TplinkResult): DriverHost[] {
   const hosts: DriverHost[] = [];
   for (const entry of instances(result).slice(0, 256)) {
-    const mac = textOf(entry["MACAddress"] ?? entry["physAddress"]);
-    if (mac === null || entry["active"] === "0") continue;
+    const mac = textOf(entry["MACAddress"]) ?? textOf(entry["physAddress"]) ?? "";
+    const ipv4 = ipv4Of(entry["IPAddress"]);
+    if (entry["active"] === "0" || (!mac && (!ipv4 || entry["active"] !== "1"))) continue;
     const type = entry["X_TP_ConnType"] ?? entry["X_TP_LanConnType"] ?? "";
     hosts.push({
       mac,
       name: labelOf(entry["hostName"]),
-      ipv4: ipv4Of(entry["IPAddress"]),
+      ipv4,
       ipv6: [],
       link: LINKS[type] ?? (/^\d+$/.test(type) ? "wifi" : null),
       connectedSec: null,
@@ -249,10 +251,13 @@ export function parseTplinkMeshClients(wifi: TplinkResult, wired: TplinkResult):
   const hosts: DriverHost[] = [];
   const seen = new Set<string>();
   const add = (entry: Record<string, string>, ip: string | undefined, link: DriverHost["link"]): void => {
-    const mac = textOf(entry["MACAddress"]);
-    if (mac === null || entry["active"] !== "1" || seen.has(sameMac(mac)) || hosts.length >= 256) return;
-    seen.add(sameMac(mac));
-    hosts.push({ mac, name: labelOf(entry["X_TP_HostName"]), ipv4: ipv4Of(ip), ipv6: [], link, connectedSec: null, leaseSec: null, rssiDbm: null });
+    if (entry["active"] !== "1" || hosts.length >= 256) return;
+    const mac = textOf(entry["MACAddress"]) ?? "";
+    const key = normalizeMac(mac);
+    const ipv4 = ipv4Of(ip);
+    if ((!mac && !ipv4) || (key && seen.has(key))) return;
+    if (key) seen.add(key);
+    hosts.push({ mac, name: labelOf(entry["X_TP_HostName"]), ipv4, ipv6: [], link, connectedSec: null, leaseSec: null, rssiDbm: null });
   };
   for (const entry of instances(wifi)) {
     const [, radio = "", bss = ""] = (entry["stack"] ?? "").split(",");

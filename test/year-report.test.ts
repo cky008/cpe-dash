@@ -18,6 +18,18 @@ const report = (days: HistoryDay[], hours: HistoryPeriod[] = [], off: HistoryCat
 };
 
 describe("year in review from local observations", () => {
+  it("marks the annual temperature list incomplete only when visible sensors exceed the limit", () => {
+    const sensors = Array.from({ length: 12 }, (_, i) => ({ name: `tsens${i}`, temperature: track(undefined, 40 + i, t(1)) }));
+    const first = period(t(1), { sensors });
+    const extra = period(t(2), { sensors: [{ name: "extra", temperature: track(undefined, 70, t(2)) }] });
+    const limited = report([first, extra]);
+    assert.equal(limited.router?.sensors.length, 12);
+    assert.equal(limited.truncated, true);
+    assert.equal(report([first, period(t(2), { sensors })]).truncated, false);
+    assert.equal(report([first, extra], [], ["router"]).truncated, false);
+    assert.equal(report([first, period(t(5), { sensors: extra.sensors })]).truncated, false);
+  });
+
   it("uses the current local year through generation, never double counts hours and distinguishes missing from measured zero", () => {
     const prev = new Date(2025, 11, 31, 23).getTime();
     const entries = [
