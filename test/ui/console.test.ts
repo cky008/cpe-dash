@@ -546,6 +546,8 @@ describe("the console in a browser", () => {
       await page.waitUntil(`${ul} === '—' && ${dl} === '—'`, "no stale rate when both directions are missing", 3500);
       send(ms + 15000, "upload");
       await page.waitUntil(`Number(${dl}) === 0 && ${ul} === '—'`, "measured zero after a missing interval", 3500);
+      await d.stack.scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: d.router.cpe!.password, family: "huawei" });
+      await page.waitUntil(`${ul} === '—' && ${dl} === '—' && document.querySelectorAll('#trafficCard .num.faint').length >= 2`, "old live rates retired", 2500);
     } finally { await d.close(); }
   });
 

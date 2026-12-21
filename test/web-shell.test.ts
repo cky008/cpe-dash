@@ -886,7 +886,12 @@ describe("web core: state store and SSE reducer", () => {
     const b = { routerRevision: "b" } as never;
     const seed = () => store.update({ topology: a, accessControl: a, accessGuard: guard, settings: a }, ["topology", "accessControl", "settings"]);
     seed();
+    store.apply(reduceSseEvent(store.state, { name: "speed", data: { tsMs: 100, downloadBps: 80_000, uploadBps: 12_000 } as never }));
+    let changed = 0;
+    store.subscribe("live", () => { changed++; });
     store.apply(reduceSseEvent(store.state, { name: "router:changed", data: {} }));
+    assert.equal(changed, 1);
+    assert.deepEqual(store.state.live, []);
     assert.deepEqual([store.state.topology, store.state.accessGuard, store.state.accessControl, store.state.settings], [null, null, null, null]);
     // The change itself may have been missed while the browser was offline.
     seed();

@@ -432,13 +432,24 @@ export class HistoryJournal {
     }
     const current = this.#pair(at);
     const day = current[1];
-    if (cycle) {
+    if (cycle && m) {
       const list = day.cycles ??= [];
       const last = list.at(-1);
-      if (!this.#splitCycle && last && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
-        list[list.length - 1] = { ...last, ...cycle, firstBytes: last.firstBytes ?? last.bytes };
+      // One direction can fall while the other grows more. Keep the final
+      // monthly counters across midnight and restarts, separately from usage.
+      const prior = last ?? this.#latestCycle()?.cycle;
+      const decreased = (a: string | undefined, b: bigint | null) => a !== undefined && b !== null && b < BigInt(a);
+      const split = this.#splitCycle || decreased(prior?.downloadBytes, m.monthDownloadBytes) ||
+        decreased(prior?.uploadBytes, m.monthUploadBytes);
+      const reading = {
+        ...cycle,
+        ...(m.monthDownloadBytes != null ? { downloadBytes: String(m.monthDownloadBytes) } : {}),
+        ...(m.monthUploadBytes != null ? { uploadBytes: String(m.monthUploadBytes) } : {}),
+      };
+      if (!split && last && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
+        list[list.length - 1] = { ...last, ...reading, firstBytes: last.firstBytes ?? last.bytes };
       } else {
-        const part = this.#splitCycle ? { ...cycle, separate: true as const } : cycle;
+        const part = split ? { ...reading, separate: true as const } : reading;
         if (list.length < 8) list.push(part);
         else { day.truncated = true; list[list.length - 1] = part; }
       }

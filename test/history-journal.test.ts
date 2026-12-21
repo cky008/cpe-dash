@@ -153,6 +153,45 @@ describe("calendar history from observed samples", () => {
     assert.equal(ring.journal.days(at + 5000)[0]?.connection?.reboots, 1);
   });
 
+  it("preserves both monthly readings after just one direction decreases despite a higher total", async () => {
+    for (const boundary of [T, new Date(2026, 0, 4).getTime()]) for (const restart of [false, true]) {
+      const open = () => new TimeSeriesRingBuffer();
+      let ring = open();
+      const store = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-reset-"), "timeseries.json"),
+        cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+      const read = (at: number, down: bigint, up: bigint) => {
+        const s = measured(at, down, up);
+        s.traffic.monthLastClearDate = restart ? "2026-01-01" : "";
+        s.traffic.billingStartDay = null;
+        ring.journal.telemetry(s);
+      };
+      const reload = async (now: number) => {
+        await store.saveSeries(ring, now);
+        ring = open();
+        store.restoreSeries(ring, null);
+      };
+      read(boundary - 5000, 100n, 0n);
+      if (restart) await reload(boundary - 5000);
+      read(boundary, 80n, 100n);
+      read(boundary + 5000, 95n, 120n);
+      const now = boundary + 5000;
+      await reload(now);
+      const data = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null });
+      assert.deepEqual(data.traffic?.cycles.map(c => c.bytes), ["100", "215"]);
+      assert.equal(data.traffic?.total.bytes, 35);
+      assert.ok(data.traffic?.cycles.every(c => !("downloadBytes" in c) && !("uploadBytes" in c)));
+      if (!restart) assert.equal(data.traffic?.resets, 1);
+    }
+  });
+
+  it("does not split a monthly counter just because a session or daily counter reset", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (const [t, other] of [[0, 500n], [5000, 1n]] as const) {
+      ring.journal.telemetry(sample(T + t, { monthTotalBytes: t ? 5100n : 5000n, sessionUploadBytes: other, todayBytes: other }));
+    }
+    assert.deepEqual(ring.journal.days(T + 5000)[0]?.cycles?.map(c => c.bytes), ["5100"]);
+  });
+
   it("keeps the previous cycle when a reset at midnight catches up five seconds later, even after a save", async () => {
     const midnight = new Date(2026, 4, 3).getTime();
     for (const start of ["", "2026-05-01"]) {

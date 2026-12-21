@@ -190,7 +190,7 @@ export function mountCharts(ctx: AppContext): void {
 
   const drawLive = (): void => {
     const samples = ctx.store.state.live;
-    const last = samples.at(-1);
+    const last = ctx.store.state.telemetry ? samples.at(-1) : undefined;
     const toMs = last?.tsMs ?? ctx.now();
     const fromMs = toMs - LIVE_WINDOW_MS;
     liveChart.update({
@@ -307,15 +307,17 @@ export function mountCharts(ctx: AppContext): void {
   // The live ring only grows from SSE frames: start it from the daemon's 5 s tier instead of blank
   const seedLiveChart = async (): Promise<void> => {
     const toMs = ctx.now();
+    const epoch = ctx.store.state.routerEpoch;
     try {
       const res = await ctx.api.timeseries(timeseriesQuery("custom", { fromMs: toMs - LIVE_WINDOW_MS, toMs }, LIVE_WINDOW_MS / 5_000));
+      if (epoch !== ctx.store.state.routerEpoch) return;
       ctx.store.update({ live: seedLive(ctx.store.state.live, res.points, res.bucketMs) }, ["live"]);
     } catch {
       // Nothing lost: the chart keeps filling from the stream
     }
   };
 
-  ctx.store.subscribe("live", drawLive);
+  ctx.store.subscribe(["live", "telemetry"], drawLive);
   ctx.tr.onChange(render);
   setInterval(() => {
     // offsetParent is null while the dashboard is not displayed (SMS view, or signed out after expiry)

@@ -57,5 +57,6 @@ export function validPeriod(row: HistoryDay): boolean {
     limited(row.outages, 128, d => record(d) && count(d.at) && value(d.durationMs) && typeof d.complete === "boolean") &&
     limited(row.carriers, 12, d => record(d) && typeof d.name === "string" && [d.rsrp, d.rsrq, d.sinr, d.rssi].every(metric)) &&
     limited(row.sensors, 12, d => record(d) && typeof d.name === "string" && validExtremes(d.temperature)) &&
-    limited(row.cycles, 8, d => validCycle(d) && optional(d.firstBytes, decimal) && flag(d.separate) && flag(d.closed));
+    limited(row.cycles, 8, d => validCycle(d) && optional(d.firstBytes, decimal) &&
+      optional(d.downloadBytes, decimal) && optional(d.uploadBytes, decimal) && flag(d.separate) && flag(d.closed));
 }

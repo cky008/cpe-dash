@@ -208,7 +208,6 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
 
   /** Snapshots `hello` does not carry (contract §3.1): fetched at start and after every reconnect. */
-  let routerEpoch = 0;
   let snapshotsInFlight: Promise<void> | null = null;
   const loadSnapshots = (): Promise<void> => {
     snapshotsInFlight ??= fetchSnapshots().finally(() => {
@@ -217,10 +216,9 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     return snapshotsInFlight;
   };
   const fetchSnapshots = async (): Promise<void> => {
-    const epoch = routerEpoch;
     const before = store.state;
     const results = await Promise.allSettled([api.telemetry(), api.neighbors(), api.topology(), api.settings(), api.alerts(), api.accessControl()]);
-    if (epoch !== routerEpoch) return;
+    if (before.routerEpoch !== store.state.routerEpoch) return;
     const [telemetry, neighbors, topology, settings, alerts, access] = results;
     if (telemetry.status === "fulfilled") {
       const v = telemetry.value;
@@ -228,7 +226,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         {
           scheduler: v.schedulerStatus,
           avoidance: v.schedulerStatus.avoidance,
-          telemetry: v.telemetry ?? store.state.telemetry,
+          telemetry: store.state.telemetry === before.telemetry ? v.telemetry : store.state.telemetry,
           lockState: v.lockState,
           lockVerification: v.lockVerification,
           alerts: mergeAlerts(store.state.alerts, v.recentAlerts),
@@ -248,7 +246,6 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const notifySideEffects = (event: SseEvent): void => {
     switch (event.name) {
       case "router:changed":
-        routerEpoch++;
         privacy.forgetDevices();
         void refreshSessionStatus();
         return;

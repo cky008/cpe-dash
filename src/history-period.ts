@@ -107,7 +107,13 @@ export interface HistoryPeriod {
 export interface HistoryDay extends HistoryPeriod {
   /** First counter of each segment survives a same-day catch-up. Only the closing
    * reading belongs in a report. A router change always starts a separate segment. */
-  cycles?: (CycleReading & { firstBytes?: string; separate?: true; closed?: true })[];
+  cycles?: (CycleReading & {
+    firstBytes?: string;
+    downloadBytes?: string;
+    uploadBytes?: string;
+    separate?: true;
+    closed?: true;
+  })[];
   carriers?: { name: string; rsrp?: Extremes; rsrq?: Extremes; sinr?: Extremes; rssi?: Extremes }[];
   sensors?: { name: string; temperature: Extremes }[];
   outages?: { at: number; durationMs: number; complete: boolean }[];

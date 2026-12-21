@@ -28,6 +28,7 @@ export interface LiveSample {
 }
 
 export interface AppState {
+  routerEpoch: number;
   sse: SseStatus;
   scheduler: SchedulerStatusSnapshot | null;
   /** What WAN self-healing will do next (from `GET /api/session/status`, "scheduler" topic). */
@@ -78,6 +79,7 @@ export function initialState(): AppState {
   return {
     sse: { state: "stopped", attempt: 0, nextRetryAtMs: null, downSinceMs: null },
     scheduler: null,
+    routerEpoch: 0,
     selfHeal: null,
     avoidance: null,
     telemetry: null,
@@ -157,7 +159,7 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
           ...(live && { live }),
           scheduler: d.schedulerStatus,
           avoidance: d.avoidance,
-          telemetry: d.telemetry ?? state.telemetry,
+          telemetry: d.telemetry,
           lockState: d.lockState,
           lockVerification: d.lockVerification,
           sms: d.sms,
@@ -190,8 +192,11 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
       return { patch: { settings: event.data }, topics: ["settings"] };
     case "router:changed":
       return {
-        patch: { telemetry: null, topology: null, neighbors: null, settings: null, accessControl: null, accessGuard: null },
-        topics: ["telemetry", "topology", "neighbors", "settings", "accessControl"],
+        patch: {
+          routerEpoch: state.routerEpoch + 1, live: [], telemetry: null, topology: null, neighbors: null,
+          settings: null, accessControl: null, accessGuard: null, lockState: null, lockVerification: null, selfHeal: null,
+        },
+        topics: ["live", "telemetry", "topology", "neighbors", "settings", "accessControl", "locks", "scheduler"],
       };
     case "access-control":
       return { patch: { accessControl: event.data }, topics: ["accessControl"] };

@@ -121,7 +121,7 @@ export function mountTrafficCard(ctx: AppContext, openYear: () => void): void {
     const noMonth = telemetry?.unavailable?.includes("month") || absent?.includes("month");
     const noToday = absent ? absent.includes("today") : noMonth;
     const sample = ctx.store.state.live.at(-1);
-    const live = sample && (!telemetry || sample.tsMs >= telemetry.capturedAtMs) ? sample : null;
+    const live = sample && telemetry && sample.tsMs >= telemetry.capturedAtMs ? sample : null;
     const dl = live ? live.downloadBps : traffic?.unreportedRates?.includes("download") ? null : traffic?.downloadBps;
     const ul = live ? live.uploadBps : traffic?.unreportedRates?.includes("upload") ? null : traffic?.uploadBps;
     const rate = (bps: number | null | undefined, color: string): HTMLElement => {

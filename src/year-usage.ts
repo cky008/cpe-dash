@@ -45,7 +45,8 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: nu
   let previousClosed = false;
   const segments = records.flatMap(day => (day.cycles ?? []).map((reading, i) => ({ reading, i })));
   for (const { reading, i } of segments.sort((a,b) => a.reading.at - b.reading.at)) {
-    const { separate, firstBytes, closed, ...c } = reading;
+    const { separate, firstBytes, closed, at, start, bytes, limit, over } = reading;
+    const c = { at, start, bytes, limit, over };
     if (c.at > now) continue;
     const last = cycles.at(-1);
     // Within a day the journal already split resets. Only the first segment can
