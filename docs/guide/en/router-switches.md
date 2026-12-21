@@ -37,7 +37,7 @@ A DMZ host forwards all incoming connections not handled by other rules directly
 ### Master firewall switch, IP filtering, and URL filtering
 
 - **Master firewall switch**: Provides basic router protection by blocking unsolicited inbound connections. Keep this enabled.
-- **IP filtering and URL filtering**: Blocks specific IP addresses or websites based on rules configured in the router's own web page. FengSui toggles these filters on or off; edit the rules themselves in the router's own web page.
+- **IP filtering and URL filtering** turn existing rules on or off. On supported routers, edit the lists in [Connected devices → LAN & security](devices.md). If a rule editor is unavailable, use the router’s own web page.
 
 <a id="wan-ping"></a>
 

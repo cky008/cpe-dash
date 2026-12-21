@@ -33,7 +33,7 @@ No. Any computer that stays on and can run Docker or Node.js 22.12 or later work
 
 ## How many system resources does it use?
 
-Very few. During long-term testing on a Synology DS923+, memory usage stays around 55 MB, with an average single-core CPU usage of about 1%. History data is capped at under 6 MB in memory.
+Memory use depends on retention and how many devices and cells are recorded. With 16 simulated devices, the history alone used about 9 MiB of heap on Compact, 51 MiB on Standard and 150 MiB on Detailed. The rest of the process also needs memory. Loading, backing up and changing encryption keys can raise peak usage. See [history settings](configuration.md) and the [benchmark](https://github.com/cky008/cpe-dash/blob/main/docs/dev/sources.md).
 
 ## Can I run two FengSui instances at the same time?
 

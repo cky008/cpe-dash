@@ -97,11 +97,13 @@ Where the router reports them, it also shows:
 
 ## Historical charts
 
-View rate and signal trends for the last 1, 6, 12, or 24 hours, or a custom time range. Drag the brush bar at the bottom to zoom into a specific period. Data points sampled every 5 seconds are kept for 3 hours, then aggregated by minute and kept for 7 days.
+Compare throughput and signal over 1, 6, 12 or 24 hours, or choose `7d`, `30d`, `1y` or a custom range. Drag the brush at the bottom to zoom in. By default, FengSui keeps 5-second samples for 3 hours, minute summaries for 7 days, hourly summaries for 13 months and daily summaries for 5 years. Adjust the periods under [Settings → History](configuration.md).
+
+For usage by month, day and hour, open **Year in review** on the Data usage card. The report shows when recording began and leaves gaps for missing readings.
 
 ## Connected devices
 
-Lists devices connected to the router: device name, connection type (wired or 2.4G/5G Wi-Fi), IP address, link speed, and DHCP lease duration. Wi-Fi devices feature "Block / Restore" buttons. For more management options, see [Manage devices and access](devices.md).
+See device names, connection types, IP addresses, link speeds and DHCP leases. If the router offers firewall MAC filtering, **Block internet** applies to wired and wireless devices. For a wireless device, you can also block Wi-Fi in the confirmation. Each restriction has its own label. On routers with only a Wi-Fi list, blocking affects Wi-Fi access only. See [Manage devices and access](devices.md).
 
 ## Appearance
 

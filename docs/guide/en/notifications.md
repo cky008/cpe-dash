@@ -28,6 +28,8 @@ Alerts appear under the bell icon in the console and can also be pushed to you. 
 | `ROLLBACK_WATCH_ENDED` | FengSui was connected to another router while it was still watching a lock or a setting it had changed on the earlier one. It no longer puts that change back: undo it on the earlier router if it cut that router's internet |
 | `FIRMWARE_UNVERIFIED` / `MODEL_UNVERIFIED` | Router firmware was updated, or the model is unverified |
 | `AGENT_TEST_STILL_ON` | What the AI agent test turned on is still on: 3 hours after the test, then once a day, until its writes all pass, you have read a reminder or you end the test; also a system notification while the console is in a background tab, once Browser notifications is turned on in the alerts panel (see [Test with an AI agent](other-routers.md#ai)) |
+| `ACCESS_SCHEDULE_PAUSED` | An access schedule needs attention. Check the current list and the schedule under [Access control](devices.md). |
+| `HISTORY_CLEANUP_PENDING` | Some unused history files could not be removed. FengSui retries at the next save. See [Backup and restore](backup.md). |
 | `STORAGE_WRITE_FAILED` | Saving data failed (disk full, read-only, or incorrect permissions) |
 
 When an issue resolves, FengSui sends a recovery message (such as `WAN_UP`). Brief fluctuations do not trigger alerts immediately: every alert type has a minimum duration requirement and a recovery buffer.

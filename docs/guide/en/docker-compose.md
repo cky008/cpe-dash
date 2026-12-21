@@ -132,7 +132,7 @@ These entries give the container only what FengSui needs to run. FengSui needs n
 
 | Entry | What it does |
 | :--- | :--- |
-| `mem_limit: 1g` | Caps memory at 1 GB, far above normal use (about 55 MB over the long run, see [FAQ](faq.md)), so a fault cannot starve the NAS |
+| `mem_limit: 1g` | Limits the container to 1 GB to protect the NAS. Leave room for history and temporary peaks when loading or backing up data. See the [FAQ](faq.md). |
 | `pids_limit` | Caps the number of processes. Commented out: Synology DSM's kernel does not support this limit, and Docker warns about it and ignores it on every start. On other Linux hosts you can uncomment it |
 | `stop_grace_period: 15s` | On stop, Docker sends a stop signal and waits up to 15 seconds before killing the container [[Docker: Define services](https://docs.docker.com/reference/compose-file/services/#stop_grace_period)]. FengSui usually exits within a few seconds, and after 12 at the latest: it turns new requests away, signs out of a router session in progress and writes its encrypted data to disk. With plain `docker run`, give it the same time with `--stop-timeout 15` (Docker's default is 10 seconds) |
 | `logging` | Logs go to the `json-file` driver, rotated at 10 MB with at most 3 files kept [[Docker: JSON File logging driver](https://docs.docker.com/engine/logging/drivers/json-file/)], about 30 MB in all |

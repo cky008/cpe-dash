@@ -14,10 +14,11 @@ It brings scattered information from the router's own web page onto a single das
 
 ## What it can do
 
-- **Monitor signals**: RSRP, SINR, modulation, transmit power, and the band and bandwidth of each 4G / 5G carrier, refreshing every 5 seconds, with 7 days of history.
+- **Follow your signal**. See RSRP, SINR, modulation, transmit power, bands and bandwidth for 4G and 5G. The dashboard refreshes every 5 seconds.
+- **Review your year**. Compare usage by month, day or hour and see when signal and speed peaked. Choose what to record. The default keeps hourly history for 13 months and daily summaries for 5 years.
 - **Lock bands and cells**: Fix the router to specific bands or a specific cell. Preview before locking; if you lose connection after locking, you can set it to unlock automatically a few minutes later.
 - **Send and receive SMS**: Threaded view, one-click verification code copying, and contacts. Messages are stored encrypted on your hard drive.
-- **Manage devices**: See who is connected to your network and how; block an individual device from the internet, or set internet access schedules for it.
+- **Manage connected devices**. On supported routers, block internet access or pause it on a schedule. You can also block Wi-Fi when you confirm. The device list shows which restrictions apply.
 - **Alerts and notifications**: Get notified when the connection drops, signal degrades, the router restarts, or SMS storage is full. Forward notifications to Telegram or your own webhook.
 - **Connect AI agents**: Built-in MCP server allows Claude, Cursor, and other tools to read signals and history; operations that modify the router are disabled by default.
 

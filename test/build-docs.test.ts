@@ -109,6 +109,14 @@ describe("documentation site (scripts/build-docs.ts)", () => {
     assert.ok(fs.existsSync(path.join(site, "index.html")) && fs.existsSync(path.join(site, "en", "index.html")));
   });
 
+  it("shows longer chart ranges and the history and schedule alerts in both guides", () => {
+    for (const prefix of ["", "en"]) {
+      const guide = (topic: string) => fs.readFileSync(path.join(site, prefix, "docs", topic, "index.html"), "utf8");
+      for (const preset of ["7d", "30d", "1y"]) assert.ok(guide("dashboard").includes(`>${preset}<`), preset);
+      for (const code of ["HISTORY_CLEANUP_PENDING", "ACCESS_SCHEDULE_PAUSED"]) assert.ok(guide("notifications").includes(`>${code}<`), code);
+    }
+  });
+
   it("links only to pages, anchors and assets that exist, or to known outside sites", () => {
     // The project's own sites, and the standards and vendor pages the guide cites as sources
     const allowedHosts = new Set([
