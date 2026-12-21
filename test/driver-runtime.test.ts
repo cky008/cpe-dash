@@ -12,7 +12,7 @@ import { bandsToHex } from "../src/drivers/bands.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily } from "../src/router-family.ts";
 import { CircuitBreakerOpenError, ConnectionChangedError, type ControlAppliedEvent, type ControlAuditEvent, DeviceReadOnlyError, DeviceWriteDisabledError } from "../src/scheduler.ts";
-import { WanSelfHeal } from "../src/self-heal.ts";
+import { SELF_HEAL_RETRY_MS, WanSelfHeal } from "../src/self-heal.ts";
 import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
@@ -908,6 +908,58 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   });
 
+  for (const firstNr of [false, true]) {
+    for (const next of ["retry", "restart", "replaced"] as const) {
+      it(`retires the confirmed LTE cell after a dual release failed (NR ${firstNr ? "first" : "last"}, ${next})`, async () => {
+        const dir = tempDir("fengsui-cell-");
+        const release4 = 'AT+QNWLOCK="common/4g",0';
+        const release5 = 'AT+QNWLOCK="common/5g",0';
+        const errors: string[] = [release5];
+        let fx = runtimeFixture({ dir, atErrors: errors });
+        let clock = Date.now();
+        const recovery = () => new WanSelfHeal({ scheduler: fx.core.scheduler, monitor: fx.core.monitor, controls: fx.core.controls,
+          lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined });
+        let heal = recovery();
+        try {
+          fx.core.controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+          const lte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+          const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+          await fx.core.controls.lockCell(firstNr ? nr : lte);
+          const lock = await fx.core.controls.lockCell(firstNr ? lte : nr);
+          const { lock4g, lock5g } = fx.state;
+          fx.state.serving = "none";
+          const snap = await fx.core.monitor.refreshTelemetry();
+          assert.ok(snap);
+          clock = Date.parse(lock.updatedAtIso) + 3 * 60_000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          assert.deepEqual([fx.state.lock4g, fx.state.lock5g], ["0", lock5g]);
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, false);
+          assert.equal(fx.core.controls.getPersistedLockState().cellLock?.rat, "NR");
+          assert.deepEqual(Object.keys(fx.stateStore.getState().selfHealLockWatch?.guardedCells ?? {}), ["NR"]);
+          errors[0] = release4;
+          if (next !== "retry") {
+            await heal.stop();
+            await fx.cleanup(true);
+            fx = runtimeFixture({ dir, atErrors: errors });
+            Object.assign(fx.state, { serving: "none", lock4g: next === "replaced" ? lock4g : "0", lock5g });
+            await fx.core.monitor.refreshTelemetry();
+            heal = recovery();
+            heal.start();
+          }
+          fx.state.executedCommands.length = 0;
+          clock += SELF_HEAL_RETRY_MS;
+          const fresh = await fx.core.monitor.refreshTelemetry();
+          assert.ok(fresh);
+          await heal.ingestTelemetry({ ...fresh, capturedAtMs: clock });
+          assert.deepEqual(fx.state.executedCommands.filter(c => c === release4 || c === release5), next === "replaced" ? [] : [release5]);
+          assert.deepEqual([fx.state.lock4g, fx.state.lock5g], next === "replaced" ? [lock4g, lock5g] : ["0", "0"]);
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+          if (next !== "replaced") assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
   it("never adopts an existing lock as a second target from this watch", async () => {
     const fx = runtimeFixture();
     try {
@@ -1320,6 +1372,85 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       } finally { await fx.cleanup(); }
     });
   }
+
+  for (const attempt of ["manual", "mixed", "missing", "during"] as const) {
+    it(`honors a disabled network mode write during a Quectel ${attempt} unlock`, async () => {
+      let miss = false;
+      let mid: (() => void) | null = null;
+      const fx = runtimeFixture({ refuseCommand: cmd => {
+        if (cmd === 'AT+QNWLOCK="common/4g",0') mid?.();
+        if (miss && cmd === 'AT+QNWPREFCFG="mode_pref"') {
+          miss = false;
+          return true;
+        }
+        return false;
+      } });
+      const { monitor, scheduler, controls } = fx.core;
+      try {
+        fx.state.modePref = "LTE";
+        fx.state.nrDisableMode = "2";
+        await monitor.refreshTelemetry();
+        const disable = () => scheduler.device.setDisabledWrites([{ model: "RM520N-GL", feature: "networkMode" }]);
+        if (attempt === "during") mid = disable;
+        else disable();
+        const net = safetyNet(fx);
+        await controls.lockBands({ lteBands: [3] });
+        const lock = await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+        fx.state.executedCommands.length = 0;
+        if (attempt === "manual" || attempt === "during") await controls.unlockAllLocks();
+        else {
+          miss = attempt === "missing";
+          await net.downAfter(lock, 3);
+          assert.equal(miss, false);
+          assert.ok(net.rolledBack());
+        }
+        assert.equal(scheduler.device.writeAccess("networkMode"), "disabled");
+        assert.deepEqual([fx.state.modePref, fx.state.nrDisableMode, fx.state.lock4g], ["LTE", "2", "0"]);
+        assert.ok(fx.state.lteBand.includes(":"));
+        assert.ok(!fx.state.executedCommands.some(c => /^AT\+QNWPREFCFG="(?:mode_pref|nr5g_disable_mode)",/.test(c)));
+        assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("preserves the mode and preferences on a combined Fibocom unlock, refusing an unreadable form", async () => {
+    const errors: string[] = [];
+    const fx = runtimeFixture({ brand: "fibocom", atErrors: errors });
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      const model = fx.core.scheduler.device.current?.model;
+      assert.ok(model);
+      fx.core.scheduler.device.setDisabledWrites([{ model, feature: "networkMode" }]);
+      fx.state.fibocomAct = "14,1,2,103,578";
+      errors.push("AT+GTACT?");
+      fx.state.executedCommands.length = 0;
+      await assert.rejects(fx.core.controls.unlockAllLocks());
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1] }));
+      assert.ok(!fx.state.executedCommands.some(c => c.startsWith("AT+GTACT=") || c.startsWith("AT+GTCELLLOCK=")));
+      errors.length = 0;
+      await fx.core.controls.unlockAllLocks();
+      assert.equal(fx.state.fibocomAct, "14,1,2");
+      fx.core.scheduler.device.setDisabledWrites([]);
+      await fx.core.controls.unlockAllLocks();
+      assert.equal(fx.state.fibocomAct, "17,6,2");
+    } finally { await fx.cleanup(); }
+  });
+
+  it("keeps the ZTE bearer setting when the separate mode switch is off", async () => {
+    const zte = zteRouter();
+    const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3], networkMode: "03" });
+      const original = zte.state.values["net_select"];
+      fx.core.scheduler.device.setDisabledWrites([{ model: "MC888", feature: "networkMode" }]);
+      await fx.core.controls.unlockAllLocks();
+      assert.equal(zte.state.values["net_select"], original);
+      assert.equal(zte.state.posts.filter(p => p.goformId === "SET_BEARER_PREFERENCE").length, 1);
+      fx.core.scheduler.device.setDisabledWrites([]);
+      await fx.core.controls.unlockAllLocks();
+      assert.equal(zte.state.posts.filter(p => p.goformId === "SET_BEARER_PREFERENCE").length, 2);
+    } finally { await fx.cleanup(); }
+  });
 
   it("reports every Quectel setting in a manual unlock", async () => {
     const fx = runtimeFixture();

@@ -667,7 +667,7 @@ class ZwrtSession implements DriverSessionHandle {
     else settleCellLock(check, checked, after);
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
     restore?.recheck(before);
     const cells = restore?.cells;
@@ -688,7 +688,7 @@ class ZwrtSession implements DriverSessionHandle {
     }
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
     const reply = await this.#readLocks().catch(() => null);
     const after = reply?.state ?? null;

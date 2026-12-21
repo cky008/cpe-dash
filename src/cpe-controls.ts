@@ -26,6 +26,7 @@ import {
   type GlobalTelemetrySnapshot,
   CpeControlValidationError,
   type LockVerification,
+  type GuardedCells,
   type PersistedLockState,
   type RouterSettingsSnapshot,
   type SecurityUpdateCommand,
@@ -213,7 +214,7 @@ export class CpeControlService {
    */
   async rollBackLocks(lockUpdatedAtIso: string, restore?: SavedBandSetting, kind?: "band" | "cell", checkCurrent?: () => boolean, hostChecked = false): Promise<WanRepairOutcome> {
     // What a rollback that failed part-way left on the router, as it told us
-    const undone: { left: PersistedLockState | null } = { left: null };
+    const undone: { left: PersistedLockState | null; cells?: GuardedCells } = { left: null };
     const watch = this.stateStore.getState().selfHealLockWatch;
     const guardedCells = watch?.guard === true && watch.settled === false && watch.lockUpdatedAtIso === lockUpdatedAtIso ? watch.guardedCells : undefined;
     const request: RollbackRequest = {
@@ -224,8 +225,9 @@ export class CpeControlService {
       ...(checkCurrent ? { checkCurrent } : {}),
       ...(checkCurrent && hostChecked ? { hostChecked: true } : {}),
       currentLock: () => this.getPersistedLockState(),
-      partlyUndone: (state) => {
+      partlyUndone: (state, remainingCells) => {
         undone.left = state;
+        if (remainingCells) undone.cells = remainingCells;
       },
     };
     try {
@@ -238,7 +240,14 @@ export class CpeControlService {
       // Part of the locks came off: the state says what is left, still as the watched lock, so the next try goes ahead
       const partial = undone.left;
       if (partial !== null && this.getPersistedLockState().updatedAtIso === lockUpdatedAtIso) {
-        this.stateStore.update({ lockState: { ...partial, updatedAtIso: lockUpdatedAtIso } });
+        // Publish the remaining target and this watch's remaining radios in
+        // one update. Never rearm a watch that ended while the command ran.
+        const active = this.stateStore.getState().selfHealLockWatch;
+        this.stateStore.update({
+          lockState: { ...partial, updatedAtIso: lockUpdatedAtIso },
+          ...(undone.cells && active?.guard && !active.settled && active.lockUpdatedAtIso === lockUpdatedAtIso
+            ? { selfHealLockWatch: { ...active, guardedCells: undone.cells } } : {}),
+        });
         void this.stateStore.flushAsync().catch(() => undefined);
       }
       throw err;

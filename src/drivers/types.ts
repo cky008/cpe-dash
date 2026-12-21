@@ -273,7 +273,8 @@ export interface DriverSession {
   /** Lock a channel without naming a cell, on a family whose notes define it. */
   setFrequencyLock?(target: DriverFrequencyLockTarget, check: WriteCheck): Promise<void>;
   /** Clear band and cell locks (and go back to the automatic network mode). */
-  unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void>;
+  /** A full unlock may clear a separate network mode only while its own switch allows it. */
+  unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode?: () => boolean): Promise<void>;
   reboot(check: WriteCheck): Promise<void>;
   /** SMS, on a family whose notes define an SMS interface. */
   readonly sms?: DriverSms;

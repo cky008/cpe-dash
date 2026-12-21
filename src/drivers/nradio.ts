@@ -449,11 +449,11 @@ class NradioSession implements DriverSessionHandle {
     settleCellLock(check, target, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
     restore?.recheck(before);
     const cells = restore?.cells;
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     // The NR bands are unlocked where the module reports them
     const nrReported = before.nrBands !== null;
     if (!cells && (before.lteBands !== "all" || (nrReported && before.nrBands !== "all") || resetMode)) {

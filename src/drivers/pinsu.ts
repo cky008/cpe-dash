@@ -363,7 +363,7 @@ class PinsuSession implements DriverSessionHandle {
     settleCellLock(check, t, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
     restore?.recheck(before);
     const cells = restore?.cells;
@@ -379,7 +379,7 @@ class PinsuSession implements DriverSessionHandle {
       await this.#write(check, "mnet_set_celllock_switch", { mnet_cell_lock_rat: "14", mnet_cell_lock_type: "1" });
       acceptedLockStep(check, "nrCell");
     }
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: "auto", mnet_band: "auto", mnet_scan_mode: "auto" });
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { WanSelfHeal } from "../src/self-heal.ts";
+import type { ExperimentalLockChange } from "../src/cpe-controls.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../src/cpe-domain.ts";
@@ -1088,6 +1089,51 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       }
     } finally { await fx.cleanup(); }
   });
+
+  for (const model of ["H165-383", "H155-381"]) {
+    for (const target of ["5G band", "5G cell", "4G cell", "4G band"] as const) {
+      it(`rechecks ${model} ${target} rollback when identification lost lock-freq`, async () => {
+        const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
+        let missing = false;
+        const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+          const path = new URL(input instanceof Request ? input.url : input).pathname;
+          if (missing && path === "/api/net/lock-freq" && init?.method !== "POST") return new Response("<error><code>100004</code></error>");
+          return await cpe.fetchImpl(input, init);
+        } });
+        const { monitor, controls, scheduler } = fx.core;
+        const watched: ExperimentalLockChange[] = [];
+        controls.onExperimentalLock = change => watched.push(change);
+        try {
+          assert.ok(await monitor.identifyDevice());
+          await monitor.refreshTelemetry();
+          const nr = target.startsWith("5G");
+          const cell = target.endsWith("cell");
+          const lock = cell ? await controls.lockCell(nr ? { rat: "NR", band: 78, arfcn: 650000, pci: 142 }
+            : { rat: "LTE", band: 1, arfcn: 300, pci: 211 }) : await controls.lockBands(nr ? { nrBands: [78] } : { lteBands: [3] });
+          missing = true;
+          cpe.setConnectionStatus("902");
+          assert.ok(await monitor.identifyDevice());
+          assert.deepEqual(scheduler.device.experimentalLockRats, []);
+          assert.equal(watched.length, 1);
+          const undo = () => controls.rollBackLocks(lock.updatedAtIso, watched[0]?.saved ?? undefined, cell ? "cell" : "band", () => true, true);
+          const needsFreq = model === "H155-381" || cell || nr;
+          const before = posts(cpe);
+          if (needsFreq) {
+            await assert.rejects(undo);
+            assert.deepEqual(controls.getPersistedLockState(), lock);
+            assert.deepEqual(posts(cpe), before);
+          }
+          missing = false;
+          assert.equal((await undo()).applied, true);
+          assert.equal(controls.getPersistedLockState().mode, "unlocked");
+          assert.equal(posts(cpe).length, before.length + 1);
+          assert.equal(cpe.stats.writes.at(-1)?.path, needsFreq ? "/api/net/lock-freq" : "/api/net/net-mode");
+          assert.equal(nr ? cpe.settings.lockFreq.nr?.mode : cpe.settings.lockFreq.lte.mode, 0);
+          assert.equal(scheduler.genericWrites.at(-1)?.readback, "match");
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
 
   for (const step of ["lte", "cell", "first", "last", "unlock"] as const) {
     it(`stops a HiLink rollback on a confirmed ${step} mismatch even when the POST was accepted`, async () => {

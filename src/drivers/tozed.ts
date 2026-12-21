@@ -405,7 +405,7 @@ class TozedSession implements DriverSessionHandle {
     settleCellLock(check, t, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
     restore?.recheck(before);
     const cells = restore?.cells;
@@ -421,7 +421,7 @@ class TozedSession implements DriverSessionHandle {
       await this.#post(check, 160, { nr_lock_sw: "0", nr_lock_freq: "", nr_lock_pci: "", subcmd: 1 });
       acceptedLockStep(check, "nrCell");
     }
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#post(check, 218, { ...MODES.auto });
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }

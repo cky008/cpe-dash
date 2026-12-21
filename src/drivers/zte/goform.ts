@@ -1074,7 +1074,7 @@ class ZteGoformSession implements DriverSessionHandle {
     settleCellLock(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     await this.#ensureDeveloperMode(check);
     const before = await this.lockState();
     restore?.recheck(before);
@@ -1112,7 +1112,7 @@ class ZteGoformSession implements DriverSessionHandle {
       }
     }
     // The mode goes back to automatic only when it is known to be something else
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", this.#bearer("auto")]]);
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }

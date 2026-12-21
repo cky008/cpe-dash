@@ -34,6 +34,7 @@ export interface OpenwrtRouterOptions {
   qengError?: boolean;
   /** Commands (by prefix) the module answers `ERROR` to. */
   atErrors?: ReadonlyArray<string>;
+  refuseCommand?: (cmd: string) => boolean;
   noNsaReadback?: boolean;
   /** The parts the modem's message storage starts with (`false`: a module without SMS commands). */
   sms?: StoredPdu[] | false;
@@ -234,7 +235,7 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
     if (object === rpcObj && (method === "send_at" || method === "at_cmd" || method === "at" || method === "send")) {
       const cmd = String(args["cmd"] ?? "");
       state.executedCommands.push(cmd);
-      if (opts.atErrors?.some((prefix) => cmd.startsWith(prefix))) return reply("ERROR\n");
+      if (opts.refuseCommand?.(cmd) || opts.atErrors?.some((prefix) => cmd.startsWith(prefix))) return reply("ERROR\n");
       const sms = smsAnswer(cmd);
       if (sms !== null) return reply(sms);
 

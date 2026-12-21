@@ -155,7 +155,7 @@ export interface RollbackRequest {
    * the router. The rollback still fails with the router's own error (its code, and that the router
    * answered, still count) and is tried again; the caller keeps what is left as the watched lock's state.
    */
-  partlyUndone?(left: PersistedLockState): void;
+  partlyUndone?(left: PersistedLockState, remainingCells?: GuardedCells): void;
 }
 
 /**

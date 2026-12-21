@@ -626,12 +626,13 @@ export class OpenwrtSession implements DriverSessionHandle {
         throw new CpeControlValidationError("This module's AT+GTACT is documented for automatic (4G + 5G) and 5G standalone only: leave the network mode out, or pick one of those");
       }
       const current = parseFibocomAct(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
-      const nrBands = nr ?? current?.nr ?? "all";
+      if (!current) throw new CpeAnswerFormatError("The module did not report the radio settings needed to change bands. Nothing was sent.");
+      const nrBands = nr ?? current.nr;
       const bands: number[] = [];
       if (lte !== "all") for (const b of lte) bands.push(100 + b);
       if (nrBands !== "all") for (const b of nrBands) bands.push(500 + b);
-      const rat = mode !== null ? FIBOCOM_RAT_OF_MODE[mode] : (current?.rat ?? FIBOCOM_RAT_OF_MODE.auto);
-      const prefix = `${rat},${current?.preferRat ?? 6},${current?.preferBand ?? 2}`;
+      const rat = mode !== null ? FIBOCOM_RAT_OF_MODE[mode] : current.rat;
+      const prefix = `${rat},${current.preferRat},${current.preferBand}`;
       const gtactCmd = bands.length > 0 ? `AT+GTACT=${prefix},${bands.join(",")}` : `AT+GTACT=${prefix}`;
       noteSent(check, FAMILY, "AT+GTACT");
       const answer = await this.#ubus.execAt(gtactCmd);
@@ -725,7 +726,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     this.#guard();
     if (!this.#identity) await this.initModem();
 
@@ -741,9 +742,18 @@ export class OpenwrtSession implements DriverSessionHandle {
       }
     };
     if (this.#brand === "fibocom") {
+      // GTACT writes the mode, both preferences and the bands together.
+      // Establish what to keep before releasing even the first cell.
+      const act = cells ? null : parseFibocomAct(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
+      if (!cells && !act && !canResetMode()) throw new CpeAnswerFormatError("Cannot preserve the module's network mode. Nothing was sent.");
       await clear("AT+GTCELLLOCK", "AT+GTCELLLOCK=0");
       acceptedLockStep(check, "lteCell", "nrCell");
-      if (!cells) await clear("AT+GTACT", "AT+GTACT=17,6,2");
+      if (!cells) {
+        const reset = canResetMode();
+        if (!reset && !act) throw new CpeAnswerFormatError("Cannot preserve the module's network mode. The band setting was left alone.");
+        const prefix = !reset && act ? [act.rat, act.preferRat, act.preferBand].join(",") : "17,6,2";
+        await clear("AT+GTACT", `AT+GTACT=${prefix}`);
+      }
       return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
     }
 
@@ -774,9 +784,10 @@ export class OpenwrtSession implements DriverSessionHandle {
       await clear("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nsaCaps}`);
       acceptedLockStep(check, "nrNsaBands");
     }
-    await clear("AT+QNWPREFCFG/nr5g_disable_mode", 'AT+QNWPREFCFG="nr5g_disable_mode",0');
-    await clear("AT+QNWPREFCFG/mode_pref", 'AT+QNWPREFCFG="mode_pref",AUTO');
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: true });
+    if (canResetMode()) await clear("AT+QNWPREFCFG/nr5g_disable_mode", 'AT+QNWPREFCFG="nr5g_disable_mode",0');
+    const resetMode = canResetMode();
+    if (resetMode) await clear("AT+QNWPREFCFG/mode_pref", 'AT+QNWPREFCFG="mode_pref",AUTO');
+    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode });
   }
 
   /** SMS through the modem's own commands; the read state is FengSui's (a listing marks every message read). */

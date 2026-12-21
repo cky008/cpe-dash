@@ -875,7 +875,7 @@ class FiberhomeSession implements DriverSessionHandle {
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
     restore?.recheck(before);
     const cells = restore?.cells;
@@ -898,7 +898,7 @@ class FiberhomeSession implements DriverSessionHandle {
         acceptedLockStep(check, "nrCell");
       }
     }
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto";
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#write(check, "app_set_network_info", { ...MODES.auto });
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }

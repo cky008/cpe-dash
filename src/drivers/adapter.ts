@@ -33,7 +33,7 @@ import {
   SectionUnavailableError,
   type TerminalTopologySnapshot,
 } from "../cpe-domain.ts";
-import { type DeviceAccess, type WriteCheck, settleSearch } from "../device-access.ts";
+import { type DeviceAccess, type WriteCheck, gateRefuses, settleSearch } from "../device-access.ts";
 import { CELLULAR_WRITE_FEATURES, type WriteFeature } from "../features.ts";
 import type { DeviceProbeResult, ProbeOrigin } from "../device-profile.ts";
 import type {
@@ -500,8 +500,17 @@ export class DriverRouterSession implements RouterSession {
     return { state, experimental: true };
   }
 
+  /** Keep a disabled mode intact, including when a driver cannot read it.
+   * Check both at the first command and at the separate mode write. */
+  #unlockMode(write: WriteContext): () => boolean {
+    const allowed = () => !gateRefuses(this.#ctx.device.writeAccess("networkMode"));
+    if (!allowed()) return () => false;
+    write.requireFeature?.("networkMode");
+    return allowed;
+  }
+
   async unlockAll(write: WriteContext): Promise<PersistedLockState> {
-    await this.#session.unlockAll(write.check);
+    await this.#session.unlockAll(write.check, undefined, this.#unlockMode(write));
     return genericLockState("all");
   }
 
@@ -557,8 +566,7 @@ export class DriverRouterSession implements RouterSession {
             target = null;
           }
         }
-        if (!cells && current.networkMode && current.networkMode !== "auto") write.requireFeature?.("networkMode");
-        await this.#session.unlockAll(write.check, restore);
+        await this.#session.unlockAll(write.check, restore, cells ? () => false : this.#unlockMode(write));
         verifyOutcome();
         const lockState = cells
           ? { ...genericLockState(current.lteBands ?? watched.lteBands, Array.isArray(current.nrBands) ? current.nrBands : current.nrBands === "all" ? [] : watched.nrBands), ...configuredBands(write.check) }
@@ -568,14 +576,22 @@ export class DriverRouterSession implements RouterSession {
         const left = await lockProgress(write.check, current, target, () => this.#session.lockState());
         if (left) {
           const lock = request.currentLock();
+          // Acknowledge only a locked-to-unlocked transition confirmed by
+          // lockProgress. Forgetting the released target also protects a
+          // subsequent manual lock of exactly the same cell.
+          const remaining = { ...request.guardedCells };
           const cell = lock.cellLock;
-          const cleared = cell && (cell.rat === "LTE" ? left.lteCell : left.nrCell)?.locked === false;
+          if (cell) remaining[cell.rat] = cell;
+          if (current.lteCell?.locked && left.lteCell?.locked === false) delete remaining.LTE;
+          if (current.nrCell?.locked && left.nrCell?.locked === false) delete remaining.NR;
+          const next = cell && remaining[cell.rat] ? cell : remaining.LTE ?? remaining.NR ?? null;
           request.partlyUndone?.({
             ...lock, ...configuredBands(write.check),
             lteBands: left.lteBands ?? lock.lteBands,
             nrBands: left.nrBands === "all" ? [] : left.nrBands ?? lock.nrBands,
-            ...(cleared ? { cellLock: null, mode: "band_lock" as const } : {}),
-          });
+            mode: next ? "cell_lock" : "band_lock",
+            cellLock: next,
+          }, remaining);
         }
         throw error;
       }
