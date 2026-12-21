@@ -969,6 +969,30 @@ describe("maintenance of an encrypted history index", () => {
     }
   });
 
+  it("does not publish an empty index after reboot when prior parts lost their index", async () => {
+    const f = history();
+    try {
+      await f.add(23);
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1 });
+      const good = backupDataDir(f.config, { keep: 1, now: () => 10_000 });
+      const parts = f.files().map(file => [file, fs.readFileSync(file)] as const);
+      fs.rmSync(f.filePath);
+      const store = f.open();
+      const ring = new TimeSeriesRingBuffer();
+      assert.throws(() => store.restoreSeries(ring, null), /missing history index/i);
+      await assert.rejects(store.saveSeries(ring), /history/i);
+      assert.equal(fs.existsSync(f.filePath), false);
+      assert.throws(() => backupDataDir(f.config, { keep: 1, now: () => 20_000 }), /missing history index/i);
+      assert.equal(fs.existsSync(good.dir), true);
+      for (const [file, bytes] of parts) assert.deepEqual(fs.readFileSync(file), bytes);
+      assert.ok((await runDoctor(f.config, { notices: [] })).some(c => c.level === "error" && /missing history index/i.test(c.label)));
+      restoreDataDir(f.config, good.dir);
+      store.restoreSeries(ring, null);
+      await store.saveSeries(ring);
+      assert.equal(f.open().load()?.fineSlots[0]?.dl.max, 23);
+    } finally { f.cleanup(); }
+  });
+
   it("warns about orphaned parts and preserves the last index without touching them", async () => {
     const f = history();
     try {

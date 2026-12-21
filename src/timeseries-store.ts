@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat, reportStorageWriteFailure } from "./encrypted-file.ts";
+import path from "node:path";
+import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat, quarantinedSince, reportStorageWriteFailure } from "./encrypted-file.ts";
 import { validPeriod } from "./history-validation.ts";
 import { JOURNAL_SHARD, JOURNAL_LIMIT, periodKey, type JournalBlock, type JournalTier, type HistoryDay } from "./history-period.ts";
 import { HISTORY_SHARD, HISTORY_STEP, HISTORY_TIERS, historyLimits, historyStart, readHistoryPolicy, type HistoryPolicy, type HistoryCategory, type HistoryTier } from "./history-retention.ts";
@@ -72,6 +73,18 @@ export function partPath(index: string, id: string): string {
 export function isHistoryPart(index: string, file: string): boolean {
   const prefix = `${index}.part-`;
   return file.startsWith(prefix) && validId(file.slice(prefix.length));
+}
+
+/** These names are evidence of an earlier history, never a substitute for its
+ * encrypted index. Do not copy, decrypt or remove an unreferenced part. */
+export function hasHistoryParts(index: string): boolean {
+  const name = path.basename(index);
+  try {
+    return fs.readdirSync(path.dirname(index)).some(f => isHistoryPart(name, f));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
 }
 
 /** The encrypted index, never a path from the backup, decides which immutable parts it owns. */
@@ -187,6 +200,12 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
   load(): SerializedTimeSeriesSnapshot | null {
     this.#blocked = true;
     const doc = this.#cipher.readJsonFileOrQuarantine<LegacyFile & Partial<HistoryIndex>>(this.filePath);
+    // A restart must not hide a lost index (or its retention settings) by
+    // publishing an empty replacement. A quarantined index already has its
+    // own recovery path and keeps backup pruning blocked until resolved.
+    if (doc === null && hasHistoryParts(this.filePath) && !quarantinedSince(this.filePath, 0).length) {
+      throw new Error("Missing history index with parts still on disk. Keep the parts and restore a complete backup with cpe-dash restore.");
+    }
     assertKnownDataFormat(this.filePath, doc?.format, TIMESERIES_FORMAT);
     let series: SerializedTimeSeriesSnapshot | null = null;
     this.#parts = [];

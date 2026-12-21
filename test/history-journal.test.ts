@@ -692,6 +692,58 @@ describe("calendar history from observed samples", () => {
     assert.doesNotMatch(JSON.stringify(day), /Example desk|02:00:5E|B1@300/);
   });
 
+  it("keeps a running outage, throughput, topology and heartbeat across unrelated retention edits", () => {
+    const ring = new TimeSeriesRingBuffer();
+    const j = ring.journal;
+    for (const ms of [0, 5_000, 10_000, 15_000, 20_000]) {
+      const row = measured(T + ms, BigInt(ms), 0n);
+      row.device.connectionStatus = !ms || ms === 20_000 ? "901" : "902";
+      j.telemetry(row);
+      j.tick(T + ms);
+      j.topology(hosts(T + ms, [desk]));
+      if (ms === 5000 || ms === 10_000) {
+        const policy = ring.policy;
+        if (ms === 5000) policy.fineHours = 12;
+        else policy.categories.messages = false;
+        ring.configure(policy, T + ms);
+      }
+    }
+    const day = j.days(T + 20_000)[0]!;
+    assert.deepEqual(day.outages, [{ at: T + 5000, durationMs: 15_000, complete: true }]);
+    assert.deepEqual([day.connection?.onlineMs, day.connection?.offlineMs], [5000, 15_000]);
+    for (const value of [day.traffic?.bytes, day.traffic?.measuredMs, day.router?.observedMs, day.signal?.modeMs?.LTE,
+      day.clients?.[0]?.onlineMs, day.service?.upMs]) assert.equal(value, 20_000);
+  });
+
+  it("breaks just the disabled streams, even if they are re-enabled before the next poll", () => {
+    for (const withPoll of [true, false]) {
+      const ring = new TimeSeriesRingBuffer();
+      const j = ring.journal;
+      const observe = (ms: number) => {
+        const row = measured(T + ms, BigInt(ms), 0n);
+        if (ms >= 15_000) row.device.connectionStatus = "902";
+        j.telemetry(row);
+        j.tick(T + ms);
+        j.topology(hosts(T + ms, [desk]));
+      };
+      observe(0);
+      observe(5000);
+      const old = ring.policy, off = ring.policy;
+      Object.assign(off.categories, { connection: false, devices: false, traffic: false, service: false, router: false, cells: false });
+      ring.configure(off, T + 6000);
+      if (withPoll) observe(10_000);
+      ring.configure(old, T + 12_000);
+      observe(15_000);
+      observe(20_000);
+      const day = j.days(T + 20_000)[0]!;
+      assert.equal(day.signal?.modeMs?.LTE, 20_000);
+      assert.equal(day.connection?.drops, undefined);
+      assert.deepEqual([day.connection?.onlineMs, day.connection?.offlineMs], [5000, 5000]);
+      for (const value of [day.traffic?.bytes, day.traffic?.measuredMs, day.router?.observedMs, day.service?.upMs,
+        day.clients?.[0]?.onlineMs, day.cells?.combinations[0]?.ms]) assert.equal(value, 10_000);
+    }
+  });
+
   it("separates uptime from WAN connectivity and keeps an ongoing outage incomplete across missing polls", () => {
     const { journal } = new TimeSeriesRingBuffer();
     for (const ms of [0, 5_000, 10_000, HOUR, HOUR + 5_000]) {

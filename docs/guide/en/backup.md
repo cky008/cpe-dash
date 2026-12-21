@@ -47,7 +47,7 @@ If a file is busy, the new policy can take effect while old encrypted files stil
 
 A backup stores all files in one directory. Choose distinct file names even for stores configured in different directories. The names `manifest.json` and the history part names are reserved. Backup and restore stop before replacing files when names clash. If there are no stores, `--keep` leaves earlier backups intact.
 
-If the history index is missing while its directory still contains history parts, `doctor` reports the missing index and `backup --keep` stops before pruning older backups. Keep the parts and restore a complete backup. A backup without `--keep` can still save the other stores.
+If the history index is missing while its directory still contains history parts, FengSui stops at startup to avoid replacing the missing index and retention settings. `doctor` reports the problem and `backup --keep` preserves older backups. Keep the parts and restore a complete backup. If the very first save was interrupted and there is no backup, move the parts together to a separate protected directory before starting fresh. A backup without `--keep` can still save the other stores.
 
 After a failed decryption, FengSui sets the affected file aside as `*.unreadable-<time>`. While such copies remain beside the stores, `backup --keep` stops before pruning, even if the daemon has created fresh files. Run `doctor` and check recovery with the original key. Keep any unresolved copies and history parts together in a separate, protected directory. A backup without `--keep` copies only the active files and their referenced parts.
 

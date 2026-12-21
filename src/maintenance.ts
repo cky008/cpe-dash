@@ -8,7 +8,7 @@ import { gzipTimeSeries } from "./timeseries-gzip.ts";
 import { type SerializedTimeSeriesSnapshot, validLegacySeries } from "./timeseries.ts";
 import { historyLimits } from "./history-retention.ts";
 import { YEAR_ARCHIVE_VERSION, verifyYearArchive } from "./year-archive.ts";
-import { type HistoryPart, HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
+import { type HistoryPart, HISTORY_PART_VERSION, TIMESERIES_FORMAT, hasHistoryParts, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
@@ -94,18 +94,6 @@ function checkSingleHistory(data: unknown): void {
     if (legacy.format === 1 && validLegacySeries(snapshot)) return;
   } catch { /* Report only the kind of store. */ }
   throw new Error("Invalid single-file history in backup or data directory");
-}
-
-/** These names are evidence of an earlier history, never a substitute for its
- * encrypted index. Do not copy, decrypt or remove an unreferenced part. */
-function hasHistoryParts(index: string): boolean {
-  const name = path.basename(index);
-  try {
-    return fs.readdirSync(path.dirname(index)).some(f => isHistoryPart(name, f));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
 }
 
 function quarantinedCopies(filePath: string, strict = false): string[] {

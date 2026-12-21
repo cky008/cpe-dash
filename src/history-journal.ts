@@ -25,6 +25,7 @@ interface Previous {
   offset: number;
   day: string;
   uptime: number | null;
+  observeRouter: boolean;
   traffic: TrafficMeasurement | null;
   cycle: string | null;
   connected: boolean | null;
@@ -46,6 +47,7 @@ export class HistoryJournal {
   readonly #blocks: Record<JournalTier, Map<number, JournalBlock>> = { usageHour: new Map(), usageDay: new Map() };
   #last: Previous | null = null;
   #lastUptime: number | null = null;
+  #connectionUptime: number | null = null;
   #outage: { at: number; durationMs: number; complete: boolean } | null = null;
   #lastHosts: { at: number; offset: number; known: Map<string, ClientDay> } | null = null;
   // Transient only. A replacement of the same model can otherwise join two independent counters.
@@ -90,6 +92,7 @@ export class HistoryJournal {
     this.#slot = null;
     this.#last = null;
     this.#lastUptime = null;
+    this.#connectionUptime = null;
     this.#outage = null;
     this.#lastHosts = null;
   }
@@ -241,9 +244,27 @@ export class HistoryJournal {
 
   configure(policy: HistoryPolicy, now: number, forget: readonly HistoryCategory[]): void {
     this.#prune(now, policy, forget);
+    // A longer retention window or an unrelated switch does not interrupt
+    // observations. Break only the streams whose samples stopped or were erased.
+    const changed = (key: HistoryCategory) => policy.categories[key] !== this.#policy.categories[key] || forget.includes(key);
+    if (changed("service")) this.#tick = 0;
+    if (changed("devices")) this.#lastHosts = null;
+    if (changed("connection")) {
+      this.#outage = null;
+      this.#connectionUptime = null;
+    }
+    const last = this.#last;
+    if (last) {
+      if (changed("traffic")) { last.traffic = null; last.cycle = null; }
+      if (changed("connection")) {
+        last.connected = last.roaming = null;
+        last.v4 = last.v6 = last.operator = "";
+      }
+      if (changed("signal")) { last.mode = null; last.carriers = 0; }
+      if (changed("cells")) last.cells = null;
+      if (changed("router")) last.observeRouter = false;
+    }
     this.#policy = policy;
-    this.#resetSamples();
-    this.#tick = 0;
   }
 
   blocks(now: number): JournalBlock[] {
@@ -391,9 +412,9 @@ export class HistoryJournal {
     const cycle = m ? cycleReading(s, m) : null;
     const status = s.device.connectionStatus;
     const now: Previous = {
-      at, offset: offsetAt(at), day: calendarDate(new Date(at)), uptime: uptimeOf(s), traffic: m, cycle: cycle?.start ?? null,
-      connected: status === "901" ? true : status === "902" ? false : null,
-      roaming: s.status?.roaming?.active ?? null,
+      at, offset: offsetAt(at), day: calendarDate(new Date(at)), uptime: uptimeOf(s), observeRouter: c.router, traffic: m, cycle: cycle?.start ?? null,
+      connected: !c.connection ? null : status === "901" ? true : status === "902" ? false : null,
+      roaming: c.connection ? s.status?.roaming?.active ?? null : null,
       operator: c.connection ? s.rf.plmnNumeric || s.rf.operatorName : "",
       v4: c.connection ? s.device.wanIpv4 : "", v6: c.connection ? s.device.wanIpv6 : "",
       mode: c.signal ? measuredMode(s.rf) : null, carriers: c.signal ? s.rf.caComponentCount : 0,
@@ -404,7 +425,11 @@ export class HistoryJournal {
     this.#last = now;
     // A missing reading is a gap in the report, not a fresh counter baseline.
     const reboot = uptimeRestarted(this.#lastUptime, now.uptime);
-    if (now.uptime !== null) this.#lastUptime = now.uptime;
+    const recordedReboot = uptimeRestarted(this.#connectionUptime, now.uptime);
+    if (now.uptime !== null) {
+      this.#lastUptime = now.uptime;
+      if (c.connection) this.#connectionUptime = now.uptime;
+    }
     const current = this.#pair(at);
     const day = current[1];
     if (cycle) {
@@ -454,7 +479,7 @@ export class HistoryJournal {
       if (c.connection && (now.connected !== null || now.uptime !== null || now.operator || now.roaming !== null || now.v4 || now.v6)) {
         const conn = r.connection ??= {};
         if (now.connected !== null) conn.statusReads = (conn.statusReads ?? 0) + 1;
-        if (reboot) conn.reboots = (conn.reboots ?? 0) + 1;
+        if (recordedReboot) conn.reboots = (conn.reboots ?? 0) + 1;
         if (prev?.connected && now.connected === false) conn.drops = (conn.drops ?? 0) + 1;
         if (prev && ((prev.v4 && now.v4 && prev.v4 !== now.v4) || (prev.v6 && now.v6 && prev.v6 !== now.v6))) conn.ipChanges = (conn.ipChanges ?? 0) + 1;
         if (prev?.operator && now.operator && prev.operator !== now.operator) conn.operatorChanges = (conn.operatorChanges ?? 0) + 1;
@@ -514,7 +539,7 @@ export class HistoryJournal {
     if (prev && !reboot) intervals(prev.at, at, (t, elapsed) => {
       const pair = this.#pair(t);
       for (const r of pair) {
-        if (c.router) {
+        if (c.router && prev.observeRouter) {
           const router = r.router ??= {};
           router.observedMs = (router.observedMs ?? 0) + elapsed;
         }
