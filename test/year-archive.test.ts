@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { StorageCipher, DataFormatTooNewError } from "../src/encrypted-file.ts";
+import { YearArchive } from "../src/year-archive.ts";
+import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
+import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { tempDir } from "./helpers/temp-dir.ts";
+
+function fixture(demo = false) {
+  const filePath = path.join(tempDir("test-reports-"), "year-reports.json");
+  const cipher = new StorageCipher("report-fixture-key");
+  const open = (key = cipher) => new YearArchive({ filePath, cipher: key, demo, compression: demo ? null : gzipTimeSeries });
+  const archive = open();
+  archive.load();
+  const timeseries = new TimeSeriesRingBuffer({ demo });
+  const now = new Date(2026, 9, 20, 12).getTime();
+  const snapshot = driverTelemetrySnapshot({
+    model: "test", softwareVersion: null, hardwareVersion: null, mode: "LTE", lte: null, nr: null, carriers: [],
+    operatorName: "Example", plmn: null, signalBars: 4, wan: { ipv4: "192.0.2.9", ipv6: null, connected: true, uptimeSec: 105 },
+    temperatureC: null, temperatures: [],
+    traffic: { downloadBytesPerSec: 1000, uploadBytesPerSec: null, totalDownloadBytes: 123456789123456789n, totalUploadBytes: null,
+      sessionDownloadBytes: null, sessionUploadBytes: null, sessionSeconds: null,
+      monthDownloadBytes: null, monthUploadBytes: null, monthTotalBytes: 1234n, monthSeconds: null },
+  }, now);
+  const monitor = { timeseries, getCachedTelemetry: () => snapshot };
+  timeseries.journal.topology({ hosts: [{ active: true, displayName: "Example desk", macAddress: "02:00:5E:10:00:01", medium: "LAN_1000M" }],
+    capturedAtMs: now } as Parameters<typeof timeseries.journal.topology>[0]);
+  return { filePath, cipher, open, archive, monitor, timeseries, now };
+}
+
+describe("frozen local year reports", () => {
+  for (const demo of [false, true]) it(`saves distinct, encrypted snapshots and deletes only the selected report (demo=${demo})`, async () => {
+    const { filePath, archive, timeseries, open, now, monitor } = fixture(demo);
+    assert.deepEqual(archive.list(), []);
+    timeseries.journal.event("received", now, 3);
+    const first = await archive.capture(monitor, now);
+    assert.equal(first.year, 2026);
+    assert.match(first.id, /^[a-f0-9]{32}$/);
+    const old = archive.get(first.id)!;
+    assert.equal(old.messages?.received, 3);
+    assert.equal(old.traffic?.current?.cycle?.bytes, "1234");
+    assert.equal(old.traffic?.current?.totalDown, "123456789123456789");
+    assert.equal(old.traffic?.current?.totalUp, null);
+    assert.equal(old.traffic?.total.bytes, null);
+    assert.equal(old.devices?.top[0]?.name, "Example desk");
+    assert.doesNotMatch(JSON.stringify(old), /192\.0\.2|00:5E/i);
+    assert.doesNotMatch(fs.readFileSync(filePath, "utf8"), /Example desk|"year":|generatedAtMs|traffic|123456789/);
+    assert.equal(fs.statSync(filePath).mode & 0o777, 0o600);
+    old.devices!.top[0]!.name = "Edited";
+    const policy = timeseries.policy;
+    policy.categories.messages = false;
+    policy.categories.devices = false;
+    timeseries.configure(policy, now, ["devices", "messages"]);
+    const second = await archive.capture(monitor, now + 100);
+    assert.notEqual(first.id, second.id);
+    const next = open();
+    next.load();
+    assert.deepEqual(next.list(), [second, first]);
+    assert.equal(next.get(first.id)?.devices?.top[0]?.name, "Example desk");
+    assert.equal(next.get(second.id)?.messages, null);
+    assert.equal(next.get(second.id)?.devices, null);
+    assert.equal(await next.delete(second.id), true);
+    assert.equal(await next.delete(second.id), false);
+    assert.equal(next.get(second.id), null);
+    const after = open();
+    after.load();
+    assert.deepEqual(after.list(), [first]);
+    assert.equal(after.get(first.id)?.messages?.received, 3);
+  });
+
+  it("serializes concurrent edits, keeps a limit without evicting reports and re-encrypts on rotation", async () => {
+    const { archive, monitor, now, open, filePath, cipher } = fixture(true);
+    const refs = await Promise.all(Array.from({ length: archive.limit }, () => archive.capture(monitor, now)));
+    assert.equal(new Set(refs.map(r => r.id)).size, archive.limit);
+    await assert.rejects(archive.capture(monitor, now), /full/i);
+    const id = refs[0]!.id;
+    const nextCipher = new StorageCipher("replacement-key");
+    await Promise.all([archive.delete(id), archive.rotateEncryptionKey(nextCipher), archive.capture(monitor, now + 10)]);
+    const after = open(nextCipher);
+    after.load();
+    assert.equal(after.list().length, after.limit);
+    assert.equal(after.get(id), null);
+    assert.ok(after.get(refs[1]!.id));
+    assert.throws(() => cipher.readJsonFile(filePath));
+  });
+
+  it("leaves all published snapshots intact when an edit fails, and refuses unreadable or newer formats", async () => {
+    const { archive, monitor, now, open, filePath, cipher } = fixture();
+    const ref = await archive.capture(monitor, now);
+    fs.renameSync(filePath, filePath + ".old");
+    fs.mkdirSync(filePath);
+    await assert.rejects(archive.delete(ref.id));
+    await assert.rejects(archive.capture(monitor, now));
+    assert.deepEqual(archive.list(), [ref]);
+    fs.rmdirSync(filePath);
+    cipher.writeJsonFile(filePath, { version: 2, entries: [] });
+    assert.throws(() => open().load(), DataFormatTooNewError);
+    cipher.writeJsonFile(filePath, { version: 1, entries: [{ ...ref, gzip: "bad" }] });
+    assert.throws(() => open().load(), /report/i);
+  });
+});

@@ -9,6 +9,7 @@ import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "./core.ts"
 import type { CpeControlService } from "./cpe-controls.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { StorageCipher, onStorageWriteFailure, quarantinedSince } from "./encrypted-file.ts";
+import { YearArchive } from "./year-archive.ts";
 import { FengSuiApi } from "./http-api.ts";
 import { t } from "./i18n.ts";
 import { type NotificationChannel, NotificationHub } from "./notify/hub.ts";
@@ -47,7 +48,7 @@ export function sessionHoldBudgetMs(config: Pick<AppConfig, "smsSendStatusTimeou
 
 /** Every store of the data directory (encrypted under DATA_ENCRYPTION_KEY). */
 export function storeFiles(config: AppConfig): string[] {
-  return [config.stateFile, config.smsFile, config.contactsFile, config.telegramStateFile, config.settingsFile, config.auditFile, config.timeseriesFile];
+  return [config.stateFile, config.smsFile, config.contactsFile, config.telegramStateFile, config.settingsFile, config.auditFile, config.timeseriesFile, config.yearReportsFile];
 }
 
 export interface ServicesOptions {
@@ -137,6 +138,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   });
 
   const cipher = new StorageCipher(config.dataEncryptionKey);
+  const reports = new YearArchive({ filePath: config.yearReportsFile, cipher, demo: options.demo, compression: options.timeseriesCompression ?? null });
+  reports.load();
   const timeseriesStore = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, demo: options.demo, compression: options.timeseriesCompression ?? null });
   // First start with this store: carry the .env setup over once; the console is authoritative after
   const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher, ...(options.scryptCost ? { scryptCost: options.scryptCost } : {}) });
@@ -169,6 +172,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       : null;
 
   const core = createFengSuiCore({
+    reports,
     // No connection saved yet: the address of .env and no password, so nothing logs in until the console's setup
     connection: {
       cpeUrl: connection?.url ?? config.cpeUrl,
@@ -502,7 +506,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       settings.rotateEncryptionKey(nextCipher);
       audit.rotateEncryptionKey(nextCipher);
       timeseriesStore.rotateEncryptionKey(nextCipher);
-      rekeyed.push(settings.flush(), audit.flush(), monitor.flushTimeseries());
+      rekeyed.push(settings.flush(), audit.flush(), monitor.flushTimeseries(), reports.rotateEncryptionKey(nextCipher));
       await Promise.allSettled(rekeyed);
     },
     start(): void {
@@ -569,6 +573,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       await step(() => transportClosed);
       await step(() => telegramState?.flush());
       await step(() => settings.flush());
+      await step(() => reports.drain());
       await step(() => audit.flush());
       stopWriteFailureReports?.();
       stopWriteFailureReports = null;

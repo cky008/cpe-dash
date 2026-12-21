@@ -1,0 +1,102 @@
+import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
+import { type CycleReading, type HistoryDay, type HistoryPeriod, type PeriodTraffic, cycleReading } from "./history-period.ts";
+import { measuredTraffic } from "./traffic-measurements.ts";
+import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
+
+export type Usage = Pick<PeriodTraffic, "bytes" | "down" | "up" | "measuredMs">;
+export type HourUsage = Usage & { hour: number; at: number; meanBps: number | null };
+export type DayUsage = Usage & { date: string; hours: HourUsage[] };
+const empty = (): Usage => ({ bytes: null, down: null, up: null, measuredMs: 0 });
+
+function accumulate(into: Usage, source: Usage): void {
+  for (const key of ["bytes", "down", "up"] as const) {
+    if (source[key] !== null) into[key] = (into[key] ?? 0) + source[key];
+  }
+  into.measuredMs += source.measuredMs;
+}
+
+/** The last observed counters are context only. Their starting point can precede January 1. */
+function counters(snapshot: GlobalTelemetrySnapshot | null) {
+  const m = snapshot && measuredTraffic(snapshot.traffic);
+  if (!snapshot || !m) return null;
+  const totalDown = m.totalDownloadBytes?.toString() ?? null;
+  const totalUp = m.totalUploadBytes?.toString() ?? null;
+  const cycle = cycleReading(snapshot, m);
+  if (!cycle && totalDown === null && totalUp === null) return null;
+  return { at: snapshot.capturedAtMs, totalDown, totalUp, cycle };
+}
+
+function usageByDay(records: HistoryDay[], hours: HistoryPeriod[]) {
+  const all = new Map<string, DayUsage>();
+  function daily(date: string): DayUsage {
+    const existing = all.get(date);
+    if (existing) return existing;
+    const day = { ...empty(), date, hours: [] };
+    all.set(date, day);
+    return day;
+  }
+  for (const d of records) if (d.traffic) accumulate(daily(d.date), d.traffic);
+  for (const h of hours) if (h.traffic) {
+    const value = empty();
+    accumulate(value, h.traffic);
+    const rate = h.traffic.dl;
+    daily(h.date).hours.push({ ...value, hour: h.hour, at: h.epochMs, meanBps: rate?.count ? rate.sum / rate.count : null });
+  }
+  return [...all.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: number, snapshot: GlobalTelemetrySnapshot | null, signal: boolean) {
+  const current = counters(snapshot);
+  const days = usageByDay(records, hours);
+  const cycles = new Map<string | null, CycleReading>();
+  for (const day of records) for (const c of day.cycles ?? []) {
+    if (c.at > now) continue;
+    const old = cycles.get(c.start);
+    if (!old || old.at < c.at) cycles.set(c.start, { ...c });
+  }
+  if (!days.length && !cycles.size && !current) return null;
+
+  const months = Array.from({ length: new Date(now).getMonth() + 1 }, (_, i) => ({ month: i + 1, ...empty() }));
+  const total = empty(), weekday = empty(), weekend = empty();
+  const heatmap = Array.from({ length: 7 }, () => Array<number | null>(24).fill(null));
+  const byTime = Array.from({ length: 24 }, (_, hour) => ({ hour, bytes: 0, days: 0 }));
+  for (const day of days) {
+    const month = months[Number(day.date.slice(5, 7)) - 1];
+    if (!month) continue;
+    // Calendar dates are already local. Use UTC solely to find their weekday without a zone shift.
+    const index = (new Date(day.date).getUTCDay() + 6) % 7;
+    const row = heatmap[index]!;
+    accumulate(index >= 5 ? weekend : weekday, day);
+    accumulate(month, day);
+    accumulate(total, day);
+    const seen = new Set<number>();
+    for (const h of day.hours) {
+      if (h.bytes === null) continue;
+      row[h.hour] = (row[h.hour] ?? 0) + h.bytes;
+      const slot = byTime[h.hour]!;
+      if (h.bytes > 0 && !seen.has(h.hour)) {
+        seen.add(h.hour);
+        slot.days++;
+      }
+      slot.bytes += h.bytes;
+    }
+  }
+
+  // Hours explain a day but do not get added on top of it. Counts can cover less time than the daily tier.
+  const hourly = days.flatMap(d => d.hours);
+  const busiest = maximum(days, d => d.bytes);
+  const popular = byTime.filter(t => t.days > 0).sort((a, b) => b.days - a.days || b.bytes - a.bytes);
+  const modes = signal ? sumKeys(MODES, records.map(r => r.traffic?.byRat)) : {};
+  return {
+    total, months, days, heatmap, weekday, weekend, current,
+    byRat: Object.keys(modes).length ? modes : null,
+    cycles: [...cycles.values()].sort((a, b) => a.at - b.at),
+    busiestDay: busiest ? { date: busiest.date, bytes: busiest.bytes } : null,
+    busiestHour: maximum(hourly, h => h.bytes),
+    fastestHour: maximum(hourly, h => h.meanBps),
+    favoriteHour: popular[0] ?? null,
+    resets: records.reduce((n, d) => n + (d.traffic?.resets ?? 0), 0),
+    dl: combine(records.map(d => d.traffic?.dl)),
+    ul: combine(records.map(d => d.traffic?.ul)),
+  };
+}

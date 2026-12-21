@@ -8,6 +8,7 @@ import { loadConfig } from "../src/config.ts";
 import { ConsoleSettings } from "../src/console-settings.ts";
 import { PlaintextStoreError, StorageCipher, quarantinedSince } from "../src/encrypted-file.ts";
 import { DataDirectoryBusyError, MANY_BACKUPS, OLD_COPY_MS, backupDataDir, formatDoctorReport, inspectDataFiles, listBackups, pruneBackups, rekeyDataDir, replaceFile, restoreDataDir, runDoctor } from "../src/maintenance.ts";
+import { YearArchive } from "../src/year-archive.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { EncryptedTimeSeriesStore, historyParts, partPath } from "../src/timeseries-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
@@ -302,13 +303,14 @@ describe("cpe-dash rekey", () => {
         { name: "telegram.json", action: "already-current" },
         { name: "settings.json", action: "missing" },
         { name: "audit.json", action: "missing" },
+        { name: "year-reports.json", action: "missing" },
         { name: "timeseries.json", action: "missing" },
       ]);
       assert.deepEqual(newCipher.readJsonFile<{ messages: unknown[] }>(fx.files.sms)?.messages, [{ uid: "u1" }]);
       assert.equal((newCipher.readJsonFile<{ contacts: unknown[] }>(fx.files.contacts)?.contacts ?? []).length, 1);
       assert.ok(fs.existsSync(`${fx.files.contacts}.replaced-77`), "the store that started afresh is kept");
       assert.ok(fs.existsSync(`${fx.files.contacts}.recovered-77`));
-      assert.deepEqual(inspectDataFiles(fx.config).map((f) => f.status), ["undecryptable", "ok", "ok", "ok", "missing", "missing", "missing"]);
+      assert.deepEqual(inspectDataFiles(fx.config).map((f) => f.status), ["undecryptable", "ok", "ok", "ok", "missing", "missing", "missing", "missing"]);
     } finally {
       fx.cleanup();
     }
@@ -543,6 +545,29 @@ describe("maintenance of an encrypted history index", () => {
     };
     return { ...fx, add, open, files, cipher, filePath };
   }
+
+  it("backs up the year archive separately and checks its version before restoring or rekeying", async () => {
+    const f = history();
+    const target = history();
+    try {
+      const archive = new YearArchive({ filePath: f.config.yearReportsFile, cipher: f.cipher, compression: gzipTimeSeries });
+      archive.load();
+      const timeseries = new TimeSeriesRingBuffer();
+      timeseries.journal.event("reads", Date.now());
+      const ref = await archive.capture({ timeseries, getCachedTelemetry: () => null });
+      const { dir, manifest } = backupDataDir(f.config);
+      assert.deepEqual(manifest.files.map(e => e.name), ["year-reports.json"]);
+      assert.deepEqual(restoreDataDir(target.config, dir).restored, ["year-reports.json"]);
+      const next = { ...target.config, dataEncryptionKey: "next_key" };
+      assert.equal(rekeyDataDir(next, f.config.dataEncryptionKey).find(r => r.name === "year-reports.json")?.action, "rekeyed");
+      const restored = new YearArchive({ filePath: target.config.yearReportsFile, cipher: new StorageCipher(next.dataEncryptionKey), compression: gzipTimeSeries });
+      restored.load();
+      assert.equal(restored.get(ref.id)?.service?.reads, 1);
+      f.cipher.writeJsonFile(f.config.yearReportsFile, { version: 2, entries: [] });
+      const future = backupDataDir(f.config, { now: () => Date.now() + 2000 });
+      assert.throws(() => restoreDataDir(target.config, future.dir), /newer|format/i);
+    } finally { f.cleanup(); target.cleanup(); }
+  });
 
   it("backs up just the indexed parts and restores them in a clean directory, with the index last", async () => {
     const f = history();

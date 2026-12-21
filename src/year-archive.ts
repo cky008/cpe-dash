@@ -1,0 +1,140 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
+import { CpeControlValidationError } from "./control-error.ts";
+import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
+import { HISTORY_CATEGORIES } from "./history-retention.ts";
+import type { TimeSeriesRingBuffer } from "./timeseries.ts";
+import type { TimeSeriesCompression } from "./timeseries-store.ts";
+import { type YearReport, buildYearReport } from "./year-report.ts";
+
+export const YEAR_ARCHIVE_VERSION = 1;
+const MAX_DOCUMENT = 32 * 1024 * 1024;
+const MAX_REPORT = 3 * 1024 * 1024;
+export interface ReportRef { id: string; year: number; generatedAtMs: number }
+type StoredReport = ReportRef & ({ gzip: string } | { text: string });
+type ReportSource = { timeseries: TimeSeriesRingBuffer; getCachedTelemetry(): GlobalTelemetrySnapshot | null };
+interface Document { version: number; entries: StoredReport[] }
+
+function since(filePath: string): number | null {
+  try {
+    const start = fs.statSync(path.dirname(filePath)).birthtimeMs;
+    return start > 0 ? Math.floor(start) : null;
+  } catch { return null; }
+}
+
+const full = () => new CpeControlValidationError("The year report archive is full. Delete an old report before saving another.");
+const damaged = () => new Error("Cannot read the year report archive. Check the encrypted file or restore a backup.");
+
+/** Separate from rolling retention. Only a deliberate save, deletion or rekey writes this file.
+ * Keep just the packed representations in memory. A reader always gets its own fresh result. */
+export class YearArchive {
+  readonly limit: number;
+  readonly #file: string;
+  readonly #writer: AtomicFileWriter;
+  readonly #compression: TimeSeriesCompression | null;
+  #cipher: StorageCipher;
+  #entries: StoredReport[] = [];
+  #saving: Promise<void> = Promise.resolve();
+  #ready = false;
+
+  constructor(options: { filePath: string; cipher: StorageCipher; demo?: boolean; compression?: TimeSeriesCompression | null }) {
+    this.#file = options.filePath;
+    this.#cipher = options.cipher;
+    this.#writer = new AtomicFileWriter(this.#file);
+    this.#compression = options.compression ?? null;
+    this.limit = options.demo ? 5 : 48;
+  }
+
+  load(): void {
+    this.#ready = false;
+    if (fs.existsSync(this.#file) && fs.statSync(this.#file).size > MAX_DOCUMENT) throw damaged();
+    const document = this.#cipher.readJsonFileOrQuarantine<Document>(this.#file);
+    assertKnownDataFormat(this.#file, document?.version, YEAR_ARCHIVE_VERSION);
+    if (document) {
+      if (document.version !== YEAR_ARCHIVE_VERSION || !Array.isArray(document.entries) || document.entries.length > this.limit) throw damaged();
+      const ids = new Set<string>();
+      for (const entry of document.entries) {
+        if (!entry || !/^[0-9a-f]{32}$/.test(entry.id) || ids.has(entry.id)) throw damaged();
+        ids.add(entry.id);
+        this.#decode(entry);
+      }
+    }
+    this.#entries = document?.entries ?? [];
+    this.#ready = true;
+  }
+
+  #decode(entry: StoredReport): YearReport {
+    try {
+      const text = "text" in entry ? entry.text : this.#compression?.decompress(entry.gzip, MAX_REPORT);
+      if (!text || Buffer.byteLength(text) > MAX_REPORT) throw damaged();
+      const data = JSON.parse(text) as YearReport;
+      if (data.generatedAtMs !== entry.generatedAtMs || !Number.isSafeInteger(data.generatedAtMs) ||
+        data.year !== entry.year || !Number.isSafeInteger(data.year) || data.through.slice(0, 4) !== String(data.year) ||
+        HISTORY_CATEGORIES.some(k => typeof data.enabled[k] !== "boolean" || (!data.enabled[k] && data[k] !== null))) throw damaged();
+      return data;
+    } catch { throw damaged(); }
+  }
+
+  list(): ReportRef[] {
+    return this.#entries.map(({ id, year, generatedAtMs }) => ({ id, year, generatedAtMs }));
+  }
+
+  get(id: string): YearReport | null {
+    const entry = this.#entries.find(v => v.id === id);
+    return entry ? this.#decode(entry) : null;
+  }
+
+  #queue<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.#saving.then(() => {
+      if (!this.#ready) throw damaged();
+      return run();
+    });
+    this.#saving = next.then(() => undefined, () => undefined);
+    return next;
+  }
+
+  async #publish(entries: StoredReport[]): Promise<void> {
+    const body = this.#cipher.serializeJson({ version: YEAR_ARCHIVE_VERSION, entries } satisfies Document);
+    if (Buffer.byteLength(body) > MAX_DOCUMENT) throw full();
+    await this.#writer.write(() => body);
+    this.#entries = entries;
+  }
+
+  capture(source: ReportSource, at?: number): Promise<ReportRef> {
+    return this.#queue(async () => {
+      if (this.#entries.length >= this.limit) throw full();
+      const now = at ?? Date.now();
+      const { journal, policy } = source.timeseries;
+      const report = buildYearReport({
+        days: journal.days(now), hours: journal.hours(now), current: source.getCachedTelemetry(),
+        now, policy, since: since(this.#file),
+      });
+      const ref = { id: crypto.randomBytes(16).toString("hex"), year: report.year, generatedAtMs: now };
+      const text = JSON.stringify(report);
+      if (Buffer.byteLength(text) > MAX_REPORT) throw new CpeControlValidationError("This year report is too large to save.");
+      const content = this.#compression ? { gzip: await this.#compression.compress(text) } : { text };
+      await this.#publish([{ ...ref, ...content }, ...this.#entries]);
+      return ref;
+    });
+  }
+
+  delete(id: string): Promise<boolean> {
+    return this.#queue(async () => {
+      const entries = this.#entries.filter(r => r.id !== id);
+      if (entries.length === this.#entries.length) return false;
+      await this.#publish(entries);
+      return true;
+    });
+  }
+
+  rotateEncryptionKey(cipher: StorageCipher): Promise<void> {
+    return this.#queue(async () => {
+      this.#cipher = cipher;
+      if (this.#entries.length || fs.existsSync(this.#file)) await this.#publish(this.#entries);
+    });
+  }
+
+  drain(): Promise<void> { return this.#saving; }
+}

@@ -11,13 +11,13 @@ import { startDemoDaemon } from "./demo-router.ts";
  *
  * The real daemon runs against the in-process demo router (nothing leaves the process), with the public test key
  * below, and makes the writes that fill every store: a band lock, an SMS sync and a sent SMS, a contact, a Telegram
- * bot that sees a chat. Only the encrypted stores are kept; their content is the demo's placeholder data.
+ * bot that sees a chat and a saved year report. Only the encrypted stores are kept; their content is the demo's placeholder data.
  */
 
 /** Opens the fixtures only: they hold placeholder data, and the key is published here on purpose. */
 export const FIXTURE_DATA_KEY = "fengsui-test-fixture-key-not-a-secret";
 
-const STORES = ["state.json", "sms.json", "contacts.json", "telegram.json", "settings.json", "audit.json"] as const;
+const STORES = ["state.json", "sms.json", "contacts.json", "telegram.json", "settings.json", "audit.json", "year-reports.json"] as const;
 
 async function main(outDir: string): Promise<void> {
   if (!outDir) throw new Error("Give the folder to write, such as test/fixtures/data/1.9.7");
@@ -44,6 +44,7 @@ async function main(outDir: string): Promise<void> {
     await call("POST", "/api/sms/send", { phone: "+353830000002", content: "Fixture message", confirm: true });
     await call("POST", "/api/control/band-lock", { lteBands: [3], confirm: true });
     await new Promise((resolve) => setTimeout(resolve, 8000));
+    await daemon.stack.core.reports!.capture(daemon.stack.monitor);
     await daemon.stack.close();
     fs.mkdirSync(outDir, { recursive: true });
     const parts = fs.readdirSync(daemon.dataDir).filter(name => isHistoryPart("timeseries.json", name));

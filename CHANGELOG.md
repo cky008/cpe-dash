@@ -6,6 +6,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ### Added
 
+- Save a local, encrypted year in review from observed traffic, signal, connectivity and device activity. Each report stays as it was when generated. Existing reports survive changes to history retention.
 - Choose how long to keep each level in **Settings → History**. Adjust recording by category, see estimated disk use and review how many records a shorter window or erasure would affect before confirming.
 - Keep observed traffic by hour and day, radio and uptime statistics, connection changes, encrypted device and cell records and local activity counts. FengSui uses existing polls and leaves gaps where a router provides no readings.
 - Edit IP block and allow lists under **Connected devices → LAN & security**. The editor checks for changes made while it was open and protects the host and the requesting device when identified. Support for IPv6 and ranges depends on the router.

@@ -11,6 +11,7 @@ import { TelegramStateStore } from "../src/notify/telegram-bot.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
+import { YearArchive } from "../src/year-archive.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
@@ -38,6 +39,7 @@ describe("data written by every earlier release", () => {
           telegramStateFile: file("telegram.json"),
           settingsFile: file("settings.json"),
           auditFile: file("audit.json"),
+          yearReportsFile: file("year-reports.json"),
           timeseriesFile: file("timeseries.json"),
         };
         // A file added after the release (timeseries.json came after 1.9.6) is simply not there yet
@@ -49,6 +51,10 @@ describe("data written by every earlier release", () => {
 
         // The stores themselves load what the release wrote
         const cipher = new StorageCipher(FIXTURE_DATA_KEY);
+        const reports = new YearArchive({ filePath: config.yearReportsFile, cipher, compression: gzipTimeSeries });
+        reports.load();
+        assert.equal(reports.list().length > 0, written.has("year-reports.json"));
+        if (reports.list().length) assert.ok(reports.get(reports.list()[0]!.id));
         if (written.has("timeseries.json")) {
           const history = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, compression: gzipTimeSeries }).load();
           assert.ok(history?.fineSlots.length, "the release's telemetry history");

@@ -126,6 +126,8 @@ export interface AppConfig {
   auditFile: string;
   /** The time series' own encrypted file (`timeseries.json`), next to STATE_FILE. */
   timeseriesFile: string;
+  /** Encrypted year-in-review snapshots, kept until the owner deletes them. */
+  yearReportsFile: string;
   /** `none` hides SMS tools, `read` exposes read-only tools, `full` adds send / read / delete / contacts. */
   mcpSmsAccess: "none" | "read" | "full";
   /** `known`: MCP may only text contacts or numbers previously messaged; `any`: no recipient restriction. */

@@ -574,6 +574,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     settingsFile: path.join(path.dirname(stateFile), "settings.json"),
     auditFile: path.join(path.dirname(stateFile), "audit.json"),
     timeseriesFile: path.join(path.dirname(stateFile), "timeseries.json"),
+    yearReportsFile: path.join(dataDir, "year-reports.json"),
     mcpSmsAccess: pickEnum(get("MCP_SMS_ACCESS"), ["none", "read", "full"] as const, "read"),
     mcpSmsSendPolicy: pickEnum(get("MCP_SMS_SEND_POLICY"), ["known", "any"] as const, "known"),
     mcpSmsSendLimitPerHour: Math.max(0, parseIntSafe(get("MCP_SMS_SEND_LIMIT_PER_HOUR"), 10)),

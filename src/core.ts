@@ -7,6 +7,7 @@ import { CpeMonitor, type CpeMonitorOptions } from "./cpe-monitor.ts";
 import { MutexSessionScheduler, type MutexSessionSchedulerOptions } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
 import type { TimeSeriesRingBuffer } from "./timeseries.ts";
+import type { YearArchive } from "./year-archive.ts";
 
 /**
  * The CPE-facing core shared by every adapter (REST, SSE, MCP, Telegram, SMS, alerts):
@@ -20,6 +21,7 @@ export interface FengSuiCore {
   readonly scheduler: MutexSessionScheduler;
   readonly monitor: CpeMonitor;
   readonly controls: CpeControlService;
+  readonly reports?: YearArchive;
 }
 
 export interface FengSuiCoreOptions
@@ -27,6 +29,7 @@ export interface FengSuiCoreOptions
     Omit<CpeMonitorOptions, "scheduler" | "stateStore" | "timeseries"> {
   stateStore: EncryptedStateStore;
   timeseries: TimeSeriesRingBuffer;
+  reports?: YearArchive;
 }
 
 export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
@@ -58,7 +61,7 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
   const controls = new CpeControlService({ scheduler, monitor, stateStore });
   // A generic redial or reboot on a model nobody verified is checked by the polls that follow it
   monitor.on("telemetry", (snapshot: GlobalTelemetrySnapshot) => scheduler.notePollForWrites(snapshot));
-  return { stateStore, scheduler, monitor, controls };
+  return { stateStore, scheduler, monitor, controls, reports: options.reports };
 }
 
 /** Stop polling, save the time series, drain the in-flight session (`finally` logout) and flush encrypted state. */

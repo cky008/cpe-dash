@@ -4,6 +4,7 @@ import net from "node:net";
 import path from "node:path";
 import { StorageCipher, assertKnownDataFormat, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
 import { gzipTimeSeries } from "./timeseries-gzip.ts";
+import { YEAR_ARCHIVE_VERSION } from "./year-archive.ts";
 import { HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
 import type { AppConfig } from "./types.ts";
 import { FENGSUI_VERSION } from "./version.ts";
@@ -14,7 +15,7 @@ import { FENGSUI_VERSION } from "./version.ts";
  * they refuse to run next to a live daemon; `doctor` and `backup` only read.
  */
 
-type DataConfig = Pick<AppConfig, "stateFile" | "smsFile" | "contactsFile" | "telegramStateFile" | "settingsFile" | "auditFile" | "timeseriesFile" | "dataEncryptionKey">;
+type DataConfig = Pick<AppConfig, "stateFile" | "smsFile" | "contactsFile" | "telegramStateFile" | "settingsFile" | "auditFile" | "yearReportsFile" | "timeseriesFile" | "dataEncryptionKey">;
 
 export interface DataFileReport {
   name: string;
@@ -50,6 +51,7 @@ function dataFiles(config: DataConfig, parts: readonly string[] = []): Array<{ p
     { path: config.telegramStateFile, formatKey: "version", supported: 1 },
     { path: config.settingsFile, formatKey: "format", supported: 1 },
     { path: config.auditFile, formatKey: "format", supported: 1 },
+    { path: config.yearReportsFile, formatKey: "version", supported: YEAR_ARCHIVE_VERSION },
     ...parts.map(file => ({ path: file, formatKey: "version" as const, supported: HISTORY_PART_VERSION })),
     { path: config.timeseriesFile, formatKey: "format", supported: TIMESERIES_FORMAT },
   ];

@@ -99,7 +99,7 @@ try {
   }).slice(5).sort((a,b) => a - b);
   const backup = backupDataDir({ dataEncryptionKey: key, timeseriesFile: filePath, stateFile: file("state.json"),
     smsFile: file("sms.json"), contactsFile: file("contacts.json"), telegramStateFile: file("telegram.json"),
-    settingsFile: file("settings.json"), auditFile: file("audit.json") });
+    settingsFile: file("settings.json"), auditFile: file("audit.json"), yearReportsFile: file("year-reports.json") });
   console.log(JSON.stringify({ preset, rows: ring.counts(now), hours: copy.journal.hours(now).length, days: copy.journal.days(now).length,
     files: parts.length + 1, bytes: size, estimate: historyEstimate(policy, demo).bytes, plainBytes: plain, retainedHeap: retained,
     flushBytes: written, flushMs: ms(flushMs), loadMs: ms(loadMs), yearMedianMs: ms(times[50]!), yearP95Ms: ms(times[94]!),
