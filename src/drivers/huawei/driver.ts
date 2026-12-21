@@ -469,7 +469,12 @@ export class HilinkRouterSession implements RouterSession {
       const { before, band } = await checkedLockFreqCell(this.#session, write.check, command, this.#hilinkBands(write), omit);
       return { state: lockFreqStateAfter(before, {}, { rat: command.rat, band, arfcn: command.arfcn, pci: command.pci ?? null }), experimental: true };
     }
-    return { state: await checkedCellLock(this.#session, write.check, command, this.#hilinkBands(write)), experimental: true };
+    // A previous band lock can still be under observation. A mixed rollback
+    // also clears net-mode, whose LTE mask is independent of the cell's band.
+    const locked = await checkedCellLock(this.#session, write.check, command, this.#hilinkBands(write));
+    const mask = await readLteBands(this.#session, write.lteBands ?? []).catch(() => null);
+    const state = mask === "all" || mask?.length ? { ...locked, explicitLteMask: true as const, lteBands: mask } : locked;
+    return { state, experimental: true };
   }
 
   async unlockAll(write: WriteContext): Promise<PersistedLockState> {

@@ -110,9 +110,9 @@ export async function changedLockFreq(session: EphemeralCpeSession, lock: Persis
     if (other?.mode === 1 || other?.mode === 2) return true;
     // A band lock can leave a cell on the opposite RAT intact. In that case the
     // persisted mode is still cell_lock, even though rollback replaces the bands.
-    if (restoringBands && lteOnLockFreq) {
+    if (restoringBands) {
       const edited = target.rat === "LTE" ? changed(state.nr, lock.nrBands)
-        : changed(state.lte, lock.lteBands === "all" ? [] : lock.lteBands);
+        : changed(state.lte, lteOnLockFreq && lock.lteBands !== "all" ? lock.lteBands : []);
       if (edited) return true;
     }
     const side = target.rat === "LTE" ? state.lte : state.nr;

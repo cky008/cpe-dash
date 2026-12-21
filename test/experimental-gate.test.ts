@@ -305,6 +305,47 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
+  it("checks the LTE mask and preserved NR bands before removing a mixed band and cell lock", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+      const lock = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      const undo = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band", () => true, true);
+      for (const [lte, nr] of [["4", 41], ["40", 78]] as const) {
+        cpe.settings.lockFreq.nr = { mode: 3, entries: [{ band: nr }] };
+        cpe.settings.netMode.LTEBand = lte;
+        assert.deepEqual(await undo(), { applied: false, skipped: "lock_changed" });
+        assert.deepEqual(posts(cpe), sent);
+      }
+      cpe.settings.netMode.LTEBand = "4";
+      assert.ok((await undo()).applied);
+      assert.deepEqual([cpe.settings.lockFreq.lte.mode, cpe.settings.lockFreq.nr?.mode], [0, 0]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("does not mistake an edited LTE mask for all when the router advertised no LTE bands", async () => {
+    const { cpe, fx } = await h165({}, fetch => async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith("/api/net/net-mode-list")) return new Response("<response><LTEBandList/></response>");
+      return await fetch(input, init);
+    });
+    try {
+      assert.equal(fx.core.scheduler.device.experimentalLteBands, null);
+      cpe.settings.netMode.LTEBand = "7fffffffffffffff";
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      cpe.setConnectionStatus("902");
+      const sent = posts(cpe);
+      const undo = () => fx.core.controls.rollBackLocks(lock.updatedAtIso, { lteMask: "7fffffffffffffff", nrMask: "all" }, "band", () => true, true);
+      cpe.settings.netMode.LTEBand = "40";
+      assert.deepEqual(await undo(), { applied: false, skipped: "lock_changed" });
+      assert.deepEqual(posts(cpe), sent);
+      cpe.settings.netMode.LTEBand = "7fffffffffffffff";
+      assert.ok((await undo()).applied);
+    } finally { await fx.cleanup(); }
+  });
+
   it("keeps a new channel or cell on the opposite RAT during cell rollback", async () => {
     for (const rat of ["LTE", "NR"] as const) {
       const { cpe, fx } = await h165();

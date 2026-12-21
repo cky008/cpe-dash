@@ -343,7 +343,7 @@ export interface PersistedLockState {
     nrNsaBands?: number[] | "all" | null;
     networkMode: DriverNetworkMode | null;
   };
-  /** A separate LTE mask was explicitly written while the cell lock was retained. */
+  /** A separate LTE mask was read alongside the cell lock or explicitly written later. */
   explicitLteMask?: true;
   nrBands: number[];
   cellLock: {
@@ -513,7 +513,7 @@ export function isObservedCellTarget(
 export function lteMaskReplaced(lock: PersistedLockState, reported: ReadonlyArray<number>, supported: ReadonlyArray<number> = H168_383_LTE_BANDS): boolean {
   if ((lock.mode === "cell_lock" && !lock.explicitLteMask) || !reported.length) return false;
   if (lock.lteBands === "all") {
-    return !supported.every(b => reported.includes(b)) && !Array.from({ length: 63 }, (_, i) => i + 1).every(b => reported.includes(b));
+    return !(supported.length > 0 && supported.every(b => reported.includes(b))) && !Array.from({ length: 63 }, (_, i) => i + 1).every(b => reported.includes(b));
   }
   return lock.lteBands.length !== reported.length || !lock.lteBands.every(b => reported.includes(b));
 }
