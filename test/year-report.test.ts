@@ -63,6 +63,25 @@ describe("year in review from local observations", () => {
     assert.equal(data.traffic?.cycles.length, 0);
   });
 
+  it("uses the recorded date across a change of time zone at year end and still excludes future samples", () => {
+    const end = new Date(2027, 0, 1).getTime() - 1;
+    const at = end + 4 * HOUR, generatedAtMs = at + HOUR;
+    const date = "2026-12-31";
+    const day = period(at, { date, hour: 0, traffic: traffic(1000), messages: { received: 5 },
+      cycles: [{ at, start: null, bytes: "1100", over: null, limit: null }] });
+    const future = period(generatedAtMs + 1, { date, messages: { received: 13 } });
+    const otherYear = period(end - HOUR, { date: "2027-01-01", messages: { received: 7 } });
+    const build = (now: number) => buildYearReport({ days: [day, future, otherYear], hours: [day], policy: historyPreset("standard"),
+      now, generatedAtMs, since: null, current: null });
+    const last = build(end);
+    assert.equal(last.messages?.received, 5);
+    assert.equal(last.traffic?.total.bytes, 1000);
+    assert.equal(last.traffic?.cycles[0]?.bytes, "1100");
+    assert.equal(last.throughMs, end);
+    assert.equal(last.traffic?.months.length, 12);
+    assert.equal(build(generatedAtMs).messages?.received, 7);
+  });
+
   it("keeps the original calendar date on both hourly highlights across midnight UTC", () => {
     const at = Date.UTC(2025, 11, 31, 17);
     const date = "2026-01-01";

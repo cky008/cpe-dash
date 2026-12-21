@@ -38,7 +38,7 @@ function usageByDay(records: HistoryDay[], hours: HistoryPeriod[]) {
   return [...all.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
-export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: number, snapshot: GlobalTelemetrySnapshot | null, signal: boolean) {
+export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], monthsInYear: number, generatedAtMs: number, snapshot: GlobalTelemetrySnapshot | null, signal: boolean) {
   const current = counters(snapshot);
   const days = usageByDay(records, hours);
   const cycles: CycleReading[] = [];
@@ -47,7 +47,7 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: nu
   for (const { reading, i } of segments.sort((a,b) => a.reading.at - b.reading.at)) {
     const { separate, firstBytes, closed, at, start, bytes, limit, over } = reading;
     const c = { at, start, bytes, limit, over };
-    if (c.at > now) continue;
+    if (c.at > generatedAtMs) continue;
     const last = cycles.at(-1);
     // Within a day the journal already split resets. Only the first segment can
     // continue the preceding day, even if a later one has caught up by midnight.
@@ -57,7 +57,7 @@ export function yearUsage(records: HistoryDay[], hours: HistoryPeriod[], now: nu
   }
   if (!days.length && !cycles.length && !current) return null;
 
-  const months = Array.from({ length: new Date(now).getMonth() + 1 }, (_, i) => ({ month: i + 1, ...empty() }));
+  const months = Array.from({ length: monthsInYear }, (_, i) => ({ month: i + 1, ...empty() }));
   const total = empty(), weekday = empty(), weekend = empty();
   const heatmap = Array.from({ length: 7 }, () => Array<number | null>(24).fill(null));
   const byTime = Array.from({ length: 24 }, (_, hour) => ({ hour, bytes: 0, days: 0 }));

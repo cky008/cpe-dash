@@ -1,6 +1,7 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { type ClientDay, type HistoryDay, type HistoryPeriod, type Medium, calendarDate } from "./history-period.ts";
 import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
+import { recoverDay } from "./history-recovery.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 import { yearUsage } from "./year-usage.ts";
 
@@ -17,8 +18,8 @@ interface YearInput {
   current: GlobalTelemetrySnapshot | null;
 }
 
-function byDate(days: HistoryDay[]) {
-  const groups = new Map<string, HistoryDay[]>();
+function byDate<T extends HistoryPeriod>(days: T[]) {
+  const groups = new Map<string, T[]>();
   for (const day of days) {
     const group = groups.get(day.date);
     if (group) group.push(day);
@@ -163,11 +164,20 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
   const fromMs = new Date(year, 0, 1).getTime();
   const end = calendarDate(date);
   const enabled = { ...policy.categories };
-  const inRange = (r: HistoryPeriod) => r.date.startsWith(`${year}-`) && r.date <= end && r.last <= now;
+  // The day label belongs to the zone at observation. Midnight in today's
+  // zone can be earlier than a retained December 31 reading in the old zone.
+  const inRange = (r: HistoryPeriod) => r.date.startsWith(`${year}-`) && r.date <= end && r.last <= generatedAtMs;
   const asc = (a: HistoryPeriod, b: HistoryPeriod) => a.first - b.first;
   const retained = days;
-  days = days.filter(inRange).sort(asc);
+  days = days.filter(inRange);
   hours = hours.filter(inRange).sort(asc);
+  // Hourly history can outlive daily history. A day already measured by
+  // both tiers counts once. Missing day-only details remain unknown.
+  const known = new Set(days.map(d => d.date));
+  for (const [label, rows] of byDate(hours)) {
+    if (!known.has(label)) days.push(recoverDay(rows[0]!, rows));
+  }
+  days.sort(asc);
   const coverage: Partial<Record<HistoryCategory, Coverage>> = {};
   let firstDay: string | null = null;
   for (const key of HISTORY_CATEGORIES) if (enabled[key]) {
@@ -184,7 +194,7 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
   return {
     year, fromMs, generatedAtMs, ...(generatedAtMs === now ? {} : { throughMs: now }), through: end, firstDay, enabled, coverage,
     truncated: limited || days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
-    traffic: enabled.traffic ? yearUsage(days, hours, now, current, enabled.signal) : null,
+    traffic: enabled.traffic ? yearUsage(days, hours, date.getMonth() + 1, generatedAtMs, current, enabled.signal) : null,
     signal: coverage.signal ? signal(days) : null,
     connection: coverage.connection ? connections(days, retained, fromMs, now) : null,
     devices: coverage.devices ? devices(days) : null,

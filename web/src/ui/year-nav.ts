@@ -61,7 +61,7 @@ export function mountReportLinks(ctx: AppContext, load: () => Promise<YearPanel>
     const run = ++entry;
     shown = target;
     if (!target) {
-      if ((history.state as { yearDialog?: unknown } | null)?.yearDialog === true && !dashboard.hidden) panel?.open();
+      if ((history.state as { yearDialog?: unknown } | null)?.yearDialog === true) panel?.open();
       else panel?.leave();
       return;
     }

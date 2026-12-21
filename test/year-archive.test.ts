@@ -56,6 +56,38 @@ describe("frozen local year reports", () => {
     for (const year of [NaN, 2028, 2026.1, 101, Infinity]) assert.throws(() => archive.preview(monitor, year, feb), /year/i);
   });
 
+  it("recovers expired days only from retained hours and lets an hours-only year be saved", async () => {
+    const { archive, monitor, timeseries, open } = fixture();
+    const at = new Date(2026, 11, 21, 12).getTime();
+    const policy = { ...timeseries.policy, hourMonths: 36, dayYears: 1 };
+    timeseries.configure(policy, at);
+    const slot = (date: string, hour: number) => {
+      const first = new Date(date + "T00:00:00").setHours(hour);
+      return { epochMs: first, first, last: first + 5000, date, hour, messages: { received: 5 },
+        traffic: { bytes: 1000, down: 900, up: 100, measuredMs: 5000, resets: 0 } };
+    };
+    const recent = slot("2025-12-27", 0);
+    const usageHour = [slot("2024-12-15", 5), slot("2025-01-02", 9), slot("2025-01-02", 10), recent];
+    timeseries.journal.restore({ usageHour, usageDay: [usageHour[0]!, usageHour[1]!, recent] }, policy, at);
+    assert.deepEqual(timeseries.journal.days(at).map(row => row.date), ["2025-12-27"]);
+    const mixed = archive.preview(monitor, 2025, at).report;
+    assert.equal(mixed.traffic?.total.bytes, 3000);
+    assert.equal(mixed.traffic?.days[0]?.bytes, 2000);
+    assert.equal(mixed.traffic?.heatmap.flat().reduce<number>((sum, v) => sum + (v ?? 0), 0), 3000);
+    assert.equal(mixed.messages?.received, 15);
+    assert.equal(mixed.truncated, true);
+    assert.deepEqual(mixed.coverage.traffic, { firstDay: "2025-01-02", lastDay: "2025-12-27", days: 2 });
+    const copy = await archive.capture(monitor, at, 2024);
+    const next = open();
+    next.load();
+    const read = next.get(copy.id)!;
+    assert.equal(read.firstDay, "2024-12-15");
+    assert.equal(read.traffic?.total.bytes, 1000);
+    assert.equal(read.messages?.received, 5);
+    assert.equal(read.truncated, true);
+    assert.equal(timeseries.journal.days(at).length, 1, "read-only reconstruction");
+  });
+
   it("lists a year once, freezes older retained data on demand and keeps copies after rolling history expires", async () => {
     const { archive, monitor, timeseries, open } = fixture();
     const old = new Date(2024, 1, 29, 22).getTime();

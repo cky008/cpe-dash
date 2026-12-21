@@ -410,11 +410,17 @@ export type AlertCode =
 >
 > **停机语义**（`SIGTERM` / `SIGINT`，整个过程控制在 `docker stop` 的 10s 宽限内）：先停止接受新连接并停止 Telegram 长轮询；排队中的 CPE 请求立即返回 `503 QUEUE_FULL`；在途会话有 2s 宽限自然完成（避免把一次控制写切成两半），之后被取消，`finally` 登出照常执行，路由器的管理员槽位在进程退出前释放；被取消的请求返回 `503`：读取是 `QUEUE_FULL`，已经进了会话的写入是 `WRITE_OUTCOME_UNKNOWN`（可能已经生效，`retrySafe: false`）。随后刷新加密存储，剩余 HTTP 连接最多再等 5s。启动失败（如端口被占用）时按同样的顺序关闭后再退出。
 
-#### `GET /api/year-reports`（读取已保存的年终总结）
+#### `GET /api/year-reports`（按自然年查看数据分析或读取已保存的副本）
 
-不带参数返回 `{ ok: true, reports, limit, detail: "list", report: null }`。每条索引只有 `id`、年份 `year` 和生成时刻 `generatedAtMs`。加 `?id=…` 读一份冻结的报告（`detail: "full"`）。还可以加 `&date=YYYY-MM-DD` 只附带当日的小时明细（`detail: "day"`）。无效的日期、超出范围的日期、已删除的报告和额外参数返回 400。不会触发路由器读取。
+不带参数返回 `{ ok: true, reports, limit, detail: "list", report: null }`。每条索引只有 `id`、年份 `year` 和生成时刻 `generatedAtMs`。查看明细时从以下方式中选一种。
 
-报告从当年 1 月 1 日算到生成一刻。`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。详见 [YearReport](../../src/year-report.ts)。
+- `?year=auto` 按守护进程的本地日历选择年份。1 月看上一年，其余月份看今年。
+- `?year=2026` 查看指定自然年。可以选择今年、上一年，或还有历史记录或副本的更早年份。按年读取会额外返回 `calendar.currentYear` 与可选年份 `calendar.years`，不会保存副本。统计从所选年份的 1 月 1 日开始，今年截至读取时，往年截至 12 月 31 日末。以记录时的本地日期为准，缺少整日汇总时只累计仍保留的小时数据。
+- `?id=…` 读取指定副本。即使相关历史已清理，副本仍然保留保存时的明细。
+
+以上默认返回 `detail: "full"`。加 `&date=YYYY-MM-DD` 可将逐日列表限制为当天的小时明细（`detail: "day"`）。同时指定年份和副本、无效或超出范围的日期、未来年份、已删除的副本和额外参数返回 400。所有查询都只读取本地数据。
+
+`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。详见 [YearReport](../../src/year-report.ts)。
 
 #### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `7d` / `30d` / `1y` / `custom`）
 - **Query 参数**（整数参数必须是严格十进制整数字符串，否则返回 `400 BAD_PAYLOAD`）：
@@ -713,7 +719,7 @@ export type AlertCode =
 | `POST /api/console/switches` | `{ telegramReset?: boolean, metricsEnabled?: boolean \| null }`（`null` = 跟随 `.env`） | `ConsoleSettingsResponse` |
 | `GET /api/console/access-schedules` | 只给登录的控制台。返回 `jobs` 和各计划的执行、待核对、停止及异常状态，不返回保存的请求地址或连接标记 |
 | `POST /api/console/access-schedules` | 确认 `confirm: true`。创建用 `action: "create"`、`layer: "wifi" 或 "firewall"`、`policy: "allow" 或 "deny"`、`macAddress`。`kind: "pause" 或 "grant"` 另带 `minutes`（1–1440），`kind: "online" 或 "bedtime"` 另带周一开始的 `weekMask` 及 `startTime`、`endTime`（HH:mm）。停止并恢复用 `action: "cancel"` 与 `id`，保留路由器现状只移除计划用 `action: "forget"` 与 `id`。返回当前 `jobs`，需要检查 `issue` 和 `pending`。路由器能用单条规则表示的时段走原有 `timeRule` 操作 |
-| `POST /api/console/year-reports` | `{ action: "create", confirm: true }` 默认保存本年度数据。可另传整数 `year`，仅接受守护进程本地日历的当年或上一年。上年统计截至 12 月 31 日末，按保存时仍保留的历史计算，`generatedAtMs` 为实际生成时间。`{ action: "delete", id, confirm: true }` 删除指定报告。只给已登录的控制台 | 新建返回 `{ ok: true, saved: { id, year, generatedAtMs } }`，删除成功返回 `{ ok: true }`。现有报告不会自动被新报告替换 |
+| `POST /api/console/year-reports` | `{ action: "create", confirm: true }` 默认保存本年度数据。可另传整数 `year`，保存今年、上一年或仍有历史记录的更早年份。同一年可以保存多份。往年统计截至 12 月 31 日末，按保存时仍保留的历史计算，`generatedAtMs` 为实际生成时间。`{ action: "delete", id, confirm: true }` 删除指定报告。只给已登录的控制台 | 新建返回 `{ ok: true, saved: { id, year, generatedAtMs } }`，删除成功返回 `{ ok: true }`。现有报告不会自动被新报告替换 |
 | `POST /api/console/history` | `{ original, policy, forget, preview: true }` 预览。`original` 是 `/api/console` 返回的 `history.policy`，`policy` 是新设置，`forget` 只接受新设置中已关闭的类别。保存时用 `confirm: true` 代替 `preview`。缩短任一保留期或清除一类记录，还要附上 `confirmRemoval: true` 和同一会话 5 分钟内对同一改动的 `reviewId` | 预览返回 `{ ok: true, reviewId, removal }`，含预计移除的各档格数、时段和明细条数。保存成功返回 `ConsoleSettingsResponse`。设置过期或确认不匹配返回 400。仅限登录控制台 |
 | `POST /api/console/behaviour` | `BehaviourOverrides` 的任意子集（v1.8.0）：每项一个合法值，或 `null` 回到 `.env`；未知设置、空请求体、越界值 `400 VALIDATION_ERROR`（规则见 `src/behaviour-settings.ts`，与 `.env` 的解析一致：分钟数 `0` 为关闭，锁频回滚 `3–1440`、自动重拨 `1–1440`，RSRP 阈值 `-140…-44`，SINR 阈值 `-20…40`，每小时短信上限 `0–1000`，国家码 `+1…+9999` 或 `""` 跟随 SIM） | 立即生效（无需重启）：`ConsoleSettingsResponse`，`behaviour` 为每项的生效值、来源（`console` / `env`）与 `.env` 的值；审计 `settings.behaviour`，`detail` 列出改动（如 `MCP_ALLOW_MUTATIONS true, LOCK_ROLLBACK_AFTER_MIN from .env`） |
 | `GET /api/console/device-report` | — | `{ ok: true, report: DeviceReport }`：脱敏设备报告，只含结构（见 2.9 节），由用户自己决定是否提交 |
@@ -1129,7 +1135,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `list_neighbor_cells`：`scanNow: true` 强制扫描；省略时仅在缓存为空时扫描；`scanNow: false` 只读缓存。
   - `get_cpe_telemetry`、`list_neighbor_cells`、`list_terminal_topology`、`get_router_settings` 的结果用 REST 的字段名 `schedulerStatus` 给出调度器状态（`SchedulerStatusSnapshot`）；旧名 `sessionStatus` 暂时同时给出、值相同，下一个主版本去掉。
   - `query_telemetry_history`：参数与校验规则同 `GET /api/timeseries`。
-  - `get_year_report` 只读已存报告。不传参数列出索引，传 `id` 查看摘要，再传 `date` 取得那一天的小时明细。摘要省略逐日列表，返回 `detail: "summary"`。设备名等外来文字附不可信数据说明。
+  - `get_year_report` 不传参数列出已存副本索引。传字符串 `year`（四位年份或 `"auto"`）读取自然年摘要，也可用 `id` 读取指定副本摘要。加 `date` 取得那一天的小时明细。摘要省略逐日列表，返回 `detail: "summary"`。设备名等外来文字附不可信数据说明。
 - **射频与系统控制类（8 项，均标注 `destructiveHint: true`，均强制 `confirm: true`）**：`lock_band`、`lock_cell`、`unlock_rf_locks`、`set_security_switches`、`set_wifi_and_antenna`、`reconnect_cellular`、`set_mobile_data`（`enabled`，与 `POST /api/control/mobile-data` 相同；关闭后烽燧不会自己打开）、`reboot_cpe`。每个 MCP 写工具（含 4.4 节的短信写工具与 4.5 节的访问控制工具）的 `inputSchema` 都把 `confirm` 列为必填（v1.7.7 起；此前只有重启、重拨、访问控制与短信发送 / 删除要求）。
   - `MCP_ALLOW_MUTATIONS` 默认 `false`：这 7 项工具不会出现在 `tools/list` 中，直接调用返回 `MUTATIONS_DISABLED`；在 `.env` 设为 `true` 后才开放。
   - 所有参数在第一次写入之前完成校验，非法参数返回 `VALIDATION_ERROR` 且不产生 CPE 会话。服务端在执行前强制校验每个工具声明的 `inputSchema`：未知参数（如拼错的键）、缺失的必填参数、类型或范围不符都会返回 `VALIDATION_ERROR`，消息指出具体参数；带 `confirm` 参数的工具先检查 `confirm === true`（否则 `CONFIRMATION_REQUIRED`），再做 Schema 校验。

@@ -1285,6 +1285,22 @@ describe("the console in a browser", () => {
       await page.waitUntil(visible("dashboardView"), "dashboard without a dialog");
       assert.ok(!await page.evaluate<boolean>(isOpen("yearDialog")));
       assert.deepEqual(archive.list(), refs);
+      series.journal.restore(undefined, series.policy, new Date(2039, 3, 5).getTime());
+      await page.click('[data-view="sms"]');
+      await page.waitUntil(visible("smsView"), "SMS inbox");
+      await page.click('header [data-action="open-year"]');
+      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2039'", "opened from SMS");
+      await pick("yearDialog", later);
+      await page.click(link);
+      await opens(later.id, later.year);
+      await page.evaluate("history.back(); true");
+      await page.waitUntil(`${visible("smsView")} && ${isOpen("yearDialog")} && ${ready("yearDialog", later.id)}`, "back to the copy on the SMS page");
+      await page.click('#yearDialog [data-year=delete]');
+      await page.waitUntil(isOpen("confirmDialog"), "delete only remaining copy of a past year");
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#yearDialog [data-year=year]')?.value === '2039'", "select the default when the old year is gone");
+      assert.deepEqual(await page.evaluate("[...document.querySelectorAll('#yearDialog [data-year=year] option')].map(o => o.value)"), ["2039", "2036"]);
+      assert.deepEqual(archive.list(), refs.filter(ref => ref.year !== 2037));
       assert.deepEqual(page.exceptions, []);
     } finally {
       archive.preview = preview;

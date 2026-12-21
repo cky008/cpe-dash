@@ -63,7 +63,13 @@ export function mountYear(ctx: AppContext): YearPanel {
         id = undefined;
       }
       if (run !== generation) return;
-      const value = await ctx.api.yearReports(id ?? year ?? "auto");
+      // An old year may have existed solely because of the deleted copy.
+      // Re-read the calendar before requesting a year that can disappear.
+      const current = action === "delete" && calendar && year && year < calendar.currentYear - 1
+        ? await ctx.api.yearReports("auto") : null;
+      if (run !== generation) return;
+      const value = current && year && !current.calendar?.years.includes(year)
+        ? current : await ctx.api.yearReports(id ?? year ?? "auto");
       if (run !== generation) return;
       if (value.calendar) calendar = value.calendar;
       data = value;
