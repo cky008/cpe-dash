@@ -17,6 +17,7 @@ import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.t
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
+import { NRADIO_PASSWORD, NRADIO_URL, nradioRouter as nradioModule } from "./helpers/nradio-router.ts";
 import { OPENWRT_PASSWORD, type OpenwrtRouterOptions, openwrtRouter } from "./helpers/openwrt-router.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
@@ -525,6 +526,72 @@ describe("driver runtime: writes", () => {
       assert.deepEqual(outcome, { applied: false, skipped: "lock_changed" });
       assert.equal(fx.state.lteBand, "7");
       assert.deepEqual(fx.applied.map(e => e.action), ["lock_band"]);
+    } finally { await fx.cleanup(); }
+  });
+
+  it("records NRadio band settings independently of a channel or cell the bridge cannot read", async () => {
+    for (const pci of [211, undefined]) {
+      const radio = nradioModule();
+      const fx = runtimeFixture({ family: "nradio", url: NRADIO_URL, password: NRADIO_PASSWORD, fetchImpl: radio.mock.fetchImpl });
+      try {
+        await fx.core.controls.lockBands({ lteBands: [3] });
+        const locked = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, ...(pci === undefined ? {} : { pci }) });
+        assert.equal(fx.applied.at(-1)?.check?.readback, "unknown");
+        radio.state.offline = true;
+        const attempt = () => fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "band", () => true, true);
+        const initial = radio.state.netMode;
+        const sent = radio.state.posts.length;
+        radio.state.netMode = initial.replace("<LTEBand>4<", "<LTEBand>40<");
+        assert.notEqual(initial, radio.state.netMode);
+        assert.deepEqual(await attempt(), { applied: false, skipped: "lock_changed" });
+        assert.equal(radio.state.posts.length, sent);
+        radio.state.netMode = initial;
+        assert.ok((await attempt()).applied);
+        assert.equal(radio.state.posts.length, sent + 3);
+      } finally { await fx.cleanup(); }
+    }
+  });
+
+  it("matches complete LTE or NR capability lists and restores the original bands on Quectel", async () => {
+    for (const bands of [{ lteBands: [1, 3, 5, 7, 8, 20, 28, 38, 40, 41], nrBands: [78] }, { lteBands: [3], nrBands: [1, 3, 28, 41, 77, 78, 79] }]) {
+      const fx = runtimeFixture();
+      try {
+        let saved: SavedBandSetting | undefined;
+        fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+        const locked = await fx.core.controls.lockBands(bands);
+        assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+        assert.ok(saved);
+        fx.state.serving = "none";
+        const attempt = () => fx.core.controls.rollBackLocks(locked.updatedAtIso, saved, "band", () => true, true);
+        const actual = fx.state.lteBand;
+        fx.state.lteBand = "7";
+        assert.deepEqual(await attempt(), { applied: false, skipped: "lock_changed" });
+        fx.state.lteBand = actual;
+        assert.ok((await attempt()).applied);
+        assert.deepEqual([fx.state.lteBand, fx.state.nrBand], ["1:3:7", "41:78"]);
+      } finally { await fx.cleanup(); }
+    }
+  });
+
+  it("compares the real zWRT all-band selection before undoing a mixed LTE and NR command", async () => {
+    const zwrt = zwrtRouter({ bandDefaults: { lte: "1,3,7", nr: "41,78" } });
+    zwrt.netinfo["lte_band"] = "1,3,7";
+    zwrt.netinfo["nr5g_sa_band_lock"] = "78";
+    const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: zwrt.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+    try {
+      let saved: SavedBandSetting | undefined;
+      fx.core.controls.onExperimentalLock = change => { saved = change.saved ?? undefined; };
+      const locked = await fx.core.controls.lockBands({ lteBands: [3], nrBands: "all" });
+      assert.equal(fx.applied.at(-1)?.check?.readback, "match");
+      assert.ok(saved);
+      zwrt.state.wwan["connect_status"] = "disconnected";
+      const attempt = () => fx.core.controls.rollBackLocks(locked.updatedAtIso, saved, "band", () => true, true);
+      assert.equal(zwrt.netinfo["nr5g_sa_band_lock"], "41,78");
+      zwrt.netinfo["nr5g_sa_band_lock"] = "41";
+      assert.deepEqual(await attempt(), { applied: false, skipped: "lock_changed" });
+      zwrt.netinfo["nr5g_sa_band_lock"] = "41,78";
+      assert.ok((await attempt()).applied);
+      assert.deepEqual([zwrt.netinfo["lte_band"], zwrt.netinfo["nr5g_sa_band_lock"]], ["1,3,7", "78"]);
     } finally { await fx.cleanup(); }
   });
 

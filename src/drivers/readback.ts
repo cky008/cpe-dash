@@ -1,7 +1,7 @@
 import { newWriteCheck, type WriteCheck } from "../device-access.ts";
 import type { RollbackRequest, WanRepairOutcome } from "../router-contract.ts";
 import type { DriverFamily } from "../router-family.ts";
-import type { DriverBandLockTarget, DriverCellLockTarget, DriverLockState, DriverWait } from "./types.ts";
+import type { DriverBandLockTarget, DriverCellLockTarget, DriverFrequencyLockTarget, DriverLockState, DriverWait } from "./types.ts";
 import type { CellLockState } from "../protocols/readings.ts";
 import type { PersistedLockState } from "../cpe-domain.ts";
 
@@ -75,9 +75,13 @@ export function noteSent(check: WriteCheck, family: DriverFamily, command: strin
   if (!check.endpoints.includes(label)) check.endpoints.push(label);
 }
 
-function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<number> | "all" | null): boolean | null {
+function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<number> | "all" | null, supported?: number[] | null): boolean | null {
   if (got === null) return null;
-  if (wanted === "all" || got === "all") return wanted === got;
+  if (wanted === "all" || got === "all") {
+    if (wanted === got) return true;
+    if (!supported?.length) return false;
+    return sameBands(wanted === "all" ? supported : wanted, got === "all" ? supported : got);
+  }
   const a = [...new Set(wanted)].sort((x, y) => x - y);
   const b = [...new Set(got)].sort((x, y) => x - y);
   return a.length === b.length && a.every((band, i) => band === b[i]);
@@ -112,14 +116,20 @@ export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "ba
   return saved ? { bandReadback: saved } : {};
 }
 
-function bandsEdited(saved: ConfiguredBands | undefined, current: DriverLockState): boolean {
+function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolean {
+  const saved = lock.bandReadback;
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
-    const before = saved?.[key];
+    // Readback may expand "all" into a model-specific list. Only fall back to
+    // requested values for fields without a confirmed baseline.
+    const expected = lock.mode !== "band_lock" || key === "nrNsaBands" ? null
+      : key === "lteBands" ? lock.lteBands : lock.nrBands.length ? lock.nrBands : "all";
+    const before = saved?.[key] ?? expected;
     const now = current[key];
     if (now == null) continue;
-    if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now)) return true;
+    const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : null;
+    if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
   }
-  return current.networkMode !== null && current.networkMode !== (saved?.networkMode ?? "auto");
+  return (!!saved || !!lock.cellLock) && current.networkMode !== null && current.networkMode !== (saved?.networkMode ?? "auto");
 }
 
 /** Compare only what the driver reads as a configured lock. Serving cells and
@@ -130,7 +140,7 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
   // Some band restores and the fallback unlock clear both RATs. An additional
   // cell lock is not part of this request, even if its other settings match.
   if ((current.lteCell?.locked && target?.rat !== "LTE") || (current.nrCell?.locked && target?.rat !== "NR")) return true;
-  if ((target || lock.bandReadback) && bandsEdited(lock.bandReadback, current)) return true;
+  if (bandsEdited(lock, current)) return true;
   if (target) {
     const cell = target.rat === "LTE" ? current.lteCell : current.nrCell;
     if (!cell) return false;
@@ -142,8 +152,7 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
     return reported.some(c => !expected.some(t =>
       (!("band" in c) || c.band === null || t.band === c.band) && (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
   }
-  return lock.mode === "band_lock" && (sameBands(lock.lteBands, current.lteBands) === false ||
-    sameBands(lock.nrBands.length ? lock.nrBands : "all", current.nrBands) === false);
+  return false;
 }
 
 /** Fold one comparison into the read-back: a difference wins, then anything unread, then a match. */
@@ -162,21 +171,22 @@ function settle(check: WriteCheck, results: ReadonlyArray<boolean | null>): void
 
 /** A band lock read back: the LTE bands, the NR bands and the network mode it set (each when it set one). */
 export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, after: DriverLockState | null): void {
-  rememberConfiguredBands(check, after);
   if (!after) return settle(check, []);
-  const results: Array<boolean | null> = [sameBands(target.lte, after.lteBands)];
-  if (target.nr !== null) results.push(sameBands(target.nr, after.nrBands));
+  const results: Array<boolean | null> = [sameBands(target.lte, after.lteBands, after.supportedLte)];
+  if (target.nr !== null) results.push(sameBands(target.nr, after.nrBands, after.supportedNr));
   if (target.networkMode !== null) results.push(after.networkMode === null ? null : after.networkMode === target.networkMode);
+  if (!results.includes(false)) rememberConfiguredBands(check, after);
   settle(check, results);
 }
 
 /** A cell lock read back: the channel and PCI the router reports locked, for the RAT that was locked. */
-export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget, after: DriverLockState | null): void {
+export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null): void {
   rememberConfiguredBands(check, after);
   const cell: CellLockState | null = after ? (target.rat === "LTE" ? after.lteCell : after.nrCell) : null;
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
-  const results: Array<boolean | null> = [cell.pci === null ? null : cell.pci === target.pci, cell.arfcn === null ? null : cell.arfcn === target.arfcn];
+  const results: Array<boolean | null> = [cell.arfcn === null ? null : cell.arfcn === target.arfcn];
+  if ("pci" in target) results.push(cell.pci === null ? null : cell.pci === target.pci);
   settle(check, results);
 }
 

@@ -10,7 +10,7 @@ import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../band-mask.ts";
 import { bandOfChannel, neighbourOf, ratOfChannel, servingModeOf } from "./cells.ts";
 import type { DriverCredentials, DriverProtocol } from "./client.ts";
 import { DriverSessionClosedError, loginUnplaced, wrongPassword } from "./login.ts";
-import { awaitConnection, noteSent, settleBandLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
+import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
 import type { LanHttp } from "../protocols/transport.ts";
@@ -430,9 +430,8 @@ class NradioSession implements DriverSessionHandle {
     const t = checkCellLock({ ...target, pci: 0 });
     const scs = t.scsKhz === null ? null : [15, 30, 60, 120, 240].indexOf(t.scsKhz);
     await this.#postXml(check, LOCK_FREQ, { mode: t.rat === "LTE" ? 0 : 1, enable: 1, ...(scs !== null && scs >= 0 ? { scstype: scs } : {}), freq: t.arfcn, band: t.band, cellid: 0 });
-    // The bridge has no documented way to read a lock back
-    check.readback = "unknown";
-    check.reason = "unreadable";
+    // Only the independent bands and mode can be read. The channel remains unknown.
+    settleCellLock(check, target, await this.lockState().catch(() => null));
   }
 
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
@@ -446,9 +445,7 @@ class NradioSession implements DriverSessionHandle {
       band: t.band,
       cellid: t.pci,
     });
-    // The bridge has no documented way to read a cell lock back
-    check.readback = "unknown";
-    check.reason = "unreadable";
+    settleCellLock(check, target, await this.lockState().catch(() => null));
   }
 
   async unlockAll(check: WriteCheck): Promise<void> {

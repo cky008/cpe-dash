@@ -600,8 +600,8 @@ export class OpenwrtSession implements DriverSessionHandle {
       lteCell,
       nrCell,
       networkMode,
-      supportedLte: null,
-      supportedNr: null,
+      supportedLte: listToBands(lteCaps ?? null),
+      supportedNr: listToBands(nrCaps ?? null),
     };
   }
 

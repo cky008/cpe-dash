@@ -14,6 +14,7 @@ export const NRADIO_URL = "http://192.168.66.1";
 const OVERVIEW_HTML = `<html><body><div>设备型号: C2000 MAX</div><div>系统版本:1.9.2.n6</div><script>var a={};a['token']='a8f5f167f44f4964e6c998dee827110c';</script></body></html>`;
 
 export interface NradioRouterState {
+  offline?: boolean;
   dataswitch: "0" | "1";
   /** The module bridge's antenna code (`0` automatic, `1` external, `2` internal). */
   antenna: string;
@@ -40,7 +41,7 @@ export function nradioRouter(opts: { password?: string; accessList?: ReadonlyArr
     if (req.path === "/cgi-bin/luci/nradio/system/overview") return { text: OVERVIEW_HTML };
     if (req.path === "/cgi-bin/luci/nradio/system/overview_status") return { json: { system: { uptime: 86425, cpu_usage: "9%", mem_usage: "38%" }, modem: { imei: "860000000000000", imsi: "272010000000000", iccid: "8935301000000000000" } } };
     if (req.path === "/cgi-bin/luci/nradio/status/runtime/wan,cpe_4") {
-      const up = state.dataswitch === "1";
+      const up = state.dataswitch === "1" && !state.offline;
       return { json: { wan: { up: false, download: "0", upload: "0" }, cpe_4: { up, uptime: 86425, isp: "Carrier-Lab", mode: "NR", ipaddr: up ? "198.51.100.42" : "", rsrp: "-79 dBm", rsrq: "-10 dB", sinr: "26 dB", pci: "0x8e", tac: "0x2711", cell: "134217758", earfcn: "650000", band: "78", download: "15849203712", upload: "2194810368" } } };
     }
     if (req.path === "/cgi-bin/luci/nradioadv/cellular/cpestatus/scaninfo") return { json: { code: 0, result: { neighbour: [[{ BAND: "78", EARFCN: "650000", PCI: "211", RSRP: "-88", RSRQ: "-13" }, { BAND: "1", EARFCN: "300", PCI: "0xd3", RSRP: "-95", RSRQ: "-12" }]] } } };
