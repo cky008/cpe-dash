@@ -332,13 +332,14 @@ export class SessionBackend implements RouterBackend {
   }
 
   async rollBackLocks(request: RollbackRequest, summary: (outcome: WanRepairOutcome, restored: boolean) => ControlSummary | null): Promise<WanRepairOutcome> {
-    // Restoring an old mask can impose a restriction. Only an actual unlock may use either
-    // switch. Recheck the same permission if it changes during the driver's preparatory reads.
-    const action = request.restore ? "lock_band" : "auto_unlock_rf_locks";
+    // A band watch needs the band switch even when the previous mask was unreadable.
+    // The cell switch alone cannot authorize recovery of that setting.
+    const bands = request.restore !== undefined || request.kind === "band";
+    const action = bands ? "lock_band" : "auto_unlock_rf_locks";
     const checkCurrent = () => !this.#manualDisconnect() && !gateRefuses(this.#scheduler.device.actionAccess(action)) && (request.checkCurrent?.() ?? true);
     const done = await this.#write("auto_unlock_rf_locks",
       (session, write) => session.rollBackLocks({ ...request, checkCurrent }, write),
-      (result) => summary(result.outcome, result.restored), request.restore ? "restoreBands" : undefined);
+      (result) => summary(result.outcome, result.restored), bands ? "restoreBands" : undefined);
     return done.outcome.applied && done.restored ? { ...done.outcome, restored: true } : done.outcome;
   }
 

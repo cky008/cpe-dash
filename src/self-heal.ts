@@ -325,6 +325,10 @@ export class WanSelfHeal {
     const name = snap?.device.deviceName?.trim();
     const model = fresh ? name || confirmed : confirmed || name;
     const imei = snap && !snap.device.sensitiveRedacted && (!confirmed || !name || confirmed === name) ? snap.device.imei?.trim() : "";
+    return this.#targetOf(model, imei);
+  }
+
+  #targetOf(model?: string | null, imei?: string | null): SelfHealTarget {
     return {
       connection: this.scheduler.routerKey(),
       ...(model ? { model: this.scheduler.routerKey(model) } : {}),
@@ -354,7 +358,7 @@ export class WanSelfHeal {
       this.#onAnotherRouter();
       return false;
     }
-    if ((stored?.hardware && !current.hardware) || (stored?.model && !current.model)) {
+    if (stored && incompleteTarget(stored, current)) {
       this.#decisionVersion += 1;
       this.#resetLockProbe();
       if (this.#lockWatch) {
@@ -872,7 +876,22 @@ export class WanSelfHeal {
           now >= watch.deadlineMs && now - watch.deadlineMs <= ROLLBACK_GIVE_UP_MS && now >= at &&
           (probe ? this.#probe === probe && enabled && now - probe.at <= LOCK_PROBE_INTERVAL_MS : now - at <= STALE_SNAPSHOT_MS);
       };
-      outcome = await runAsActor({ channel: "self-heal" }, () => this.controls.rollBackLocks(watch.lockUpdatedAtIso, restore, watch.kind, checkCurrent, probe !== null));
+      // A replacement may answer at the same address during a failed probe, before
+      // the next background poll could invalidate the watch. Missing evidence waits.
+      const checkIdentity = (model: string | null, imei: string | null) => {
+        if (!checkCurrent()) return "check_expired";
+        const stored = this.scheduler.stateStore.getState().selfHealTarget;
+        const current = this.#targetOf(model?.trim(), imei?.trim());
+        if (!stored) return "check_expired";
+        if (differentTarget(stored, current)) {
+          this.#onAnotherRouter();
+          return "lock_changed";
+        }
+        return incompleteTarget(stored, current) ? "check_expired" : null;
+      };
+      outcome = await runAsActor({ channel: "self-heal" }, () => this.controls.rollBackLocks(
+        watch.lockUpdatedAtIso, restore, watch.kind, checkCurrent, probe !== null, checkIdentity,
+      ));
     } catch (err) {
       const reason = describe(err);
       this.#noteFailure("lock rollback", reason);
@@ -1037,6 +1056,10 @@ export class WanSelfHeal {
   #raise(severity: AlertEventRecord["severity"], code: string, key: I18nKey, params?: Readonly<Record<string, string | number>>): void {
     this.scheduler.raiseAlert({ severity, code, messageZh: t("zh-CN", key, params), messageEn: t("en", key, params) });
   }
+}
+
+function incompleteTarget(saved: SelfHealTarget, current: SelfHealTarget): boolean {
+  return (saved.hardware !== undefined && !current.hardware) || (saved.model !== undefined && !current.model);
 }
 
 function differentTarget(saved: SelfHealTarget, current: SelfHealTarget): boolean {

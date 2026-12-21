@@ -359,6 +359,8 @@ export interface PersistedLockState {
     band: number;
     arfcn: number;
     pci: number | null;
+    /** NR spacing requested on a module that also reports it. */
+    scsKhz?: number;
     /** Further candidate cells locked with it (same RAT), on a router that locks several at once. */
     more?: Array<{ band: number; arfcn: number; pci: number }>;
   } | null;

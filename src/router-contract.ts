@@ -142,6 +142,8 @@ export interface RollbackRequest {
   hostChecked?: true;
   /** The watch, its settings and any host evidence must still be current at the first write. */
   checkCurrent?: () => boolean;
+  /** Compare identity fields already read in the rollback session. Never retain the raw values. */
+  checkIdentity?: (model: string | null, imei: string | null) => "lock_changed" | "check_expired" | null;
   /** `updatedAtIso` of the lock the rollback is for. */
   lockUpdatedAtIso: string;
   /** The band setting to write back instead of clearing every lock. */

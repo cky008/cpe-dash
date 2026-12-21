@@ -1253,7 +1253,7 @@ export class MutexSessionScheduler extends EventEmitter {
   async control<T>(actionName: ControlAction, fn: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands"): Promise<T> {
     const actor = currentActor();
     try {
-      // Keep the rollback's audit name. A saved band setting requires the band switch at
+      // Keep the rollback's audit name. A watched band setting requires the band switch at
       // all three gates, even when the cell switch would allow an unlock.
       const gateAction = actionName === "auto_unlock_rf_locks" && purpose === "restoreBands" ? "lock_band" : actionName;
       return await this.#runControl(actor, actionName, gateAction, fn, summary);

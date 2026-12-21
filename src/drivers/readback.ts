@@ -140,7 +140,14 @@ export async function lockProgress(
   return left;
 }
 
-interface CellPair { arfcn: number | null; pci: number | null; band?: number | null }
+interface CellPair { arfcn: number | null; pci: number | null; band?: number | null; scsKhz?: number | null }
+
+function sameTuning(target: Pick<CellPair, "band" | "scsKhz">, current: CellPair): boolean {
+  if (current.scsKhz !== undefined || target.scsKhz != null) {
+    return current.scsKhz != null && current.scsKhz === target.scsKhz && current.band === target.band;
+  }
+  return current.band == null || target.band === current.band;
+}
 
 /** An unordered, complete list of candidates. A repeated pair cannot stand in for a missing one. */
 function sameCells(expected: readonly CellPair[], reported: readonly CellPair[]): boolean | null {
@@ -149,7 +156,7 @@ function sameCells(expected: readonly CellPair[], reported: readonly CellPair[])
   const remaining = new Map(expected.map(c => [key(c), c]));
   return expected.length === reported.length && reported.every(c => {
     const target = remaining.get(key(c));
-    if (!target || (c.band != null && target.band !== c.band)) return false;
+    if (!target || !sameTuning(target, c)) return false;
     return remaining.delete(key(c));
   }) && remaining.size === 0;
 }
@@ -209,7 +216,7 @@ export function changedDriverLock(lock: PersistedLockState, current: DriverLockS
     const equal = sameCells(expected, reported);
     if (equal !== null) return !equal;
     return reported.some(c => !expected.some(t =>
-      (!("band" in c) || c.band === null || t.band === c.band) && (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
+      sameTuning(t, c) && (c.arfcn === null || t.arfcn === c.arfcn) && (c.pci === null || t.pci === null || c.pci === t.pci)));
   }
   return false;
 }
@@ -239,7 +246,14 @@ export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, 
   settle(check, results);
 }
 
-/** A cell lock read back: the channel and PCI the router reports locked, for the RAT that was locked. */
+const requestedSpacing = new WeakMap<WriteCheck, number>();
+
+export function configuredSpacing(check: WriteCheck): { scsKhz?: number } {
+  const scsKhz = requestedSpacing.get(check);
+  return scsKhz === undefined ? {} : { scsKhz };
+}
+
+/** A cell lock read back, including the NR tuning fields where the module supplies them. */
 export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null): void {
   rememberConfiguredBands(check, after);
   const cell: CellLockState | null = after ? (target.rat === "LTE" ? after.lteCell : after.nrCell) : null;
@@ -247,6 +261,12 @@ export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget |
   if (!cell.locked) return settle(check, [false]);
   const results: Array<boolean | null> = [cell.arfcn === null ? null : cell.arfcn === target.arfcn];
   if ("pci" in target) results.push(cell.pci === null ? null : cell.pci === target.pci);
+  if (cell.band !== null) results.push(cell.band === target.band);
+  if (cell.scsKhz !== undefined && target.scsKhz !== null) {
+    // Keep what was requested, never adopt a conflicting readback as our own.
+    requestedSpacing.set(check, target.scsKhz);
+    results.push(sameTuning(target, cell));
+  }
   settle(check, results);
 }
 
@@ -258,7 +278,8 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
   const reported = [cell, ...(cell.others ?? [])];
-  settle(check, [sameCells(targets, reported)]);
+  // Multi-cell forms send the pairs only, even when validation inferred an NR spacing.
+  settle(check, [sameCells(targets.map(({ band, arfcn, pci }) => ({ band, arfcn, pci })), reported)]);
 }
 
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */

@@ -419,7 +419,7 @@ export class HilinkRouterSession implements RouterSession {
       if (targets.lte !== undefined) {
         const part = newWriteCheck();
         parts.push(part);
-        const locked = await genericBandLock(this.#session, part, targets.lte, write.lteBands ?? []);
+        const locked = await genericBandLock(this.#session, part, targets.lte, write.lteBands ?? [], targets.nr === undefined ? undefined : "require-mask");
         saved = locked.before === null ? null : { lteMask: locked.before };
         lteBands = locked.bands;
         lteBefore = locked.before;
@@ -522,6 +522,9 @@ export class HilinkRouterSession implements RouterSession {
       // the LTE bands read after it (the error is reported only when they cannot be read); a rollback fails
       // with the router's own error unless every band reads back
       const netMode = lte && !gateRefuses(this.#ctx.device.writeAccess("bandLock"));
+      // A late opt-out can remove the last planned command. Without a POST
+      // the first-command check would never run, so do not claim a recovery.
+      if (rollback && !netMode && (lte || !lockFreq)) throw new RollbackExpired();
       let netModePart: WriteCheck | null = null;
       if (netMode) {
         netModePart = newWriteCheck();

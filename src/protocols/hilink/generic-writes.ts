@@ -85,7 +85,7 @@ export async function genericBandLock(
   check: WriteCheck,
   target: GenericBandTarget,
   advertised: ReadonlyArray<number>,
-  verifyBefore?: (mask: string) => void
+  verifyBefore?: ((mask: string) => void) | "require-mask"
 ): Promise<GenericBandLockResult> {
   let mask: string;
   if (target === "all") {
@@ -104,8 +104,12 @@ export async function genericBandLock(
     throw new CpeAnswerFormatError(`Unexpected ${NET_MODE} answer without a NetworkMode and NetworkBand to send back; refusing to write guessed values`);
   }
   const before = lteMask(getXmlTag(current, "LTEBand"));
-  if (verifyBefore && before === null) throw new CpeAnswerFormatError("The router did not report the LTE mask to check before restoring it");
-  if (before) verifyBefore?.(before);
+  if (verifyBefore === "require-mask") {
+    if (!before || before === "0") throw new CpeAnswerFormatError("The router did not report the LTE mask needed to recover a combined band lock. Nothing was written.");
+  } else if (verifyBefore) {
+    if (before === null) throw new CpeAnswerFormatError("The router did not report the LTE mask to check before restoring it");
+    verifyBefore(before);
+  }
   // A dual restore may already have put LTE back before the NR write failed.
   if (before && target !== "all" && "savedMask" in target && target.keepMatching && before === mask) {
     settleCheck(check, true);

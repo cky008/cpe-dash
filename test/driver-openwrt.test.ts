@@ -368,10 +368,12 @@ describe("openwrt: session and Fibocom integration", () => {
       const tdd = newCheck();
       await s.setCellLock({ rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 }, tdd);
       assert.equal(state.fibocomCellLock, "1,0,650000,142,1,5078");
+      assert.deepEqual((await s.lockState()).nrCell, { locked: true, arfcn: 650000, pci: 142, band: 78, scsKhz: 30 });
       assert.equal(tdd.readback, "match");
       // n1, 15 kHz (the spacing an FDD band gets when none is given): SCS code 0, band code 501
       await s.setCellLock({ rat: "NR", band: 1, arfcn: 428000, pci: 211, scsKhz: null }, newCheck());
       assert.equal(state.fibocomCellLock, "1,0,428000,211,0,501");
+      assert.deepEqual((await s.lockState()).nrCell, { locked: true, arfcn: 428000, pci: 211, band: 1, scsKhz: 15 });
       // A millimetre-wave cell (120 kHz): no code on record, refused before anything is sent
       const sent = state.executedCommands.length;
       const fr2 = newCheck();
@@ -379,6 +381,7 @@ describe("openwrt: session and Fibocom integration", () => {
       assert.equal(state.executedCommands.length, sent, "nothing went to the module");
       assert.deepEqual(fr2.endpoints, []);
       assert.equal(state.fibocomCellLock, "1,0,428000,211,0,501");
+      assert.deepEqual((await s.lockState()).nrCell, { locked: true, arfcn: 428000, pci: 211, band: 1, scsKhz: 15 });
     });
   });
 

@@ -99,6 +99,8 @@ export type CellLockState =
       arfcn: number | null;
       pci: number | null;
       band: number | null;
+      /** Present on modules that include NR subcarrier spacing in the lock response. */
+      scsKhz?: number | null;
       /** Further cells the router reports locked with this one (a lock on several candidates). */
       others?: ReadonlyArray<{ arfcn: number | null; pci: number | null }>;
     };

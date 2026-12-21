@@ -710,6 +710,43 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     } finally { await fx.cleanup(); }
   });
 
+  it("reports a refused band rollback without a saved mask instead of claiming the lock came off", async () => {
+    let omit = false;
+    const { cpe, fx } = await h165({}, fetchImpl => async (input, init) => {
+      if (omit && init?.method !== "POST" && String(input).endsWith("/api/net/net-mode")) {
+        omit = false;
+        return new Response("<response><NetworkMode>00</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand></response>");
+      }
+      return fetchImpl(input, init);
+    });
+    let clock = Date.now(), probes = 0;
+    const { controls, monitor, scheduler } = fx.core;
+    const heal = new WanSelfHeal({ controls, monitor, scheduler, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+      now: () => clock, log: () => undefined, lockProbeFetch: async () => { probes++; throw new Error("offline"); } });
+    controls.onExperimentalLock = change => { assert.equal(change.saved, null); heal.guardExperimentalLock(change); };
+    try {
+      omit = true;
+      const lock = await controls.lockBands({ lteBands: [3] });
+      assert.equal(cpe.settings.netMode.LTEBand, "4");
+      scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
+      cpe.setConnectionStatus("902");
+      const snap = await monitor.refreshTelemetry();
+      assert.ok(snap);
+      const requests = cpe.stats.requests.length;
+      for (const sec of [120, 150, 180]) {
+        clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+        await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+      }
+      assert.equal(probes, 9);
+      assert.ok(!fx.alerts.some(a => a.code === "LOCK_ROLLED_BACK"));
+      assert.ok(fx.alerts.some(a => a.code === "SELF_HEAL_READ_ONLY"));
+      assert.ok(!fx.applied.some(a => a.action === "auto_unlock_rf_locks"));
+      assert.equal(cpe.stats.requests.length, requests);
+      assert.equal(controls.getPersistedLockState().mode, "band_lock");
+      assert.equal(cpe.settings.netMode.LTEBand, "4");
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
   it("never borrows the cell switch to restore a saved band mask after band writes were disabled", async () => {
     const { cpe, fx } = await h165();
     try {
@@ -725,7 +762,12 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       assert.equal(cpe.stats.requests.length, requests);
       assert.equal(cpe.settings.netMode.LTEBand, band);
       assert.equal(fx.audits.at(-1)?.outcome, "refused");
-      assert.equal((await fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band")).applied, true);
+      await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "band"), DeviceWriteDisabledError);
+      assert.equal(cpe.stats.requests.length, requests);
+      // A manual unlock still clears the cell side and reports the band that remains.
+      const unlocked = await fx.core.controls.unlockAllLocks();
+      assert.deepEqual(unlocked.lteBands, [1]);
+      assert.equal(cpe.settings.netMode.LTEBand, band);
     } finally { await fx.cleanup(); }
   });
 
@@ -811,6 +853,26 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     } finally {
       await fx.cleanup();
     }
+  });
+
+  it("refuses a two-radio lock when the net-mode response cannot supply the recovery mask", async () => {
+    let reads = 0;
+    const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } }, fetchImpl => async (input, init) => {
+      // The first GET checks 4G-only mode. The GET immediately before the write loses the mask.
+      if (init?.method !== "POST" && String(input).endsWith("/api/net/net-mode") && ++reads === 2) {
+        return new Response("<response><NetworkMode>00</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand></response>");
+      }
+      return fetchImpl(input, init);
+    });
+    try {
+      reads = 0;
+      const before = cpe.settings.netMode.LTEBand;
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] }));
+      assert.ok(reads >= 2);
+      assert.deepEqual(cpe.stats.writes, []);
+      assert.equal(cpe.settings.netMode.LTEBand, before);
+      assert.equal(fx.core.controls.getPersistedLockState().mode, "unlocked");
+    } finally { await fx.cleanup(); }
   });
 
   it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {

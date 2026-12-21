@@ -453,7 +453,7 @@ describe("driver runtime: writes", () => {
 
       const cell = await fx.core.controls.lockCell({ rat: "NR", band: "n78", arfcn: 627264, pci: 142 });
       assert.equal(cell.mode, "cell_lock");
-      assert.deepEqual(cell.cellLock, { rat: "NR", band: 78, arfcn: 627264, pci: 142 });
+      assert.deepEqual(cell.cellLock, { rat: "NR", band: 78, arfcn: 627264, pci: 142, scsKhz: 30 });
       assert.equal(fx.state.lock5g, "142,627264,30,78");
       const sessions = fx.logins();
       await assert.rejects(fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1650 }), (err: unknown) => err instanceof CpeControlValidationError && /pci is required/.test(err.message));
@@ -484,6 +484,23 @@ describe("driver runtime: writes", () => {
     } finally {
       await fx.cleanup();
     }
+  });
+
+  it("refuses a two-radio lock before writing when the initial LTE reading is missing", async () => {
+    let first = true;
+    const commands: string[] = [];
+    const fx = runtimeFixture({ refuseCommand: cmd => {
+      if (first && cmd === 'AT+QNWPREFCFG="lte_band"') { first = false; return true; }
+      if (/^AT\+QNWPREFCFG="[^"]+",/.test(cmd)) commands.push(cmd);
+      return cmd === 'AT+QNWPREFCFG="nr5g_band",78';
+    } });
+    try {
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] }));
+      assert.equal(first, false);
+      assert.deepEqual(commands, []);
+      assert.equal(fx.state.lteBand, "1:3:7");
+      assert.equal(fx.core.controls.getPersistedLockState().mode, "unlocked");
+    } finally { await fx.cleanup(); }
   });
 
   it("refuses a lock of NR bands alone when the router's LTE bands cannot be read", async () => {
@@ -1302,6 +1319,75 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       assert.equal(zte.state.posts.filter(p => p.goformId === "SET_BEARER_PREFERENCE").length, 1);
     } finally { await fx.cleanup(); }
   });
+
+  for (const brand of ["quectel", "fibocom"] as const) {
+    for (const change of ["band", "spacing"] as const) {
+      it(`preserves a later NR ${change} edit on ${brand} with the same channel and PCI`, async () => {
+        const fx = runtimeFixture(brand === "fibocom" ? { brand, ati: "Fibocom Wireless Inc.\nFM160-EAU\n\nOK\n" } : { brand });
+        try {
+          const net = safetyNet(fx);
+          const lock = await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          const field = brand === "fibocom" ? "fibocomCellLock" : "lock5g";
+          const manual = brand === "fibocom"
+            ? (change === "band" ? "1,0,650000,142,1,5077" : "1,0,650000,142,0,5078")
+            : (change === "band" ? "142,650000,30,77" : "142,650000,15,78");
+          fx.state[field] = manual;
+          await net.downAfter(lock, 3);
+          assert.equal(fx.state[field], manual);
+          assert.equal(net.rolledBack(), "");
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+          assert.equal(lock.cellLock?.scsKhz, 30);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const change of ["modem", "model", "unknown"] as const) {
+    it(`checks the rollback session identity after probing (${change})`, async () => {
+      const first = zteRouter(), second = zteRouter();
+      first.state.values["imei"] = "860000000000000";
+      let active = first;
+      const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD,
+        fetchImpl: (...args) => active.mock.fetchImpl(...args) });
+      let clock = Date.now(), probes = 0;
+      const { scheduler, monitor, controls } = fx.core;
+      const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0,
+        now: () => clock, log: () => undefined, lockProbeFetch: async () => {
+          if (++probes === 7) active = second;
+          throw new Error("offline");
+        } });
+      controls.onExperimentalLock = event => heal.guardExperimentalLock(event);
+      try {
+        await monitor.refreshTelemetry();
+        const lock = await controls.lockBands({ lteBands: [3] });
+        first.state.values["ppp_status"] = "ppp_disconnected";
+        Object.assign(second.state.values, first.state.values, change === "model"
+          ? { model_name: "MC889" } : { imei: change === "modem" ? "86".padEnd(15, "1") : "" });
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        const offline = async (seconds: number[]) => {
+          for (const sec of seconds) {
+            clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+            await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          }
+        };
+        await offline([120, 150, 180]);
+        assert.equal(probes, 9);
+        assert.ok(second.state.posts.some(p => p.goformId === "LOGOUT"));
+        assert.ok(second.state.posts.every(p => p.goformId === "LOGOUT"));
+        assert.ok(!fx.applied.some(e => e.action === "auto_unlock_rf_locks"));
+        assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, change !== "unknown");
+        if (change === "unknown") {
+          active = first;
+          await offline([210, 240]);
+          assert.equal(probes, 15);
+          assert.ok(!fx.applied.some(e => e.action === "auto_unlock_rf_locks"));
+          await offline([270]);
+          assert.ok(fx.applied.some(e => e.action === "auto_unlock_rf_locks"));
+        }
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
 
   for (const brand of ["quectel", "fibocom"] as const) {
     it(`checks the host route on ${brand} with a serving cell and no WAN reading, but trusts explicit QModem status`, async () => {

@@ -61,7 +61,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, configuredBands, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, configuredBands, configuredSpacing, changedDriverLock, checkedRollback, guardCommand, lockProgress, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -436,8 +436,9 @@ export class DriverRouterSession implements RouterSession {
     // The bands a command leaves out are the router's to keep: unread, they would be overwritten with a guess
     // (a list of none is no reading either: written back, it would leave the router no LTE band at all)
     const lteRead = before?.lteBands ?? null;
-    if (target.lte === null && (lteRead === null || (Array.isArray(lteRead) && lteRead.length === 0))) {
-      throw new CpeControlValidationError("The router's current LTE bands could not be read, and locking NR bands alone would overwrite them: name lteBands as well (or 'all')");
+    if (!lteRead?.length && (target.lte === null || target.nr !== null || target.networkMode !== null)) {
+      // If the second form fails we must still know which LTE setting the first one replaced.
+      throw new CpeControlValidationError("The router's current LTE bands could not be read. A combined lock or an NR-only lock requires that reading. Nothing was written.");
     }
     const lte = target.lte ?? before?.lteBands ?? "all";
     const saved = savedBandSetting(target, before);
@@ -495,7 +496,7 @@ export class DriverRouterSession implements RouterSession {
       updatedAtIso: new Date().toISOString(),
       lteBands: target.rat === "LTE" ? [target.band] : "all",
       nrBands: target.rat === "NR" ? [target.band] : [],
-      cellLock: { rat: target.rat, band: target.band, arfcn: target.arfcn, pci: target.pci },
+      cellLock: { rat: target.rat, band: target.band, arfcn: target.arfcn, pci: target.pci, ...configuredSpacing(write.check) },
     };
     return { state, experimental: true };
   }
@@ -520,6 +521,8 @@ export class DriverRouterSession implements RouterSession {
     const restoring = saved !== null;
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: restoring };
     const telemetry = await this.#session.telemetry();
+    const skipped = request.checkIdentity?.(telemetry.model ?? unnamedModel(this.family), telemetry.ids?.imei ?? null);
+    if (skipped) return { outcome: { applied: false, skipped }, restored: restoring };
     const hostChecked = request.hostChecked === true && request.checkCurrent !== undefined;
     if (telemetry.wan.connected === true && !(hostChecked && telemetry.wan.inferred)) {
       return { outcome: { applied: false, skipped: "wan_up" }, restored: restoring };
