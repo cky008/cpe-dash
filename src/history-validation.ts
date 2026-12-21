@@ -35,9 +35,11 @@ const metric = (r?: Extremes) => optional(r, validExtremes);
 
 /** Check the fields used for aggregation as well as the size of each list.
  * In-memory restores and offline maintenance both use this check. */
-export function validPeriod(row: HistoryDay): boolean {
+export function validPeriod(row: HistoryDay, tier?: "usageHour" | "usageDay"): boolean {
   if (!record(row) || !count(row.epochMs) || !row.epochMs || !count(row.first) || row.first < row.epochMs ||
     !count(row.last) || row.last < row.first || !validDate(row.date) || !validHour(row.hour)) return false;
+  if (row.dayEpochMs !== undefined && (tier === "usageDay" || !count(row.dayEpochMs) || row.dayEpochMs % 60_000 !== 0 ||
+    row.first < row.dayEpochMs || row.first - row.dayEpochMs > 48 * 3_600_000)) return false;
   const { traffic, signal, devices, router, cells } = row;
   if (traffic !== undefined && (!validUsage(traffic) || !metric(traffic.dl) || !metric(traffic.ul) ||
     !count(traffic.resets) || !optional(traffic.byRat, amounts))) return false;

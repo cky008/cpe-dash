@@ -286,8 +286,10 @@ export function validLegacySeries(raw: unknown): boolean {
   const snapshot = raw as Partial<SerializedTimeSeriesSnapshot> | null;
   if (snapshot?.schemaVersion !== 1 || !Array.isArray(snapshot.fineSlots) || !Array.isArray(snapshot.coarseSlots)) return false;
   if (snapshot.policy) readHistoryPolicy(snapshot.policy);
-  if (snapshot.journal !== undefined && ![snapshot.journal?.usageHour, snapshot.journal?.usageDay].every(rows =>
-    Array.isArray(rows) && rows.every(validPeriod))) return false;
+  if (snapshot.journal !== undefined) for (const tier of ["usageHour", "usageDay"] as const) {
+    const rows = snapshot.journal?.[tier];
+    if (!Array.isArray(rows) || !rows.every(row => validPeriod(row, tier))) return false;
+  }
   return [snapshot.fineSlots, snapshot.coarseSlots, snapshot.hourSlots, snapshot.daySlots].every(slots =>
     slots === undefined || (Array.isArray(slots) && slots.every(validStoredSlot)));
 }

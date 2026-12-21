@@ -152,8 +152,8 @@ function checkedRows(p: HistoryPart, rows: StoredRow[]): StoredRow[] {
   const labels = new Set<string>();
   for (const r of rows) {
     if (isJournal(p.tier)) {
-      if (!r || typeof r !== "object" || !("date" in r) || !validPeriod(r)) throw invalid();
-      const key = periodKey(r.epochMs, r.date, r.hour);
+      if (!r || typeof r !== "object" || !("date" in r) || !validPeriod(r, p.tier)) throw invalid();
+      const key = periodKey(r.epochMs, r.date, r.hour, r.dayEpochMs);
       if (labels.has(key)) throw invalid();
       labels.add(key);
     } else if (!r || typeof r !== "object" || !("sampleCount" in r) || !validStoredSlot(r) || r.epochMs === previous) throw invalid();

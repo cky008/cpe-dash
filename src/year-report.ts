@@ -193,9 +193,11 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
     // Subtracting the local hour from a timestamp need not give
     // midnight on a DST transition. Compare the paired observations.
     const covered = (at: number) => daily?.some(d => d.first <= at && at <= d.last);
-    const missing = rows.filter(h => !covered(h.first) || !covered(h.last));
+    const missing = rows.filter(h => h.dayEpochMs === undefined
+      ? !covered(h.first) || !covered(h.last)
+      : !daily?.some(d => d.epochMs === h.dayEpochMs));
     if (!missing.length) continue;
-    if (daily && missing.some(h => daily.some(d => h.first <= d.last && d.first <= h.last))) {
+    if (daily && missing.some(h => h.dayEpochMs === undefined && daily.some(d => h.first <= d.last && d.first <= h.last))) {
       // The clock moved within a single hourly bucket. Its totals
       // straddle the two days and cannot be split. Count the hourly
       // series once, preserving the original day-only details.

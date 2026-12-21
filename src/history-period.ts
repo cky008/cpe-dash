@@ -91,6 +91,8 @@ export interface PeriodRouter {
  * autumn hours remain distinct, and a later change of time zone won't relabel the old year. */
 export interface HistoryPeriod {
   epochMs: number;
+  /** Hourly rows keep the paired local midnight. Optional for older archives. */
+  dayEpochMs?: number;
   date: string;
   hour: number;
   first: number;
@@ -135,7 +137,7 @@ export const JOURNAL_SHARD = { usageHour: 7 * DAY, usageDay: 31 * DAY };
 export type JournalTier = keyof typeof JOURNAL_SHARD;
 // An explicit change of time zone can create a second local label for the same
 // absolute hour. Natural DST folds already differ by epoch.
-export const periodKey = (epoch: number, date: string, hour: number) => `${epoch}/${date}/${hour}`;
+export const periodKey = (epoch: number, date: string, hour: number, dayEpochMs?: number) => `${epoch}/${date}/${hour}/${dayEpochMs ?? ""}`;
 export const JOURNAL_LIMIT = { usageHour: 216, usageDay: 64 };
 export interface JournalBlock {
   tier: JournalTier;

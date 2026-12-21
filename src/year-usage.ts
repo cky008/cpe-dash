@@ -29,11 +29,24 @@ function usageByDay(records: HistoryDay[], hours: HistoryPeriod[]) {
     return day;
   }
   for (const d of records) if (d.traffic) accumulate(daily(d.date), d.traffic);
+  // Separate slices with different local midnights can describe the very
+  // same hour. Coalesce only identical clock labels *and* absolute hours,
+  // keeping the two occurrences of a repeated autumn hour distinct.
+  const counts = new Map<HourUsage, number>();
   for (const h of hours) if (h.traffic) {
-    const value = empty();
+    const day = daily(h.date);
+    let value = day.hours.find(item => item.hour === h.hour && item.at === h.epochMs);
+    if (!value) {
+      value = { ...empty(), hour: h.hour, at: h.epochMs, meanBps: null };
+      day.hours.push(value);
+    }
     accumulate(value, h.traffic);
     const rate = h.traffic.dl;
-    daily(h.date).hours.push({ ...value, hour: h.hour, at: h.epochMs, meanBps: rate?.count ? rate.sum / rate.count : null });
+    if (rate?.count) {
+      const prior = counts.get(value) ?? 0;
+      value.meanBps = ((value.meanBps ?? 0) * prior + rate.sum) / (prior + rate.count);
+      counts.set(value, prior + rate.count);
+    }
   }
   return [...all.values()].sort((a, b) => a.date.localeCompare(b.date));
 }

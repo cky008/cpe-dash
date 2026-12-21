@@ -19,6 +19,7 @@ import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import type { DriverTraffic } from "../src/protocols/readings.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { buildYearReport } from "../src/year-report.ts";
+import { YearArchive } from "../src/year-archive.ts";
 import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
@@ -168,6 +169,61 @@ describe("calendar history from observed samples", () => {
     assert.ok((day.connection?.onlineMs ?? 0) <= 15000);
     assert.deepEqual(day.cycles?.map(c => c.bytes), ["1100", "102", "2800"]);
   });
+
+  for (const crossing of ["gap", "fold"] as const) {
+    it(`retains each hour's original local day through expiry and disk reload (${crossing})`, async run => {
+      const dir = tempDir("fengsui-day-zones-"), cipher = new StorageCipher("synthetic-history");
+      const store = new EncryptedTimeSeriesStore({ filePath: path.join(dir, "timeseries.json"), cipher, compression: gzipTimeSeries });
+      const open = () => new YearArchive({ filePath: path.join(dir, "reports.json"), cipher, compression: gzipTimeSeries });
+      const archive = open();
+      archive.load();
+      const mixed = crossing === "fold";
+      const from = mixed ? Date.UTC(2025, 9, 26) : Date.UTC(2025, 5, 21);
+      const zone = process.env["TZ"];
+      let now = from;
+      run.mock.method(Date, "now", () => now);
+      let ring = new TimeSeriesRingBuffer();
+      ring.configure({ ...ring.policy, dayYears: 1, hourMonths: mixed ? 12 : 36 }, now);
+      const record = async (tz: string, hour: number, bytes = 1000n, received = 5) => {
+        process.env["TZ"] = tz;
+        now = from + hour * HOUR;
+        ring.journal.telemetry(measured(now, 0n, 0n));
+        ring.journal.event("received", now, received);
+        now += 5000;
+        ring.journal.telemetry(measured(now, bytes, 0n));
+        await store.saveSeries(ring, now);
+        ring = new TimeSeriesRingBuffer();
+        store.restoreSeries(ring, null);
+      };
+      try {
+        if (mixed) {
+          await record("UTC", 1);
+          await record("UTC", 3);
+          await record("Europe/Dublin", 3.25, 100n, 1);
+        } else {
+          await record("UTC", 6);
+          await record("Asia/Shanghai", 9);
+          await record("UTC", 12);
+        }
+        process.env["TZ"] = "UTC";
+        const monitor = { timeseries: ring, getCachedTelemetry: () => null };
+        for (const offset of mixed ? [1, 2, 4] : [-12, 12, 36]) {
+          now = from + 365 * DAY + offset * HOUR;
+          const preview = archive.preview(monitor, 2025, now).report;
+          const copy = await archive.capture(monitor, now, 2025);
+          const disk = open();
+          disk.load();
+          for (const report of [preview, disk.get(copy.id)!]) {
+            assert.equal(report.traffic?.total.bytes, mixed ? (offset <= 2 ? 2100 : 2000) : 3000, String(offset));
+            assert.equal(report.messages?.received, mixed ? (offset <= 2 ? 11 : 10) : 15);
+            assert.equal(report.traffic?.days[0]?.hours.length, mixed ? (offset === 1 ? 2 : offset === 2 ? 1 : 0) : 3);
+            if (mixed && offset <= 2) assert.equal(report.traffic?.days[0]?.hours.at(-1)?.bytes, 1100);
+            if (!mixed || offset <= 2) assert.equal(report.truncated, mixed || offset > 0);
+          }
+        }
+      } finally { if (zone === undefined) delete process.env["TZ"]; else process.env["TZ"] = zone; }
+    });
+  }
 
   it("preserves the uptime baseline and a readable archive through missing or invalid uptime", async () => {
     const ring = new TimeSeriesRingBuffer();

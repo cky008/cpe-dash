@@ -136,9 +136,11 @@ export class HistoryJournal {
     // Exclude hours already accounted for by a retained daily row.
     const dates = new Set(damaged.map(d => d.date));
     const kept = this.days(now).filter(d => dates.has(d.date));
-    const hours = new Set(this.hours(now).filter(h => dates.has(h.date) && !kept.some(d => d.date === h.date && d.first <= h.first && d.last >= h.last)));
+    const hours = new Set(this.hours(now).filter(h => dates.has(h.date) && !kept.some(d => d.date === h.date &&
+      (h.dayEpochMs === undefined ? d.first <= h.first && d.last >= h.last : h.dayEpochMs === d.epochMs))));
     for (const day of damaged.sort((a,b) => b.first - a.first)) {
-      const earlier = [...hours].filter(h => h.date === day.date && h.first >= day.first);
+      const earlier = [...hours].filter(h => h.date === day.date &&
+        (h.dayEpochMs === undefined ? h.first >= day.first : h.dayEpochMs === day.epochMs));
       if (earlier.length) this.#add("usageDay", recoverDay(day, earlier));
       for (const h of earlier) hours.delete(h);
     }
@@ -152,7 +154,7 @@ export class HistoryJournal {
       this.#blocks[tier].set(start, block);
     }
     block.revision++;
-    const key = periodKey(row.epochMs, row.date, row.hour);
+    const key = periodKey(row.epochMs, row.date, row.hour, row.dayEpochMs);
     if (!block.rows.has(key) && block.rows.size >= JOURNAL_LIMIT[tier]) {
       // Repeated manual clock changes must not produce an unreadable encrypted part.
       const oldest = block.rows.values().next().value;
@@ -169,14 +171,17 @@ export class HistoryJournal {
     const block = this.#blocks[tier].get(startOfBlock(tier, epochMs));
     const date = calendarDate(d);
     const hour = tier === "usageHour" ? d.getHours() : 0;
-    const existing = block?.rows.get(periodKey(epochMs, date, hour));
+    // A time-zone change can leave a clock hour unchanged but change
+    // its local midnight. Keep these slices separate until reporting.
+    const dayEpochMs = tier === "usageHour" ? unitStart("usageDay", time) : undefined;
+    const existing = block?.rows.get(periodKey(epochMs, date, hour, dayEpochMs));
     if (existing && block) {
       block.revision++;
       existing.first = Math.min(existing.first, time);
       existing.last = Math.max(existing.last, time);
       return existing;
     }
-    return this.#add(tier, { epochMs, date, hour, first: time, last: time });
+    return this.#add(tier, { epochMs, date, hour, first: time, last: time, ...(dayEpochMs === undefined ? {} : { dayEpochMs }) });
   }
 
   #pair(at: number): [HistoryPeriod, HistoryDay] {
@@ -311,7 +316,7 @@ export class HistoryJournal {
       const rows = data?.[tier];
       if (!Array.isArray(rows)) continue;
       for (const row of rows) {
-        if (validPeriod(row) && row.epochMs <= now + 300_000 && row.epochMs >= journalStart(tier, policy, now)) {
+        if (validPeriod(row, tier) && row.epochMs <= now + 300_000 && row.epochMs >= journalStart(tier, policy, now)) {
           this.#add(tier, structuredClone(row));
         }
       }
