@@ -157,8 +157,9 @@ export function mountTopology(ctx: AppContext): void {
         "div",
         { class: "space-y-2" },
         h("div", { class: "text-xs muted" }, leases ? ctx.t("topo.lease_only") : ctx.t("topo.summary", { active: wired + wireless + topology.countsByMedium.UNKNOWN, eth: wired, wifi: wireless }), topology.source === "wlan/host-list" ? h("span", { class: "faint" }, ` · ${ctx.t("dev.wifi_only")}`) : null),
+        topology.unidentifiedActive ? h("p", { class: "text-xs muted" }, ctx.t("topo.unidentified")) : null,
         hosts.length === 0
-          ? emptyState("network", ctx.t(leases ? "topo.no_leases" : "topo.empty"))
+          ? topology.unidentifiedActive ? null : emptyState("network", ctx.t(leases ? "topo.no_leases" : "topo.empty"))
           : h(
               "div",
               { class: "overflow-x-auto max-h-[26rem] overflow-y-auto @container/topology", data: { keepScroll: "" } },

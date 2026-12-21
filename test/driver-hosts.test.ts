@@ -6,6 +6,7 @@ import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
 import type { DriverHost } from "../src/drivers/types.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
+import { buildYearReport } from "../src/year-report.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
 import { OPENWRT_PASSWORD, openwrtRouter } from "./helpers/openwrt-router.ts";
@@ -55,6 +56,28 @@ describe("driver hosts: the snapshot", () => {
 });
 
 describe("zte-goform: connected devices", () => {
+  for (const kind of ["missing", "mixed", "empty"] as const) {
+    it(`retains online counts without inventing MACs when ZTE station identifiers are ${kind}`, async () => {
+      const wifi: unknown[] = [{}];
+      if (kind !== "empty") wifi.push({ hostname: "Unlisted", ip_addr: "192.168.0.22" });
+      if (kind === "mixed") wifi.push({ hostname: "Listed", mac_addr: MAC_A, ip_addr: "192.168.0.23" });
+      const { client } = zteRouter({ stations: { lan: [], wifi } });
+      const snap = driverTopologySnapshot(await client.withSession(s => s.hosts!()) ?? []);
+      const ring = new TimeSeriesRingBuffer();
+      ring.journal.topology(snap);
+      const now = snap.capturedAtMs;
+      const stats = buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null }).devices;
+      const count = kind === "mixed" ? 2 : kind === "missing" ? 1 : 0;
+      assert.deepEqual([stats?.peak, stats?.average], [count, count]);
+      assert.equal(stats?.distinct, kind === "missing" ? null : kind === "mixed" ? 1 : 0);
+      assert.equal(stats?.truncated, kind !== "empty");
+      assert.deepEqual(snap.hosts.map(h => h.macAddress), kind === "mixed" ? [MAC_A] : []);
+      assert.equal(snap.summary.totalActiveNodes, count);
+      assert.equal(snap.countsByMedium.WIFI_OTHER, count);
+      assert.ok(!JSON.stringify([snap, stats]).includes("Unlisted"));
+    });
+  }
+
   it("lists the wired and the Wi-Fi devices the router's page lists", async () => {
     const { client } = zteRouter({
       stations: {

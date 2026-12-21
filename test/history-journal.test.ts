@@ -805,7 +805,7 @@ describe("calendar history from observed samples", () => {
   });
 
   it("distinguishes missing device identifiers from an observed empty network", () => {
-    for (const mac of ["", "invalid", "00:00:00:00:00:00"]) {
+    for (const mac of ["", "invalid", "00:00:00:00:00:00", "01:00:5E:00:53:01"]) {
       const ring = new TimeSeriesRingBuffer();
       const report = (now: number) => buildYearReport({ days: ring.journal.days(now), hours: [], now, policy: ring.policy, since: null, current: null });
       ring.journal.topology(hosts(T, []));

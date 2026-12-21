@@ -53,18 +53,36 @@ function entryOf(host: DriverHost, mac: string, active: boolean): TerminalHostEn
 export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>, source?: "dhcp-leases"): TerminalTopologySnapshot {
   const seen = new Set<string>();
   const entries: TerminalHostEntry[] = [];
+  const unidentified: TerminalAccessMedium[] = [];
   for (const host of hosts) {
     const mac = normalizeMac(host.mac);
-    if (mac === null || seen.has(mac)) continue;
+    if (mac === null) {
+      // Ignore empty table rows. A live station with a real address or a named link
+      // still contributes to the count, never to the list of access-control targets.
+      if (source !== "dhcp-leases" && (ipv4Of(host.ipv4) || host.ipv6.some(ip => ipv6Of(ip)) || (host.link && nameOf(host.name)))) {
+        unidentified.push(host.link === null ? "UNKNOWN" : MEDIUM[host.link]);
+        if (entries.length + unidentified.length >= MAX_HOSTS) break;
+      }
+      continue;
+    }
+    if (seen.has(mac)) continue;
     seen.add(mac);
     entries.push(entryOf(host, mac, source !== "dhcp-leases"));
-    if (entries.length >= MAX_HOSTS) break;
+    if (entries.length + unidentified.length >= MAX_HOSTS) break;
   }
   if (source === "dhcp-leases") {
     const snapshot = topologySnapshot(entries, { topLevelNodes: entries.length, totalActiveNodes: 0, meshChildNodes: 0, ethernetNodes: 0, wirelessNodes: 0 });
     return { ...snapshot, source };
   }
-  const wired = entries.filter((e) => e.medium.startsWith("LAN_")).length;
-  const wireless = entries.filter((e) => e.medium.startsWith("WIFI_")).length;
-  return topologySnapshot(entries, { topLevelNodes: entries.length, totalActiveNodes: entries.length, meshChildNodes: 0, ethernetNodes: wired, wirelessNodes: wireless });
+  const media = [...entries.map(e => e.medium), ...unidentified];
+  const snapshot = topologySnapshot(entries, {
+    topLevelNodes: media.length, totalActiveNodes: media.length, meshChildNodes: 0,
+    ethernetNodes: media.filter(m => m.startsWith("LAN_")).length,
+    wirelessNodes: media.filter(m => m.startsWith("WIFI_")).length,
+  });
+  if (unidentified.length) {
+    snapshot.unidentifiedActive = unidentified.length;
+    for (const medium of unidentified) snapshot.countsByMedium[medium]++;
+  }
+  return snapshot;
 }

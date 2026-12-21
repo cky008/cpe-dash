@@ -300,6 +300,8 @@ export interface TerminalTopologySnapshot {
   capturedAtMs: number;
   /** `wlan/host-list` holds Wi-Fi clients only. For `dhcp-leases`, active=false means unknown. */
   source?: HostListSource;
+  /** Active rows counted by the driver but omitted from hosts for lack of a usable address. */
+  unidentifiedActive?: number;
   hosts: TerminalHostEntry[];
   summary: TopologySummary;
   countsByMedium: Record<TerminalAccessMedium, number>;

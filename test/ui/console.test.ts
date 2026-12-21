@@ -4882,6 +4882,24 @@ describe("the console on routers of other brands", () => {
     }
   });
 
+  it("counts a live client without a valid device address but never offers it as an access target", async () => {
+    const demo = await brand("zte");
+    try {
+      const current = demo.stack.monitor.getCachedTopology();
+      assert.ok(current);
+      const countsByMedium = { LAN_1000M: 0, LAN_100M: 0, LAN_OTHER: 0, WIFI_2_4G: 0, WIFI_5G: 0, WIFI_OTHER: 1, UNKNOWN: 0 };
+      demo.stack.monitor.getCachedTopology = () => ({ ...current, hosts: [], unidentifiedActive: 1, countsByMedium });
+      await signIn(page, demo, PHONE);
+      const card = "document.querySelector('#topologyCard')";
+      await page.waitUntil(card + ".textContent.includes('1 online')", "online count without addresses");
+      const text = await page.evaluate<string>(card + ".innerText");
+      assert.match(text, /without a valid MAC address/);
+      assert.doesNotMatch(text, /No devices online/);
+      assert.equal(await page.evaluate("document.querySelector('#topologyCard tbody tr') === null"), true);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await demo.close(); }
+  });
+
   it("shows DHCP leases on OpenWrt without claiming that the clients are online or offline", async () => {
     const demo = await brand("openwrt");
     try {

@@ -406,6 +406,7 @@ export const zhCN = {
   "topo.wifi_other": "Wi-Fi",
   "topo.link_unknown": "接入方式未知",
   "topo.static": "静态",
+  "topo.unidentified": "没有有效 MAC 地址的在线设备计入总数，不显示在列表中。",
   "topo.empty": "暂无在线设备",
   "topo.waiting": "等待第一次读取设备列表…",
   "topo.summary": "{active} 在线 · 有线 {eth} · 无线 {wifi}",

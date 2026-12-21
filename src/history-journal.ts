@@ -1,3 +1,4 @@
+import { normalizeMac } from "./access-state.ts";
 import { isIpv4 } from "./input/fields.ts";
 import { validPeriod } from "./history-validation.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalHostEntry, TerminalTopologySnapshot } from "./cpe-domain.ts";
@@ -368,11 +369,11 @@ export class HistoryJournal {
       return;
     }
     const active = new Map<string, TerminalHostEntry>();
-    let unidentified = 0;
+    let unidentified = s.unidentifiedActive ?? 0;
     for (const host of s.hosts) {
       if (!host.active) continue;
-      const mac = host.macAddress.replaceAll("-", ":").toUpperCase();
-      if (!/^(?:[0-9A-F]{2}:){5}[0-9A-F]{2}$/.test(mac) || /^(?:(?:00:){5}00|(?:FF:){5}FF)$/.test(mac)) unidentified++;
+      const mac = normalizeMac(host.macAddress);
+      if (mac === null) unidentified++;
       else active.set(mac, host);
     }
     const pair = this.#pair(at);
