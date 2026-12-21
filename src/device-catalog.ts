@@ -597,8 +597,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "zte-goform",
     features: [],
-    zh: "锁小区要重启路由器后才生效，解除也一样；烽燧不会替你重启，所以重启前读回的是设置，断网 3 分钟后的自动解锁同样要等重启",
-    en: "A cell lock takes effect once the router restarts, and so does its removal; FengSui does not restart it for you, so until then the lock reads back as set, and the 3-minute rollback's unlock waits for a restart too",
+    zh: "锁小区要重启路由器后才生效，解除也一样；烽燧不会替你重启，所以重启前读回的是设置，断网保护自动解除小区锁后也要等重启才能生效",
+    en: "A cell lock takes effect once the router restarts, and so does its removal. FengSui reads the saved setting and never restarts the router for you. Automatic rollback of a cell lock also needs a restart",
   },
   {
     family: "zte-zwrt",

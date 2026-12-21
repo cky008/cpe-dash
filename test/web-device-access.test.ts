@@ -131,13 +131,27 @@ describe("console: experimental writes on a model nobody verified", () => {
     }
   });
 
+  it("shows the effective rollback window, cell scope and the need for evidence on both switches", () => {
+    for (const locale of ["zh-CN", "en"] as const) {
+      const t = (key: keyof (typeof SETTINGS_TEXT)["en"], params?: Record<string, string | number>): string =>
+        SETTINGS_TEXT[locale][key].replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ""));
+      for (const feature of ["bandLock", "cellLock"] as const) {
+        assert.match(switchScope(feature, t, 1) ?? "", /3 (分钟|minutes)/);
+        const scope = switchScope(feature, t, 10) ?? "";
+        assert.match(scope, /10 (分钟|minutes)/);
+        assert.match(scope, locale === "en" ? /no WAN reading.*host check.*off/i : /没有 WAN 读数.*关闭.*联网检查/);
+        if (feature === "cellLock") assert.match(scope, locale === "en" ? /only the watched cell/i : /只解除.*观察.*小区锁/);
+      }
+    }
+  });
+
   it("says, at each switch, every action the gate files under it: SMS read state and deletion too, and what FengSui does on its own (R3-11)", () => {
     // How each action filed under a switchable feature is named by the switch's label and the line under it, per language
     const NAMED: Readonly<Partial<Record<ControlAction, Readonly<Record<"zh-CN" | "en", RegExp>>>>> = {
       lock_band: { "zh-CN": /锁频段/, en: /band lock/i },
       lock_cell: { "zh-CN": /锁小区/, en: /cell lock/i },
       unlock_rf_locks: { "zh-CN": /也管解除锁定/, en: /also covers unlocking/i },
-      auto_unlock_rf_locks: { "zh-CN": /断网 3 分钟[\s\S]*锁频回滚[\s\S]*自己解锁/, en: /WAN down 3 minutes[\s\S]*lock rollback[\s\S]*on its own/i },
+      auto_unlock_rf_locks: { "zh-CN": /至少观察 3 分钟[\s\S]*恢复原频段[\s\S]*解锁/, en: /at least 3 minutes[\s\S]*restore the previous bands[\s\S]*unlock/i },
       reboot_cpe: { "zh-CN": /重启/, en: /reboot/i },
       reconnect_cellular: { "zh-CN": /重拨/, en: /redial/i },
       auto_reconnect_cellular: { "zh-CN": /WAN 自动重拨[\s\S]*自己重拨/, en: /WAN auto-redial[\s\S]*on its own/i },

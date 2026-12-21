@@ -19,6 +19,7 @@ import type { DeviceSupportRow, SupportMark } from "../../../src/device-catalog.
 import { deviceIssueUrl } from "../../../src/feedback.ts";
 import { type DeviceFeature, featureAccess } from "../../../src/features.ts";
 import { unnamedModel } from "../../../src/router-family.ts";
+import { EXPERIMENT_GUARD_MIN } from "../../../src/self-heal-status.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
 import { type NoticeTone, schemeText } from "./console-view.ts";
 import { formatAgo } from "./format.ts";
@@ -147,9 +148,13 @@ const SWITCH_SCOPE_KEYS: Readonly<Partial<Record<DeviceFeature, SettingsTextKey>
   ussd: "exp_scope_ussd",
 };
 
-export function switchScope(feature: DeviceFeature, t: Text): string | null {
+export function switchScope(feature: DeviceFeature, t: Text, afterMin?: number | null): string | null {
   const key = SWITCH_SCOPE_KEYS[feature];
-  return key ? t(key) : null;
+  if (!key) return null;
+  if (feature === "bandLock" || feature === "cellLock") {
+    return t(key, { min: Math.max(EXPERIMENT_GUARD_MIN, afterMin ?? 0) });
+  }
+  return t(key);
 }
 
 /** One write result's detail line: when, the endpoints it posted to, the router's code and why the read-back was not a match. */

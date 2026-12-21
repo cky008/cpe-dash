@@ -98,7 +98,11 @@ describe("web core: dictionaries", () => {
   it("has a singular for every English sentence that counts something", () => {
     const dicts: Record<string, Readonly<Record<string, string>>> = { main: en, settings: SETTINGS_TEXT.en, cellular: CELLULAR_TEXT.en, access: ACCESS_TEXT.en };
     // A count that is never 1 (lock rollback and the check after a lock on an unverified router take 3 minutes or more, the delete limit is fixed), one with its own wording for 1, a unit written short
-    const exempt = new Set(["main: heal.note_on", "main: heal.note_guard", "main: chat.delete_thread_too_long", "settings: lifetime_days", "settings: pause_active"]);
+    const exempt = new Set([
+      "main: heal.note_on", "main: heal.note_guard", "main: chat.delete_thread_too_long", "settings: lifetime_days", "settings: pause_active",
+      // These windows use the same three-minute lower bound as heal.note_guard, also with ordinary rollback off.
+      "settings: agent_prompt_rollback_window", "settings: exp_scope_bandLock", "settings: exp_scope_cellLock",
+    ]);
     const missing: string[] = [];
     for (const [name, dict] of Object.entries(dicts)) {
       for (const [key, text] of Object.entries(dict)) {

@@ -23,8 +23,8 @@ export interface SelfHealStatus {
     probeEnabled?: boolean;
     /**
      * The lock whose window is open (also with the rollback off: the watch of a lock on a router nobody
-     * verified). By `deadlineIso` the WAN must be back and have stayed up 2 min, or the lock is undone:
-     * `undo` says how, by writing back the band setting from before it (`restore`) or by taking it off (`unlock`).
+     * verified). `deadlineIso` is the earliest time to act on a confirmed outage. Two minutes
+     * online end the watch. `undo` indicates restoring previous bands or releasing watched locks.
      */
     watch: {
       lockUpdatedAtIso: string;

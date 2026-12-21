@@ -4,6 +4,7 @@ import type { TokenPermission } from "../../../src/console-policy.ts";
 import type { WriteFeatureState } from "../../../src/device-access.ts";
 import { AGENT_TEST_FEATURES, type AgentTestFeature, CELLULAR_WRITE_FEATURES, type DeviceFeature, type ReadSection, type WriteFeature, featureRead } from "../../../src/features.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyFeatures } from "../../../src/router-family.ts";
+import { EXPERIMENT_GUARD_MIN } from "../../../src/self-heal-status.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
 import { featureKey } from "./device-view.ts";
 import { formatAgo, formatClock } from "./format.ts";
@@ -72,6 +73,8 @@ export function agentStartBody(plan: AgentTestPlan, tokenId: string, t: Text): s
     t("agent_start_intro"),
     ...items.map((item) => `· ${item}`),
     ...(token === null && plan.tokenNeeded ? [t("agent_no_token")] : []),
+    ...(plan.settings.includes("agentWrites") || permissions.includes("control") ? [t("perm_control")] : []),
+    ...(plan.settings.includes("agentAccessControl") || permissions.includes("access") ? [t("perm_access")] : []),
     t("agent_start_risk"),
     t("agent_start_end"),
     t("agent_start_reconnect"),
@@ -127,6 +130,7 @@ export interface AgentPromptRouter {
   /** A router WAN reading can cover both locks and cellular changes. The host can only check a lock. */
   reportsConnection: boolean;
   lockWanCheck?: boolean;
+  lockRollbackAfterMin?: number | null;
 }
 
 /** What the prompt asks of an agent on this router, before any wording (the tests check it brand by brand). */
@@ -248,7 +252,11 @@ export function agentTestPrompt(router: AgentPromptRouter, locale: Locale, t: Te
   const rollback = (feature: AgentTestFeature, line: string): string => {
     const key = ROLLBACK_LINES[feature];
     if (key === undefined) return line;
-    if (router.lockWanCheck && (feature === "bandLock" || feature === "cellLock")) return then(line, t("agent_prompt_rollback_check"));
+    if ((feature === "bandLock" || feature === "cellLock") && (router.lockWanCheck || router.reportsConnection)) {
+      const min = Math.max(EXPERIMENT_GUARD_MIN, router.lockRollbackAfterMin ?? 0);
+      const note = then(t("agent_prompt_rollback_window", { min }), t(key));
+      return then(line, router.lockWanCheck ? then(note, t("agent_prompt_rollback_check")) : note);
+    }
     return then(line, t(router.reportsConnection ? key : "agent_prompt_rollback_none"));
   };
   for (const feature of lastSms(plan.writes)) {

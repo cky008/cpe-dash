@@ -335,9 +335,11 @@ export interface AuthLoginRequest {
   - `selfHeal`：WAN 自愈接下来会做什么（两部分都关闭时 afterMin 为 null）
 - **`SelfHealStatus`**：src/self-heal-status.ts（零依赖，守护进程、控制台与在线演示共用）；不含路由器或设备标识
   - `lockRollback.afterMin`：LOCK_ROLLBACK_AFTER_MIN；null = 关闭
-  - `lockRollback.watch`：正在观察的锁定；null = 没有。未验证的路由器上每次锁定都观察 3 分钟，自愈关着时也会出现
-  - `lockRollback.watch.deadlineIso`：到此 WAN 须已恢复并连续在线 2 分钟，否则撤销这次锁定
-  - `lockRollback.watch.undo`：`restore` = 写回锁定前的频段设置；`unlock` = 解除锁定
+  - `lockRollback.probeEnabled` 表示是否启用锁定后的主机联网检查。默认开启
+  - `lockRollback.watch` 是正在观察的锁定，null 表示没有。实验性锁定至少观察 3 分钟，配置了更长的回滚时间就按较长的算
+  - `lockRollback.watch.probe` 仅在使用主机检查时出现，包含 `checkedAtIso`、连续失败轮数 `failures` 和是否仍在检查 `pending`
+  - `lockRollback.watch.deadlineIso` 是确认仍断网时最早可以回退的时间。连续在线 2 分钟后结束观察并保留锁定
+  - `lockRollback.watch.undo`：`restore` = 写回锁定前的频段设置；`unlock` = 尝试解除观察中的锁定
   - `reconnect.afterMin`：WAN_AUTO_RECONNECT_AFTER_MIN；null = 关闭
   - `reconnect.redialsLast24h`：近 24 小时到达路由器的重拨次数
   - `reconnect.maxPer24h`：上限（4）
@@ -381,7 +383,7 @@ export type AlertCode =
   | "DUPLICATE_DAEMON"   // critical：检测到另一台主机上管理同一台 CPE 的守护进程（待机方与领先方各报一次）
   | "DUPLICATE_DAEMON_CLEARED" // info：领先方停止，待机方恢复
   | "CONNECTION_PAUSED"        // info：有人暂停了连接路由器（`POST /api/session/pause`），消息里写着暂停多少分钟；结束时不另发告警（SSE `session:pause` 会推送）
-  | "LOCK_ROLLED_BACK"         // warning：锁定后 LOCK_ROLLBACK_AFTER_MIN 到期时 WAN 仍断开，已自动解除全部锁定（控制事件 action = "auto_unlock_rf_locks"）
+  | "LOCK_ROLLED_BACK"         // warning：锁定观察期结束后确认仍断网，已恢复原频段或解除观察中的锁定（控制事件 action = "auto_unlock_rf_locks"）
   | "LOCK_ROLLBACK_FAILED"     // critical：自动解锁没有完成（熔断、另一守护进程领先、连续 3 次失败，或到期后 1 小时仍被真人登录挡住）
   | "SETTING_ROLLED_BACK"      // warning：更改 SIM 卡槽、网络制式、运营商选择或接入点（APN）后 3 分钟 WAN 仍断开，已自动改回写入前读到的值（action = "auto_restore_sim_slot" 等，见 2.13）；任何型号、任何入口都一样，不受自愈开关影响
   | "SETTING_ROLLBACK_FAILED"  // critical：上面的自动改回没有完成（闸门拒绝、熔断、另一守护进程领先、连续 3 次失败，或到期后 1 小时仍没改成）
@@ -932,7 +934,10 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 - **写后回读核对**：锁频、移动数据在同一会话里读回 `net/net-mode` 的 `LTEBand`、`dialup/mobile-dataswitch` 的 `dataswitch`；发短信看 `send-status`（列出了每个收件人才算一致，一个都没列出为「无法核对」）；标记已读、删除看前后的短信计数。重拨与重启在之后的轮询里核对：本次连接时长（`CurrentConnectTime`，需 WAN 已连接）或运行时长（`uptime`）从写入之后重新计起即为一致（计数为 0 不算，没有这个字段时也读成 0）；2 分钟后仍在继续累加为不一致；15 分钟内没有轮询能判断为「无法核对」。读回失败不会让已被路由器接受的写入算作失败。
 - **记录**：每次实验性写入（以及将来在 `VERIFIED_FEATURES` 里验证过的通用写入）记进加密的 `state.json`（最近 20 条；守护进程重启时，上一次运行留下的「等待轮询核对」改为「无法核对」）：操作名、功能、型号、写过的端点、路由器的错误码、回读结果与原因，**不含写入的取值**（频段、开关、号码、正文都不记）。它们出现在 `GET /api/console/experimental` 的 `writes` 与设备报告的「最近写入结果」（2.9 的 `writes`，去掉内部 id，同样经过第二道防线）里，方便用户反馈。`control:applied` 附 `check`，摘要末尾注明「实验性写入」与回读结果；审计记录同一摘要。
 - **不一致就告警**：`WRITE_READBACK_MISMATCH`（warning），消息只有操作名、型号与原因。
-- **断网 3 分钟的回退**：未验证的路由器上，不管从控制台、令牌、MCP 还是 Telegram 发起的锁频段或锁小区，`WanSelfHeal` 都至少看守 3 分钟（独立于 `LOCK_ROLLBACK_AFTER_MIN`，取两者中较长的）。WAN 一直没恢复：锁频段写回这次锁频在同一会话里写入前读到的频段设置：LTE 频段，以及这次锁定改了的 NR 频段与网络制式（`auto_unlock_rf_locks`，摘要 `controls.auto_restore_applied`，告警 `LOCK_ROLLED_BACK`）；锁小区没有可以写回的设置，解除全部锁定；锁前 LTE 是全部频段、或这次锁定改了的哪一项锁前读不到时，同样解除全部锁定。WAN 恢复并保持 2 分钟则保留这次锁定。看守与锁前的频段设置存在加密的 `state.json`（`selfHealLockWatch` 的 `guard`、`restoreLteMask`，以及锁定改了它们时的 `restoreNrMask`、`restoreNetworkMode`），守护进程重启后从锁定的时间接着算；存下的哪一项读不成掩码或网络制式时整组不写回，改为解除全部锁定。回退也要过闸门：两种锁定都被关闭时不写入，发 `SELF_HEAL_READ_ONLY`。
+- **实验性锁定的断网保护**适用于控制台、令牌、MCP 和 Telegram 等所有入口。`WanSelfHeal` 取 3 分钟和 `LOCK_ROLLBACK_AFTER_MIN` 中较长的作为观察期。设置为 0 只关闭普通回滚。连续在线 2 分钟后保留锁定。
+  - 收到新读数时，如果路由器没有报告 WAN 状态或报告断网，默认使用[主机联网检查](../guide/zh/locking.md#lock-check)。任一目标响应就暂缓回退。到了观察期限且连续 3 轮所有目标都未响应，才尝试回退。关闭检查又没有 WAN 读数，或路由器完全失联，都不会据此写入。
+  - 锁频段优先写回锁前读到的频段和本次改过的网络制式（`controls.auto_restore_applied`），原设置缺失时尝试解锁。如果只锁了小区，尝试只解除本次观察的小区锁（`controls.auto_cell_unlock_applied`），保留原频段和网络制式。同一观察期内同时改动频段和小区，可能需要解除全部锁定。成功的操作记为 `auto_unlock_rf_locks`，并发出 `LOCK_ROLLED_BACK`。
+  - 观察期限、锁定目标和可恢复的设置记在加密的 `state.json`，重启后按原期限继续观察，主机检查结果重新累计。回退同样遵守设备和功能开关。关闭实验性锁频段后不会自动写回之前的频段。
 - **Telegram**：未验证型号上，短信写命令（`/new`、`/send`、回复卡片、已读 / 全部已读 / 删除按钮）在 `smsWrite` 开着时可用，走明文通用实现；闸门拒绝时（这个型号上没有实现，或用户关闭了）回复说明并指向「设置 → 设备」，卡片不带写按钮。
 
 类型定义以源码为准：[`WriteCheck`](../../src/device-access.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
@@ -1134,7 +1139,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `get_device_report`：返回 `{ ok, report, agentsMayTestExperimental, agentsMayProbeEndpoints }`，`report` 与 `GET /api/console/device-report` 相同（脱敏，只含结构）。
   - `probe_router_endpoints({ paths })`：`paths` 为 1–12 个 `/api/` 加 2–4 段（字母、数字、`-`、`_`）的路径，最长 96 个字符，重复的只读一次，其他返回 `VALIDATION_ERROR`。每次调用在一个低优先级读会话里逐个 `GET`（单个超时 5 s），经 `EphemeralCpeSession.peek()`：应答不能替换会话 Cookie（以免登出漏掉这个会话、占住管理员会话），错误码不计入设备报告的错误码统计。直接拒绝、不发出的路径（`refused`）：`user`、`webserver`、`stk`、`ussd`、`filemanager` 开头的（`session`），`/api/net/plmn-list`（搜网会断网几分钟）、`/api/online-update/check-new-version`、`/api/device/compressed-logs`（不分大小写），最后一个词是 `update` 的，以及任一段（按 `-`、`_` 与驼峰拆词）含有动作词（`reboot`、`reset`、`send`、`delete`、`set`、`scan`、`control`、`start`、`stop`、`run`、`exec` 等，见 [`src/endpoint-discovery.ts`](../../src/endpoint-discovery.ts)）的（`acts`）；全部被拒时不开会话。返回 `{ ok, endpoints: DiscoveredEndpoint[], note }`，每项为 `{ path, known, state, code, format, fields, truncated, refused? }`：`known` 表示烽燧的协议模块已在使用；`state` 与设备报告相同（`supported` / `unsupported` = `100002` / `restricted` = `100003` / `unknown`）或 `refused`；`fields` 只有标签路径、值的形状与出现次数，**不含任何值**。两次调用至少隔 10 s（`PROBE_TOO_SOON`，附 `retryAfterSec`），同一时间只跑一个；调度器跳过会话（真人在线、熔断）时返回 `PROBE_SKIPPED`（附 `schedulerStatus`，以及值相同的旧名 `sessionStatus`）。需要令牌有 `control` 权限（每次调用都占用路由器唯一的管理员会话），只读令牌返回 `TOKEN_NOT_PERMITTED`。每次调用记一条审计 `router.probe`（`detail` 列出路径，被拒的标 `(refused)`）。
   - `set_experimental_write({ feature, enabled, confirm })`：在有逐项写入开关的型号上列出。`enabled: false` 关闭一项可用写入，之后任何入口都被 `DEVICE_WRITE_DISABLED` 拒绝；`enabled: true` 重新打开，但只能打开智能体关掉的写入：主人在控制台关掉的返回 `EXPERIMENTAL_OWNER_SWITCH`，要主人在控制台重新打开（主人关掉智能体已关的写入，这项就算主人的；之前保存的条目都算主人的）。`feature` 的候选项来自 `FAMILY_WRITE_FEATURES`，包括 `networkMode`、`dataLimit` 等蜂窝设置。可用项见 `get_device_report` 中的 `access.features`。规则同 `POST /api/console/experimental`（只有烽燧在这台路由器上实现了的写入有开关），另需 `MCP_ALLOW_MUTATIONS`、令牌的 `control` 权限与 `confirm: true`；审计记为 `settings.experimental`。返回 `{ ok, change, features }`，`features` 是每个写功能现在的状态。错误：`EXPERIMENTAL_UNAVAILABLE`（已验证或尚未识别的型号；这项写入在这台路由器上没有开关，附 `state`）、`EXPERIMENTAL_OWNER_SWITCH`、`VALIDATION_ERROR`。工具名沿用 v1.8.0 的名字，含义从「打开」变成了「关闭或恢复」（默认是开的）。
-  - 未验证的路由器上锁频段或锁小区之后断网 3 分钟的回退对所有入口都一样，见 2.11。
+  - 实验性锁频段或锁小区后的断网保护适用于所有入口，见 2.11。
 - **只读资源 URI（3 项 + 短信 1 项，`mimeType: "application/json"`）**：`fengsui://telemetry/latest`（`GlobalTelemetrySnapshot | null`）、`fengsui://session/status`（`SchedulerStatusSnapshot`）、`fengsui://locks/state`（`PersistedLockState`），以及 `MCP_SMS_ACCESS` 不为 `none` 时的 `fengsui://sms/status`（`SmsStatusSnapshot`）。
 
 ### 4.3 工具调用结果与错误

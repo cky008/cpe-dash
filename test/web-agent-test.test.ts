@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import { AGENT_TEST_ASK_FIRST, AGENT_TEST_READ_TOOLS, AGENT_TEST_WRITE_TOOLS, type AgentTestPlan, type AgentTestView, noAgentTestPlan } from "../src/agent-test.ts";
 import type { WriteFeatureState } from "../src/device-access.ts";
 import { READ_SECTIONS, type ReadFeature, type ReadSection, WRITE_FEATURES, type WriteFeature, featureRead, sectionFeature } from "../src/features.ts";
-import { toolOperation } from "../src/operations/registry.ts";
+import { operationRecord, toolOperation } from "../src/operations/registry.ts";
 import { ROUTER_FAMILIES, ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, familyFeatures, isDriverFamily } from "../src/router-family.ts";
 import type { AlertEventRecord } from "../src/state-store.ts";
 import { type AgentPromptRouter, agentPromptPlan, agentStartBody, agentTestPrompt, agentTestStatus, defaultAgentToken, reminderWaiting, smsOption, startTurnsOn, tokenGets } from "../web/src/core/agent-test-view.ts";
@@ -106,6 +106,30 @@ describe("the agent test in the Device tab", () => {
     assert.equal(startTurnsOn(noAgentTestPlan(), "", true), false);
   });
 
+  it("describes every LAN grant on the token, switches, and the test confirmation in both languages", () => {
+    for (const [tool, permission, chinese, english] of [
+      ["set_ip_filter", "access", /IP/, /IP/],
+      ["set_domain_filter", "access", /域名/, /domain/i],
+      ["set_dhcp_reservation", "access", /DHCP/, /DHCP/],
+      ["set_firewall_mac_filter", "access", /防火墙/, /firewall/i],
+      ["set_port_forwarding", "control", /端口转发/, /port forwarding/i],
+      ["set_sip_alg", "control", /SIP ALG/, /SIP ALG/],
+    ] as const) {
+      const op = toolOperation(tool);
+      assert.ok(op);
+      assert.equal(operationRecord(op).permission, permission);
+      const tokenPlan = plan({ settings: [], tokens: [{ id: "p", name: "QA", missing: [permission], agentUsedAtIso: null }] });
+      const switchPlan = plan({ settings: [permission === "control" ? "agentWrites" : "agentAccessControl"], tokens: [] });
+      for (const t of [zh, en]) {
+        const named = t === zh ? chinese : english;
+        assert.match(t(permission === "control" ? "perm_control" : "perm_access"), named);
+        assert.match(t(permission === "control" ? "agent_writes_note" : "agent_access_note"), named);
+        assert.match(agentStartBody(tokenPlan, "p", t).join("\n"), named);
+        assert.match(agentStartBody(switchPlan, "", t).join("\n"), named);
+      }
+    }
+  });
+
   it("names the access permission in confirmation even when router control was already granted", () => {
     for (const includesControl of [false, true]) {
       const value = plan({ settings: [], tokens: [{ id: "x", name: "QA", missing: includesControl ? ["control", "access", "sms-write"] : ["access", "sms-write"], agentUsedAtIso: null }] });
@@ -119,7 +143,7 @@ describe("the agent test in the Device tab", () => {
   it("lists in the confirmation what the test sets, the risk and how it ends, with SMS as the option below", () => {
     const body = agentStartBody(plan(), "t1", zh);
     assert.deepEqual(body.slice(0, 4), ["烽燧会打开下面这些设置，并复制提示词：", "· 允许 AI 智能体测试这台路由器", "· 允许智能体改动路由器", "· 令牌「Claude」：可以改动路由器"]);
-    assert.deepEqual(body.slice(4), [zh("agent_start_risk"), zh("agent_start_end"), zh("agent_start_reconnect")]);
+    assert.deepEqual(body.slice(4), [zh("perm_control"), zh("agent_start_risk"), zh("agent_start_end"), zh("agent_start_reconnect")]);
     assert.match(body.join("\n"), /3 小时/);
     // The test turns no write on, and says so nowhere; it says the writes were never checked on a real router
     assert.doesNotMatch(body.join("\n") + (smsOption(plan(), zh) ?? ""), /打开实验性|实验性写入：/);
@@ -244,6 +268,22 @@ describe("the agent test in the Device tab", () => {
     assert.match(agentTestPrompt(routerOf("fiberhome", null, {}, { available: true, markRead: "router", delete: "conversation" }), "zh-CN", zh), /只能整段对话一起删/);
     // The firmware, where the router named none
     assert.match(agentTestPrompt({ ...routerOf("openwrt", null), firmware: null }, "zh-CN", zh), /固件 未知。/);
+  });
+
+  it("names the active rollback window and the narrower cell recovery in both languages", () => {
+    for (const locale of ["zh-CN", "en"] as const) {
+      const t = locale === "en" ? en : zh;
+      const router = { ...routerOf("zte-goform", null), lockRollbackAfterMin: 10 };
+      assert.match(agentTestPrompt({ ...router, lockRollbackAfterMin: 1 }, locale, t), /at least 3 minutes|至少观察 3 分钟/);
+      for (const lockWanCheck of [false, true]) {
+        const text = agentTestPrompt({ ...router, lockWanCheck }, locale, t);
+        assert.match(text, /10 (分钟|minutes)/);
+        assert.match(text, locale === "en" ? /only the watched cell/i : /只解除.*观察.*小区锁/);
+      }
+      const blind = agentTestPrompt({ ...router, reportsConnection: false, lockWanCheck: false }, locale, t);
+      assert.ok(blind.includes(t("agent_prompt_rollback_none")));
+      assert.doesNotMatch(blind, /10 (分钟|minutes)/);
+    }
   });
 
   it("distinguishes the native WAN reading from lock-only host checks in the agent prompt", () => {

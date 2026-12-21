@@ -158,7 +158,7 @@ An AI agent connected to FengSui (Claude Code, Codex and the like) can run the t
 
 While something the test turned on is still on, FengSui reminds you 3 hours after the agent's last test step (`AGENT_TEST_STILL_ON`: in the console's alerts, on Telegram if it is set up, and as a system notification when the console is open in a background browser tab and Browser notifications is turned on in the alerts panel), then once a day. The reminders stop as soon as one of these happens: the test's writes all read back as a match (a write with nothing to read back, such as a USSD code, counts once the router took it); you have seen the reminder in the console's alerts or chosen "Got it" in Telegram; you end the test.
 
-The agent never logs in to the router itself: every request goes through FengSui. It steps aside when the router reports an active admin session. Some firmware cannot reliably detect other sessions. A band or cell lock it makes is covered by the same [3-minute fallback](#safeguards).
+The agent never logs in to the router itself: every request goes through FengSui. It steps aside when the router reports an active admin session. Some firmware cannot reliably detect other sessions. A band or cell lock it makes is covered by the same [outage protection](#safeguards).
 
 <a id="h165-retest"></a>
 
