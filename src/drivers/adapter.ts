@@ -64,7 +64,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, cellLockReplacedBands, retainedCellLock, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { RollbackExpired, cellLockReplacedBands, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -457,6 +457,10 @@ export class DriverRouterSession implements RouterSession {
     const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") &&
       (target.networkMode === null || target.networkMode === "auto");
     const pending = changed.previousChanged ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
+    if (!widening && ((pending && !saved && !previous.cellLock) ||
+        (target.networkMode !== null && before?.networkMode == null && before?.supportedNrNsa !== undefined))) {
+      throw new CpeControlValidationError("Cannot confirm the current radio settings before changing the lock. Nothing was written.");
+    }
     const withCell = (bands: PersistedLockState, guardedBands: GuardedBands): PersistedLockState => {
       // A repeated "all bands" command need not have released the mode.
       if (guardedBands.networkMode) bands.mode = "band_lock";
@@ -517,7 +521,15 @@ export class DriverRouterSession implements RouterSession {
     // both lists explicitly widened in that case, as before.
     const onlyCells = matched && relaxed &&
       (pending || (state.cellLock && target.lte === "all" && target.nr === "all"));
-    return { state, guardedBands, experimental: true, saved, ...changed, ...retainedAfterEdit(state), ...(relaxed ? { widensOnly: true } : {}), ...(onlyCells ? { onlyCells: true } : {}) };
+    const releasedBands: GuardedBands = {};
+    // The first complete form is one change. Only a separate, later
+    // release can retire part of its pre-lock settings.
+    if (matched && pending) {
+      if (target.lte === "all") releasedBands.lte = true;
+      if (target.nr === "all") releasedBands.nr = true;
+      if (target.networkMode === "auto") releasedBands.networkMode = true;
+    }
+    return { state, guardedBands, releasedBands, experimental: true, saved, ...changed, ...retainedAfterEdit(state), ...(relaxed ? { widensOnly: true } : {}), ...(onlyCells ? { onlyCells: true } : {}) };
   }
 
   /**
@@ -543,6 +555,7 @@ export class DriverRouterSession implements RouterSession {
         const edited = recordDriverEdit(previous, guarded, write.check, observedRelease);
         return { state: edited ?? previous, experimental: true, unchanged: true, ...(edited ? { previousChanged: true } : {}) };
       }
+      if (!changed) Object.assign(state, cellReadback(write.check, previous));
       if (!changed && this.#session.independentBands && (previous.mode === "band_lock" || previous.separateBandLock)) {
         state.separateBandLock = true;
         state.lteBands = previous.lteBands;

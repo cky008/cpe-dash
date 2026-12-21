@@ -1,5 +1,6 @@
 import { arfcnOf, ipv4Of, ipv6Of } from "../values.ts";
 import { normalizeMac } from "../../access-state.ts";
+import { trackHostName } from "../../host-name.ts";
 import { decomposeLteEci } from "../../rf-math.ts";
 import { maskMacAddress, sanitizeFreeText, sanitizeIpToken } from "../../sanitize.ts";
 import { isResponseDocument } from "../../device-profile.ts";
@@ -543,11 +544,10 @@ function hostFromRecord(rec: Record<string, unknown>, idx: number, sanitize: boo
     .filter(Boolean)
     .map((ip) => (sanitize ? sanitizeIpToken(ip) : ip));
 
-  const displayName = sanitize
-    ? `lan-client-${String(idx).padStart(2, "0")}`
-    : sanitizeFreeText(rawActual || rawHost || `client-${idx}`);
+  const original = rawActual || rawHost || `client-${idx}`;
+  const displayName = sanitize ? `lan-client-${String(idx).padStart(2, "0")}` : sanitizeFreeText(original);
 
-  return {
+  const host: TerminalHostEntry = {
     macAddress: sanitize ? maskMacAddress(rawMac || "00:00:5E:00:53:01", idx) : rawMac,
     displayName,
     active: asBool(rec, "Active"),
@@ -566,6 +566,7 @@ function hostFromRecord(rec: Record<string, unknown>, idx: number, sanitize: boo
     associatedTimeSec: asNumberOrNull(rec, "AssociatedTime"),
     isLocalDevice: asBool(rec, "IsLocalDevice"),
   };
+  return sanitize ? host : trackHostName(host, original);
 }
 
 /** A usable address can contribute to the total without becoming an access target. */

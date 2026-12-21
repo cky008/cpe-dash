@@ -264,6 +264,29 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
   return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields } };
 }
 
+// Module commands identify the fields their readback must confirm even
+// when the very first query fails. Keep them distinct from the write result.
+const requiredCell = new WeakMap<WriteCheck, { side: "lteCell" | "nrCell"; tuned: boolean }>();
+
+export function cellReadback(check: WriteCheck, previous: PersistedLockState): Pick<PersistedLockState, "bandReadback"> {
+  const { bandReadback } = configuredBands(check);
+  const required = requiredCell.get(check);
+  if (!required && !previous.bandReadback?.cellFields) return bandReadback ? { bandReadback } : {};
+  const next = bandReadback ?? { lteBands: null, nrBands: null, networkMode: null };
+  const fields = next.cellFields ??= {};
+  for (const side of ["lteCell", "nrCell"] as const) {
+    const known = previous.bandReadback?.cellFields?.[side];
+    if (known) fields[side] = [...new Set([...known, ...(fields[side] ?? [])])];
+  }
+  if (required) {
+    const expected = fields[required.side] ??= [];
+    expected.push("arfcn", "pci");
+    if (required.tuned) expected.push("band", "scsKhz");
+    fields[required.side] = [...new Set(expected)];
+  }
+  return { bandReadback: next };
+}
+
 /** Widening a band selection need not clear a cell lock. Keep the original
  * target unless the readings prove otherwise. A temporarily missing field
  * must still be checked before the watch can release that cell. */
@@ -282,14 +305,7 @@ export function retainedCellLock(check: WriteCheck, previous: PersistedLockState
       if (cell.pci !== null || (cell.arfcn !== null && cell.arfcn !== target.arfcn) || cell.others?.length || !sameTuning(target, cell)) return null;
     } else if (sameCells([target, ...(target.more ?? [])], [cell, ...(cell.others ?? [])]) === false) return null;
   }
-  const { bandReadback } = configuredBands(check);
-  if (bandReadback?.cellFields) {
-    for (const side of ["lteCell", "nrCell"] as const) {
-      const fields = previous.bandReadback?.cellFields?.[side];
-      if (fields) bandReadback.cellFields[side] = [...new Set([...fields, ...(bandReadback.cellFields[side] ?? [])])];
-    }
-  }
-  return { ...previous, mode: "cell_lock", cellLock: target, ...(bandReadback ? { bandReadback } : {}), updatedAtIso: new Date().toISOString() };
+  return { ...previous, mode: "cell_lock", cellLock: target, ...cellReadback(check, previous), updatedAtIso: new Date().toISOString() };
 }
 
 /** Require only fields the driver previously reported. An explicit unlock is a
@@ -469,8 +485,12 @@ export function configuredSpacing(check: WriteCheck): { scsKhz?: number } {
 }
 
 /** A cell lock read back, including the NR tuning fields where the module supplies them. */
-export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null): void {
+export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget | DriverFrequencyLockTarget, after: DriverLockState | null, required?: "pair" | "tuned"): void {
   rememberConfiguredBands(check, after);
+  if (required) {
+    requiredCell.set(check, { side: target.rat === "LTE" ? "lteCell" : "nrCell", tuned: required === "tuned" });
+    if (required === "tuned" && "scsKhz" in target && target.scsKhz !== null) requestedSpacing.set(check, target.scsKhz);
+  }
   const cell: CellLockState | null = after ? (target.rat === "LTE" ? after.lteCell : after.nrCell) : null;
   if (!cell) return settle(check, []);
   if (!cell.locked) return settle(check, [false]);
@@ -480,7 +500,8 @@ export function settleCellLock(check: WriteCheck, target: DriverCellLockTarget |
   const results: Array<boolean | null> = [cell.arfcn === null ? null : cell.arfcn === target.arfcn];
   if ("pci" in target) results.push(cell.pci === null ? null : cell.pci === target.pci);
   if (cell.band !== null) results.push(cell.band === target.band);
-  if (cell.scsKhz !== undefined && target.scsKhz !== null) {
+  if (required === "tuned" && (cell.band === null || cell.scsKhz == null)) results.push(null);
+  else if (cell.scsKhz !== undefined && target.scsKhz !== null) {
     // Keep what was requested, never adopt a conflicting readback as our own.
     requestedSpacing.set(check, target.scsKhz);
     results.push(sameTuning(target, cell));
@@ -508,7 +529,7 @@ export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, 
   for (const cell of [lock.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer]) {
     if (!cell) continue;
     const key = cell.rat === "LTE" ? "lteCell" : "nrCell";
-    if (lock.bandReadback?.cellFields?.[key] || current?.[key]) expected.add(cell.rat);
+    if (cell.more?.length || lock.bandReadback?.cellFields?.[key] || current?.[key]) expected.add(cell.rat);
   }
   if (expected.size) expectedReleases.set(check, expected);
   return expected.size > 0;

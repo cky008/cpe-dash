@@ -28,7 +28,7 @@ In **Connected devices**, choose the pencil beside a name, enter a nickname and 
 
 Local nicknames are specific to a router and a device MAC address. FengSui waits to show or edit them while confirming the router’s identity or when an identifier it previously read is missing. For models that never supply an identifier, FengSui uses the brand, model and management address. Two routers of the same model at the same address may be indistinguishable.
 
-If the router starts reporting an identifier later, choose **Check old nickname**. Verify that both the router and the device are the same. **Keep in FengSui** assigns the earlier local name to this router. Writing it to the router requires separate confirmation. You can also use the router name and remove the old nickname, or cancel to leave both unchanged.
+If the router starts reporting an identifier later, choose **Check old nickname**. Verify that both the router and the device are the same. **Keep in FengSui** assigns the earlier local name to this router. If the router supports renaming and both names match exactly, FengSui merges them immediately. Writing a different name to the router requires separate confirmation. If part of the name is hidden, check it on the router first. You can also use the router name and remove the old nickname, or cancel to leave both unchanged.
 
 **What if the names differ after reconnecting?** Select **Names differ** to compare them. **Use the router name** removes the local copy. **Write nickname to router** checks the device and existing name again, writes the nickname and removes the local copy only after verification. You can also decide later. Matching names reconcile automatically.
 

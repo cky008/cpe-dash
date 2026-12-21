@@ -45,7 +45,6 @@ import {
   genericSelectOperator,
   genericTrafficReset,
   genericUssd,
-  readLteBands,
   readLteMask,
   bandsOfMask,
   readWanRepairBlockerTolerant,
@@ -536,6 +535,12 @@ export class HilinkRouterSession implements RouterSession {
     };
     try {
       if (targets.lte === undefined) {
+        // A later form read can fail. The first reading that resolved a
+        // pending release also shows any edits to the other radio.
+        if (pending && previous.mode !== "unlocked" && compareLockFreq(pending, previous, false, true, guarded).edited) {
+          changed = true;
+          inspectFrequency(pending);
+        }
         const read = await readLteMask(this.#session).catch(() => null);
         const mask = read ?? polledLteMask;
         saved = mask !== null && hexToMask(mask) !== null ? { lteMask: mask } : null;
@@ -773,8 +778,18 @@ export class HilinkRouterSession implements RouterSession {
         }
       }
       if (previous.pendingLteRelease || previous.pendingNrRelease) {
-        const confirmed = confirmedReleases(previous, guarded, await lockFreqOrNull(this.#session), undefined, true);
-        if (confirmed) { previous = confirmed.left; guarded = confirmed.cells; }
+        const pending = await lockFreqOrNull(this.#session);
+        const confirmed = confirmedReleases(previous, guarded, pending, undefined, true);
+        if (confirmed) {
+          previous = confirmed.left;
+          guarded = confirmed.cells;
+          const direct = previous.lteBandPath === "lock-freq";
+          if (pending && compareLockFreq(pending, previous, direct, true, guarded).edited) {
+            const observed = recordFrequencyEdit(pending, previous, direct, ctx.observedRelease);
+            previous = observed.state;
+            guarded = observed.cells;
+          }
+        }
       }
       if (previous !== ctx.previous) {
         ctx.observedRelease?.(previous, guarded ?? {});
@@ -949,7 +964,9 @@ export class HilinkRouterSession implements RouterSession {
       }
       if (!netMode || netModeError !== null) {
         // A band lock from before a cell lock (or one the failed write left) is still on the router: the state says so, not "unlocked"
-        const held = await readLteBands(this.#session, write.lteBands ?? []).catch(() => null);
+        const mask = await readLteMask(this.#session).catch(() => null);
+        const held = mask === null ? null : bandsOfMask(mask, write.lteBands ?? []);
+        if (mask && held !== "all" && netModeError !== null) observeMask?.(mask);
         const left = Array.isArray(held) && held.length === 0 ? "all" : held;
         // A rollback with an LTE band lock left reports it as failed (that lock may be what cuts the WAN): self-heal
         // tries again. Where lock-freq read back unlocked, what is left goes in the state beside the router's error
@@ -1038,6 +1055,11 @@ export class HilinkRouterSession implements RouterSession {
       const { left, cells } = confirmed;
       request = { ...request, guardedCells: cells, currentLock: () => left };
       lock = left;
+      const direct = left.lteBandPath === "lock-freq";
+      if (pending && compareLockFreq(pending, left, direct, true, cells).edited) {
+        recordFrequencyEdit(pending, left, direct, request.observedRelease);
+        throw new RollbackExpired("lock_changed");
+      }
       request.observedRelease?.(left, cells);
       if (releaseComplete(left, cells, request.kind, remainingBandTargets(targets, left))) throw new RollbackExpired("lock_changed");
     }

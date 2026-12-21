@@ -1572,6 +1572,53 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  for (const native of [true, false]) {
+    for (const scenario of ["same", "masked", "hidden change"] as const) {
+      it(`checks the reported name before binding a former nickname (${scenario}, native ${native})`, async () => {
+        let actual = scenario === "same" ? "Den" : "NAS 192.168.1.20";
+        const chosen = scenario === "same" ? "Den" : "NAS 192.168.8.20";
+        const { stack, cpe, close } = await startAccessStack({}, native,
+          p => p === hostListPath ? hostList({ ...labelRow, ActualName: actual }) : undefined);
+        try {
+          const { monitor, scheduler, controls } = stack;
+          const { stateStore } = scheduler;
+          const model = scheduler.device.current!.model;
+          const provisional = scheduler.routerKey(model);
+          await stateStore.saveNicknames([{ router: provisional, mac: labelRow.MACAddress, name: chosen }]);
+          scheduler.noteRouterModel(model, null, "test-radio-A");
+          const refresh = async () => (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
+          const entry = await refresh();
+          assert.equal(entry.nickname?.needsBinding, true);
+          const revision = entry.nickname.revision;
+          if (scenario === "hidden change") {
+            actual = "NAS 192.168.3.20";
+            await assert.rejects(controls.setDeviceNickname({ revision, resolve: "router" }, true), /Refresh/);
+            assert.equal(stateStore.getState().localNicknames[0]?.router, provisional);
+            assert.notEqual((await refresh()).nickname?.revision, revision);
+          } else if (scenario === "masked") {
+            assert.equal(entry.nickname.routerNameMasked, true);
+            assert.equal(entry.nickname.routerName, undefined);
+            assert.ok(!JSON.stringify(entry).includes(actual));
+            await controls.setDeviceNickname({ revision, resolve: "local" }, true);
+            const next = monitor.getCachedTopology()!.hosts[0]!;
+            assert.equal(next.nickname?.mode, native ? "conflict" : "local");
+            assert.equal(next.displayName, chosen);
+            assert.equal(stateStore.getState().localNicknames[0]?.router, scheduler.nicknameScope);
+          } else {
+            await controls.setDeviceNickname({ revision, resolve: "local" }, true);
+            const next = monitor.getCachedTopology()!.hosts[0]!;
+            assert.equal(next.nickname?.mode, native ? undefined : "local");
+            assert.equal(next.nickname?.needsBinding, undefined);
+            assert.equal(next.displayName, chosen);
+            assert.equal(stateStore.getState().localNicknames.length, native ? 0 : 1);
+            assert.equal((await refresh()).nickname?.mode, next.nickname?.mode);
+          }
+          assert.equal(cpe.count(nicknamePath, "POST"), 0);
+        } finally { await close(); }
+      });
+    }
+  }
+
   for (const situation of ["probe", "replacement", "missing", "no identifier", "unknown at boot", "claim", "discard"] as const) {
     it(`binds local nicknames to a confirmed router when identity is incomplete (${situation})`, async () => {
       const late = situation === "claim" || situation === "discard";

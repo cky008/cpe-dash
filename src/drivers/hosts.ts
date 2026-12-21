@@ -1,6 +1,7 @@
 import { normalizeMac } from "../access-state.ts";
 import { type TerminalTopologySnapshot, topologySnapshot } from "../cpe-domain.ts";
 import type { TerminalAccessMedium, TerminalHostEntry } from "../cpe-domain.ts";
+import { trackHostName } from "../host-name.ts";
 import { sanitizeFreeText } from "../sanitize.ts";
 import { stripInvalidControlChars } from "../text-sanitize.ts";
 import type { DriverHost } from "./types.ts";
@@ -96,7 +97,7 @@ export function driverTopologySnapshot(hosts: ReadonlyArray<DriverHost>, source?
       }
       continue;
     }
-    const entry = entryOf(host, mac, source !== "dhcp-leases");
+    const entry = trackHostName(entryOf(host, mac, source !== "dhcp-leases"), host.name ?? "");
     seen.set(mac, entry);
     entries.push(entry);
   }

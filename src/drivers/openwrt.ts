@@ -46,6 +46,7 @@ import {
 } from "../protocols/at/quectel.ts";
 import {
   fibocomNrCellLockCommand,
+  fibocomPairOnly,
   FIBOCOM_RAT_OF_MODE,
   FIBOCOM_MODE_OF_RAT,
   FIBOCOM_MODE_LIST,
@@ -610,13 +611,8 @@ export class OpenwrtSession implements DriverSessionHandle {
     const nrBands = nrRaw ? (nrCaps && nrRaw === nrCaps ? "all" : listToBands(nrRaw.replace(/:/g, ","))) : null;
 
     const nrNsaBands = nsaRaw ? (nsaCaps && nsaRaw === nsaCaps ? "all" : listToBands(nsaRaw)) : null;
-    let networkMode: DriverNetworkMode | null = null;
-    const modeUpper = prefMode.toUpperCase();
-    const disableVal = intOf(prefDisable.match(/\+QNWPREFCFG:\s*"nr5g_disable_mode",\s*(\d+)/)?.[1]);
-    if (modeUpper.includes("AUTO")) networkMode = "auto";
-    else if (modeUpper.includes("LTE:NR5G")) networkMode = disableVal === 1 ? "nr_nsa" : "auto";
-    else if (modeUpper.includes("NR5G")) networkMode = disableVal === 2 ? "nr_sa" : "auto";
-    else if (modeUpper.includes("LTE")) networkMode = "lte";
+    const mode = quectelModeOf(prefMode, prefDisable);
+    const networkMode = mode === "auto" || mode === "lte" || mode === "nr_sa" || mode === "nr_nsa" ? mode : null;
 
     const lteCell: CellLockState | null = parseQuectelLteCellLock(lock4g);
 
@@ -731,7 +727,8 @@ export class OpenwrtSession implements DriverSessionHandle {
       noteSent(check, FAMILY, "AT+GTCELLLOCK");
       const answer = await this.#ubus.execAt(cmd);
       if (answer.includes("ERROR")) throw new CpeApiError("at-error", `GTCELLLOCK failed: ${answer}`);
-      settleCellLock(check, checked, await this.lockState().catch(() => null));
+      const tuned = checked.rat === "NR" && !fibocomPairOnly(this.#identity?.model ?? null);
+      settleCellLock(check, checked, await this.lockState().catch(() => null), tuned ? "tuned" : "pair");
       return;
     }
 
@@ -748,7 +745,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       const answer = await this.#ubus.execAt(cmd);
       if (answer.includes("ERROR")) throw new CpeApiError("at-error", `QNWLOCK 5G failed: ${answer}`);
     }
-    settleCellLock(check, checked, await this.lockState().catch(() => null));
+    settleCellLock(check, checked, await this.lockState().catch(() => null), checked.rat === "NR" ? "tuned" : "pair");
   }
 
   /**

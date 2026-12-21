@@ -295,6 +295,52 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
     }
   }
 
+  for (const busy of ["get", "post"] as const) {
+    for (const edited of [true, false]) {
+      it(`consumes an H165 mask read after a busy ${busy} during unlock (edited ${edited})`, async () => {
+        const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", endpoints: ENDPOINTS, writes: { shared: {} } });
+        let active = false, missed = false, readAfter = 0;
+        const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
+          const path = new URL(input instanceof Request ? input.url : input).pathname;
+          if (active && path === "/api/net/net-mode") {
+            if (!missed && (init?.method === "POST") === (busy === "post")) {
+              missed = true;
+              if (edited) cpe.settings.netMode.LTEBand = "5";
+              return new Response("<error><code>100004</code></error>");
+            }
+            if (missed && init?.method !== "POST") readAfter++;
+          }
+          return cpe.fetchImpl(input, init);
+        } });
+        const { scheduler, controls, monitor } = fx.core;
+        let clock = Date.now();
+        const options = { scheduler, controls, monitor, lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock, log: () => undefined };
+        let heal = new WanSelfHeal(options);
+        controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
+        try {
+          assert.ok(await monitor.identifyDevice());
+          await monitor.refreshTelemetry();
+          const lock = await controls.lockBands({ lteBands: [3] });
+          cpe.setConnectionStatus("902");
+          const snap = await monitor.refreshTelemetry();
+          assert.ok(snap);
+          active = true;
+          await controls.unlockAllLocks();
+          active = false;
+          assert.equal(missed, true);
+          assert.equal(readAfter, 1);
+          await heal.stop();
+          cpe.settings.netMode.LTEBand = "4";
+          heal = new WanSelfHeal(options);
+          heal.start();
+          clock = Date.parse(lock.updatedAtIso) + 360_000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+          assert.equal(cpe.settings.netMode.LTEBand === "4", edited);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const next of ["replace", "release", "unlock", "NR release", "NR unlock"] as const) {
     for (const reply of ["ignored", "edited", "accepted"] as const) {
       it(`safeguards the H165 baseline when the first mask is missing (${next}, ${reply})`, async () => {
@@ -630,12 +676,13 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
 
   for (const model of ["H165-383", "H155-381"]) {
     for (const rat of ["LTE", "NR"] as const) {
-      for (const path of ["after", "after paired", "pending", "pending cell", "pending bands", "pending unlock"] as const) {
+      for (const path of ["after", "after paired", "pending", "pending cell", "pending bands", "pending unlock", "pending then busy NR", "pending then busy release", "pending then busy unlock"] as const) {
         for (const edited of [true, false]) {
           it(`honors the ${rat} choice alongside a partial unlock on ${model} (${path}, edited ${edited})`, async () => {
             const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
             const pending = path.startsWith("pending");
-            let partial = false, writes = 0, after = false;
+            const later = path.startsWith("pending then busy");
+            let partial = false, writes = 0, after = false, rereads = 0;
             const fx = fixture({ password: cpe.password, fetchImpl: async (input, init) => {
               const url = new URL(input instanceof Request ? input.url : input);
               if (!partial || url.pathname !== "/api/net/lock-freq") return cpe.fetchImpl(input, init);
@@ -644,9 +691,10 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
                 after = true;
                 return new Response(writes === 1 ? "<response>OK</response>" : "<error><code>100004</code></error>");
               }
+              if (later && after && ++rereads > 2) return new Response("<error><code>100004</code></error>");
               const response = await cpe.fetchImpl(input, init);
               let body = await response.text();
-              if (pending && after) body = body.replace(rat === "LTE" ? /<nr_info>.*?<\/nr_info>/s : /<lte_info>.*?<\/lte_info>/s, "");
+              if (pending && after && (!later || rereads === 1)) body = body.replace(rat === "LTE" ? /<nr_info>.*?<\/nr_info>/s : /<lte_info>.*?<\/lte_info>/s, "");
               if (!pending && !after) body = body.replace(rat === "LTE" ? "<pci>209</pci>" : "<pci>139</pci>", "")
                 .replace(rat === "LTE" ? "<pci>211</pci>" : "<pci>142</pci>", "");
               return new Response(body, { headers: response.headers });
@@ -678,11 +726,20 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
               clock = Date.parse(lock.updatedAtIso) + 181_000;
               if (pending) {
                 edit();
+                if (later) {
+                  const peer = rat === "NR" ? "lte" : "nr";
+                  cpe.settings.lockFreq[peer] = { mode: 0, entries: [] };
+                  original[peer] = { mode: 0, entries: [] };
+                }
                 if (path === "pending") await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
                 else {
                   const task = path === "pending cell" ? controls.lockCell({ ...lte, pci: 212 }) :
-                    path === "pending bands" ? controls.lockBands({ lteBands: [3, 7] }) : controls.unlockAllLocks();
+                    path === "pending bands" ? controls.lockBands({ lteBands: [3, 7] }) :
+                    path === "pending then busy NR" ? controls.lockBands({ nrBands: [78] }) :
+                    path === "pending then busy release" ? controls.lockBands({ nrBands: "all" }) : controls.unlockAllLocks();
                   await task.catch(() => undefined);
+                  // H155 bands use a single combined form, with no second GET.
+                  if (later) assert.ok(rereads >= (model === "H155-381" && !path.endsWith("unlock") ? 2 : 3));
                 }
               }
               partial = false;

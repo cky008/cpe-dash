@@ -16,8 +16,12 @@ import { arfcnOf, bandOf, hexIntOf, identityOf, intOf, pciOf, plmnOf, rsrpOf, rs
  * the band as "50" followed by its number (n1 `501`, n78 `5078`, n258 `50258`). `null`: a spacing with no code on
  * record (anything but 15 and 30 kHz), so nothing is sent.
  */
+export function fibocomPairOnly(model: string | null): boolean {
+  return model !== null && /^FM6/i.test(model.trim());
+}
+
 export function fibocomNrCellLockCommand(model: string | null, cell: { arfcn: number; pci: number; band: number; scsKhz: number | null }): string | null {
-  if (model !== null && /^FM6/i.test(model.trim())) return `AT+GTCELLLOCK=1,1,0,${cell.arfcn},${cell.pci}`;
+  if (fibocomPairOnly(model)) return `AT+GTCELLLOCK=1,1,0,${cell.arfcn},${cell.pci}`;
   const scs = cell.scsKhz === 15 ? 0 : cell.scsKhz === 30 ? 1 : null;
   if (scs === null) return null;
   return `AT+GTCELLLOCK=1,1,0,${cell.arfcn},${cell.pci},${scs},50${cell.band}`;

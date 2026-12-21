@@ -372,7 +372,7 @@ export interface PersistedLockState {
     nrBands: number[] | "all" | null;
     nrNsaBands?: number[] | "all" | null;
     networkMode: DriverNetworkMode | null;
-    /** Fields present in this readback. A later missing reply cannot prove a lock is unchanged. */
+    /** Fields reported during the watch or required by the cell command. Missing data cannot confirm an unchanged lock. */
     cellFields?: Partial<Record<"lteCell" | "nrCell", ("arfcn" | "pci" | "band" | "scsKhz")[]>>;
   };
   /** The band lists beside a cell lock are independent selections, not the cell's own band. */

@@ -3,6 +3,7 @@ import { normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import type { TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { MAX_LOCAL_NICKNAMES, nicknameMatches, type NicknameChange, type NicknameOption, type NicknameUpdate } from "./device-nickname.ts";
+import { maskedNameKey } from "./host-name.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import { NicknameUnsupported } from "./session-errors.ts";
 
@@ -15,7 +16,8 @@ type Selection = {
   masked: boolean;
   native: NicknameOption | undefined;
   local: string | undefined;
-  unbound?: { router: string; name: string };
+  maskedKey?: string;
+  unbound?: { router: string; name: string; matches: boolean };
   option: NicknameOption;
 };
 
@@ -50,7 +52,7 @@ export class LocalNicknames {
     if (available && !local && !row.unbound) return { ...row, option: native };
     const mode = available || row.unbound ? "conflict" : "local";
     const same = previous && previous.masked === row.masked && previous.router === router && previous.observation === observation && previous.mac === mac &&
-      previous.local === local && previous.reported === reported && previous.native?.revision === native?.revision &&
+      previous.local === local && previous.reported === reported && previous.maskedKey === row.maskedKey && previous.native?.revision === native?.revision &&
       previous.unbound?.name === row.unbound?.name && previous.unbound?.router === row.unbound?.router &&
       previous.option.mode === mode;
     const option: NicknameOption = {
@@ -106,7 +108,11 @@ export class LocalNicknames {
       const next = new Map<string, Selection>();
       const hosts = snap.hosts.map(host => {
         const { nickname: native, ...raw } = host;
-        const masked = !!native && nicknameMatches.get(native)?.(host.displayName) === false;
+        // Native revisions already cover the original name, including any
+        // text omitted from the display after a successful router write.
+        const maskedKey = native ? undefined : maskedNameKey(host);
+        const matches = native && nicknameMatches.get(native);
+        const masked = maskedKey !== undefined || matches?.(host.displayName) === false;
         if (native) nicknameMatches.delete(native);
         const mac = normalizeMac(host.macAddress);
         if (!mac || counts.get(mac) !== 1) return raw;
@@ -115,8 +121,8 @@ export class LocalNicknames {
         const shown = local ? { ...raw, displayName: local, routerDisplayName: reported } : raw;
         if (disabled) return shown;
         const candidate = !local && !retired.has(mac) ? unbound.get(mac) : undefined;
-        const row = this.#selection({ router, observation, mac, reported, masked, native, local,
-          ...(candidate ? { unbound: candidate } : {}) }, this.#rows.get(mac), !!local && retired.has(mac));
+        const row = this.#selection({ router, observation, mac, reported, masked, maskedKey, native, local,
+          ...(candidate ? { unbound: { ...candidate, matches: !!native && this.#rejected.get(router + mac) !== native.revision && matches?.(candidate.name) === true } } : {}) }, this.#rows.get(mac), !!local && retired.has(mac));
         next.set(mac, row);
         return { ...shown, nickname: row.option };
       });
@@ -178,7 +184,7 @@ export class LocalNicknames {
         return { changed: !!unbound || row.local !== name, verified: true, storage: "local" as const };
       };
       if ("resolve" in change && change.resolve === "router") return await save(undefined);
-      if (row.unbound) return await save(row.unbound.name);
+      if (row.unbound) return await save(row.unbound.matches ? undefined : row.unbound.name);
       if (row.option.mode === "local") {
         if ("nickname" in change) return await save(change.nickname);
         if (!row.local) stale();
@@ -207,7 +213,7 @@ export class LocalNicknames {
         const { displayName, nickname } = result.patch;
         const masked = nicknameMatches.get(nickname)?.(displayName) === false;
         nicknameMatches.delete(nickname);
-        const updated = { ...row, reported: displayName, masked, native: nickname };
+        const updated = { ...row, reported: displayName, masked, maskedKey: undefined, native: nickname };
         if (row.local) {
           try { await this.#save(row, undefined); }
           catch {

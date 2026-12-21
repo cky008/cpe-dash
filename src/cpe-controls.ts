@@ -88,6 +88,8 @@ export interface ExperimentalLockChange {
   /** A band request that only takes locks off (every band it names is "all"): it carries an open watch on, and opens none. */
   widensOnly?: boolean;
   guardedBands?: GuardedBands;
+  /** Independent releases confirmed by the entire command, never by a partial reply. */
+  releasedBands?: GuardedBands;
   /** Only cells from this watch can remain targets. */
   onlyCells?: true;
   /** A setting changed outside this sequence. Do not recover from the earlier snapshot. */
@@ -188,6 +190,7 @@ export class CpeControlService {
       this.onExperimentalLock?.({
         lock: state, saved, ...(widensOnly ? { widensOnly } : release),
         ...(guardedBands ? { guardedBands } : {}), ...(onlyCells ? { onlyCells } : {}),
+        ...(result.releasedBands ? { releasedBands: result.releasedBands } : {}),
         ...(retainedCell ? { retainedCells: retainedPeer ? [retainedCell, retainedPeer] : [retainedCell] } : retained(state, previousChanged, clearedCells)),
         ...(clearedCells ? { clearedCells } : {}), ...(previousChanged ? { previousChanged } : {}),
       });

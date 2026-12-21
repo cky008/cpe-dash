@@ -146,6 +146,8 @@ export interface BandLockOutcome extends LockOutcome {
   /** A separate band mask may leave two existing owner cells unchanged. */
   retainedPeer?: NonNullable<PersistedLockState["cellLock"]>;
   guardedBands?: GuardedBands;
+  /** Independent releases confirmed by the entire command, never by a partial reply. */
+  releasedBands?: GuardedBands;
   /** The command released all remaining band and mode targets from this watch. */
   onlyCells?: true;
   /** The band setting the router had right before the lock (`null`: none to write back), what that undo writes back. */

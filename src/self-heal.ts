@@ -85,6 +85,21 @@ function mergeSaved(first: SavedBandSetting, second: SavedBandSetting | null): S
   return { lteMask: first.lteMask ?? second?.lteMask ?? null, ...(nrMask === undefined ? {} : { nrMask }), ...(nrNsaMask === undefined ? {} : { nrNsaMask }), ...(networkMode === undefined ? {} : { networkMode }) };
 }
 
+/** Never reimpose a restriction explicitly released while changing
+ * another setting. A rejected or incomplete command keeps its baseline. */
+function afterReleases(saved: SavedBandSetting | null, releases: ExperimentalLockChange["releasedBands"]): SavedBandSetting | null {
+  if (!saved || !releases) return saved;
+  const next = { ...saved };
+  // The combined driver form needs an LTE value even when keeping it.
+  if (releases.lte) next.lteMask = "all";
+  if (releases.nr) {
+    delete next.nrMask;
+    delete next.nrNsaMask;
+  }
+  if (releases.networkMode) delete next.networkMode;
+  return next;
+}
+
 /** A cellular setting watched after a change that can cut the WAN, and what it is put back to. */
 interface LinkWatch {
   kind: LinkChangeKind;
@@ -431,6 +446,7 @@ export class WanSelfHeal {
         // A radio released and then restricted anew must use its *new*
         // baseline even while the other radio is still under observation.
         if (!prior.lte && change.guardedBands.lte) restore.lteMask = change.saved.lteMask;
+        if (!prior.networkMode && change.guardedBands.networkMode && change.saved.networkMode) restore.networkMode = change.saved.networkMode;
         if (!prior.nr && change.guardedBands.nr && change.saved.nrMask !== undefined) {
           restore.nrMask = change.saved.nrMask;
           if (change.saved.nrNsaMask !== undefined) restore.nrNsaMask = change.saved.nrNsaMask;
@@ -440,7 +456,7 @@ export class WanSelfHeal {
       const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
       const deadlineMs = Math.max(open.deadlineMs, at + Math.max(this.lockRollbackAfterMs, EXPERIMENT_GUARD_MS));
-      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore, kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: change.guardedBands });
+      this.#setWatch({ ...open, lockUpdatedAtIso: change.lock.updatedAtIso, armedAtMs: at, deadlineMs, upSinceMs: null, retryAtMs: 0, failures: 0, restore: afterReleases(restore, change.releasedBands), kind: merged }, { cell: change.cell ? change.lock.cellLock : null, cleared: change.clearedCells, retained: change.retainedCells, bands: change.guardedBands });
       return;
     }
     if (change.widensOnly) {

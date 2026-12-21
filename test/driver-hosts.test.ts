@@ -10,6 +10,7 @@ import { parseTplinkHosts, parseTplinkMeshClients, withTplinkStations } from "..
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
 import type { DriverHost } from "../src/drivers/types.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
+import { maskedNameKey } from "../src/host-name.ts";
 import { buildYearReport } from "../src/year-report.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
@@ -32,6 +33,18 @@ function host(overrides: Partial<DriverHost>): DriverHost {
 }
 
 describe("driver hosts: the snapshot", () => {
+  it("distinguishes hidden host names without adding their comparison keys to a snapshot", () => {
+    const read = (name: string) => driverTopologySnapshot([host({ name })]).hosts[0]!;
+    const first = read("NAS 192.168.1.20"), second = read("NAS 192.168.3.20");
+    assert.equal(first.displayName, second.displayName);
+    assert.ok(maskedNameKey(first));
+    assert.notEqual(maskedNameKey(first), maskedNameKey(second));
+    assert.equal(maskedNameKey(first), maskedNameKey(read("NAS 192.168.1.20")));
+    assert.equal(maskedNameKey(read("Study")), undefined);
+    assert.equal(JSON.stringify(first).includes(maskedNameKey(first)!), false);
+    assert.equal(JSON.stringify(first).includes("192.168.1.20"), false);
+  });
+
   for (const [source, parse] of Object.entries({
     deco: () => parseDecoHosts({ client_list: [
       { online: true }, { online: false, ip: "192.0.2.7" },

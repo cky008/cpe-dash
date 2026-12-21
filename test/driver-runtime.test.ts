@@ -2014,6 +2014,169 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   }
 
+  for (const rat of ["LTE", "NR"] as const) {
+    for (const stage of ["paired", "single", "first partial", "renewed", "multi"] as const) {
+      if (stage === "multi" && rat === "NR") continue;
+      for (const manual of [true, false]) {
+        it(`requires ${rat} evidence even after another partial cell reply (${stage}, manual ${manual})`, async () => {
+          const field = rat === "LTE" ? "lock4g" : "lock5g";
+          const read = `AT+QNWLOCK="common/${rat === "LTE" ? 4 : 5}g"`;
+          const clear = `${read},0`;
+          let blind = false, clearing = 0;
+          const fx = runtimeFixture({ refuseCommand: s => {
+            if (s === clear) clearing++;
+            return blind && (s === read || s === clear);
+          } });
+          try {
+            const net = safetyNet(fx);
+            const { controls } = fx.core;
+            const lte = { rat: "LTE", band: 3, arfcn: 1850, pci: 211 } as const;
+            const nr = { rat: "NR", band: 78, arfcn: 650000, pci: 142 } as const;
+            blind = stage === "single" || stage === "multi" || stage === "first partial";
+            let lock = await controls.lockCell(stage === "multi" ? { ...lte, more: [{ band: 3, arfcn: 1850, pci: 212 }] } : rat === "LTE" ? lte : nr);
+            blind = true;
+            if (stage === "paired" || stage === "first partial") lock = await controls.lockCell(rat === "LTE" ? nr : lte);
+            if (stage === "renewed") lock = await controls.lockCell(rat === "LTE" ? lte : nr);
+            const original = fx.state[field];
+            assert.notEqual(original, "0");
+            if (manual) {
+              const result = await controls.unlockAllLocks();
+              assert.notEqual(result.mode, "unlocked");
+              assert.notEqual(fx.applied.at(-1)?.check?.readback, "match");
+              assert.equal(clearing, 1);
+            } else {
+              const other = original.replace(rat === "LTE" ? "211" : "142", "209");
+              fx.state[field] = other;
+              await net.downAfter(lock, 3);
+              assert.equal(clearing, 0);
+              assert.equal(fx.state[field], other);
+              assert.equal(net.rolledBack(), "");
+              fx.state[field] = original;
+            }
+            blind = false;
+            await net.downAfter(lock, 10);
+            assert.equal(fx.state[field], "0");
+            assert.ok(net.rolledBack());
+          } finally { await fx.cleanup(); }
+        });
+      }
+    }
+  }
+
+  for (const released of ["LTE", "NR", "mode"] as const) {
+    for (const next of ["stop", "relock", "together"] as const) {
+      it(`preserves the confirmed ${released} release during an independent rollback (${next})`, async () => {
+        const fx = runtimeFixture();
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          fx.state.modePref = "LTE";
+          const mode = released === "mode";
+          const before = [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref];
+          if (next !== "together") {
+            await controls.lockBands(mode ? { lteBands: [3], networkMode: "08" } : { lteBands: [3], nrBands: [78] });
+          }
+          let lock = await controls.lockBands(mode ? { lteBands: [3], networkMode: "00" } :
+            released === "LTE" ? { lteBands: "all", ...(next === "together" ? { nrBands: [78] } : {}) } :
+            { nrBands: "all", ...(next === "together" ? { lteBands: [3] } : {}) });
+          const { lteBand, nrBand, nsaBand, modePref } = fx.state;
+          if (next === "relock") lock = await controls.lockBands(mode ? { lteBands: [3], networkMode: "08" } :
+            released === "LTE" ? { lteBands: [3] } : { nrBands: [78] });
+          const start = fx.state.executedCommands.length;
+          await net.downAfter(lock, 3);
+          assert.ok(net.rolledBack());
+          const result = [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref];
+          if (next === "together") {
+            // A single combined change restores its full starting point.
+            assert.deepEqual(result, before);
+            return;
+          }
+          assert.deepEqual(result, [
+            released === "LTE" ? lteBand : "1:3:7",
+            released === "NR" ? nrBand : "41:78",
+            released === "NR" ? nsaBand : "28:78",
+            mode ? modePref : "LTE",
+          ]);
+          if (next !== "relock") {
+            const forbidden = mode ? ["mode_pref", "nr5g_disable_mode"] : released === "LTE" ? ["lte_band"] : ["nr5g_band", "nsa_nr5g_band"];
+            assert.ok(!fx.state.executedCommands.slice(start).some(cmd => forbidden.some(key => cmd.startsWith(`AT+QNWPREFCFG="${key}",`))));
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const mode of ["NR5G", "LTE:NR5G"] as const) {
+    for (const when of ["first", "rollback"] as const) {
+      if (mode === "LTE:NR5G" && when === "rollback") continue;
+      it(`does not mistake an incomplete ${mode} mode for automatic (${when})`, async () => {
+        let blind = false;
+        const fx = runtimeFixture({ refuseCommand: s => blind && s === 'AT+QNWPREFCFG="nr5g_disable_mode"' });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          fx.state.modePref = mode;
+          fx.state.nrDisableMode = mode === "NR5G" ? "2" : "1";
+          if (when === "first") {
+            blind = true;
+            await assert.rejects(controls.lockBands({ lteBands: [3], networkMode: "03" }), CpeControlValidationError);
+            assert.equal(fx.state.modePref, mode);
+            assert.equal(fx.state.lteBand, "1:3:7");
+          } else {
+            fx.state.modePref = "LTE";
+            const lock = await controls.lockBands({ lteBands: [3], networkMode: "08" });
+            assert.equal(fx.state.modePref, mode);
+            blind = true;
+            await net.downAfter(lock, 3);
+            assert.equal(fx.state.modePref, mode);
+            assert.equal(net.rolledBack(), "");
+            blind = false;
+            await net.downAfter(lock, 10);
+            assert.equal(fx.state.modePref, "LTE");
+            assert.equal(fx.state.lteBand, "1:3:7");
+            assert.ok(net.rolledBack());
+          }
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const key of ["lte_band", "nr5g_band", "nsa_nr5g_band", "mode_pref", "nr5g_disable_mode"] as const) {
+    for (const missing of [true, false]) {
+      it(`retains the Quectel baseline on a second band command (${key}, missing ${missing})`, async () => {
+        let blind = false;
+        const fx = runtimeFixture({ refuseCommand: s => {
+          if (!blind || s !== `AT+QNWPREFCFG="${key}"`) return false;
+          blind = false;
+          return true;
+        } });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          const nr = key.endsWith("5g_band"), mode = key === "mode_pref" || key === "nr5g_disable_mode";
+          if (!nr) fx.state.nrBand = fx.state.nsaBand = MODULE_NR_BANDS;
+          if (mode) fx.state.modePref = "LTE";
+          const before = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref];
+          const original = before();
+          const target = (again: boolean) => nr ? { nrBands: again ? [28, 78] : [78] }
+            : { lteBands: again ? [3, 7] : [3], ...(mode ? { networkMode: "08" as const } : {}) };
+          let lock = await controls.lockBands(target(false));
+          const current = before();
+          blind = missing;
+          const change = controls.lockBands(target(true));
+          if (missing) {
+            await assert.rejects(change, CpeControlValidationError);
+            assert.deepEqual(before(), current);
+          } else lock = await change;
+          assert.equal(blind, false);
+          await net.downAfter(lock, 3);
+          assert.deepEqual(before(), original);
+          assert.ok(net.rolledBack());
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const field of ["lock4g", "lock5g", "fibocomCellLock", "fibocomNR"] as const) {
     for (const stage of ["manual", "before", "after", "mixed", "unknown"] as const) {
       it(`requires proof of a release for a known ${field} lock (${stage})`, async () => {
