@@ -291,14 +291,21 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
     agentTest,
   });
   /** `/api/session/reset-breaker`: `.env` again, and every store re-encrypted under the key it names now. */
-  const reloadConfig = async (): Promise<void> => {
+  const applyReload = async (): Promise<void> => {
     const reloaded = loadConfig({ envPath });
     if (!reloaded.dataEncryptionKey.trim()) {
       throw new CpeControlValidationError("CPE_PASSWORD / DATA_ENCRYPTION_KEY is empty in .env; refusing to re-encrypt stored data under an empty key");
     }
+    await services.applyConfig(reloaded);
     httpServer.setConfig(reloaded);
     if (options.applyTimeZone) applyProcessTimeZone(reloaded);
-    await services.applyConfig(reloaded);
+  };
+  // Each reload reads the current configuration after the previous rotation
+  // has finished. Concurrent resets must not interleave store generations.
+  let previousReload = Promise.resolve();
+  const reloadConfig = (): Promise<void> => {
+    previousReload = previousReload.then(applyReload, applyReload);
+    return previousReload;
   };
 
   // Keyed on the router connection saved in the console, as the client is (.env only seeds it on the first start)

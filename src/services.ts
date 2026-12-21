@@ -10,7 +10,7 @@ import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "./core.ts"
 import type { CpeControlService } from "./cpe-controls.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { StorageReloadError } from "./control-error.ts";
-import { StorageCipher, onStorageWriteFailure, quarantinedSince } from "./encrypted-file.ts";
+import { StorageCipher, assertKnownDataFormat, onStorageWriteFailure, quarantinedSince } from "./encrypted-file.ts";
 import { YearArchive } from "./year-archive.ts";
 import { FengSuiApi } from "./http-api.ts";
 import { t } from "./i18n.ts";
@@ -519,6 +519,34 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
 
   // A store that could not decrypt its file starts empty: say so instead of losing contacts quietly (or the
   // console's settings, which would otherwise look like a fresh install)
+  // A disabled service has no in-memory writer, but its files still belong to
+  // this installation. Remember individual successes if rotation is interrupted.
+  const dormant = new Map<string, StorageCipher>();
+  if (!sms) {
+    dormant.set(config.smsFile, cipher);
+    dormant.set(config.contactsFile, cipher);
+  }
+  if (!telegramState) dormant.set(config.telegramStateFile, cipher);
+  let dormantKey: string | null = config.dataEncryptionKey;
+  function rotateDormant(key: string, next: StorageCipher): void {
+    if (key === dormantKey || !dormant.size) return;
+    try {
+      // Read and validate all dormant stores before replacing even the first.
+      // Never quarantine an unreadable original during a configuration reload.
+      const saved = Array.from(dormant, ([file, from]) => {
+        const document = from.readJsonFile<{ version?: unknown }>(file);
+        assertKnownDataFormat(file, document?.version, 1);
+        return { file, document };
+      });
+      dormantKey = null;
+      for (const { file, document } of saved) {
+        if (document !== null) next.writeJsonFile(file, document);
+        dormant.set(file, next);
+      }
+      dormantKey = key;
+    } catch { throw new StorageReloadError(); }
+  }
+
   const quarantined = storeFiles(config).flatMap((file) => quarantinedSince(file, assemblyStartedMs));
   for (const name of quarantined) {
     log(
@@ -551,6 +579,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     selfHealStatus,
     awaitingSetup: () => awaitingSetup,
     async applyConfig(reloaded: AppConfig): Promise<void> {
+      const nextCipher = new StorageCipher(reloaded.dataEncryptionKey);
+      rotateDormant(reloaded.dataEncryptionKey, nextCipher);
       envBehaviour = behaviourFromConfig(reloaded);
       applyBehaviour(resolveBehaviour(envBehaviour, settings.behaviourOverrides));
       // Re-encrypt immediately: DATA_ENCRYPTION_KEY defaults to CPE_PASSWORD, so fixing the password
@@ -565,7 +595,6 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
         telegramState.rotateEncryptionKey(reloaded.dataEncryptionKey);
         rekeyed.push(telegramState.flush());
       }
-      const nextCipher = new StorageCipher(reloaded.dataEncryptionKey);
       settings.rotateEncryptionKey(nextCipher);
       audit.rotateEncryptionKey(nextCipher);
       timeseriesStore.rotateEncryptionKey(nextCipher);

@@ -238,6 +238,72 @@ describe("createFengSuiRuntime", () => {
     } finally { await stack.close(); removeTempDir(dir); }
   });
 
+  for (const damaged of [false, true]) {
+    it(`checks disabled stores before reloading the encryption key (unreadable ${damaged})`, async () => {
+      const mock = createMockSmsCpe({ messages: [] });
+      const dir = tempDir("fengsui-disabled-");
+      const env = baseEnv(dir, mock.password);
+      const envPath = writeEnv(dir, env);
+      const start = () => createFengSuiRuntime({
+        config: loadConfig({ envPath, ignoreProcessEnv: true }), envPath, fetchImpl: mock.fetchImpl,
+        notifyFetchImpl: createNotifyFetch().fetchImpl, log: () => undefined,
+      });
+      const config = loadConfig({ envPath, ignoreProcessEnv: true });
+      const files = [config.smsFile, config.contactsFile, config.telegramStateFile];
+      try {
+        const first = start();
+        try {
+          first.sms!.upsertContact({ name: "Saved before pause", phone: "+447700900124" });
+          first.telegramBot!.state.authorize("2002");
+          await Promise.all([first.sms!.contacts.flush(), first.sms!.mirror.flush(), first.telegramBot!.state.flush()]);
+        } finally { await first.close(); }
+        const original = StorageCipher.fromSecret(config.dataEncryptionKey);
+        const saved = files.map(file => original.readJsonFile(file));
+        assert.ok(saved.every(Boolean));
+        const disabled = { ...env, SMS_ENABLED: "false", TELEGRAM_BOT_TOKEN: "", TELEGRAM_CHAT_IDS: "" };
+        writeEnv(dir, disabled);
+        const service = start();
+        const key = "runtime_data_key_v2";
+        try {
+          assert.equal(service.sms, null);
+          assert.equal(service.telegramBot, null);
+          const { host, port } = await service.httpServer.listen();
+          const reset = () => fetch(`http://${host}:${port}/api/session/reset-breaker`, {
+            method: "POST",
+            headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+            body: '{"confirm":true}',
+          });
+          writeEnv(dir, { ...disabled, DATA_ENCRYPTION_KEY: key });
+          if (damaged) {
+            const backup = fs.readFileSync(config.telegramStateFile);
+            fs.writeFileSync(config.telegramStateFile, "incomplete");
+            const refused = await reset();
+            assert.equal(refused.status, 500);
+            const text = await refused.text();
+            assert.ok(!text.includes(key) && !text.includes(dir));
+            assert.equal(fs.readFileSync(config.telegramStateFile, "utf8"), "incomplete");
+            assert.deepEqual(original.readJsonFile(config.contactsFile), saved[1]);
+            assert.ok(original.readJsonFile(config.settingsFile));
+            fs.writeFileSync(config.telegramStateFile, backup);
+          }
+          assert.equal((await reset()).status, 200);
+          const rotated = StorageCipher.fromSecret(key);
+          assert.deepEqual(files.map(f => rotated.readJsonFile(f)), saved);
+          writeEnv(dir, { ...disabled, DATA_ENCRYPTION_KEY: "runtime_data_key_v3" });
+          assert.equal((await reset()).status, 200);
+          assert.deepEqual(files.map(f => StorageCipher.fromSecret("runtime_data_key_v3").readJsonFile(f)), saved);
+        } finally { await service.close(); }
+        writeEnv(dir, { ...env, DATA_ENCRYPTION_KEY: "runtime_data_key_v3" });
+        const last = start();
+        try {
+          assert.equal(last.telegramBot!.state.isAuthorized("2002", []), true);
+          assert.equal(last.sms!.contacts.search()[0]?.name, "Saved before pause");
+          assert.ok(!fs.readdirSync(path.dirname(config.smsFile)).some(f => f.includes(".unreadable-")));
+        } finally { await last.close(); }
+      } finally { removeTempDir(dir); }
+    });
+  }
+
   it("refuses a reset when re-encryption fails and completes the report write on shutdown", async () => {
     const mock = createMockSmsCpe({ messages: [] });
     const dir = tempDir("fengsui-rotate-");
