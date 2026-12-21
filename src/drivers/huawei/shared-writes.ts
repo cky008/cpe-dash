@@ -298,8 +298,7 @@ export function remainingFrequency(check: WriteCheck): PersistedLockState | null
  */
 export async function checkedNrBandLock(session: EphemeralCpeSession, check: WriteCheck, nrBands: ReadonlyArray<number> | "all", bands: LockBandCheck, guard?: LockFreqGuard): Promise<LockFreqState> {
   const xml = nrBands === "all" ? buildUnlockAllLocksXml() : buildNrBandLockXml(nrBands, bands);
-  const before = await lockFreqBefore(session, "NR");
-  guard?.(before);
+  const before = await lockFreqWithSides(session, ["NR"], guard);
   check.endpoints.push(LOCK_FREQ);
   await session.postRaw(LOCK_FREQ, xml);
   const after = await lockFreqOrNull(session);
@@ -339,8 +338,7 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
  * and bands checked as above; the lock read back must name exactly that cell.
  */
 export async function checkedCellLock(session: EphemeralCpeSession, check: WriteCheck, command: CellLockCommand, bands: LockBandCheck, inspect?: LockFreqGuard): Promise<PersistedLockState> {
-  const before = await lockFreqBefore(session, command.rat);
-  inspect?.(before);
+  const before = await lockFreqWithSides(session, [command.rat], inspect);
   check.endpoints.push(LOCK_FREQ);
   const locked = await applyCellLock(session, command, bands);
   const after = await lockFreqOrNull(session);

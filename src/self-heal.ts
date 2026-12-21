@@ -2,7 +2,7 @@ import { PartialRollbackConflict } from "./control-error.ts";
 import type { LinkChange, LinkChangeKind } from "./cellular.ts";
 import { type CpeControlService, type ExperimentalLockChange, type LinkChangeNotice, type SavedBandSetting, type WanRepairOutcome, linkSettingName } from "./cpe-controls.ts";
 import { reportedWan } from "./router-status.ts";
-import { LOCK_SETTLE_MS, confirmLteMaskRelease, lteMaskReplaced, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
+import { LOCK_SETTLE_MS, confirmLteMaskRelease, lteMaskReplaced, releaseComplete, remainingBandTargets, type GlobalTelemetrySnapshot, type PersistedLockState } from "./cpe-domain.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { CpeMonitor } from "./cpe-monitor.ts";
 import { runAsActor } from "./audit-log.ts";
@@ -418,6 +418,16 @@ export class WanSelfHeal {
     if (open) {
       const bothBands = open.kind !== "cell" && kind === "band";
       const restore = bothBands && open.restore !== null && (change.widensOnly || change.saved !== null) ? mergeSaved(open.restore, change.saved) : null;
+      const prior = watchRecordFor(this.scheduler.stateStore.getState().selfHealLockWatch, open.lockUpdatedAtIso)?.guardedBands;
+      if (restore && change.saved && prior && change.guardedBands) {
+        // A radio released and then restricted anew must use its *new*
+        // baseline even while the other radio is still under observation.
+        if (!prior.lte && change.guardedBands.lte) restore.lteMask = change.saved.lteMask;
+        if (!prior.nr && change.guardedBands.nr && change.saved.nrMask !== undefined) {
+          restore.nrMask = change.saved.nrMask;
+          if (change.saved.nrNsaMask !== undefined) restore.nrNsaMask = change.saved.nrNsaMask;
+        }
+      }
       // Mixed kinds, or nothing saved: every lock comes off ("band"); two cell locks: the cell locks only
       const merged = !retainedCell && (bothBands || open.kind !== kind) ? ("band" as const) : kind;
       // The new lock gets its own window and must prove itself (2 min up) like the first
@@ -727,8 +737,15 @@ export class WanSelfHeal {
         const supported = device.generic ? device.experimentalLteBands ?? [] : undefined;
         const observed = confirmLteMaskRelease(current, snap.bandConfig.activeLteBands, supported ?? []);
         if (observed !== current) {
-          this.scheduler.stateStore.update({ lockState: observed });
-          void this.scheduler.stateStore.flushAsync().catch(() => undefined);
+          const store = this.scheduler.stateStore;
+          const record = watchRecordFor(store.getState().selfHealLockWatch, observed.updatedAtIso);
+          const bands = remainingBandTargets(record?.guardedBands, observed);
+          store.update({ lockState: observed, ...(record?.guard && bands ? { selfHealLockWatch: { ...record, guardedBands: bands } } : {}) });
+          void store.flushAsync().catch(() => undefined);
+          if (record?.guard && releaseComplete(observed, record.guardedCells, record.kind, bands)) {
+            this.#endWatch(lock);
+            return;
+          }
         }
         if (observed.mode === "unlocked" || lteMaskReplaced(observed, snap.bandConfig.activeLteBands, supported)) {
           this.#endWatch(lock);

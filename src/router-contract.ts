@@ -102,7 +102,7 @@ export interface SmsSendOutcome {
 /** What a band lock may need of the daemon's own records (read inside the write's session, never before it queues). */
 export interface LockContext {
   /** A pre-write read confirmed part of a previous release. Save it even if the new command fails. */
-  observedRelease?(state: PersistedLockState, cells: GuardedCells): void;
+  observedRelease?: (state: PersistedLockState, cells: GuardedCells) => void;
   /** An earlier step was accepted and read back, but a later step failed. */
   partlyApplied?(outcome: BandLockOutcome): void;
   /** The lock state FengSui last applied. */
@@ -168,6 +168,8 @@ export interface SavedBandSetting {
 }
 
 export interface RollbackRequest {
+  /** Scope of the pending band changes, including in-session confirmations. */
+  guardedBands?: () => GuardedBands | undefined;
   observedRelease?: LockContext["observedRelease"];
   guardedCells?: GuardedCells;
   /** Only independent connectivity evidence can substitute for an unsupported router WAN read. */

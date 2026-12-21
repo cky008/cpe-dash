@@ -416,10 +416,21 @@ export function remainingCells(guarded: GuardedCells | undefined, released: read
   return remaining;
 }
 
+/** Narrow the set only on positive release evidence. Presence of an
+ * unrelated band or cell does not make it an automatic recovery target. */
+export function remainingBandTargets(bands: GuardedBands | undefined, lock: PersistedLockState): GuardedBands | undefined {
+  if (!bands) return;
+  const left = { ...bands };
+  if (lock.lteBands === "all" && !lock.pendingLteMaskRelease && !lock.pendingLteRelease) delete left.lte;
+  if (!lock.nrBands.length && !lock.pendingNrRelease) delete left.nr;
+  return left;
+}
+
 /** A cell-only watch never owns a pre-existing band mask or a retained peer. */
-export function releaseComplete(lock: PersistedLockState, cells: GuardedCells | undefined, kind?: "cell" | "band"): boolean {
+export function releaseComplete(lock: PersistedLockState, cells: GuardedCells | undefined, kind?: "cell" | "band", bands?: GuardedBands): boolean {
   if (lock.mode === "unlocked") return true;
-  if (kind !== "cell" || cells?.LTE || cells?.NR) return false;
+  if (kind !== "cell" && (!bands || bands.lte || bands.nr || bands.networkMode)) return false;
+  if (cells?.LTE || cells?.NR) return false;
   const rat = lock.cellLock?.rat;
   return !rat || rat === cells?.retained?.rat || rat === cells?.retainedPeer?.rat;
 }

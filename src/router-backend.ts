@@ -26,6 +26,7 @@ import {
   type GlobalTelemetrySnapshot,
   type NeighborScanSnapshot,
   releaseComplete,
+  remainingBandTargets,
   type GuardedCells,
   type PersistedLockState,
   type RouterSettingsSnapshot,
@@ -324,11 +325,12 @@ export class SessionBackend implements RouterBackend {
     const { lockState, selfHealLockWatch: watch } = store.getState();
     if (lockState.updatedAtIso !== state.updatedAtIso) return;
     const active = watch?.guard && !watch.settled && watch.lockUpdatedAtIso === state.updatedAtIso;
-    const complete = active && releaseComplete(state, guardedCells, watch.kind);
+    const bands = active ? remainingBandTargets(watch.guardedBands, state) : undefined;
+    const complete = active && releaseComplete(state, guardedCells, watch.kind, bands);
     const peer = [guardedCells.retained, guardedCells.retainedPeer].find(cell => cell && cell.rat !== state.cellLock?.rat);
     store.update({ lockState: state, ...(active ? { selfHealLockWatch: complete
       ? { lockUpdatedAtIso: state.updatedAtIso, settled: true, ...(state.cellLock && peer ? { settledPeer: peer } : {}) }
-      : { ...watch, guardedCells } } : {}) });
+      : { ...watch, guardedCells, ...(bands ? { guardedBands: bands } : {}) } } : {}) });
     void store.flushAsync().catch(() => undefined);
   };
 
@@ -383,8 +385,12 @@ export class SessionBackend implements RouterBackend {
     const bands = request.restore !== undefined || request.kind === "band";
     const action = bands ? "lock_band" : "auto_unlock_rf_locks";
     const checkCurrent = () => !this.#manualDisconnect() && !gateRefuses(this.#scheduler.device.actionAccess(action)) && (request.checkCurrent?.() ?? true);
+    const guardedBands = () => {
+      const current = this.#scheduler.stateStore.getState().selfHealLockWatch;
+      return current?.guard && !current.settled && current.lockUpdatedAtIso === request.lockUpdatedAtIso ? current.guardedBands : undefined;
+    };
     const done = await this.#write("auto_unlock_rf_locks",
-      (session, write) => session.rollBackLocks({ ...request, checkCurrent, observedRelease: this.#observedRelease }, write),
+      (session, write) => session.rollBackLocks({ ...request, checkCurrent, guardedBands, observedRelease: this.#observedRelease }, write),
       (result) => summary(result.outcome, result.restored), bands ? "restoreBands" : undefined);
     return done.outcome.applied && done.restored ? { ...done.outcome, restored: true } : done.outcome;
   }
