@@ -1789,6 +1789,27 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("deletes a time rule by id only, refusing extra devices before a router session", async () => {
+    const { cpe, mcp, stack, close } = await startAccessStack({
+      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+    }, true);
+    try {
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      const sessions = cpe.stats.challengeCalls;
+      const macAddress = "00:00:5E:00:53:03", ipv4Address = "192.168.8.30";
+      for (const extra of [{ macAddress }, { ipv4Address }, { macAddress, ipv4Address }]) {
+        const result = await mcp("tools/call", { name: "manage_internet_time_rule", arguments: {
+          action: "delete", id: "InternetGatewayDevice.X_FireWall.TimeRule.1.", confirm: true, ...extra,
+        } });
+        assert.match(result, /VALIDATION_ERROR/);
+        assert.doesNotMatch(result, /00:00:5E|192\.168/);
+      }
+      assert.equal(cpe.stats.challengeCalls, sessions);
+      assert.equal(cpe.stats.writes.length, 0);
+    } finally { await close(); }
+  });
+
   it("rejects two competing device identifiers in each access tool before starting a session", async () => {
     const { cpe, mcp, stack, close } = await startAccessStack({
       MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",

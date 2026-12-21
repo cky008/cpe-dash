@@ -371,9 +371,9 @@ export class CpeMonitor extends EventEmitter {
 
   /** Keep a probe (also the one a console connection test of this router made) and persist it at once. */
   async recordDeviceProbe(probe: DeviceProbeResult): Promise<void> {
+    this.scheduler.noteIdentification(probe);
     this.#identifyPending = false;
     this.#identifyFailures = 0;
-    this.scheduler.noteIdentification(probe);
     this.stateStore.update({ deviceProbe: probe });
     // The seed sweep ran before identification knew whether to read this list. One catch-up,
     // including on a firewall-only model that did not answer the initial Wi-Fi read.
@@ -403,7 +403,7 @@ export class CpeMonitor extends EventEmitter {
       () => this.#backend.readTelemetry({ ignoreCooldown: opts.ignoreCooldown, smsCounters: this.smsCountersEnabled }),
       (snap) => {
         // Before anyone hears of the snapshot: a write it prompts (self-heal) goes by this model
-        this.scheduler.noteRouterModel(snap.device.deviceName, snap.device.softwareVersion);
+        this.scheduler.noteRouterModel(snap.device.deviceName, snap.device.softwareVersion, snap.device.sensitiveRedacted ? "" : snap.device.imei);
         this.stateStore.update({ latestTelemetry: snap });
         this.#telemetryReadAtMs = this.#now();
         // A router without rates can still supply signal or temperature, never a made-up zero.

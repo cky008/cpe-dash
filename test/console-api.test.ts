@@ -511,6 +511,40 @@ describe("console-owned access schedules", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("disarms access schedules and clears old devices once when a new model is identified before its first poll", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, scheduler, stateStore } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const original = monitor.getDeviceProbe()!;
+      fx.cpe.router.macFilter.enable = "1";
+      assert.equal((await fx.post(route, body, cookie)).status, 200);
+      assert.ok(monitor.getCachedTopology());
+      assert.ok(monitor.getCachedAccessControl());
+      monitor.patchCachedAccessControl({ firewallHistory: [{ action: "add", policy: "deny", macAddress, channel: "web",
+        actor: "", atIso: new Date().toISOString(), name: "Example" }] });
+      const changes: string[] = [];
+      scheduler.on("device:changed", () => changes.push(scheduler.device.current!.model));
+      const replacement = { ...original, identity: { ...original.identity, model: "Another Lab" } };
+      await monitor.recordDeviceProbe(replacement);
+      scheduler.noteRouterModel(replacement.identity.model, null);
+      assert.deepEqual(changes, ["Another Lab"]);
+      assert.equal(monitor.getCachedTopology(), null);
+      assert.equal(monitor.getCachedTelemetry(), null);
+      assert.equal(monitor.getCachedAccessControl()?.firewallHistory, undefined);
+      assert.equal(stateStore.getState().accessTimers.jobs[0]?.issue, "connection");
+      scheduler.noteRouterModel(original.identity.model, null);
+      scheduler.noteRouterModel(original.identity.model, null);
+      await monitor.recordDeviceProbe(original);
+      assert.deepEqual(changes, ["Another Lab", original.identity.model]);
+      await monitor.refreshTelemetry();
+      assert.equal(stateStore.getState().accessTimers.jobs[0]?.issue, "connection");
+      assert.equal(fx.cpe.stats.writes.length, 1);
+    } finally { await fx.cleanup(); }
+  });
+
   it("waits for new telemetry after losing sight of a router, even if identification returns the same model", async () => {
     const fx = await start();
     try {
@@ -565,8 +599,12 @@ describe("console-owned access schedules", () => {
         await fx.post(route, cancel, cookie);
         assert.equal(first()?.issue, null, "temporarily unavailable is not a replacement");
         assert.equal(fx.cpe.stats.writes.length, 1);
+        assert.ok(monitor.getCachedAccessControl());
+        assert.ok(monitor.getCachedTopology());
         identity = replaced ? "lab-replacement" : "lab-original";
         await monitor.refreshTelemetry();
+        assert.equal(!!monitor.getCachedTopology(), !replaced);
+        assert.equal(!!monitor.getCachedAccessControl(), !replaced);
         await fx.post(route, cancel, cookie);
         assert.equal(fx.cpe.stats.writes.length, replaced ? 1 : 2);
         if (replaced) assert.equal(first()?.issue, "connection");

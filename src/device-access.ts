@@ -251,16 +251,18 @@ export class DeviceAccess {
 
   /**
    * The router reported `model` in this run (an identification, a poll, a write's own read). Returns
-   * `true` when that contradicts the stored identification: the router was replaced, so it is owed
+   * `true` on the first observation of each change from the previous model. A replacement needs
    * a new identification. Without a model the call changes nothing.
    */
   see(model: string | null | undefined, softwareVersion: string | null | undefined): boolean {
     const next = sighting(model, softwareVersion);
     if (!next) return false;
-    if (this.#seen && this.#seen.model !== next.model) this.#observation++;
+    const previous = this.current;
+    const changed = previous !== null && previous.model !== next.model;
+    if (changed) this.#observation++;
     this.#seen = next;
     this.#adoptPending();
-    return this.#stored !== null && this.#stored.model !== next.model;
+    return changed;
   }
 
   /** A model is known now: what worked before counts for it (a model nobody verified), or is dropped. */

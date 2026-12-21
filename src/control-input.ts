@@ -379,13 +379,20 @@ function ruleTime(args: Args, field: "startTime" | "endTime"): string {
   return value;
 }
 
+function deleteTimeRule(args: Args): { kind: "delete"; id: string } {
+  if (args["macAddress"] !== undefined || args["ipv4Address"] !== undefined || args["rule"] !== undefined) {
+    throw new CpeControlValidationError("Delete a time rule by id alone");
+  }
+  return { kind: "delete", id: readString(args, "id") };
+}
+
 /** `{ action: "create" | "update" | "delete", id?, rule? }` for an internet time rule. */
 export function readTimeRuleChange(args: Args): TimeRuleChange {
   const action = args["action"];
   if (action !== "create" && action !== "update" && action !== "delete") {
     throw new CpeControlValidationError('"action" must be "create", "update" or "delete"');
   }
-  if (action === "delete") return { kind: "delete", id: readString(args, "id") };
+  if (action === "delete") return deleteTimeRule(args);
   const raw = readRecord(args["rule"], "rule");
   const rule: TimeRuleInput = {
     macAddress: readString(raw, "macAddress"),
@@ -458,7 +465,7 @@ export type TimeRuleToolChange =
 
 export function readTimeRuleTool(args: Args): TimeRuleToolChange {
   const action = oneOf(args, "action", ["create", "update", "delete"] as const);
-  if (action === "delete") return { kind: "delete", id: readString(args, "id") };
+  if (action === "delete") return deleteTimeRule(args);
   const device = readDeviceRef(args);
   const rule = {
     weekMask: readString(args, "weekMask"),

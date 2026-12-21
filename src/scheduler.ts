@@ -452,6 +452,7 @@ export class MutexSessionScheduler extends EventEmitter {
   #connection: RouterConnection;
   /** One more each time the connection is pointed at another router (another address or brand): what waited for the earlier one is not this one's. */
   #routerEpoch = 0;
+  #lastModem = "";
   #initialized = false;
   #stopping = false;
   #mode: SchedulerMode = "idle";
@@ -563,6 +564,7 @@ export class MutexSessionScheduler extends EventEmitter {
     // Only a likely model until this run sees the router report it (see `DeviceAccess`)
     this.device.remember(loaded.deviceProbe?.identity.model, loaded.deviceProbe?.identity.softwareVersion);
     this.device.noteProbe(loaded.deviceProbe);
+    if (!loaded.latestTelemetry?.device.sensitiveRedacted) this.#lastModem = loaded.latestTelemetry?.device.imei ?? "";
     this.device.restoreReads(loaded.deviceReads);
     // A redial or reboot an earlier run left pending: its polls are gone, so nothing can decide it now
     if (loaded.genericWrites.some((r) => r.readback === "pending")) {
@@ -799,23 +801,31 @@ export class MutexSessionScheduler extends EventEmitter {
    * model from now on, and seen in this run.
    */
   noteIdentification(probe: DeviceProbeResult): void {
+    // A console identification can precede the first poll of a replacement router.
+    this.#seeModel(probe.identity.model, probe.identity.softwareVersion);
     this.device.remember(probe.identity.model, probe.identity.softwareVersion);
     this.device.noteProbe(probe);
-    this.#seeModel(probe.identity.model, probe.identity.softwareVersion);
     // What the start-up reads found counts for the model just identified (stored with it by the caller's flush)
     const reads = this.device.readRecord;
     if (reads) this.stateStore.update({ deviceReads: reads });
   }
 
   /** A read of this run saw the router report its model (the 5 s poll reads `device/information`). */
-  noteRouterModel(model: string | null, softwareVersion: string | null): void {
-    this.#seeModel(model, softwareVersion);
+  noteRouterModel(model: string | null, softwareVersion: string | null, identifier = ""): void {
+    this.#seeModel(model, softwareVersion, identifier);
   }
 
-  /** `device:changed` when the model contradicts the stored identification: the router was replaced. */
-  #seeModel(model: string | null, softwareVersion: string | null): void {
+  /** Missing identifiers are inconclusive. Keep the last reading across a gap, never across routers. */
+  #seeModel(model: string | null, softwareVersion: string | null, identifier = ""): void {
+    const hardwareChanged = !!identifier && !!this.#lastModem && identifier !== this.#lastModem;
+    if (hardwareChanged) this.device.forget();
     const changed = this.device.see(model, softwareVersion);
-    if (changed) this.#safeEmit("device:changed", this.device.snapshot());
+    if (changed || hardwareChanged) {
+      this.#lastModem = "";
+      this.#routerEpoch += 1;
+      this.#safeEmit("device:changed", this.device.snapshot());
+    }
+    if (identifier) this.#lastModem = identifier;
   }
 
   /**
@@ -932,6 +942,7 @@ export class MutexSessionScheduler extends EventEmitter {
         this.#replaceConnection(nextFamily, { ...this.#settings, cpeUsername: newUsername ?? this.#settings.cpeUsername, cpePassword: newPassword });
         this.#routerEpoch += 1;
         this.device.forget();
+        this.#lastModem = "";
         this.#safeEmit("connection:changed", { family: nextFamily });
       });
     } else {
@@ -1127,6 +1138,7 @@ export class MutexSessionScheduler extends EventEmitter {
       this.stateStore.update({ circuitBreaker: cb });
       if (anotherRouter) {
         this.#routerEpoch += 1;
+        this.#lastModem = "";
         this.#safeEmit("connection:changed", { family });
       }
       await this.stateStore.flushAsync().catch(() => undefined);
