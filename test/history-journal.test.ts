@@ -269,6 +269,29 @@ describe("calendar history from observed samples", () => {
     }
   });
 
+  it("keeps the last reported uptime across a blank reading but not a router change", () => {
+    for (const replace of [false, true]) {
+      const rates = new CounterRates();
+      const ring = new TimeSeriesRingBuffer();
+      const push = (ms: number, uptime: number | null, rx: number | null) => {
+        const raw = parseDlinkTelemetry(uptime === null ? {} : { system_uptime: uptime }, null, rx === null ? null : { rx, tx: 0 }, null);
+        const snapshot = driverTelemetrySnapshot(rates.apply(raw, T + ms), T + ms);
+        ring.recordTelemetry(snapshot, 5000);
+      };
+      push(0, 5000, null);
+      push(5000, null, 100);
+      if (replace) ring.journal.resetContinuity();
+      push(10_000, 2, 1_000_000_000);
+      push(15_000, 7, 1_000_000_010);
+      const now = T + 15_000;
+      const report = buildYearReport({ days: ring.journal.days(now), hours: ring.journal.hours(now), now, policy: ring.policy, since: null, current: null });
+      assert.equal(report.connection?.reboots ?? 0, replace ? 0 : 1);
+      assert.equal(report.traffic?.total.bytes, 10);
+      assert.equal(report.traffic?.total.measuredMs, 5000);
+      assert.equal(report.traffic?.dl?.max, 16);
+    }
+  });
+
   it("uses the configured polling gap, handles a reboot with missing counters and keeps measured rates", () => {
     const rates = new CounterRates();
     const raw = (uptime: number, rx: number | null) => parseDlinkTelemetry({ system_uptime: uptime }, null, rx === null ? null : { rx, tx: 0 }, null);

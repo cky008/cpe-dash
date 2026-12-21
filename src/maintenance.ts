@@ -96,6 +96,18 @@ function checkSingleHistory(data: unknown): void {
   throw new Error("Invalid single-file history in backup or data directory");
 }
 
+/** These names are evidence of an earlier history, never a substitute for its
+ * encrypted index. Do not copy, decrypt or remove an unreferenced part. */
+function hasHistoryParts(index: string): boolean {
+  const name = path.basename(index);
+  try {
+    return fs.readdirSync(path.dirname(index)).some(f => isHistoryPart(name, f));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
 function quarantinedCopies(filePath: string, strict = false): string[] {
   const dir = path.dirname(filePath);
   const prefix = `${path.basename(filePath)}.unreadable-`;
@@ -288,7 +300,9 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
     checks.push({ level: "error", label: "CPE_PASSWORD / DATA_ENCRYPTION_KEY is empty: no store can be decrypted", hint: "set DATA_ENCRYPTION_KEY in .env" });
   }
   for (const file of files) {
-    if (file.status === "missing" && isHistoryPart(config.timeseriesFile, file.path)) {
+    if (file.status === "missing" && file.path === config.timeseriesFile && hasHistoryParts(file.path)) {
+      checks.push({ level: "error", label: `${file.name}: missing history index with parts still on disk`, hint: "retain the parts and restore a complete backup" });
+    } else if (file.status === "missing" && isHistoryPart(config.timeseriesFile, file.path)) {
       checks.push({ level: "error", label: `${file.name}: missing history part`, hint: "restore a complete backup" });
     } else if (file.status === "missing") checks.push({ level: "info", label: `${file.name}: not created yet` });
     else if (file.status === "ok") checks.push({ level: "ok", label: `${file.name}: decrypts with the current key (format ${file.format ?? "?"})` });
@@ -430,6 +444,9 @@ export function backupDataDir(
       // replacement alone cannot prove the previous generation was recovered.
       if (dataFiles(config).some(file => quarantinedCopies(file.path, true).length)) {
         throw new Error("Cannot prune backups with unreadable stores set aside. Run doctor and check recovery, or omit --keep.");
+      }
+      if (!files.some(f => f.name === path.basename(config.timeseriesFile)) && hasHistoryParts(config.timeseriesFile)) {
+        throw new Error("Missing history index with parts still on disk. Keep earlier backups and run doctor, or omit --keep.");
       }
       if (!files.length) throw new Error("An empty backup cannot replace earlier backups");
     }

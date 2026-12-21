@@ -969,6 +969,31 @@ describe("maintenance of an encrypted history index", () => {
     }
   });
 
+  it("warns about orphaned parts and preserves the last index without touching them", async () => {
+    const f = history();
+    try {
+      f.cipher.writeJsonFile(f.config.stateFile, { schemaVersion: 1 });
+      const first = backupDataDir(f.config, { keep: 1, now: () => 10_000 });
+      assert.deepEqual(first.manifest.files.map(e => e.name), ["state.json"]);
+      await f.add(23);
+      const good = backupDataDir(f.config, { keep: 1, now: () => 20_000 });
+      const parts = f.files().map(p => [p, fs.readFileSync(p)] as const);
+      assert.ok(parts.length > 0);
+      fs.rmSync(f.filePath);
+      const checks = await runDoctor(f.config, { notices: [] });
+      assert.ok(checks.some(c => c.level === "error" && /missing history index/i.test(c.label)));
+      const prune = () => backupDataDir(f.config, { keep: 1, now: () => 30_000 });
+      assert.throws(prune, /missing history index/i);
+      assert.equal(fs.existsSync(good.dir), true);
+      assert.deepEqual(backupDataDir(f.config, { now: () => 25_000 }).manifest.files.map(e => e.name), ["state.json"]);
+      for (const [file, bytes] of parts) assert.deepEqual(fs.readFileSync(file), bytes);
+      assert.equal(fs.existsSync(f.filePath), false);
+      restoreDataDir(f.config, good.dir);
+      assert.equal(f.open().load()?.fineSlots[0]?.dl.max, 23);
+      assert.equal(prune().pruned.length, 2);
+    } finally { f.cleanup(); }
+  });
+
   it("keeps the last complete backup across quarantine and the first flush of a replacement", async () => {
     for (const reports of [true, false]) {
       const f = history();

@@ -45,6 +45,7 @@ export class HistoryJournal {
   #policy: HistoryPolicy;
   readonly #blocks: Record<JournalTier, Map<number, JournalBlock>> = { usageHour: new Map(), usageDay: new Map() };
   #last: Previous | null = null;
+  #lastUptime: number | null = null;
   #outage: { at: number; durationMs: number; complete: boolean } | null = null;
   #lastHosts: { at: number; offset: number; known: Map<string, ClientDay> } | null = null;
   // Transient only. A replacement of the same model can otherwise join two independent counters.
@@ -88,6 +89,7 @@ export class HistoryJournal {
     this.#lastModem = "";
     this.#slot = null;
     this.#last = null;
+    this.#lastUptime = null;
     this.#outage = null;
     this.#lastHosts = null;
   }
@@ -400,7 +402,9 @@ export class HistoryJournal {
     const previous = this.#last && offsetAt(this.#last.at) === this.#last.offset ? this.#last : null;
     const prev = previous && at - previous.at <= measurementGap(intervalMs) ? previous : null;
     this.#last = now;
-    const reboot = uptimeRestarted(previous?.uptime, now.uptime);
+    // A missing reading is a gap in the report, not a fresh counter baseline.
+    const reboot = uptimeRestarted(this.#lastUptime, now.uptime);
+    if (now.uptime !== null) this.#lastUptime = now.uptime;
     const current = this.#pair(at);
     const day = current[1];
     if (cycle) {
