@@ -1069,6 +1069,82 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("distinguishes two devices with the same name and MAC prefix before confirming a list or time window", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const current = await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+      const addresses = ["02:00:5E:10:00:03", "02:00:5E:10:00:04"];
+      assert.ok(current);
+      for (const host of current.hosts) if (addresses.includes(host.macAddress)) host.displayName = "Studio";
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio')", "matching devices");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+      await page.waitUntil(isOpen("accessDialog"), "device lists");
+      const choose = (text: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(text)}).click();true`);
+      await choose("Add window");
+      const pairs = (selector: string) => page.evaluate<string[][]>(`[...document.querySelectorAll(${literal(selector)})].map(select =>
+        [...select.options].filter(o=>o.textContent.includes("Studio")).map(o=>o.textContent)).filter(a=>a.length)`);
+      const choices = await pairs("#accessDialog select");
+      assert.equal(choices.length, 3, "both lists and the time rule");
+      const labels = choices[0]!;
+      assert.equal(new Set(labels).size, 2);
+      for (const pair of choices) {
+        assert.deepEqual(pair, labels);
+        assert.ok(pair.every(s => s.includes("*") && !addresses.some(m => s.includes(m))));
+      }
+      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.waitUntil("document.querySelector('#scheduleDialog [data-schedule=device]')", "schedule choices");
+      assert.deepEqual(await pairs("#scheduleDialog select"), [labels]);
+      await page.evaluate("document.getElementById('scheduleDialog').close(); true");
+      await choose("Whitelist");
+      await page.click("#accessDialog [data-policy=allow]");
+      for (const kind of ["wifi", "allow"]) {
+        const apply = `#accessDialog [data-apply=${kind}]`;
+        const boxes = `[...document.querySelector('${apply}').closest('section').querySelectorAll('label')].filter(l=>l.textContent.includes('Studio'))`;
+        const rows = await page.evaluate<string[]>(boxes + ".map(l=>l.textContent)");
+        assert.equal(rows.length, 2);
+        for (const label of labels) assert.ok(rows.some(row => row.includes(label)));
+        await page.evaluate(`${boxes}.find(l=>l.textContent.includes(${literal(labels[0]!)})).querySelector('input').click();true`);
+        await page.click(apply);
+        await page.waitUntil(isOpen("confirmDialog"), "preview allowed devices");
+        const preview = await page.evaluate<string>("document.getElementById('confirmBody').textContent");
+        assert.ok(preview.includes(labels[0]!));
+        assert.ok(!addresses.some(mac => preview.includes(mac)));
+        await page.click("#confirmCancel");
+        await page.waitUntil("!" + isOpen("confirmDialog"), "cancelled");
+      }
+      await page.click("#accessDialog button[aria-pressed][aria-label]");
+      for (const pair of await pairs("#accessDialog select")) {
+        assert.ok(addresses.every(mac => pair.some(s => s.includes(mac))));
+      }
+      assert.equal(await sidewaysOverflow(page), 0);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await d.close(); }
+  });
+
+  it("keeps the name and masked identity of an offline window owner in the editor and confirmation", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const rule = d.router.cpe!.router.timeRules.rules[0]!;
+      const mac = "02:00:5E:10:00:27";
+      rule.macs = [mac];
+      rule.names = ["Workshop"];
+      await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d, PHONE);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+      const button = '#accessDialog button[aria-label="Edit"]';
+      await page.waitUntil(`document.querySelector(${literal(button)})`, "edit saved time rule");
+      await page.click(button);
+      const selected = await page.evaluate<string>(`document.querySelector('#accessDialog select[aria-label="Choose a device…"]').selectedOptions[0]?.textContent || ""`);
+      assert.match(selected, /Workshop.*[*]/);
+      assert.ok(!selected.includes(mac));
+      await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Save').click();true");
+      await page.waitUntil(isOpen("confirmDialog"), "device confirmation");
+      assert.ok((await page.evaluate<string>("document.getElementById('confirmBody').textContent")).includes(selected));
+      await page.click("#confirmCancel");
+    } finally { await d.close(); }
+  });
+
   it("masks selected device addresses in both lists without changing the address sent to the router", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1384,6 +1460,60 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("retires the old client rows on a router change before the new client list arrives", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe!;
+      const { scheduler, monitor } = d.stack;
+      await signIn(page, d);
+      const rows = "document.querySelectorAll('#topologyCard tbody tr').length";
+      await page.waitUntil(rows + "> 1", "visible devices before switching");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "access panel");
+      await page.click("#accessDialog [data-action=open-schedules]");
+      const picker = "document.querySelector('#scheduleDialog [data-schedule=device]')";
+      await page.waitUntil(picker + "?.options.length > 1", "devices available before switching");
+      // A tab returning from the background can have a snapshot of the old
+      // router in flight even as it sees the new router's events.
+      await page.evaluate(`(() => {
+        const send = window.fetch;
+        window.fetch = async (...request) => {
+          const res = await send(...request);
+          if (new URL(res.url).pathname === '/api/topology') {
+            window.fetch = send;
+            await new Promise(resolve => { window.releaseOld = resolve; });
+          }
+          return res;
+        };
+        const clock = Date.now;
+        Date.now = () => clock() - 3_600_000;
+        Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+        Date.now = clock;
+        delete document.hidden;
+        document.dispatchEvent(new Event('visibilitychange'));
+        return true;
+      })()`);
+      await page.waitUntil("typeof window.releaseOld === 'function'", "old snapshot held");
+      await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+      await page.waitUntil(rows + "===0", "previous devices retired", 2500);
+      await page.evaluate("window.releaseOld(); true");
+      await sleep(350);
+      assert.equal(await page.evaluate<number>(rows), 0);
+      await page.waitUntil("!" + picker, "previous schedule targets retired", 2000);
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const access = await monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.ok(access?.routerRevision);
+      await sleep(150);
+      assert.equal(await page.evaluate<number>(rows), 0);
+      const topology = await monitor.refreshTopology({ ignoreCooldown: true });
+      assert.equal(topology?.routerRevision, access.routerRevision);
+      await page.waitUntil(rows + ">1", "current devices");
+      assert.deepEqual(page.exceptions, []);
+    } finally { await d.close(); }
+  });
+
   it("does not enable the replacement router's firewall list after confirming on the previous router", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1564,8 +1694,8 @@ describe("the console in a browser", () => {
     await page.waitUntil("document.getElementById('accessDialog').open && document.querySelector('#accessDialog select') !== null", "the access control panel");
     // The picker lists Wi-Fi devices only, the Mesh one marked
     const options = await page.evaluate<string[]>("[...document.querySelector('#accessDialog select').options].map((o) => o.textContent)");
-    assert.ok(options.includes("tablet-upstairs (via a Mesh node)"), options.join(" | "));
-    assert.ok(options.includes("living-room-tv"), options.join(" | "));
+    assert.ok(options.some(o => /^tablet-upstairs · #\d+ · 02:00:5E:\*\*:\*\*:\*\* \(via a Mesh node\)$/.test(o)), options.join(" | "));
+    assert.ok(options.some(o => /^living-room-tv · #\d+ · 02:00:5E:\*\*:\*\*:\*\*$/.test(o)), options.join(" | "));
     for (const name of ["studio-mac", "nas-ds923", "mesh-node"]) assert.ok(!options.some((o) => o.startsWith(name)), `${name} is wired: ${options.join(" | ")}`);
     assert.ok(!options.some((o) => o.startsWith("smart-plug")), "already on the list");
 
@@ -1575,7 +1705,7 @@ describe("the console in a browser", () => {
     await page.evaluate(`(() => { const input = ${mac}; input.value = '02-00-5e-10-00-02'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
     const hint = "document.querySelector('#accessDialog [data-list-note=\"wired\"][role=status]')";
     await page.waitUntil(`${hint} !== null && !${hint}.hidden`, "the wired-device hint");
-    assert.match(await page.evaluate<string>(`${hint}.textContent`), /“studio-mac” is wired, so the Wi-Fi list cannot keep it out\. .*Security → MAC address filter/);
+    assert.match(await page.evaluate<string>(`${hint}.textContent`), /“studio-mac · #\d+ · 02:00:5E:\*\*:\*\*:\*\*” is wired, so the Wi-Fi list cannot keep it out\. .*Security → MAC address filter/);
     assert.equal(await page.evaluate<boolean>(`${addButton}.disabled`), true);
     // A Wi-Fi device's MAC clears it again
     await page.evaluate(`(() => { const input = ${mac}; input.value = '02:00:5E:10:00:03'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);

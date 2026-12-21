@@ -13,6 +13,7 @@ export type SseEventName =
   | "topology"
   | "settings"
   | "access-control"
+  | "router:changed"
   | "session:avoidance"
   | "session:pause"
   | "alert"
@@ -149,6 +150,7 @@ export class SseEventBus {
     const onNeighbors = (data: unknown) => this.broadcast("neighbors", data);
     const onTopology = (data: TerminalTopologySnapshot) => this.broadcast("topology", data, redactTopology);
     const onSettings = (data: unknown) => this.broadcast("settings", data);
+    const onRouter = () => this.broadcast("router:changed", {});
     const onAccessControl = (data: AccessControlSnapshot) => this.broadcast("access-control", data, redactAccessControl);
     const onAvoidance = (data: unknown) => this.broadcast("session:avoidance", data);
     const onPause = (data: unknown) => this.broadcast("session:pause", data);
@@ -161,6 +163,8 @@ export class SseEventBus {
     monitor.on("topology", onTopology);
     monitor.on("settings", onSettings);
     monitor.on("access-control", onAccessControl);
+    scheduler.on("device:changed", onRouter);
+    scheduler.on("connection:changed", onRouter);
     scheduler.on("session:avoidance", onAvoidance);
     scheduler.on("session:pause", onPause);
     scheduler.on("alert", onAlert);
@@ -173,6 +177,8 @@ export class SseEventBus {
       monitor.off("topology", onTopology);
       monitor.off("settings", onSettings);
       monitor.off("access-control", onAccessControl);
+      scheduler.off("device:changed", onRouter);
+      scheduler.off("connection:changed", onRouter);
       scheduler.off("session:avoidance", onAvoidance);
       scheduler.off("session:pause", onPause);
       scheduler.off("alert", onAlert);

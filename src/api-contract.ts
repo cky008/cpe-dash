@@ -1018,6 +1018,8 @@ export interface SseEventPayloads {
   topology: TerminalTopologySnapshot;
   settings: RouterSettingsSnapshot;
   "access-control": AccessControlSnapshot;
+  /** The connection or router changed. Discard device lists and settings read from its predecessor. */
+  "router:changed": Record<string, never>;
   "session:avoidance": AvoidanceBroadcastPayload;
   /** The connection was paused, or the pause ended (asked for, or its time was up). */
   "session:pause": ConnectionPauseStatus;

@@ -25,7 +25,7 @@ import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
+import { deviceLabel, revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { runBusy } from "./widgets.ts";
 import { helpMark } from "./help.ts";
 
@@ -53,7 +53,7 @@ function hostName(ctx: AppContext, mac: string): string {
 }
 
 function labelFor(ctx: AppContext, mac: string, fallback = ""): string {
-  return visibleDeviceName(ctx, hostName(ctx, mac) || fallback || mac);
+  return deviceLabel(ctx, hostName(ctx, mac) || fallback, mac);
 }
 
 function describe(ctx: AppContext, err: unknown): string {
@@ -235,7 +235,7 @@ function internetBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
 /** The topology row's "Block" / "Restore" button. */
 export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock"): Promise<void> {
   const t = texts(ctx);
-  const name = visibleDeviceName(ctx, host.displayName || host.macAddress);
+  const name = deviceLabel(ctx, host.displayName, host.macAddress);
   if (firewallAvailable(ctx)) {
     const allow = ctx.store.state.accessControl?.firewallMacFilter?.policy === "allow";
     const title = action === "block" ? t(allow ? "fw_allow_block" : "fw_block_q", { name }) : t(allow ? "fw_allow_restore" : "fw_restore_q", { name });
@@ -340,11 +340,11 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
 
   const entryRow = (entry: MacFilterEntry, removable: boolean, listName: string): HTMLElement => {
     const t = texts(ctx);
-    const name = labelFor(ctx, entry.macAddress, entry.name);
+    const name = visibleDeviceName(ctx, hostName(ctx, entry.macAddress) || entry.name || entry.macAddress);
     const remove = h("button", { class: "btn btn-ghost btn-xs rounded-lg text-error", attrs: { type: "button" } }, icon("trash"), t("remove"));
     remove.addEventListener("click", () =>
       runBusy(remove, async () => {
-        await runWifiChange(ctx, { kind: "entries", remove: [entry.macAddress] }, t("remove_entry_title", { name, list: listName }), [], t("remove"));
+        await runWifiChange(ctx, { kind: "entries", remove: [entry.macAddress] }, t("remove_entry_title", { name: deviceLabel(ctx, name, entry.macAddress), list: listName }), [], t("remove"));
       })
     );
     return h(
@@ -390,8 +390,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         h(
           "span",
           { class: "min-w-0" },
-          h("span", { class: `text-sm truncate ${x.active ? "" : "opacity-60"}` }, labelFor(ctx, mac, x.displayName)),
-          !x.active && x.displayName ? sensitive(ctx, "mac", mac, "topology") : null,
+          h("span", { class: `text-sm break-words ${x.active ? "" : "opacity-60"}` }, labelFor(ctx, mac, x.displayName)),
           deviceTag(mac),
           locked.has(mac) ? h("span", { class: "text-[0.6875rem] faint ml-1" }, t("allow_locked")) : null,
           firewall ? null : listNote(mac)
@@ -407,9 +406,10 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     apply.addEventListener("click", () =>
       runBusy(apply, async () => {
         const entries = [...picked].map((mac) => ({ macAddress: mac, name: saved.get(mac) ?? hostName(ctx, mac) }));
+        const allowed = t(firewall ? "fw_allow" : "mode_allow") + " · " + entries.map(e => labelFor(ctx, e.macAddress, e.name)).join(t("list_joiner"));
         const ok = firewall
-          ? await runFirewallChange(ctx, { kind: "mode", mode: "allow", entries }, t("fw_to_allow"), t("fw_to_allow"), t("fw_replace", { count: entries.length }))
-          : await runWifiChange(ctx, { kind: "mode", mode: "allow", entries }, t("mode_allow_title"), [t("mode_allow_body", { count: entries.length })], t("allow_apply"));
+          ? await runFirewallChange(ctx, { kind: "mode", mode: "allow", entries }, t("fw_to_allow"), t("fw_to_allow"), t("fw_replace", { count: entries.length }) + " " + allowed)
+          : await runWifiChange(ctx, { kind: "mode", mode: "allow", entries }, t("mode_allow_title"), [t("mode_allow_body", { count: entries.length }), allowed], t("allow_apply"));
         if (ok) {
           editor.allowed = null;
           render();
@@ -493,7 +493,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       runBusy(add, async () => {
         const name = editor.name.trim();
         const address = normalizeMac(editor.mac) ?? editor.mac;
-        const title = t("add_entry_title", { name: visibleDeviceName(ctx, name ? `${name} (${address})` : address), list: listName });
+        const title = t("add_entry_title", { name: deviceLabel(ctx, name, address), list: listName });
         const entries = [{ macAddress: editor.mac, name }];
         const ok = firewall
           ? await runFirewallChange(ctx, { kind: "entries", add: entries, expectedPolicy: firewall.policy }, title, t("add"))
@@ -564,10 +564,10 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const rows = f.entries.map(entry => {
       const mac = entry.macAddress;
       const event = history.find(e => e.macAddress === mac && e.policy === f.policy);
-      const name = (event?.action === "add" && visibleDeviceName(ctx, event.name)) || labelFor(ctx, mac);
+      const name = visibleDeviceName(ctx, (event?.action === "add" && event.name) || hostName(ctx, mac) || mac);
       const remove = h("button", { class: "btn btn-ghost btn-xs rounded-lg text-error", attrs: { type: "button" } }, icon("trash"), t("remove"));
       remove.addEventListener("click", () => runBusy(remove, async () => {
-        await runFirewallChange(ctx, { kind: "entries", remove: [mac], expectedPolicy: f.policy }, t("remove_entry_title", { name, list: listName }), t("remove"));
+        await runFirewallChange(ctx, { kind: "entries", remove: [mac], expectedPolicy: f.policy }, t("remove_entry_title", { name: deviceLabel(ctx, name, mac), list: listName }), t("remove"));
       }));
       return h("li", { class: "flex items-center gap-2 py-1.5" },
         h("div", { class: "min-w-0 flex-1" }, h("div", { class: "text-sm truncate" }, name, deviceTag(mac)),
@@ -662,8 +662,10 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     if (!draft) return null;
     const t = texts(ctx);
     const current = draft;
+    const owner = rules.find(r => r.id === current.id)?.devices[0];
     const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("pick_device") } }, h("option", { attrs: { value: "" } }, t("pick_device")));
-    for (const x of hosts(ctx)) {
+    if (owner) select.appendChild(h("option", { attrs: { value: current.macAddress } }, labelFor(ctx, current.macAddress, owner.name)));
+    else for (const x of hosts(ctx)) {
       const mac = normalizeMac(x.macAddress);
       if (mac) select.appendChild(h("option", { attrs: { value: mac } }, labelFor(ctx, mac, x.displayName)));
     }
@@ -691,7 +693,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       });
       return el;
     };
-    const input: TimeRuleInput = { macAddress: current.macAddress, name: hostName(ctx, current.macAddress), weekMask: current.weekMask, startTime: current.startTime, endTime: current.endTime, enabled: current.enabled };
+    const input: TimeRuleInput = { macAddress: current.macAddress, name: owner?.name || hostName(ctx, current.macAddress), weekMask: current.weekMask, startTime: current.startTime, endTime: current.endTime, enabled: current.enabled };
     let problem: string | null = null;
     if (current.macAddress) {
       try {
@@ -709,7 +711,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         const ok = await sendRule(
           current.id === null ? { action: "create", rule: input, confirm: true } : { action: "update", id: current.id, rule: input, confirm: true },
           t("rule_save_title"),
-          [t("rule_save_body", { name: labelFor(ctx, current.macAddress), days: formatWeekMask(input.weekMask, ctx.tr.locale), range: ruleRange(input) })],
+          [t("rule_save_body", { name: labelFor(ctx, current.macAddress, input.name), days: formatWeekMask(input.weekMask, ctx.tr.locale), range: ruleRange(input) })],
           t("save")
         );
         if (ok) {

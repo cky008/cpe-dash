@@ -60,6 +60,21 @@ export function maskCodeInText(text: string, code: string | null): string {
  */
 export class PrivacyState {
   #globalMasked: boolean;
+  readonly #deviceNumbers = new Map<string, number>();
+
+  /** Page-local numbers distinguish equal names and masked MAC prefixes.
+   * Keep the same number even if the router reorders its list. */
+  deviceAddress(address: string): string {
+    if (!address || !this.isMasked("topology")) return address;
+    const key = address.toUpperCase().replaceAll("-", ":");
+    if (!this.#deviceNumbers.has(key)) this.#deviceNumbers.set(key, this.#deviceNumbers.size + 1);
+    return `#${this.#deviceNumbers.get(key)} · ${maskValue("mac", address)}`;
+  }
+
+  forgetDevices(): void {
+    this.#deviceNumbers.clear();
+  }
+
   readonly #overrides = new Map<string, boolean>();
   readonly #listeners = new Set<() => void>();
 

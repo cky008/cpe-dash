@@ -294,6 +294,8 @@ export interface NeighborScanSnapshot {
 export type HostListSource = "lan/HostInfo" | "wlan/host-list";
 
 export interface TerminalTopologySnapshot {
+  /** Matches access-control snapshots read from the same router observation. */
+  routerRevision?: string;
   capturedAtIso: string;
   capturedAtMs: number;
   /** Only when the list came from another endpoint than the H168-383's; `wlan/host-list` holds Wi-Fi clients only. */

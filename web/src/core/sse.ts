@@ -19,6 +19,7 @@ const EVENT_NAME_SET: Readonly<Record<SseEventName, true>> = {
   topology: true,
   settings: true,
   "access-control": true,
+  "router:changed": true,
   "session:avoidance": true,
   "session:pause": true,
   "control:applied": true,

@@ -208,6 +208,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   };
 
   /** Snapshots `hello` does not carry (contract §3.1): fetched at start and after every reconnect. */
+  let routerEpoch = 0;
   let snapshotsInFlight: Promise<void> | null = null;
   const loadSnapshots = (): Promise<void> => {
     snapshotsInFlight ??= fetchSnapshots().finally(() => {
@@ -216,8 +217,11 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     return snapshotsInFlight;
   };
   const fetchSnapshots = async (): Promise<void> => {
-    const results = await Promise.allSettled([api.telemetry(), api.neighbors(), api.topology(), api.settings(), api.alerts()]);
-    const [telemetry, neighbors, topology, settings, alerts] = results;
+    const epoch = routerEpoch;
+    const before = store.state;
+    const results = await Promise.allSettled([api.telemetry(), api.neighbors(), api.topology(), api.settings(), api.alerts(), api.accessControl()]);
+    if (epoch !== routerEpoch) return;
+    const [telemetry, neighbors, topology, settings, alerts, access] = results;
     if (telemetry.status === "fulfilled") {
       const v = telemetry.value;
       store.update(
@@ -233,7 +237,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       );
     }
     if (neighbors.status === "fulfilled") store.update({ neighbors: neighbors.value.neighbors }, ["neighbors"]);
-    if (topology.status === "fulfilled") store.update({ topology: topology.value.topology }, ["topology"]);
+    if (topology.status === "fulfilled" && store.state.topology === before.topology) store.update({ topology: topology.value.topology }, ["topology"]);
+    if (access.status === "fulfilled" && store.state.accessControl === before.accessControl) store.update({ accessControl: access.value.accessControl, accessGuard: access.value.guard }, ["accessControl"]);
     if (settings.status === "fulfilled") {
       store.update({ settings: settings.value.settings, lockVerification: settings.value.lockVerification }, ["settings", "locks"]);
     }
@@ -242,6 +247,22 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
 
   const notifySideEffects = (event: SseEvent): void => {
     switch (event.name) {
+      case "router:changed":
+        routerEpoch++;
+        privacy.forgetDevices();
+        void refreshSessionStatus();
+        return;
+      case "topology": {
+        const before = store.state.accessControl;
+        // The guard is specific to this browser. Fetch it from the daemon's
+        // cache, never from a broadcast or a new router session.
+        void api.accessControl().then(r => {
+          if (store.state.topology === event.data && event.data.routerRevision === r.accessControl?.routerRevision) {
+            store.update({ accessGuard: r.guard, accessControl: store.state.accessControl === before ? r.accessControl : store.state.accessControl }, ["accessControl"]);
+          }
+        }).catch(() => undefined);
+        return;
+      }
       case "hello":
         void loadSnapshots();
         // `hello` carries the scheduler but not what self-healing will do next
@@ -372,6 +393,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   const showLogin = (expired: boolean, setupRequired = false): void => {
     for (const dialog of document.querySelectorAll<HTMLDialogElement>("dialog[open]")) dialog.close();
     sse?.stop();
+    privacy.forgetDevices();
     rememberSignedIn(storage, false);
     if (statusTimer) clearInterval(statusTimer);
     statusTimer = null;

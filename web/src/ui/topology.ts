@@ -196,10 +196,10 @@ export function mountTopology(ctx: AppContext): void {
   };
 
   ctx.store.subscribe(["topology", "accessControl", "scheduler"], render);
-  void Promise.all([accessModule(), ctx.api.accessControl()])
-    .then(([mod, res]) => {
+  void accessModule()
+    .then(mod => {
       access = mod.topologyAccess;
-      ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
+      render();
     })
     .catch(() => undefined);
   ctx.privacy.onChange(render);

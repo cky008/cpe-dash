@@ -481,8 +481,9 @@ function sseHarness(authenticated: () => Promise<boolean>) {
 const tick = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
 describe("web core: SSE reconnect state machine", () => {
-  it("lists the 17 contract events and backs off with capped jitter", () => {
-    assert.equal(SSE_EVENT_NAMES.length, 17);
+  it("lists the 18 contract events and backs off with capped jitter", () => {
+    assert.equal(SSE_EVENT_NAMES.length, 18);
+    assert.ok(SSE_EVENT_NAMES.includes("router:changed"));
     assert.equal(backoffDelayMs(0, () => 0), 500);
     assert.equal(backoffDelayMs(0, () => 1), 1000);
     assert.equal(backoffDelayMs(3, () => 1), 8000);
@@ -876,6 +877,26 @@ describe("web core: state store and SSE reducer", () => {
     for (const name of ["sms:new", "sms:sent", "sms:sync"] as const) {
       assert.deepEqual(reduceSseEvent(state, { name, data: {} as never }).topics, ["smsMessages"]);
     }
+  });
+
+  it("clears the old router's devices and guards even when the new list arrives first", () => {
+    const store = new Store();
+    const guard = { requesterMac: "02:00:5E:10:00:01", daemonHostMac: null };
+    const a = { routerRevision: "a" } as never;
+    const b = { routerRevision: "b" } as never;
+    const seed = () => store.update({ topology: a, accessControl: a, accessGuard: guard, settings: a }, ["topology", "accessControl", "settings"]);
+    seed();
+    store.apply(reduceSseEvent(store.state, { name: "router:changed", data: {} }));
+    assert.deepEqual([store.state.topology, store.state.accessGuard, store.state.accessControl, store.state.settings], [null, null, null, null]);
+    // The change itself may have been missed while the browser was offline.
+    seed();
+    store.apply(reduceSseEvent(store.state, { name: "access-control", data: b }));
+    assert.deepEqual([store.state.topology, store.state.accessGuard, store.state.accessControl], [null, null, b]);
+    store.update({ accessControl: b, accessGuard: guard }, ["accessControl"]);
+    store.apply(reduceSseEvent(store.state, { name: "topology", data: b }));
+    assert.deepEqual([store.state.topology, store.state.accessGuard, store.state.accessControl], [b, guard, b]);
+    store.update({ topology: a }, ["topology"]);
+    assert.deepEqual([store.state.accessControl, store.state.accessGuard], [null, null]);
   });
 
   it("notifies each subscriber once per update and stops after unsubscribe", () => {

@@ -6,7 +6,7 @@ import { dayNames, formatWeekMask, hostLink } from "../core/access-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { sensitive, visibleDeviceName } from "./sensitive.ts";
+import { deviceLabel } from "./sensitive.ts";
 
 type Job = AccessScheduleResponse["jobs"][number];
 type Text = keyof AppContext["words"]["schedule"];
@@ -30,7 +30,7 @@ export function openSchedules(ctx: AppContext): void {
   let error = "";
   let closed = false;
   const stamp = (at: number) => new Date(at).toLocaleString(ctx.tr.locale, { hour12: false });
-  const label = (name: string, address: string) => visibleDeviceName(ctx, name || address);
+  const label = (name: string, address: string) => deviceLabel(ctx, name, address);
   const schedule = (timing: AccessTiming) => "minutes" in timing ? t("duration", { n: timing.minutes })
     : formatWeekMask(timing.weekMask, ctx.tr.locale) + " · " + timing.startTime + "–" + timing.endTime +
       (timing.endTime < timing.startTime ? ctx.words.access.overnight_marker : "");
@@ -80,7 +80,7 @@ export function openSchedules(ctx: AppContext): void {
       if (!forget && !closed) await readLists();
     };
     return h("article", { class: "rounded-xl bg-base-200/60 p-3 space-y-1 text-sm break-words" },
-      h("div", { class: "font-semibold" }, name), job.name ? h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", job.macAddress, "topology")) : null,
+      h("div", { class: "font-semibold" }, name),
       h("div", {}, summary), h("div", {}, changeText(job)),
       "minutes" in timing && !ending ? h("p", { class: "text-xs muted" }, t("until", { time: stamp(job.createdAt + timing.minutes * 60_000) })) : null,
       h("p", { class: issue ? "text-warning" : "text-primary" }, status),
@@ -164,7 +164,7 @@ export function openSchedules(ctx: AppContext): void {
       }
     }
     const save = button("save", a.save, async () => {
-      const body = [label(name, mac), ...(name && !ctx.privacy.isMasked("topology") ? [mac] : []), t(kind) + " · " + schedule(timing), ...lines];
+      const body = [label(name, mac), t(kind) + " · " + schedule(timing), ...lines];
       if (unconfirmedWrite(scheduler, [rule || layer === "wifi" ? "accessControl" : "firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
       if (!await ctx.confirm({ title: title(), body, confirmLabel: a.save, tone: "warning" }) || closed) return;
       if (rule) {
@@ -181,7 +181,7 @@ export function openSchedules(ctx: AppContext): void {
     }, true);
     save.disabled ||= !target || !!problem || !jobs;
     const fields = h("fieldset", { class: "min-w-0 space-y-3" }, h("legend", { class: "font-semibold" }, t("new_plan")),
-      select("device", a.device, mac, [["", a.pick_device], ...[...hosts].map(([address, h]) => [address, label(h.displayName, address) + (h.displayName && !ctx.privacy.isMasked("topology") ? " · " + address : "")])],
+      select("device", a.device, mac, [["", a.pick_device], ...[...hosts].map(([address, h]) => [address, label(h.displayName, address)])],
         value => { mac = value; layer = "firewall"; }),
       select("kind", t("when"), kind, kinds.map(k => [k, t(k)]), value => {
         kind = kinds.find(k => k === value) ?? "pause";
@@ -229,7 +229,14 @@ export function openSchedules(ctx: AppContext): void {
       await readLists();
     }).catch(() => undefined).finally(() => { checking = false; });
   };
-  const cleanups = [ctx.tr.onChange(render), ctx.privacy.onChange(render), ctx.onTick(onTick)];
+  let router = ctx.store.state.accessControl?.routerRevision;
+  const onLists = ctx.store.subscribe(["topology", "accessControl"], () => {
+    const next = ctx.store.state.accessControl?.routerRevision;
+    if (next !== router) mac = "";
+    router = next;
+    if (!busy) render();
+  });
+  const cleanups = [ctx.tr.onChange(render), ctx.privacy.onChange(render), ctx.onTick(onTick), onLists];
   dialog.addEventListener("close", () => {
     closed = true;
     for (const cleanup of cleanups) cleanup();

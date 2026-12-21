@@ -188,6 +188,11 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
       return { patch: { topology: event.data }, topics: ["topology"] };
     case "settings":
       return { patch: { settings: event.data }, topics: ["settings"] };
+    case "router:changed":
+      return {
+        patch: { telemetry: null, topology: null, neighbors: null, settings: null, accessControl: null, accessGuard: null },
+        topics: ["telemetry", "topology", "neighbors", "settings", "accessControl"],
+      };
     case "access-control":
       return { patch: { accessControl: event.data }, topics: ["accessControl"] };
     case "session:avoidance": {
@@ -247,6 +252,19 @@ export class Store {
 
   update(patch: Partial<AppState>, topics: ReadonlyArray<Topic>): void {
     this.#state = { ...this.#state, ...patch };
+    // A missed change event or a late HTTP reply must not pair one router's
+    // device picker with a list the next router will accept.
+    const { topology, accessControl } = this.#state;
+    if ((patch.topology || patch.accessControl) && topology && accessControl && topology.routerRevision !== accessControl.routerRevision) {
+      this.#state.accessGuard = null;
+      if (patch.accessControl) {
+        this.#state.topology = null;
+        topics = [...topics, "topology"];
+      } else {
+        this.#state.accessControl = null;
+        topics = [...topics, "accessControl"];
+      }
+    }
     const notified = new Set<() => void>();
     for (const topic of topics) {
       for (const listener of this.#listeners.get(topic) ?? []) {

@@ -9,12 +9,18 @@ import { h, icon } from "./dom.ts";
 /** A sensitive value, masked while its privacy scope is. */
 export function sensitive(ctx: AppContext, kind: SensitiveKind, value: string, scope: string): HTMLElement {
   if (!value) return h("span", { class: "faint" }, DASH);
-  return h("span", { class: "num select-all" }, displayValue(kind, value, ctx.privacy.isMasked(scope)));
+  return h("span", { class: "num select-all" }, kind === "mac" && scope === "topology" ? ctx.privacy.deviceAddress(value) : displayValue(kind, value, ctx.privacy.isMasked(scope)));
 }
 
 /** A router or a previous entry can use the address itself as the device name. */
 export function visibleDeviceName(ctx: AppContext, name: string): string {
   return ctx.privacy.isMasked("topology") ? name.replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi, mac => displayValue("mac", mac, true)) : name;
+}
+
+/** Use one label for the option, the preview and the confirmation. */
+export function deviceLabel(ctx: AppContext, name: string, address: string): string {
+  const id = ctx.privacy.deviceAddress(address);
+  return name && name.toUpperCase() !== address.toUpperCase() ? visibleDeviceName(ctx, name) + " · " + id : id;
 }
 
 /** The eye buttons' names: one per scope, so a list of the page's buttons tells them apart. */

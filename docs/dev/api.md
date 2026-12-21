@@ -1040,6 +1040,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 | `settings` | settings 完整读取完成（`POST /api/settings/refresh`、MCP 刷新、安全开关写入后的回读），或 Wi-Fi 7 / 天线 / 移动数据写入后修补缓存（此时 `capturedAtIso` 保持上次完整读取时间）。**无后台定时推送** | `RouterSettingsSnapshot` |
 | `access-control` | 服务启动时与每 `60s` 随拓扑刷新、`POST /api/access-control/refresh`，以及任一访问控制写入成功后（携带回读结果） | `AccessControlSnapshot`（Bearer 订阅者在 `REDACT_SENSITIVE_IN_API=true` 时收到脱敏副本） |
 | `session:avoidance` | **真人管理员登录/退出 `192.168.8.1` 导致避让状态跃迁时立即推送**，以及每个新连接的首帧 | `AvoidanceBroadcastPayload` |
+| `router:changed` | 更换连接的地址、品牌，或识别到另一台路由器 | `{}`，清空旧设备、访问控制、保护信息与设置。华为的 `topology` 和 `access-control` 读数只有在 `routerRevision` 一致时才能一起用于设备操作 |
 | `session:pause` | 连接路由器被暂停时，以及暂停结束时（主动恢复或到时间） | `ConnectionPauseStatus` |
 | `control:applied` | 任一控制写操作成功后 | `ControlAppliedEvent` |
 | `alert` | 断路器**首次**熔断时（`CIRCUIT_<code>`），以及 AlertEngine 触发任一告警时（见 2.2 节 `AlertCode`） | `AlertEventRecord` |

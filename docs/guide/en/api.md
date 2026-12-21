@@ -240,6 +240,7 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 | `topology` | The connected devices were read (every 60 seconds by default) |
 | `settings` | The router settings were read or changed (never on a timer) |
 | `access-control` | MAC lists or schedules were read or changed |
+| `router:changed` | The connection or router changed. Discard the previous devices, access lists and settings. The payload is an empty object |
 | `session:pause` | The connection to the router was paused, or the pause ended (resumed, or its time was up) |
 | `session:avoidance` | Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside |
 | `control:applied` | A write finished (from anywhere: the console, a token, an agent, self-healing) |

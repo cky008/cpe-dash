@@ -191,8 +191,9 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   /** `HostInfo` + `topology`. */
-  readTopology(): Promise<TerminalTopologySnapshot> {
-    return fetchTerminalTopology(this.#session, { tolerant: this.#ctx.device.unverifiedModel });
+  async readTopology(): Promise<TerminalTopologySnapshot> {
+    const topology = await fetchTerminalTopology(this.#session, { tolerant: this.#ctx.device.unverifiedModel });
+    return { ...topology, routerRevision: this.#accessRevision };
   }
 
   async readSettings(): Promise<RouterSettingsSnapshot> {
