@@ -66,7 +66,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     render();
   };
 
-  const dhcp = ({ pool, reservations }: DhcpSettings) => {
+  const dhcp = ({ pool, reservations, revision }: DhcpSettings) => {
     const editable = pool && reservations && canWrite(ctx.store.state.scheduler, "dhcpReservation");
     const rows = h("div", { class: "space-y-2" });
     if (pool) {
@@ -84,7 +84,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
         const body = [name || t("topo.unnamed"), displayValue("mac", input.macAddress, mask), displayValue("ip", address, mask)];
         if (replacing) body.push(t("lan.old"));
         body.push(t("lan.renew"));
-        return write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({ ...input, confirm: true }));
+        return write("dhcpReservation", label, body, () => ctx.api.dhcpReservation({ ...input, revision, confirm: true }));
       }, reserve ? "btn-primary" : "btn-ghost text-error");
     };
     const macAddress = host && normalizeMac(host.macAddress);

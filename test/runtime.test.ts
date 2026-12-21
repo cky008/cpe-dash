@@ -1058,6 +1058,45 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("ties a DHCP confirmation to the selected router, online lease and table, even on a masked API", async () => {
+    let hosts = ACCESS_HOSTS;
+    const { stack, cpe, base, close } = await startAccessStack({}, true, p => p === "/api/system/HostInfo" ? { body: hosts } : undefined);
+    try {
+      const macAddress = "00:00:5E:00:53:03";
+      const post = (part: string, body: unknown) => fetch(base + "/api/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(body),
+      });
+      const read = async () => {
+        const res = await post("lan-settings/refresh", { section: "dhcp" });
+        const { settings } = await res.json() as { settings: { revision: string } };
+        assert.match(settings.revision, /^[0-9a-f]{64}$/);
+        return settings.revision;
+      };
+      const save = (revision: string, remove = false) => post("control/dhcp-reservation", {
+        action: remove ? "remove" : "reserve", macAddress, ipAddress: "192.168.8.30", revision, confirm: true,
+      });
+      const original = await read();
+      assert.equal((await save("")).status, 400);
+      hosts = hosts.replace("192.168.8.30", "192.168.8.31");
+      assert.equal((await save(original)).status, 400);
+      hosts = ACCESS_HOSTS;
+      await stack.scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+      await stack.monitor.identifyDevice();
+      assert.equal((await save(original)).status, 400);
+      const current = await read();
+      assert.notEqual(current, original);
+      assert.equal(cpe.stats.writes.length, 0);
+      const saved = await save(current);
+      assert.equal(saved.status, 200);
+      const { settings } = await saved.json() as { settings: { revision: string } };
+      assert.equal(await read(), settings.revision);
+      assert.equal((await save(current, true)).status, 400);
+      assert.equal((await save(settings.revision, true)).status, 200);
+      assert.equal(cpe.stats.writes.length, 2);
+    } finally { await close(); }
+  });
+
   it("binds a security revision to one connection even on routers with identical rules", async () => {
     const { stack, cpe, close } = await startAccessStack({}, true);
     try {

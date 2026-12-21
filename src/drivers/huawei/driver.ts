@@ -206,7 +206,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult> {
-    return applyReservation(this.#session, write.check, change, ctx);
+    return applyReservation(this.#session, write.check, change, ctx, this.#ruleScope);
   }
 
   /** The Wi-Fi MAC filter and the internet time rules (3 GETs). */

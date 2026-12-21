@@ -135,6 +135,7 @@ export const LAN_OPERATIONS = {
         action: { type: "string", enum: ["reserve", "remove"], description: "Create or update one reservation, or remove it." },
         macAddress: { type: "string", maxLength: 17, description: "The device's unicast MAC address." },
         ipAddress: { type: "string", maxLength: 15, description: "Required to reserve. An available IPv4 address on this LAN." },
+        revision: { ...REVISION, description: "Optional DHCP revision. Checks the router and table. For reserve, also require the device to be online at this address." },
         expectedIp: { type: "string", maxLength: 15, description: "Stop if the old reservation differs. Use an empty string if no entry should exist." },
         name: { type: "string", maxLength: 64, description: "Optional device label saved on the router." },
       },

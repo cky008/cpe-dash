@@ -1163,7 +1163,7 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 
 ### DHCP 地址池和固定地址
 
-依据是 HiLink 管理页的 DHCP 表单、静态绑定的添加与移除请求，以及各自的回读。地址池、租期和 DNS 来自 `/api/dhcp/settings`。管理页通过 `/api/dhcp/static-addr-info` 读取绑定表，提交时按顺序重新编号，用 `index`、`hostname`、`HostHw`、`HostIp` 组成整表。表单上限 32 条。响应里的 `ID`、`HostIndex` 和 `HostEnabled` 不在写入字段中。烽燧遇到停用项会保留原表并拒绝改动。依据只说明报文格式，烽燧的请求仍待[逐项核对](access-verification.md)。
+依据是 HiLink 管理页的 DHCP 表单、静态绑定的添加与移除请求，以及各自的回读。地址池、租期和 DNS 来自 `/api/dhcp/settings`。管理页通过 `/api/dhcp/static-addr-info` 读取绑定表，提交时按顺序重新编号，用 `index`、`hostname`、`HostHw`、`HostIp` 组成整表。表单上限 32 条。响应里的 `ID`、`HostIndex` 和 `HostEnabled` 不在写入字段中。烽燧遇到停用项会保留原表并拒绝改动。控制台确认时附上绑定表的版本，绑定前在同一会话核对当前路由器、表内容以及唯一在线的设备与地址。REST 和 MCP 可显式传入同一版本，省略版本仍可手动指定地址。依据只说明报文格式，烽燧的请求仍待[逐项核对](access-verification.md)。
 
 ### IP 地址过滤
 

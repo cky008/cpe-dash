@@ -777,6 +777,27 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("checks the DHCP revision before applying a confirmation left open across a router change", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      const cpe = d.router.cpe!;
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(t => t.textContent.includes('studio-mac'))";
+      await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
+      await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=reserve]')", "reserve address");
+      await page.click("#lanDialog [data-action=reserve]");
+      await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
+      d.stack.scheduler.device.forget();
+      await d.stack.monitor.identifyDevice();
+      const path = "/api/dhcp/static-addr-info";
+      const reads = cpe.count(path, "GET");
+      await page.click("#confirmOk");
+      await until(() => cpe.count(path, "GET") > reads && !cpe.isSlotTaken(), "confirmation finished");
+      assert.equal(cpe.count(path, "POST"), 0);
+    } finally { await d.close(); }
+  });
+
   it("reserves the address of a connected device, shows its lease and releases it after confirmation", async () => {
     const d = await world({ scenario: "security" });
     try {

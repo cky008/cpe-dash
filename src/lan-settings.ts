@@ -1,4 +1,4 @@
-import type { DomainRules, IpRules, PortForwards, SipSettings } from "./network-rules.ts";
+import { type DomainRules, type IpRules, type PortForwards, type SipSettings, readRevision } from "./network-rules.ts";
 import { normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import { type Fields, ipNumber, isHostIp, isIpv4, oneOf, optionalString, requiredString } from "./input/fields.ts";
@@ -51,6 +51,7 @@ export interface Reservation {
 }
 
 export interface DhcpSettings {
+  revision: string;
   section: "dhcp";
   pool: DhcpPool | null;
   reservations: Reservation[] | null;
@@ -63,7 +64,7 @@ export interface LanResult {
   verified: boolean;
 }
 
-export type ReservationChange = { expectedIp?: string } & ({ action: "reserve"; macAddress: string; ipAddress: string; name?: string } | { action: "remove"; macAddress: string });
+export type ReservationChange = { expectedIp?: string; revision?: string } & ({ action: "reserve"; macAddress: string; ipAddress: string; name?: string } | { action: "remove"; macAddress: string });
 export const MAX_RESERVATIONS = 32;
 
 export { ipNumber, isHostIp };
@@ -84,7 +85,10 @@ export function readReservation(args: Fields): ReservationChange {
   if (!macAddress) throw new CpeControlValidationError("Enter a unicast MAC address");
   const expectedIp = optionalString(args, "expectedIp", 15);
   if (expectedIp && !isHostIp(expectedIp)) throw new CpeControlValidationError("Check the previous address");
-  const checked = expectedIp === undefined ? {} : { expectedIp };
+  const checked = {
+    ...(expectedIp === undefined ? {} : { expectedIp }),
+    ...(args["revision"] === undefined ? {} : { revision: readRevision(args) }),
+  };
   if (action === "remove") return { action, macAddress, ...checked };
   const ipAddress = requiredString(args, "ipAddress", 15);
   if (!isHostIp(ipAddress)) throw new CpeControlValidationError("Enter a host IPv4 address");

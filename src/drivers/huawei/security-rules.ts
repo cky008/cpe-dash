@@ -18,7 +18,7 @@ import { CpeApiError } from "../../session-errors.ts";
 
 /** An opaque version can be returned with masked lists, without exporting a guessable hash of their contents. */
 let versionKey: Buffer | undefined;
-function version<T extends object>(session: EphemeralCpeSession, scope: string, table: T): T & { revision: string } {
+export function versionedLan<T extends object>(session: EphemeralCpeSession, scope: string, table: T): T & { revision: string } {
   versionKey ??= randomBytes(32);
   return { ...table, revision: createHmac("sha256", versionKey).update(JSON.stringify([session.baseUrl, scope, table])).digest("hex") };
 }
@@ -72,7 +72,7 @@ export async function readPortForwards(session: EphemeralCpeSession, scope = "")
   let wan = "";
   try { wan = getXmlTag(await session.get("/api/device/information"), "WanIPAddress") ?? ""; }
   catch (error) { if (!(error instanceof CpeApiError)) throw error; }
-  return version(session, scope, { section: "portForward", limit: limits.portForward.limit, ...table, privateWan: privateWan(wan) });
+  return versionedLan(session, scope, { section: "portForward", limit: limits.portForward.limit, ...table, privateWan: privateWan(wan) });
 }
 
 async function applyForwards(session: EphemeralCpeSession, check: WriteCheck, change: ForwardChange, scope: string): Promise<LanResult> {
@@ -146,7 +146,7 @@ async function sipConflict(session: EphemeralCpeSession): Promise<SipSettings["c
 export async function readSip(session: EphemeralCpeSession, scope = ""): Promise<SipSettings> {
   const settings = parseSip(await session.get(SIP_ALG));
   if (!settings) invalidRule("Cannot read the complete SIP ALG settings");
-  return version(session, scope, { section: "sipAlg", ...settings, conflict: await sipConflict(session) });
+  return versionedLan(session, scope, { section: "sipAlg", ...settings, conflict: await sipConflict(session) });
 }
 
 async function applySip(session: EphemeralCpeSession, check: WriteCheck, change: SipChange, scope: string): Promise<LanResult> {
@@ -173,14 +173,14 @@ export async function readSecurityRules(session: EphemeralCpeSession, section: F
     const deny = parseDomainRules(await session.get(DOMAIN_FILTERS.deny), "deny", limits.perDevice.deny);
     const allow = dual ? parseDomainRules(await session.get(DOMAIN_FILTERS.allow), "allow", limits.perDevice.allow) : null;
     if (!deny || (dual && !allow)) invalidRule("Cannot read the complete domain lists");
-    return version(session, scope, { section, ...limits, mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null,
+    return versionedLan(session, scope, { section, ...limits, mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null,
       ...await filterState(session, "firewallurlfilterswitch") });
   }
   const { allow: dual, ...limits } = flags[section];
   const deny = parseIpRules(await session.get(IP_FILTERS.deny), "deny");
   const allow = dual ? parseIpRules(await session.get(IP_FILTERS.allow), "allow") : null;
   if (!deny || (dual && !allow)) invalidRule("Cannot read the complete IP filter lists");
-  return version(session, scope, { section, ...limits, mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null,
+  return versionedLan(session, scope, { section, ...limits, mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null,
     ...await filterState(session, "FirewallIPFilterSwitch") });
 }
 
@@ -216,7 +216,7 @@ export async function applySecurityRules(session: EphemeralCpeSession, check: Wr
   let after: FilterLists | null = null;
   try { after = await readSecurityRules(session, section, scope); } catch { /* accepted but not confirmed */ }
   const { revision: _old, ...table } = before;
-  const verified = after === null ? null : after.revision === version(session, scope, { ...table, mode, [mode]: rules }).revision;
+  const verified = after === null ? null : after.revision === versionedLan(session, scope, { ...table, mode, [mode]: rules }).revision;
   settleCheck(check, verified);
   return { settings: after, changed: verified === true, verified: verified === true };
 }

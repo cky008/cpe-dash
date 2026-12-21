@@ -1,5 +1,5 @@
 import { globalMenu } from "../../device-profile.ts";
-import { readSip, readPortForwards, readSecurityRules } from "./security-rules.ts";
+import { readSip, readPortForwards, readSecurityRules, versionedLan } from "./security-rules.ts";
 import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress, onlineHost } from "../../access-control.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
@@ -22,10 +22,10 @@ async function optional(session: EphemeralCpeSession, path: string): Promise<str
   }
 }
 
-async function dhcp(session: EphemeralCpeSession): Promise<DhcpSettings> {
+async function dhcp(session: EphemeralCpeSession, scope: string): Promise<DhcpSettings> {
   const pool = parseDhcpPool(await optional(session, DHCP_POOL));
   const reservations = parseReservations(await optional(session, RESERVATIONS));
-  return { section: "dhcp", pool, reservations };
+  return versionedLan(session, scope, { section: "dhcp", pool, reservations });
 }
 
 export async function fetchLanSettings(session: EphemeralCpeSession, section: LanSection, scope = ""): Promise<LanSettings | null> {
@@ -44,7 +44,7 @@ export async function fetchLanSettings(session: EphemeralCpeSession, section: La
       return entries && { section, enabled: true, entries };
     }
     case "sipAlg": return readSip(session, scope);
-    case "dhcp": return dhcp(session);
+    case "dhcp": return dhcp(session, scope);
     case "portForward": return readPortForwards(session, scope);
     case "domainFilter":
     case "ipFilter": return readSecurityRules(session, section, scope);
@@ -65,8 +65,11 @@ async function replaceTable<T>(
   return { settings: after === null ? null : view(after), changed: verified === true, verified: verified === true };
 }
 
-export async function applyReservation(session: EphemeralCpeSession, check: WriteCheck, change: ReservationChange, ctx: AccessRequestContext): Promise<LanResult> {
-  const before = await dhcp(session);
+export async function applyReservation(session: EphemeralCpeSession, check: WriteCheck, change: ReservationChange, ctx: AccessRequestContext, scope = ""): Promise<LanResult> {
+  const before = await dhcp(session, scope);
+  if (change.revision !== undefined && change.revision !== before.revision) {
+    throw new CpeControlValidationError("The router or its DHCP settings changed. Refresh DHCP before editing.");
+  }
   if (!before.pool || !before.reservations) throw new CpeControlValidationError("Could not read the complete DHCP configuration");
   const hosts = parseHostInfoJson(await session.get("/api/system/HostInfo"), { sanitize: false });
   const guard = accessGuardFromHosts(hosts, ctx.requesterIp);
@@ -75,6 +78,11 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
     const { ipAddress, macAddress } = change;
     const peer = canonicalAddress(ctx.requesterIp ?? "");
     const owner = onlineHost(hosts, ipAddress);
+    // A console selection is a request to reserve the address this device has now.
+    // The API also supports a hand-entered address for a device that is offline.
+    if (change.revision !== undefined && (!owner || normalizeMac(owner.macAddress) !== macAddress)) {
+      throw new CpeControlValidationError("The device at this address changed. Refresh the connected devices and confirm again.");
+    }
     const protectedDevice = guard.protectedDevices.some(d => d.macAddress === macAddress);
     const protectedIp = peer === ipAddress || hosts.some(h => h.isLocalDevice && h.ipv4Address === ipAddress);
     if ((protectedDevice || protectedIp) && (!owner || normalizeMac(owner.macAddress) !== macAddress ||
@@ -85,5 +93,5 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
   const next = planReservation(before.reservations, before.pool, change, hosts);
   if (!next) return { settings: before, changed: false, verified: true };
   return replaceTable(session, check, RESERVATIONS, buildReservations(next), parseReservations,
-    actual => sameReservations(next, actual), reservations => ({ ...before, reservations }));
+    actual => sameReservations(next, actual), reservations => versionedLan(session, scope, { section: "dhcp", pool: before.pool, reservations }));
 }

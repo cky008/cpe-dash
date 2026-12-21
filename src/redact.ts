@@ -149,7 +149,7 @@ export function lanForOutput(settings: LanSettings | null, redact: boolean): Lan
     return { ...settings, deny: settings.deny.map(mask), allow: settings.allow?.map(mask) ?? null };
   }
   const { pool, reservations } = settings;
-  return { section: "dhcp", pool: pool && {
+  return { section: "dhcp", revision: settings.revision, pool: pool && {
     ...pool, gateway: maskIpAddress(pool.gateway), start: maskIpAddress(pool.start), end: maskIpAddress(pool.end), dns: pool.dns.map(maskIpAddress),
   }, reservations: reservations?.map(r => ({
     macAddress: maskMacTail(r.macAddress), ipAddress: maskIpAddress(r.ipAddress), name: redactWhole(r.name),
