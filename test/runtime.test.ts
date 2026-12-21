@@ -1242,6 +1242,40 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("rejects a stale access confirmation for either list or a time rule on a replacement", async () => {
+    const { stack, cpe, base, close } = await startAccessStack({}, true);
+    try {
+      const macAddress = "00:00:5E:00:53:03";
+      const post = (part: string, fields: object, expectedRouter: unknown) => fetch(base + "/api/control/" + part, {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify({ ...fields, expectedRouter, confirm: true }),
+      });
+      const current = async () => {
+        const snap = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+        assert.ok(snap?.routerRevision && /^[0-9a-f]{64}$/.test(snap.routerRevision));
+        return snap.routerRevision;
+      };
+      const a = await current();
+      assert.equal(await current(), a);
+      const one = { action: "block", macAddress };
+      const list = { add: [{ macAddress, name: "Lab" }] };
+      await stack.scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+      await stack.monitor.identifyDevice();
+      const b = await current();
+      assert.notEqual(a, b);
+      for (const [part, fields] of [["firewall-device-access", one], ["wifi-access", one], ["firewall-mac-filter", list], ["wifi-mac-filter", list],
+        ["time-rule", { action: "create", rule: { macAddress, weekMask: "1111111", startTime: "08:00", endTime: "21:00" } }]] as const) {
+        const res = await post(part, fields, a);
+        assert.equal(res.status, 400, part);
+        assert.match(await res.text(), /router.*changed/i);
+      }
+      assert.equal((await post("wifi-access", one, "")).status, 400);
+      assert.equal(cpe.stats.writes.length, 0);
+      assert.equal((await post("wifi-access", one, b)).status, 200);
+      assert.equal(cpe.stats.writes.length, 1);
+    } finally { await close(); }
+  });
+
   it("binds a security revision to one connection even on routers with identical rules", async () => {
     const { stack, cpe, close } = await startAccessStack({}, true);
     try {

@@ -72,7 +72,7 @@ Log entries can reveal accounts, device names and addresses. Use the eye button 
 
 Choose **Block internet** in Connected devices. By default, only the firewall list changes. The device can still reach the router and LAN. Existing connections may stay open until the device reconnects. That timing still needs a check on a real router.
 
-For a wireless device, you can also check **Also block Wi-Fi**. FengSui updates and checks the firewall first, then Wi-Fi. Each list keeps its own mode. Blocking adds the device to a deny list or removes it from an allow list. The device row shows which list is blocking it, with both labels when both apply. If only one update succeeds, refresh **Access control** to check the other list.
+For a wireless device, you can also check **Also block Wi-Fi**. FengSui updates and checks the firewall first, then Wi-Fi. Each list keeps its own mode. Blocking adds the device to a deny list or removes it from an allow list. The device row shows which list is blocking it, with both labels when both apply. If the router changes between updates, FengSui stops before the Wi-Fi change. If only one update succeeds, switch back to the original router and refresh **Access control** to check each list.
 
 **Restore** restores internet access by default. Choose **Also restore Wi-Fi** to let the device join again, or edit the lists separately in **Access control**. Restoring removes the device from a deny list or adds it back to an allow list. Time rules still apply.
 

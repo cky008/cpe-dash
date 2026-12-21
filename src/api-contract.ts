@@ -931,6 +931,7 @@ export interface LanSettingsResponse {
 export type LanChangeResponse = LanResult & { ok: true };
 
 export interface WifiDeviceAccessRequest {
+  expectedRouter?: string;
   expectedMode?: WifiFilterMode;
   action: "block" | "unblock";
   macAddress: string;
@@ -939,12 +940,13 @@ export interface WifiDeviceAccessRequest {
 }
 
 /** A policy change replaces the entire firewall table. An edit keeps the live policy. */
-export type FirewallMacFilterRequest =
+export type FirewallMacFilterRequest = { expectedRouter?: string } & (
   | { mode: "deny" | "allow"; entries: MacFilterEntry[]; confirm: true }
-  | { expectedPolicy?: "deny" | "allow"; add?: MacFilterEntry[]; remove?: string[]; confirm: true };
+  | { expectedPolicy?: "deny" | "allow"; add?: MacFilterEntry[]; remove?: string[]; confirm: true });
 
 /** `mode` (with optional `entries`) switches the filter; otherwise `add` / `remove` edit the active list. */
 export interface WifiMacFilterRequest {
+  expectedRouter?: string;
   expectedMode?: WifiFilterMode;
   mode?: WifiFilterMode;
   entries?: MacFilterEntry[];
@@ -954,6 +956,7 @@ export interface WifiMacFilterRequest {
 }
 
 export interface TimeRuleRequest {
+  expectedRouter?: string;
   action: "create" | "update" | "delete";
   id?: string;
   rule?: TimeRuleInput;

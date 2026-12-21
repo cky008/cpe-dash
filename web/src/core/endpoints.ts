@@ -203,7 +203,7 @@ export function createEndpoints(api: ApiClient) {
     accessSchedules: () => api.get<AccessScheduleResponse>("/api/console/access-schedules"),
     changeAccessSchedule: (change: import("../../../src/access-schedule.ts").AccessPlanChange) => {
       const fields = change.action === "create"
-        ? { action: change.action, layer: change.layer, macAddress: change.macAddress, policy: change.policy, ...change.timing }
+        ? { action: change.action, layer: change.layer, macAddress: change.macAddress, policy: change.policy, expectedRouter: change.expectedRouter, ...change.timing }
         : change;
       return api.post<AccessScheduleResponse>("/api/console/access-schedules", { ...fields, confirm: true });
     },

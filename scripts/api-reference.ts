@@ -28,7 +28,7 @@ export const API_EVENTS: ReadonlyArray<{ readonly name: SseEventName; readonly s
   { name: "neighbors", summary: { "zh-CN": "附近的小区扫描完成（默认每 60 秒）", en: "A scan for nearby cells finished (every 60 seconds by default)" } },
   { name: "topology", summary: { "zh-CN": "已连接设备读完（默认每 60 秒）", en: "The connected devices were read (every 60 seconds by default)" } },
   { name: "settings", summary: { "zh-CN": "路由器设置读完或改动之后（没有定时推送）", en: "The router settings were read or changed (never on a timer)" } },
-  { name: "access-control", summary: { "zh-CN": "黑白名单和上网时段读完或改动之后", en: "The MAC filter and schedules were read or changed" } },
+  { name: "access-control", summary: { "zh-CN": "Wi-Fi 和防火墙 MAC 名单、上网时段读完或改动之后", en: "MAC lists or schedules were read or changed" } },
   { name: "session:pause", summary: { "zh-CN": "连接路由器被暂停，或暂停结束（主动恢复或到时间）", en: "The connection to the router was paused, or the pause ended (resumed, or its time was up)" } },
   { name: "session:avoidance", summary: { "zh-CN": "有人登录或退出路由器自己的管理页，烽燧开始或结束让位", en: "Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside" } },
   { name: "control:applied", summary: { "zh-CN": "一项写操作完成（任何入口：控制台、令牌、智能体、自愈）", en: "A write finished (from anywhere: the console, a token, an agent, self-healing)" } },

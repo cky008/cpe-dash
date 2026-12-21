@@ -132,12 +132,12 @@ export const READ_OPERATIONS = {
     access: "read",
     section: "accessControl",
     permission: null,
-    rest: { method: "GET", path: "/api/access-control", group: "read", summary: { "zh-CN": "Wi-Fi 黑白名单和上网时段", en: "The Wi-Fi MAC filter and internet schedules" } },
+    rest: { method: "GET", path: "/api/access-control", group: "read", summary: { "zh-CN": "Wi-Fi 和防火墙 MAC 名单、上网时段", en: "Wi-Fi and firewall MAC lists and internet schedules" } },
     mcp: {
       tool: "get_access_control",
       title: "Get Wi-Fi Access Control and Internet Time Rules",
       description:
-        "Read the router's Wi-Fi MAC filter (off, blacklist or whitelist, both lists and how many entries each can hold) and its parental-control internet time rules (each device's allowed online windows; outside them the device is cut off). Use it to see who is blocked and which rules exist, with their ids, before changing access; for the devices connected right now use list_terminal_topology.",
+        "Read the router's Wi-Fi and firewall MAC lists and internet time rules, where available. The firewall controls internet access. Wi-Fi controls joining the network. Each list has its own mode. Time rules allow access during the listed windows. Check both lists and the rule ids before editing. Use list_terminal_topology for connected devices.",
       annotations: READ_ONLY,
       properties: { refresh: { type: "boolean", description: "Read the router now instead of the cached snapshot." } },
       input: flag("refresh"),
@@ -227,7 +227,7 @@ export const READ_OPERATIONS = {
     access: "read",
     section: "accessControl",
     permission: null,
-    rest: { method: "POST", path: "/api/access-control/refresh", group: "refresh", summary: { "zh-CN": "马上读一次黑白名单和上网时段", en: "Read the MAC filter and schedules now" } },
+    rest: { method: "POST", path: "/api/access-control/refresh", group: "refresh", summary: { "zh-CN": "马上读取 Wi-Fi 和防火墙 MAC 名单、上网时段", en: "Read the Wi-Fi and firewall MAC lists and schedules now" } },
   },
   cellularRefresh: {
     access: "read",

@@ -48,6 +48,8 @@ export interface FirewallEvent {
 }
 
 export interface AccessControlSnapshot {
+  /** Opaque binding of this read to one observation of the router. No device ID leaves the daemon. */
+  routerRevision?: string;
   capturedAtIso: string;
   capturedAtMs: number;
   wifiMacFilter: WifiMacFilterState;
@@ -58,6 +60,7 @@ export interface AccessControlSnapshot {
 }
 
 export interface AccessRequestContext {
+  expectedRouter?: string;
   /** Client address of the HTTP request (exact, not the rate-limit bucket); `null` for calls without an HTTP peer. */
   requesterIp: string | null;
   /** A device chosen by IPv4 must still own that address in the writing session. */

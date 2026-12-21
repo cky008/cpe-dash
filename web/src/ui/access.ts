@@ -75,6 +75,7 @@ function applied(ctx: AppContext, res: AccessControlChangeResponse): void {
 async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: string, body: ReadonlyArray<string>, confirmLabel: string): Promise<boolean> {
   const t = texts(ctx);
   const state = ctx.store.state.accessControl?.wifiMacFilter;
+  const expectedRouter = ctx.store.state.accessControl?.routerRevision;
   if (!state) return false;
   const expectedMode = wifiFilterMode(state);
   let alsoBlocked: string[];
@@ -94,10 +95,10 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
   try {
     const res =
       change.kind === "block" || change.kind === "unblock"
-        ? await ctx.api.wifiAccess({ expectedMode, action: change.kind, macAddress: change.macAddress, name: change.name ?? "", confirm: true })
+        ? await ctx.api.wifiAccess({ expectedRouter, expectedMode, action: change.kind, macAddress: change.macAddress, name: change.name ?? "", confirm: true })
         : change.kind === "mode"
-          ? await ctx.api.wifiMacFilter({ expectedMode, mode: change.mode, ...(change.entries ? { entries: [...change.entries] } : {}), confirm: true })
-          : await ctx.api.wifiMacFilter({ expectedMode, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], confirm: true });
+          ? await ctx.api.wifiMacFilter({ expectedRouter, expectedMode, mode: change.mode, ...(change.entries ? { entries: [...change.entries] } : {}), confirm: true })
+          : await ctx.api.wifiMacFilter({ expectedRouter, expectedMode, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], confirm: true });
     applied(ctx, res);
     return true;
   } catch (err) {
@@ -129,7 +130,7 @@ function firewallImpact(ctx: AppContext, state: FirewallTable): string[] {
 /** Offer a second, independent change only if its preview affects this device alone. */
 function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock", body: string[]) {
   const snapshot = ctx.store.state.accessControl;
-  if (!host.medium.startsWith("WIFI") || !snapshot || snapshot.wifiUnavailable || !canWrite(ctx.store.state.scheduler, "accessControl")) return;
+  if (!host.medium.startsWith("WIFI") || !snapshot?.routerRevision || snapshot.wifiUnavailable || !canWrite(ctx.store.state.scheduler, "accessControl")) return;
   const block = action === "block";
   if (block === wifiBlocked(ctx, host)) return;
   const t = texts(ctx);
@@ -150,13 +151,14 @@ function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | 
   return {
     check: { label, checked: false, onChange: (value: boolean) => { selected = value; } },
     selected: () => selected,
-    send: () => ctx.api.wifiAccess({ action, ...args, confirm: true }),
+    send: () => ctx.api.wifiAccess({ action, expectedRouter: snapshot.routerRevision, ...args, confirm: true }),
   };
 }
 
 async function runFirewallChange(ctx: AppContext, change: FirewallChange, title: string, label: string, detail?: string, host?: TerminalHostEntry): Promise<boolean> {
   const t = texts(ctx);
   const f = ctx.store.state.accessControl?.firewallMacFilter;
+  const expectedRouter = ctx.store.state.accessControl?.routerRevision;
   if (!f || !firewallAvailable(ctx)) return false;
   try {
     const next = planFirewallChange(f, change, previewGuard(ctx.store.state.accessGuard, hosts(ctx)));
@@ -172,12 +174,16 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
     if (unconfirmedWrite(ctx.store.state.scheduler, ["firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
     if (!await ctx.confirm({ title, body, confirmLabel: label, tone: "warning", check: wifi?.check })) return false;
     const res = change.kind === "mode"
-      ? await ctx.api.firewallMacFilter({ mode: change.mode, entries: [...change.entries], confirm: true })
+      ? await ctx.api.firewallMacFilter({ expectedRouter, mode: change.mode, entries: [...change.entries], confirm: true })
       : change.kind === "entries"
-        ? await ctx.api.firewallMacFilter({ add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], expectedPolicy: f.policy, confirm: true })
-        : await ctx.api.firewallDeviceAccess({ action: change.kind, macAddress: change.macAddress, name: change.name ?? "", expectedMode: f.policy, confirm: true });
+        ? await ctx.api.firewallMacFilter({ expectedRouter, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], expectedPolicy: f.policy, confirm: true })
+        : await ctx.api.firewallDeviceAccess({ expectedRouter, action: change.kind, macAddress: change.macAddress, name: change.name ?? "", expectedMode: f.policy, confirm: true });
     if (wifi?.selected() && res.verified === true) {
-      // Only a confirmed first step authorizes the second. Never undo either list implicitly.
+      // An SSE update may have switched the visible router while the first response was in flight.
+      if (ctx.store.state.accessControl?.routerRevision !== expectedRouter || res.accessControl?.routerRevision !== expectedRouter) {
+        ctx.toast(t("fw_partial"), "warning");
+        return false;
+      }
       if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
       const second = await wifi.send().catch(() => null);
       if (second?.accessControl) ctx.store.update({ accessControl: second.accessControl }, ["accessControl"]);
@@ -608,9 +614,10 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     `${rule.startTime}–${rule.endTime}${isOvernight(rule.startTime, rule.endTime) ? texts(ctx)("overnight_marker") : ""}`;
 
   const sendRule = async (body: Parameters<AppContext["api"]["timeRule"]>[0], title: string, lines: ReadonlyArray<string>, label: string): Promise<boolean> => {
+    const expectedRouter = ctx.store.state.accessControl?.routerRevision;
     if (!(await ctx.confirm({ title, body: lines, confirmLabel: label, tone: "warning" }))) return false;
     try {
-      applied(ctx, await ctx.api.timeRule(body));
+      applied(ctx, await ctx.api.timeRule({ ...body, expectedRouter }));
       return true;
     } catch (err) {
       ctx.toast(describe(ctx, err), "error");

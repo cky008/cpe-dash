@@ -511,6 +511,28 @@ describe("console-owned access schedules", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("refuses an access schedule confirmed for a different router even when the device is on both", async () => {
+    const fx = await start();
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: token }));
+      const { monitor, scheduler } = fx.stack;
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      fx.cpe.router.macFilter.enable = "1";
+      const ac = await monitor.refreshAccessControl({ ignoreCooldown: true });
+      const expectedRouter = ac?.routerRevision;
+      assert.ok(expectedRouter);
+      await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: fx.cpe.password, family: "huawei" });
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      assert.equal((await fx.post(route, { ...body, expectedRouter }, cookie)).status, 400);
+      assert.equal(fx.stack.stateStore.getState().accessTimers.jobs.length, 0);
+      assert.equal(fx.cpe.stats.writes.length, 0);
+      const latest = await monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal((await fx.post(route, { ...body, expectedRouter: latest?.routerRevision }, cookie)).status, 200);
+    } finally { await fx.cleanup(); }
+  });
+
   it("disarms access schedules and clears old devices once when a new model is identified before its first poll", async () => {
     const fx = await start();
     try {

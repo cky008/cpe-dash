@@ -92,3 +92,11 @@ export function isHostIp(value: string): boolean {
 export function ipNumber(value: string): number {
   return value.split(".").reduce((n, octet) => n * 256 + Number(octet), 0);
 }
+
+/** A console confirmation may cover several requests to the same router. */
+export function expectedRouter(fields: Fields): { expectedRouter?: string } {
+  if (fields["expectedRouter"] === undefined) return {};
+  const revision = requiredString(fields, "expectedRouter", 64);
+  if (!/^[a-f0-9]{64}$/.test(revision)) throw invalid("Refresh access control before confirming this edit");
+  return { expectedRouter: revision };
+}

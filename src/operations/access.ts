@@ -10,6 +10,7 @@ import {
   readWifiMacFilterChange,
   readWifiMacFilterTool,
 } from "../control-input.ts";
+import { expectedRouter, type Fields } from "../input/fields.ts";
 import type { OperationTable } from "./record.ts";
 
 /**
@@ -26,13 +27,15 @@ const DEVICE_PROPS = {
 
 const FIREWALL_MACS = { type: "array", items: { type: "string", maxLength: 17 }, maxItems: 32, description: "Unicast MAC addresses of the devices to include in this edit." } as const;
 
+const bound = <T>(read: (fields: Fields) => T) => (fields: Fields) => ({ ...read(fields), ...expectedRouter(fields) });
+
 export const ACCESS_OPERATIONS = {
   wifiAccess: {
     access: "write",
     actions: ["set_wifi_access"],
     section: "accessControl",
     permission: "access",
-    input: readWifiDeviceAccess,
+    input: bound(readWifiDeviceAccess),
     rest: {
       method: "POST",
       path: "/api/control/wifi-access",
@@ -56,7 +59,7 @@ export const ACCESS_OPERATIONS = {
     actions: ["set_wifi_access"],
     section: "accessControl",
     permission: "access",
-    input: readWifiMacFilterChange,
+    input: bound(readWifiMacFilterChange),
     rest: {
       method: "POST",
       path: "/api/control/wifi-mac-filter",
@@ -82,7 +85,7 @@ export const ACCESS_OPERATIONS = {
   },
   firewallDeviceAccess: {
     access: "write", actions: ["set_firewall_mac_filter"], section: "accessControl", permission: "access",
-    input: readFirewallDevice,
+    input: bound(readFirewallDevice),
     rest: {
       method: "POST", path: "/api/control/firewall-device-access", group: "access",
       example: '{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}',
@@ -97,7 +100,7 @@ export const ACCESS_OPERATIONS = {
   },
   firewallMacFilter: {
     access: "write", actions: ["set_firewall_mac_filter"], section: "accessControl", permission: "access",
-    input: readFirewallTable,
+    input: bound(readFirewallTable),
     rest: {
       method: "POST", path: "/api/control/firewall-mac-filter", group: "access",
       example: '{"remove":["02:00:5E:10:00:01"],"confirm":true}', needsState: true,
@@ -116,7 +119,7 @@ export const ACCESS_OPERATIONS = {
     actions: ["manage_time_rule"],
     section: "accessControl",
     permission: "access",
-    input: readTimeRuleChange,
+    input: bound(readTimeRuleChange),
     rest: {
       method: "POST",
       path: "/api/control/time-rule",

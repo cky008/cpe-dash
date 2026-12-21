@@ -132,7 +132,7 @@ export class AccessTimers {
     });
   }
 
-  async #create(plan: AccessPlan, requesterIp: string): Promise<void> {
+  async #create(plan: Extract<AccessPlanChange, { action: "create" }>, requesterIp: string): Promise<void> {
     if (this.#state.jobs.length >= MAX_ACCESS_TIMERS || this.#state.jobs.some(job => job.macAddress === plan.macAddress)) {
       invalidSchedule("Remove the existing schedule for this device or make room for a new one");
     }
@@ -142,6 +142,7 @@ export class AccessTimers {
     if (temporaryActive(plan.timing, now, now) && this.#starts(now).length >= MAX_ACCESS_STARTS) invalidSchedule("Hourly access schedule limit reached");
     const generation = this.#generation;
     const ac = await this.#opts.readAccess();
+    if (plan.expectedRouter !== undefined && ac?.routerRevision !== plan.expectedRouter) invalidSchedule("The router changed. Refresh access control.");
     const hosts = ac && await this.#opts.readHosts();
     if (!ac || !hosts || generation !== this.#generation || this.#opts.connection(plan.layer)?.key !== connection.key) {
       invalidSchedule("Refresh the current router and its devices");

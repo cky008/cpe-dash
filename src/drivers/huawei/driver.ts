@@ -1,4 +1,4 @@
-import { applySecurityRules, checkSecurityActivation } from "./security-rules.ts";
+import { applySecurityRules, checkSecurityActivation, versionedLan } from "./security-rules.ts";
 import { type SecurityChange } from "../../network-rules.ts";
 import { isLanSection, type LanSection, type LanSettings, type LanResult, type ReservationChange } from "../../lan-settings.ts";
 import type { AccessControlSnapshot, AccessRequestContext, FirewallResult, TimeRuleResult } from "../../access-control.ts";
@@ -211,11 +211,22 @@ export class HilinkRouterSession implements RouterSession {
     return applyReservation(this.#session, write.check, change, ctx, this.#ruleScope);
   }
 
-  /** The Wi-Fi MAC filter and the internet time rules (3 GETs). */
-  readAccessControl(): Promise<AccessControlSnapshot> {
+  // Only the router identity is bound here. Edits to one list leave the other confirmation valid.
+  get #accessRevision(): string {
+    return versionedLan(this.#session, this.#ruleScope, { section: "accessControl" }).revision;
+  }
+
+  #checkAccessRouter(ctx: AccessRequestContext): void {
+    if (ctx.expectedRouter !== undefined && ctx.expectedRouter !== this.#accessRevision) {
+      throw new CpeControlValidationError("The router changed. Refresh access control before editing.");
+    }
+  }
+
+  async readAccessControl(): Promise<AccessControlSnapshot> {
     const device = this.#ctx.device;
     const access = device.writeAccess("firewallMacFilter");
-    return fetchAccessControl(this.#session, device.confirmed && (access === "allowed" || access === "experimental"));
+    const snapshot = await fetchAccessControl(this.#session, device.confirmed && (access === "allowed" || access === "experimental"));
+    return { ...snapshot, routerRevision: this.#accessRevision };
   }
 
   /**
@@ -664,14 +675,17 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult> {
+    this.#checkAccessRouter(ctx);
     return applyFirewallChange(this.#session, change, ctx, write.check);
   }
 
   setWifiAccess(change: WifiAccessChange, ctx: AccessRequestContext, write: WriteContext): Promise<WifiWriteResult> {
+    this.#checkAccessRouter(ctx);
     return applyWifiAccessChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 
   manageTimeRule(change: TimeRuleChange, ctx: AccessRequestContext, write: WriteContext): Promise<TimeRuleResult> {
+    this.#checkAccessRouter(ctx);
     return applyTimeRuleChange(this.#session, change, ctx, write.generic ? write.check : undefined);
   }
 

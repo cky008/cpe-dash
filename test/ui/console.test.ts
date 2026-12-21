@@ -1155,6 +1155,38 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("stops a combined block between lists after a switch to an identical router", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      cpe.router.firewall.macFilter = 1;
+      const { monitor, controls, scheduler } = d.stack;
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      const first = controls.setFirewallMacFilter.bind(controls);
+      let switched = false;
+      controls.setFirewallMacFilter = async (...args) => {
+        const result = await first(...args);
+        await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+        await monitor.identifyDevice();
+        await monitor.refreshAccessControl({ ignoreCooldown: true });
+        switched = true;
+        return result;
+      };
+      await signIn(page, d, PHONE);
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('tablet-upstairs'))";
+      await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "device action", 5000);
+      await page.evaluate(row + ".lastElementChild.querySelector('button').click(); true");
+      await page.waitUntil(isOpen("confirmDialog"), "combined block");
+      await page.click("#confirmCheckInput");
+      await page.click("#confirmOk");
+      await until(() => switched, "connection changed after firewall write");
+      await page.waitUntil("document.querySelector('#toasts').textContent.includes('Firewall list updated')", "partial result", 5000);
+      assert.equal(cpe.count("/api/security/mac-filter", "POST"), 1);
+      assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);
+    } finally { await d.close(); }
+  });
+
   it("edits two allow lists in place and tells the owner when Wi-Fi changed during confirmation", async () => {
     const d = await world({ scenario: "security" });
     try {

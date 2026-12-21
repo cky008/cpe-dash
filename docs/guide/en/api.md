@@ -109,6 +109,8 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 
 The Permission column names what a token needs beyond reading. A request that changes something (a router setting, a message, a contact) needs `"confirm": true` in its body; without it the answer is `400 VALIDATION_ERROR` and nothing is done. The examples carry it. The request and answer fields of each endpoint are in the developer notes' [API contract](../../dev/api.md) (in Chinese).
 
+Before editing either MAC list or an internet time rule, call `POST /api/access-control/refresh`. You can pass `accessControl.routerRevision` from the response as `expectedRouter` on each write. Use the same value for both steps of a combined block. Switching routers invalidates the confirmation. A failed second step leaves the first change in place. Identify a time rule for deletion by its `id` alone.
+
 <!-- api-routes:begin -->
 ### Reading
 
@@ -120,7 +122,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | `GET` | `/api/neighbors` | Any token | Nearby cells, from the last scan |
 | `GET` | `/api/topology` | Any token | Connected devices |
 | `GET` | `/api/settings` | Any token | Router settings: UPnP, DMZ, firewall, Wi-Fi 7, antenna, mobile data |
-| `GET` | `/api/access-control` | Any token | The Wi-Fi MAC filter and internet schedules |
+| `GET` | `/api/access-control` | Any token | Wi-Fi and firewall MAC lists and internet schedules |
 | `GET` | `/api/cellular` | Any token | The cellular settings as last read: the network mode and the ones the router offers, the SIM slots it can switch between, how the operator is chosen, the access point (APN), the router's own data limit |
 | `GET` | `/api/session/status` | Any token | How FengSui stands with the router: yielding, breaker, what self-healing is doing |
 | `GET` | `/api/device/profile` | Any token | The identified model, firmware and capabilities, and its row of Supported devices (no identifiers) |
@@ -135,7 +137,7 @@ The Permission column names what a token needs beyond reading. A request that ch
 | `POST` | `/api/neighbors/scan` | Any token | Scan for nearby cells now |
 | `POST` | `/api/topology/refresh` | Any token | Read the connected devices now |
 | `POST` | `/api/settings/refresh` | Any token | Read the router settings now |
-| `POST` | `/api/access-control/refresh` | Any token | Read the MAC filter and schedules now |
+| `POST` | `/api/access-control/refresh` | Any token | Read the Wi-Fi and firewall MAC lists and schedules now |
 | `POST` | `/api/cellular/refresh` | Any token | Read the cellular settings now |
 
 ### Router controls
@@ -237,7 +239,7 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 | `neighbors` | A scan for nearby cells finished (every 60 seconds by default) |
 | `topology` | The connected devices were read (every 60 seconds by default) |
 | `settings` | The router settings were read or changed (never on a timer) |
-| `access-control` | The MAC filter and schedules were read or changed |
+| `access-control` | MAC lists or schedules were read or changed |
 | `session:pause` | The connection to the router was paused, or the pause ended (resumed, or its time was up) |
 | `session:avoidance` | Someone signed in to or out of the router's own page, so FengSui starts or stops stepping aside |
 | `control:applied` | A write finished (from anywhere: the console, a token, an agent, self-healing) |

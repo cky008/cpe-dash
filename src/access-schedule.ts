@@ -1,7 +1,7 @@
 import type { AccessControlSnapshot, FirewallView, ScheduledTarget, ListPosition, ScheduledWrite } from "./access-control.ts";
 import { type WifiMacFilterState, firewallDenies, isDeviceBlocked, normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
-import { type Fields, oneOf, requiredString } from "./input/fields.ts";
+import { type Fields, expectedRouter, oneOf, requiredString } from "./input/fields.ts";
 
 /** Each job owns a change to one device on one active list. Neither the firewall nor a
  * filter is ever enabled by a timer. The console and daemon use the same local calendar rules. */
@@ -11,7 +11,7 @@ export type AccessTiming = WeeklyAccess | { kind: "pause" | "grant"; minutes: nu
 export interface AccessPlan extends ScheduledTarget {
   timing: AccessTiming;
 }
-export type AccessPlanChange = (AccessPlan & { action: "create" }) | { action: "cancel" | "forget"; id: string };
+export type AccessPlanChange = (AccessPlan & { action: "create"; expectedRouter?: string }) | { action: "cancel" | "forget"; id: string };
 
 export function invalidSchedule(message: string): never {
   throw new CpeControlValidationError(message);
@@ -33,14 +33,14 @@ export function parseAccessPlan(fields: Fields): AccessPlanChange {
   const macAddress = normalizeMac(requiredString(fields, "macAddress", 17));
   if (!macAddress) invalidSchedule("Choose one device for this schedule");
   const kind = oneOf(fields, "kind", ["pause", "grant", "online", "bedtime"] as const);
-  const common = ["macAddress", "layer", "policy", "kind"];
+  const common = ["macAddress", "layer", "policy", "kind", "expectedRouter"];
   if (kind === "pause" || kind === "grant") {
     keys(...common, "minutes");
     const minutes = fields["minutes"];
     if (typeof minutes !== "number" || !Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
       invalidSchedule("Choose a duration between 1 and 1440 minutes");
     }
-    return { action, layer, policy, macAddress, timing: { kind, minutes } };
+    return { action, layer, policy, macAddress, ...expectedRouter(fields), timing: { kind, minutes } };
   }
   keys(...common, "weekMask", "startTime", "endTime");
   const weekMask = requiredString(fields, "weekMask", 7);
@@ -50,7 +50,7 @@ export function parseAccessPlan(fields: Fields): AccessPlanChange {
   if (!/^[01]{7}$/.test(weekMask) || !weekMask.includes("1") || startTime === endTime || !valid.test(startTime) || !valid.test(endTime)) {
     invalidSchedule("Choose weekdays and two different times in HH:mm format");
   }
-  return { action, layer, policy, macAddress, timing: { kind, weekMask, startTime, endTime } };
+  return { action, layer, policy, macAddress, ...expectedRouter(fields), timing: { kind, weekMask, startTime, endTime } };
 }
 
 /** A router time rule allows one daily window in 15-minute steps. Its other days have

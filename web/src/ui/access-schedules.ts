@@ -168,13 +168,13 @@ export function openSchedules(ctx: AppContext): void {
       if (unconfirmedWrite(scheduler, [rule || layer === "wifi" ? "accessControl" : "firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
       if (!await ctx.confirm({ title: title(), body, confirmLabel: a.save, tone: "warning" }) || closed) return;
       if (rule) {
-        const res = await ctx.api.timeRule({ action: "create", rule, confirm: true });
+        const res = await ctx.api.timeRule({ action: "create", expectedRouter: ac.routerRevision, rule, confirm: true });
         if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
         if (res.verified === false) { error = a.fw_unverified; return; }
         ctx.toast(a.done, "success");
         if (!closed) dialog.close();
       } else {
-        jobs = (await ctx.api.changeAccessSchedule({ action: "create", ...plan })).jobs;
+        jobs = (await ctx.api.changeAccessSchedule({ action: "create", expectedRouter: ac.routerRevision, ...plan })).jobs;
         mac = "";
         if (!closed) await readLists();
       }

@@ -323,6 +323,8 @@ export class FengSuiApi {
   #buildHandlers(): OperationHandlers<ApiOperation, ApiCall> {
     const { core } = this;
     const selfHealStatus = (): SelfHealStatus => this.#opts.selfHealStatus?.() ?? SELF_HEAL_OFF;
+    const accessRequest = (call: ApiCall, change: { expectedRouter?: string }) =>
+      ({ requesterIp: call.clientIp, confirm: call.confirm, expectedRouter: change.expectedRouter });
     return {
       // Strictly side-effect-free reads (from the cache / the ring buffer)
       telemetry: (_input, call) =>
@@ -418,11 +420,11 @@ export class FengSuiApi {
       portForward: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       sipAlg: async (change, call) => lanResultForOutput(await core.controls.setSecurityRules(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
       dhcpReservation: async (change, call) => lanResultForOutput(await core.controls.setDhcpReservation(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
-      firewallDeviceAccess: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
-      firewallMacFilter: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
-      wifiAccess: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
-      wifiMacFilter: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
-      timeRule: async (change, call) => this.#accessChange(await core.controls.manageTimeRule(change, { requesterIp: call.clientIp, confirm: call.confirm }), call.redact),
+      firewallDeviceAccess: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, accessRequest(call, change)), call.redact),
+      firewallMacFilter: async (change, call) => this.#accessChange(await core.controls.setFirewallMacFilter(change, accessRequest(call, change)), call.redact),
+      wifiAccess: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, accessRequest(call, change)), call.redact),
+      wifiMacFilter: async (change, call) => this.#accessChange(await core.controls.setWifiAccess(change, accessRequest(call, change)), call.redact),
+      timeRule: async (change, call) => this.#accessChange(await core.controls.manageTimeRule(change, accessRequest(call, change)), call.redact),
     };
   }
 

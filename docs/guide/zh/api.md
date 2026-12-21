@@ -109,6 +109,8 @@ curl -X POST \
 
 「需要的权限」一栏是令牌除了读取之外还要勾选的权限。会改动东西的请求（路由器的设置、短信、通讯录）请求体里都要带 `"confirm": true`，没有它就返回 `400 VALIDATION_ERROR`，什么都不做；示例里都带着。每个接口的请求和返回字段见开发者文档的[接口契约](../../dev/api.md)。
 
+修改防火墙 MAC 名单、Wi-Fi MAC 名单或上网时段前，先调用 `POST /api/access-control/refresh`。可以把应答中的 `accessControl.routerRevision` 作为 `expectedRouter` 随写入发送。要修改两份名单，两次都带上同一个值。切换路由器后，旧确认会被拒绝。第二次失败时，第一次已生效的改动会保留。删除上网时段只用规则 `id` 指定目标。
+
 <!-- api-routes:begin -->
 ### 读取
 
@@ -120,7 +122,7 @@ curl -X POST \
 | `GET` | `/api/neighbors` | 任何令牌 | 附近的基站（上一次扫描的结果） |
 | `GET` | `/api/topology` | 任何令牌 | 已连接设备 |
 | `GET` | `/api/settings` | 任何令牌 | 路由器设置：UPnP、DMZ、防火墙、Wi-Fi 7、天线、移动数据 |
-| `GET` | `/api/access-control` | 任何令牌 | Wi-Fi 黑白名单和上网时段 |
+| `GET` | `/api/access-control` | 任何令牌 | Wi-Fi 和防火墙 MAC 名单、上网时段 |
 | `GET` | `/api/cellular` | 任何令牌 | 蜂窝设置（上一次读到的）：网络制式和路由器提供的选项、可切换的 SIM 卡槽、运营商怎么选、接入点（APN）、路由器自己的流量上限 |
 | `GET` | `/api/session/status` | 任何令牌 | 烽燧和路由器之间的状态：是否在让位、是否熔断、自愈在做什么 |
 | `GET` | `/api/device/profile` | 任何令牌 | 识别到的型号、固件和能力，以及它在「支持的设备」表里的那一行（不含设备标识） |
@@ -135,7 +137,7 @@ curl -X POST \
 | `POST` | `/api/neighbors/scan` | 任何令牌 | 马上扫描附近的基站 |
 | `POST` | `/api/topology/refresh` | 任何令牌 | 马上读一次已连接设备 |
 | `POST` | `/api/settings/refresh` | 任何令牌 | 马上读一次路由器设置 |
-| `POST` | `/api/access-control/refresh` | 任何令牌 | 马上读一次黑白名单和上网时段 |
+| `POST` | `/api/access-control/refresh` | 任何令牌 | 马上读取 Wi-Fi 和防火墙 MAC 名单、上网时段 |
 | `POST` | `/api/cellular/refresh` | 任何令牌 | 马上读一次蜂窝设置 |
 
 ### 路由器控制
@@ -237,7 +239,7 @@ curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 | `neighbors` | 附近的小区扫描完成（默认每 60 秒） |
 | `topology` | 已连接设备读完（默认每 60 秒） |
 | `settings` | 路由器设置读完或改动之后（没有定时推送） |
-| `access-control` | 黑白名单和上网时段读完或改动之后 |
+| `access-control` | Wi-Fi 和防火墙 MAC 名单、上网时段读完或改动之后 |
 | `session:pause` | 连接路由器被暂停，或暂停结束（主动恢复或到时间） |
 | `session:avoidance` | 有人登录或退出路由器自己的管理页，烽燧开始或结束让位 |
 | `control:applied` | 一项写操作完成（任何入口：控制台、令牌、智能体、自愈） |
