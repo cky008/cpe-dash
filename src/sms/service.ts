@@ -664,8 +664,11 @@ export class SmsService extends EventEmitter {
     this.#abilities = { ...fetched.abilities };
     // A listing that holds everything is a full sync, whatever was asked for: what it lacks is gone from the router
     const synced: SmsSyncMode = fetched.complete ? "full" : mode;
+    // A partial sync or a sent-thread read-back can seed notifications first.
+    // The full listing itself must not count old messages as new arrivals.
+    const hadInbox = this.mirror.getMeta().lastFullSyncAt !== null;
     const ingest = this.mirror.ingest(fetched.messages, synced, { counters: fetched.counters, via: fetched.via, keepReadState: fetched.readState === "fengsui" });
-    const fresh = this.#announceFreshIncoming(ingest.added, revision);
+    const fresh = this.#announceFreshIncoming(ingest.added, revision, hadInbox);
     const summary: SmsSyncSummary = {
       mode: synced,
       via: fetched.via,
@@ -688,7 +691,7 @@ export class SmsService extends EventEmitter {
    * Announce new unread inbound messages exactly once. On the very first sync everything already
    * stored is history (when `seedExistingOnStart`), so a fresh install never floods notifications.
    */
-  #announceFreshIncoming(added: ReadonlyArray<SmsMessageRecord>, revision: number | null): EnrichedSmsMessage[] {
+  #announceFreshIncoming(added: ReadonlyArray<SmsMessageRecord>, revision: number | null, hadInbox: boolean): EnrichedSmsMessage[] {
     // What the very first sync finds was already on the router: no code in it counts as fresh
     const seeded = this.mirror.getMeta().seeded;
     if (!seeded) {
@@ -702,7 +705,7 @@ export class SmsService extends EventEmitter {
     if (inbound.length === 0) return [];
     if (seeded) {
       this.#noteFreshCodes(inbound);
-      this.#safeEmit("sms:received-count", inbound.length);
+      if (hadInbox) this.#safeEmit("sms:received-count", inbound.length);
     }
     this.mirror.markNotified(inbound.map((m) => m.uid));
     inbound.sort((a, b) => a.index - b.index);
@@ -724,8 +727,9 @@ export class SmsService extends EventEmitter {
       const back = readBack.get(phone) ?? [];
       const copies = back.filter((m) => m.direction === "out" && m.content.trim() === content.trim());
       if (copies.length > 0) {
+        const hadInbox = this.mirror.getMeta().lastFullSyncAt !== null;
         const ingest = this.mirror.ingest(back, "incremental");
-        this.#announceFreshIncoming(ingest.added, revision);
+        this.#announceFreshIncoming(ingest.added, revision, hadInbox);
         const newest = copies.reduce((a, b) => (b.date > a.date || (b.date === a.date && b.index > a.index) ? b : a));
         const stored = this.mirror.get(computeSmsUid(newest));
         if (stored) recorded.push(this.mirror.enrich(stored));

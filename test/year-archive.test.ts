@@ -6,6 +6,7 @@ import { StorageCipher, DataFormatTooNewError } from "../src/encrypted-file.ts";
 import { YearArchive } from "../src/year-archive.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { parseHostInfoJson } from "../src/protocols/hilink/parsers.ts";
 import { driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
 
@@ -46,6 +47,24 @@ describe("frozen local year reports", () => {
       assert.doesNotMatch(JSON.stringify(report), /02[:._-]?00[:._-]?5e[:._-]?10[:._-]?00[:._-]?0[1-7]/i);
     }
     assert.equal(timeseries.journal.days(now)[0]?.clients?.[0]?.name, names[0]);
+  });
+
+  it("removes a device address across mixed groups and spaces before freezing its name", async () => {
+    const { archive, monitor, timeseries, open, now } = fixture();
+    const groups = ["02 00 5E 10 00 01", "0200 5E10 0002", "02005E-100003", "02-00.5E10_00 04", "020 05E-100 005"];
+    const hosts = parseHostInfoJson(JSON.stringify(groups.map((id, i) => ({
+      HostName: `Desk ${id}${i === 0 ? " West" : ""}`, MACAddress: `02:00:5E:10:00:0${i + 1}`, Active: true,
+    }))), { sanitize: false });
+    timeseries.journal.topology({ hosts, capturedAtMs: now + 5000 } as Parameters<typeof timeseries.journal.topology>[0]);
+    const ref = await archive.capture(monitor, now + 5000);
+    const next = open();
+    next.load();
+    for (const source of [archive, next]) {
+      const report = source.get(ref.id)!;
+      assert.deepEqual(report.devices?.top.map(d => d.name), ["Desk … West", "Desk …", "Desk …", "Desk …", "Desk …"]);
+      for (const id of groups) assert.equal(JSON.stringify(report).includes(id), false);
+    }
+    assert.deepEqual(timeseries.journal.days(now)[0]?.clients?.map(c => c.name), hosts.map(h => h.displayName));
   });
 
   it("checks all levels of a saved report before accepting it on restart", async () => {

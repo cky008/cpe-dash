@@ -64,6 +64,17 @@ function connections(days: HistoryDay[], retained: HistoryDay[], from: number, n
   return { ...totals, longest, mostDrops };
 }
 
+/** A name can contain this device's own address in arbitrary groups, or a
+ * different address in a common notation. Neither belongs in a saved report. */
+function reportDeviceName(name: string, mac: string): string {
+  const digits = mac.match(/[\da-f]/gi);
+  if (digits?.length === 12) {
+    // Only twelve hex digits enter this expression. Its separators cannot match a digit.
+    name = name.replace(new RegExp(digits.join("[\\s:._-]*"), "gi"), "…");
+  }
+  return name.replace(/[\da-f]{2}([:\s._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|[\da-f]{4}([:\s._-])[\da-f]{4}\2[\da-f]{4}|[\da-f]{6}[:\s._-][\da-f]{6}|[\da-f]{12,}/gi, "…");
+}
+
 function devices(days: HistoryDay[]) {
   const members = new Map<string, Omit<ClientDay, "mac"> & { days: number }>();
   const present = new Map<string, Set<string>>();
@@ -95,11 +106,8 @@ function devices(days: HistoryDay[]) {
   const media: Record<Medium, number> = { wired: 0, "2.4g": 0, "5g": 0, "6g": 0, other: 0 };
   for (const m of members.values()) media[m.medium]++;
   const peak = maximum(days, d => d.devices?.peak ?? null)?.devices;
-  const top = [...members.values()].sort((a, b) => b.onlineMs - a.onlineMs || b.days - a.days || a.first - b.first).slice(0, 10);
-  // A default device name can itself include an address. Drop compact
-  // and grouped forms even when the name has no word boundary before it.
-  const address = /[\da-f]{2}([:._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|[\da-f]{4}([:._-])[\da-f]{4}\2[\da-f]{4}|[\da-f]{12,}/gi;
-  for (const row of top) row.name = row.name.replace(address, "…");
+  const top = [...members].sort(([, a], [, b]) => b.onlineMs - a.onlineMs || b.days - a.days || a.first - b.first)
+    .slice(0, 10).map(([mac, row]) => ({ ...row, name: reportDeviceName(row.name, mac) }));
   return { peak: peak?.peak ?? null, at: peak?.at ?? null, average: samples ? sum / samples : null,
     distinct: truncated && !members.size ? null : members.size, top, media, truncated };
 }

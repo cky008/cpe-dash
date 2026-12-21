@@ -157,8 +157,26 @@ describe("SmsService automatic forwarding through the shared router queue", () =
     }
   });
 
+  it("starts counting incoming messages after the first full listing even without forwarding", async () => {
+    const fx = createSmsFixture({ service: { recentFetchCount: 5, seedExistingOnStart: false } });
+    const received: number[] = [];
+    fx.service.on("sms:received-count", (count: number) => received.push(count));
+    try {
+      for (let i = 0; i < 10; i++) fx.mock.pushIncoming({ ...bank, content: "From history " + i });
+      await fx.service.sync("incremental");
+      await fx.service.sync("full");
+      assert.deepEqual(received, []);
+      fx.mock.pushIncoming(bank);
+      await fx.service.sync("incremental");
+      await fx.service.sync("full");
+      assert.deepEqual(received, [1]);
+    } finally { await fx.cleanup(); }
+  });
+
   it("does not mistake a thread read-back or a partial first listing for the full initial inbox", async () => {
     const fx = createSmsFixture({ service: { recentFetchCount: 5 } });
+    const received: number[] = [];
+    fx.service.on("sms:received-count", (count: number) => received.push(count));
     try {
       for (let i = 0; i < 10; i++) fx.mock.pushIncoming({ ...bank, content: "From history " + i });
       await enable(fx.service);
@@ -166,11 +184,13 @@ describe("SmsService automatic forwarding through the shared router queue", () =
       await fx.service.sync("incremental");
       await fx.service.sync("full");
       await fx.service.forwarding.drain();
+      assert.deepEqual(received, [], "the full listing was the baseline for incoming counts");
       assert.equal(fx.mock.sentRequests.length, 1, "only the owner's manual send");
       fx.mock.pushIncoming(bank);
       await fx.service.sync();
       await fx.service.forwarding.drain();
       assert.equal(fx.mock.sentRequests.length, 2);
+      assert.deepEqual(received, [1]);
     } finally {
       await fx.cleanup();
     }
