@@ -96,6 +96,8 @@ Before restoring, FengSui verifies the manifest, current key, and data format. R
 
 FengSui can also recover `*.unreadable-*` files moved aside at startup because of a key mismatch. Before replacing a history index, it verifies every part referenced by the replacement with the current or previous key. A missing, damaged or mismatched part stops the rotation before any store changes. Keep both keys and restore a complete backup if needed.
 
+If a recovered `state.json` still contains history, an empty new index is saved as `timeseries.json.replaced-<time>` so those samples can be read again. If the new index has its own data, recovery stops before changing files. With the daemon stopped, keep a separate copy of the entire data directory, including the files set aside. Restore a complete backup of the generation you want. To recover only the old installation, run `rekey` in a separate copy containing the old stores and their set-aside files, without the new history index or its parts.
+
 If you reload a changed key through `/api/session/reset-breaker` while FengSui is running, a failed save returns 500 and leaves the breaker in place. Some files may still use the old key. Keep both keys, check free space and write permissions, then retry the reload before restarting. A graceful shutdown also retries any pending key change for year reports.
 
 ## If data cannot be opened

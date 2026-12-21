@@ -765,6 +765,71 @@ describe("maintenance of an encrypted history index", () => {
     } finally { source.cleanup(); dest.cleanup(); }
   });
 
+  it("recovers embedded samples despite an empty replacement index and retains them through save and restart", async () => {
+    const f = history();
+    try {
+      const file = f.config.stateFile;
+      const next = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const target = new StorageCipher(next.dataEncryptionKey);
+      const old = file + ".unreadable-3000";
+      const ring = new TimeSeriesRingBuffer();
+      const now = Date.now();
+      ring.push({ tsMs: now, downloadBps: 23, uploadBps: null, lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 30 }, now);
+      const timeseries = ring.toSnapshot(now);
+      f.cipher.writeJsonFile(old, { schemaVersion: 1, timeseries });
+      target.writeJsonFile(file, { schemaVersion: 1 });
+      await f.open(target).saveSeries(new TimeSeriesRingBuffer(), now);
+      const empty = fs.readFileSync(f.filePath);
+      const actions = rekeyDataDir(next, f.config.dataEncryptionKey, { now: () => 4000 });
+      assert.equal(actions.find(a => a.name === "state.json")?.action, "recovered");
+      const store = f.open(target);
+      const restored = new TimeSeriesRingBuffer();
+      store.restoreSeries(restored, target.readJsonFile<{ timeseries: typeof timeseries }>(file)!.timeseries);
+      assert.equal(restored.toSnapshot(now).fineSlots[0]?.dl.max, 23);
+      assert.deepEqual(fs.readFileSync(f.filePath + ".replaced-4000"), empty);
+      await store.saveSeries(restored, now);
+      target.writeJsonFile(file, { schemaVersion: 1 });
+      assert.equal(f.open(target).load()?.fineSlots[0]?.dl.max, 23);
+      assert.ok(rekeyDataDir(next, f.config.dataEncryptionKey).every(a => a.action !== "recovered"));
+    } finally { f.cleanup(); }
+  });
+
+  it("resumes recovery after publishing the same embedded samples before the state write", async () => {
+    const f = history();
+    try {
+      const file = f.config.stateFile;
+      const next = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const target = new StorageCipher(next.dataEncryptionKey);
+      await f.add(23);
+      const timeseries = f.open().load();
+      f.cipher.writeJsonFile(file + ".unreadable-3000", { schemaVersion: 1, timeseries });
+      target.writeJsonFile(file, { schemaVersion: 1 });
+      target.writeJsonFile(f.filePath, { format: 1, snapshot: timeseries });
+      assert.equal(rekeyDataDir(next, f.config.dataEncryptionKey).find(a => a.name === "state.json")?.action, "recovered");
+      assert.equal(f.open(target).load()?.fineSlots[0]?.dl.max, 23);
+    } finally { f.cleanup(); }
+  });
+
+  it("stops before replacing a state with embedded history when a separate generation also has samples", async () => {
+    const f = history();
+    try {
+      const file = f.config.stateFile;
+      const next = { ...f.config, dataEncryptionKey: "after_rotation" };
+      const target = new StorageCipher(next.dataEncryptionKey);
+      const old = file + ".unreadable-3000";
+      await f.add(23);
+      const timeseries = f.open().load();
+      f.cipher.writeJsonFile(old, { schemaVersion: 1, timeseries });
+      target.writeJsonFile(file, { schemaVersion: 1 });
+      await f.open(target).save(() => timeseries!);
+      const files = [old, file, f.filePath];
+      const bytes = files.map(name => fs.readFileSync(name));
+      assert.throws(() => rekeyDataDir(next, f.config.dataEncryptionKey), /embedded history.*backup/i);
+      assert.deepEqual(files.map(name => fs.readFileSync(name)), bytes);
+      assert.equal(f.open(target).load()?.fineSlots[0]?.dl.max, 23);
+    } finally { f.cleanup(); }
+  });
+
   it("refuses to recover an embedded history that the daemon cannot migrate", () => {
     const f = history();
     try {

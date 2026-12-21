@@ -2,9 +2,10 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { StorageCipher, assertKnownDataFormat, liveLockHolder, readPlaintextStore, tryAcquireFileLock } from "./encrypted-file.ts";
 import { gzipTimeSeries } from "./timeseries-gzip.ts";
-import { validLegacySeries } from "./timeseries.ts";
+import { type SerializedTimeSeriesSnapshot, validLegacySeries } from "./timeseries.ts";
 import { historyLimits } from "./history-retention.ts";
 import { YEAR_ARCHIVE_VERSION, verifyYearArchive } from "./year-archive.ts";
 import { type HistoryPart, HISTORY_PART_VERSION, TIMESERIES_FORMAT, historyParts, isHistoryPart, partPath, readHistoryPart } from "./timeseries-store.ts";
@@ -74,7 +75,7 @@ function checkBackupNames(config: DataConfig): void {
   }
 }
 
-function embeddedHistory(state: unknown): boolean {
+function embeddedHistory(state: unknown): state is { timeseries: SerializedTimeSeriesSnapshot } {
   const record = state as { schemaVersion?: number; timeseries?: unknown } | null;
   if (record?.timeseries == null) return false;
   if (record.schemaVersion !== 1 || !validLegacySeries(record.timeseries)) throw new Error("Invalid embedded history in state backup");
@@ -623,7 +624,21 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
     const plaintext = opts.plaintext === true;
     const history = historyForRekey(config.timeseriesFile, current, old, plaintext);
     const state = planRekey(config.stateFile, current, old, plaintext);
-    if ("data" in state && state.action !== "already-current") embeddedHistory(state.data);
+    // A daemon started with a new key can create its own empty index. That
+    // index takes precedence over samples in an older, recovered state file.
+    // Never choose between two independent histories on the owner's behalf.
+    let embedded: SerializedTimeSeriesSnapshot | undefined;
+    if ("data" in state && state.action !== "already-current" && embeddedHistory(state.data)) {
+      if (history.plan.action === "already-current") {
+        const index = history.plan.data as { format?: number; retired?: unknown[]; snapshot?: unknown } | null;
+        if (index?.format === TIMESERIES_FORMAT && !history.files.length && !index.retired?.length) embedded = state.data.timeseries;
+        else if (index?.format !== 1 || !isDeepStrictEqual(index.snapshot, state.data.timeseries)) {
+          throw new Error("Cannot recover embedded history over a separate history. Keep a backup of both generations and restore the one you want.");
+        }
+      } else if (history.plan.action === "plaintext" || history.plan.action === "not-decryptable") {
+        throw new Error("Cannot recover embedded history beside an unreadable history. Keep a backup and check both keys.");
+      }
+    }
     const reports = planRekey(config.yearReportsFile, current, old, plaintext);
     if ("data" in reports) {
       assertKnownDataFormat(config.yearReportsFile, formatOf(reports.data, "version"), YEAR_ARCHIVE_VERSION);
@@ -631,8 +646,12 @@ export function rekeyDataDir(config: DataConfig, oldKey: string | null, opts: { 
         : Buffer.byteLength(current.serializeJson(reports.data));
       verifyYearArchive(reports.data, bytes, gzipTimeSeries);
     }
+    // Publish the readable single-file format before consuming any recovery
+    // source. Normal startup will migrate it to parts on the first flush.
+    if (embedded) replaceFile(config.timeseriesFile, current, { format: 1, snapshot: embedded }, "replaced", now);
     return dataFiles(config, history.files).map((file): RekeyResult => {
       const name = path.basename(file.path);
+      if (file.path === config.timeseriesFile && embedded) return { name, action: "recovered", source: path.basename(config.stateFile) };
       const plan = file.path === config.timeseriesFile ? history.plan : file.path === config.yearReportsFile ? reports
         : file.path === config.stateFile ? state : planRekey(file.path, current, old, plaintext, isHistoryPart(config.timeseriesFile, file.path));
       if (plan.action === "recovered") {

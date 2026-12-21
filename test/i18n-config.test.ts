@@ -78,6 +78,19 @@ describe("Phase 2 config hardening: CIDR XFF, /64 rate-limit key, DNS rebinding 
     );
   });
 
+  it("rejects data stores sharing a resolved file with another store or a history part before opening them", () => {
+    const config = (overrides: Record<string, string>) => loadConfig({
+      envPath: "/nonexistent/.env", ignoreProcessEnv: true, overrides: { STATE_FILE: "/virtual/state.json", ...overrides },
+    });
+    for (const key of ["STATE_FILE", "SMS_FILE", "CONTACTS_FILE", "TELEGRAM_STATE_FILE"]) {
+      assert.throws(() => config({ [key]: "/virtual/foo/../year-reports.json" }), (err: Error) =>
+        err.message.includes(key) && err.message.includes("year-reports.json") && !err.message.includes("/virtual"));
+    }
+    assert.throws(() => config({ SMS_FILE: "/virtual/timeseries.json.part-" + "0".repeat(32) }), /SMS_FILE.*timeseries/i);
+    assert.throws(() => config({ SMS_FILE: "/virtual/shared.json", CONTACTS_FILE: "/virtual/shared.json" }), /SMS_FILE.*CONTACTS_FILE/);
+    assert.equal(config({ SMS_FILE: "/other/year-reports.json" }).smsFile, path.resolve("/other/year-reports.json"));
+  });
+
   it("loads extended Phase 2 AppConfig defaults cleanly", () => {
     const cfg = loadConfig({
       envPath: "/nonexistent/.env",

@@ -504,7 +504,7 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     }
   }
 
-  return {
+  const config: AppConfig = {
     cpeUrl,
     cpeUsername,
     cpePassword,
@@ -582,4 +582,29 @@ export function loadConfig(options: LoadConfigOptions = {}): AppConfig {
     mcpUssdCodes: parseUssdCodes(get("MCP_USSD_CODES")),
     mcpUssdLimitPerHour: Math.min(1000, Math.max(0, parseIntSafe(get("MCP_USSD_LIMIT_PER_HOUR"), 5))),
   };
+  checkStorePaths(config);
+  return config;
+}
+
+/** Check resolved paths before any store is opened. Errors name configuration
+ * keys or built-in file names only, never the owner's directory names. */
+function checkStorePaths(config: AppConfig): void {
+  const files = {
+    STATE_FILE: config.stateFile, SMS_FILE: config.smsFile, CONTACTS_FILE: config.contactsFile,
+    TELEGRAM_STATE_FILE: config.telegramStateFile, "settings.json": config.settingsFile, "audit.json": config.auditFile,
+    "timeseries.json": config.timeseriesFile, "year-reports.json": config.yearReportsFile,
+    "state lock": config.stateFile + ".lock",
+  };
+  const key = (file: string) => process.platform === "win32" || process.platform === "darwin" ? file.normalize("NFC").toLowerCase() : file;
+  const prefix = key(config.timeseriesFile) + ".part-";
+  const names = new Map<string, string>();
+  for (const [name, file] of Object.entries(files)) {
+    const resolved = key(file);
+    const previous = names.get(resolved);
+    if (previous) throw new Error(`${previous} and ${name} must use different files`);
+    if (resolved.startsWith(prefix) && /^[a-f0-9]{32}$/.test(resolved.slice(prefix.length))) {
+      throw new Error(`${name} conflicts with a timeseries.json history part`);
+    }
+    names.set(resolved, name);
+  }
 }
