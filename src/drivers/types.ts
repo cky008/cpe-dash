@@ -1,7 +1,7 @@
 import type { ApnChoice, ApnRestore, ApnView, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../cellular.ts";
 import type { AntennaModeName, WcdmaSignal } from "../cpe-domain.ts";
 import type { WriteCheck } from "../device-access.ts";
-import type { CellLockState, DriverCarrier, DriverCell, DriverNeighbour, DriverModeParts, DriverNetworkMode, DriverRat, DriverTraffic, ServingMode, SubcarrierSpacingKhz } from "../protocols/readings.ts";
+import type { CellLockState, DriverCarrier, DriverCell, DriverNeighbour, DriverBandForm, DriverModeParts, DriverNetworkMode, DriverRat, DriverTraffic, ServingMode, SubcarrierSpacingKhz } from "../protocols/readings.ts";
 import type { LoginScheme } from "../device-profile.ts";
 import type { DriverFamily } from "../router-family.ts";
 import type { RouterStatusSnapshot, TemperatureSensor } from "../router-status.ts";
@@ -71,7 +71,7 @@ export interface DriverLockState {
   /** Only a known LTE-only form can ignore an explicit NR release. */
   lteOnlyBands?: true;
   /** Canonical options for a combined form where a full selection means automatic. */
-  bandForm?: string;
+  bandForm?: DriverBandForm;
   /** A shared reset can return a full list instead of the usual unlocked sentinel. */
   expandedReset?: true;
   /** A reported list without the table needed to interpret it safely. */
@@ -95,7 +95,7 @@ export interface DriverRestore {
 }
 
 export interface DriverBandLockTarget {
-  bandForm?: string;
+  bandForm?: DriverBandForm;
   restore?: DriverRestore;
   nrDisable?: 0 | 1 | 2;
   /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */
@@ -299,7 +299,7 @@ export interface DriverSession {
   setFrequencyLock?(target: DriverFrequencyLockTarget, check: WriteCheck): Promise<void>;
   /** Clear band and cell locks (and go back to the automatic network mode). */
   /** A full unlock may clear a separate network mode only while its own switch allows it. */
-  unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode?: () => boolean): Promise<void>;
+  unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode?: () => boolean, known?: DriverBandForm): Promise<void>;
   reboot(check: WriteCheck): Promise<void>;
   /** SMS, on a family whose notes define an SMS interface. */
   readonly sms?: DriverSms;

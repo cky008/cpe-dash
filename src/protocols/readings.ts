@@ -109,6 +109,13 @@ export type CellLockState =
 /** The network modes a band lock may switch to (each family offers some, `ROUTER_FAMILY_FACTS`). */
 export type DriverNetworkMode = "auto" | "lte" | "nr_sa" | "nr_nsa";
 
+/** The three independent band groups offered by a modem or a combined form. */
+export interface DriverBandForm {
+  lte: number[];
+  nrSa: number[];
+  nrNsa: number[];
+}
+
 /** Some modems write the access preference and the NR selection
  * separately. Either observation can be missing or only partly applied. */
 export interface DriverModeParts {

@@ -9,7 +9,7 @@ import { USSD_POLLS, USSD_POLL_MS, emptyUssd, settleUssd, ussdText } from "../..
 import { fieldOf, intOf, labelOf, nonNegativeOf, textOf } from "../../protocols/values.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { checkCellLock, checkLockBands, groupedBands } from "../bands.ts";
+import { checkCellLock, checkLockBands, groupedBands, sameBandForm } from "../bands.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, wrongPassword } from "../login.ts";
@@ -537,7 +537,7 @@ class TplinkSession implements DriverSessionHandle {
       target.restore?.recheck(nxLockState(search, await this.#object(NX_CELL_LOCKS.LTE, this.#lte), await this.#object(NX_CELL_LOCKS.NR, this.#lte), await this.#settings()));
       const supported = parseNxBands(search?.["supportBandList"]);
       if (search === null || supported === null) throw noFeature("band selection");
-      if (target.bandForm && target.bandForm !== nxBandList(supported)) {
+      if (target.bandForm && !sameBandForm(target.bandForm, supported)) {
         throw new CpeControlValidationError("The band options changed before the write. Nothing was written.");
       }
       const supportedNr = [...new Set([...supported.nrSa, ...supported.nrNsa])];
@@ -568,7 +568,7 @@ class TplinkSession implements DriverSessionHandle {
     const after = await this.lockState().catch(() => null);
     // "Every 5G band" asks nothing of a 4G-only form. A missing
     // post-write selection on a known 5G form remains unconfirmed.
-    const readable = !target.bandForm || target.bandForm === after?.bandForm;
+    const readable = !target.bandForm || sameBandForm(target.bandForm, after?.bandForm);
     settleBandLock(check, this.#dialect === "mr" ? { ...target, nr: null } : expected, readable ? after : null);
   }
 

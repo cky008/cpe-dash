@@ -149,8 +149,10 @@ export function describeLock({ t }: { t: Text }, lock: PersistedLockState | null
   const lte = lock.lteBands === "all" ? read?.lteBands === null ? "" : "LTE all"
     : lock.lteBands.length ? lock.lteBands.map(b => bandLabel("LTE", b)).join("+") : "LTE " + t("health.no_bands");
   const bands = (list: number[]) => list.length ? list.map(b => bandLabel("NR", b)).join("+") : t("health.no_bands");
-  const nr = Array.isArray(read?.nrBands) ? bands(read.nrBands) : lock.nrBands.length ? bands(lock.nrBands) : "";
-  const nsa = Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : "";
+  const grouped = read?.nrNsaBands != null && read.nrBands != null && read.nrNsaBands !== read.nrBands;
+  const nr = Array.isArray(read?.nrBands) ? bands(read.nrBands) : read?.nrBands === "all" ? (grouped ? "all" : "")
+    : lock.nrBands.length ? bands(lock.nrBands) : "";
+  const nsa = Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : grouped && read?.nrNsaBands === "all" ? "all" : "";
   const distinct = read?.nrNsaBands != null && nsa !== nr;
   return `${t("health.lock_band")} · ${[lte, nr && distinct ? "SA " + nr : nr, nsa && distinct ? "NSA " + nsa : ""].filter(Boolean).join(" · ")}`;
 }

@@ -2,7 +2,7 @@ import { CpeControlValidationError } from "../control-error.ts";
 import { intOf } from "../protocols/values.ts";
 import { LTE_BANDS, NR_BANDS, lteBandInfo, nrBandInfo } from "../rf-math.ts";
 import type { DriverBandLockTarget, DriverCellLockTarget } from "./types.ts";
-import type { DriverRat, SubcarrierSpacingKhz } from "../protocols/readings.ts";
+import type { DriverBandForm, DriverRat, SubcarrierSpacingKhz } from "../protocols/readings.ts";
 import { hexToBands, isMaskBand, maskOfBands, maskToHex } from "../band-mask.ts";
 
 /**
@@ -91,6 +91,18 @@ export function checkLockBands(rat: DriverRat, bands: ReadonlyArray<number>, sup
     out.add(band);
   }
   return [...out].sort((a, b) => a - b);
+}
+
+// A known subset cannot stand in for every band. A later complete
+// reading may add options to an incomplete first observation.
+export function coversBandForm(current: DriverBandForm | undefined, previous: DriverBandForm | undefined): boolean {
+  if (!previous) return true;
+  return !!current && (["lte", "nrSa", "nrNsa"] as const).every(group =>
+    Array.isArray(previous[group]) && previous[group].every(band => current[group].includes(band)));
+}
+
+export function sameBandForm(a: DriverBandForm | undefined, b: DriverBandForm | undefined): boolean {
+  return coversBandForm(a, b) && coversBandForm(b, a);
 }
 
 /** A single user selection applies to every offered use of the requested

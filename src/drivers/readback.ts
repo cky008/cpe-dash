@@ -1,4 +1,5 @@
 import { PartialRollbackConflict } from "../control-error.ts";
+import { coversBandForm } from "./bands.ts";
 import { bandOfChannel } from "./cells.ts";
 import { genericLockState } from "./lock-state.ts";
 import { newWriteCheck, type WriteCheck } from "../device-access.ts";
@@ -414,7 +415,14 @@ function completeEvidence(
   const prior = previous.bandReadback;
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
   const options = before?.bandForm ?? prior?.bandForm;
-  if (options && !next.bandForm) next.bandForm = options;
+  if (options && !coversBandForm(next.bandForm, options)) {
+    next.bandForm = options;
+    // A cell command cannot make a shorter table authoritative for the
+    // earlier bands. Keep the last comparable evidence for each group.
+    if (!target && prior) {
+      for (const key of selections) if (prior[key] != null) next[key] = prior[key];
+    }
+  }
   for (const key of selections) {
     if (after?.[key] != null) continue;
     const original = before?.[key] ?? prior?.[key];
@@ -456,8 +464,14 @@ function completeEvidence(
   if (unseen?.length) pending.cellReleases = unseen;
   const older = prior?.unconfirmed?.releases;
   const releases: GuardedBands = {};
-  if (target && !target.keepLte ? separate && target.lte === "all" : older?.lte && pending.lteBands === "all") releases.lte = true;
-  if (target?.nr != null ? separate && target.nr === "all" : older?.nr && (pending.nrBands === "all" || pending.nrNsaBands === "all")) releases.nr = true;
+  // A full list counts as a *candidate* release. delayedReleases still
+  // has to confirm that every requested group actually opened.
+  const full = (list: number[] | "all" | null | undefined, supported?: number[]) =>
+    list === "all" || (!!list && !!supported?.length && sameBands(list, supported));
+  const offered = target?.bandForm ?? next.bandForm;
+  const allNr = target?.nr === "all" || (full(target?.nr, offered?.nrSa) && full(target?.nrNsa ?? target?.nr, offered?.nrNsa));
+  if (target && !target.keepLte ? separate && full(target.lte, offered?.lte) : older?.lte && pending.lteBands != null) releases.lte = true;
+  if (target?.nr != null ? separate && allNr : older?.nr && (pending.nrBands != null || pending.nrNsaBands != null)) releases.nr = true;
   if (target?.networkMode != null ? separate && target.networkMode === "auto" : older?.networkMode && pending.networkMode === "auto") releases.networkMode = true;
   if (Object.keys(releases).length) pending.releases = releases;
   if (Object.keys(pending).length) next.unconfirmed = pending;
@@ -566,7 +580,7 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
 // on a shorter list. Wait for a comparable form before deciding which.
 export function incompleteBandForm(lock: PersistedLockState, current: DriverLockState | null): boolean {
   const options = lock.bandReadback?.bandForm;
-  return !!current?.missingBandCapabilities || (!!options && options !== current?.bandForm);
+  return !!current?.missingBandCapabilities || !coversBandForm(current?.bandForm, options);
 }
 
 export function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolean {

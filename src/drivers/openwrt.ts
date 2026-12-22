@@ -55,7 +55,7 @@ import {
   parseFibocomCaInfo,
   parseFibocomCcInfo,
 } from "../protocols/at/fibocom.ts";
-import { bandsToList, checkCellLock, checkLockBands, listToBands } from "./bands.ts";
+import { bandsToList, checkCellLock, checkLockBands, listToBands, coversBandForm, sameBandForm } from "./bands.ts";
 import { settleNothingToRead } from "./cellular.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, wrongPassword } from "./login.ts";
@@ -314,9 +314,9 @@ function moduleBands(reply: string) {
   const nr = reply.match(/"nr5g_band",\s*([0-9:]+)(?=[,\s]|$)/)?.[1];
   const nsa = reply.match(/"nsa_nr5g_band",\s*([0-9:]+)(?=[,\s]|$)/)?.[1];
   if (!lte || !nr || !nsa) return null;
-  const lists = [lte, nr, nsa].map(value => listToBands(value));
-  if (lists.some(list => !list?.length)) return null;
-  return { lte, nr, nsa, form: lists.map(list => list?.join(":")).join("/") };
+  const [lteBands, nrSa, nrNsa] = [lte, nr, nsa].map(value => listToBands(value));
+  if (!lteBands?.length || !nrSa?.length || !nrNsa?.length) return null;
+  return { lte, nr, nsa, form: { lte: lteBands, nrSa, nrNsa } };
 }
 
 export class OpenwrtSession implements DriverSessionHandle {
@@ -575,7 +575,11 @@ export class OpenwrtSession implements DriverSessionHandle {
     const reply = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
     const current = moduleBands(reply);
     if (!current) return forWrite ? null : this.#capabilities;
-    if (this.#capabilities && this.#capabilities.form !== current.form) return null;
+    if (this.#capabilities && !sameBandForm(current.form, this.#capabilities.form)) {
+      if (forWrite) return null;
+      if (coversBandForm(this.#capabilities.form, current.form)) return this.#capabilities;
+      if (!coversBandForm(current.form, this.#capabilities.form)) return null;
+    }
     this.#capabilities = current;
     return current;
   }
@@ -809,7 +813,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
 
-  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true, known?: DriverLockState["bandForm"]): Promise<void> {
     this.#guard();
     if (!this.#identity) await this.initModem();
 
@@ -843,7 +847,11 @@ export class OpenwrtSession implements DriverSessionHandle {
 
     // Before even the first cell release, establish the exact defaults
     // for the whole reset. A targeted cell release needs no band writes.
+    if (!restore && !known && !this.#capabilities) await this.#writeCapabilities(false);
     const caps = cells ? null : await this.#writeCapabilities(!!restore);
+    if (caps && !coversBandForm(caps.form, known)) {
+      throw new CpeAnswerFormatError("The band options have changed. Nothing was written.");
+    }
     if (!cells || cells.includes("LTE")) {
       await clear("AT+QNWLOCK/4g", 'AT+QNWLOCK="common/4g",0', "lteCell");
     }

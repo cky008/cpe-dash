@@ -579,18 +579,26 @@ export class DriverRouterSession implements RouterSession {
       completeBandReadback(write.check, state, previous, before, requested, !!pending);
       return { state, guardedBands: pending, releasedBands, experimental: true, saved: null };
     }
-    const guardedBands = bandRestrictions(pending, target, matched, before, requested);
+    // A user may tick every supported band instead of choosing automatic.
+    // Only the confirmed complete groups retire a previous restriction.
+    const read = matched ? configuredBands(write.check).bandReadback : undefined;
+    const confirmed: DriverBandLockRequest = {
+      ...target,
+      lte: target.lte && read?.bandForm && read.lteBands === "all" ? "all" : target.lte,
+      nr: target.nr && read?.bandForm && read.nrBands === "all" && read.nrNsaBands === "all" ? "all" : target.nr,
+    };
+    const guardedBands = bandRestrictions(pending, confirmed, matched, before, requested);
     const relaxed = !Object.keys(guardedBands).length;
     const state = withCell(driverBandLockState(requested, before, write.check), guardedBands);
     // A watch saved by an earlier release has no per-field record. Require
     // both lists explicitly widened in that case, as before.
     const onlyCells = matched && relaxed &&
-      (pending || (state.cellLock && target.lte === "all" && target.nr === "all"));
+      (pending || (state.cellLock && confirmed.lte === "all" && confirmed.nr === "all"));
     // The first complete form is one change. Only a separate, later
     // release can retire part of its pre-lock settings.
     if (matched && pending) {
-      if (target.lte === "all") releasedBands.lte = true;
-      if (target.nr === "all") releasedBands.nr = true;
+      if (confirmed.lte === "all") releasedBands.lte = true;
+      if (confirmed.nr === "all") releasedBands.nr = true;
       if (target.networkMode === "auto") releasedBands.networkMode = true;
     }
     return { state, guardedBands, releasedBands, experimental: true, saved, ...changed, ...retainedAfterEdit(state), ...(relaxed ? { widensOnly: true } : {}), ...(onlyCells ? { onlyCells: true } : {}) };
@@ -685,7 +693,7 @@ export class DriverRouterSession implements RouterSession {
   async unlockAll(write: WriteContext, ctx?: UnlockContext): Promise<PersistedLockState> {
     if (ctx) expectCellReleases(write.check, ctx.previous, ctx.guarded);
     try {
-      await this.#session.unlockAll(write.check, undefined, this.#unlockMode(write));
+      await this.#session.unlockAll(write.check, undefined, this.#unlockMode(write), ctx?.previous.bandReadback?.bandForm);
     } catch (error) {
       if (ctx && ctx.previous.mode !== "unlocked") await unfinishedUnlock(write.check, ctx, () => this.#session.lockState());
       throw error;
@@ -823,7 +831,7 @@ export class DriverRouterSession implements RouterSession {
           } catch (err) {
             // Only a form rejected before any command can fall back to unlocking.
             if (!(err instanceof CpeControlValidationError) || write.check.endpoints.length) throw err;
-            if (this.#session.groupedBandSelection || settled.length || Array.isArray(saved.nr) || Array.isArray(saved.nrNsa) || (saved.nr === null && Array.isArray(current.nrBands)) ||
+            if (this.#session.groupedBandSelection || settled.length || Array.isArray(saved.lte) || Array.isArray(saved.nr) || Array.isArray(saved.nrNsa) || (saved.nr === null && Array.isArray(current.nrBands)) ||
                 (saved.nrNsa == null && Array.isArray(current.nrNsaBands)) || (current.networkMode && current.networkMode !== "auto" && saved.networkMode !== "auto")) {
               throw new PartialRollbackConflict("This router cannot restore the selected bands without also clearing a separate setting.");
             }
@@ -1090,9 +1098,14 @@ function bandLockOfSaved(saved: SavedBandSetting, grouped: boolean): DriverBandL
 function driverBandLockState(target: DriverBandLockTarget | null, before: DriverLockState | null, check: WriteCheck): PersistedLockState {
   const evidence = configuredBands(check);
   const read = evidence.bandReadback;
-  const lte = target?.lte ?? read?.lteBands ?? before?.lteBands ?? "all";
-  const nr = target?.nr ?? read?.nrBands ?? before?.nrBands ?? "all";
+  // A grouped form can translate a set covering every offered band to
+  // automatic. Until confirmed, either submitted 5G group may restrict it.
+  const grouped = read?.bandForm && check.readback === "match";
+  const lte = (grouped ? read.lteBands : target?.lte) ?? read?.lteBands ?? before?.lteBands ?? "all";
+  const nr = (grouped ? read.nrBands : target?.nr) ?? read?.nrBands ?? before?.nrBands ?? "all";
   const state = genericLockState(lte === "all" ? "all" : [...lte], nr === "all" ? [] : [...nr]);
-  if (Array.isArray(read?.nrNsaBands) || Array.isArray(read?.nrBands) || (target?.networkMode && target.networkMode !== "auto")) state.mode = "band_lock";
+  if (Array.isArray(read?.nrNsaBands) || Array.isArray(read?.nrBands) ||
+      (!grouped && (Array.isArray(target?.nrNsa) || (target?.nrNsa !== undefined && Array.isArray(target.nr)))) ||
+      (target?.networkMode && target.networkMode !== "auto")) state.mode = "band_lock";
   return { ...state, ...evidence };
 }

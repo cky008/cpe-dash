@@ -5,7 +5,7 @@ import { CpeControlValidationError } from "./control-error.ts";
 import { type BandInput, H168_383_LTE_BANDS, parseBandNumber } from "./rf-bounds.ts";
 import type { RouterStatusSnapshot, TemperatureSensor } from "./router-status.ts";
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError } from "./session-errors.ts";
-import type { DriverModeParts, DriverNetworkMode } from "./protocols/readings.ts";
+import type { DriverBandForm, DriverModeParts, DriverNetworkMode } from "./protocols/readings.ts";
 import type { SmsCounters } from "./sms/types.ts";
 
 export { CpeControlValidationError } from "./control-error.ts";
@@ -369,7 +369,7 @@ export interface PersistedLockState {
   /** Configured bands and mode read back after a lock. The target cell's band is not a band setting. */
   bandReadback?: {
     /** Offered groups used to interpret this form, never a restore target. */
-    bandForm?: string;
+    bandForm?: DriverBandForm;
     lteBands: number[] | "all" | null;
     nrBands: number[] | "all" | null;
     nrNsaBands?: number[] | "all" | null;

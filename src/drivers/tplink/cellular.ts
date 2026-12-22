@@ -1,7 +1,7 @@
 import type { ApnAuthMode, ApnIpType, ApnSetting, ApnView, NetworkMode, OperatorChoice } from "../../cellular.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { MAX_SCAN_ROWS, operatorChoice } from "../../protocols/at/common.ts";
-import type { CellLockState, DriverNetworkMode } from "../../protocols/readings.ts";
+import type { CellLockState, DriverBandForm, DriverNetworkMode } from "../../protocols/readings.ts";
 import { arfcnOf, intOf, nonNegativeOf, pciOf, textOf } from "../../protocols/values.ts";
 import { lteBandOfIndex, spacingOf } from "../bands.ts";
 import { longTextOf } from "../cellular.ts";
@@ -102,12 +102,7 @@ export function mrLockState(cfg: Record<string, string> | null, cell: Record<str
 // ── Band selection on the EX and NX series: a list of names ──────────────────
 
 /** The bands of one of the page's lists, by what each can be used for. */
-export interface NxBands {
-  lte: number[];
-  /** 5G bands usable standalone, and next to a 4G anchor. */
-  nrSa: number[];
-  nrNsa: number[];
-}
+export type NxBands = DriverBandForm;
 
 /**
  * A band list of the EX and NX series (`supportBandList`, `selectedBand`): names joined by `;`, `B3`
@@ -193,7 +188,7 @@ export function nxLockState(search: Record<string, string> | null, lteCell: Reco
   const hasNr = supported && (supported.nrSa.length > 0 || supported.nrNsa.length > 0);
   // A manual selection may leave any one of LTE, SA and NSA empty.
   // An absent or unreadable form is not an explicit empty group.
-  const options = supported && nxBandList(supported);
+  const options = supported && (supported.lte.length || hasNr) ? supported : null;
   const readable = selected && supported && selected.lte.length + selected.nrSa.length + selected.nrNsa.length > 0 &&
     covers(supported.lte, selected.lte) && covers(supported.nrSa, selected.nrSa) && covers(supported.nrNsa, selected.nrNsa);
   const bandsOf = (chosen: number[] | null, offered: number[] | null): number[] | "all" | null => {

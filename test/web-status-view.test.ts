@@ -94,3 +94,13 @@ it("describes the real standalone and non-standalone restrictions including an e
   assert.equal(name([41], []), "Band lock · B3 · SA N41 · NSA none");
   assert.equal(name([41], [41]), "Band lock · B3 · N41");
 });
+
+it("distinguishes all from no standalone or non-standalone bands on a grouped form", () => {
+  const name = (sa: number[] | "all", nsa: number[] | "all") => describeLock({ t: translator(en) }, {
+    mode: "band_lock", updatedAtIso: "", lteBands: "all", nrBands: [41], cellLock: null,
+    bandReadback: { lteBands: "all", nrBands: sa, nrNsaBands: nsa, networkMode: null },
+  });
+  assert.equal(name([], "all"), "Band lock · LTE all · SA none · NSA all");
+  assert.equal(name("all", []), "Band lock · LTE all · SA all · NSA none");
+  assert.equal(name([41], "all"), "Band lock · LTE all · SA N41 · NSA all");
+});
