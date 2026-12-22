@@ -98,7 +98,7 @@ export function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyAr
   return a.length === b.length && a.every((band, i) => band === b[i]);
 }
 
-type LockPart = "lteBands" | "nrBands" | "nrNsaBands" | "lteCell" | "nrCell" | "nrDisable" | "preference";
+export type LockPart = "lteBands" | "nrBands" | "nrNsaBands" | "lteCell" | "nrCell" | "nrDisable" | "preference";
 const acceptedSteps = new WeakMap<WriteCheck, Set<LockPart>>();
 
 /** Track acknowledgements separately from attempted commands. Nothing about
@@ -109,17 +109,47 @@ export function acceptedLockStep(check: WriteCheck, ...parts: LockPart[]): void 
   for (const part of parts) done.add(part);
 }
 
-/** Keep only acknowledged changes also confirmed by a fresh read in this
- * session. Unrelated edits remain different from the baseline on the next try. */
+type PendingSteps = NonNullable<BandEvidence["unconfirmed"]>;
+
+/** A later command can fail just when an earlier acknowledged step
+ * cannot be queried. Only the exact step sent may explain a later
+ * difference from the original. Never authorize a refused step. */
+function missingSteps(
+  check: WriteCheck, after: DriverLockState | null | undefined, target: DriverBandLockTarget | null,
+  original: BandEvidence | DriverLockState
+): PendingSteps | undefined {
+  const pending: PendingSteps = {};
+  for (const part of acceptedSteps.get(check) ?? []) {
+    if (part === "lteCell" || part === "nrCell") {
+      if (!target && !after?.[part]) (pending.cellReleases ??= []).push(part === "lteCell" ? "LTE" : "NR");
+    } else if (part === "nrDisable" || part === "preference") {
+      const expected = part === "nrDisable" ? (target ? target.nrDisable : 0) : (target ? target.networkMode : "auto");
+      if (after?.modeParts?.[part] == null && expected != null && original.modeParts?.[part] != null && original.modeParts[part] !== expected) {
+        pending.modeParts = { ...pending.modeParts, [part]: expected };
+      }
+    } else {
+      const wanted = !target ? "all" : part === "lteBands" ? target.lte
+        : part === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
+      if (!after?.[part]?.length && wanted != null && original[part]?.length && !sameBands(wanted, original[part])) pending[part] = wanted;
+    }
+  }
+  return Object.keys(pending).length ? pending : undefined;
+}
+
+/** Store confirmed changes separately from the precise possibilities
+ * that must be checked before the next recovery. */
 export async function lockProgress(
   check: WriteCheck, before: DriverLockState | null, target: DriverBandLockTarget | null,
   read: () => Promise<DriverLockState>
-): Promise<DriverLockState | null> {
+): Promise<{ left: DriverLockState; missing?: PendingSteps } | null> {
   const done = acceptedSteps.get(check);
   if (!before || !done) return null;
   const after = await read().catch(() => null);
-  if (!after) return null;
-  return confirmedSteps(check, before, target, after, done);
+  const missing = missingSteps(check, after, target, before);
+  const left = after ? confirmedSteps(check, before, target, after, done) : null;
+  if (!missing) return left ? { left } : null;
+  if (!left) rememberConfiguredBands(check, before);
+  return { left: left ?? before, missing };
 }
 
 // A form can be acknowledged but only partly applied. Keep the original
@@ -164,10 +194,15 @@ export async function unfinishedUnlock(
   const old = previous.bandReadback;
   if (!old || (readAfterError && !check.endpoints.length)) return previous;
   const after = readAfterError ? await readAfterError().catch(() => null) : incomplete.get(check);
-  if (!after) return previous;
-  if (readAfterError && !done) return recordDriverEdit(previous, guarded, after, ctx.observedRelease) ?? previous;
+  const missing = missingSteps(check, after, null, old);
   const evidence = { ...old };
   const state = { ...previous, bandReadback: evidence };
+  if (missing) evidence.unconfirmed = { ...old.unconfirmed, ...missing };
+  if (!after) {
+    if (missing) ctx.partlyApplied(state, guarded);
+    return missing ? state : previous;
+  }
+  if (readAfterError && !done) return recordDriverEdit(previous, guarded, after, ctx.observedRelease) ?? previous;
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
     if ((done && !done.has(key)) || !old[key]) continue;
     const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
@@ -529,6 +564,14 @@ export function recordDriverEdit(
     } } : {}) } : {}),
   } : current;
   if (!replaced && !bandsEdited(previous, untouched)) return;
+  return settleDriverLock(previous, current, observedRelease);
+}
+
+/** Persist the current owner settings when a manual edit or a completed
+ * release ends the old chain, even if the following command is refused. */
+export function settleDriverLock(
+  previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"]
+): PersistedLockState {
   const lte = current.lteBands ?? "all";
   const nr = current.nrBands;
   const state = genericLockState(lte, Array.isArray(nr) ? nr : []);

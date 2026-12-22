@@ -378,6 +378,8 @@ export interface PersistedLockState {
     unconfirmed?: {
       /** A later, separate release, not part of the first combined form. */
       releases?: GuardedBands;
+      /** Acknowledged clears without an immediate cell reading. */
+      cellReleases?: ("LTE" | "NR")[];
       lteBands?: number[] | "all";
       nrBands?: number[] | "all";
       nrNsaBands?: number[] | "all";

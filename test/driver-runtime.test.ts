@@ -2531,6 +2531,71 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
     }
   }
 
+  for (const field of ["lte_band", "nr5g_band", "nsa_nr5g_band", "mode_pref"] as const) {
+    for (const step of ["new form", "refused", "wait", "normal"] as const) {
+      it(`closes a previous chain after the final ${field} release (${step})`, async () => {
+        let skip = 0, reject = false;
+        const fx = runtimeFixture({ refuseCommand: s => (s === `AT+QNWPREFCFG="${field}"` && skip > 0 && --skip === 0)
+          || (reject && /^AT\+QNWPREFCFG="[^"]+",/.test(s)) });
+        try {
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          const mode = field === "mode_pref";
+          const lte = field === "lte_band";
+          if (mode) fx.state.modePref = "LTE";
+          await controls.lockBands(mode ? { lteBands: [1, 3, 7], networkMode: "08" } : lte ? { lteBands: [3] } : { nrBands: [78] });
+          if (step !== "normal") skip = 2;
+          let lock = await controls.lockBands(mode ? { lteBands: [1, 3, 7], networkMode: "00" } : lte ? { lteBands: "all" } : { nrBands: "all" });
+          assert.equal(skip, 0);
+          const snapshot = () => [fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand, fx.state.modePref, fx.state.nrDisableMode];
+          const previous = snapshot();
+          if (step !== "wait") {
+            reject = step === "refused";
+            const change = controls.lockBands(mode ? { lteBands: [3], nrBands: "all", networkMode: "08" }
+              : lte ? { lteBands: [3], nrBands: "all" } : { lteBands: "all", nrBands: [78] });
+            if (reject) await assert.rejects(change);
+            else lock = await change;
+          }
+          reject = false;
+          const start = fx.state.executedCommands.length;
+          await net.downAfter(lock, 3);
+          assert.deepEqual(snapshot(), previous);
+          if (step === "refused" || step === "wait") {
+            assert.equal(net.rolledBack(), "");
+            assert.ok(!fx.state.executedCommands.slice(start).some(cmd => /^AT\+QNWPREFCFG="[^"]+",/.test(cmd)));
+          } else assert.ok(net.rolledBack());
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const pref of ["LTE", "LTE:NR5G"] as const) {
+    for (const part of ["lte_band", "nr5g_band", "nsa_nr5g_band", "common/4g", "common/5g"] as const) {
+      it(`keeps a partial release after the modem reset ${pref} but retained ${part}`, async () => {
+        const errors: string[] = [];
+        const fx = runtimeFixture({ atErrors: errors });
+        try {
+          fx.state.modePref = pref;
+          fx.state.nrDisableMode = pref === "LTE" ? "0" : "1";
+          const net = safetyNet(fx);
+          const { controls } = fx.core;
+          if (part === "common/4g") await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+          else if (part === "common/5g") await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          else await controls.lockBands({ lteBands: [3], nrBands: [78] });
+          errors.push(`AT+${part.startsWith("common") ? "QNWLOCK" : "QNWPREFCFG"}="${part}",`);
+          await controls.unlockAllLocks();
+          errors.length = 0;
+          assert.equal(fx.state.modePref, "AUTO");
+          assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, false);
+          await net.downAfter(controls.getPersistedLockState(), 3);
+          assert.ok(net.rolledBack());
+          assert.equal(fx.state.lock4g, "0");
+          assert.equal(fx.state.lock5g, "0");
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
   for (const released of ["LTE", "NR", "mode"] as const) {
     for (const next of ["stop", "relock", "together"] as const) {
       it(`preserves the confirmed ${released} release during an independent rollback (${next})`, async () => {
@@ -2704,6 +2769,75 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
           assert.ok(net.rolledBack());
           const resumed = fx.state.executedCommands.slice(start).filter(s => /^AT\+QNWPREFCFG="(?:mode_pref|nr5g_disable_mode)",/.test(s));
           assert.deepEqual(resumed, [point === "initial" ? `AT+QNWPREFCFG="mode_pref",${pref}` : `AT+QNWPREFCFG="nr5g_disable_mode",${disable}`]);
+        } finally { await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const [phase, missing, refused] of [
+    ["apply", "lte_band", "nr5g_band"], ["apply", "nr5g_band", "nsa_nr5g_band"],
+    ["apply", "nr5g_disable_mode", "mode_pref"], ["unlock", "lte_band", "nr5g_band"],
+    ["unlock", "nr5g_band", "nsa_nr5g_band"], ["unlock", "mode_pref", "common/4g"],
+    ["unlock", "nr5g_disable_mode", "common/4g"], ["unlock", "common/4g", "common/5g"],
+    ["recover", "lte_band", "nsa_nr5g_band"], ["recover", "nr5g_band", "nsa_nr5g_band"],
+    ["recover", "nr5g_disable_mode", "mode_pref"], ["recover", "common/4g", "common/5g"],
+  ] as const) {
+    for (const owner of [false, true]) {
+      it(`checks an acknowledged step after one missing query (${phase}, ${missing}, owner ${owner})`, async () => {
+        let armed = false, declined = false, omitted = false;
+        const fx = runtimeFixture({ refuseCommand: s => {
+          if (!armed) return false;
+          if (!declined && s.includes(`="${refused}",`)) return declined = true;
+          if (declined && !omitted && s.endsWith(`="${missing}"`)) return omitted = true;
+          return false;
+        } });
+        try {
+          const net = safetyNet(fx);
+          const { state, core: { controls } } = fx;
+          const values = () => [state.lteBand, state.nrBand, state.nsaBand, state.modePref, state.nrDisableMode];
+          const original = values();
+          const cells = refused.startsWith("common/");
+          armed = phase === "apply";
+          if (cells) {
+            if (missing === "mode_pref") state.modePref = "LTE";
+            if (missing === "nr5g_disable_mode") {
+              state.modePref = "LTE:NR5G";
+              state.nrDisableMode = "1";
+            }
+            await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 211 });
+            if (missing === "common/4g") await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          } else {
+            const change = controls.lockBands(refused === "mode_pref"
+              ? { lteBands: [1, 3, 7], networkMode: "08" } : { lteBands: [3], nrBands: [78] });
+            if (armed) await assert.rejects(change);
+            else await change;
+          }
+          armed = true;
+          if (phase === "unlock") await controls.unlockAllLocks();
+          const lock = controls.getPersistedLockState();
+          if (phase === "recover") await net.downAfter(lock, 3);
+          assert.ok(declined && omitted);
+          armed = false;
+          if (owner) {
+            if (missing === "common/4g") state.lock4g = "1,1850,209";
+            if (missing === "mode_pref") state.modePref = "NR5G";
+            if (missing === "nr5g_disable_mode") state.nrDisableMode = phase === "unlock" ? "2" : "1";
+            if (missing === "lte_band") state.lteBand = "7";
+            if (missing === "nr5g_band") state.nrBand = "41";
+          }
+          const start = state.executedCommands.length;
+          await net.downAfter(lock, phase === "recover" ? 10 : 3);
+          const writes = state.executedCommands.slice(start).filter(s => /^AT\+Q(NWPREFCFG|NWLOCK)="[^"]+",/.test(s));
+          if (owner) {
+            assert.deepEqual(writes, []);
+            assert.equal(net.rolledBack(), "");
+          } else {
+            assert.ok(net.rolledBack());
+            if (!cells) assert.deepEqual(values(), original);
+            assert.equal(state.lock4g, "0");
+            assert.equal(state.lock5g, "0");
+            if (phase === "recover" || missing === "common/4g") assert.ok(!writes.some(s => s.includes(`="${missing}",`)));
+          }
         } finally { await fx.cleanup(); }
       });
     }
