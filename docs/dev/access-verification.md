@@ -41,7 +41,35 @@
 node --experimental-strip-types scripts/check-security-readback.ts firewall-mac < "$LOCAL_HAR"
 ```
 
-只核对同一来源的一次变更和一次恢复。输出 `changed` 和 `restored` 两个布尔值。缺少回读、有多余的提交、发现中途重新登录或无法完整解析时，工具退出并提示人工核对。工具无法证明是同一登录会话，不能代替对改动范围、实际联网效果和恢复结果的人工检查。
+只核对同一来源的一次变更和一次恢复。有结论时输出 `changed` 和 `restored` 两个布尔值，两个都为真时退出码是 0，其余都是 1。缺少回读、有多余的提交、发现中途重新登录或无法完整解析时，没有结论，工具给出一个固定的原因并提示人工核对。工具无法证明是同一登录会话，不能代替对改动范围、实际联网效果和恢复结果的人工检查。
+
+加 `--explain` 会把原因和补充说明写成 JSON。补充说明不改变结论和退出码。常见的原因：
+
+- `reads-only`：只有读数，没有改动。`readings.complete` 为真，表示每次都读得懂、至少读到两次、前后一致，配套的设置也读过。它不算变更，也不算恢复。
+- `missing-before`、`missing-after`、`missing-restoration`、`missing-restored-reading`：缺改前、改后、恢复这一步，或恢复之后的读数。
+- `extra-write`：提交多了。`conflicting-readings`：两次读数的原文不同。
+- `write-not-accepted`、`unsupported-fields`：路由器没有接受，或应答里有读不懂的内容。
+- `other-setting-changed`、`unexpected-lock`、`different-devices`：别的内容也变了，或变成了别的样子。
+
+`byMeaning` 按解析后的内容比较，忽略字段先后这类写法差别。它只是附加信息。两次读数的原文不同，结论仍是未确认，是否接受由机主决定。
+
+锁频段和锁小区可选 `lte-band`、`nr-band`、`lte-cell`、`nr-cell`。改动走 `/api/net/lock-freq` 时，工具确认要核对的那一侧出现过这种锁、另一侧没有变、之后回到原状。4G 锁频段走 `/api/net/net-mode` 时，工具要求改后的频段比改前少、之后变回、制式等字段没有变。它还要求改前、改中、恢复后都读到 5G 锁定，并且没有变。缺了 5G 读数，结论是 `other-side-not-read`。工具不知道原本想锁哪个频段或小区，要人工核对。应答读不懂或返回错误码时，一律是未确认，不能当作没有锁定。
+
+选 `firewall-mac` 时，还要求名单的模式不变、原有的每一行都在、只多一台设备。不符合就是未确认。`dhcp`、`port-forward`、`ip-deny`、`domain-deny` 和 `sip` 没有这项检查，只看「变过」和「变回」。改动是否只落在那一条上，要人工核对。`ip-deny` 和 `domain-deny` 只看黑名单，`sip` 的开关和端口一起变也算变过。
+
+加 `--explain` 可以看 `changeShape`：第一次提交新增、删除、改动了几行，名单模式变没变，`sip` 则是开关和端口各自变没变。「改动」指同一台设备或同一条规则换了内容。端口转发按协议和外部端口认同一条。IP 规则只有启用状态不同才算同一条，其余算一删一增。它只是附加信息，不影响结论。这五项仍可能把多改了别的行的记录判成「变过又变回」，这是已知限制。
+
+一整天的大份抓包用 `har-index.ts`。它按顺序读一遍，把每项设置分成窗口，不跨登录拼接。输出只有编号、序号、数量和固定词。文件名和字节数要先写对，不符就停。
+
+```sh
+node --experimental-strip-types scripts/har-index.ts index --file "$LOCAL_HAR" --name "$HAR_NAME" --bytes "$HAR_BYTES" --out "$LOCAL_INDEX"
+node --experimental-strip-types scripts/har-index.ts list --file "$LOCAL_HAR" --name "$HAR_NAME" --bytes "$HAR_BYTES" --item firewall-wired
+node --experimental-strip-types scripts/har-index.ts review --file "$LOCAL_HAR" --name "$HAR_NAME" --bytes "$HAR_BYTES" --window W010 --item firewall-wired --explain
+```
+
+`index` 写出索引和分组摘要，`list` 只在屏幕上列出，`review` 只核对一个窗口。索引里的「可做」只说明记录够用，不是通过。带提醒的窗口里可能还写过别的设置，或网络制式中途变过，要先人工核对。`$LOCAL_INDEX` 要放在仓库外面。
+
+`--item` 用工具自己的主题名。要用自己清单的编号，把对应关系写进本机的备注文件，用 `--notes` 带上。备注文件放在仓库外面。输出文件名的前缀用 `--prefix` 指定，默认是 `capture`。
 
 ## IP 地址过滤
 
