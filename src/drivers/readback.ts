@@ -325,6 +325,8 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
   }
   return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields,
     ...(saved.bandForm ? { bandForm: saved.bandForm } : {}),
+    ...(saved.explicitBands ? { explicitBands: true as const } : {}),
+    ...(saved.resetDefaults ? { resetDefaults: saved.resetDefaults } : {}),
     ...(saved.modeParts ? { modeParts: saved.modeParts } : {}) } };
 }
 
@@ -405,6 +407,22 @@ export function delayedReleases(lock: PersistedLockState, reading: DriverLockSta
   return released;
 }
 
+/** Interpret the requested lists in the form on which they were chosen.
+ * The caller still has to verify a release before retiring an older lock.
+ * A factory NSA list may be read-only and outside the band command. */
+export function requestedReleases(target: DriverBandLockTarget, form?: Pick<DriverLockState, "bandForm" | "resetDefaults"> | null) {
+  const full = (list: number[] | "all" | null | undefined, supported?: number[]) =>
+    list === "all" || (!!list && !!supported?.length && sameBands(list, supported) === true);
+  const offered = target.bandForm ?? form?.bandForm;
+  const factory = form?.resetDefaults;
+  const lte = !target.keepLte && full(target.lte, offered?.lte ?? factory?.lte);
+  // An absent SA group is open by construction. The NSA group must
+  // independently be open, even when SA was projected to "all".
+  const nr = full(target.nr, offered?.nrSa ?? factory?.nrSa) &&
+    (!offered || full(target.nrNsa ?? target.nr, offered.nrNsa));
+  return { lte, nr };
+}
+
 /** Keep comparison evidence separate from the write verdict. Unchanged
  * fields carry their earlier reading. For a silent submitted field only
  * its original and requested values remain possible until read again. */
@@ -414,6 +432,8 @@ function completeEvidence(
 ): void {
   const prior = previous.bandReadback;
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
+  const factory = before?.resetDefaults ?? prior?.resetDefaults;
+  if (factory && !coversBandForm(next.resetDefaults, factory)) next.resetDefaults = factory;
   const options = before?.bandForm ?? prior?.bandForm;
   if (options && !coversBandForm(next.bandForm, options)) {
     next.bandForm = options;
@@ -466,12 +486,9 @@ function completeEvidence(
   const releases: GuardedBands = {};
   // A full list counts as a *candidate* release. delayedReleases still
   // has to confirm that every requested group actually opened.
-  const full = (list: number[] | "all" | null | undefined, supported?: number[]) =>
-    list === "all" || (!!list && !!supported?.length && sameBands(list, supported));
-  const offered = target?.bandForm ?? next.bandForm;
-  const allNr = target?.nr === "all" || (full(target?.nr, offered?.nrSa) && full(target?.nrNsa ?? target?.nr, offered?.nrNsa));
-  if (target && !target.keepLte ? separate && full(target.lte, offered?.lte) : older?.lte && pending.lteBands != null) releases.lte = true;
-  if (target?.nr != null ? separate && allNr : older?.nr && (pending.nrBands != null || pending.nrNsaBands != null)) releases.nr = true;
+  const open = target && requestedReleases(target, next);
+  if (target && !target.keepLte ? separate && open?.lte : older?.lte && pending.lteBands != null) releases.lte = true;
+  if (target?.nr != null ? separate && open?.nr : older?.nr && (pending.nrBands != null || pending.nrNsaBands != null)) releases.nr = true;
   if (target?.networkMode != null ? separate && target.networkMode === "auto" : older?.networkMode && pending.networkMode === "auto") releases.networkMode = true;
   if (Object.keys(releases).length) pending.releases = releases;
   if (Object.keys(pending).length) next.unconfirmed = pending;
@@ -486,6 +503,22 @@ export function completeBandReadback(
   if (!state.bandReadback && !before && !previous.bandReadback) return;
   const next = state.bandReadback ??= { lteBands: null, nrBands: null, networkMode: null };
   completeEvidence(next, after, previous, before, target, separate && check.readback === "unknown");
+  // A shared-reset driver can report the same short factory table
+  // throughout one session. Never drop protection for a numeric list
+  // until an independent session has confirmed that it opens the group.
+  if (next.resetDefaults && check.readback === "match") {
+    const open = requestedReleases(target, next);
+    const pure = (target.keepLte || open.lte) && (target.nr === null || open.nr) &&
+      (target.networkMode === null || target.networkMode === "auto");
+    const lte = open.lte && Array.isArray(target.lte);
+    const nr = open.nr && Array.isArray(target.nr);
+    if ((separate || pure) && (lte || nr)) {
+      const waiting = next.unconfirmed ??= {};
+      const release = waiting.releases ??= {};
+      if (lte) release.lte = true;
+      if (nr) release.nr = true;
+    }
+  }
 }
 
 // Module commands identify the fields their readback must confirm even
@@ -580,6 +613,7 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
 // on a shorter list. Wait for a comparable form before deciding which.
 export function incompleteBandForm(lock: PersistedLockState, current: DriverLockState | null): boolean {
   const options = lock.bandReadback?.bandForm;
+  if (current?.resetDefaults && !coversBandForm(current.resetDefaults, lock.bandReadback?.resetDefaults)) return true;
   return !!current?.missingBandCapabilities || !coversBandForm(current?.bandForm, options);
 }
 
@@ -591,7 +625,11 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
     // requested values for fields without a confirmed baseline.
     const expected = lock.mode !== "band_lock" || key === "nrNsaBands" ? null
       : key === "lteBands" ? lock.lteBands : lock.nrBands.length ? lock.nrBands : "all";
-    const before = saved?.[key] ?? expected;
+    // A later table can be longer. Compare a manual selection against
+    // what was actually checked, including the last band on a short form.
+    const original = saved?.[key] ?? expected;
+    const listed = saved?.bandForm?.[key === "lteBands" ? "lte" : key === "nrBands" ? "nrSa" : "nrNsa"];
+    const before = original === "all" && saved?.explicitBands && listed?.length ? listed : original;
     const now = current[key];
     if (now == null) continue;
     const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa ?? current.readOnlyNsaDefaults;
@@ -670,6 +708,14 @@ export function recordDriverEdit(
 export function settleDriverLock(
   previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"]
 ): PersistedLockState {
+  if (current.resetDefaults) {
+    // At this point we have just confirmed a full list independently.
+    const normalized = (list: DriverLockState["lteBands"], supported: number[]) =>
+      sameBands("all", list, supported) ? "all" as const : list;
+    const defaults = current.resetDefaults;
+    current = { ...current, lteBands: normalized(current.lteBands, defaults.lte), nrBands: normalized(current.nrBands, defaults.nrSa),
+      ...(current.nrNsaBands != null ? { nrNsaBands: normalized(current.nrNsaBands, defaults.nrNsa) } : {}) };
+  }
   const lte = current.lteBands ?? "all";
   const nr = current.nrBands;
   const state = genericLockState(lte, Array.isArray(nr) ? nr : []);

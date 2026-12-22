@@ -138,7 +138,9 @@ export function routerUptimeSec(telemetry: Pick<GlobalTelemetrySnapshot, "device
 /** One-line description of the persisted lock (`B1+B3 · N78`, `NR N78 / 650000 / PCI 211`). */
 export function describeLock({ t }: { t: Text }, lock: PersistedLockState | null): string {
   const read = lock?.bandReadback;
-  if (!lock || lock.mode === "unlocked") return t(read && (read.lteBands === null || read.nrBands === null || read.nrNsaBands === null)
+  const pending = read?.unconfirmed;
+  const incomplete = pending?.lteBands || pending?.nrBands || pending?.nrNsaBands;
+  if (!lock || (lock.mode === "unlocked" && !incomplete)) return t(read && (read.lteBands === null || read.nrBands === null || read.nrNsaBands === null)
     ? "health.lock_incomplete" : "health.lock_unlocked");
   if (lock.mode === "cell_lock" && lock.cellLock) {
     const c = lock.cellLock;
@@ -146,13 +148,15 @@ export function describeLock({ t }: { t: Text }, lock: PersistedLockState | null
     const more = c.more && c.more.length > 0 ? ` +${c.more.length}` : "";
     return `${kind} · ${bandLabel(c.rat, c.band)} / ${c.arfcn}${c.pci === null ? "" : ` / PCI ${c.pci}`}${more}`;
   }
-  const lte = lock.lteBands === "all" ? read?.lteBands === null ? "" : "LTE all"
+  const waiting = t("health.lock_pending");
+  const lte = pending?.lteBands ? "LTE " + waiting : lock.lteBands === "all" ? read?.lteBands === null ? "" : "LTE all"
     : lock.lteBands.length ? lock.lteBands.map(b => bandLabel("LTE", b)).join("+") : "LTE " + t("health.no_bands");
   const bands = (list: number[]) => list.length ? list.map(b => bandLabel("NR", b)).join("+") : t("health.no_bands");
-  const grouped = read?.nrNsaBands != null && read.nrBands != null && read.nrNsaBands !== read.nrBands;
-  const nr = Array.isArray(read?.nrBands) ? bands(read.nrBands) : read?.nrBands === "all" ? (grouped ? "all" : "")
+  const grouped = (read?.nrNsaBands != null || !!pending?.nrNsaBands) &&
+    (read?.nrNsaBands !== read?.nrBands || !!pending?.nrBands || !!pending?.nrNsaBands);
+  const nr = pending?.nrBands ? waiting : Array.isArray(read?.nrBands) ? bands(read.nrBands) : read?.nrBands === "all" ? (grouped ? "all" : "")
     : lock.nrBands.length ? bands(lock.nrBands) : "";
-  const nsa = Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : grouped && read?.nrNsaBands === "all" ? "all" : "";
-  const distinct = read?.nrNsaBands != null && nsa !== nr;
-  return `${t("health.lock_band")} · ${[lte, nr && distinct ? "SA " + nr : nr, nsa && distinct ? "NSA " + nsa : ""].filter(Boolean).join(" · ")}`;
+  const nsa = pending?.nrNsaBands ? waiting : Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : grouped && read?.nrNsaBands === "all" ? "all" : "";
+  const distinct = grouped && nsa !== nr;
+  return `${t("health.lock_band")} · ${[lte, nr && distinct ? "SA " + nr : pending?.nrBands ? "NR " + nr : nr, nsa && distinct ? "NSA " + nsa : ""].filter(Boolean).join(" · ")}`;
 }

@@ -630,6 +630,7 @@ class ZwrtSession implements DriverSessionHandle {
         const nsa = bandsOf(fieldOf(defaults, "default_nr5g_nsa_band_lock"));
         state.readOnlyNsaDefaults = Array.isArray(nsa) ? nsa : null;
       }
+      state.resetDefaults = { lte: state.supportedLte ?? [], nrSa: state.supportedNr ?? [], nrNsa: state.readOnlyNsaDefaults ?? [] };
       state.expandedReset = true;
     }
     const hasLteCell = raw["lock_lte_cell"] !== undefined;
@@ -661,15 +662,17 @@ class ZwrtSession implements DriverSessionHandle {
     if (!target.restore && !nrOnly && target.lte === "all" && Array.isArray(target.nr)) throw new CpeControlValidationError("Lock the NR bands together with a list of LTE bands on this router, or leave LTE unchanged");
     let lte: "all" | number[] = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     let nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    const restoringAll = target.restore && !nrOnly && lte === "all" && nr === "all";
+    const shared = !nrOnly && lte === "all" && nr === "all";
+    let prior: DriverLockState | undefined;
     if ((!nrOnly && lte === "all") || nr === "all") {
       const { state: now, unreadableCell } = await this.#readLocks();
       target.restore?.recheck(now);
-      if (restoringAll) protectNsa(now);
+      prior = now;
+      if (shared && target.restore) protectNsa(now);
       // When the saved selection keeps a separate restriction, restore
       // the full LTE list independently. A missing factory list must
       // never turn that operation into a shared reset.
-      if (target.restore && !nrOnly && lte === "all" && !restoringAll) {
+      if (target.restore && !nrOnly && lte === "all" && !shared) {
         const full = bandsOf(fieldOf(await this.#bandDefaults(), "default_lte_ext_band_lock"));
         if (Array.isArray(full)) lte = checkLockBands("LTE", full, null);
         else if (nr !== null || now.nrBands !== "all" || !nsaIsOpen(now)) throw new RollbackExpired();
@@ -677,7 +680,7 @@ class ZwrtSession implements DriverSessionHandle {
       if (lte === "all" && nr === null && (unreadableCell || !sameBands("all", now.nrBands, now.supportedNr) || !nsaIsOpen(now) || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
-      if (!restoringAll && nr === "all" && now.nrBands !== "all") {
+      if (!shared && nr === "all" && now.nrBands !== "all") {
         const full = bandsOf(fieldOf(await this.#bandDefaults(), "default_nr5g_sa_band_lock"));
         if (!Array.isArray(full) && target.restore) throw new RollbackExpired();
         if (!Array.isArray(full)) throw new CpeControlValidationError("This router did not report the list for every NR band: name the NR bands or unlock everything");
@@ -701,7 +704,9 @@ class ZwrtSession implements DriverSessionHandle {
       }
     }
     if (target.networkMode !== null) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT[target.networkMode] });
-    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
+    const after = await this.lockState().catch(() => null);
+    const reset = !nrOnly && lte === "all" && (nr === null || nr === "all");
+    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, reset && prior && after ? await this.#released(prior, after) : after);
   }
 
   /**
@@ -716,6 +721,20 @@ class ZwrtSession implements DriverSessionHandle {
     // Overlapping NR bands can name the same channel and PCI. This form writes the band as well.
     if (checked.rat === "NR" && after?.nrCell?.locked && after.nrCell.band !== checked.band) settleCheck(check, false);
     else settleCellLock(check, checked, after);
+  }
+
+  async #released(before: DriverLockState, after: DriverLockState): Promise<DriverLockState> {
+    const defaults = (Array.isArray(after.lteBands) || Array.isArray(after.nrBands) || Array.isArray(after.nrNsaBands))
+      ? await this.#bandDefaults()
+      : null;
+    return {
+      ...after,
+      lteBands: releasedBands(before.lteBands, after.lteBands, fieldOf(defaults, "default_lte_ext_band_lock")),
+      nrBands: releasedBands(before.nrBands, after.nrBands, fieldOf(defaults, "default_nr5g_sa_band_lock")),
+      ...(after.nrNsaBands !== undefined || before.nrNsaBands !== undefined
+        ? { nrNsaBands: releasedBands(before.nrNsaBands ?? null, after.nrNsaBands ?? null, fieldOf(defaults, "default_nr5g_nsa_band_lock")) }
+        : {}),
+    };
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
@@ -747,17 +766,7 @@ class ZwrtSession implements DriverSessionHandle {
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
     const reply = await this.#readLocks().catch(() => null);
     const after = reply?.state ?? null;
-    const defaults = after && (Array.isArray(after.lteBands) || Array.isArray(after.nrBands) || Array.isArray(after.nrNsaBands))
-      ? await this.#bandDefaults()
-      : null;
-    settleUnlock(check, after === null ? null : {
-      ...after,
-      lteBands: releasedBands(before.lteBands, after.lteBands, fieldOf(defaults, "default_lte_ext_band_lock")),
-      nrBands: releasedBands(before.nrBands, after.nrBands, fieldOf(defaults, "default_nr5g_sa_band_lock")),
-      ...(after.nrNsaBands !== undefined || before.nrNsaBands !== undefined
-        ? { nrNsaBands: releasedBands(before.nrNsaBands ?? null, after.nrNsaBands ?? null, fieldOf(defaults, "default_nr5g_nsa_band_lock")) }
-        : {}),
-    }, { nr: true, mode: resetMode, cells });
+    settleUnlock(check, after && await this.#released(before, after), { nr: true, mode: resetMode, cells });
     // Some models omit a field entirely. A field seen before the reset needs a readable answer.
     if (check.readback === "match" && (reply?.unreadableCell || (hasNrCell && !after?.nrCell) || (hasLteCell && !after?.lteCell))) {
       settleCheck(check, null);

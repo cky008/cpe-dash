@@ -104,3 +104,14 @@ it("distinguishes all from no standalone or non-standalone bands on a grouped fo
   assert.equal(name("all", []), "Band lock · LTE all · SA all · NSA none");
   assert.equal(name([41], "all"), "Band lock · LTE all · SA N41 · NSA all");
 });
+
+it("marks only the unresolved radio groups as pending after a silent lock reading", () => {
+  const name = (pending: { lteBands?: number[]; nrBands?: number[]; nrNsaBands?: number[] }) => describeLock({ t: translator(en) }, {
+    mode: "band_lock", updatedAtIso: "", lteBands: [3], nrBands: [78], cellLock: null,
+    bandReadback: { lteBands: [1], nrBands: [41], nrNsaBands: [41], networkMode: null, unconfirmed: pending },
+  });
+  assert.equal(name({ nrBands: [78], nrNsaBands: [78] }), "Band lock · B3 · NR pending");
+  assert.equal(name({ nrNsaBands: [78] }), "Band lock · B3 · SA N41 · NSA pending");
+  assert.equal(name({ nrBands: [78] }), "Band lock · B3 · SA pending · NSA N41");
+  assert.equal(name({ lteBands: [3] }), "Band lock · LTE pending · N41");
+});

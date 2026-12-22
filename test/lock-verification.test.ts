@@ -109,6 +109,26 @@ describe("lockState reconciliation against what the router reports", () => {
     assert.equal(verifyLockState(configuration([], [78]), await snapshot({ noNr: true })).status, "unknown");
   });
 
+  it("only calls a carrier drift when neither the original nor the submitted mask permits it", async () => {
+    const full = await snapshot();
+    const nsa = (old: number[] | "all", next: number[] | "all") => verifyLockState(lock({
+      mode: "band_lock", nrBands: [41], bandReadback: { lteBands: "all", nrBands: [41], nrNsaBands: old,
+        networkMode: "auto", unconfirmed: { nrNsaBands: next } },
+    }), full, undefined, false).status;
+    assert.equal(nsa([41], [78]), "unknown");
+    assert.equal(nsa([78], [41]), "unknown");
+    assert.equal(nsa([41], "all"), "unknown");
+    assert.equal(nsa("all", [41]), "unknown");
+    assert.equal(nsa([41], [28]), "drift");
+    const lte = (old: number[] | "all", next: number[]) => verifyLockState(lock({
+      mode: "band_lock", lteBands: next, bandReadback: { lteBands: old, nrBands: "all",
+        networkMode: "auto", unconfirmed: { lteBands: next } },
+    }), full, undefined, false).status;
+    assert.equal(lte("all", [28]), "unknown");
+    assert.equal(lte([1, 3, 7, 20], [28]), "unknown");
+    assert.equal(lte([8], [28]), "drift");
+  });
+
   it("takes the serving cell of a 5G SA connection as the NR cell it is, with no carrier list and no neighbour scan", async () => {
     const full = await snapshot();
     const nr = { band: 41, arfcn: 504990, pci: 211, cellId: null, tac: null, bandwidthMhz: null, rsrpDbm: -82, rsrqDb: -11, sinrDb: 20 };
@@ -116,6 +136,12 @@ describe("lockState reconciliation against what the router reports", () => {
     const rf = driverRfSnapshot({ mode: "SA", lte: null, nr, carriers: [] } as unknown as Parameters<typeof driverRfSnapshot>[0]);
     assert.deepEqual([rf.pccBand, rf.nrArfcnRaw, rf.caCarriers], ["N41", "504990", []]);
     const sa: GlobalTelemetrySnapshot = { ...full, rf };
+    for (const [chosen, wanted] of [[[41], "unknown"], [[28], "drift"]] as const) {
+      assert.equal(verifyLockState(lock({ mode: "band_lock", nrBands: [...chosen],
+        bandReadback: { lteBands: "all", nrBands: [78], nrNsaBands: "all", networkMode: null,
+          unconfirmed: { nrBands: [...chosen] } },
+      }), sa, undefined, false).status, wanted);
+    }
     const target = { rat: "NR", band: "N41", arfcn: 504990 } as const;
     assert.equal(isObservedCellTarget({ ...target, pci: 211 }, sa, null), true, "the serving cell");
     assert.equal(isObservedCellTarget(target, sa, null), true, "its frequency");

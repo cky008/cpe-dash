@@ -65,7 +65,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { type LockProgress, RollbackExpired, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -478,7 +478,8 @@ export class DriverRouterSession implements RouterSession {
       // If the second form fails we must still know which LTE setting the first one replaced.
       throw new CpeControlValidationError("The router's current LTE bands could not be read. A combined lock or an NR-only lock requires that reading. Nothing was written.");
     }
-    const lte = target.lte ?? before?.lteBands ?? "all";
+    const lte = target.lte ?? (before?.lteBands === "all" && before.explicitBands && before.bandForm?.lte.length
+      ? before.bandForm.lte : before?.lteBands ?? "all");
     const saved = savedBandSetting(target, before, !!previous.cellLock, grouped);
     const nrDisable = target.networkMode && this.#session.nrDisableForMode?.(target.networkMode);
     if (nrDisable != null && before?.modeParts?.nrDisable == null) {
@@ -487,7 +488,9 @@ export class DriverRouterSession implements RouterSession {
     const form = { lte, ...(before?.bandForm ? { bandForm: before.bandForm } : {}), ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode,
       ...(nrDisable == null ? {} : { nrDisable }) };
     const requested = grouped && before ? groupedBands(form, before.supportedNr, before.supportedNrNsa) : form;
-    const widening = (target.lte === null || target.lte === "all") && (target.nr === null || target.nr === "all") &&
+    const open = requestedReleases(requested);
+    const intent = { ...target, lte: open.lte ? "all" as const : target.lte, nr: open.nr ? "all" as const : target.nr };
+    const widening = (target.lte === null || open.lte) && (target.nr === null || open.nr) &&
       (target.networkMode === null || target.networkMode === "auto");
     if (!widening && ((pending && !saved && !previous.cellLock) ||
         (target.networkMode !== null && before?.networkMode == null && before?.supportedNrNsa !== undefined))) {
@@ -523,9 +526,9 @@ export class DriverRouterSession implements RouterSession {
       // subcommand still has the old restriction.
       const nrFree = !missing?.nrBands && !missing?.nrNsaBands && sameBands("all", left.nrBands, left.supportedNr) &&
         (left.nrNsaBands === undefined || sameBands("all", left.nrNsaBands, left.supportedNrNsa));
-      const nr = nrChanged && (target.nr !== "all" || nrFree) ? target.nr : null;
+      const nr = nrChanged && (!open.nr || nrFree) ? intent.nr : null;
       const guardedBands = bandRestrictions(pending, {
-        lte: lteChanged && !(missing?.lteBands && target.lte === "all") ? target.lte : null, nr, networkMode: mode,
+        lte: lteChanged && !(missing?.lteBands && open.lte) ? intent.lte : null, nr, networkMode: mode,
       }, true, before);
       if (stepChanged && (left.networkMode !== target.networkMode || left.modeParts?.nrDisable !== requested.nrDisable)) {
         guardedBands.networkMode = true;
@@ -577,15 +580,16 @@ export class DriverRouterSession implements RouterSession {
       const state = { ...previous, updatedAtIso: new Date().toISOString(),
         ...(previous.bandReadback ? { bandReadback: { ...previous.bandReadback } } : {}) };
       completeBandReadback(write.check, state, previous, before, requested, !!pending);
-      return { state, guardedBands: pending, releasedBands, experimental: true, saved: null };
+      return { state, guardedBands: pending, releasedBands, experimental: true, saved: null, widensOnly: true };
     }
     // A user may tick every supported band instead of choosing automatic.
     // Only the confirmed complete groups retire a previous restriction.
     const read = matched ? configuredBands(write.check).bandReadback : undefined;
+    const actual = read?.bandForm ? requestedReleases({ ...requested, bandForm: read.bandForm }) : open;
     const confirmed: DriverBandLockRequest = {
       ...target,
-      lte: target.lte && read?.bandForm && read.lteBands === "all" ? "all" : target.lte,
-      nr: target.nr && read?.bandForm && read.nrBands === "all" && read.nrNsaBands === "all" ? "all" : target.nr,
+      lte: actual.lte ? "all" : target.lte,
+      nr: actual.nr ? "all" : target.nr,
     };
     const guardedBands = bandRestrictions(pending, confirmed, matched, before, requested);
     const relaxed = !Object.keys(guardedBands).length;
@@ -1013,19 +1017,24 @@ async function redial(session: DriverSession, check: WriteCheck, wait: DriverWai
  */
 function savedBandSetting(target: DriverBandLockRequest, before: DriverLockState | null, partial = false, grouped = false): SavedBandSetting | null {
   if (!before?.lteBands || (!grouped && !before.lteBands.length)) return null;
-  const mask = (bands: number[] | "all") => bands === "all" ? "all" : bandsToHex(bands, { zero: "0" });
-  if (before.lteBands === "all" && !partial && before.supportedNrNsa === undefined &&
+  // Only an actual automatic setting may expand with the capability
+  // table. If firmware returned a list, restore that list verbatim.
+  const mask = (bands: number[] | "all", offered?: number[]) => {
+    const chosen = bands === "all" && before.explicitBands && offered?.length ? offered : bands;
+    return chosen === "all" ? "all" : bandsToHex(chosen, { zero: "0" });
+  };
+  if (before.lteBands === "all" && !before.explicitBands && !partial && before.supportedNrNsa === undefined &&
       !Array.isArray(before.nrBands) && !Array.isArray(before.nrNsaBands) &&
       (!before.networkMode || before.networkMode === "auto") && target.networkMode === null) return null;
-  const saved: SavedBandSetting = { lteMask: mask(before.lteBands) };
+  const saved: SavedBandSetting = { lteMask: mask(before.lteBands, before.bandForm?.lte) };
   if (target.nr !== null && !(target.nr === "all" && before.lteOnlyBands)) {
     const nr = before.nrBands;
     if (nr === null || (!grouped && !nr.length)) return null;
-    saved.nrMask = mask(nr);
+    saved.nrMask = mask(nr, before.bandForm?.nrSa);
     if (before.supportedNrNsa !== undefined) {
       const nsa = before.nrNsaBands;
       if (!nsa || (!grouped && !nsa.length)) return null;
-      saved.nrNsaMask = mask(nsa);
+      saved.nrNsaMask = mask(nsa, before.bandForm?.nrNsa);
     }
   }
   if (target.networkMode !== null) {

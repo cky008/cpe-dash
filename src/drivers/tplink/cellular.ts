@@ -198,6 +198,7 @@ export function nxLockState(search: Record<string, string> | null, lteCell: Reco
   };
   return {
     ...(options ? { bandForm: options } : {}),
+    ...(readable ? { explicitBands: true as const } : {}),
     ...(!hasNr && supported?.lte.length && (mode === 1 || readable) ? { lteOnlyBands: true as const } : {}),
     ...(search && (!options || (mode !== 1 && !readable)) ? { missingBandCapabilities: true as const } : {}),
     lteBands: bandsOf(selected?.lte ?? null, supported?.lte ?? null),

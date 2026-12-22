@@ -673,7 +673,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       nrCell,
       networkMode,
       modeParts: { preference: preference === "wcdma" ? null : preference, nrDisable },
-      ...(caps ? { bandForm: caps.form } : { missingBandCapabilities: true as const }),
+      ...(caps ? { bandForm: caps.form, explicitBands: true as const } : { missingBandCapabilities: true as const }),
       supportedLte: listToBands(lteCaps ?? null),
       supportedNr: listToBands(nrCaps ?? null),
       nrNsaBands,

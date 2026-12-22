@@ -72,6 +72,10 @@ export interface DriverLockState {
   lteOnlyBands?: true;
   /** Canonical options for a combined form where a full selection means automatic. */
   bandForm?: DriverBandForm;
+  /** "all" on this reading represents an explicit selection of the listed bands. */
+  explicitBands?: true;
+  /** Factory lists named by a shared reset. NSA may only be read back. */
+  resetDefaults?: DriverBandForm;
   /** A shared reset can return a full list instead of the usual unlocked sentinel. */
   expandedReset?: true;
   /** A reported list without the table needed to interpret it safely. */
