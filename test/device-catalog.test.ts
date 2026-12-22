@@ -306,7 +306,7 @@ describe("the supported devices guide page", () => {
     assert.equal(findCatalogModel("zte-goform", "ZLT M30S")?.model, "ZLT M30S");
     // The legend: four marks and the empty cell, nothing more than the table needs
     const legend = zh.split("\n<a id=")[0] ?? "";
-    for (const mark of ["**✓ 已验证**", "**? 等待回报**", "**△ 部分支持或有条件**", "**— 不支持**", "空白：烽燧还没有做"]) assert.ok(legend.includes(mark), mark);
+    for (const mark of ["**✓ 已验证**", "**? 等待回报**", "**△ 部分支持或有条件**", "**— 不支持**", "空白：烽燧还没有做，或者在这个型号上尚未开放写入"]) assert.ok(legend.includes(mark), mark);
     assert.ok(legend.includes("路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用"), legend);
     // A cell whose parts differ shows both marks, and the legend then says how to read them
     assert.equal(marksOf(zh, "openwrt", "Quectel RM520N-GL")?.[3], "?/△");
@@ -425,7 +425,7 @@ describe("the row of the router the console shows", () => {
     const h168 = deviceSupportRow("huawei", "H168-383");
     assert.deepEqual(h168.modules.map((m) => m.mark), rows(supportedDevicesSection("en"), "huawei")[0]?.slice(2, -1), "the console's row is the table's");
     // Its notes: the battery it does not have, and the data settings it has in part
-    assert.deepEqual(h168.notes.map((n) => n.en), ["Access control: Wi-Fi lists and time rules only; FengSui does not do internet blocking here yet", "Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
+    assert.deepEqual(h168.notes.map((n) => n.en), ["Access control: Wi-Fi lists and time rules only; internet blocking not open on this model yet", "Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
   });
 
   it("gives a model the list lacks its brand's defaults and its brand's section", () => {

@@ -72,7 +72,8 @@ describe("nradio: both antennas, and a lock on a channel alone", () => {
     assert.deepEqual([state.antenna, check.readback], ["3", "match"]);
     const fx = daemonOn("nradio", mock.fetchImpl, NRADIO_URL, NRADIO_PASSWORD, "root");
     try {
-      assert.deepEqual(await fx.core.controls.setAntennaMode("hybrid"), { mode: "hybrid", rawCode: 3 });
+      const hybrid = await fx.core.controls.setAntennaMode("hybrid");
+      assert.deepEqual([hybrid.mode, hybrid.rawCode, hybrid.writes[0]?.state], ["hybrid", 3, "confirmed"]);
       await assert.rejects(fx.core.controls.setAntennaMode("both" as never), CpeControlValidationError);
     } finally {
       await fx.cleanup();

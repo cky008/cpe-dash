@@ -4,6 +4,7 @@ import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./
 import { latestUptime, recoverDay } from "./history-recovery.ts";
 import { maskDeviceName } from "./privacy-mask.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
+import { type CurveSource, type ReportDate, type YearTrend, buildTrend } from "./year-trend.ts";
 import { yearUsage } from "./year-usage.ts";
 
 interface YearInput {
@@ -17,6 +18,8 @@ interface YearInput {
   /** Birth time of the local data directory, when the file system reports one. */
   since: number | null;
   current: GlobalTelemetrySnapshot | null;
+  /** The curve can be older than the calendar statistics: releases before them kept only this. */
+  curve?: CurveSource;
 }
 
 function byDate<T extends HistoryPeriod>(days: T[]) {
@@ -160,7 +163,7 @@ const recorded = (d: HistoryDay, key: HistoryCategory) => d[key] || (key === "tr
 
 /** Build once, only from observed periods and the switches in force now. No router requests,
  * no extrapolation and no references back into a journal still being updated by the poller. */
-export function buildYearReport({ days, hours, now, generatedAtMs = now, since, policy, current }: YearInput) {
+export function buildYearReport({ days, hours, now, generatedAtMs = now, since, policy, current, curve }: YearInput) {
   const date = new Date(now);
   const year = date.getFullYear();
   const fromMs = new Date(year, 0, 1).getTime();
@@ -171,6 +174,8 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
   const inRange = (r: HistoryPeriod) => r.date.startsWith(`${year}-`) && r.date <= end && r.last <= generatedAtMs;
   const asc = (a: HistoryPeriod, b: HistoryPeriod) => a.first - b.first;
   const retained = days;
+  // Every period the statistics measured, whichever date or year it was counted under.
+  const observed: HistoryDay[] = [...days, ...hours];
   days = days.filter(inRange);
   hours = hours.filter(inRange).sort(asc);
   // Hourly history can outlive daily history. A day already measured by
@@ -225,11 +230,18 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
       if (firstDay === null || first < firstDay) firstDay = first;
     }
   }
+  const dates: ReportDate[] = [...byDate(days)].map(([label, group]) => ({
+    date: label, usage: enabled.traffic && group.some(d => d.traffic && d.traffic.bytes !== null),
+    statistics: HISTORY_CATEGORIES.filter(key => enabled[key] && group.some(d => recorded(d, key))),
+  })).filter(d => d.statistics.length > 0).sort((a, b) => a.date.localeCompare(b.date));
+  const trend: YearTrend | null | undefined = curve && buildTrend({ curve, days, observed, enabled, fromMs, throughMs: now, generatedAtMs });
   if (since !== null && (!Number.isFinite(since) || since <= 0 || since > now)) since = null;
   if (current && (current.capturedAtMs < fromMs || current.capturedAtMs > now)) current = null;
   const { router, limited } = coverage.router ? health(days) : { router: null, limited: false };
   return {
     year, fromMs, generatedAtMs, ...(generatedAtMs === now ? {} : { throughMs: now }), through: end, firstDay, enabled, coverage,
+    // Absent from a copy saved before the report could read the curve.
+    ...(trend === undefined ? {} : { trend, dates }),
     truncated: limited || days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
     traffic: enabled.traffic ? yearUsage(days, hours, date.getMonth() + 1, generatedAtMs, current, enabled.signal) : null,
     signal: coverage.signal ? signal(days) : null,

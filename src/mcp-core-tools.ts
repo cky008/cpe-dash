@@ -10,6 +10,7 @@ import { MCP_TOOLS, type ToolHandlers, providerOperation, runTool, toolDefinitio
 import { telemetryForOutput, topologyForOutput } from "./redact.ts";
 import type { SchedulerStatusSnapshot } from "./scheduler.ts";
 import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
+import { BUILD_INFO } from "./version.ts";
 
 /**
  * What a read tool gives: the cached snapshot, or the router read now (`always`; `ifEmpty`: only
@@ -137,7 +138,7 @@ export class CoreMcpTools implements McpToolProvider {
       if (probeLive ?? false) {
         liveStateLogin = await this.core.scheduler.probeLoginState();
       }
-      return { ok: true, status: this.core.scheduler.getStatus(), selfHeal: this.#selfHealStatus(), liveStateLogin };
+      return { ok: true, status: this.core.scheduler.getStatus(), selfHeal: this.#selfHealStatus(), liveStateLogin, build: BUILD_INFO };
     },
     topology: async ({ refresh }) => {
       const { monitor } = this.core;

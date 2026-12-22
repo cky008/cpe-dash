@@ -27,6 +27,7 @@ import type {
 import type { BehaviourReport } from "./behaviour-settings.ts";
 import type { TokenPermission } from "./console-policy.ts";
 import type { RouterFamily } from "./router-family.ts";
+import type { BuildInfo } from "./version.ts";
 import type {
   AntennaModeName,
   FirewallSwitchState,
@@ -68,6 +69,8 @@ import type { AgentTestPlan, AgentTestSetting, AgentTestStatus, AgentTestTokenCh
 import type { ConnectionPauseStatus } from "./connection-pause.ts";
 import type { AvoidanceBroadcastPayload, ConnectionTestResult, ControlAppliedEvent, SchedulerStatusSnapshot } from "./scheduler.ts";
 import type { SelfHealStatus } from "./self-heal-status.ts";
+import type { RedialStatus, SettingWrite } from "./write-effect.ts";
+export type { RedialStatus, SettingWrite } from "./write-effect.ts";
 import type { VcardImportSummary } from "./sms/contacts.ts";
 import type { ForwardingStatus } from "./sms/forwarding.ts";
 export type { ForwardingChange, ForwardingStatus } from "./sms/forwarding.ts";
@@ -284,6 +287,8 @@ export interface HealthResponse {
    * A router that is offline, paused or not set up keeps the daemon healthy: only a stuck queue does not.
    */
   busySec: number | null;
+  /** Which build this is: the commit and when it was built (left out by a daemon from before v1.12.0). */
+  build?: BuildInfo;
 }
 
 export interface LocaleCatalogResponse {
@@ -609,8 +614,11 @@ export interface RebootResponse {
 
 export interface ReconnectResponse {
   ok: true;
+  /** The router took the command; it does not say that the connection went down (see `redial`). */
   reconnecting: true;
   requestedAtIso: string;
+  /** What the polls have seen of it: at first nothing. It goes on in the telemetry's `redial`. */
+  redial?: RedialStatus;
 }
 
 export interface SecurityControlResponse {
@@ -620,17 +628,21 @@ export interface SecurityControlResponse {
 
 export interface Wifi7ControlResponse {
   ok: true;
-  wifi7: { mloEnable: boolean; dbhoEnable: boolean };
+  /** What was asked for. `writes`: whether a reading has confirmed it (as in the settings' `writes`). */
+  wifi7: { mloEnable: boolean; dbhoEnable: boolean; writes: SettingWrite[] };
 }
 
 export interface AntennaControlResponse {
   ok: true;
-  antenna: { mode: AntennaModeName; rawCode: number };
+  /** What was asked for, and whether a reading has confirmed it (`writes`). */
+  antenna: { mode: AntennaModeName; rawCode: number; writes: SettingWrite[] };
 }
 
 export interface MobileDataControlResponse {
   ok: true;
+  /** What was asked for; `writes` says whether a reading has confirmed it. */
   mobileDataEnabled: boolean;
+  writes: SettingWrite[];
 }
 
 // ── Cellular settings (`src/cellular.ts`): one read, and the writes under `/api/control/` ──
@@ -650,7 +662,9 @@ interface WithCellular {
 
 export interface NetworkModeControlResponse extends WithCellular {
   ok: true;
+  /** What was asked for; `readback`: what the write's own session read of it. */
   networkMode: NetworkMode;
+  readback: ReadbackOutcome;
 }
 
 /** What a scan found. The names are the operators' own text. */
@@ -661,7 +675,9 @@ export interface OperatorScanResponse {
 
 export interface OperatorControlResponse extends WithCellular {
   ok: true;
+  /** What was asked for; `readback`: what the write's own session read of it. */
   operator: OperatorSelection;
+  readback: ReadbackOutcome;
 }
 
 export interface SimSlotControlResponse extends WithCellular {
@@ -681,7 +697,9 @@ export interface AirplaneModeControlResponse {
 
 export interface RoamingControlResponse {
   ok: true;
+  /** The switch as read back, or what was asked for where it could not be (`write.state` is then `unread`). */
   dataRoaming: boolean;
+  write: SettingWrite<"dataRoaming">;
 }
 
 export interface ApnControlResponse extends WithCellular {

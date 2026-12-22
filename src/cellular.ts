@@ -337,6 +337,11 @@ export interface CellularSettingsSnapshot {
   dataLimit: { enabled: boolean | null; bytes: number | null; alertPercent: number | null } | null;
   /** The data roaming switch as this read saw it, where the 5 s poll does not carry it (`null`: not read here). */
   dataRoaming: boolean | null;
+  /**
+   * When a part was read again on its own, by the write that changed it (left out: every part is as old
+   * as `capturedAtMs`, which only a read of all of them moves).
+   */
+  readAtMs?: { dataRoaming?: number };
 }
 
 // ── A change that can cut the WAN ────────────────────────────────────────────

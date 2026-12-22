@@ -176,6 +176,7 @@ export interface ApiErrorEnvelope {
   - `version`：当前为 "1.11.7"
   - `ok`：路由器队列被同一个任务占住超过 `SCHEDULER_STUCK_AFTER_MS`（10 分钟）时为 `false`，状态码 `503`；其余时候 `true`、`200`。路由器离线、暂停或未设置都不算
   - `busySec`：队列里正在跑的任务已运行的秒数（`MutexSessionScheduler.busyForMs()`），空闲时为 `null`
+  - `build?`：`{ commit: string | null, builtAtIso: string | null }`，正在运行的是哪次构建。`commit` 是提交号的前 9 位，`builtAtIso` 是镜像构建时间（UTC，精确到秒）。镜像里的 `/app/build.json` 记着完整的提交号，由 Dockerfile 的 `BUILD_COMMIT` 写入。从源码直接运行、或构建时没带这个参数的，对应的值是 `null`。MCP `get_cpe_session_status` 和设备报告给出同样的字段
 
 #### `POST /api/setup/login`（免鉴权，仅限尚无控制台密码时）与 `POST /api/auth/reset`（免鉴权，重置码）
 ```ts
@@ -274,7 +275,7 @@ export interface AuthLoginRequest {
   - `mode`：paused：有人暂停了连接路由器（`POST /api/session/pause`），到 `pause.untilIso` 之前不开会话、不发请求（次于 circuit_tripped 与 standby_peer）
   - `device`：写闸门所依据的路由器型号与写权限（见 2.10）
   - `pause`：`{ active, sinceIso, untilIso, blocked }`；没有暂停时 `blocked` 说明现在能不能暂停（`{ reason: "watch", untilIso }`：还有改动在看守期内；`{ reason: "write", untilIso: null }`：一项写入正在它的会话里）
-- **`PersistedLockState`**：「烽燧」最近一次成功下发的锁定配置（本地加密持久化）。H168-383 不支持 GET /api/net/lock-freq， 因此本字段不会因官方后台的修改而自动更新；它与路由器实际状态的对账结果见 LockVerification。 锁频段只给出一个制式时，另一制式保持原有锁定：LTE 掩码只经 net-mode 写入（lteBands），NR 频段与锁小区只经 lock-freq 写入（nrBands），未写入的部分不变；只给 lteBands 时已有的锁小区继续生效（mode 仍为 cell_lock）。
+- **`PersistedLockState`**：「烽燧」最近一次成功下发的锁定配置（本地加密持久化）。H168-383 不支持 GET /api/net/lock-freq， 因此本字段不会因官方后台的修改而自动更新；它与路由器实际状态的对账结果见 LockVerification。 锁频段只给出一个制式时，另一制式保持原有锁定：LTE 掩码只经 net-mode 写入（lteBands），NR 频段与锁小区只经 lock-freq 写入（nrBands），未写入的部分不变。例外：H168-383 上锁 5G 频段（nrBands）会同时清掉 4G 的频点和小区锁，但不动 net-mode 里的 4G 频段；锁 5G 小区也一样。只给 lteBands 时已有的锁小区继续生效（mode 仍为 cell_lock）。
   - `cellLock.pci`：null = 锁频点 (lock_mode=1)
 - **`GlobalTelemetrySnapshot`**
   - `unavailable`：只出现在未验证型号的快照里（见 2.10）：这一轮路由器回了错误码的部分，其字段没有数据（0 或空），界面显示为「此型号不可用」
@@ -320,11 +321,12 @@ export interface AuthLoginRequest {
     - 其他品牌的路由器没有自己的运行时间时，`unavailable` 含 `"uptime"`，`device.uptimeSec` 只是连接时长，控制台显示「—」
   - `sms`：短信计数：本进程持有短信存储时捎带在遥测会话内（GET /api/sms/sms-count）；否则为 null
   - `sms`：SmsCounters 见 2.5 节
+  - `redial?`：最近一次被路由器受理的重拨（`RedialStatus`，[`src/write-effect.ts`](../../src/write-effect.ts)），保留 15 分钟。`source` 是 `request` 或 `self_heal`。`interruption`（有没有看到断线）、`newSession`（路由器的连接计时有没有重新开始）和 `recoveredAtMs`（第一次看到恢复联网）分开记。`effect`：`watching` 还在看；`observed` 看到了断线或新的连接；`unconfirmed` 在 120 秒里都没看到，`reason` 是 `still_connected`、`no_sample`、`no_evidence` 或 `other_change`。`unconfirmed` 不等于重拨失败。这些只从平时的轮询里判断，不为它多读一次
 - **`AlertEventRecord`**
   - `id`：UUID
 - **`LockVerification`**：GET /api/telemetry；lockState 与最新遥测的对账（Phase 2.5）。LTE 频段掩码来自 GET /api/net/net-mode，是唯一能读回的锁定设置； NR 锁频段与锁小区只能对照实际服务的载波（主小区、载波聚合分量、辅小区）判断。
   - `status`：consistent：路由器与已下发的锁定一致；drift：不一致（官方后台改过、调制解调器放弃了锁定或锁定未生效）；
-  - `status`：settling：不一致但距下发不足 90s（可能仍在重新附着）；unknown：尚无遥测，或没有观测能判定某个已锁定的部分（如 NR 空闲）
+  - `status`：settling：不一致但距下发不足 90s（可能仍在重新附着）；unknown：尚无遥测，或没有观测能判定某个已锁定的部分（如 NR 空闲，或锁 4G 小区之前留下的 5G 频段锁，路由器不让读它是否还有效）
   - `checkedAtIso`：所核对遥测快照的 capturedAtIso
   - `routerLteBands`：路由器实际启用的 LTE 频段（解锁时为 14 个全频段）
   - `issues`：英文，每个不一致一条
@@ -346,6 +348,9 @@ export interface AuthLoginRequest {
   - `reconnect.maxPer24h`：上限（4）
   - `reconnect.nextAllowedAtIso`：在此之前不会重拨（退避间隔或 24 小时 4 次的上限）；null = 没有等待
   - `reconnect.wanDownSinceIso`：正在计时的断网；null = WAN 在线或尚未看到断开
+  - `settings?`：`{ watching, ended }`，改 SIM 卡槽、网络制式、运营商选择或接入点之后的观察，不受上面两项开关影响。两边都空时不返回。只在内存里，重启后 `ended` 从空开始
+    - `watching[]`：`{ kind, changedAtIso, deadlineIso, wanUpSinceIso, restorable }`。`kind` 是 `sim_slot`、`network_mode`、`operator` 或 `apn`。`restorable: false` 表示没读到原来的值，断网时只提醒
+    - `ended[]`：每种设置最近一次的结果 `{ kind, changedAtIso, endedAtIso, outcome, unconfirmed? }`。`outcome`：`kept` 改后连续在线 2 分钟；`restored` 路由器收下了改回的请求；`failed` 改回没有完成；`no_previous` 没有原值可改回；`no_status` 路由器不报告是否联网；`stopped` 观察停止，没有结论。`unconfirmed: true` 只和 `restored` 一起出现：回读没有显示原来的值
 
 源码里没有同名定义、只在本文里写明的类型：
 
@@ -386,7 +391,7 @@ export type AlertCode =
   | "CONNECTION_PAUSED"        // info：有人暂停了连接路由器（`POST /api/session/pause`），消息里写着暂停多少分钟；结束时不另发告警（SSE `session:pause` 会推送）
   | "LOCK_ROLLED_BACK"         // warning：锁定观察期结束后确认仍断网，已恢复原频段或解除观察中的锁定（控制事件 action = "auto_unlock_rf_locks"）
   | "LOCK_ROLLBACK_FAILED"     // critical：自动解锁没有完成（熔断、另一守护进程领先、连续 3 次失败，或到期后 1 小时仍被真人登录挡住）
-  | "SETTING_ROLLED_BACK"      // warning：更改 SIM 卡槽、网络制式、运营商选择或接入点（APN）后 3 分钟 WAN 仍断开，已自动改回写入前读到的值（action = "auto_restore_sim_slot" 等，见 2.13）；任何型号、任何入口都一样，不受自愈开关影响
+  | "SETTING_ROLLED_BACK"      // warning：更改 SIM 卡槽、网络制式、运营商选择或接入点（APN）后 3 分钟 WAN 仍断开，已自动改回写入前读到的值；也可能只是提交了改回，还没核对到，消息里会写明（action = "auto_restore_sim_slot" 等，见 2.13）；任何型号、任何入口都一样，不受自愈开关影响
   | "SETTING_ROLLBACK_FAILED"  // critical：上面的自动改回没有完成（闸门拒绝、熔断、另一守护进程领先、连续 3 次失败，或到期后 1 小时仍没改成）
   | "SETTING_NOT_ROLLED_BACK"  // warning：更改后 3 分钟 WAN 仍断开，但烽燧在写入前没有读到原来的值，不能自动改回，什么都没写
   | "ROLLBACK_WATCH_ENDED"     // warning：还有改动在看守期内（锁定，或上面四项设置），路由器连接换成了另一台（保存了另一个地址或品牌的连接，或同一地址上的路由器报出了另一个型号）：看守结束，什么都不写。要改回的值是在之前那台上读到的，不能写给现在这台
@@ -394,7 +399,7 @@ export type AlertCode =
   | "WAN_RECONNECT_EXHAUSTED"  // critical：24 小时内 4 次自动重拨已用完，WAN 仍断开（从不自动重启）
   | "SELF_HEAL_READ_ONLY"      // warning：路由器是未验证的型号，闸门拒绝了自愈要做的写入（烽燧在这个型号上没有它的实现，或用户把它关闭了，见 2.10 / 2.11）：自愈本会解除锁定或重拨但没有写入；每次锁定、每次断网各一次，不计入重拨次数
   | "MODEL_UNVERIFIED"         // warning：路由器型号不在验证清单上：烽燧在这个型号上实现了的写操作默认可用（没有在真机上验证过，只发一次、写后回读），可在「设置 → 设备」逐项关闭（见 2.11）；每个型号一次（持久化），指向「设置 → 设备」与兼容性报告
-  | "WRITE_READBACK_MISMATCH"  // warning：未验证型号上的实验性写入回读与写入不一致（重启、重拨为之后的轮询显示没有重启 / 重新连接）；消息只有写操作名、型号与原因，不含写入的取值（见 2.11）
+  | "WRITE_READBACK_MISMATCH"  // warning：未验证型号上的实验性写入，或已验证型号上的蜂窝设置写入，回读与写入不一致（重启、重拨为之后的轮询显示没有重启 / 重新连接）；消息只有写操作名、型号与原因，不含写入的取值（见 2.11）
   | "FIRMWARE_UNVERIFIED"      // warning：已验证型号的固件版本（含补丁号）不在 src/firmware.ts 的 VERIFIED_FIRMWARE 中；每个版本一次（持久化），不阻止写操作；Telegram 推送另附一条核对提示词
   | "AGENT_TEST_STILL_ON"      // warning：一键开始的 AI 智能体测试打开的设置还开着（见 2.12）：智能体最后一次测试调用（或开始）3 小时后提醒，之后每天一次；测试覆盖的写入全部回读一致、主人看过提醒（控制台告警列表显示了它，或在 Telegram 点「知道了」）或测试结束后不再提醒。消息列出还开着的设置（型号、设置、令牌名称与权限），不含任何值
   | "DATA_QUARANTINED"         // critical：启动时有加密数据文件无法用当前密钥解密，已改名为 *.unreadable-<时间戳> 隔离（消息只列文件名）
@@ -421,7 +426,19 @@ export type AlertCode =
 
 以上默认返回 `detail: "full"`。加 `&date=YYYY-MM-DD` 可将逐日列表限制为当天的小时明细（`detail: "day"`）。同时指定年份和副本、无效或超出范围的日期、未来年份、已删除的副本和额外参数返回 400。所有查询都只读取本地数据。
 
-`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。详见 [YearReport](../../src/year-report.ts)。
+`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。
+
+两个可选字段说明哪些日期只留下了曲线。较早保存的副本没有它们，这时不能判断那些日期，也不会补进旧副本。
+
+- `dates?`：有统计的日期，每项 `{ date, statistics, usage }`。`statistics` 列出当天有统计的类别，`usage` 表示当天量到了用量。加 `date` 时只留那一天。
+- `trend?`：只留下曲线的部分（速率、信号、温度），没有用量、在线时长、设备和事件，也不能从速率推算用量。没有这样的时段时为 `null`。
+  - `firstDay`、`lastDay`；`metrics` 只算曲线，`combined` 把曲线和统计按样本数合在一起。
+  - 指标的名字是 `downloadBps`、`uploadBps`、`lteRsrpDbm`、`lteSinrDb`、`nrRsrpDbm`、`nrSinrDb`、`temperatureCelsius`。每个值是 `{ sum, count, min, max, minWhen, maxWhen }`，平均值是 `sum / count`。
+  - `minWhen` 和 `maxWhen` 是 `{ at }`，或者只知道在哪个时段时的 `{ from, to }`（不含 `to`）。
+  - `days[]`：`{ date, through?, shared?, fromMs, toMs, hours, metrics }`。`through` 表示旧记录跨过零点又切不开，数值属于这两天合计。`hours` 是有样本的小时数，不是在线时长；只剩每日一格时为 `null`。
+  - `shared: true` 表示统计在这一格中间才开始，又切不开。数值里含统计已经算过的读数，只能给那一天看，不要加到别处。`metrics` 和 `combined` 不含它。
+
+详见 [YearReport](../../src/year-report.ts)。
 
 #### `GET /api/timeseries`（多尺度环形时序查询：支持 `1h` / `6h` / `12h` / `24h` / `7d` / `30d` / `1y` / `custom`）
 - **Query 参数**（整数参数必须是严格十进制整数字符串，否则返回 `400 BAD_PAYLOAD`）：
@@ -455,7 +472,7 @@ export type AlertCode =
 
 #### `GET /api/topology` & `POST /api/topology/refresh`
 
-能唯一识别且可改名的设备有 `nickname: { revision, canRestore, mode?, routerName?, needsBinding?, unboundName? }`。省略 `mode` 表示优先写路由器，`local` 表示只改烽燧中的昵称，`conflict` 需要机主在两个名称之间作出选择。一般冲突时 `displayName` 是本地昵称，`routerName` 是路由器当前的名称。脱敏输出遮挡前者并移除后者。如果 `nickname.needsBinding` 为 `true`，设备刚补报路由器标识。此时 `displayName` 仍为当前设备名，旧昵称放在 `nickname.unboundName` 中，脱敏输出保留标志并移除旧昵称。核对路由器与设备后再让机主决定是否沿用。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。有本地昵称时，设备行的 `routerDisplayName` 保留路由器给出的显示名，脱敏输出时同样隐藏。冲突时，如果路由器名称包含已脱敏的内容，`nickname` 会带 `routerNameMasked: true` 并省略 `routerName`，应先在路由器管理页核对。路由器已确认改名、但磁盘暂时无法清除本地副本时，回复中 `verified` 和 `cleanupPending` 均为 `true`。重新读取设备列表即可核对，不要再提交一次写入。
+能唯一识别且可改名的设备有 `nickname: { revision, canRestore, mode?, reason?, routerName?, needsBinding?, unboundName? }`。省略 `mode` 表示优先写路由器，`local` 表示只改烽燧中的昵称。这时 `reason` 说明为什么写不进路由器：`not_open` 这个型号还没开放，`not_implemented` 烽燧还没有实现，`unsupported` 路由器不支持，`insufficient` 这次读到的不够辨认。`conflict` 需要机主在两个名称之间作出选择。一般冲突时 `displayName` 是本地昵称，`routerName` 是路由器当前的名称。脱敏输出遮挡前者并移除后者。如果 `nickname.needsBinding` 为 `true`，设备刚补报路由器标识。此时 `displayName` 仍为当前设备名，旧昵称放在 `nickname.unboundName` 中，脱敏输出保留标志并移除旧昵称。核对路由器与设备后再让机主决定是否沿用。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。有本地昵称时，设备行的 `routerDisplayName` 保留路由器给出的显示名，脱敏输出时同样隐藏。冲突时，如果路由器名称包含已脱敏的内容，`nickname` 会带 `routerNameMasked: true` 并省略 `routerName`，应先在路由器管理页核对。路由器已确认改名、但磁盘暂时无法清除本地副本时，回复中 `verified` 和 `cleanupPending` 均为 `true`。重新读取设备列表即可核对，不要再提交一次写入。
 后台在服务启动时及此后每 `NEIGHBOR_SCAN_INTERVAL_MS`（默认 `60s`）刷新一次。
 
 > **XSS 安全提醒**：终端 `displayName` 源自局域网客户端不可信 DHCP/mDNS 广播，Phase 3 前端渲染时**必须**使用纯文本节点（`textContent` 或自动转义绑定），严禁使用 `innerHTML`！
@@ -476,12 +493,17 @@ export type AlertCode =
 - **`TopologyEndpointResponse`**：GET 与 POST 响应结构相同
 
 #### `GET /api/settings` & `POST /api/settings/refresh`
-路由器配置**没有后台定时刷新**，且读取为**全有或全无**：9 个接口中任一读取失败或缺少字段，刷新即返回 `502`，缓存快照保持不变（不会报告猜测的开关状态）。缓存只会在以下时机更新：`POST /api/settings/refresh`、MCP `get_router_settings`（缓存为空或 `refresh: true`）、安全开关写入后的回读刷新；Wi-Fi 7 / 天线 / 移动数据写入成功后，服务端直接用写入值修补缓存快照（见 2.4 节）。
+路由器配置**没有后台定时刷新**，且读取为**全有或全无**：9 个接口中任一读取失败或缺少字段，刷新即返回 `502`，缓存快照保持不变（不会报告猜测的开关状态）。缓存只会在以下时机更新：`POST /api/settings/refresh`、MCP `get_router_settings`（缓存为空或 `refresh: true`）、安全开关写入后的回读刷新，以及 Wi-Fi 7 / 天线 / 移动数据写入时在同一会话里读到的值（见 2.4 节）。路由器收下写入不会改动缓存里的值。
 
 类型定义以源码为准：[`RouterSettingsSnapshot`](../../src/cpe-domain.ts) · [`SettingsEndpointResponse`](../../src/api-contract.ts) · [`SettingsRefreshResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
 - **`RouterSettingsSnapshot`**
-  - `capturedAtIso`：最近一次完整读取时间（写入修补不会更新该时间）
+  - `capturedAtIso`：最近一次完整读取时间（写入时的回读不会更新该时间）
+  - `writes?`：最近被受理的写入，每项设置一条（`SettingWrite`，[`src/write-effect.ts`](../../src/write-effect.ts)）：`{ setting, requested, before, acceptedAtIso, acceptedAtMs, state, observed, observedAtMs, missedRead?, otherSession? }`。快照的其他字段始终是从路由器读到的值，要求写成什么只在这里
+    - `setting`：`mloEnable`、`dbhoEnable`、`antennaMode` 或 `mobileDataEnabled`
+    - `state`：`unread` 还没有读数；`confirmed` 最近读到的是新值；`unchanged` 还是原来的值，原因不明；`differs` 是别的值；`changed_later` 生效过，后来又变了
+    - `missedRead`：最近一次想读却没读到，`failed` 或 `skipped`；`otherSession: true`：写入和第一次读取之间有别人登录过路由器
+    - 已有结论的记录在写入 15 分钟后移除，`unread` 的一直等到有读数
   - `dmzIpAddress`：局域网地址，始终原样输出（v1.0.1 起不再映射）
   - `antenna.rawCode`："0" | "1" | "2"（注意：POST /api/control/antenna 响应中为 number）
 - **`SettingsEndpointResponse`**：GET /api/settings
@@ -509,20 +531,20 @@ export type AlertCode =
 | `POST /api/control/cell-lock` | `{ rat: "LTE" \| "NR"; band: string \| number; arfcn: number; pci?: number \| null; more?: Array<{ band; arfcn; pci }> }` *(`pci` 省略或为 `null` 时锁频点 `lock_mode=1`；否则须为整数（LTE `0..503`，NR `0..1007`），锁小区 `lock_mode=2`；非数字或越界的 `pci` 返回 `400`。`more`：同一种网络的其他候选小区（最多 9 个，各带 PCI，第一个也必须带），只有能一次锁多个小区的路由器（品牌事实 `multiCellLock`：OpenWrt 移远 4G、烽火 LG6151M）接受，其他路由器在排队前返回 `400`；锁定状态的 `cellLock.more` 记下这些小区)* | `{ ok: true, lockState: PersistedLockState }` |
 | `POST /api/control/unlock` | `{ confirm: true }` | `{ ok: true, lockState: PersistedLockState }` |
 | `POST /api/control/reboot` | `{ confirm: true }` *(缺失或为 `false` 立即返回 `400 VALIDATION_ERROR`)* | `{ ok: true, rebooting: true, requestedAtIso: string }` |
-| `POST /api/control/reconnect` | `{ confirm: true }` *(快速重拨蜂窝 PDN，无需重启路由器；缺失或为 `false` 返回 `400`)* | `{ ok: true, reconnecting: true, requestedAtIso: string }` |
+| `POST /api/control/reconnect` | `{ confirm: true }` *(快速重拨蜂窝 PDN，无需重启路由器；缺失或为 `false` 返回 `400`)* | `{ ok: true, reconnecting: true, requestedAtIso: string, redial?: RedialStatus }`。只说明路由器收下了指令，效果看之后遥测里的 `redial`（2.2 节） |
 | `POST /api/control/port-forwarding` | `{ revision, rules, confirm: true }` | 先读 portForward。每行含 name、enabled、protocol（tcp、udp 或 both）、lan、wanPorts、lanPorts，可选 remote（来源 IPv4，留空允许所有来源）和 macAddress。两侧端口数相同，不能使用保留端口。替换整表，需要 control 权限 |
 | `POST /api/control/sip-alg` | `{ revision, enabled, port, confirm: true }` | 先读 sipAlg。无上网模式冲突时才能改。端口为 1 到 65535 的整数，关闭时保留原值。需要 control 权限 |
 | `POST /api/control/security` | `{ upnpEnabled?: boolean; dmz?: { enabled: boolean; ipAddress?: string }; firewall?: Partial<RouterSettingsSnapshot["firewall"]> }` *(至少提供其一；所有开关严格布尔校验；`dmz.ipAddress` 若提供须为合法 IPv4；`firewall` 仅接受上述 5 个键)* | `{ ok: true, settings: RouterSettingsSnapshot \| null }` |
-| `POST /api/control/wifi7` | `{ mloEnable?: boolean; dbhoEnable?: boolean; confirm: true }` *(至少提供其一；非布尔值返回 `400`)* | `{ ok: true, wifi7: { mloEnable: boolean; dbhoEnable: boolean } }` |
-| `POST /api/control/antenna` | `{ mode: "auto" \| "internal" \| "external"; confirm: true }` | `{ ok: true, antenna: { mode: "auto" \| "internal" \| "external"; rawCode: number } }` |
-| `POST /api/control/mobile-data` | `{ enabled: boolean; confirm: true }` | `{ ok: true, mobileDataEnabled: boolean }` |
+| `POST /api/control/wifi7` | `{ mloEnable?: boolean; dbhoEnable?: boolean; confirm: true }` *(至少提供其一；非布尔值返回 `400`)* | `{ ok: true, wifi7: { mloEnable: boolean; dbhoEnable: boolean; writes: SettingWrite[] } }` |
+| `POST /api/control/antenna` | `{ mode: "auto" \| "internal" \| "external"; confirm: true }` | `{ ok: true, antenna: { mode: "auto" \| "internal" \| "external"; rawCode: number; writes: SettingWrite[] } }` |
+| `POST /api/control/mobile-data` | `{ enabled: boolean; confirm: true }` | `{ ok: true, mobileDataEnabled: boolean, writes: SettingWrite[] }` |
 | `POST /api/session/pause` | `{ minutes: number, confirm: true }` *(暂停连接路由器，详见下方「暂停连接」)* | `{ ok: true, pause: ConnectionPauseStatus, status: SchedulerStatusSnapshot }` |
 | `POST /api/session/resume` | `{ confirm: true }` *(结束暂停)* | 同上 |
 | `POST /api/session/reset-breaker` | `{ confirm: true }` *(重新读取 `.env` 并重置熔断器，详见下方说明)* | `{ ok: true, circuitBreaker: PublicCircuitBreakerState, status: SchedulerStatusSnapshot }` |
 
 - **写入后的 `settings` 同步**：
   - `security`：写入成功后服务端再开一次只读会话回读路由器配置，并推送 SSE `settings`。若回读被让位或跳过，响应中 `settings` 为 `null`；若回读本身失败，接口返回 `502`，但写入已经生效，可调用 `POST /api/settings/refresh` 核对。
-  - `wifi7` / `antenna` / `mobile-data`：不额外开会话，直接用写入结果修补缓存快照并推送 SSE `settings`。若此前从未读取过 settings，则不会推送。
+  - `wifi7` / `antenna` / `mobile-data`：不额外开会话。响应里的值是**要求写成的值**，路由器有没有改成看 `writes[].state`。驱动在写入的会话里读回时，读到的值进缓存快照；没有读回的（H168-383 就是这样）快照保持上次读到的值，`state` 为 `unread`，等下一次读取设置再判断。快照带着 `writes` 推送 SSE `settings`。若此前从未读取过 settings，则不会推送。`unread` 或 `unchanged` 时不要自动重发。
 - **暂停连接（`POST /api/session/pause` / `resume`）**：给要用路由器自己网页的人用。有的路由器只允许一个管理会话，烽燧每 5 秒登录一次，人就进不去或被登出（中兴 zWRT）；暂停期间烽燧不开任何会话、不向路由器发任何请求，到时间自动恢复。
   - `minutes` 是 1–120 的整数，从调用时算起；暂停中再调用是换成新的时长，不是累加。令牌要有 `control` 权限；没有对应的 MCP 工具（智能体从 `get_cpe_session_status` 的 `pause` 和写工具的 `ROUTER_PAUSED` 知道）。
   - **暂停期间**：读取（5 秒轮询、附近的基站、已连接设备、短信同步）被跳过，各读取接口照常回 `200` 与缓存；写操作（REST、MCP、Telegram、自愈）在任何会话之前以 `409 ROUTER_PAUSED` 拒绝，已经在排队的也一样；免登录的探测（`get_cpe_session_status` 的 `probeLive`、短信未读数）不发；控制台的连接测试和品牌识别以 `reason: "paused"` 失败，暂停开始时已经在排队的测试、识别和看证书轮到时同样不发。正在进行的那一次会话照常结束。`schedulerStatus.mode` 为 `paused`，`schedulerStatus.pause` 是 `{ active, sinceIso, untilIso, blocked }`。
@@ -651,8 +673,8 @@ export type AlertCode =
 | `POST /api/lan-settings/refresh` | `{ section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter" }` | 只读。routerLog 只在调用时读取。启用脱敏时 lines 为空，保留行数、截断和脱敏标记。SIP ALG 返回开关、端口、版本和当前上网模式是否冲突。UPnP 映射返回开关和设备申请的端口，脱敏时隐藏完整内网地址和应用说明。IP 和域名过滤返回两份名单、当前模式、启用情况、可用选项和不透明的版本号 `revision`（重启后须重读）。DHCP 返回 `settings.pool`（地址池、网关、掩码、租期秒数与 DNS）和 `settings.reservations`（固定地址）。读不到的部分留 `null` |
 | `POST /api/control/ip-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 整表替换并选用对应模式。每行含 enabled、protocol（both、tcp、udp 或 icmp），按需填 lan、wan、lanPorts、wanPorts 和 macAddress。旧版本、重复、保护冲突、空白名单都拒绝 |
 | `POST /api/control/domain-filter` | `{ revision, mode: "deny" \| "allow", rules, confirm: true }` | 替换并选用一份域名表。每行含 enabled、domain 和可选的 macAddresses。未指定设备时适用全部设备。只有报告支持的模式才能限定设备 |
-| `POST /api/control/device-nickname` | `{ revision, confirm: true }` 加 `nickname`、`restore: true`、`resolve` 三选一 | `{ ok, changed, verified }`，本地保存另有 `storage: "local"`。昵称 1–32 个 UTF-8 字节。仅在 `canRestore` 时恢复原名或移除本地昵称。冲突时只接受 `resolve: "router"` 移除本地昵称，或 `resolve: "local"` 将本地名称写回路由器。`needsBinding` 为真时选 `local` 只关联本地记录，写回需另行确认。回读未核对时先刷新设备列表，不能直接重试 |
-| `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, currentIp?, revision?, confirm: true }` | 固定地址需要 `ipAddress`。`revision` 校验当前路由器和 DHCP 表，并核对在线设备使用的地址。自选地址时用 `currentIp` 指明设备现在的地址，同时传 `revision`。省略 `currentIp` 时，用 `ipAddress` 核对当前地址。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified` |
+| `POST /api/control/device-nickname` | `{ revision, confirm: true }` 加 `nickname`、`restore: true`、`resolve` 三选一 | `{ ok, changed, verified }`，本地保存另有 `storage: "local"`。写不进路由器的原因看设备行的 `nickname.reason`。写入失败或结果不明时不会改存到本地。昵称 1–32 个 UTF-8 字节。仅在 `canRestore` 时恢复原名。`mode` 为 `local` 时，`restore` 只移除本地昵称，路由器上的名称不变。冲突时只接受 `resolve: "router"` 移除本地昵称，或 `resolve: "local"` 将本地名称写回路由器。`needsBinding` 为真时选 `local` 只关联本地记录，写回需另行确认。回读未核对时先刷新设备列表，不能直接重试 |
+| `POST /api/control/dhcp-reservation` | `{ action: "reserve" \| "remove", macAddress, ipAddress?, name?, expectedIp?, currentIp?, revision?, confirm: true }` | 固定地址需要 `ipAddress`。`revision` 校验当前路由器和 DHCP 表，并核对在线设备使用的地址。自选地址时用 `currentIp` 指明设备现在的地址，同时传 `revision`。省略 `currentIp` 时，用 `ipAddress` 核对当前地址。传入 `expectedIp` 可防止改动过期条目，空字符串要求此设备原先没有绑定。返回 `settings`、`changed` 和 `verified`。`verified` 只表示绑定表已核对，设备续租或重连后才可能换地址 |
 | `POST /api/control/firewall-device-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | 断外网时加入禁止名单或移出允许名单。恢复时反向操作 |
 | `POST /api/control/firewall-mac-filter` | `{ add?: MacFilterEntry[], remove?: string[], expectedPolicy?, confirm: true }`，或 `{ mode: "deny" \| "allow", entries: MacFilterEntry[], confirm: true }` | 增删条目，或用新名单替换旧名单。提供 `expectedPolicy` 时，当前模式不同就停止 |
 | `POST /api/control/wifi-access` | `{ action: "block" \| "unblock", macAddress, name?, expectedMode?, confirm: true }` | `AccessControlChangeResponse` |
@@ -678,6 +700,7 @@ export type AlertCode =
   - `startTime`：HH:mm，15 分钟步进；结束早于开始 = 跨天
 - **`AccessControlSnapshot`**
   - `timeRules`：maxRules = <TimeRuleMaxNum>（16）
+  - `readAtMs?`：`{ wifi?, timeRules?, firewall? }`，各部分最近一次从路由器读到的时间。整个字段不存在时，三部分都是在 `capturedAtMs` 读的。字段存在但缺某一部分时，表示那一部分**现在没有可用的读数**，不能退回用 `capturedAtMs`（这时它是最近一次改动的时间）。蜂窝设置快照的 `readAtMs` 正好相反（2.13）
 - **`AccessControlEndpointResponse`**
   - `guard.daemonHostMac`：运行烽燧的主机（HostInfo 中 IsLocalDevice）
   - `guard.requesterMac`：调用方自己的设备（按请求来源 IP 匹配；经反代或 Tailscale 访问时为 null）
@@ -692,7 +715,7 @@ export type AlertCode =
 - **其他校验**：单播 MAC、名单容量、上网时段的星期 / 15 分钟步进 / 开始≠结束 / 结束≠`00:00`、同一设备的时段不能重叠（含跨天），规则数不超过 `maxRules`。
 - **写入后**：更新缓存并推送 SSE `access-control`，同时发出 `control:applied`（摘要中的 MAC 只保留厂商前缀）。
 - **脱敏**：Bearer 调用方在 `REDACT_SENSITIVE_IN_API=true` 时收到的 MAC 只保留 OUI、设备名为 `<REDACTED>`，`guard` 与 `alsoBlocked` 同样脱敏；Web 控制台收到原值。
-- **生效时间**：真机实测拉黑后约 15 秒设备断开，恢复后数秒内自动重连。
+- **生效时间**：真机实测拉黑后约 15 秒设备断开 Wi-Fi。恢复后设备一般会自己连回来，可能要几分钟，也可能换一个 Mesh 节点。防火墙名单生效后，已经建立的连接可能还能用一段时间。`verified` 和 `changed` 只说明名单，不说明设备在不在线、能不能上网。
 
 ---
 
@@ -832,7 +855,9 @@ export type AlertCode =
   - `endpoints.fields.value`：只出现在白名单上：型号、固件与网页版本、spreadname_en（规则同上，不合规的整个不出现）、password_type、功能开关的 0–99 小整数
   - `endpoints.truncated`：超过 400 个叶子时截断
   - `apiErrors`：守护进程启动以来路由器返回的错误码，按方法 + 接口（不含查询串）+ 错误码计数（最多 100 项），测试连接也计入
-  - `access`：烽燧对这台路由器做了什么（2.10）：写操作是否放行，以及每个读取项的状态与路由器的错误码；只有状态和错误码，没有取值
+  - `access`：烽燧对这台路由器做了什么（2.10）：写操作是否放行，以及每个读取项的状态与路由器的错误码；只有状态、错误码和读取时间，没有取值
+  - `build?`：生成报告的烽燧是哪次构建，同 `GET /api/health`（2.1 节）
+  - `access.writeReasons?`、`access.readAtIso?`：同 2.10 的 `writeReasons` 与 `readAtIso`
   - `access.family`：连接时的品牌（「设置 → 路由器」）：与 identity.model 一起就是 VERIFIED_FEATURES 一条登记的品牌与型号
   - `access.features`：每个写功能在这台路由器上的状态（同 2.10 的 features：verified / enabled / disabled / unsupported / not_implemented / unknown）
   - `writes`：最近写入结果（阶段 3，见 2.11）：未验证型号上每次实验性写入的操作、功能、型号、写过的端点、路由器的错误码与回读结果，
@@ -873,6 +898,13 @@ export type AlertCode =
   - `reads`：其他型号为它实际的应答：available、unavailable（回了 100002 / 100003 或读不懂的内容；code 为错误码，读不懂时为 null）或 unknown（还没读过）
   - `features`：每个写功能（登记表里的写入功能，按表的列序：smsWrite、bandLock、cellLock、reboot、reconnect、mobileData、
   - `features`：securitySwitches、wifi、antenna、accessControl 与十项蜂窝设置）在这台路由器上的状态，见 2.11
+  - `writeReasons?`：每个写功能为什么是这个状态。只用来说明，闸门仍按 `features` 判断，它的取值没有变
+    - `open`：可以写（`verified` 或 `enabled`）；`disabled`：主人关掉了；`unknown`：还没识别出型号
+    - `not_open`：烽燧已经实现，但这个已验证型号上还没有核对过，尚未开放（`features` 里是 `not_implemented`）
+    - `not_implemented`：烽燧没有为这台路由器做这项写入
+    - `unsupported`：路由器说没有这个接口或把它关着，或已登记的报告说不能用
+    - `insufficient`：识别时读到的不够判断（`features` 里是 `unsupported`）
+  - `readAtIso?`：各读取分区最近一次读成功的时间。只在内存里，换路由器或重启后从空开始；缺某一项表示这段时间没有读到过
   - `lteBands`：实验性锁频可用的 LTE 频段（net-mode-list 通告的）；已验证型号或没有通告时为 null
 
 **未验证型号的读法**（详见 [`protocol.md`](protocol.md) 附录 A.10）：每个读取项各自成败。遥测的信号、状态、流量、月统计哪一部分回了错误码，就列进 `GlobalTelemetrySnapshot.unavailable`，其余照常；邻区、终端列表、路由器设置、访问控制、短信整项回 `100002` / `100003` 或读不懂时，刷新接口返回该项的缓存（通常为 `null`），`reads` 记为 `unavailable`，后台定时扫描不再问它，主动刷新时再试。终端列表依次尝试 `system/HostInfo`、`lan/HostInfo`、`wlan/host-list`（回 `100002` / `100003` 才换下一个，其他错误码让这次读取失败）。没有流量统计的型号不写吞吐时序。H168-383 与还没有识别结果的路由器照旧严格读取，`unavailable`、`source` 都不出现。
@@ -1000,27 +1032,28 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `cellular.operator`：`{ selection: "auto" | "manual" | null, plmn }`
   - `cellular.apn`：`{ mode, apn, ipType, auth, hasUsername }`，从不含密码，用户名只说有没有
   - `cellular.dataLimit`：`{ enabled, bytes, alertPercent }`，路由器自己的流量上限
+  - `cellular.readAtMs?`：`{ dataRoaming? }`，漫游开关写入后单独读回的时间，只在内存里。没有这一项时，它和其他部分一样是在 `capturedAtMs` 读的。访问控制快照的 `readAtMs` 正好相反：缺一项表示没有可用的读数（2.7）
   - 路由器的接口读不到的部分是 `null`；整个 `cellular` 为 `null` 表示还没读过，或这台路由器一项都没有
 
 **写入**（全部 `POST`，令牌要 `control` 权限，请求体都要 `confirm: true`，否则 `400 VALIDATION_ERROR`；闸门拒绝时 `409`，见 2.10）
 
 | 路由 | 请求体 | 应答 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `/api/control/network-mode` | `{ mode, fiveGMode? }` | `{ networkMode, cellular }` | 只接受 `cellular.networkMode.options` 里的制式；`fiveGMode` 只在列出 `cellular.networkMode.fiveGMode` 的路由器上、配 `mode: "auto"`（或配 `nr_sa` 的 `sa`）时接受，和制式在同一个请求里写入；这部分没有在真机上核对过 |
-| `/api/control/operator-scan` | `{}` | `{ operators: OperatorChoice[] }` | 搜索附近的运营商网络，最长一分钟，期间可能断网；`name` 是运营商广播的文字 |
-| `/api/control/operator` | `{ mode: "auto" }` 或 `{ mode: "manual", plmn, rat? }` | `{ operator, cellular }` | `plmn` 为 5–6 位数字，`rat` 为 `2G` / `3G` / `4G` / `5G` |
+| `/api/control/network-mode` | `{ mode, fiveGMode? }` | `{ networkMode, readback, cellular }` | 只接受 `cellular.networkMode.options` 里的制式；`fiveGMode` 只在列出 `cellular.networkMode.fiveGMode` 的路由器上、配 `mode: "auto"`（或配 `nr_sa` 的 `sa`）时接受，和制式在同一个请求里写入；这部分没有在真机上核对过 |
+| `/api/control/operator-scan` | `{}` | `{ operators: OperatorChoice[] }` | 搜索附近的运营商网络，一到三分钟，期间可能断网；`name` 是运营商广播的文字 |
+| `/api/control/operator` | `{ mode: "auto" }` 或 `{ mode: "manual", plmn, rat? }` | `{ operator, readback, cellular }` | `plmn` 为 5–6 位数字，`rat` 为 `2G` / `3G` / `4G` / `5G` |
 | `/api/control/sim-slot` | `{ kind, index? }` | `{ simSlot, cellular }` | 只接受 `cellular.simSlots` 里的卡槽 |
 | `/api/control/sim-pin` | `{ action?: "enter" \| "lock" \| "unlock", pin }` | `{ accepted, attemptsLeft }` | 见下文「PIN」 |
 | `/api/control/airplane-mode` | `{ enabled }` | `{ airplaneMode }` | 打开后路由器断开移动网络；烽燧不会自己关掉 |
-| `/api/control/roaming` | `{ enabled }` | `{ dataRoaming }` | 漫游时用不用数据 |
+| `/api/control/roaming` | `{ enabled }` | `{ dataRoaming, write }` | 漫游时用不用数据。`write` 是 `SettingWrite`（2.3 节），`setting` 为 `dataRoaming`。`dataRoaming` 是同一会话读回的值；`write.state` 为 `unread` 时没读回来，它只是要求写成的值 |
 | `/api/control/apn` | `{ mode: "auto" }` 或 `{ mode: "manual", apn, ipType?, auth?, username?, password? }` | `{ apnMode, cellular }` | `apn` 只能是字母、数字、点和连字符；账号密码只发给路由器 |
 | `/api/control/data-limit` | `{ enabled, bytes?, alertPercent? }` | `{ dataLimit, cellular }` | 路由器自己的月流量上限 |
 | `/api/control/traffic-reset` | `{}` | `{ reset: true }` | 清零路由器自己记的流量统计 |
 | `/api/control/ussd` | `{ action?: "send" \| "reply" \| "cancel", code? }` | `{ ussd: { state, text, awaitsReply } }` | `code` 为 1–40 个 `0-9`、`*`、`#`；`text` 是运营商写的文字。令牌（以及 MCP 的 `send_ussd`）另有限制，见下面「令牌和智能体的 USSD 限制」 |
 
-带 `cellular` 的应答是写入之后另开一个读会话读到的设置（那次读没进去时为 `null`，不代表写入失败）。
+带 `cellular` 的应答是写入之后另开一个读会话读到的设置（那次读没进去时为 `null`，不代表写入失败）。`networkMode` 和 `operator` 是要求写成的值，`readback` 说明写入的会话里读回的结果：只有 `match` 表示已经改好，`mismatch` 和 `unknown` 不要自动重发，过一会儿再读。
 
-- **断网 3 分钟的回退**：`network-mode`、`operator`（手动）、`sim-slot`、`apn` 这四项会意外断网。写入的会话里先读原值，写入后 `WanSelfHeal` 看守 3 分钟（不管从哪个入口发起、自愈开没开、路由器验没验证过）：WAN 一直没恢复，就在一个控制会话里把这一项改回原值（`control:applied` 的 `action` 是 `auto_restore_network_mode` / `auto_restore_operator` / `auto_restore_sim_slot` / `auto_restore_apn`），告警 `SETTING_ROLLED_BACK`；WAN 连续在线 2 分钟则保留更改。会话里读到 WAN 已恢复、移动数据被关掉或飞行模式开着时不写。没读到原值时不回退，告警 `SETTING_NOT_ROLLED_BACK`。同一项在看守期内再改一次，改回的仍是第一次更改之前的值。看守记录在 `state.json`，守护进程重启后接着算。接入点改回的是路由器里原来那条配置的编号（或模组原来的 PDP 上下文），从不保存账号密码。
+- **断网 3 分钟的回退**：`network-mode`、`operator`（手动）、`sim-slot`、`apn` 这四项会意外断网。写入的会话里先读原值，写入后 `WanSelfHeal` 看守 3 分钟（不管从哪个入口发起、自愈开没开、路由器验没验证过）：WAN 一直没恢复，就在一个控制会话里把这一项改回原值（`control:applied` 的 `action` 是 `auto_restore_network_mode` / `auto_restore_operator` / `auto_restore_sim_slot` / `auto_restore_apn`），告警 `SETTING_ROLLED_BACK`（路由器收下了改回的请求，但回读没有显示原值时，告警写「还没核对到」，`selfHeal.settings.ended` 里带 `unconfirmed: true`）；WAN 连续在线 2 分钟则保留更改。会话里读到 WAN 已恢复、移动数据被关掉或飞行模式开着时不写。没读到原值时不回退，告警 `SETTING_NOT_ROLLED_BACK`。同一项在看守期内再改一次，改回的仍是第一次更改之前的值。网络制式本来就是要设的那个时，这次写入不开看守，之前的看守照旧。看守记录在 `state.json`，守护进程重启后接着算。接入点改回的是路由器里原来那条配置的编号（或模组原来的 PDP 上下文），从不保存账号密码。
 - **飞行模式和关闭移动数据一样，是有意断网**：不回退，也不触发上面的回退。
 - **PIN**：`enter` 输入 PIN，`lock` / `unlock` 开关「开机要 PIN」。每次只发一次；写入的会话里先读剩余次数，路由器没有报告、只剩一次或已经没有时，烽燧不发，`400 VALIDATION_ERROR`，消息说明原因。卡不接受时应答是 `200`、`accepted: false` 和新的 `attemptsLeft`，烽燧不重试。烽燧不输入 PUK，不修改 PIN。
 - **令牌和智能体的 USSD 限制**（`src/ussd-agent-guard.ts`，审计 actor 为 `token` 或 `mcp` 时；控制台和 Telegram 不受限）：代码和回复里不能有 7 位以上连续数字；`MCP_USSD_CODES` 为空时，开始会话的代码不能以 `**`、`*#`、`##`、`#` 开头（3GPP TS 22.030 的补充业务，比如呼叫转移），设了时只能是列出的代码；代码和回复合计每小时最多 `MCP_USSD_LIMIT_PER_HOUR` 次（默认 5，滑动一小时，只在内存里，重启清零），`cancel` 不算。都在开会话之前拒绝，返回 `400 VALIDATION_ERROR`，被拒的不占额度。
@@ -1054,7 +1087,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 | `telemetry` | 同 `speed`（紧随其后推送） | `GlobalTelemetrySnapshot` |
 | `neighbors` | 每 `NEIGHBOR_SCAN_INTERVAL_MS`（默认 `60s`）后台扫描或手动 `scan` 完成 | `NeighborScanSnapshot` |
 | `topology` | 服务启动时、每 `60s` 后台刷新或手动刷新完成 | `TerminalTopologySnapshot` |
-| `settings` | settings 完整读取完成（`POST /api/settings/refresh`、MCP 刷新、安全开关写入后的回读），或 Wi-Fi 7 / 天线 / 移动数据写入后修补缓存（此时 `capturedAtIso` 保持上次完整读取时间）。**无后台定时推送** | `RouterSettingsSnapshot` |
+| `settings` | settings 完整读取完成（`POST /api/settings/refresh`、MCP 刷新、安全开关写入后的回读），或 Wi-Fi 7 / 天线 / 移动数据写入后更新 `writes` 和同一会话读回的值（此时 `capturedAtIso` 保持上次完整读取时间），以及之后有新读数或没读到时更新 `writes`。**无后台定时推送** | `RouterSettingsSnapshot` |
 | `access-control` | 服务启动时与每 `60s` 随拓扑刷新、`POST /api/access-control/refresh`，以及任一访问控制写入成功后（携带回读结果） | `AccessControlSnapshot`（Bearer 订阅者在 `REDACT_SENSITIVE_IN_API=true` 时收到脱敏副本） |
 | `session:avoidance` | **真人管理员登录/退出 `192.168.8.1` 导致避让状态跃迁时立即推送**，以及每个新连接的首帧 | `AvoidanceBroadcastPayload` |
 | `history:changed` | 保存历史设置 | 记下 `historyRevision` 并重新查询图表，`clearLive` 为真时还需清空实时速率缓存。重连后 `hello.historyRevision` 若有变化，两种缓存都要清空并重新查询 |
@@ -1077,7 +1110,8 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `action`：| "set_security_switches" | "set_wifi7_mlo" | "set_antenna_mode" | "set_mobile_data"
   - `action`：| "auto_unlock_rf_locks" | "auto_reconnect_cellular"（WAN 自愈；只在同一会话内确认 WAN 仍断开、移动数据开启并真正写入时广播）
   - `lockState`：仅 lock_band / lock_cell / unlock_rf_locks / auto_unlock_rf_locks 携带
-  - `check`：仅未验证型号上的通用写入（阶段 3，见 2.11）：写过的端点与回读结果
+  - `check`：未验证型号上的通用写入（阶段 3，见 2.11）：写过的端点与回读结果。已验证型号上的蜂窝设置写入，只在回读不一致或没读到时才带；不一致时另发 `WRITE_READBACK_MISMATCH`，这些不进「最近写入结果」
+  - `summaryZh` / `summaryEn`：路由器收下请求时的说法，如「已提交网络制式：…」。它不表示已经生效
 - **`AvoidanceBroadcastPayload`**
   - `active`：true = 正在礼貌挂起让位真人会话；false = 未避让或已恢复
   - `layer`：1 = state-login 预检命中；2 = 跨终端 IP 108003/108009 退避冷却中
@@ -1131,13 +1165,13 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
    - JSON-RPC Notification（无 `id`）按规范返回 `202 Accepted` 空响应体；JSON-RPC Request 返回 `200 application/json` 单个响应对象（不使用 SSE 流式响应）。
 
 ### 4.2 暴露的 17 项 MCP Tools 与 3 项 Resources
-- **只读观测类（6 项，`readOnlyHint: true`）**：`get_cpe_telemetry`、`query_telemetry_history`、`list_neighbor_cells`、`get_cpe_session_status`（含 `selfHeal`，见 2.2 节）、`list_terminal_topology`、`get_router_settings`。
+- **只读观测类（6 项，`readOnlyHint: true`）**：`get_cpe_telemetry`、`query_telemetry_history`、`list_neighbor_cells`、`get_cpe_session_status`（含 `selfHeal`，见 2.2 节；`build`，见 2.1 节）、`list_terminal_topology`、`get_router_settings`。
   - `get_cpe_telemetry` / `list_terminal_topology` / `get_router_settings`：传入 `refresh: true` 或缓存为空时触发一次瞬时采集。
   - `get_cpe_telemetry`、`list_terminal_topology` 与资源 `fengsui://telemetry/latest` 在 `REDACT_SENSITIVE_IN_API=true`（默认）时返回脱敏副本（规则见 1.2 节第 4 条），设为 `false` 后返回原值。
   - `list_neighbor_cells`：`scanNow: true` 强制扫描；省略时仅在缓存为空时扫描；`scanNow: false` 只读缓存。
   - `get_cpe_telemetry`、`list_neighbor_cells`、`list_terminal_topology`、`get_router_settings` 的结果用 REST 的字段名 `schedulerStatus` 给出调度器状态（`SchedulerStatusSnapshot`）；旧名 `sessionStatus` 暂时同时给出、值相同，下一个主版本去掉。
   - `query_telemetry_history`：参数与校验规则同 `GET /api/timeseries`。
-  - `get_year_report` 不传参数列出已存副本索引。传字符串 `year`（四位年份或 `"auto"`）读取自然年摘要，也可用 `id` 读取指定副本摘要。加 `date` 取得那一天的小时明细。摘要省略逐日列表，返回 `detail: "summary"`。设备名等外来文字附不可信数据说明。
+  - `get_year_report` 不传参数列出已存副本索引。传字符串 `year`（四位年份或 `"auto"`）读取自然年摘要，也可用 `id` 读取指定副本摘要。加 `date` 取得那一天的小时明细。摘要省略逐日列表，返回 `detail: "summary"`：没有 `dates`，`trend.days` 为空，不表示哪天都没有记录。设备名等外来文字附不可信数据说明。
 - **射频与系统控制类（8 项，均标注 `destructiveHint: true`，均强制 `confirm: true`）**：`lock_band`、`lock_cell`、`unlock_rf_locks`、`set_security_switches`、`set_wifi_and_antenna`、`reconnect_cellular`、`set_mobile_data`（`enabled`，与 `POST /api/control/mobile-data` 相同；关闭后烽燧不会自己打开）、`reboot_cpe`。每个 MCP 写工具（含 4.4 节的短信写工具与 4.5 节的访问控制工具）的 `inputSchema` 都把 `confirm` 列为必填（v1.7.7 起；此前只有重启、重拨、访问控制与短信发送 / 删除要求）。
   - `MCP_ALLOW_MUTATIONS` 默认 `false`：这 7 项工具不会出现在 `tools/list` 中，直接调用返回 `MUTATIONS_DISABLED`；在 `.env` 设为 `true` 后才开放。
   - 所有参数在第一次写入之前完成校验，非法参数返回 `VALIDATION_ERROR` 且不产生 CPE 会话。服务端在执行前强制校验每个工具声明的 `inputSchema`：未知参数（如拼错的键）、缺失的必填参数、类型或范围不符都会返回 `VALIDATION_ERROR`，消息指出具体参数；带 `confirm` 参数的工具先检查 `confirm === true`（否则 `CONFIRMATION_REQUIRED`），再做 Schema 校验。
@@ -1254,7 +1288,7 @@ export interface McpToolErrorPayload {
 
 ### 4.6 蜂窝设置工具（v1.9.0，[`src/mcp-cellular-tools.ts`](../../src/mcp-cellular-tools.ts)）
 
-一个读工具加十一个写工具，参数、校验与结果同 2.13 的 REST 路由（同一个 `CpeControlService`）。写工具都强制 `confirm: true`，受 `MCP_ALLOW_MUTATIONS` 与令牌的 `control` 权限约束；每个工具只在烽燧给这台路由器实现了它的那项功能时列出（H168-383 上一个都不列，按名字调用被闸门拒绝），未验证型号上还要这项功能没被关闭。
+一个读工具加十一个写工具，参数、校验与结果同 2.13 的 REST 路由（同一个 `CpeControlService`）。写工具都强制 `confirm: true`，受 `MCP_ALLOW_MUTATIONS` 与令牌的 `control` 权限约束；每个工具只在烽燧给这台路由器实现了它的那项功能时列出（H168-383 上只列出登记进 `VERIFIED_FEATURES` 的几项，其余按名字调用被闸门拒绝），未验证型号上还要这项功能没被关闭。
 
 | 工具 | 参数 | 功能（2.10） |
 | :--- | :--- | :--- |

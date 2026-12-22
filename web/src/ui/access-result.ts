@@ -1,7 +1,8 @@
 import { firewallDenies, type WifiFilterPolicy } from "../../../src/access-state.ts";
 import type { NicknameResult } from "../../../src/device-nickname.ts";
-import type { AccessControlChangeResponse, RouterSettingsSnapshot, SchedulerStatusSnapshot } from "../../../src/api-contract.ts";
+import type { AccessControlChangeResponse, AccessControlSnapshot, RouterSettingsSnapshot, SchedulerStatusSnapshot } from "../../../src/api-contract.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
+import { accessTrail } from "../core/access-evidence.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 
@@ -41,24 +42,25 @@ export function settingsReply(ctx: AppContext, reading = false) {
   };
 }
 
-function firewallStatus(ctx: AppContext, res: AccessControlChangeResponse): string {
-  const f = res.accessControl?.firewallMacFilter;
+/** Why the firewall list is not in effect, or that its switches are unknown. Empty while it is. */
+export function firewallStatus(ctx: AppContext, lists: AccessControlSnapshot | null): string {
+  const f = lists?.firewallMacFilter;
   if (f?.mainSwitch && f.macFilterSwitch) return "";
-  return " " + texts(ctx)(f?.mainSwitch === false || f?.macFilterSwitch === false ? "fw_off" : "fw_unknown");
+  return texts(ctx)(f?.mainSwitch === false || f?.macFilterSwitch === false ? "fw_off" : "fw_unknown");
 }
 
-export function applied(ctx: AppContext, res: AccessControlChangeResponse, firewall = false): void {
+export function applied(ctx: AppContext, res: AccessControlChangeResponse, kind: "wifi" | "firewall" | "rule"): void {
   if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
   if (res.verified === false) {
     ctx.toast(texts(ctx)("fw_unverified"), "error");
     return;
   }
-  if (firewall && res.changed) {
-    const status = firewallStatus(ctx, res);
-    ctx.toast(texts(ctx)("fw_checked") + status, status ? "info" : "success");
+  if (kind === "firewall" && res.changed) {
+    const status = firewallStatus(ctx, res.accessControl);
+    ctx.toast(texts(ctx)("fw_checked") + (status && " " + status), status ? "info" : "success");
     return;
   }
-  ctx.toast(texts(ctx)(res.changed ? "done" : "nothing"), res.changed ? "success" : "info");
+  ctx.toast(texts(ctx)(!res.changed ? "nothing" : kind === "rule" ? "rule_done" : "done"), res.changed ? "success" : "info");
 }
 
 interface OptionalWifiChange {
@@ -81,13 +83,15 @@ function reconcile(ctx: AppContext, result: AccessControlChangeResponse): Access
   return rules(prior) === rules(live) ? { ...result, accessControl: live } : result;
 }
 
-/** Reconcile each HTTP response with updates pushed during the request. */
-export async function finishFirewallChange(ctx: AppContext, current: ReturnType<typeof sameRouter>, res: AccessControlChangeResponse, wifi?: OptionalWifiChange): Promise<boolean> {
+/** Reconcile each HTTP response with updates pushed during the request. `macs`: the devices the change named. */
+export async function finishFirewallChange(ctx: AppContext, current: ReturnType<typeof sameRouter>, res: AccessControlChangeResponse, wifi?: OptionalWifiChange, macs: readonly string[] = []): Promise<boolean> {
   const t = texts(ctx);
   res = reconcile(ctx, res);
   if (!current(res.accessControl, wifi && res.verified ? t("fw_switched") : undefined)) return false;
+  // Only once the router is known to be the same, and before the store tells the open panel to draw again
+  if (res.changed && res.verified) accessTrail.changed(res.accessControl, "firewall", macs);
   if (!wifi) {
-    applied(ctx, res, true);
+    applied(ctx, res, "firewall");
     return res.verified === true;
   }
   if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
@@ -109,13 +113,15 @@ export async function finishFirewallChange(ctx: AppContext, current: ReturnType<
   const currentLists = sameRouter(ctx, "accessReply");
   const second = await wifi.send().then(reply => reconcile(ctx, reply), () => null);
   if (!currentLists(second?.accessControl)) return false;
+  if (second?.changed && second.verified) accessTrail.changed(second.accessControl, "wifi", [wifi.macAddress]);
   if (second?.accessControl) ctx.store.update({ accessControl: second.accessControl }, ["accessControl"]);
   if (!stillApplied()) {
     ctx.toast(ctx.t("topo.newer"), "warning");
     return false;
   }
   const done = second?.verified === true;
-  ctx.toast(t(done ? "fw_dual_done" : "fw_partial") + firewallStatus(ctx, second ?? res), done ? "success" : "warning");
+  const status = firewallStatus(ctx, (second ?? res).accessControl);
+  ctx.toast(t(done ? "fw_dual_done" : "fw_partial") + (status && " " + status), done ? "success" : "warning");
   return done;
 }
 

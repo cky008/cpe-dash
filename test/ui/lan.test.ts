@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
+import { readIpRule } from "../../src/network-rules.ts";
+import { buildIpRules } from "../../src/protocols/hilink/network-rules.ts";
+import { jsonToXml } from "../../src/protocols/hilink/xml.ts";
 import { PHONE, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 
@@ -205,6 +208,42 @@ describe("local network and access control in a browser", () => {
     } finally { await d.close(); }
   });
 
+  it("tells an unread UPnP list from an empty one and from a feature the model lacks", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button");
+      await page.click("#topologyCard [data-action=lan]");
+      const tab = "#lanDialog [data-action=upnpMappings]";
+      await page.waitUntil(`document.querySelector('${tab}')?.disabled === false`, "UPnP tab");
+      const answer = (settings: unknown) => page.evaluate(`(() => {
+        const send = window.fetch;
+        window.fetch = async (...request) => {
+          if (!String(request[0]).endsWith('/api/lan-settings/refresh')) return send(...request);
+          window.fetch = send;
+          return Response.json({ ok: true, settings: JSON.parse(${literal(JSON.stringify(settings))}) });
+        };
+        return true;
+      })()`);
+      const text = () => page.evaluate<string>("document.querySelector('#lanDialog fieldset').textContent");
+      const shows = (expected: string) => page.waitUntil(`document.querySelector('#lanDialog fieldset')?.textContent.includes(${literal(expected)})`, expected);
+      const none = "No devices have requested ports";
+      await answer(null);
+      await page.click(tab);
+      await shows("Could not read the port mapping list");
+      assert.ok(!(await text()).includes(none));
+      assert.doesNotMatch(await text(), /does not provide|UPnP is off/);
+      await answer({ section: "upnpMappings", enabled: true, entries: [] });
+      await page.click(tab);
+      await shows(none);
+      assert.doesNotMatch(await text(), /Could not read/);
+      await answer({ section: "upnpMappings", enabled: false, entries: [] });
+      await page.click(tab);
+      await shows("UPnP is off");
+      assert.ok(!(await text()).includes(none));
+    } finally { await d.close(); }
+  });
+
   it("keeps read-only UPnP mappings in the LAN panel when switch writes are disabled", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -335,7 +374,9 @@ describe("local network and access control in a browser", () => {
       await act("portForward");
       await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9910-9915')", "reserved range");
       assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /private|carrier/i);
+      const confirmation = () => page.evaluate<string>("document.querySelector('#confirmBody').textContent");
       await act("add");
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /New rules default to disabled.*Check the result after saving/);
       await page.evaluate(`(() => {
         for (const [key, val] of Object.entries({ name: "Lab", lan: "192.168.8.21", wanPorts: "8443", lanPorts: "443", remote: "198.51.100.10" }))
           document.querySelector('#lanDialog input[name=' + key + ']').value = val;
@@ -350,6 +391,8 @@ describe("local network and access control in a browser", () => {
       assert.equal(await sidewaysOverflow(page), 0);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "add forwarding rule");
+      assert.match(await confirmation(), /Added or changed · Disabled/);
+      assert.doesNotMatch(await confirmation(), /take effect once saved|no source limit/);
       await page.click("#confirmOk");
       await until(() => cpe.router.lan.forwards.includes("<VirtualServerStatus>0"), "disabled forward");
       await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified table");
@@ -357,9 +400,91 @@ describe("local network and access control in a browser", () => {
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "enable forwarding rule");
       assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /8443/);
+      assert.match(await confirmation(), /Added or changed · Enabled/);
+      assert.match(await confirmation(), /take effect once saved/);
+      assert.doesNotMatch(await confirmation(), /no source limit/);
       await page.click("#confirmOk");
       await until(() => cpe.router.lan.forwards.includes("<VirtualServerStatus>1"), "enabled forward");
       assert.equal(cpe.count("/api/security/virtual-servers", "POST"), 2);
+    } finally { await d.close(); }
+  });
+
+  it("warns about a forward open to every source and reports a rule the router enabled by itself", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const { lan } = cpe.router;
+      const post = lan.post.bind(lan);
+      lan.post = (path, xml) => {
+        const reply = post(path, xml);
+        lan.forwards = lan.forwards.replace("<VirtualServerStatus>0", "<VirtualServerStatus>1");
+        return reply;
+      };
+      await signIn(page, d, PHONE);
+      const act = async (id: string) => {
+        const button = "#lanDialog [data-action=" + id + "]";
+        await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
+        await page.click(button);
+      };
+      const review = async () => {
+        await act("save");
+        await page.waitUntil(isOpen("confirmDialog"), "review forwarding");
+        return page.evaluate<string>("document.querySelector('#confirmBody').textContent");
+      };
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      await act("portForward");
+      await act("add");
+      await page.evaluate(`(() => {
+        for (const [key, val] of Object.entries({ name: "Lab", lan: "192.168.8.21", wanPorts: "8443", lanPorts: "443" }))
+          document.querySelector('#lanDialog input[name=' + key + ']').value = val;
+        return true;
+      })()`);
+      await act("stage");
+      const off = await review();
+      assert.match(off, /Added or changed · Disabled/);
+      assert.doesNotMatch(off, /take effect once saved|no source limit/);
+      await page.click("#confirmCancel");
+      await act("toggle");
+      const on = await review();
+      assert.match(on, /no source limit/);
+      assert.match(on, /take effect once saved/);
+      await page.click("#confirmCancel");
+      await act("toggle");
+      await review();
+      await page.click("#confirmOk");
+      await page.waitUntil("[...document.querySelectorAll('.toast-item')].some(e => e.textContent.includes('differ from what you saved'))", "mismatch reported");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=toggle]')?.textContent === 'Disable'", "the rule is shown as enabled");
+      assert.equal(cpe.count("/api/security/virtual-servers", "POST"), 1);
+    } finally { await d.close(); }
+  });
+
+  it("marks stored rules unchanged when switching the active IP list and says they apply at once", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const rule = readIpRule({ enabled: true, protocol: "both", lan: "192.0.2.35", wan: "" });
+      cpe.router.lan.ip.allow = jsonToXml("response", buildIpRules("allow", [rule])).match(/<IPFilters>(.*)<\/IPFilters>/s)?.[1] ?? "";
+      assert.ok(cpe.router.lan.ip.allow);
+      await signIn(page, d, PHONE);
+      const act = async (id: string) => {
+        const button = "#lanDialog [data-action=" + id + "]";
+        await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
+        await page.click(button);
+      };
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
+      await page.click("#topologyCard [data-action=lan]");
+      await act("ipFilter");
+      await act("allow");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "switch the active list");
+      const text = await page.evaluate<string>("document.querySelector('#confirmBody').textContent");
+      for (const expected of [/Unchanged · Enabled/, /leaves the other one stored but inactive/, /take effect once saved/]) assert.match(text, expected);
+      assert.doesNotMatch(text, /Added or changed/);
+      await page.click("#confirmCancel");
+      assert.equal(cpe.count("/api/security/white-lan-ip-filter", "POST"), 0);
     } finally { await d.close(); }
   });
 
@@ -389,12 +514,31 @@ describe("local network and access control in a browser", () => {
       assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "domain confirmation");
+      const confirmation = () => page.evaluate<string>("document.querySelector('#confirmBody').textContent");
+      assert.match(await confirmation(), /Added or changed · Enabled/);
+      assert.match(await confirmation(), /Filtering is inactive/);
+      assert.doesNotMatch(await confirmation(), /take effect once saved|names no device/);
       assert.equal(await sidewaysOverflow(page), 0);
       await page.click("#confirmOk");
       await until(() => /<value>library\.example\.org<\/value>/.test(cpe.router.lan.domains.deny), "submitted domain");
       assert.ok(cpe.router.lan.domains.deny.includes("<devicemac>"));
       assert.equal(cpe.router.firewall.urlFilter, 0);
       await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "domain list verified");
+      // With the filter on, a second rule without a device reaches everyone at once.
+      cpe.router.firewall.urlFilter = 1;
+      await act("refresh");
+      await act("add");
+      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'everyone.example.org'; true");
+      await act("stage");
+      await act("save");
+      await page.waitUntil(isOpen("confirmDialog"), "rule for every device");
+      for (const expected of [/Unchanged · Enabled/, /Added or changed · Enabled/, /names no device.*every device, including the FengSui host/, /take effect once saved/]) {
+        assert.match(await confirmation(), expected);
+      }
+      assert.doesNotMatch(await confirmation(), /Filtering is inactive/);
+      await page.click("#confirmCancel");
+      await act("reset");
+      assert.equal(cpe.count("/api/security/url-filter", "POST"), 1);
       await act("allow");
       await page.click(eye);
       assert.equal(await page.evaluate<string>("document.querySelector('#lanDialog [data-action=allow]').getAttribute('aria-pressed')"), "true");
@@ -445,6 +589,9 @@ describe("local network and access control in a browser", () => {
       await page.click(eye);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "IP filter confirmation");
+      const confirmation = await page.evaluate<string>("document.querySelector('#confirmBody').textContent");
+      assert.match(confirmation, /Added or changed · Enabled/);
+      assert.match(confirmation, /take effect once saved/);
       await page.click("#confirmCancel");
       assert.equal(cpe.count(path, "POST"), 0);
       await act("save");
@@ -535,8 +682,13 @@ describe("local network and access control in a browser", () => {
       await page.click("#topologyCard [data-action=lan]");
       const edit = "#lanDialog [data-action=edit-reservation]";
       await page.waitUntil(`document.querySelector('${edit}')`, "change the still pending address");
+      // Saved in the router's table, but the device still uses its old lease. Both are shown.
+      const pending = "document.querySelector('#lanDialog [data-lease-pending]')?.textContent";
+      assert.match(await page.evaluate<string>(pending), /IP in the device list.*not have renewed or reconnected.*out of date/);
+      assert.doesNotMatch(await page.evaluate<string>(pending), /192\.168\.8\.21/);
       await page.click(edit);
       await page.click(eye);
+      assert.match(await page.evaluate<string>(pending), /192\.168\.8\.21/);
       assert.equal(await page.evaluate(field + ".value"), "192.168.8.85");
       assert.equal(await page.evaluate(`document.querySelector('${button}').disabled`), true);
       await page.evaluate(field + ".focus(); true");
@@ -549,6 +701,12 @@ describe("local network and access control in a browser", () => {
       for (const address of ["192.168.8.21", "192.168.8.85", "192.168.8.87"]) assert.ok((await message()).includes(address));
       await page.click("#confirmOk");
       await until(() => cpe.router.reservations[0]?.HostIp === "192.168.8.87", "reservation updated before renewing");
+      await page.waitUntil("document.querySelector('#lanDialog fieldset')?.textContent.includes('192.168.8.87')", "new reservation listed");
+      await page.click("#lanDialog [data-action=release]");
+      await page.waitUntil(isOpen("confirmDialog"), "release a reservation the device does not use yet");
+      assert.match(await message(), /Reserved IPv4 192\.168\.8\.87/);
+      assert.match(await message(), /IP in the device list 192\.168\.8\.21/);
+      await page.click("#confirmCancel");
       assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 2);
       assert.equal(await sidewaysOverflow(page), 0);
     } finally { await d.close(); }
@@ -581,14 +739,53 @@ describe("local network and access control in a browser", () => {
       await page.waitUntil("document.querySelector('#lanDialog > .fs-toasts .toast-item')", "reservation result in the open drawer", 2000);
       assert.equal(await page.evaluate("document.querySelectorAll('.toast-item[data-tone=success]').length"), 1);
       assert.equal(cpe.router.reservations.length, 1);
+      assert.equal(await page.evaluate("document.querySelector('#lanDialog [data-lease-pending]') === null"), true, "the device already uses the reserved address");
       await page.click("#lanDialog [data-action=release]");
       await page.waitUntil(isOpen("confirmDialog"), "confirm removal");
       assert.ok((await confirmation()).includes(badge));
+      assert.match(await confirmation(), /may keep its current address, even after reconnecting/);
+      assert.match(await confirmation(), /Reserved IPv4/);
+      assert.doesNotMatch(await confirmation(), /IP in the device list/);
       await page.click("#confirmOk");
       await until(() => cpe.router.reservations.length === 0, "reservation removed");
       assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 2);
     } finally { await d.close(); }
   });
+
+  for (const readable of [true, false]) {
+    it(`says the reservation ${readable ? "differs from" : "was not read back after"} the confirmed save`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        await signIn(page, d, PHONE);
+        const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
+        await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
+        await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
+        await page.waitUntil("document.querySelector('#lanDialog [data-action=reserve]')", "reserve address");
+        await page.evaluate(`(() => {
+          const send = window.fetch;
+          window.fetch = async (...request) => {
+            const res = await send(...request);
+            if (!String(request[0]).endsWith('/api/control/dhcp-reservation')) return res;
+            window.fetch = send;
+            const body = await res.json();
+            return Response.json({ ...body, changed: false, verified: false, settings: ${readable} ? { ...body.settings, reservations: [] } : null });
+          };
+          return true;
+        })()`);
+        await page.click("#lanDialog [data-action=reserve]");
+        await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
+        await page.click("#confirmOk");
+        const toasts = "[...document.querySelectorAll('.toast-item')].map(e => e.textContent).join(' ')";
+        const expected = readable ? "differ from what you saved" : "couldn't read it back";
+        await page.waitUntil(`(${toasts}).includes(${literal(expected)})`, expected);
+        const other = readable ? "couldn't read it back" : "differ from what you saved";
+        assert.ok(!(await page.evaluate<string>(toasts)).includes(other));
+        const panel = await page.evaluate<string>("document.querySelector('#lanDialog fieldset').textContent");
+        assert.match(panel, readable ? /No entries/ : /Could not read all settings/);
+        assert.equal(d.router.cpe!.count("/api/dhcp/static-addr-info", "POST"), 1);
+      } finally { await d.close(); }
+    });
+  }
 
   it("leaves a retired schedule visible while allowing the same device on the new router", async () => {
     const d = await world({ scenario: "security" });
@@ -1371,7 +1568,7 @@ describe("local network and access control in a browser", () => {
       await until(() => cpe.router.firewallList.rows.length === 0, "restored");
       await page.waitUntil(row("studio-mac") + ".lastElementChild.textContent.includes('Block internet')", "restored list in the console");
       await clickRow("tablet-upstairs");
-      await confirm(/reconnect/i);
+      await confirm(/came back on the main router/i);
       await until(() => cpe.router.firewallList.rows.length === 1, "wireless firewall entry");
       assert.equal(cpe.count("/api/security/mac-filter", "POST"), 3);
       assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);

@@ -1,3 +1,4 @@
+import type { RedialStatus, SettingWrite } from "./write-effect.ts";
 import { accessHosts } from "./access-state.ts";
 import type { NicknameOption } from "./device-nickname.ts";
 import net from "node:net";
@@ -290,6 +291,8 @@ export interface GlobalTelemetrySnapshot {
   sms: SmsCounters | null;
   /** Battery, SIM card, airplane mode, roaming, the router's own load (`src/router-status.ts`); `null`: it reports none of it. */
   status: RouterStatusSnapshot | null;
+  /** The last redial the router accepted (kept for 15 minutes), and what the polls since have seen of it. */
+  redial?: RedialStatus;
 }
 
 export interface NeighborScanSnapshot {
@@ -350,6 +353,19 @@ export interface RouterSettingsSnapshot {
     antenna2Inserted: boolean;
   };
   mobileDataEnabled: boolean;
+  /**
+   * The latest accepted write of each followed setting, and what the readings since say of it. The
+   * fields above always hold values read from the router: a write nobody has read back is only here.
+   * Kept with this snapshot: after a restart the first read of the devices or the access control retires
+   * the snapshot, and the records then wait in memory for the next settings read. Another restart before
+   * that read loses them; the settings themselves are read again all the same.
+   */
+  writes?: SettingWrite[];
+  /**
+   * The snapshot comes from a read of the router. Earlier versions put values asked for into the stored
+   * one, and left no such mark: theirs is dropped at the start, never shown as a reading.
+   */
+  fromRead?: true;
 }
 
 export interface PersistedLockState {
@@ -678,6 +694,11 @@ export interface LockVerification {
   routerLteBands: number[] | null;
   /** English, one entry per mismatch. */
   issues: string[];
+  /**
+   * With `unknown`: everything that can be checked matches, and only 5G bands on FengSui's record,
+   * which the router does not let it read back, are left open.
+   */
+  openPart?: "recorded_nr_bands";
 }
 
 function bandList(prefix: "B" | "N", bands: ReadonlyArray<number>): string {
@@ -699,7 +720,9 @@ export function verifyLockState(
   /** The bands an unlock enables on this model: the H168-383's, or what another model advertises (phase 3). */
   supportedLteBands: ReadonlyArray<number> = H168_383_LTE_BANDS,
   /** `false` on a model that keeps its 4G band lock on `lock-freq` (H155, H153, H158): its net-mode LTE mask says nothing of the lock. */
-  lteLockOnNetMode = true
+  lteLockOnNetMode = true,
+  /** `true` on a model whose `lock-freq` is read back: its 5G bands beside a 4G cell lock are a reading, not only a record. */
+  nrBandsReadBack = false
 ): LockVerification {
   if (!telemetry) {
     return { status: "unknown", checkedAtIso: null, routerLteBands: null, issues: [] };
@@ -776,6 +799,8 @@ export function verifyLockState(
   }
 
   const target = lockState.mode === "cell_lock" ? lockState.cellLock : null;
+  // A 5G lock from before a 4G cell lock that did not name it: it may or may not hold still
+  const nrRecordOpen = !nrBandsReadBack && !checkBands && target?.rat === "LTE" && lockState.nrBands.length > 0;
   if (target?.rat === "LTE") {
     if (pcc.band === null || pcc.arfcn === null) {
       undecided = true;
@@ -796,8 +821,11 @@ export function verifyLockState(
   const sinceLockMs = telemetry.capturedAtMs - Date.parse(lockState.updatedAtIso);
   const settling = Number.isFinite(sinceLockMs) && sinceLockMs < LOCK_SETTLE_MS;
   const status: LockVerification["status"] =
-    issues.length > 0 ? (settling ? "settling" : "drift") : undecided ? "unknown" : "consistent";
-  return { status, checkedAtIso: telemetry.capturedAtIso, routerLteBands, issues };
+    issues.length > 0 ? (settling ? "settling" : "drift") : undecided || nrRecordOpen ? "unknown" : "consistent";
+  return {
+    status, checkedAtIso: telemetry.capturedAtIso, routerLteBands, issues,
+    ...(status === "unknown" && !undecided ? { openPart: "recorded_nr_bands" as const } : {}),
+  };
 }
 
 /** Why an automatic WAN repair (lock rollback, reconnect) wrote nothing. */

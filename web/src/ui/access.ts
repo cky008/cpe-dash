@@ -19,7 +19,9 @@ import { canWrite, firewallEditor, unconfirmedWrite } from "../core/device-acces
 import type { TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, sameScheduleTarget, scheduleTargets, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
-import { applied, finishFirewallChange, settingsReply, texts } from "./access-result.ts";
+import { applied, finishFirewallChange, firewallStatus, settingsReply, texts } from "./access-result.ts";
+import { readTimes, recentChanges } from "./access-progress.ts";
+import { accessTrail, restrictsMore } from "../core/access-evidence.ts";
 import { maskValue } from "../core/privacy.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
@@ -64,6 +66,12 @@ function describe(ctx: AppContext, err: unknown): string {
   return err instanceof AccessPlanError ? ctx.words.accessErrors[err.code] : ctx.describeError(err);
 }
 
+/** The devices one change names. A change of mode concerns every device, so it follows none. */
+function changedMacs(change: WifiAccessChange | FirewallChange): string[] {
+  if (change.kind === "mode") return [];
+  return change.kind === "entries" ? [...(change.add ?? []).map(e => e.macAddress), ...(change.remove ?? [])] : [change.macAddress];
+}
+
 /**
  * Preview, confirm and send one Wi-Fi change. Resolves `true` when the router accepted it.
  */
@@ -89,6 +97,8 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
   }
   const lines = alsoBlocked.length > 0 ? [...body, t("also_blocked", { list: alsoBlocked.map((m) => labelFor(ctx, m)).join(t("list_joiner")) })] : body;
   if (!(await ctx.confirm({ title, body: lines, confirmLabel, tone: "warning" }))) return false;
+  const macs = changedMacs(change);
+  for (const mac of macs) accessTrail.saw(ctx.store.state.topology, mac);
   try {
     const res =
       change.kind === "block" || change.kind === "unblock"
@@ -97,7 +107,9 @@ async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: s
           ? await ctx.api.wifiMacFilter({ expectedRouter, expectedRevision, expectedMode, mode: change.mode, ...(change.entries ? { entries: [...change.entries] } : {}), confirm: true })
           : await ctx.api.wifiMacFilter({ expectedRouter, expectedRevision, expectedMode, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], confirm: true });
     if (!currentRouter(res.accessControl)) return false;
-    applied(ctx, res);
+    // Before the store tells the open panel to draw again
+    if (res.changed && res.verified) accessTrail.changed(res.accessControl, "wifi", macs);
+    applied(ctx, res, "wifi");
     return true;
   } catch (err) {
     ctx.toast(describe(ctx, err), "error");
@@ -174,9 +186,11 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
     if (host && wifiBlocked(ctx, host)) body.push(t(wifi ? "fw_wifi_optional" : "fw_wifi_remains"));
     else body.push(t(wifi ? "fw_both" : "fw_other"));
     if (enforcement(ctx) !== "on") body.push(t(enforcement(ctx) === "off" ? "fw_off" : "fw_unknown"));
-    if (change.kind !== "unblock") body.push(t("fw_warn"));
+    if (restrictsMore(f, next)) body.push(t("fw_warn"));
     if (unconfirmedWrite(ctx.store.state.scheduler, ["firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
     if (!await ctx.confirm({ title, body, confirmLabel: label, tone: "warning", check: wifi?.check })) return false;
+    const macs = changedMacs(change);
+    for (const mac of macs) accessTrail.saw(ctx.store.state.topology, mac);
     waitingForFirewall = wifi?.selected() === true;
     const res = change.kind === "mode"
       ? await ctx.api.firewallMacFilter({ expectedRouter, expectedRevision, mode: change.mode, entries: [...change.entries], confirm: true })
@@ -184,7 +198,7 @@ async function runFirewallChange(ctx: AppContext, change: FirewallChange, title:
         ? await ctx.api.firewallMacFilter({ expectedRouter, expectedRevision, add: [...(change.add ?? [])], remove: [...(change.remove ?? [])], expectedPolicy: f.policy, confirm: true })
         : await ctx.api.firewallDeviceAccess({ expectedRouter, expectedRevision, action: change.kind, macAddress: change.macAddress, name: change.name ?? "", expectedMode: f.policy, confirm: true });
     waitingForFirewall = false;
-    return await finishFirewallChange(ctx, currentRouter, res, wifi?.selected() ? wifi : undefined);
+    return await finishFirewallChange(ctx, currentRouter, res, wifi?.selected() ? wifi : undefined, macs);
   } catch (err) {
     ctx.toast((waitingForFirewall ? t("fw_stopped") + " " : "") + describe(ctx, err), "error");
     return false;
@@ -208,6 +222,19 @@ function internetBlocked(ctx: AppContext, host: TerminalHostEntry): boolean {
   return !!f && enforcement(ctx) === "on" && firewallDenies(f, host.macAddress);
 }
 
+/** What the Wi-Fi list will do to one device, before it is sent. */
+function wifiEffect(ctx: AppContext, macAddress: string, block: boolean): string[] {
+  const t = texts(ctx);
+  const filter = ctx.store.state.accessControl?.wifiMacFilter;
+  const allow = filter?.enabled && filter.policy === "allow";
+  const note = wifiListNote(hosts(ctx), macAddress);
+  // The list never reached a wired device, so it will neither drop nor come back
+  if (note === "wired") return [t("wired_note")];
+  if (!block) return [...(allow ? [t("wifi_restore")] : []), t("unblock_body")];
+  // Behind a Mesh node the list may not reach it: say so before it is sent
+  return [t(allow ? "wifi_remove" : "block_body"), ...(note === "mesh" ? [t("mesh_note")] : [])];
+}
+
 /** The topology row's "Block" / "Restore" button. */
 export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEntry, action: "block" | "unblock"): Promise<void> {
   const t = texts(ctx);
@@ -219,13 +246,10 @@ export async function confirmDeviceAccess(ctx: AppContext, host: TerminalHostEnt
       title, t(action === "block" ? "fw_block" : "unblock"), undefined, host);
     return;
   }
-  const allowWifi = ctx.store.state.accessControl?.wifiMacFilter;
-  const inAllowMode = allowWifi?.enabled && allowWifi.policy === "allow";
-  // Behind a Mesh node the list may not reach it: say so before it is sent
-  const mesh = hostLink(host) === "mesh-wifi" ? [t("mesh_note")] : [];
+  const body = wifiEffect(ctx, host.macAddress, action === "block");
   await (action === "block"
-    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: routerLabel(host) }, t("block_title", { name }), [t(inAllowMode ? "wifi_remove" : "block_body"), ...mesh], t("block"))
-    : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: routerLabel(host) }, t("unblock_title", { name }), [t(inAllowMode ? "wifi_restore" : "unblock_body")], t("unblock")));
+    ? runWifiChange(ctx, { kind: "block", macAddress: host.macAddress, name: routerLabel(host) }, t("block_title", { name }), body, t("block"))
+    : runWifiChange(ctx, { kind: "unblock", macAddress: host.macAddress, name: routerLabel(host) }, t("unblock_title", { name }), body, t("unblock")));
 }
 
 /**
@@ -247,8 +271,8 @@ export const topologyAccess = {
 
   badge(ctx: AppContext, host: TerminalHostEntry): HTMLElement {
     const t = texts(ctx);
-    const badge = (text: string) => h("span", { class: "fs-badge ml-1 text-error" }, text);
-    return h("span", null, internetBlocked(ctx, host) ? badge(t("fw_blocked")) : null, wifiBlocked(ctx, host) ? badge(t("fw_wifi")) : null);
+    const badge = (text: string, title = "") => h("span", { class: "fs-badge ml-1 text-error", title }, text);
+    return h("span", null, internetBlocked(ctx, host) ? badge(t("fw_blocked"), t("fw_warn")) : null, wifiBlocked(ctx, host) ? badge(t("fw_wifi")) : null);
   },
 
   cell(ctx: AppContext, host: TerminalHostEntry): HTMLElement {
@@ -332,7 +356,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const remove = h("button", { class: "btn btn-ghost btn-xs rounded-lg text-error", attrs: { type: "button" } }, icon("trash"), t("remove"));
     remove.addEventListener("click", () =>
       runBusy(remove, async () => {
-        await runWifiChange(ctx, { kind: "entries", remove: [entry.macAddress] }, t("remove_entry_title", { name: deviceLabel(ctx, name, entry.macAddress), list: listName }), [], t("remove"));
+        await runWifiChange(ctx, { kind: "entries", remove: [entry.macAddress] }, t("remove_entry_title", { name: deviceLabel(ctx, name, entry.macAddress), list: listName }), wifiEffect(ctx, entry.macAddress, ctx.store.state.accessControl?.wifiMacFilter.policy === "allow"), t("remove"));
       })
     );
     return h(
@@ -488,7 +512,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         const entries = [{ macAddress: editor.mac, name }];
         const ok = firewall
           ? await runFirewallChange(ctx, { kind: "entries", add: entries, expectedPolicy: firewall.policy }, title, t("add"))
-          : await runWifiChange(ctx, { kind: "entries", add: entries }, title, [], t("add"));
+          : await runWifiChange(ctx, { kind: "entries", add: entries }, title, wifiEffect(ctx, address, ctx.store.state.accessControl?.wifiMacFilter.policy === "deny"), t("add"));
         if (ok) {
           editor.mac = "";
           editor.name = "";
@@ -501,10 +525,19 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
   };
 
   const firewallSection = (): HTMLElement | null => {
-    if (!firewallAvailable(ctx)) return null;
     const t = texts(ctx);
     const ac = ctx.store.state.accessControl;
     const f = ac?.firewallMacFilter;
+    if (!firewallAvailable(ctx)) {
+      // Never read is not the same as empty: entries saved on the router's page may still be in force
+      if (ac && f === undefined) return h("p", { class: "text-xs muted", data: { firewallUnread: "" } }, t("fw_unread"));
+      // Editing turned off in FengSui does not lift what the router enforces
+      if (!ac || firewallEditor(ctx.store.state.scheduler) !== "disabled") return null;
+      return h("div", { class: "text-xs muted space-y-1", data: { firewallReadonly: "" } },
+        h("p", null, f ? t("fw_kept", { list: t(f.policy === "allow" ? "fw_allow" : "fw_deny"), count: f.entries.length, active: f.entries.filter(e => e.active).length }) : t("fw_missing")),
+        f && enforcement(ctx) !== "on" ? h("p", null, firewallStatus(ctx, ac)) : null,
+        h("p", null, ctx.t("ctl.fw_mac_disabled")));
+    }
     const section = h("section", { class: "space-y-3", data: { section: "firewall" } },
       h("div", { class: "flex items-center gap-2" }, icon("shield", "text-primary"), h("h4", { class: "font-semibold" }, t("fw_title"))),
       h("p", { class: "text-xs muted" }, t("fw_desc")));
@@ -561,7 +594,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       }));
       return h("li", { class: "flex items-center gap-2 py-1.5" },
         h("div", { class: "min-w-0 flex-1" }, h("div", { class: "text-sm truncate" }, name, deviceTag(mac)),
-          h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", mac, "topology"), entry.active ? null : " · " + t("fw_inactive")),
+          h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", mac, "topology"), " · ", t(entry.active ? "fw_active" : "fw_inactive")),
           event?.action === "add" ? h("div", { class: "text-[0.6875rem] faint break-words" }, note && note !== name ? note + " · " : null, new Date(event.atIso).toLocaleString(ctx.tr.locale), " · ", visibleDeviceName(ctx, event.actor || event.channel)) : null), remove);
     });
     const details = history.length ? h("details", { class: "text-xs" },
@@ -657,7 +690,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     try {
       const res = await ctx.api.timeRule({ ...body, expectedRouter, expectedRevision });
       if (!currentRouter(res.accessControl)) return;
-      applied(ctx, res);
+      applied(ctx, res, "rule");
       // A newer table may have arrived by event and already own another draft.
       if (editor && draft === editor && res.verified !== false) draft = null;
     } catch (err) {
@@ -840,7 +873,6 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const t = texts(ctx);
     const refreshBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("refresh"), t("refresh"));
     refreshBtn.addEventListener("click", () => refresh(refreshBtn));
-    const captured = ctx.store.state.accessControl?.capturedAtIso;
     mount(
       dialog,
       h(
@@ -857,7 +889,8 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         h(
           "div",
           { class: "flex-1 overflow-y-auto px-5 py-4 space-y-6" },
-          captured ? h("div", { class: "text-[0.6875rem] faint" }, t("updated", { time: new Date(captured).toLocaleTimeString(ctx.tr.locale, { hour12: false }) })) : null,
+          readTimes(ctx),
+          recentChanges(ctx),
           scheduleButton(ctx),
           firewallSection(),
           canWrite(ctx.store.state.scheduler, "accessControl") && !ctx.store.state.accessControl?.wifiUnavailable ? wifiSection() : null,

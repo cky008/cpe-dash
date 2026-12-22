@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import type { LinkChange } from "../src/cellular.ts";
+import { createFengSuiRuntime } from "../src/cli.ts";
+import { loadConfig } from "../src/config.ts";
+import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
+import type { SelfHealStatus } from "../src/self-heal-status.ts";
 import type { WanRepairOutcome } from "../src/cpe-controls.ts";
 import type { GlobalTelemetrySnapshot, PersistedLockState } from "../src/cpe-domain.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
@@ -129,6 +134,115 @@ describe("self-heal: a changed setting that cut the WAN", () => {
       assert.deepEqual(fx.reverted, [], "a later outage is not this change's doing");
     } finally {
       await fx.cleanup();
+    }
+  });
+
+  it("takes two readings with a silence between them for no proof, and never watches for good", async () => {
+    const fx = fixture();
+    try {
+      fx.change(0, { kind: "network_mode", previous: "auto" });
+      await fx.at(0.2, "901");
+      // No poll for three minutes (someone on the router's page): one reading before and one after are not 2 minutes online
+      await fx.at(3.2, "901");
+      assert.equal(fx.heal.linkWatches.length, 1, "still watched");
+      assert.equal(fx.heal.status().settings?.watching[0]?.wanUpSinceIso, new Date(T0 + 3.2 * MIN).toISOString(), "the count starts over");
+      await fx.at(3.5, "902");
+      assert.deepEqual(fx.reverted, [{ kind: "network_mode", previous: "auto" }], "down after its deadline: put back");
+      // Up at every look, but the looks too far apart to prove it: over an hour past the deadline, without a write
+      fx.change(10, SLOT);
+      for (let minute = 12; minute < 73; minute += 5) await fx.at(minute, "901");
+      assert.equal(fx.heal.linkWatches.length, 1);
+      await fx.at(74, "901");
+      assert.deepEqual([fx.heal.linkWatches, fx.reverted.length, fx.heal.status().settings?.ended.find((end) => end.kind === "sim_slot")?.outcome], [[], 1, "stopped"]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("reports the open watch and how the last one of each setting ended, and forgets them with the router", async () => {
+    const fx = fixture();
+    const iso = (minutes: number): string => new Date(T0 + minutes * MIN).toISOString();
+    const outcome = (kind: LinkChange["kind"]): string | undefined => fx.heal.status().settings?.ended.find((end) => end.kind === kind)?.outcome;
+    try {
+      fx.heal.start();
+      assert.equal(fx.heal.status().settings, undefined, "nothing changed yet");
+      fx.change(0, { kind: "network_mode", previous: "auto" });
+      assert.deepEqual(fx.heal.status().settings, { watching: [{ kind: "network_mode", changedAtIso: iso(0), deadlineIso: iso(3), wanUpSinceIso: null, restorable: true }], ended: [] });
+      for (const minute of [1, 2, 3]) await fx.at(minute, "901");
+      assert.deepEqual(fx.heal.status().settings, { watching: [], ended: [{ kind: "network_mode", changedAtIso: iso(0), endedAtIso: iso(3), outcome: "kept" }] });
+      // The next change of the same setting takes the place of the earlier ending
+      fx.change(4, { kind: "network_mode", previous: "auto" });
+      assert.deepEqual(fx.heal.status().settings?.ended, []);
+      await fx.at(7, "902");
+      assert.equal(outcome("network_mode"), "restored");
+      fx.change(8, null, "apn");
+      await fx.at(11, "902");
+      assert.equal(outcome("apn"), "no_previous");
+      fx.change(12, SLOT);
+      fx.plan.push(async () => Promise.reject(new DeviceReadOnlyError("MC888", "simSlot")));
+      await fx.at(15, "902");
+      assert.equal(outcome("sim_slot"), "failed");
+      fx.change(16, SLOT);
+      fx.plan.push(async () => ({ applied: false, skipped: "mobile_data_off" }));
+      await fx.at(19, "902");
+      assert.equal(outcome("sim_slot"), "stopped");
+      assert.deepEqual(fx.stored(), [], "what is stored keeps its shape: open watches only");
+      fx.core.scheduler.emit("connection:changed");
+      assert.equal(fx.heal.status().settings, undefined, "the earlier router's changes say nothing about this one");
+    } finally {
+      await fx.cleanup();
+    }
+    const blind = fixture();
+    try {
+      blind.change(0, SLOT);
+      for (const minute of [0.1, 1, 2, 3]) await blind.at(minute, "");
+      assert.equal(blind.heal.status().settings?.ended[0]?.outcome, "no_status", "not said to be kept because it worked");
+    } finally {
+      await blind.cleanup();
+    }
+  });
+
+  it("does not say the setting is back where reading it back did not show that", async () => {
+    for (const readback of ["mismatch", "unknown"] as const) {
+      const fx = fixture();
+      try {
+        fx.plan.push(async () => ({ applied: true, readback }));
+        fx.change(0, SLOT);
+        await fx.at(3, "902");
+        assert.deepEqual([fx.reverted.length, fx.codes()], [1, ["SETTING_ROLLED_BACK"]]);
+        assert.match(fx.alerts[0]?.messageEn ?? "", /sent the earlier value back, but the router has not confirmed it/);
+        assert.match(fx.alerts[0]?.messageZh ?? "", /已提交改回，但还没核对到/);
+        assert.doesNotMatch(fx.alerts[0]?.messageZh ?? "", /已自动改回/);
+        const end = fx.heal.status().settings?.ended[0];
+        assert.deepEqual([end?.outcome, end?.unconfirmed], ["restored", true]);
+        await fx.at(6, "902");
+        assert.equal(fx.reverted.length, 1, "sent once, whatever was read back");
+      } finally {
+        await fx.cleanup();
+      }
+    }
+  });
+
+  it("shows these watches in the daemon's status with self-healing off", async () => {
+    const dir = tempDir("fengsui-selfheal-status-");
+    const envPath = path.join(dir, ".env");
+    fs.writeFileSync(envPath, `CPE_URL=http://192.168.8.1\nCPE_PASSWORD=selfheal_pw\nDATA_ENCRYPTION_KEY=selfheal_key\nWEB_ENABLED=false\nSTATE_FILE=${path.join(dir, "data", "state.json")}\nSMS_ENABLED=false\n`);
+    const cpe = createStrictCpe();
+    const stack = createFengSuiRuntime({ config: loadConfig({ envPath, ignoreProcessEnv: true }), fetchImpl: cpe.fetchImpl, log: () => undefined });
+    try {
+      const shown = async (): Promise<SelfHealStatus> => {
+        const res = (await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_cpe_session_status", arguments: {} } }))) as JsonRpcSuccessResponse;
+        return (res.result as { structuredContent: { selfHeal: SelfHealStatus } }).structuredContent.selfHeal;
+      };
+      assert.equal(stack.selfHeal?.enabled, false);
+      assert.equal((await shown()).settings, undefined);
+      stack.selfHeal?.guardLinkChange({ kind: "network_mode", change: { kind: "network_mode", previous: "auto" }, appliedAtMs: Date.now() });
+      const status = await shown();
+      assert.deepEqual(status.settings?.watching.map((watch) => [watch.kind, watch.restorable]), [["network_mode", true]]);
+      assert.deepEqual([status.lockRollback.afterMin, status.reconnect.afterMin], [null, null], "both parts still say they are off");
+    } finally {
+      await stack.close();
+      removeTempDir(dir);
     }
   });
 

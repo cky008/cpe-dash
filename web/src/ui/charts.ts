@@ -2,6 +2,7 @@ import type { TimeSeriesBucketPoint, TimeSeriesPreset } from "../../../src/api-c
 import { DASH, formatBitRate, formatClock, formatDuration, formatSigned, joinScaled, parseDateTimeLocalValue, toDateTimeLocalValue, toMbps } from "../core/format.ts";
 import { type LiveSample, seedLive } from "../core/store.ts";
 import { tickNumber } from "../core/chart.ts";
+import { HISTORY_EVENT, type HistoryRange } from "../core/history-range.ts";
 import { type BrushWindow, FIXED_PRESETS, brushToRange, checkCustomRange, timeseriesQuery } from "../core/time-range.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
@@ -12,7 +13,7 @@ import { cardHead } from "./widgets.ts";
 const LIVE_WINDOW_MS = 15 * 60_000;
 const HISTORY_REFRESH_MS = 60_000;
 
-type Metric = "throughput" | "signal" | "temperature";
+type Metric = HistoryRange["metric"];
 
 const RANGE_ERRORS: Readonly<Record<"invalid" | "order" | "future" | "too_old" | "too_short", MessageKey>> = {
   invalid: "chart.range_invalid",
@@ -280,16 +281,15 @@ export function mountCharts(ctx: AppContext): void {
     resetZoom.replaceChildren(icon("refresh"), ctx.t("chart.reset_zoom"));
   };
 
-  customRow.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const check = checkCustomRange(parseDateTimeLocalValue(fromInput.value), parseDateTimeLocalValue(toInput.value), ctx.now(), base ? ctx.now() - base.retainedFromMs : undefined);
+  const applyRange = (fromMs: number | null, toMs: number | null): boolean => {
+    const check = checkCustomRange(fromMs, toMs, ctx.now(), base ? ctx.now() - base.retainedFromMs : undefined);
     if (!check.ok) {
       rangeError.textContent = ctx.t(RANGE_ERRORS[check.reason]);
       for (const input of [fromInput, toInput]) {
         input.setAttribute("aria-invalid", "true");
         input.setAttribute("aria-describedby", rangeError.id);
       }
-      return;
+      return false;
     }
     rangeError.textContent = "";
     for (const input of [fromInput, toInput]) {
@@ -300,6 +300,34 @@ export function mountCharts(ctx: AppContext): void {
     brush.reset();
     zoomed = null;
     void loadBase();
+    return true;
+  };
+  customRow.addEventListener("submit", (event) => {
+    event.preventDefault();
+    applyRange(parseDateTimeLocalValue(fromInput.value), parseDateTimeLocalValue(toInput.value));
+  });
+  // From a report date: the exact range, which the two fields can only show to the minute
+  document.addEventListener(HISTORY_EVENT, (event) => {
+    const range = (event as CustomEvent<HistoryRange>).detail;
+    preset = "custom";
+    metric = range.metric;
+    customRow.classList.remove("hidden");
+    fromInput.value = toDateTimeLocalValue(range.fromMs);
+    toInput.value = toDateTimeLocalValue(range.toMs);
+    renderControls();
+    const ok = applyRange(range.fromMs, range.toMs);
+    // The curve shown before must not pass for that date, whether the new one is loading or refused
+    if (!ok) ++requestSeq;
+    base = zoomed = null;
+    brush.reset();
+    resetZoom.classList.add("hidden");
+    setText(statusLine, "");
+    historyChart.clear();
+    overview.clear();
+    const target = ok ? historyChart.el : rangeError;
+    target.tabIndex = -1;
+    target.focus({ preventScroll: true });
+    target.scrollIntoView({ block: "center" });
   });
   resetZoom.addEventListener("click", () => onBrush(null));
 

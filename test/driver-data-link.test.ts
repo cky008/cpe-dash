@@ -99,7 +99,7 @@ describe("zte-goform: the data connection", () => {
       assert.deepEqual(fx.audits.map((a) => [a.action, a.outcome]), [["reconnect_cellular", "applied"]]);
 
       const data = await fx.core.controls.setMobileData(false);
-      assert.deepEqual(data, { mobileDataEnabled: false });
+      assert.deepEqual([data.mobileDataEnabled, data.writes[0]?.state], [false, "confirmed"], "read back in its own session");
       assert.equal(state.values["ppp_status"], "ppp_disconnected");
       assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
       assert.equal(fx.core.scheduler.getStatus().device.features.mobileData, "enabled");
@@ -264,12 +264,14 @@ describe("nradio: the antenna", () => {
     const fx = daemonOn("nradio", router.mock.fetchImpl, "http://192.168.66.1", "test-password", "root");
     try {
       assert.equal(fx.core.scheduler.getStatus().device.features.antenna, "unknown", "no model seen yet");
-      assert.deepEqual(await fx.core.controls.setAntennaMode("external"), { mode: "external", rawCode: 1 });
+      const external = await fx.core.controls.setAntennaMode("external");
+      assert.deepEqual([external.mode, external.rawCode, external.writes[0]?.state], ["external", 1, "confirmed"]);
       assert.equal(router.state.antenna, "1", "external is 1 in the NRadio notes (the H168-383's 2)");
       assert.deepEqual([fx.core.scheduler.genericWrites.at(-1)?.feature, fx.core.scheduler.genericWrites.at(-1)?.readback], ["antenna", "match"]);
       assert.equal((await fx.core.controls.setAntennaMode("internal")).rawCode, 2);
       router.state.antennaReadable = false;
-      await fx.core.controls.setAntennaMode("auto");
+      const auto = await fx.core.controls.setAntennaMode("auto");
+      assert.deepEqual([auto.writes[0]?.state, auto.writes[0]?.missedRead], ["unread", "failed"]);
       assert.deepEqual([router.state.antenna, fx.core.scheduler.genericWrites.at(-1)?.readback], ["0", "unknown"]);
       assert.equal(fx.core.scheduler.getStatus().device.features.antenna, "enabled");
       assert.ok(router.state.posts.every((p) => p.token === "a8f5f167f44f4964e6c998dee827110c"));
@@ -284,7 +286,7 @@ describe("openwrt: the data connection through QModem", () => {
     const router = openwrtRouter({ qmodem: true, modemRpcObject: "qmodem" });
     const fx = daemonOn("openwrt", router.mock.fetchImpl, "http://192.168.1.1", OPENWRT_PASSWORD, "root");
     try {
-      assert.deepEqual(await fx.core.controls.setMobileData(false), { mobileDataEnabled: false });
+      assert.equal((await fx.core.controls.setMobileData(false)).mobileDataEnabled, false);
       assert.deepEqual(router.state.dial.calls, ["modem_hang"]);
       assert.deepEqual([fx.core.scheduler.genericWrites.at(-1)?.endpoints, fx.core.scheduler.genericWrites.at(-1)?.readback], [["openwrt:qmodem.modem_hang"], "match"]);
       // QModem's own report of the connection is the WAN state now

@@ -1,5 +1,6 @@
 import {
   type BandInput,
+  H168_383_NETWORK_BAND_HEX,
   type RatName,
   bandsToHexMask,
   parseSupportedLteBand,
@@ -12,7 +13,7 @@ import { ALL_BANDS_64_HEX } from "../../band-mask.ts";
 
 /** The LTE mask the H168-383 takes as "no band lock" (`src/band-mask.ts`). */
 export const HUAWEI_LTE_ALL_BANDS_MASK = ALL_BANDS_64_HEX;
-export const HUAWEI_NETWORK_ALL_BANDS_MASK = "3fffffff";
+export const HUAWEI_NETWORK_ALL_BANDS_MASK = H168_383_NETWORK_BAND_HEX;
 
 export const NETWORK_MODE_AUTO = "00";
 export const NETWORK_MODE_4G_ONLY = "03";

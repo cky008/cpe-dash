@@ -66,6 +66,7 @@ import type {
   SmsSendOutcome,
   SmsUnreadPeek,
   WanRepairOutcome,
+  Wifi7Outcome,
   WriteContext,
 } from "../../router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../../router-session.ts";
@@ -87,6 +88,7 @@ import {
   fetchRouterSettings,
   fetchTerminalTopology,
   mergeBandLockState,
+  mergeCellLockState,
   netModeKeepOf,
   prepareBandLockPayloads,
   prepareCellLockPayload,
@@ -699,7 +701,7 @@ export class HilinkRouterSession implements RouterSession {
   /** The H168-383's lock-freq payload; on another model with the bands it may name there, read back, and watched as an experimental lock. */
   async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState, guarded?: GuardedCells, observedRelease?: LockContext["observedRelease"]): Promise<LockOutcome> {
     assertOneCell(command);
-    if (!write.generic) return { state: await applyCellLock(this.#session, command), experimental: false };
+    if (!write.generic) return { state: mergeCellLockState(previous, await applyCellLock(this.#session, command)), experimental: false };
     if (previous.pendingLteMaskRelease) {
       previous = await this.#observedMask(previous, write, guarded, observedRelease);
       observedRelease?.(previous, guarded ?? {});
@@ -1240,7 +1242,7 @@ export class HilinkRouterSession implements RouterSession {
     }, write.recheck, ctx.expectedRevision !== undefined);
   }
 
-  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
+  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<Wifi7Outcome> {
     return write.generic ? checkedWifi7(this.#session, write.check, input) : updateWifi7Mlo(this.#session, input);
   }
 
@@ -1269,7 +1271,7 @@ export class HilinkRouterSession implements RouterSession {
     if (fiveGMode !== undefined) checkFiveGMode(this.#usesH165Controls, mode, fiveGMode);
     if (this.#usesH165Controls) return await h165NetworkMode(this.#session, write.check, mode, fiveGMode === undefined ? undefined : FIVE_G_OPTION[fiveGMode]);
     const previous = await genericNetworkMode(this.#session, write.check, mode);
-    return { previous: previous === mode ? null : previous };
+    return previous === mode ? { previous: null, unchanged: true } : { previous };
   }
 
   scanOperators(write: WriteContext): Promise<OperatorChoice[]> {
@@ -1292,9 +1294,8 @@ export class HilinkRouterSession implements RouterSession {
     return { applied: true };
   }
 
-  async setRoaming(enabled: boolean, write: WriteContext): Promise<{ dataRoaming: boolean }> {
-    await genericRoaming(this.#session, write.check, enabled);
-    return { dataRoaming: enabled };
+  async setRoaming(enabled: boolean, write: WriteContext): Promise<{ dataRoaming: boolean | null }> {
+    return { dataRoaming: await genericRoaming(this.#session, write.check, enabled) };
   }
 
   async resetTraffic(write: WriteContext): Promise<void> {

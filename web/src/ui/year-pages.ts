@@ -1,12 +1,13 @@
 import type { Extremes } from "../../../src/history-period.ts";
 import type { HistoryCategory } from "../../../src/history-retention.ts";
 import type { YearReport } from "../../../src/year-report.ts";
+import type { TrendKey } from "../../../src/year-trend.ts";
 import type { HourUsage, Usage } from "../../../src/year-usage.ts";
 import { DASH, formatBitRate, formatDuration, joinScaled } from "../core/format.ts";
 import type { Locale } from "../core/i18n.ts";
-import { type Scene, yearHighlights } from "../core/year-highlights.ts";
+import { type Scene, curveOf, dateCounts, onlyCurve, yearHighlights } from "../core/year-highlights.ts";
 import { type Child, h, icon } from "./dom.ts";
-import { type Chapter, type Words, type YearWord, bytes, connectionCharts, dailyCharts, hour, monthly, panel, ranking, slotLabel } from "./year-charts.ts";
+import { type Chapter, type OpenTrend, type Words, type YearWord, bytes, connectionCharts, curveSpan, dailyCharts, hour, moment, monthly, panel, ranking, slotLabel, trendLink } from "./year-charts.ts";
 import { amount, breakdown } from "./year-story.ts";
 import type { landscape } from "./year-landscape.ts";
 
@@ -31,23 +32,31 @@ const fold = (label: string, ...content: Child[]) =>
 
 export function yearPage(
   r: YearReport, chapter: Chapter, locale: Locale, t: Words, reveal: boolean, toggle: () => void,
-  standalone: boolean, open: (part: Chapter, day?: string) => void, selected?: string, art?: typeof landscape, onDate?: (date: string) => void,
+  standalone: boolean, open: (part: Chapter, day?: string) => void, openTrend: OpenTrend, selected?: string, art?: typeof landscape, onDate?: (date: string) => void,
 ): HTMLElement {
   const time = (at: number) => new Date(at).toLocaleString(locale, { timeZoneName: "short" });
   const duration = (ms: Reading) => ms == null ? DASH : formatDuration(ms / 1000, locale);
   const percent = (n: number) => n.toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 });
   const decimal = (n: number) => n.toLocaleString(locale, { maximumFractionDigits: 1 });
+  const absent: YearWord = !r.firstDay && r.trend ? "curve_lacks" : "missing";
   const area = (key: HistoryCategory, title: YearWord, ...content: Child[]) => {
     const c = r.coverage[key];
-    return panel(t(title), null, !r.enabled[key] ? info(t("disabled")) : !r[key] ? info(t("missing")) :
-      h("div", { class: "space-y-3" }, c && info(`${c.firstDay} – ${c.lastDay} · ${t("coverage", { count: c.days })}`), ...content));
+    // Speeds from the curve have their own panel. They never fill in for usage.
+    const old = curveOf(r, key), known = r[key] || (old && key !== "traffic");
+    return panel(t(title), null, !r.enabled[key] ? info(t("disabled")) :
+      h("div", { class: "space-y-3" }, c && info(`${c.firstDay} – ${c.lastDay} · ${t("coverage", { count: c.days })}`),
+        old && h("div", null, info(curveSpan(t, old.first, old.last, old.count) + " " + t(key === "traffic" ? "curve_usage" : "curve_note")),
+          trendLink(t, openTrend, old)),
+        ...(known ? content : [!old && info(t(absent))])));
   };
-  const range = (name: string, v: Extremes | null, unit: string | ((n: number) => string)) => {
-    if (!v) return null;
+  /** With a key, the curve's part is included: the daemon has already combined them by samples. */
+  const range = (name: string, v: Extremes | null | undefined, unit: string | ((n: number) => string), key?: TrendKey) => {
+    const s = (key && r.trend?.combined[key]) ?? (v && { ...v, maxWhen: { at: v.maxAt }, minWhen: { at: v.minAt } });
+    if (!s) return null;
     const show = (n: number) => typeof unit === "string" ? `${decimal(n)} ${unit}` : unit(n);
     return h("div", { class: "space-y-2" }, h("h4", { class: "font-medium" }, name),
-      grid(stat(t("max"), show(v.max), time(v.maxAt)), stat(t("min"), show(v.min), time(v.minAt)),
-        stat(t("mean"), show(v.sum / v.count), t("samples", { count: v.count }))));
+      grid(stat(t("max"), show(s.max), moment(s.maxWhen, t, locale)), stat(t("min"), show(s.min), moment(s.minWhen, t, locale)),
+        stat(t("mean"), show(s.sum / s.count), t("samples", { count: s.count }))));
   };
   const { traffic: u, connection: w, signal: s, devices: d, cells: c, service: f, router: a, messages } = r;
   const content = h("div", { class: "yr-flow", data: { chapter } });
@@ -79,7 +88,7 @@ export function yearPage(
       info(t("avg_rate", { value: speed(leading.mean) })));
     else hero(chapter === "overview" ? "usage" : "day", t("annual_volume"),
       u?.total.bytes != null ? amount(u.total.bytes) : DASH,
-      u?.total.bytes != null ? breakdown(r, t) : info(t(r.enabled.traffic ? "missing" : "disabled")));
+      u?.total.bytes != null ? breakdown(r, t) : info(t(r.enabled.traffic ? absent : "disabled")));
   }
   if (chapter === "overview") {
     const figure = (value: string) => {
@@ -103,7 +112,7 @@ export function yearPage(
       kpi("signal", "wan_ratio", fraction(wan), t("known_wan"), "radio"),
       kpi("user", deviceLabel, units, d?.peak != null && d.distinct != null ? t("peak_story", { count: d.peak, n: d.peak }) : null, "devices"),
       kpi("activity", "success_ratio", fraction(success), f?.reads != null ? t("read_total", { n: f.reads.toLocaleString(locale) }) : null, "activity")),
-      h("div", { class: "yr-split" }, u && coverage ? monthly(u, locale, t) : area("traffic", "traffic", u && info(t("missing"))),
+      h("div", { class: "yr-split" }, u && coverage ? monthly(u, locale, t) : area("traffic", "traffic", u && info(t("no_bytes"))),
         panel(t("annual_record"), h("button", { class: "yr-link", on: { click: () => open("usage") } }, t("analysis_more"), icon("chevron-left")),
           h("div", { class: "yr-records" },
             jump("usage", "top_day", bytes(u?.busiestDay?.bytes), u?.busiestDay && shorter(u.busiestDay.date), u?.busiestDay?.date),
@@ -123,6 +132,17 @@ export function yearPage(
     content.append(grid(stat(t("often"), u?.favoriteHour ? hour(u.favoriteHour.hour) : DASH,
       u?.favoriteHour && t("active_days", { count: u.favoriteHour.days })), peak(), stat(t("online"), duration(w?.onlineMs)),
       stat(t("seen_time"), duration(a?.observedMs)), together()));
+    const counts = dateCounts(r);
+    if (counts) {
+      const begins = (Object.keys(r.enabled) as HistoryCategory[]).map(key => {
+        const from = key === "traffic" ? r.dates?.find(d => d.usage)?.date : r.coverage[key]?.firstDay;
+        const old = curveOf(r, key);
+        return row(t(key === "devices" ? "clients" : key), from, !r.enabled[key] ? t("disabled") : old && (!from || old.first < from) && t("curve_from", { day: old.first }));
+      });
+      content.append(fold(t("dates"), info(t("dates_help")),
+        grid(stat(t("dates_stats"), counts.statistics), stat(t("dates_curve"), counts.trend), stat(t("dates_none"), counts.none)),
+        ...begins));
+    }
   }
   if (chapter === "usage") {
     const current = u?.current;
@@ -132,9 +152,11 @@ export function yearPage(
       return date ? slotLabel(date, slot) : time(slot.at);
     };
     const speeds = leading && panel(t("speeds"), null, info(t("avg_help")),
-      range(t("rate_down"), u?.dl ?? null, speed), range(t("rate_up"), u?.ul ?? null, speed));
+      range(t("rate_down"), u?.dl, speed, "downloadBps"), range(t("rate_up"), u?.ul, speed, "uploadBps"));
     if (speeds && !selected) content.append(speeds);
-    if (u && (coverage || hourlyDays)) content.append(dailyCharts(r.year, u, locale, t, duration, !standalone, hourlyDays, selected, onDate));
+    if ((u && (coverage || hourlyDays)) || onlyCurve(r, "usage").length) {
+      content.append(dailyCharts(r, locale, t, duration, !standalone, hourlyDays, openTrend, selected, onDate));
+    }
     if (speeds && selected) content.append(speeds);
     content.append(area("traffic", "usage_detail", u && grid(
       measured(t("traffic"), u.total), measured(t("week"), u.weekday), measured(t("weekend"), u.weekend),
@@ -153,8 +175,8 @@ export function yearPage(
   }
 
   if (chapter === "radio") {
-    hero("radio", t("wan_ratio"), fraction(wan), info(t("known_wan")));
-    if (s) content.append(connectionCharts(r, fiveG, t, locale));
+    hero("radio", t("wan_ratio"), fraction(wan), info(t(wan == null && absent === "curve_lacks" ? absent : "known_wan")));
+    if (s || curveOf(r, "signal")) content.append(connectionCharts(r, fiveG, t, locale));
     const distribution = (title: string, values: Partial<Record<string, number>>, network: boolean) => {
       const total = Object.values(values).reduce<number>((n, value) => n + (value ?? 0), 0);
       if (!total) return null;
@@ -162,13 +184,17 @@ export function yearPage(
         row(network ? label : `${label}×`, percent(ms! / total), network ?
           `${duration(ms)} · ${bytes(u?.byRat?.[label as keyof typeof u.byRat])}` : duration(ms))));
     };
-    content.append(area("signal", "signal", s && range("LTE · RSRP", s.lte, "dBm"), s && range("NR · RSRP", s.nr, "dBm"),
+    content.append(area("signal", "signal", range("LTE · RSRP", s?.lte, "dBm", "lteRsrpDbm"), range("NR · RSRP", s?.nr, "dBm", "nrRsrpDbm"),
+      range("LTE · SINR", null, "dB", "lteSinrDb"), range("NR · SINR", null, "dB", "nrSinrDb"),
       s?.worstLteDay && row(`LTE · ${t("worst")}`, s.worstLteDay.date, `${decimal(s.worstLteDay.mean)} dBm`),
       s?.worstNrDay && row(`NR · ${t("worst")}`, s.worstNrDay.date, `${decimal(s.worstNrDay.mean)} dBm`),
       s && distribution(t("modes"), s.modeMs, true), s && distribution(t("aggregation"), s.carrierMs, false),
       s && info(t("mode_note")),
       s?.carriers.length ? fold(t("carrier"), ...s.carriers.map(cr => group(cr.name, range("RSRP", cr.rsrp, "dBm"),
-        range("RSRQ", cr.rsrq, "dB"), range("SINR", cr.sinr, "dB"), range("RSSI", cr.rssi, "dBm")))) : null),
+        range("RSRQ", cr.rsrq, "dB"),
+        // With a curve, LTE and NR have theirs above.
+        !(cr.name === "LTE" ? r.trend?.combined.lteSinrDb : cr.name === "NR" && r.trend?.combined.nrSinrDb) && range("SINR", cr.sinr, "dB"),
+        range("RSSI", cr.rssi, "dBm")))) : null),
       area("connection", "connection", w && grid(stat(t("online"), duration(w.onlineMs)), stat(t("offline"), duration(w.offlineMs)),
         stat(t("drops"), w.drops), stat(t("most_drops"), w.mostDrops?.count, w.mostDrops?.date),
         stat(t("longest"), duration(w.longest?.durationMs), w.longest && time(w.longest.at) + (w.longest.complete ? "" : ` · ${t("incomplete")}`)),
@@ -212,7 +238,7 @@ export function yearPage(
       area("messages", "messages", messages && grid(stat(t("received"), messages.received), stat(t("sent"), messages.sent)))),
       area("router", "router", a && grid(stat(t("seen_time"), duration(a.observedMs)),
         stat(t("uptime"), duration(a.lastUptimeSec === null ? null : a.lastUptimeSec * 1000))),
-        a && range(t("temperature"), a.temperature, "°C"), a && range(t("cpu"), a.cpu, "%"),
+        range(t("temperature"), a?.temperature, "°C", "temperatureCelsius"), a && range(t("cpu"), a.cpu, "%"),
         a && range(t("memory"), a.memory, "%"), a && range(t("battery"), a.battery, "%"),
         ...a?.sensors.map((sensor, i) => range(reveal ? sensor.name : `${t("temperature")} #${i + 1}`, sensor.temperature, "°C")) ?? []));
   }

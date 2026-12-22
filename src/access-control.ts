@@ -71,6 +71,12 @@ export interface AccessControlSnapshot extends FirewallJournal {
   routerRevision?: string;
   capturedAtIso: string;
   capturedAtMs: number;
+  /**
+   * When each part was last read from the router. Left out: all of them at `capturedAtMs`, one full
+   * read. Present once a write folded its own read-back in (`capturedAtMs` then marks that change); a
+   * part missing from it has no usable reading now.
+   */
+  readAtMs?: { wifi?: number; timeRules?: number; firewall?: number };
   wifiMacFilter: WifiMacFilterState;
   wifiUnavailable?: boolean;
   firewallMacFilter?: FirewallView | null;

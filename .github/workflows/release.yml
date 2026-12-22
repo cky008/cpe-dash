@@ -93,6 +93,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: BUILD_COMMIT=${{ github.sha }}
           # Build provenance (which commit and workflow built it) and an SBOM, attached to the image
           provenance: mode=max
           sbom: true

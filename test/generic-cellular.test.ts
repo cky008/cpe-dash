@@ -146,6 +146,10 @@ describe("generic HiLink: the cellular settings of a model nobody verified", () 
       await fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: "5G" }, { confirm: true });
       assert.equal(fx.bodies("/api/net/register").at(-1), "<request><Mode>1</Mode><Plmn>27201</Plmn><Rat></Rat></request>");
       const watched = fx.linkChanges.length;
+      // The same operator again: sent once more, and not a change to put back
+      const sent = fx.bodies("/api/net/register").length;
+      await fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: "5G" }, { confirm: true });
+      assert.deepEqual([fx.bodies("/api/net/register").length, fx.linkChanges.length], [sent + 1, watched]);
       const back = await fx.core.controls.selectOperator({ mode: "auto" }, { confirm: true });
       assert.equal(fx.bodies("/api/net/register").at(-1), "<request><Mode>0</Mode><Plmn></Plmn><Rat></Rat></request>");
       assert.deepEqual([back.cellular?.operator, fx.linkChanges.length], [{ selection: "auto", plmn: null }, watched], "handing the choice back is not watched");
@@ -165,7 +169,8 @@ describe("generic HiLink: the cellular settings of a model nobody verified", () 
       assert.equal(fx.core.monitor.getCachedCellular(), null);
       assert.equal((await fx.core.monitor.refreshCellular({ ignoreCooldown: true }))?.dataRoaming, false);
       const sessions = fx.core.scheduler.getStatus().totalSessionsCompleted;
-      assert.deepEqual(await fx.core.controls.setRoaming(true, { confirm: true }), { dataRoaming: true });
+      const roamed = await fx.core.controls.setRoaming(true, { confirm: true });
+      assert.deepEqual([roamed.dataRoaming, roamed.write.before, roamed.write.state], [true, false, "confirmed"]);
       assert.equal(fx.core.monitor.getCachedCellular()?.dataRoaming, true, "the settings last read show the switch the router took");
       assert.equal(fx.core.scheduler.getStatus().totalSessionsCompleted, sessions + 1, "without a session of its own");
       assert.deepEqual(fx.bodies("/api/dialup/connection"), [
@@ -202,7 +207,7 @@ describe("generic HiLink: the cellular settings of a model nobody verified", () 
       assert.ok(await fx.core.monitor.identifyDevice());
       assert.deepEqual(await fx.core.controls.resetTraffic({ confirm: true }), { reset: true });
       assert.deepEqual([fx.cpe.stats.trafficClears, fx.bodies("/api/monitoring/clear-traffic")], [1, ["<request><ClearTraffic>1</ClearTraffic></request>"]]);
-      assert.equal(fx.applied.at(-1)?.summaryEn, "The router's traffic counters were cleared (experimental write, read back: matches)", "the total connected time started over");
+      assert.equal(fx.applied.at(-1)?.summaryEn, "Sent the request to clear the router's traffic counters (experimental write, read back: matches)", "the total connected time started over");
       assert.deepEqual(await fx.core.controls.sendUssd({ kind: "send", code: "*100#" }, { confirm: true }), { state: "answered", text: "Balance: 5.00 EUR", awaitsReply: false });
       assert.deepEqual(fx.cpe.settings.ussdSent, ["*100#"]);
       // A reply inside a session is another send; there is no call on record that ends one

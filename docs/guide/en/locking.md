@@ -31,9 +31,11 @@ The trade-off is that the router can no longer switch to other bands or cells on
 
 1. Open the Controls drawer in the top right corner.
 2. Under 4G (LTE) and 5G (NR), select the bands you want to keep. You can only choose bands supported by this router.
-3. Click "Lock". The confirmation dialog lists the changes and explains whether automatic rollback will trigger if the connection drops.
+3. Click "Lock". The confirmation dialog lists the changes and explains whether automatic rollback will trigger if the connection drops. 4G and 5G are written together, a network you did not change included.
 
-Band locks apply to both 5G SA and NSA. To restore normal operation, click "Unlock" to return to "All bands".
+Band locks apply to both 5G SA and NSA. To remove the lock, click "Unlock" to return to "All bands". This is not the same as the settings from before the lock.
+
+On the H168-383, the confirmation also says which settings are written and which earlier ones cannot be restored. For example, the router does not let FengSui read its cell locks and 5G band locks: if you set any on the router's own page, FengSui cannot know or restore them.
 
 <a id="lock-cell"></a>
 
@@ -55,7 +57,7 @@ Cell locking fixes the router to a specific base station sector. A cell is ident
 
 You have three recovery options, from fastest to slowest:
 
-1. **Automatic rollback** is off by default for ordinary locks. Choose 3 to 1,440 minutes in **Settings → General → Self-healing** or set `LOCK_ROLLBACK_AFTER_MIN` in `.env`. For example, with 10 minutes selected, FengSui tries to clear all locks if the WAN is still down after 10 minutes. The dashboard shows the deadline and **Unlock now**. A successful rollback raises a `LOCK_ROLLED_BACK` alert.
+1. **Automatic rollback** is off by default for ordinary locks. Choose 3 to 1,440 minutes in **Settings → General → Self-healing** or set `LOCK_ROLLBACK_AFTER_MIN` in `.env`. For example, with 10 minutes selected, FengSui tries to clear all locks if the WAN is still down after 10 minutes. It does not restore the settings from before the lock. The dashboard shows the deadline and **Unlock now**. A successful rollback raises a `LOCK_ROLLED_BACK` alert.
 2. **Click "Unlock" in the console**: FengSui accesses the router over your local network and does not depend on the Internet, so you can still unlock even when the Internet connection is down.
 3. **Log into the router's own web page** (usually `http://192.168.8.1`) to restore all bands, or restart the router.
 
@@ -96,10 +98,11 @@ Ordinary lock rollback and automatic redial are off by default. The **WAN self-h
 
 - Whether each option is enabled.
 - When the lock observation period expires and when WAN recovered.
+- **Watch after a change**: after you change the network mode, operator, SIM slot or access point, when the watch ends and how it went.
 - How many reconnect attempts were used in the last 24 hours and the earliest time for the next attempt.
 
 Self-healing uses fresh router readings. It checks the WAN and mobile data switch again where available, and waits if the router reports an active administrator session.
 
 ## Lock status mismatch
 
-FengSui remembers the locks it applied and checks the actual state on the router on every read. If someone changes locks in the router's own web page, the Status card on the Dashboard displays "differs from router" and raises a lock drift alert. Reapply the lock or unlock to align them again.
+FengSui remembers the locks it applied and checks the actual state on the router on every read. If someone changes locks in the router's own web page, the Status card on the Dashboard displays "differs from router" and raises a lock drift alert. Reapply the lock or unlock to align them again. When too little was read to tell, FengSui says neither that they match nor that they differ.

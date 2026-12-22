@@ -5,7 +5,7 @@ import type { MessageKey } from "../i18n/zh-CN.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, mount, setText } from "./dom.ts";
 import { sensitive, visibleDeviceName } from "./sensitive.ts";
-import { canEditNickname, canWrite, unavailableSection } from "../core/device-access-view.ts";
+import { canEditNickname, canWrite, unavailableSection, writeReason } from "../core/device-access-view.ts";
 import { cardHead, emptyState, runBusy, unavailableState } from "./widgets.ts";
 
 /** `short` is the phone label: the row's icon already says wired, Wi-Fi or not known. */
@@ -192,6 +192,8 @@ export function mountTopology(ctx: AppContext): void {
         { class: "space-y-2" },
         h("div", { class: "text-xs muted" }, leases ? ctx.t("topo.lease_only") : ctx.t("topo.summary", { active: wired + wireless + topology.countsByMedium.UNKNOWN, eth: wired, wifi: wireless }), topology.source === "wlan/host-list" ? h("span", { class: "faint" }, ` · ${ctx.t("dev.wifi_only")}`) : null),
         !locked && access ? access.status(ctx) : null,
+        // Their owner turned renaming off: the missing pencils are not a fault, and nothing is saved locally instead
+        hosts.length > 0 && writeReason(ctx.store.state.scheduler, "deviceNickname") === "disabled" ? h("p", { class: "text-xs muted", data: { role: "rename-off" } }, ctx.t("topo.rename_off")) : null,
         topology.unidentifiedActive ? h("p", { class: "text-xs muted" }, ctx.t("topo.unidentified")) : null,
         hosts.length === 0
           ? topology.unidentifiedActive ? null : emptyState("network", ctx.t(leases ? "topo.no_leases" : "topo.empty"))
@@ -209,7 +211,7 @@ export function mountTopology(ctx: AppContext): void {
                     "tr",
                     null,
                     ...(locked ? (["topo.device", "topo.link", "topo.address", "topo.rate", "topo.lease"] as const) : (["topo.device", "topo.link", "topo.address", "topo.rate", "topo.lease", "topo.action"] as const)).map((k, i) =>
-                      h("th", { class: `${i >= 4 ? "text-right" : ""} ${i >= 2 && i <= 4 ? "hidden sm:table-cell" : ""}`.trim() }, ctx.t(k))
+                      h("th", { class: `${i >= 4 ? "text-right" : ""} ${i >= 2 && i <= 4 ? "hidden sm:table-cell" : ""}`.trim(), ...(k === "topo.rate" ? { title: ctx.t("topo.rate_hint") } : {}) }, ctx.t(k))
                     )
                   )
                 ),

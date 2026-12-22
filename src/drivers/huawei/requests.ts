@@ -40,6 +40,7 @@ import { getXmlTag } from "../../protocols/hilink/xml.ts";
 import { smallIntOf } from "../../protocols/values.ts";
 import { H168_383_LTE_BANDS, hexMaskToBands, parseBandNumber } from "../../rf-bounds.ts";
 import { type RouterStatusSnapshot, type SimState, countValue, emptyRouterStatus, hasRouterStatus, partOrNull, percentValue } from "../../router-status.ts";
+import type { Wifi7Outcome } from "../../router-contract.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../../units.ts";
 import {
@@ -738,6 +739,16 @@ export async function applyCellLock(
 }
 
 /**
+ * The lock state after a cell or frequency lock. A 4G one is sent without `nr_info`, and `lock-freq`
+ * cannot be read here, so whether a 5G lock from before still holds is not known: its bands stay on
+ * record (`verifyLockState` then says "unknown") until a request that names the 5G part settles them.
+ * A 5G one names both parts and takes the 4G part off.
+ */
+export function mergeCellLockState(previous: PersistedLockState, applied: PersistedLockState): PersistedLockState {
+  return applied.cellLock?.rat === "LTE" && previous.mode !== "unlocked" ? { ...applied, nrBands: [...previous.nrBands] } : applied;
+}
+
+/**
  * Clear all 4G/5G cell, frequency, and band locks (`lock_mode=0` + `LTEBand=7fffffffffffffff`).
  */
 export async function unlockAllRfLocks(
@@ -869,12 +880,14 @@ export async function updateSecuritySettings(
 }
 
 /**
- * Update Wi-Fi 7 (802.11be) MLO and Dual-Band Handover (`POST /api/wlan/wlandbho` JSON).
+ * Update Wi-Fi 7 (802.11be) MLO and Dual-Band Handover (`POST /api/wlan/wlandbho` JSON). The answer
+ * says the router took the request, not that it changed anything (H168-383, 2026-12-22: later reads
+ * still had the old values), so what is returned as `before` is the last value actually read.
  */
 export async function updateWifi7Mlo(
   session: EphemeralCpeSession,
   input: { mloEnable?: boolean; dbhoEnable?: boolean }
-): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
+): Promise<Wifi7Outcome> {
   if (input.mloEnable === undefined && input.dbhoEnable === undefined) {
     throw new CpeControlValidationError("Specify mloEnable and/or dbhoEnable");
   }
@@ -887,6 +900,7 @@ export async function updateWifi7Mlo(
   return {
     mloEnable: next.MloEnable,
     dbhoEnable: next.DbhoEnable,
+    before: current,
   };
 }
 

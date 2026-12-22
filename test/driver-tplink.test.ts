@@ -1383,10 +1383,10 @@ describe("tp-link: through the daemon, like every other brand", () => {
       assert.equal(mr.state.cellLock["rfInfoCellIDLock"], "1");
       await fx.core.controls.unlockAllLocks();
       assert.deepEqual([mr.state.settings["bandSelectSwitch"], mr.state.cellLock["rfInfoCellIDLock"]], ["0", "0"]);
-      assert.deepEqual(await fx.core.controls.setMobileData(false), { mobileDataEnabled: false });
+      assert.equal((await fx.core.controls.setMobileData(false)).mobileDataEnabled, false);
       await fx.core.controls.reconnectCellular();
       assert.equal(mr.state.settings["dataSwitchStatusBackup"], "1", "a redial ends connected");
-      assert.deepEqual(await fx.core.controls.setRoaming(true, { confirm: true }), { dataRoaming: true });
+      assert.equal((await fx.core.controls.setRoaming(true, { confirm: true })).dataRoaming, true);
       const logins = mr.logins.length;
       await assert.rejects(fx.core.controls.setAirplaneMode(true, { confirm: true }), (err: unknown) => err instanceof DeviceReadOnlyError && err.feature === "airplaneSwitch");
       assert.equal(mr.logins.length, logins, "no session for a write the brand does not have");

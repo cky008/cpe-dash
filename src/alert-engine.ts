@@ -265,11 +265,11 @@ export class AlertEngine {
     });
   }
 
-  /** `LOCK_DRIFT` when the router stops matching the applied lock; settling/unknown keep the state. */
+  /** `LOCK_DRIFT` when the router stops matching the applied lock; settling/unknown keep the state, unless all that can be checked matches. */
   #evaluateLockDrift(snap: GlobalTelemetrySnapshot, nowMs: number): void {
     if (!this.controls) return;
     const verification = this.controls.lockVerificationOf(snap);
-    const active = verification.status === "drift" ? true : verification.status === "consistent" ? false : null;
+    const active = verification.status === "drift" ? true : verification.status === "consistent" || verification.openPart ? false : null;
     const action = this.#lockDrift.update(active, nowMs, this.lockDriftAfterMs);
     if (action === "fire") {
       this.#raise("warning", "LOCK_DRIFT", "alerts.lock_drift", { issue: (verification.issues[0] ?? "").slice(0, 200) });

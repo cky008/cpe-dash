@@ -4,7 +4,9 @@ import { cleanDeviceName, findTimeRuleConflicts, normalizeMac } from "../../../s
 import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledList, nativeWindow, ownsAccess } from "../../../src/access-schedule.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
 import { dayNames, formatWeekMask, hostLink, sameScheduleTarget, scheduleTargets } from "../core/access-view.ts";
+import { accessTrail, listRestricts, partReadAt, planSince, routerWatch } from "../core/access-evidence.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
+import { deviceLines, stamp } from "./access-progress.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { deviceLabel } from "./sensitive.ts";
@@ -20,6 +22,13 @@ export function openSchedules(ctx: AppContext): void {
   const title = () => ctx.t("topo.schedules");
   const current = () => !closed && dialog.open;
   let jobs: Job[] | null = null;
+  // The daemon drops a finished plan. Keep it here while the dialog is open, to say what is known of its cleanup.
+  let ended: { job: Job; read: boolean; restoredAtMs: number | null }[] = [];
+  const accept = (next: Job[], forgotten?: string): void => {
+    const gone = (jobs ?? []).filter(job => job.id !== forgotten && ownsAccess(job) && (job.applied || job.pending) && !next.some(n => n.id === job.id));
+    ended = [...gone.map(job => ({ job, read: false, restoredAtMs: null })), ...ended].slice(0, 3);
+    jobs = next;
+  };
   let kind: AccessTiming["kind"] = "pause";
   let minutes = 60;
   let weekMask = "1111111";
@@ -30,7 +39,6 @@ export function openSchedules(ctx: AppContext): void {
   let busy = false;
   let error = "";
   let closed = false;
-  const stamp = (at: number) => new Date(at).toLocaleString(ctx.tr.locale, { hour12: false });
   const label = (name: string, address: string) => deviceLabel(ctx, name, address);
   const schedule = (timing: AccessTiming) => "minutes" in timing ? t("duration", { n: timing.minutes })
     : formatWeekMask(timing.weekMask, ctx.tr.locale) + " · " + timing.startTime + "–" + timing.endTime +
@@ -59,13 +67,16 @@ export function openSchedules(ctx: AppContext): void {
     const currentRouter = sameRouter(ctx, fresh ? "accessControl" : "accessReply");
     const before = ctx.store.state;
     const res = fresh ? await ctx.api.refreshAccessControl() : await ctx.api.accessControl();
-    if (!closed && currentRouter(res.accessControl)) ctx.store.loadAccess(before, res);
+    if (closed || !currentRouter(res.accessControl)) return;
+    // Lists read before a plan ended cannot show that it was undone
+    for (const entry of ended) entry.read = true;
+    ctx.store.loadAccess(before, res);
   };
   const read = async (fresh = false): Promise<void> => {
     const currentRouter = sameRouter(ctx);
     const result = await ctx.api.accessSchedules();
     if (closed || !currentRouter()) return;
-    jobs = result.jobs;
+    accept(result.jobs);
     if (fresh) {
       const current = sameRouter(ctx, "topology");
       const { topology } = await ctx.api.refreshTopology();
@@ -90,16 +101,33 @@ export function openSchedules(ctx: AppContext): void {
         confirmLabel: t(action), tone: forget ? "error" : "warning" }) || closed) return;
       const result = await ctx.api.changeAccessSchedule({ action, id: job.id });
       if (closed || !currentRouter()) return;
-      jobs = result.jobs;
+      accept(result.jobs, forget ? job.id : undefined);
       if (!forget && !closed) await readLists();
     };
     return h("article", { class: "rounded-xl bg-base-200/60 p-3 space-y-1 text-sm break-words" },
       h("div", { class: "font-semibold" }, name),
       h("div", {}, summary), h("div", {}, changeText(job)),
-      "minutes" in timing && !ending ? h("p", { class: "text-xs muted" }, t(issue ? "scheduled_end" : "until", { time: stamp(job.createdAt + timing.minutes * 60_000) })) : null,
+      h("p", { class: "text-xs muted" }, t(`rule_${timing.kind}`)),
+      "minutes" in timing && !ending ? h("p", { class: "text-xs muted" }, t(issue ? "scheduled_end" : "until", { time: stamp(ctx, job.createdAt + timing.minutes * 60_000) })) : null,
       h("p", { class: issue ? "text-warning" : "text-primary" }, status),
+      issue !== "connection" && applied && !ending ? deviceLines(ctx, job.macAddress, { sinceMs: planSince(job) }) : null,
       h("div", { class: "flex flex-wrap justify-end gap-1" }, button("forget", t("forget"), () => end("forget")),
         issue === "connection" && (applied || pending) ? null : button("cancel", t("cancel"), () => end("cancel"), true)));
+  };
+
+  /** Whether the list went back is read from the list. That the device came back, or where, is another matter. */
+  const endedCard = (entry: (typeof ended)[number]) => {
+    const { job } = entry;
+    const { accessControl: ac, topology } = ctx.store.state;
+    const grant = job.timing.kind === "grant";
+    if (ac && entry.read && entry.restoredAtMs === null && listRestricts(ac, job.layer, job.macAddress) === grant) entry.restoredAtMs = partReadAt(ac, job.layer);
+    const at = entry.restoredAtMs;
+    const host = accessHosts(topology?.hosts ?? []).get(job.macAddress);
+    return h("article", { class: "rounded-xl bg-base-200/60 p-3 space-y-1 text-sm break-words", data: { ended: at === null ? "check" : "restored" } },
+      h("div", { class: "font-semibold" }, label(host?.displayName || job.name, job.macAddress)),
+      h("div", {}, t(job.timing.kind) + " · " + schedule(job.timing)),
+      h("p", { class: at === null ? "text-warning" : "" }, at === null ? t("ended_check") : t("ended", { time: stamp(ctx, at) })),
+      at === null ? null : deviceLines(ctx, job.macAddress, { sinceMs: at, ...(job.layer === "wifi" && !grant ? { restored: { before: accessTrail.place(ac?.routerRevision, job.macAddress) } } : {}) }));
   };
 
   const select = (key: string, name: string, value: string, options: string[][], update: (value: string) => void) => {
@@ -175,9 +203,12 @@ export function openSchedules(ctx: AppContext): void {
           if (blocked !== (kind === "grant")) problem = t(blocked ? "already" : "need_block");
         } catch { problem = t("check"); }
         lines.push(changeText(plan));
-        lines.push("minutes" in timing ? t("until", { time: stamp(ctx.now() + minutes * 60_000) }) : t("clock"));
+        lines.push(t(`rule_${timing.kind}`));
+        lines.push("minutes" in timing ? t("until", { time: stamp(ctx, ctx.now() + minutes * 60_000) }) : t("clock"));
         lines.push(t("daemon"));
-        if (layer === "firewall") lines.push(a.fw_warn);
+        if (native === null && kind !== "pause" && kind !== "grant" && ac.timeRules.supported) lines.push(t("not_native"));
+        // A grant lifts the restriction first
+        if (layer === "firewall" && kind !== "grant") lines.push(a.fw_warn);
         if (layer === "wifi" && hostLink(target) === "mesh-wifi") lines.push(a.mesh_note);
       }
     }
@@ -198,12 +229,13 @@ export function openSchedules(ctx: AppContext): void {
         if (!currentRouter(res.accessControl)) return;
         if (res.accessControl) ctx.store.update({ accessControl: res.accessControl }, ["accessControl"]);
         if (res.verified === false) { error = a.fw_unverified; return; }
-        ctx.toast(a.done, "success");
+        ctx.toast(a.rule_done, "success");
         if (!closed) dialog.close();
       } else {
+        accessTrail.saw(ctx.store.state.topology, mac);
         const result = await ctx.api.changeAccessSchedule({ action: "create", expectedRouter: ac.routerRevision, ...plan });
         if (closed || !currentRouter()) return;
-        jobs = result.jobs;
+        accept(result.jobs);
         mac = "";
         if (!closed) await readLists();
       }
@@ -239,6 +271,7 @@ export function openSchedules(ctx: AppContext): void {
           error ? h("p", { class: "text-sm text-error break-words", attrs: { role: "alert" } }, error) : null,
           jobs ? h("section", { class: "space-y-2" }, h("h4", { class: "font-semibold" }, t("saved")),
             jobs.length ? null : h("p", { class: "text-sm muted" }, t("empty")), ...jobs.map(jobCard)) : null,
+          ended.length ? h("section", { class: "space-y-2" }, h("h4", { class: "font-semibold" }, t("finished")), ...ended.map(endedCard)) : null,
           jobs ? editor() : busy ? h("p", {}, a.loading) : null)),
       modalBackdrop(ctx.t("common.close")));
   }
@@ -253,15 +286,18 @@ export function openSchedules(ctx: AppContext): void {
     checking = true;
     void ctx.api.accessSchedules().then(async res => {
       if (!current() || busy || jobs !== before || JSON.stringify(res.jobs) === JSON.stringify(before)) return;
-      jobs = res.jobs;
+      accept(res.jobs);
       render();
       await readLists();
     }).catch(() => undefined).finally(() => { checking = false; });
   };
   let router = ctx.store.state.accessControl?.routerRevision;
+  const isOther = routerWatch(router);
   const onLists = ctx.store.subscribe(["topology", "accessControl"], () => {
     const next = ctx.store.state.accessControl?.routerRevision;
     // A disappearance during confirmation invalidates the choice even if the device returns.
+    // A change of router empties the lists first, so the two are never seen side by side.
+    if (isOther(next)) ended = [];
     if (next !== router || (mac && !candidates().has(mac))) mac = "";
     router = next;
     if (!busy) render();

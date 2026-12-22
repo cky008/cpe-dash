@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import type { TerminalTopologySnapshot } from "./cpe-domain.ts";
-import { MAX_LOCAL_NICKNAMES, nicknameMatches, type NicknameChange, type NicknameOption, type NicknameUpdate } from "./device-nickname.ts";
+import { MAX_LOCAL_NICKNAMES, nicknameMatches, type NicknameChange, type NicknameLocalReason, type NicknameOption, type NicknameUpdate } from "./device-nickname.ts";
 import { maskedNameKey } from "./host-name.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import { NicknameUnsupported } from "./session-errors.ts";
@@ -46,19 +46,30 @@ export class LocalNicknames {
     return next;
   }
 
+  /** Why this row's name stays in FengSui. A row the router could rename, but could not single out in
+   * this list, says so: a local save is then the owner's choice, never a quiet stand-in for the write. */
+  #localReason(native: NicknameOption | undefined, rejected: boolean): NicknameLocalReason | undefined {
+    if (native) return rejected ? "unsupported" : undefined;
+    const reason = this.#scheduler.device.writeReason("deviceNickname");
+    return reason === "not_open" || reason === "not_implemented" || reason === "unsupported" ? reason : "insufficient";
+  }
+
   #selection(row: Omit<Selection, "option">, previous?: Selection, matched = false): Selection {
     const { router, observation, mac, reported, native, local } = row;
-    const available = native && !matched && this.#rejected.get(router + mac) !== native.revision;
+    const rejected = !!native && this.#rejected.get(router + mac) === native.revision;
+    const available = native && !matched && !rejected;
     if (available && !local && !row.unbound) return { ...row, option: native };
     const mode = available || row.unbound ? "conflict" : "local";
+    const reason = mode === "local" ? this.#localReason(native, rejected) : undefined;
     const same = previous && previous.masked === row.masked && previous.router === router && previous.observation === observation && previous.mac === mac &&
       previous.local === local && previous.reported === reported && previous.maskedKey === row.maskedKey && previous.native?.revision === native?.revision &&
       previous.unbound?.name === row.unbound?.name && previous.unbound?.router === row.unbound?.router &&
-      previous.option.mode === mode;
+      previous.option.mode === mode && previous.option.reason === reason;
     const option: NicknameOption = {
       revision: same ? previous.option.revision : randomBytes(32).toString("hex"),
       canRestore: mode === "local" && !!local,
       mode,
+      ...(reason ? { reason } : {}),
       ...(row.unbound ? { needsBinding: true as const, unboundName: row.unbound.name } : {}),
       ...(mode === "conflict" ? row.masked ? { routerNameMasked: true as const } : { routerName: reported } : {}),
     };

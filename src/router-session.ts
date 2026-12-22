@@ -48,6 +48,7 @@ import type {
   SmsSendOutcome,
   SmsUnreadPeek,
   WanRepairOutcome,
+  Wifi7Outcome,
   WriteContext,
 } from "./router-contract.ts";
 import type { RouterFamily } from "./router-family.ts";
@@ -95,7 +96,7 @@ export interface RouterSession {
   autoReconnect(write: WriteContext): Promise<WanRepairOutcome>;
   setMobileData(enabled: boolean, write: WriteContext): Promise<{ mobileDataEnabled: boolean }>;
   setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void>;
-  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<{ mloEnable: boolean; dbhoEnable: boolean }>;
+  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<Wifi7Outcome>;
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }>;
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;
   setDeviceNickname(change: NicknameChange, write: WriteContext): Promise<NicknameUpdate>;
@@ -117,7 +118,8 @@ export interface RouterSession {
   enterSimPin(pin: string, write: WriteContext): Promise<SimPinOutcome>;
   setSimPinLock(enabled: boolean, pin: string, write: WriteContext): Promise<SimPinOutcome>;
   setAirplaneMode(enabled: boolean, write: WriteContext): Promise<{ airplaneMode: boolean }>;
-  setRoaming(enabled: boolean, write: WriteContext): Promise<{ dataRoaming: boolean }>;
+  /** Resolves the switch as this session read it back (`null`: it could not), never the value asked for. */
+  setRoaming(enabled: boolean, write: WriteContext): Promise<{ dataRoaming: boolean | null }>;
   setDataLimit(limit: DataLimitSetting, write: WriteContext): Promise<DataLimitSetting>;
   resetTraffic(write: WriteContext): Promise<void>;
   sendUssd(request: UssdRequest, write: WriteContext): Promise<UssdAnswer>;

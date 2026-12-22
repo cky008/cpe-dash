@@ -32,13 +32,15 @@ import {
   type TerminalTopologySnapshot,
 } from "./cpe-domain.ts";
 import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
-import { gateRefuses } from "./device-access.ts";
+import { type ReadbackOutcome, gateRefuses } from "./device-access.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
 import { guardedCellsFor, lockForNextCommand, narrowedWatch } from "./state-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { RouterDriver, RouterSession, SessionlessRead } from "./router-session.ts";
 import type {
+  AcceptedSetting,
+  AntennaChoice,
   BandLockOutcome,
   ControlSummary,
   LinkChangeOutcome,
@@ -52,6 +54,7 @@ import type {
   SmsSendOutcome,
   SmsUnreadPeek,
   WanRepairOutcome,
+  Wifi7Outcome,
   WriteContext,
 } from "./router-contract.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
@@ -128,18 +131,19 @@ export interface RouterBackend {
    */
   rollBackLocks(request: RollbackRequest, summary: (outcome: WanRepairOutcome, restored: boolean) => ControlSummary | null): Promise<WanRepairOutcome>;
   reboot(params: { confirm: boolean }, summary: ControlSummary): Promise<{ rebooting: true; requestedAtIso: string }>;
-  /** Redial the cellular connection (someone asked for it). */
-  reconnect(summary: ControlSummary): Promise<{ reconnecting: true; requestedAtIso: string }>;
+  /** Redial the cellular connection (someone asked for it). `summary` runs before the next session begins, with the time right before the command went out. */
+  reconnect(summary: (sentAtMs: number) => ControlSummary): Promise<{ reconnecting: true; requestedAtIso: string }>;
   /**
    * Self-healing's redial (`WAN_AUTO_RECONNECT_AFTER_MIN`): skipped when, inside the session, the WAN
    * re-reads as up or mobile data as switched off. Never a reboot.
    */
-  autoReconnect(summary: (outcome: WanRepairOutcome) => ControlSummary | null): Promise<WanRepairOutcome>;
-  setMobileData(enabled: boolean, summary: ControlSummary): Promise<{ mobileDataEnabled: boolean }>;
+  autoReconnect(summary: (outcome: WanRepairOutcome, sentAtMs: number) => ControlSummary | null): Promise<WanRepairOutcome>;
+  /** As for the two below, `summary` runs once the router accepted the write and before the next session begins. */
+  setMobileData(enabled: boolean, summary: (done: AcceptedSetting<boolean>) => ControlSummary): Promise<AcceptedSetting<boolean>>;
   /** UPnP, DMZ and the firewall switches (checked before queueing). */
   setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary, ctx: AccessRequestContext): Promise<void>;
-  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: ControlSummary): Promise<{ mloEnable: boolean; dbhoEnable: boolean }>;
-  setAntennaMode(mode: AntennaModeName, summary: ControlSummary): Promise<{ mode: AntennaModeName; rawCode: number }>;
+  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: (done: AcceptedSetting<Wifi7Outcome>) => ControlSummary): Promise<AcceptedSetting<Wifi7Outcome>>;
+  setAntennaMode(mode: AntennaModeName, summary: (done: AcceptedSetting<AntennaChoice>) => ControlSummary): Promise<AcceptedSetting<AntennaChoice>>;
   /**
    * Block or unblock a Wi-Fi device, or change the Wi-Fi MAC filter's mode and list: planned against
    * the router's state inside the session (the daemon's host and the requesting device are never cut
@@ -170,11 +174,11 @@ export interface RouterBackend {
    * `previous` is the value read right before the write in its session (`null`: none read), what
    * `revertLinkChange` puts back if the WAN stays down.
    */
-  setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome>;
-  /** Search for the networks in range (up to a minute; the connection may drop meanwhile). Their names are the operators' own text. */
+  setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<ReadBack<NetworkModeOutcome>>;
+  /** Search for the networks in range (one to three minutes; the connection may drop meanwhile). Their names are the operators' own text. */
   scanOperators(summary: (found: OperatorChoice[]) => ControlSummary): Promise<OperatorChoice[]>;
   /** Register with one operator's network, or hand the choice back to the router. */
-  selectOperator(selection: OperatorSelection, summary: ControlSummary): Promise<LinkChangeOutcome<OperatorSelection>>;
+  selectOperator(selection: OperatorSelection, summary: ControlSummary): Promise<ReadBack<LinkChangeOutcome<OperatorSelection>>>;
   setSimSlot(slot: SimSlotRef, summary: ControlSummary): Promise<LinkChangeOutcome<SimSlotRef>>;
   setApn(choice: ApnChoice, summary: ControlSummary): Promise<LinkChangeOutcome<ApnRestore>>;
   /**
@@ -192,7 +196,7 @@ export interface RouterBackend {
   /** `true` switches the cellular radio off. A deliberate disconnect, like mobile data off: never undone on its own. */
   setAirplaneMode(enabled: boolean, summary: ControlSummary): Promise<{ airplaneMode: boolean }>;
   /** Whether data may be used while roaming. */
-  setRoaming(enabled: boolean, summary: ControlSummary): Promise<{ dataRoaming: boolean }>;
+  setRoaming(enabled: boolean, summary: (done: RoamingOutcome) => ControlSummary): Promise<RoamingOutcome>;
   /** The monthly data limit the router itself keeps. */
   setDataLimit(limit: DataLimitSetting, summary: ControlSummary): Promise<DataLimitSetting>;
   /** Clear the router's own traffic counters. */
@@ -203,6 +207,17 @@ export interface RouterBackend {
 
 export interface ReadRequest {
   ignoreCooldown?: boolean | undefined;
+  /** Told once the read is in its session: every write before it in the queue is over, none after it has begun. */
+  onSession?: (() => void) | undefined;
+}
+
+/** What a write's session found, with how its read-back went. */
+export type ReadBack<T> = T & { readback: ReadbackOutcome };
+
+/** The roaming switch as the write's session read it back (`null`: it could not). */
+export interface RoamingOutcome {
+  observed: boolean | null;
+  readback: ReadbackOutcome;
 }
 
 /** Commits a lock state and words the write for the broadcast and the audit log. */
@@ -271,7 +286,10 @@ export class SessionBackend implements RouterBackend {
   async readSettings(opts: ReadRequest): Promise<RouterSettingsSnapshot | null> {
     if (!this.#reads("settings")) return null;
     const scheduler = this.#scheduler;
-    return await scheduler.read((session) => scheduler.readSection("settings", () => session.readSettings()), { priority: "normal", ignoreCooldown: opts.ignoreCooldown });
+    return await scheduler.read((session) => {
+      opts.onSession?.();
+      return scheduler.readSection("settings", () => session.readSettings());
+    }, { priority: "normal", ignoreCooldown: opts.ignoreCooldown });
   }
 
   async readLanSettings(section: LanSection): Promise<LanSettings | null> {
@@ -395,8 +413,12 @@ export class SessionBackend implements RouterBackend {
     return this.#write("reboot_cpe", (session, write) => session.reboot(params, write), summary);
   }
 
-  reconnect(summary: ControlSummary): Promise<{ reconnecting: true; requestedAtIso: string }> {
-    return this.#write("reconnect_cellular", (session, write) => session.reconnect(write), summary);
+  reconnect(summary: (sentAtMs: number) => ControlSummary): Promise<{ reconnecting: true; requestedAtIso: string }> {
+    let sentAtMs = 0;
+    return this.#write("reconnect_cellular", (session, write) => {
+      sentAtMs = Date.now();
+      return session.reconnect(write);
+    }, () => summary(sentAtMs));
   }
 
   /** The owner may have switched mobile data off while a repair waited in the queue. */
@@ -405,25 +427,30 @@ export class SessionBackend implements RouterBackend {
     return off ? { applied: false, skipped: off.flight ? "airplane_mode" : "mobile_data_off" } : null;
   }
 
-  autoReconnect(summary: (outcome: WanRepairOutcome) => ControlSummary | null): Promise<WanRepairOutcome> {
-    return this.#write("auto_reconnect_cellular", async (session, write) => this.#manualDisconnect() ?? await session.autoReconnect(write), summary);
+  autoReconnect(summary: (outcome: WanRepairOutcome, sentAtMs: number) => ControlSummary | null): Promise<WanRepairOutcome> {
+    let sentAtMs = 0;
+    return this.#write("auto_reconnect_cellular", async (session, write) => {
+      sentAtMs = Date.now();
+      return this.#manualDisconnect() ?? await session.autoReconnect(write);
+    }, outcome => summary(outcome, sentAtMs));
   }
 
-  setMobileData(enabled: boolean, summary: ControlSummary): Promise<{ mobileDataEnabled: boolean }> {
-    return this.#write("set_mobile_data", (session, write) => session.setMobileData(enabled, write), { ...summary, wanIntent: enabled ? "data_on" : "data_off" });
+  setMobileData(enabled: boolean, summary: (done: AcceptedSetting<boolean>) => ControlSummary): Promise<AcceptedSetting<boolean>> {
+    return this.#write("set_mobile_data", async (session, write) => ({ value: (await session.setMobileData(enabled, write)).mobileDataEnabled, readback: write.check.readback }),
+      done => ({ ...summary(done), wanIntent: enabled ? "data_on" : "data_off" }));
   }
 
   setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary, ctx: AccessRequestContext): Promise<void> {
     return this.#write("set_security_switches", (session, write) => session.setSecuritySwitches(command, write, ctx), summary);
   }
 
-  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: ControlSummary): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
-    return this.#write("set_wifi7_mlo", (session, write) => session.setWifi7(input, write), summary);
+  setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: (done: AcceptedSetting<Wifi7Outcome>) => ControlSummary): Promise<AcceptedSetting<Wifi7Outcome>> {
+    return this.#write("set_wifi7_mlo", async (session, write) => ({ value: await session.setWifi7(input, write), readback: write.check.readback }), summary);
   }
 
-  setAntennaMode(mode: AntennaModeName, summary: ControlSummary): Promise<{ mode: AntennaModeName; rawCode: number }> {
+  setAntennaMode(mode: AntennaModeName, summary: (done: AcceptedSetting<AntennaChoice>) => ControlSummary): Promise<AcceptedSetting<AntennaChoice>> {
     this.#driver.checkAntennaMode?.(mode);
-    return this.#write("set_antenna_mode", (session, write) => session.setAntennaMode(mode, write), summary);
+    return this.#write("set_antenna_mode", async (session, write) => ({ value: await session.setAntennaMode(mode, write), readback: write.check.readback }), summary);
   }
 
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, summary: (result: LanResult) => ControlSummary | null): Promise<LanResult> {
@@ -468,22 +495,22 @@ export class SessionBackend implements RouterBackend {
     return this.#write("sms_delete", (session, write) => session.deleteSms(indices, write), summary);
   }
 
-  setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
+  setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<ReadBack<NetworkModeOutcome>> {
     // A 5G mode is checked before queueing (a write the gate refuses says so first), and again in the session
     const device = this.#scheduler.device;
     if (fiveGMode !== undefined && this.#driver.writes("networkMode") && !gateRefuses(device.writeAccess("networkMode"))) {
       if (!this.#driver.checkNetworkMode) throw new CpeControlValidationError("This router has no 5G mode apart from its network mode: leave fiveGMode out");
       this.#driver.checkNetworkMode(mode, fiveGMode, device);
     }
-    return this.#write("set_network_mode", (session, write) => session.setNetworkMode(mode, write, fiveGMode), summary);
+    return this.#write("set_network_mode", async (session, write) => ({ ...await session.setNetworkMode(mode, write, fiveGMode), readback: write.check.readback }), summary);
   }
 
   scanOperators(summary: (found: OperatorChoice[]) => ControlSummary): Promise<OperatorChoice[]> {
     return this.#write("scan_operators", (session, write) => session.scanOperators(write), summary);
   }
 
-  selectOperator(selection: OperatorSelection, summary: ControlSummary): Promise<LinkChangeOutcome<OperatorSelection>> {
-    return this.#write("select_operator", (session, write) => session.selectOperator(selection, write), summary);
+  selectOperator(selection: OperatorSelection, summary: ControlSummary): Promise<ReadBack<LinkChangeOutcome<OperatorSelection>>> {
+    return this.#write("select_operator", async (session, write) => ({ ...await session.selectOperator(selection, write), readback: write.check.readback }), summary);
   }
 
   setSimSlot(slot: SimSlotRef, summary: ControlSummary): Promise<LinkChangeOutcome<SimSlotRef>> {
@@ -495,7 +522,11 @@ export class SessionBackend implements RouterBackend {
   }
 
   revertLinkChange(change: LinkChange, summary: (outcome: WanRepairOutcome) => ControlSummary | null): Promise<WanRepairOutcome> {
-    return this.#write(LINK_REVERTS[change.kind], async (session, write) => this.#manualDisconnect() ?? await session.revertLinkChange(change, write), summary);
+    return this.#write(LINK_REVERTS[change.kind], async (session, write) => {
+      const outcome = this.#manualDisconnect() ?? await session.revertLinkChange(change, write);
+      const { readback } = write.check;
+      return outcome.applied && readback !== "match" ? { ...outcome, readback } : outcome;
+    }, summary);
   }
 
   enterSimPin(pin: string, summary: (outcome: SimPinOutcome) => ControlSummary): Promise<SimPinOutcome> {
@@ -510,8 +541,8 @@ export class SessionBackend implements RouterBackend {
     return this.#write("set_airplane_mode", (session, write) => session.setAirplaneMode(enabled, write), { ...summary, wanIntent: enabled ? "flight_on" : "flight_off" });
   }
 
-  setRoaming(enabled: boolean, summary: ControlSummary): Promise<{ dataRoaming: boolean }> {
-    return this.#write("set_roaming", (session, write) => session.setRoaming(enabled, write), summary);
+  setRoaming(enabled: boolean, summary: (done: RoamingOutcome) => ControlSummary): Promise<RoamingOutcome> {
+    return this.#write("set_roaming", async (session, write) => ({ observed: (await session.setRoaming(enabled, write)).dataRoaming, readback: write.check.readback }), summary);
   }
 
   setDataLimit(limit: DataLimitSetting, summary: ControlSummary): Promise<DataLimitSetting> {

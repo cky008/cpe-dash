@@ -155,6 +155,8 @@ Open **Data analysis** below **Carrier aggregation**. Each year appears once. Ja
 
 The dialog follows your console theme. Select a monthly bar for downloads and uploads. In Usage, choose a date to see its hours or a month to see its busiest day. Signal, connectivity, devices, cells and activity also have detailed views.
 
+Days from before the upgrade that kept only a curve are outlined on the calendar. They show speed, signal and temperature, but no usage, time online or events. FengSui does not work out usage from speeds. **Open the history chart** shows that part of the curve. v1.11.7 kept only 7 days of curves by default, and anything older cannot be recovered. An old record that spans the moment of the upgrade and cannot be split still appears on its day, with a note that it overlaps the statistics. It is left out of the totals, so nothing is counted twice. Copies saved earlier stay exactly as saved.
+
 **Year in review** opens this year in December and last year in January. Find the link in the header on wide screens. On smaller screens, look on the right of the **Data analysis** card. A reminder appears once per edition on the dashboard in this browser. You can dismiss it and still use the link until the end of January.
 
 You can open the annual cards for any listed year from **Data analysis** all year round. For example, in January 2027 the link defaults to **Year in review · 2026 ↗**. Use your browser’s Back button to return to the same selection.

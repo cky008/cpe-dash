@@ -75,7 +75,8 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     finally { fields.disabled = false; }
     if (!currentRouter()) return;
     if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
-      ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
+      // Read back but different is not the same as no reading at all.
+      ctx.toast(t(result.verified ? "lan.verified" : result.settings ? "lan.mismatch" : "ctl.write_partial"), result.verified ? "success" : "warning");
     }
     drafts = freshDrafts();
     reservedIp = undefined;
@@ -154,8 +155,11 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     for (const r of reservations ?? []) {
       const entry = ctx.store.state.topology?.hosts.find(h => normalizeMac(h.macAddress) === r.macAddress && h.active && h.ipv4Address);
       const name = r.name || entry?.displayName || "";
+      // The cached device list can lag behind the reservation, or behind the lease itself.
+      const listedIp = entry && entry.ipv4Address !== r.ipAddress ? entry.ipv4Address : null;
       const release = action("release", t("lan.release"), () => write("dhcpReservation", t("lan.release"),
-        [deviceLabel(ctx, name, r.macAddress), address(r.ipAddress), t("lan.renew")],
+        [deviceLabel(ctx, name, r.macAddress), t("lan.targetIp") + " " + address(r.ipAddress),
+          ...(listedIp ? [t("lan.listedIp") + " " + address(listedIp)] : []), t("lan.releaseNote")],
         () => ctx.api.dhcpReservation({ action: "remove", macAddress: r.macAddress, expectedIp: r.ipAddress, revision, confirm: true })),
         "btn-ghost text-error");
       const edit = entry && pool?.enabled && r.macAddress !== macAddress ? action("edit-reservation", t("lan.edit"), async () => {
@@ -166,15 +170,16 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       }, "btn-ghost") : null;
       rows.append(h("div", { class: "flex flex-wrap items-center gap-2 py-2" },
         h("div", { class: "flex-1 min-w-32" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name, r.macAddress) || t("topo.unnamed")),
-          ip(r.ipAddress), h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", r.macAddress, "topology"))),
+          ip(r.ipAddress), h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", r.macAddress, "topology")),
+          listedIp && h("div", { class: "text-xs muted", data: { leasePending: "1" } },
+            t("lan.listedIp"), " ", ip(listedIp), h("p", null, t("lan.listedNote")))),
         editable ? h("div", { class: "flex flex-wrap gap-1" }, edit, release) : null));
     }
     return rows;
   };
 
   const mappings = ({ enabled, entries }: UpnpMappings) => {
-    const rows = h("div", { class: "space-y-2" }, note(t("lan.mappingNote")));
-    if (!entries.length) rows.append(note(t(enabled ? "lan.upnpEmpty" : "lan.upnpOff")));
+    const rows = h("div", { class: "space-y-2" }, note(t(entries.length ? "lan.mappingNote" : enabled ? "lan.upnpEmpty" : "lan.upnpOff")));
     for (const entry of entries) {
       const host = ctx.store.state.topology?.hosts.find(h => h.active && h.ipv4Address === entry.internalClient);
       rows.append(h("div", { class: "rounded-xl bg-base-200/50 p-3 space-y-1" },
@@ -245,6 +250,8 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     const refresh = action("refresh", t("topo.refresh"), read, "btn-ghost");
     refresh.disabled = state === undefined;
     const sections = ctx.store.state.scheduler?.device?.lanSections ?? [];
+    // The router offers this panel, so nothing back means a failed read. It is neither an empty list nor a missing feature.
+    const missing = !sections.includes(section) ? "dev.unavailable" : section === "upnpMappings" ? "lan.mappingUnread" : "lan.read";
     const tabs = h("div", { class: "flex flex-wrap gap-1" });
     for (const key of sections) {
       const tab = action(key, t(`lan.${key}`), async () => { section = key; await read(); }, key === section ? "btn-neutral" : "btn-ghost");
@@ -252,7 +259,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       tabs.append(tab);
     }
     mount(fields, sections.length > 1 ? tabs : title(t(`lan.${section}`)),
-      state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t("dev.unavailable")) :
+      state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t(missing)) :
         contents(state));
     mount(dialog, h("div", { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },
       h("div", { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },

@@ -3,6 +3,7 @@ import type {
   AccessControlSnapshot,
   AccessGuardInfo,
   AlertEventRecord,
+  AntennaModeName,
   AvoidanceBroadcastPayload,
   GlobalTelemetrySnapshot,
   LockVerification,
@@ -10,6 +11,7 @@ import type {
   PersistedLockState,
   RouterSettingsSnapshot,
   SchedulerStatusSnapshot,
+  SettingWrite,
   SmsStatusSnapshot,
   TerminalTopologySnapshot,
   TimeSeriesBucketPoint,
@@ -274,6 +276,15 @@ export function unreadBadgeCount(sms: SmsStatusSnapshot | null): number {
   return Math.max(sms.mirror.unreadTotal, sms.unreadOnCpe ?? 0);
 }
 
+function withSetting(settings: RouterSettingsSnapshot, setting: SettingWrite["setting"], value: SettingWrite["requested"]): RouterSettingsSnapshot {
+  if (setting === "antennaMode") {
+    // The router's code for the mode comes with the next read
+    return typeof value === "string" ? { ...settings, antenna: { ...settings.antenna, mode: value as AntennaModeName } } : settings;
+  }
+  if (typeof value !== "boolean") return settings;
+  return setting === "mobileDataEnabled" ? { ...settings, mobileDataEnabled: value } : { ...settings, wifi7: { ...settings.wifi7, [setting]: value } };
+}
+
 export class Store {
   #state: AppState;
   readonly #listeners = new Map<Topic, Set<() => void>>();
@@ -304,6 +315,25 @@ export class Store {
   loadAccess(before: Readonly<AppState>, { accessControl, guard }: Pick<AccessControlEndpointResponse, "accessControl" | "guard">): void {
     if (before.routerEpoch !== this.#state.routerEpoch) return;
     this.update({ accessControl, ...(before.topology === this.#state.topology && { accessGuard: guard }) }, ["accessControl"]);
+  }
+
+  /**
+   * A write's reply, where the event stream did not bring its record already. The settings shown stay
+   * the last ones read from the router; the record says what was asked for. A reply that comes after a
+   * newer write or a newer reading, or for another router, changes nothing.
+   */
+  noteSettingWrites(before: Readonly<AppState>, writes: ReadonlyArray<SettingWrite>): void {
+    const { settings, routerEpoch, settingsEpoch } = this.#state;
+    if (!settings || routerEpoch !== before.routerEpoch || settingsEpoch !== before.settingsEpoch) return;
+    let next = settings;
+    for (const write of writes) {
+      const known = next.writes?.find((w) => w.setting === write.setting);
+      if ((known && known.acceptedAtMs >= write.acceptedAtMs) || next.capturedAtMs > write.acceptedAtMs) continue;
+      next = { ...next, writes: [...(next.writes ?? []).filter((w) => w.setting !== write.setting), write] };
+      const read = write.observed ?? write.before;
+      if (read !== null) next = withSetting(next, write.setting, read);
+    }
+    if (next !== settings) this.update({ settings: next }, ["settings"]);
   }
 
   /** Merge a batch of cached reads once. A push received in flight takes

@@ -3,9 +3,13 @@ import { describe, it } from "node:test";
 import type { DeviceAccessSnapshot, SchedulerStatusSnapshot, WriteResultRecord } from "../src/api-contract.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES } from "../src/router-family.ts";
+import { DeviceAccess } from "../src/device-access.ts";
+import { deviceSupportRow } from "../src/device-catalog.ts";
+import { en } from "../web/src/i18n/en.ts";
+import { zhCN } from "../web/src/i18n/zh-CN.ts";
 import { cellularOpen } from "../web/src/core/cellular-view.ts";
-import { canWrite, experimentalOffer, experimentalWrites, hasSwitch, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites, versionLabel, writeState } from "../web/src/core/device-access-view.ts";
-import { featureKey, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, switchScope, writeResultDetail, writesText } from "../web/src/core/device-view.ts";
+import { canWrite, experimentalOffer, experimentalWrites, hasSwitch, notOpenWrites, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
+import { deviceFeatureKey, featureKey, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, supportCells, switchScope, writeResultDetail, writeStateKey, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 
 /** What the console offers for the router it watches (multi-model phase 2), decided without the DOM. */
@@ -66,6 +70,65 @@ describe("console: the router's write and read access", () => {
     assert.equal(writesText("unknown", 0, t), "Writes: only once the model is known");
     assert.equal(readText({ state: "unavailable", code: "100002" }, t), "not on this model · 100002");
     assert.equal(readText({ state: "available", code: null }, t), "readable");
+  });
+});
+
+describe("console: why a write is not open", () => {
+  /** The status a real gate hands the console for this model. */
+  const seen = (model: string): SchedulerStatusSnapshot => {
+    const device = new DeviceAccess();
+    device.see(model, "4.4.0.1");
+    return { device: device.snapshot() } as unknown as SchedulerStatusSnapshot;
+  };
+  const LATER = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const;
+
+  it("shows the H168-383 verified as a whole and its later writes not open, with the same words in every place", () => {
+    const h168 = seen("H168-383");
+    assert.equal(h168.device.writes, "allowed");
+    assert.deepEqual([...notOpenWrites(h168)].sort(), [...LATER].sort());
+    assert.ok(verifiedWrites(h168).includes("accessControl"), "Wi-Fi lists and the router's own time rules stay usable");
+    assert.equal(canWrite(h168, "deviceNickname"), false, "the explanation opens nothing");
+    for (const feature of LATER) {
+      assert.equal(writeStateKey(writeState(h168, feature), writeReason(h168, feature)), "exp_state_not_open");
+      assert.equal(deviceFeatureKey(feature, { state: "unknown", source: "none" }, writeReason(h168, feature)), "capability_not_open");
+    }
+    // The support row's empty LAN cell is no longer "FengSui does not do this yet"
+    const cells = supportCells(deviceSupportRow("huawei", "H168-383"), "zh-CN", notOpenWrites(h168));
+    assert.deepEqual(cells.filter((cell) => cell.notOpen).map((cell) => cell.label), ["局域网与安全"]);
+    assert.match(SETTINGS_TEXT["zh-CN"].exp_state_not_open, /此型号尚未开放写入/);
+    assert.match(SETTINGS_TEXT["zh-CN"].access_writes_not_open, /整机验证过[\s\S]*尚未开放/);
+  });
+
+  it("tells a write FengSui lacks from one it keeps closed, and one a report ruled out", () => {
+    const h168 = seen("H168-383");
+    assert.deepEqual([writeReason(h168, "apn"), writeReason(h168, "ussd")], ["not_implemented", "unsupported"]);
+    assert.equal(writeStateKey("not_implemented", "not_implemented"), "exp_state_not_implemented");
+    assert.equal(writeStateKey("not_implemented", "unsupported"), "exp_state_unsupported");
+    assert.equal(deviceFeatureKey("apn", { state: "unknown", source: "none" }, "not_implemented"), "capability_not_implemented");
+  });
+
+  it("tells too little read from no support, and keeps the open and turned-off words", () => {
+    assert.equal(writeStateKey("unsupported", "insufficient"), "exp_state_insufficient");
+    assert.equal(writeStateKey("unsupported", "unsupported"), "exp_state_unsupported");
+    assert.equal(writeStateKey("enabled", "open"), "exp_state_enabled");
+    assert.equal(writeStateKey("verified", "open"), "exp_state_verified");
+    assert.equal(writeStateKey("disabled", "disabled"), "exp_state_disabled");
+    // A status from a daemon without reasons falls back to what its state says
+    const old = status({ writes: "experimental", features: Object.fromEntries(WRITE_FEATURES.map((f) => [f, "unsupported"])) as DeviceAccessSnapshot["features"] });
+    assert.deepEqual([writeReason(old, "deviceNickname"), notOpenWrites(old), writeReason(null, "deviceNickname")], ["unsupported", [], "unknown"]);
+  });
+
+  it("says in the rename dialog where the name goes, and never calls removing the local nickname a restore", () => {
+    assert.equal(zhCN["topo.name_not_open"], "此型号暂不能从烽燧改写路由器名称。保存后只在烽燧中显示。");
+    assert.equal(zhCN["topo.remove_local"], "移除烽燧昵称");
+    for (const key of ["topo.name_not_open", "topo.name_not_built", "topo.name_unsupported", "topo.name_unread"] as const) {
+      assert.match(zhCN[key], /只在烽燧中显示/, key);
+      assert.match(en[key], /only in FengSui/, key);
+    }
+    assert.doesNotMatch(zhCN["topo.remove_local"] + en["topo.remove_local"], /恢复|原名|restore|original/i);
+    assert.match(zhCN["topo.conflict_note"], /不会自动覆盖[\s\S]*取消/);
+    assert.match(en["topo.conflict_note"], /never overwrites[\s\S]*cancel/);
+    assert.match(zhCN["topo.rename_off"], /也不会改存在烽燧/);
   });
 });
 

@@ -9,6 +9,8 @@ import type { OperationTable } from "./record.ts";
  */
 
 const FALLBACK = "If the WAN stays down 3 minutes afterwards, FengSui puts the earlier value back if it read it before the change, else it alerts.";
+/** An accepted write is not yet a changed setting: what the answer says of that, for the agent. */
+const READBACK = 'The answer\'s "readback" says what was read right after the write: only "match" means the setting is in place. On anything else, do not say it changed and do not send it again on your own: say it is not confirmed, and read get_cellular_settings with refresh later.';
 const ONE_SHOT = { readOnlyHint: false, destructiveHint: true, idempotentHint: false } as const;
 const REPEATABLE = { readOnlyHint: false, destructiveHint: true, idempotentHint: true } as const;
 
@@ -33,7 +35,7 @@ export const CELLULAR_OPERATIONS = {
     mcp: {
       tool: "set_network_mode",
       title: "Switch the Network Mode",
-      description: `Set what the router may attach to: auto, nr_sa (5G standalone only), nr_nsa (5G with a 4G anchor), nr_lte (5G or 4G), lte (4G only), lte_tdd (4G TDD only), lte_fdd (4G FDD only), lte_wcdma (4G or 3G), wcdma (3G only) or gsm (2G only). Only a mode get_cellular_settings lists under networkMode.options is taken. A mode the area has no coverage for takes the router offline. Where get_cellular_settings lists networkMode.fiveGMode, fiveGMode also sets how 5G attaches: sa (standalone only), nsa (with a 4G anchor only) or sa_nsa (either), with mode auto only (nr_sa takes sa only; outside auto, networkMode.fiveGMode.kept is what the router keeps for auto). ${FALLBACK}`,
+      description: `Set what the router may attach to: auto, nr_sa (5G standalone only), nr_nsa (5G with a 4G anchor), nr_lte (5G or 4G), lte (4G only), lte_tdd (4G TDD only), lte_fdd (4G FDD only), lte_wcdma (4G or 3G), wcdma (3G only) or gsm (2G only). Only a mode get_cellular_settings lists under networkMode.options is taken. A mode the area has no coverage for takes the router offline. Where get_cellular_settings lists networkMode.fiveGMode, fiveGMode also sets how 5G attaches: sa (standalone only), nsa (with a 4G anchor only) or sa_nsa (either), with mode auto only (nr_sa takes sa only; outside auto, networkMode.fiveGMode.kept is what the router keeps for auto). ${FALLBACK} ${READBACK}`,
       annotations: REPEATABLE,
       properties: {
         mode: { type: "string", enum: [...NETWORK_MODES], description: "The network mode to set; it must be one get_cellular_settings lists under networkMode.options." },
@@ -80,7 +82,7 @@ export const CELLULAR_OPERATIONS = {
     mcp: {
       tool: "select_operator",
       title: "Choose the Mobile Network Operator",
-      description: `Keep the router on one operator's network (mode "manual" with the plmn code from scan_operators, optionally the technology), or hand the choice back to the router (mode "auto"). A network that does not accept the SIM card leaves the router without service. ${FALLBACK}`,
+      description: `Keep the router on one operator's network (mode "manual" with the plmn code from scan_operators, optionally the technology), or hand the choice back to the router (mode "auto"). A network that does not accept the SIM card leaves the router without service. ${FALLBACK} ${READBACK}`,
       annotations: REPEATABLE,
       properties: {
         mode: { type: "string", enum: ["auto", "manual"], description: "'manual' keeps the router on the operator in plmn; 'auto' lets the router choose." },
@@ -183,7 +185,7 @@ export const CELLULAR_OPERATIONS = {
     mcp: {
       tool: "set_data_roaming",
       title: "Allow or Stop Data Roaming",
-      description: "Set whether the router uses mobile data while roaming (abroad, or on another operator's network). Allowing it may cost roaming fees; stopping it leaves the router without internet while it roams. get_cellular_settings shows the current setting.",
+      description: "Set whether the router uses mobile data while roaming (abroad, or on another operator's network). Allowing it may cost roaming fees; stopping it leaves the router without internet while it roams. get_cellular_settings shows the current setting. The answer's write.state says what was read after the write: only \"confirmed\" means the switch is where you asked. \"unread\" means it could not be read, and dataRoaming is then only what you asked for; on anything but \"confirmed\", do not say it changed and do not send it again on your own.",
       annotations: REPEATABLE,
       properties: { enabled: { type: "boolean", description: "true allows mobile data while roaming, false stops it." } },
       required: ["enabled"],

@@ -325,6 +325,8 @@ const TEXT = {
     netmode_pick: "<b>网络制式</b>\n\n现在：{current}\n选一个新的：",
     netmode_confirm: "<b>改成「{mode}」？</b>\n\n路由器会重新搜网，可能断网一小会儿。改完 3 分钟网络还没恢复，烽燧会把它改回原来的制式。",
     netmode_done: "✅ 网络制式已改成「{mode}」。",
+    netmode_differs: "⚠️ 路由器收下了请求，但读回来的不是「{mode}」。过一会儿发 /netmode 再看。",
+    netmode_unread: "已提交网络制式「{mode}」，还没核对到路由器已经改过来。过一会儿发 /netmode 再看。",
     airplane_title: "飞行模式",
     airplane_state: "<b>飞行模式</b>\n\n现在：{state}",
     airplane_on: "开",
@@ -332,8 +334,8 @@ const TEXT = {
     airplane_unknown: "路由器没有报告",
     airplane_confirm_on: "<b>打开飞行模式？</b>\n\n路由器会断开移动网络，烽燧不会自动关掉它。如果运行烽燧的设备也经这台路由器上网，Telegram 也会跟着断开，那时只能回到烽燧控制台里关掉。",
     airplane_confirm_off: "<b>关闭飞行模式？</b>\n\n路由器会重新连上移动网络。",
-    airplane_done_on: "✈️ 飞行模式已打开。要关掉，发送 /airplane，或者在控制台的控制抽屉里关。",
-    airplane_done_off: "✅ 飞行模式已关闭。",
+    airplane_done_on: "✈️ 已提交打开飞行模式。要关掉，发送 /airplane，或者在控制台的控制抽屉里关。",
+    airplane_done_off: "已提交关闭飞行模式。",
     ussd_title: "USSD",
     ussd_usage: "用法：/ussd <code>代码</code>，例如 <code>*100#</code>（只能有数字、* 和 #，最多 40 个）。",
     ussd_confirm: "<b>发送 USSD 代码 <code>{code}</code>？</b>\n\n运营商会照这个代码办事，有的代码会扣费或改套餐。只发一次。",
@@ -520,6 +522,8 @@ const TEXT = {
     netmode_pick: "<b>Network mode</b>\n\nNow: {current}\nPick a new one:",
     netmode_confirm: "<b>Switch to \"{mode}\"?</b>\n\nThe router searches for the network again, so the internet may drop for a moment. If it is still down 3 minutes later, FengSui switches back to the mode it had.",
     netmode_done: "✅ The network mode is now \"{mode}\".",
+    netmode_differs: "⚠️ The router took the request, but does not report \"{mode}\". Send /netmode in a while to look again.",
+    netmode_unread: "Sent the network mode \"{mode}\". The router has not confirmed it yet. Send /netmode in a while to look again.",
     airplane_title: "Airplane mode",
     airplane_state: "<b>Airplane mode</b>\n\nNow: {state}",
     airplane_on: "on",
@@ -527,8 +531,8 @@ const TEXT = {
     airplane_unknown: "not reported by the router",
     airplane_confirm_on: "<b>Turn airplane mode on?</b>\n\nThe router drops the mobile network, and FengSui never turns it back off by itself. If the machine FengSui runs on reaches the internet through this router, Telegram goes too, and only FengSui's console can turn it off then.",
     airplane_confirm_off: "<b>Turn airplane mode off?</b>\n\nThe router connects to the mobile network again.",
-    airplane_done_on: "✈️ Airplane mode is on. To turn it off, send /airplane or use the controls drawer in the console.",
-    airplane_done_off: "✅ Airplane mode is off.",
+    airplane_done_on: "✈️ Sent the request to turn airplane mode on. To turn it off, send /airplane or use the controls drawer in the console.",
+    airplane_done_off: "Sent the request to turn airplane mode off.",
     ussd_title: "USSD",
     ussd_usage: "Usage: /ussd <code>code</code>, for example <code>*100#</code> (digits, * and # only, at most 40).",
     ussd_confirm: "<b>Send the USSD code <code>{code}</code>?</b>\n\nThe operator acts on it, and some codes cost money or change your plan. It is sent once.",
@@ -1874,8 +1878,9 @@ export class TelegramBot implements NotificationChannel {
     await card(this.#tx("cell_working"));
     if (op.kind === "netmode") {
       return await this.#runCellular(to, "netmode_title", async () => {
-        await this.core.controls.setNetworkMode(op.mode, { confirm: true });
-        await card(this.#tx("netmode_done", { mode: this.#modeName(op.mode) }));
+        const { readback } = await this.core.controls.setNetworkMode(op.mode, { confirm: true });
+        // Said to be changed only where the write's own session read the new mode back
+        await card(this.#tx(readback === "match" ? "netmode_done" : readback === "mismatch" ? "netmode_differs" : "netmode_unread", { mode: this.#modeName(op.mode) }));
       }, card);
     }
     if (op.kind === "airplane") {

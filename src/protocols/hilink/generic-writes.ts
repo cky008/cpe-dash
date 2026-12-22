@@ -444,8 +444,9 @@ const CONNECTION_TAGS = ["RoamAutoConnectEnable", "MaxIdelTime", "ConnectMode", 
  * Allow or stop data roaming (`POST /api/dialup/connection`, `RoamAutoConnectEnable`). The endpoint
  * takes the connection's other settings in the same request, so they are read first and sent back as
  * they are; a router that does not report the four the reference project names gets no write.
+ * Resolves the switch read back in the same session (`null`: it could not be read), never the one asked for.
  */
-export async function genericRoaming(session: EphemeralCpeSession, check: WriteCheck, enabled: boolean): Promise<void> {
+export async function genericRoaming(session: EphemeralCpeSession, check: WriteCheck, enabled: boolean): Promise<boolean | null> {
   const current = await session.get(CONNECTION);
   const request: Record<string, string | number> = {};
   for (const tag of CONNECTION_TAGS) {
@@ -460,6 +461,7 @@ export async function genericRoaming(session: EphemeralCpeSession, check: WriteC
   await session.postXml(CONNECTION, request);
   const read = await readBack(session, CONNECTION, "RoamAutoConnectEnable");
   settleCheck(check, read === null ? null : read === (enabled ? "1" : "0"));
+  return read === "1" ? true : read === "0" ? false : null;
 }
 
 /**

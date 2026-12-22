@@ -1,5 +1,6 @@
 import { normalizeMac } from "./access-state.ts";
 import { CpeControlValidationError } from "./control-error.ts";
+import type { WriteReason } from "./device-states.ts";
 import type { Fields } from "./input/fields.ts";
 import { readRevision } from "./network-rules.ts";
 
@@ -11,10 +12,15 @@ export interface NicknameResult {
   /** The router confirmed the new name, but the matching local copy still needs cleanup. */
   cleanupPending?: true;
 }
+/** Why a name can only be kept in FengSui: what the router's write is, or what this list told of the device. */
+export type NicknameLocalReason = Extract<WriteReason, "not_open" | "not_implemented" | "unsupported" | "insufficient">;
+
 export interface NicknameOption {
   revision: string;
   canRestore: boolean;
   mode?: "local" | "conflict";
+  /** Only with `mode: "local"`: why saving does not reach the router. Absent where the router has the same name already. */
+  reason?: NicknameLocalReason;
   /** Returned only to the private console when the two names differ. */
   routerName?: string;
   routerNameMasked?: true;

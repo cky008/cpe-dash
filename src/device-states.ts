@@ -20,6 +20,20 @@ import type { ControlAction, WriteFeature } from "./features.ts";
 export type WriteFeatureState = "verified" | "enabled" | "disabled" | "unsupported" | "not_implemented" | "unknown";
 
 /**
+ * Why a write is in its state (`DeviceAccess.writeReason`). An explanation only: the gate goes by
+ * `WriteFeatureState`, whose values stay as they are.
+ * - `open`: FengSui may write it to the router (`verified` or `enabled`);
+ * - `not_open`: FengSui implements it for the brand, but it came after this verified model was
+ *   checked and nobody has checked it there yet (`not_implemented`);
+ * - `not_implemented`: FengSui has no implementation of it for this router (`not_implemented`);
+ * - `unsupported`: the router said it has no such interface or keeps it off, or a report on record says so;
+ * - `insufficient`: the identification did not read enough to tell (`unsupported` to the gate as well);
+ * - `disabled`: its owner turned it off;
+ * - `unknown`: no model identified yet.
+ */
+export type WriteReason = "open" | "not_open" | "not_implemented" | "unsupported" | "insufficient" | "disabled" | "unknown";
+
+/**
  * What reading a generic write back showed (multi-model phase 3): `match`, `mismatch`, `unknown`
  * (the read-back could not tell), `pending` (a redial or reboot, checked by the next polls),
  * `accepted` (the router took a write that leaves nothing to read back: a search for networks, a USSD

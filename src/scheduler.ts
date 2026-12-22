@@ -6,7 +6,7 @@ import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
 import { DeviceAccess, type DeviceAccessSnapshot, type WriteCheck, type WriteResultRecord, modelLabel, newWriteCheck } from "./device-access.ts";
 import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, hardwareSeenIn, isRouterErrorCode, isDeviceProbeResult } from "./device-profile.ts";
-import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
+import { type DeviceFeature, CELLULAR_WRITE_FEATURES, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
@@ -50,7 +50,10 @@ export interface ControlAppliedEvent {
   lockState?: PersistedLockState;
   widensOnly?: true;
   wanIntent?: ControlSummary["wanIntent"];
-  /** Only a generic write on a model nobody verified (phase 3): the endpoints it wrote and its read-back. */
+  /**
+   * The endpoints it wrote and its read-back: for a generic write on a model nobody verified (phase 3), and
+   * for a verified router's cellular write whose read-back differs or could not be read.
+   */
   check?: WriteCheck;
 }
 
@@ -1438,7 +1441,12 @@ export class MutexSessionScheduler extends EventEmitter {
 
         const resolvedSummary = typeof summary === "function" ? summary(outcome.value) : summary;
         if (resolvedSummary === null) return outcome.value;
-        const suffix = record ? readbackSuffix(record, this.device.actionAccess(actionName) !== "allowed") : { zh: "", en: "" };
+        // A verified router's cellular write reads itself back too, and its summary says how that went; it is
+        // not filed as a generic write (the device report lists only those)
+        const checked = record === null && gate.write && gate.write.check.endpoints.length > 0 && isCellularWrite(feature) ? gate.write.check : null;
+        const doubtful = checked && (checked.readback === "mismatch" || checked.readback === "unknown") ? checked : null;
+        const said = doubtful ?? (checked?.readback === "match" ? checked : null);
+        const suffix = record ? readbackSuffix(record, this.device.actionAccess(actionName) !== "allowed") : said ? readbackSuffix(said, false) : { zh: "", en: "" };
         const appliedEvent: ControlAppliedEvent = {
           action: actionName,
           tsIso: resolvedSummary?.lockState?.updatedAtIso ?? new Date().toISOString(),
@@ -1447,9 +1455,12 @@ export class MutexSessionScheduler extends EventEmitter {
           lockState: resolvedSummary?.lockState,
           ...(resolvedSummary?.widensOnly ? { widensOnly: true as const } : {}),
           ...(resolvedSummary?.wanIntent ? { wanIntent: resolvedSummary.wanIntent } : {}),
-          ...(generic ? { check: { ...generic.check, endpoints: [...generic.check.endpoints] } } : {}),
+          ...(generic ? { check: { ...generic.check, endpoints: [...generic.check.endpoints] } } : doubtful ? { check: { ...doubtful, endpoints: [...doubtful.endpoints] } } : {}),
         };
         this.#safeEmit("control:applied", appliedEvent);
+        if (doubtful?.readback === "mismatch") {
+          this.#raiseMismatch({ action: actionName, model: modelLabel(this.device.current?.model ?? "?"), reason: doubtful.reason });
+        }
         this.#audit(actor, actionName, "applied", appliedEvent.summaryEn);
         return outcome.value;
       } catch (err) {
@@ -1521,7 +1532,8 @@ export class MutexSessionScheduler extends EventEmitter {
     void this.stateStore.flushAsync().catch(() => undefined);
   }
 
-  #raiseMismatch(record: WriteResultRecord): void {
+  /** Which write, on which model and why: never the value written, as alerts also go out by Telegram and webhook. */
+  #raiseMismatch(record: Pick<WriteResultRecord, "action" | "model" | "reason">): void {
     const params = (locale: "zh-CN" | "en") => ({ action: record.action, model: record.model, reason: t(locale, readbackReasonKey(record.reason ?? "differs")) });
     this.raiseAlert({
       severity: "warning",
@@ -1789,8 +1801,10 @@ export function isRefusal(err: unknown): boolean {
   );
 }
 
+const isCellularWrite = (feature: WriteFeature): boolean => (CELLULAR_WRITE_FEATURES as ReadonlyArray<WriteFeature>).includes(feature);
+
 /** The same generic protocol carries both verified and experimental writes. */
-function readbackSuffix(record: WriteResultRecord, experimental: boolean): { zh: string; en: string } {
+function readbackSuffix(record: Pick<WriteCheck, "readback" | "reason">, experimental: boolean): { zh: string; en: string } {
   const say = (locale: "zh-CN" | "en"): string => {
     const prefix = experimental ? t(locale, "controls.experimental_prefix") : "";
     const reason = record.reason ? t(locale, readbackReasonKey(record.reason)) : "";

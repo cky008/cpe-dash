@@ -1,6 +1,7 @@
 import type { LockStateResponse } from "../../../src/api-contract.ts";
 import { formatClock, formatCountdown } from "../core/format.ts";
 import { unlockTextKeys } from "../core/device-access-view.ts";
+import { lockScopeText } from "../core/lock-form.ts";
 import { type RebootWatch, lockWatchView, rebootView } from "../core/progress-view.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon } from "./dom.ts";
@@ -45,7 +46,7 @@ export function mountProgress(ctx: AppContext, opts: { refreshStatus(): Promise<
   undo.append(undoLabel);
   undo.addEventListener("click", () => {
     const keys = unlockTextKeys(ctx.store.state.scheduler);
-    void ctx.confirm({ title: ctx.t(keys.title), body: [ctx.t(keys.body)], confirmLabel: ctx.t(keys.label), tone: "warning" }).then(async (ok) => {
+    void ctx.confirm({ title: ctx.t(keys.title), body: [ctx.t(keys.body), ...lockScopeText({ kind: "unlock" }, ctx.store.state, ctx.t)], confirmLabel: ctx.t(keys.label), tone: "warning" }).then(async (ok) => {
       if (!ok) return;
       undo.disabled = true;
       try {

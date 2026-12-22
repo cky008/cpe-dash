@@ -1,8 +1,11 @@
+import { TREND_KEYS, type TrendDay, type TrendKey, type TrendMoment, coversDate, dateState } from "../../../src/year-trend.ts";
 import type { DayUsage, HourUsage, Usage } from "../../../src/year-usage.ts";
 import type { YearReport } from "../../../src/year-report.ts";
 import type { Locale, MessageParams } from "../core/i18n.ts";
-import { annualGrid, hourSlots, typedDay } from "../core/year-highlights.ts";
+import type { HistoryRange } from "../core/history-range.ts";
+import { annualGrid, chartOf, hourSlots, momentRange, onlyCurve, typedDay } from "../core/year-highlights.ts";
 import { DASH, formatBitRate, formatBytes, joinScaled } from "../core/format.ts";
+import { MIN_RANGE_MS } from "../core/time-range.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import { type Child, h, icon, mount } from "./dom.ts";
 
@@ -17,6 +20,29 @@ const weekday = (i: number, locale: Locale) => new Date(2024, 0, i + 1).toLocale
 export const panel = (title: string, right: Child, ...body: Child[]) =>
   h("section", { class: "yr-panel" }, h("div", { class: "yr-panel-head" }, h("h3", null, title), right), ...body);
 const note = (text: string) => h("p", { class: "yr-note" }, text);
+
+export type OpenTrend = (range: HistoryRange) => void;
+/** No link for a curve shorter than the chart can show. */
+export const trendLink = (t: Words, open: OpenTrend, range: HistoryRange, cls = "yr-link") =>
+  range.toMs - range.fromMs >= MIN_RANGE_MS && h("button", { class: cls, data: { year: "trend" }, on: { click: () => open(range) } }, t("see_trend"), " ↗");
+export const curveSpan = (t: Words, start: string, end: string, count: number) =>
+  t(count === 1 ? "curve_span_one" : "curve_span", { start, end, count });
+/** An old bucket that also holds readings the statistics have. It is never added to them. */
+export const sharedNote = (d: TrendDay, t: Words, locale: Locale) =>
+  t("curve_shared", { range: momentRange({ from: d.fromMs, to: d.toMs }, locale) });
+export const moment = (w: TrendMoment, t: Words, locale: Locale) =>
+  "at" in w ? new Date(w.at).toLocaleString(locale, { timeZoneName: "short" }) : t("within", { range: momentRange(w, locale) });
+
+/** The name of a curve and how its values are written. */
+export function curveMetric(key: TrendKey, t: Words, locale: Locale) {
+  const unit = key.endsWith("Dbm") ? "dBm" : key.endsWith("Db") ? "dB" : "°C";
+  return {
+    name: key === "downloadBps" ? t("rate_down") : key === "uploadBps" ? t("rate_up") : key === "temperatureCelsius" ? t("temperature") :
+      `${key.startsWith("nr") ? "NR" : "LTE"} · ${unit === "dB" ? "SINR" : "RSRP"}`,
+    show: (n: number) => key.endsWith("Bps") ? joinScaled(formatBitRate(n)) :
+      `${n.toLocaleString(locale, { maximumFractionDigits: 1 })} ${unit}`,
+  };
+}
 
 /** A single tab stop per chart. Movement selects only observed values. */
 function pickable(container: HTMLElement, onPick: (button: HTMLButtonElement) => void, stride = 1) {
@@ -172,16 +198,39 @@ function hourly(day: DayUsage, t: Words, duration: (ms: number) => string) {
     })));
   const chart = h("div", { class: "yr-intraday" },
     h("div", { class: "yr-day-sum" }, h("strong", null, bytes(day.bytes)), directions(t, day)),
-    day.hours.length ? bars("hours", slots, t) : note(t("hour_none")),
+    day.hours.length ? bars("hours", slots, t) : day.bytes != null && note(t("hour_none")),
+    day.bytes == null && note(t("no_bytes")),
     note(t("observed") + " · " + duration(day.measuredMs)));
   const detail = h("details", { class: "yr-fold" }, h("summary", null, day.date + " · " + t("hours_detail")), table);
   return { chart, detail };
 }
 
 /** The calendar, month headings and date controls all select the same measured day. */
-export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, duration: (ms: number) => string, expanded: boolean, hourlyDays: number, selected?: string, onDate?: (date: string) => void) {
+export function dailyCharts(r: YearReport, locale: Locale, t: Words, duration: (ms: number) => string, expanded: boolean, hourlyDays: number, openTrend: OpenTrend, selected?: string, onDate?: (date: string) => void) {
+  const { year, traffic: u } = r;
   const { rows, columns } = annualGrid(year);
-  const { days } = u;
+  const recorded = u?.days ?? [];
+  // A date with only a curve can be picked too, but holds no usage: it stays blank, never zero.
+  const curved = new Set(onlyCurve(r, "usage"));
+  const days: DayUsage[] = [...recorded, ...[...curved].filter(date => !recorded.some(d => d.date === date))
+    .map(date => ({ date, bytes: null, down: null, up: null, measuredMs: 0, hours: [] }))].sort((a, b) => a.date.localeCompare(b.date));
+  const partsOf = (date: string) => r.trend?.days.filter(d => coversDate(d, date)) ?? [];
+  const link = (d: TrendDay) => trendLink(t, openTrend, { fromMs: d.fromMs, toMs: d.toMs, metric: chartOf(d.metrics) });
+  const curveDay = (parts: TrendDay[]) => h("div", { class: "yr-intraday", data: { chart: "curve" } },
+    h("p", { class: "yr-note", attrs: { role: "status" } }, t("curve_day") + " " + t("curve_usage")),
+    ...parts.flatMap(d => [
+      d.through && note(t("curve_two", { from: d.date, to: d.through })),
+      d.shared && note(sharedNote(d, t, locale)),
+      d.hours !== null && note(t("curve_hours", { count: d.hours })),
+      ...TREND_KEYS.map(key => {
+        const v = d.metrics[key];
+        if (!v) return null;
+        const { name, show } = curveMetric(key, t, locale);
+        return h("div", null, h("div", { class: "yr-line" }, name, h("strong", null, `${t("mean")} ${show(v.sum / v.count)}`)),
+          note(`${t("max")} ${show(v.max)} · ${moment(v.maxWhen, t, locale)}`));
+      }),
+      link(d),
+    ]));
   const byDate = new Map(days.map((day, i) => [day.date, i]));
   const scale = Math.max(1, ...days.map(d => d.bytes ?? 0));
   const hint = t("date_hint", { year });
@@ -221,10 +270,17 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     const i = Number(button.dataset.slot);
     const day = days[i]!;
     sync(day.date);
-    const { chart, detail } = hourly(day, t, duration);
-    detail.open = showRows;
-    mount(body, chart);
-    mount(rowsByHour, day.hours.length > 0 && detail);
+    if (curved.has(day.date)) {
+      mount(body, curveDay(partsOf(day.date)));
+      mount(rowsByHour);
+    } else {
+      const { chart, detail } = hourly(day, t, duration);
+      detail.open = showRows;
+      // The day the statistics began can have a curve for the hours before.
+      mount(body, chart, ...partsOf(day.date).filter(d => chartOf(d.metrics) === "throughput").flatMap(d =>
+        [note(d.shared ? sharedNote(d, t, locale) : t("curve_also", { range: momentRange({ from: d.fromMs, to: d.toMs }, locale) })), link(d)]));
+      mount(rowsByHour, day.hours.length > 0 && detail);
+    }
     requestAnimationFrame(() => {
       if (!button.isConnected) return;
       const left = button.getBoundingClientRect().left - slide.getBoundingClientRect().left;
@@ -245,8 +301,11 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     sync(date);
     const nearby = available.get(previous >= 0 ? previous : following >= 0 ? following : 0);
     if (nearby) selection.choose(nearby, false);
-    mount(body, h("div", { class: "yr-intraday" },
-      h("p", { class: "yr-note", attrs: { role: "status" } }, date ? t("date_missing", { date }) : hint)));
+    // No usage and no speed, but perhaps a signal or temperature curve.
+    const parts = date ? partsOf(date) : [];
+    mount(body, parts.length ? curveDay(parts) : h("div", { class: "yr-intraday" },
+      h("p", { class: "yr-note", attrs: { role: "status" } },
+        date ? t(dateState(r, date) === "unknown" ? "date_unknown" : "date_missing", { date }) : hint)));
     mount(rowsByHour);
   }
   input.addEventListener("focus", () => input.select());
@@ -274,19 +333,20 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     const col = week + 1, i = byDate.get(date), value = i == null ? null : days[i]!.bytes;
     if (date.endsWith("-01")) {
       const month = date.slice(5, 7);
-      const recorded = days.filter(d => d.date.slice(5, 7) === month && d.bytes != null);
-      const peak = recorded.sort((a, b) => b.bytes! - a.bytes!)[0];
+      const inMonth = days.filter(d => d.date.slice(5, 7) === month);
+      const peak = inMonth.filter(d => d.bytes != null).sort((a, b) => b.bytes! - a.bytes!)[0] ?? inMonth.find(d => curved.has(d.date));
       const monthName = new Date(2024, Number(month) - 1, 1).toLocaleDateString(locale, { month: "short" });
       const monthButton = h("button", { class: "yr-month", style: `grid-area:1/${col}/2/span 4`, data: { month },
-        title: peak ? t("view_day", { date: peak.date }) : t("missing"),
+        title: !peak ? t("missing") : curved.has(peak.date) ? `${peak.date} · ${t("curve_only")}` : t("view_day", { date: peak.date }),
         on: { click: () => { if (peak) chooseIndex(byDate.get(peak.date)!); } } }, monthName);
       monthButton.disabled = !peak;
       dayGrid.append(monthButton);
     }
-    const label = `${date} · ${bytes(value)}`;
+    const label = `${date} · ${curved.has(date) ? t("curve_only") : bytes(value)}`;
     const tile = i == null ? h("span", { title: label }) : selection.item(i, label, true);
     tile.style.gridArea = `${day + 2}/${col}`;
     tile.dataset.shade = shade(value, scale);
+    if (curved.has(date)) tile.style.boxShadow = "inset 0 0 0 1px var(--yr-link)";
     dayGrid.append(tile);
     if (i != null && tile instanceof HTMLButtonElement) {
       tile.dataset.position = String(week * 7 + day);
@@ -294,29 +354,30 @@ export function dailyCharts(year: number, u: Traffic, locale: Locale, t: Words, 
     }
   }
   if (selected) go(selected);
-  else chooseIndex(byDate.get(u.busiestDay?.date ?? "") ?? days.length - 1);
+  else chooseIndex(byDate.get(u?.busiestDay?.date ?? "") ?? days.length - 1);
   ready = true;
   const legend = h("div", { class: "yr-scale" }, t("low"),
     ...[1, 2, 3, 4, 5, 6].map(n => h("i", { data: { shade: String(n) } })), t("high"));
   const labels = h("div", { class: "yr-day-labels" }, ...[0, 2, 4, 6].map(i =>
     h("span", { style: `grid-row:${i + 2}` }, weekday(i, locale))));
   return h("div", { class: "yr-flow" },
-    panel(t("daily_title"), legend, note(t("chart_hint")), h("div", { class: "yr-daymap" }, labels, slide)),
+    panel(t("daily_title"), legend, note(t("chart_hint") + (curved.size ? " " + t("curve_hint") : "")), h("div", { class: "yr-daymap" }, labels, slide)),
     h("div", { class: "yr-split" }, panel(t("hour_title"), h("div", { class: "yr-picker" }, prev, field, next), body),
-      hourlyDays > 0 && weekGrid(u, t, locale, hourlyDays)), rowsByHour);
+      u && hourlyDays > 0 && weekGrid(u, t, locale, hourlyDays)), rowsByHour);
 }
 
 export function connectionCharts(r: YearReport, fiveG: number | null, t: Words, locale: Locale) {
-  const s = r.signal!;
+  // A report can hold a signal curve from before its statistics, or nothing but that.
+  const s = r.signal, both = r.trend?.combined;
   const series = ["NSA", "SA", "LTE", "WCDMA"] as const;
   const labels = ["5G NSA", "5G SA", "4G LTE", "3G WCDMA"];
-  const total = series.reduce((sum, mode) => sum + (s.modeMs[mode] ?? 0), 0);
+  const total = series.reduce((sum, mode) => sum + (s?.modeMs[mode] ?? 0), 0);
   const ratio = (value: number) => value.toLocaleString(locale, { style: "percent", maximumFractionDigits: 1 });
   let start = 0;
   const segments: string[] = [];
   const legend = h("div", { class: "yr-donut-key" });
   series.forEach((mode, i) => {
-    const ms = s.modeMs[mode];
+    const ms = s?.modeMs[mode];
     if (ms == null || !total) return;
     const frac = ms / total, color = `var(--yr-mode${i})`;
     if (ms > 0) segments.push(`${color} ${start}% ${start + frac * 100}%`);
@@ -327,7 +388,7 @@ export function connectionCharts(r: YearReport, fiveG: number | null, t: Words, 
     h("div", { class: "yr-donut", style: `background:conic-gradient(${segments.join(",")})` },
       h("div", null, h("strong", null, fiveG != null ? ratio(fiveG) : DASH), t("fiveg_time"))),
     legend);
-  const values = [["5G · NR", s.nr], ["4G · LTE", s.lte]] as const;
+  const values = [["5G · NR", both?.nrRsrpDbm ?? s?.nr], ["4G · LTE", both?.lteRsrpDbm ?? s?.lte]] as const;
   const samples = values.flatMap(([, v]) => v ? [v.max, v.min] : []);
   const lo = Math.min(-120, ...samples), hi = Math.max(-50, ...samples);
   const pos = (n: number) => 100 * (n - lo) / (hi - lo);
@@ -344,7 +405,7 @@ export function connectionCharts(r: YearReport, fiveG: number | null, t: Words, 
         note(`${t("min")} ${fixed(sample.min)} · ${t("max")} ${fixed(sample.max)} dBm`));
     }));
   return h("div", { class: "yr-split" },
-    panel(t("modes_title"), null, total > 0 ? donut : note(t("missing"))),
+    panel(t("modes_title"), null, total > 0 ? donut : note(t(s ? "missing" : "curve_lacks"))),
     panel(t("mean_strength"), note(t("signal_key")), samples.length ? ranges : note(t("missing"))));
 }
 

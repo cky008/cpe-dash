@@ -51,14 +51,15 @@ FengSui implements some writes from each brand's interface notes. Where it imple
 
 **Other Huawei HiLink models:**
 
-- Band lock (4G only, among the bands the router reports)
+- Band lock (4G among the bands the router reports; 5G too where the router lets its 5G lock settings be read)
+- Cell lock, security switches, Wi-Fi 7, antenna selection and access control, where the router has the interface
 - Reboot
 - Redial
 - Mobile data switch
 - SMS (send, mark as read, delete)
 - Five of the cellular settings: network mode, operator selection, data roaming, clearing the traffic counters, USSD (see [Cellular settings](router-switches.md#cellular-settings))
 
-USSD is available only when the router reports its USSD module enabled. For generic writes without a confirming device report, FengSui checks for the required interfaces first. If a check fails, the write is marked “not on this router” and is never sent. Cell lock, security switches, Wi-Fi 7, antenna selection and access control are not implemented on these models yet.
+USSD is available only when the router reports its USSD module enabled. For generic writes without a confirming device report, FengSui checks for the required interfaces first. If a check fails, the write is marked “not on this router” and is never sent. When too little was read to tell, it says "not enough was read to tell whether it can be written". That does not mean the router lacks it.
 
 **Other brands:**
 
@@ -83,7 +84,7 @@ A write FengSui does not implement is never sent to the router: the web console,
 
 - **Sent once, then read back.** Each write is sent once, never retried, and read back right away, with the result shown as "read back: matches" or "differs"; a mismatch raises a `WRITE_READBACK_MISMATCH` alert. The results are listed under Recent write results in Settings → Device.
 - **Experimental locks have a watch of at least 3 minutes.** This applies to locks from the console, API, agents and Telegram. A longer rollback window takes precedence. If still offline at the deadline, FengSui tries to restore the previous bands and any network mode changed by a band lock. With no saved setting, or for a cell lock, it tries to unlock. Two minutes online keeps the lock. A restart resumes the watch.
-- **A change of the network mode, the operator, the SIM slot or the access point is put back the same way.** FengSui reads the earlier value in the same connection that writes the new one, and puts the setting back if the internet stays down for 3 minutes. Where the earlier value could not be read, it changes nothing and says so in the alert. Turning mobile data off or airplane mode on is a disconnect you asked for, so FengSui does not undo it.
+- **A change of the network mode, the operator, the SIM slot or the access point is put back the same way.** FengSui reads the earlier value in the same connection that writes the new one, and puts the setting back if the internet stays down for 3 minutes. Where the earlier value could not be read, it changes nothing and says so in the alert. The alert also says when the change back was not confirmed. Turning mobile data off or airplane mode on is a disconnect you asked for, so FengSui does not undo it.
 - **If WAN status is missing**, as on Pinsu, [host checks](locking.md#lock-check) help decide whether to undo a lock by default. Be ready to unlock by hand if checks are off. Other cellular changes and automatic redial still need a WAN reading from the router.
 - On the Huawei H165-383, firmware `4.4.0.1(H1600SP1C983)` can report that nobody is signed in while you are using the router’s own page. In FengSui, select **Settings → Router → Pause connection** before signing in to the router. Resume the connection after signing out. [Device report #71](https://github.com/cky008/cpe-dash/issues/71).
 - **ZTE zWRT routers (the G5, U60 and U50 series) keep one admin session.** A new login signs out whoever is on the web page, and FengSui signs in to read every 5 seconds, so while FengSui runs you keep being signed out of the router's own page. Before you use that page, pause the connection under Settings → Router ([how](troubleshooting.md#pause)): FengSui then stays off the router for the time you choose. ZTE goform routers refuse a new login while someone is signed in, and FengSui steps aside.
@@ -115,7 +116,7 @@ It takes effect at once, and nobody can make that write afterwards, AI agents an
 Your feedback helps verify more router models:
 
 1. Use the features you want confirmed in the console first: open a read's page and see whether it has data; make a write once and wait for its read-back.
-2. Under "Settings → Device", click "Create device report", review the contents, and copy or download the JSON. Above the report, the features are listed by what works, what does not, and what you have not tried yet: the issue form can take these over.
+2. Under "Settings → Device", click "Create device report", review the contents, and copy or download the JSON. Above the report, the features are listed by what works, what does not, and what you have not tried yet: the issue form can take these over. It also says when the report was created, when the router was identified, when each part was last read, and which FengSui build made it (the first 9 digits of the commit, or "unknown").
 3. Click "Report on GitHub", open a new issue, paste the report, and note which features work and which do not.
 
 The report contains only API structures and safe metadata (model, firmware, web interface version, feature toggles, and band numbers). It excludes IMEI, IMSI, MAC addresses, IP addresses, phone numbers, cell identifiers, and Wi-Fi network names. FengSui never uploads anything automatically.

@@ -1,11 +1,11 @@
 import type { YearReport } from "../../../src/year-report.ts";
 import { formatBitRate, formatBytes, formatDuration, joinScaled } from "../core/format.ts";
 import type { MessageParams } from "../core/i18n.ts";
-import { type Scene, yearHighlights } from "../core/year-highlights.ts";
+import { type StoryScene, curveStory, yearHighlights } from "../core/year-highlights.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon } from "./dom.ts";
 import type { landscape } from "./year-landscape.ts";
-import type { Chapter, YearWord } from "./year-charts.ts";
+import { type Chapter, type OpenTrend, type YearWord, curveMetric, curveSpan, moment, sharedNote, trendLink } from "./year-charts.ts";
 
 interface Story {
   art?: typeof landscape | undefined;
@@ -16,6 +16,7 @@ interface Story {
   actions: HTMLElement;
   t: (key: YearWord, params?: MessageParams) => string;
   details: (part: Chapter, day?: string) => void;
+  openTrend: OpenTrend;
   index: number;
   remember: (i: number) => void;
 }
@@ -42,7 +43,7 @@ export function annualCover(title: string, intro: string, actions: HTMLElement, 
     art && h("div", { class: "yr-art" }, art("usage")));
 }
 
-function chapterContent(scene: Scene, { ctx, report, t, details }: Story, f: ReturnType<typeof yearHighlights>) {
+function chapterContent(scene: StoryScene, { ctx, report, t, details, openTrend }: Story, f: ReturnType<typeof yearHighlights>) {
   const { traffic: u, devices, cells } = report;
   const locale = ctx.tr.locale;
   const date = (d: string, opts: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" }) =>
@@ -90,13 +91,13 @@ function chapterContent(scene: Scene, { ctx, report, t, details }: Story, f: Ret
       const rate = (n: number) => joinScaled(formatBitRate(n));
       const leading = f.download ?? f.upload!;
       const peak = formatBitRate(leading.peak);
-      const time = new Date(leading.at).toLocaleString(locale, {
-        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
-      });
+      const { when } = leading;
       text.append(title(t(f.download ? "peak_dl_story" : "peak_ul_story")), number(peak.value, peak.unit),
         p(t(f.download ? "avg_dl" : "avg_ul", { value: rate(leading.mean) })));
       if (f.download && f.upload) text.append(p(t("speed_up_pair", { peak: rate(f.upload.peak), mean: rate(f.upload.mean) })));
-      text.append(note(t("peak_at", { time })));
+      text.append(note(t("peak_at", { time: "at" in when ? new Date(when.at).toLocaleString(locale, {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+      }) : moment(when, t, locale) })));
       break;
     }
     case "devices": {
@@ -118,12 +119,26 @@ function chapterContent(scene: Scene, { ctx, report, t, details }: Story, f: Ret
       if (f.fiveG !== null && f.wan !== null) text.append(note(t("wan_share", { value: decimal(f.wan * 100, 2) + "%" })));
       break;
     }
+    case "curve": {
+      heading = t("curve_title");
+      const { dates, facts, shared, ...range } = curveStory(report);
+      text.append(title(t("curve_story")), p(curveSpan(t, date(dates[0]!), date(dates.at(-1)!), dates.length)));
+      for (const key of ["downloadBps", facts.nrRsrpDbm ? "nrRsrpDbm" : "lteRsrpDbm", "temperatureCelsius"] as const) {
+        const v = facts[key];
+        if (!v) continue;
+        const { name, show } = curveMetric(key, t, locale);
+        text.append(p(t("curve_fact", { name, mean: show(v.sum / v.count), max: show(v.max) })));
+      }
+      text.append(...shared.map(d => note(sharedNote(d, t, locale))), note(t("curve_why")), trendLink(t, openTrend, range, "yr-jump") || "");
+      break;
+    }
     case "end": {
       const year = locale === "zh-CN" ? report.year.toLocaleString("zh-CN-u-nu-hanidec", { useGrouping: false }) : report.year;
-      heading = report.firstDay ? t("end_volume", { year }) : t("end_title");
-      text.append(title(t(report.firstDay ? "year_ending" : "no_year")));
-      if (report.firstDay) text.append(p(t("end_summary", { year: report.year })));
-      text.append(p(t(report.firstDay ? "year_last" : "skip_empty")), open(t("details"), "overview"));
+      const some = report.firstDay || report.trend;
+      heading = some ? t("end_volume", { year }) : t("end_title");
+      text.append(title(t(some ? "year_ending" : "no_year")));
+      if (some) text.append(p(t("end_summary", { year: report.year })));
+      text.append(p(t(some ? "year_last" : "skip_empty")), open(t("details"), "overview"));
       if (report.truncated) text.append(note(t("limited")));
       break;
     }
@@ -167,9 +182,11 @@ export function yearStory(options: Story): void {
     } };
     jumpList.append(h("button", { on }, h("span", null, pad(i + 1)), heading));
     dots.append(h("button", { title: heading, attrs: { "aria-label": heading }, on }));
-    const item = h("section", { class: "yr-card", data: { scene }, attrs: { "aria-label": label } },
+    // The curve chapter borrows the look of the signal chapter.
+    const look = scene === "curve" ? "radio" : scene;
+    const item = h("section", { class: "yr-card", data: { scene: look, chapter: scene }, attrs: { "aria-label": label } },
       h("span", { class: "yr-seq", attrs: { "aria-hidden": "true" } }, pad(i + 1), h("i"), pad(n)),
-      text, options.art && h("div", { class: "yr-art" }, options.art(scene, facts.hours)));
+      text, options.art && h("div", { class: "yr-art" }, options.art(look, facts.hours)));
     track.append(item);
     return item;
   });

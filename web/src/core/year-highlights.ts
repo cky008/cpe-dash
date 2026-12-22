@@ -1,20 +1,83 @@
 import type { Extremes } from "../../../src/history-period.ts";
+import type { HistoryCategory } from "../../../src/history-retention.ts";
 import type { YearReport } from "../../../src/year-report.ts";
+import { TREND_KEYS, type TrendDay, type TrendKey, type TrendMoment, type TrendStat, type YearTrend, dateState, trendOver } from "../../../src/year-trend.ts";
 import type { HourUsage } from "../../../src/year-usage.ts";
+import type { HistoryRange } from "./history-range.ts";
+import type { Locale } from "./i18n.ts";
 
 export type Scene = "usage" | "day" | "night" | "speed" | "devices" | "radio" | "end";
+/** One more chapter, only for dates where the history curve is all that remains. */
+export type StoryScene = Scene | "curve";
+
+const categoryOf = (key: TrendKey) => key.endsWith("Bps") ? "traffic" : key.endsWith("Celsius") ? "router" : "signal";
+const CHARTS = { traffic: "throughput", signal: "signal", router: "temperature" } as const;
+/** The history chart for some curves: speed if there is any, then signal, then temperature. */
+export const chartOf = (metrics: YearTrend["metrics"]): HistoryRange["metric"] =>
+  CHARTS[categoryOf(TREND_KEYS.find(key => metrics[key]) ?? "downloadBps")];
+type Dated = Pick<YearReport, "dates" | "trend">;
+const datesOf = (d: TrendDay) => d.through ? [d.date, d.through] : [d.date];
+
+/** Dates known from the curve alone, for one subject or as a whole. */
+export function onlyCurve(r: Dated, subject?: HistoryCategory | "usage"): string[] {
+  const dates = new Set((r.trend?.days ?? []).flatMap(datesOf));
+  return [...dates].filter(date => dateState(r, date, subject) === "trend").sort();
+}
+
+/** The part of a category that only the curve covers, including hours before its statistics began.
+ * SINR alone does not count on a date with signal statistics: some of these never kept it. */
+export function curveOf(r: Dated, category: HistoryCategory) {
+  const days = (r.trend?.days ?? []).filter(d => TREND_KEYS.some(key => d.metrics[key] && categoryOf(key) === category &&
+    (!key.endsWith("SinrDb") || datesOf(d).some(date => dateState(r, date, category) === "trend"))));
+  const first = days[0], last = days.at(-1);
+  return first && last ? {
+    first: first.date, last: last.through ?? last.date, count: new Set(days.flatMap(datesOf)).size,
+    fromMs: first.fromMs, toMs: Math.max(...days.map(d => d.toMs)),
+    metric: category === "traffic" || category === "router" ? CHARTS[category] : "signal" as const,
+  } : null;
+}
+
+/** Only the dates with no statistics at all, unlike `trend.metrics`, which also holds the hours before the
+ * statistics began on their first day. Readings that a date with statistics has a part in are left out. */
+export function curveStory(r: Dated) {
+  const dates = onlyCurve(r);
+  const days = (r.trend?.days ?? []).filter(d => datesOf(d).some(date => dates.includes(date)));
+  return {
+    dates, facts: trendOver(days.filter(d => !d.shared && datesOf(d).every(date => dates.includes(date)))), shared: days.filter(d => d.shared),
+    fromMs: Math.min(...days.map(d => d.fromMs)), toMs: Math.max(...days.map(d => d.toMs)), metric: chartOf(trendOver(days)),
+  };
+}
+
+/** Every date from the first record on, by what is left of it. Null for a copy that never listed its dates. */
+export function dateCounts(r: YearReport) {
+  const curve = r.trend?.firstDay;
+  const from = curve && (!r.firstDay || curve < r.firstDay) ? curve : r.firstDay;
+  if (!r.dates || !from) return null;
+  const counts = { statistics: 0, trend: 0, none: 0, unknown: 0 };
+  for (const { date } of annualGrid(r.year).rows) if (date >= from && date <= r.through) counts[dateState(r, date)]++;
+  return counts;
+}
+
+/** A curve knows only the bucket of a peak. Its end is written to the second when it is not a full minute. */
+export function momentRange({ from, to }: { from: number; to: number }, locale: Locale): string {
+  return new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+    ...(to % 60_000 ? { second: "2-digit" } : {}), timeZoneName: "short" }).formatRange(from, to);
+}
 
 /** Summaries for the story and the analysis use the exact same denominators.
  * Missing hours are gaps. A measured zero can contribute a date to the daily average. */
-export function yearHighlights({ traffic, signal, connection, devices }: YearReport) {
+export function yearHighlights(report: YearReport) {
+  const { traffic, signal, connection, devices, trend } = report;
   const days = traffic?.days.filter(d => d.bytes != null) ?? [];
   const measured = days.length ? { days: days.length, first: days[0]!.date, last: days.at(-1)!.date } : null;
   const total = traffic?.total.bytes;
   const dayRatio = total && traffic?.busiestDay && days.length > 1 ? traffic.busiestDay.bytes! / (total / days.length) : null;
   const hourlyDays = traffic?.days.filter(d => d.hours.some(h => h.bytes != null)).length ?? 0;
   // Weight every observed sample equally, including zero. Daily averages cannot be averaged again.
-  const rate = (v?: Extremes | null) => v?.count ? { mean: v.sum / v.count, peak: v.max, at: v.maxAt } : null;
-  const download = rate(traffic?.dl), upload = rate(traffic?.ul);
+  const rate = (v?: Extremes | null, both?: TrendStat): { mean: number; peak: number; when: TrendMoment } | null =>
+    both ? { mean: both.sum / both.count, peak: both.max, when: both.maxWhen } :
+    v?.count ? { mean: v.sum / v.count, peak: v.max, when: { at: v.maxAt } } : null;
+  const download = rate(traffic?.dl, trend?.combined.downloadBps), upload = rate(traffic?.ul, trend?.combined.uploadBps);
   const hours: (number | null)[] = Array.from({ length: 24 }, () => null);
   for (const weekday of traffic?.heatmap ?? []) {
     weekday.forEach((value, i) => { if (value !== null) hours[i] = (hours[i] ?? 0) + value; });
@@ -27,13 +90,14 @@ export function yearHighlights({ traffic, signal, connection, devices }: YearRep
   const fiveG = known ? nr / known : null;
   const online = connection?.onlineMs ?? 0, observed = online + (connection?.offlineMs ?? 0);
   const wan = observed ? online / observed : null;
-  const scenes: Scene[] = [];
+  const scenes: StoryScene[] = [];
   if (total != null) scenes.push("usage");
   if (traffic?.busiestDay?.bytes) scenes.push("day");
   if (peakHour !== null) scenes.push("night");
   if (download || upload) scenes.push("speed");
   if (devices?.distinct != null || devices?.peak != null) scenes.push("devices");
   if (fiveG !== null || wan !== null) scenes.push("radio");
+  if (onlyCurve(report).length) scenes.push("curve");
   scenes.push("end");
   return { scenes, measured, dayRatio, hours, hourlyDays, peakHour, fiveG, wan, download, upload };
 }

@@ -6,7 +6,7 @@ import { type AccessControlSnapshot, type FirewallJournal, firewallNotes } from 
 import type { CellularSettingsSnapshot } from "./cellular.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, RouterSettingsSnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
-import type { ReadSection } from "./features.ts";
+import type { ControlAction, ReadSection } from "./features.ts";
 import type { DiscoveredEndpoint } from "./endpoint-discovery.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
@@ -16,6 +16,11 @@ import type { TimeSeriesStore } from "./timeseries-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { ControlAuditEvent, MutexSessionScheduler } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
+import { reportedWan } from "./router-status.ts";
+import {
+  type LinkSample, type RedialStatus, REDIAL_SHOWN_MS, type SettingValue, type SettingWrite, type WatchedSetting,
+  acceptedRedial, acceptedWrite, disturbRedial, observeRedial, observeSetting, settingWriteOver, settleRedial, storedRedial, storedWrites,
+} from "./write-effect.ts";
 import type {
   TimeSeriesQueryParams,
   TimeSeriesQueryResult,
@@ -54,6 +59,41 @@ export interface CpeMonitorOptions {
 
 /** The longest gap between background polls while the router is unreachable (it backs off to this from the poll interval). */
 export const UNREACHABLE_POLL_MAX_GAP_MS = 30_000;
+
+/** A setting's write the router accepted, and what its own session read of it, if anything. */
+export interface SettingWriteNote {
+  setting: WatchedSetting;
+  requested: SettingValue;
+  before: SettingValue | null;
+  observed?: SettingValue;
+  /** The session's read-back brought nothing. */
+  missedRead?: "failed";
+  /** The session's read-back differed, without saying what it read. */
+  mismatch?: true;
+}
+
+/**
+ * Writes that can take the mobile connection down themselves, or start its timer over (clearing the
+ * traffic counters does): what follows one is not put down to a redial before it.
+ */
+const LINK_ACTIONS: ReadonlySet<string> = new Set<ControlAction>([
+  "set_mobile_data", "set_network_mode", "scan_operators", "select_operator", "set_sim_slot", "set_apn", "enter_sim_pin", "set_airplane_mode",
+  "lock_band", "lock_cell", "unlock_rf_locks", "auto_unlock_rf_locks", "set_antenna_mode", "reboot_cpe", "reset_traffic",
+  "auto_restore_sim_slot", "auto_restore_network_mode", "auto_restore_operator", "auto_restore_apn",
+]);
+
+/** The value a settings read has for a followed setting. */
+function settingIn(snap: RouterSettingsSnapshot, setting: WatchedSetting): SettingValue {
+  return setting === "antennaMode" ? snap.antenna.mode : setting === "mobileDataEnabled" ? snap.mobileDataEnabled : snap.wifi7[setting];
+}
+
+/** What a poll says of the mobile connection; an inferred state, or a timer at 0, says nothing. */
+function linkSampleOf(snap: GlobalTelemetrySnapshot): LinkSample {
+  const code = reportedWan(snap.device);
+  const wan = code === "901" ? "up" : code === "" ? "unknown" : "down";
+  const seconds = snap.unavailable?.includes("traffic") ? 0 : snap.traffic.sessionConnectTimeSec;
+  return { atMs: snap.capturedAtMs, wan, sessionStartMs: wan === "up" && seconds > 0 ? snap.capturedAtMs - seconds * 1000 : null };
+}
 
 export interface RefreshOptions {
   /** Skip the Layer-2 quiet window and the single-flight join (explicit read-after-write). */
@@ -94,6 +134,8 @@ export class CpeMonitor extends EventEmitter {
   readonly stateFlushIntervalMs: number;
   readonly smsCountersEnabled: boolean;
 
+  /** When the router's connection timer was last started over by clearing its counters (0: not in this run). */
+  #timerResetAtMs = 0;
   #initialized = false;
   #running = false;
   #inflightTelemetry: Promise<GlobalTelemetrySnapshot | null> | null = null;
@@ -123,6 +165,12 @@ export class CpeMonitor extends EventEmitter {
   readonly #listenerFailures: ListenerFailureLog;
   readonly #timeseriesStore: TimeSeriesStore | null;
   #legacyStatePending = false;
+  /** The latest accepted write of each followed setting, with its place among the writes (a read that began before it says nothing of it). */
+  readonly #settingWrites = new Map<WatchedSetting, { write: SettingWrite; order: number }>();
+  #writeOrder = 0;
+  /** The settings read a snapshot comes from, for one that only had its write records or a read-back folded in. */
+  readonly #settingsRead = new WeakMap<RouterSettingsSnapshot, RouterSettingsSnapshot>();
+  #redial: RedialStatus | null = null;
 
   constructor(options: CpeMonitorOptions) {
     super();
@@ -145,9 +193,15 @@ export class CpeMonitor extends EventEmitter {
       journal.event("reads", now);
       if (ok) journal.event("readOK", now);
     });
-    this.scheduler.on("session:yielded", () => journal.event("yields", Date.now()));
+    this.scheduler.on("session:yielded", () => {
+      journal.event("yields", Date.now());
+      this.#noteOtherSession();
+    });
     this.scheduler.on("alert", () => journal.event("alerts", Date.now()));
     this.scheduler.on("control:audit", ({ outcome, action, actor }: ControlAuditEvent) => {
+      // A failed one may have reached the router all the same
+      if (this.#redial && outcome !== "refused" && LINK_ACTIONS.has(action)) this.#redial = disturbRedial(this.#redial);
+      if (action === "reset_traffic" && outcome !== "refused") this.#timerResetAtMs = Date.now();
       if (outcome !== "applied") return;
       const at = Date.now();
       journal.event("writes", at);
@@ -167,6 +221,9 @@ export class CpeMonitor extends EventEmitter {
         this.timeseries.journal.resetContinuity();
         this.#cellular = null;
         this.#telemetryReadAtMs = null;
+        this.#settingWrites.clear();
+        this.#redial = null;
+        this.#timerResetAtMs = 0;
         this.stateStore.update({
           latestTelemetry: null, latestTopology: null, latestNeighbors: null, latestSettings: null, latestAccessControl: null, pendingFirewall: null,
         });
@@ -193,7 +250,30 @@ export class CpeMonitor extends EventEmitter {
     if (state.latestTelemetry?.device.sensitiveRedacted) {
       this.stateStore.update({ latestTelemetry: null, latestTopology: null });
     }
+    this.#restoreFollowed();
     this.#initialized = true;
+  }
+
+  /**
+   * What an earlier run was still following goes on: its next reading comes after those writes. A record
+   * that is not in the known shape counts as none. Settings without the mark of a read come from a
+   * version that stored values it had only asked for: they wait to be read again.
+   */
+  #restoreFollowed(): void {
+    const { latestSettings, latestTelemetry } = this.stateStore.getState();
+    if (latestSettings && latestSettings.fromRead !== true) {
+      this.stateStore.update({ latestSettings: null });
+    } else if (latestSettings) {
+      const writes = storedWrites(latestSettings.writes);
+      for (const write of writes) this.#settingWrites.set(write.setting, { write, order: 0 });
+      const { writes: stored, ...read } = latestSettings;
+      if (stored !== undefined) this.stateStore.update({ latestSettings: writes.length > 0 ? { ...read, writes } : read });
+    }
+    if (latestTelemetry?.redial === undefined) return;
+    this.#redial = storedRedial(latestTelemetry.redial);
+    if (this.#redial) return;
+    const { redial: _broken, ...rest } = latestTelemetry;
+    this.stateStore.update({ latestTelemetry: rest });
   }
 
   /** Start the 5 s telemetry poll, the slow neighbor/topology sweep and periodic encrypted flushes. */
@@ -308,7 +388,15 @@ export class CpeMonitor extends EventEmitter {
   }
 
   getCachedTelemetry(): GlobalTelemetrySnapshot | null {
-    return this.stateStore.getState().latestTelemetry;
+    const latest = this.stateStore.getState().latestTelemetry;
+    // With no poll getting through, only the time that passed ends the watch on a redial
+    if (!latest || this.#redial?.effect !== "watching") return latest;
+    const settled = settleRedial(this.#redial, Date.now());
+    if (settled === this.#redial) return latest;
+    this.#redial = settled;
+    const next = { ...latest, redial: settled };
+    this.stateStore.update({ latestTelemetry: next });
+    return next;
   }
 
   getCachedNeighbors(): NeighborScanSnapshot | null {
@@ -326,7 +414,8 @@ export class CpeMonitor extends EventEmitter {
   /** A failed secondary read must invalidate the old switches everywhere.
    * Keep a newer snapshot if another request has already supplied one. */
   invalidateSettings(expected: RouterSettingsSnapshot | null): void {
-    if (this.getCachedSettings() !== expected) return;
+    const current = this.getCachedSettings();
+    if (this.#readOf(current) !== this.#readOf(expected)) return;
     this.stateStore.update({ latestSettings: null });
     this.#safeEmit("settings:invalidated", {});
   }
@@ -434,6 +523,7 @@ export class CpeMonitor extends EventEmitter {
       (snap) => {
         // Before anyone hears of the snapshot: a write it prompts (self-heal) goes by this model
         this.scheduler.noteRouterModel(snap.device.deviceName, snap.device.softwareVersion, snap.device.sensitiveRedacted ? "" : snap.device.imei);
+        this.#followRedial(snap);
         this.stateStore.update({ latestTelemetry: snap });
         this.#telemetryReadAtMs = this.#now();
         // A router without rates can still supply signal or temperature, never a made-up zero.
@@ -495,14 +585,28 @@ export class CpeMonitor extends EventEmitter {
 
   /** Coalesced router security, Wi-Fi 7 MLO, antenna, and mobile-data settings read. */
   refreshSettings(opts: RefreshOptions = {}): Promise<RouterSettingsSnapshot | null> {
+    // The writes this read comes after: all accepted by the time it is in its session (else, that it never was)
+    let after = this.#writeOrder;
+    const onSession = (): void => {
+      after = this.#writeOrder;
+    };
     return this.#coalesce(
       opts,
       () => this.#inflightSettings,
       (p) => {
         this.#inflightSettings = p;
       },
-      () => this.#backend.readSettings({ ignoreCooldown: opts.ignoreCooldown }),
+      async () => {
+        const snap = await this.#backend.readSettings({ ignoreCooldown: opts.ignoreCooldown, onSession }).catch((err: unknown) => {
+          this.#noteMissedRead("failed", after);
+          throw err;
+        });
+        if (!snap) this.#noteMissedRead("skipped", after);
+        return snap;
+      },
       async (snap) => {
+        snap.fromRead = true;
+        this.#judgeSettingWrites(snap, after);
         this.#alignObservation(snap.routerRevision, "settings");
         this.stateStore.update({ latestSettings: snap });
         // The list revision includes these switches. Retire a stale list
@@ -573,18 +677,14 @@ export class CpeMonitor extends EventEmitter {
   }
 
   /**
-   * Fold a verified access-control write (its read-back) into the cached snapshot and push it over
-   * SSE. Returns `false` when nothing is cached yet, so the caller can run a full read instead.
-   */
-  /**
-   * Fold a roaming switch the router took into the cellular settings last read, where that read
+   * Fold the roaming switch a write read back into the cellular settings last read, where that read
    * reports the switch at all: the next `GET /api/cellular` then shows it without another session.
+   * Only the switch was read, so only its time moves: the rest stays as old as it was.
    */
   patchCachedCellularRoaming(dataRoaming: boolean): void {
     const cached = this.getCachedCellular();
     if (!cached || cached.dataRoaming === null || !this.#cellular) return;
-    const nowMs = Date.now();
-    this.#cellular = { ...this.#cellular, snapshot: { ...cached, dataRoaming, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() } };
+    this.#cellular = { ...this.#cellular, snapshot: { ...cached, dataRoaming, readAtMs: { ...cached.readAtMs, dataRoaming: Date.now() } } };
   }
 
   getFirewallJournal(): FirewallJournal {
@@ -607,7 +707,12 @@ export class CpeMonitor extends EventEmitter {
     this.#safeEmit("topology", next);
   }
 
-  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory" | "firewallNotes">>): boolean {
+  /**
+   * Fold an access-control write's read-back into the cached snapshot and push it over SSE. Returns
+   * `false` when nothing is cached yet, so the caller can run a full read instead. `unread`: the write
+   * may not have been read back, so its part keeps the time of its earlier reading.
+   */
+  patchCachedAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory" | "firewallNotes">>, unread = false): boolean {
     const current = this.stateStore.getState().latestAccessControl;
     if (!current) {
       if (patch.firewallHistory && patch.firewallNotes) {
@@ -618,22 +723,116 @@ export class CpeMonitor extends EventEmitter {
     const nowMs = Date.now();
     const next: AccessControlSnapshot = { ...current, ...patch, capturedAtMs: nowMs, capturedAtIso: new Date(nowMs).toISOString() };
     if (!next.wifiUnavailable) delete next.wifiUnavailable;
+    // The parts this patch leaves alone were not read again: each keeps its own time
+    const all = current.capturedAtMs;
+    const was = current.readAtMs ?? { wifi: all, timeRules: all, firewall: all };
+    const at = (folded: boolean, earlier: number | undefined): number | undefined => (folded && !unread ? nowMs : earlier);
+    const wifi = next.wifiUnavailable ? undefined : at(patch.wifiMacFilter !== undefined, was.wifi);
+    const timeRules = at(patch.timeRules !== undefined, was.timeRules);
+    const firewall = next.firewallMacFilter ? at(patch.firewallMacFilter !== undefined, was.firewall) : undefined;
+    next.readAtMs = { ...(wifi === undefined ? {} : { wifi }), ...(timeRules === undefined ? {} : { timeRules }), ...(firewall === undefined ? {} : { firewall }) };
     this.stateStore.update({ latestAccessControl: next });
     this.#safeEmit("access-control", next);
     return true;
   }
 
   /**
-   * Fold a confirmed settings write into the cached snapshot and push it over SSE without a second
-   * CPE session. Capture timestamps keep marking the last full read; nothing is emitted when no
-   * snapshot has been read yet.
+   * Remember settings writes the router accepted, and push the cached snapshot with their records over
+   * SSE. `measured` folds in only what the write's own session read from the router: the values asked
+   * for never take the place of a reading. Capture times keep marking the last full read, and nothing
+   * is pushed while no settings have been read (the records then go with the first read).
    */
-  patchCachedSettings(patch: (current: RouterSettingsSnapshot) => Partial<RouterSettingsSnapshot>): void {
-    const current = this.stateStore.getState().latestSettings;
-    if (!current) return;
-    const next: RouterSettingsSnapshot = { ...current, ...patch(current) };
+  noteSettingWrites(notes: ReadonlyArray<SettingWriteNote>, measured: (current: RouterSettingsSnapshot) => Partial<RouterSettingsSnapshot>): SettingWrite[] {
+    const nowMs = Date.now();
+    const order = ++this.#writeOrder;
+    const writes = notes.map((note) => {
+      let write = acceptedWrite(note.setting, note.requested, note.before, nowMs);
+      if (note.observed !== undefined) write = observeSetting(write, note.observed, nowMs);
+      else if (note.mismatch) write = { ...write, state: "differs" };
+      else if (note.missedRead) write = { ...write, missedRead: note.missedRead };
+      this.#settingWrites.set(note.setting, { write, order });
+      return write;
+    });
+    const current = this.getCachedSettings();
+    if (current) this.#publishSettingWrites({ ...current, ...measured(current) });
+    return writes;
+  }
+
+  /** The read a cached snapshot comes from (itself, unless something was folded into it since). */
+  #readOf(snap: RouterSettingsSnapshot | null): RouterSettingsSnapshot | null {
+    return snap && (this.#settingsRead.get(snap) ?? snap);
+  }
+
+  #writeRecords(): SettingWrite[] {
+    return [...this.#settingWrites.values()].map(({ write }) => write);
+  }
+
+  /** The cached settings with the records as they are now, pushed over SSE. */
+  #publishSettingWrites(base: RouterSettingsSnapshot | null = this.getCachedSettings()): void {
+    const cached = this.getCachedSettings();
+    if (!base || !cached) return;
+    const next: RouterSettingsSnapshot = { ...base, writes: this.#writeRecords() };
+    this.#settingsRead.set(next, this.#readOf(cached)!);
     this.stateStore.update({ latestSettings: next });
     this.#safeEmit("settings", next);
+  }
+
+  /** Judge each write by a new settings read, but only the writes accepted before it began (`after`). */
+  #judgeSettingWrites(snap: RouterSettingsSnapshot, after: number): void {
+    for (const [setting, entry] of this.#settingWrites) {
+      if (entry.order > after) continue;
+      if (settingWriteOver(entry.write, snap.capturedAtMs)) this.#settingWrites.delete(setting);
+      else entry.write = observeSetting(entry.write, settingIn(snap, setting), snap.capturedAtMs);
+    }
+    if (this.#settingWrites.size > 0) snap.writes = this.#writeRecords();
+  }
+
+  /** A settings read brought nothing: the writes it came after stay as they were judged, and say so. */
+  #noteMissedRead(how: "failed" | "skipped", after: number): void {
+    let changed = false;
+    for (const entry of this.#settingWrites.values()) {
+      if (entry.order > after || entry.write.missedRead === how) continue;
+      entry.write = { ...entry.write, missedRead: how };
+      changed = true;
+    }
+    if (changed) this.#publishSettingWrites();
+  }
+
+  /** Someone else is logged in to the router: a write nobody has read back yet may not be the only change. */
+  #noteOtherSession(): void {
+    let changed = false;
+    for (const entry of this.#settingWrites.values()) {
+      if (entry.write.state !== "unread" || entry.write.otherSession) continue;
+      entry.write = { ...entry.write, otherSession: true };
+      changed = true;
+    }
+    if (changed) this.#publishSettingWrites();
+  }
+
+  /**
+   * A redial the router accepted: from here on the regular polls say what they see of it (nothing is
+   * read for it). The cached telemetry carries it at once, without a push: it is still the old reading.
+   */
+  noteRedial(source: RedialStatus["source"], requestedAtMs: number): RedialStatus {
+    const latest = this.stateStore.getState().latestTelemetry;
+    const before = latest && linkSampleOf(latest);
+    // The counters were cleared since that poll: the timer runs from then, not from when the connection began
+    if (before?.wan === "up" && this.#timerResetAtMs > before.atMs) before.sessionStartMs = this.#timerResetAtMs;
+    const redial = acceptedRedial(source, requestedAtMs, before);
+    this.#redial = redial;
+    if (latest) this.stateStore.update({ latestTelemetry: { ...latest, redial } });
+    return redial;
+  }
+
+  /** Add to a poll what it and those before it say of the last redial. */
+  #followRedial(snap: GlobalTelemetrySnapshot): void {
+    if (!this.#redial) return;
+    if (snap.capturedAtMs - this.#redial.requestedAtMs > REDIAL_SHOWN_MS) {
+      this.#redial = null;
+      return;
+    }
+    this.#redial = observeRedial(this.#redial, linkSampleOf(snap));
+    snap.redial = this.#redial;
   }
 
   #coalesce<T>(

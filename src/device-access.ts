@@ -1,11 +1,11 @@
 import type { LanSection } from "./lan-settings.ts";
-import { type DeviceProbeResult, experimentalEvidence, isRouterErrorCode, lanSectionsOf, lockFreqRatsOf } from "./device-profile.ts";
-import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
+import { type DeviceProbeResult, type EndpointState, experimentalEvidence, experimentalVerdicts, isRouterErrorCode, lanSectionsOf, lockFreqRatsOf } from "./device-profile.ts";
+import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, needsIndividualCheck, sectionFeature } from "./features.ts";
-import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
+import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
-export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
+export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
 
 /**
  * What FengSui may do with the router it talks to: whether it may write, and which read sections
@@ -145,6 +145,10 @@ export interface DeviceAccessSnapshot {
   reads: Record<ReadSection, ReadCapability>;
   /** Per write feature, what it is on this router (on a model nobody verified: on by default, off where its owner turned it off). */
   features: Record<WriteFeature, WriteFeatureState>;
+  /** Per read section, when this run last read it from this router (a section it has not read is left out). */
+  readAtIso?: Partial<Record<ReadSection, string>>;
+  /** Per write feature, why it is in that state: an explanation, never what the gate goes by. */
+  writeReasons?: Record<WriteFeature, WriteReason>;
   /** LTE bands an experimental band lock may use (what `net/net-mode-list` advertised); `null` on a verified model or none. */
   lteBands: number[] | null;
   /**
@@ -159,6 +163,8 @@ export interface DeviceAccessSnapshot {
 interface ProbeCapability {
   model: string;
   evidence: Partial<Record<WriteFeature, boolean>>;
+  /** The same probe in words: which of the missing signs the router itself ruled out. */
+  verdicts: Partial<Record<WriteFeature, EndpointState>>;
   lan: LanSection[];
   lteBands: number[] | null;
   lockRats: Array<"LTE" | "NR">;
@@ -242,6 +248,8 @@ export class DeviceAccess {
   get observation(): number { return this.#observation; }
   /** What the current model answered per read section (only kept for a model nobody verified). */
   #reads: ReadRecord | null = null;
+  /** When each section was last read, on any model. Only in memory: a time from an earlier run says nothing about this one. */
+  #readAt: { family: RouterFamily; model: string | null; at: Partial<Record<ReadSection, string>> } | null = null;
   /** Reads that worked before any model was known (the start-up sweep): adopted by the model identified next. */
   #pending: Partial<Record<ReadSection, ReadCapability>> = {};
 
@@ -328,7 +336,7 @@ export class DeviceAccess {
   /** What the identification probe found (start, catch-up, a console test of this router); a probe naming no model changes nothing. */
   noteProbe(probe: DeviceProbeResult | null | undefined): void {
     if (!probe) return;
-    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe), lanSectionsOf(probe, this.#family));
+    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe), lanSectionsOf(probe, this.#family), experimentalVerdicts(probe, this.#family));
     this.noteVariant(probe.identity.model, probe.identity.variant ?? null);
   }
 
@@ -360,11 +368,12 @@ export class DeviceAccess {
     evidence: Readonly<Partial<Record<WriteFeature, boolean>>>,
     lteBands: ReadonlyArray<number> | null,
     lockRats: ReadonlyArray<"LTE" | "NR"> = [],
-    lan: readonly LanSection[] = []
+    lan: readonly LanSection[] = [],
+    verdicts: Readonly<Partial<Record<WriteFeature, EndpointState>>> = {}
   ): void {
     const name = sighting(model, null)?.model;
     if (!name) return;
-    this.#capability = { model: name, lan: [...lan], evidence: { ...evidence }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats] };
+    this.#capability = { model: name, lan: [...lan], evidence: { ...evidence }, verdicts: { ...verdicts }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats] };
   }
 
   /**
@@ -408,6 +417,23 @@ export class DeviceAccess {
   }
 
   /**
+   * Why `writeState` says what it says, for whoever explains it (the console, the device report, an AI
+   * agent). It is worked out from the state and never changes it.
+   */
+  writeReason(feature: WriteFeature): WriteReason {
+    const state = this.writeState(feature);
+    const current = this.current;
+    if (!current || state === "unknown") return "unknown";
+    if (state === "verified" || state === "enabled") return "open";
+    if (state === "disabled") return "disabled";
+    if (isUnsupportedFeature(this.#family, current.model, feature)) return "unsupported";
+    if (state === "not_implemented") {
+      return isVerifiedModel(current.model) && familyCapabilities(this.#family, this.variant).writes.includes(feature) ? "not_open" : "not_implemented";
+    }
+    return this.#capability?.model === current.model && this.#capability.verdicts[feature] === "unsupported" ? "unsupported" : "insufficient";
+  }
+
+  /**
    * Whether the gate lets a write through. A write goes by its feature, with one exception: taking a
    * lock off is open to whoever may put one on. Where the band lock is off or not on this router but
    * the cell lock is open, an unlock is not refused for the band lock's sake: a lock nobody may undo
@@ -447,10 +473,11 @@ export class DeviceAccess {
   /**
    * What a model nobody verified answered for a read section: `null` when it provided it, its error
    * code (or `null` too, with `available: false`) when not. Returns `true` when that changed what is
-   * known; nothing is kept for a verified or an unidentified router.
+   * known; for a verified or an unidentified router only the time of the read is kept.
    */
-  noteRead(section: ReadSection, outcome: { available: true } | { available: false; code: string | null }): boolean {
+  noteRead(section: ReadSection, outcome: { available: true } | { available: false; code: string | null }, nowMs: number = Date.now()): boolean {
     const current = this.current;
+    if (outcome.available) this.#readAt = { family: this.#family, model: current?.model ?? null, at: { ...this.#readTimes(), [section]: new Date(nowMs).toISOString() } };
     // Before any model is known only a read that worked is kept, for the model identified next
     if (!current) {
       if (outcome.available) this.#pending[section] = { state: "available", code: null };
@@ -462,6 +489,12 @@ export class DeviceAccess {
     const before = this.#reads.reads[section];
     this.#reads.reads[section] = next;
     return before?.state !== next.state || before.code !== next.code;
+  }
+
+  /** The read times that belong to the router in use: another brand or model starts over. */
+  #readTimes(): Partial<Record<ReadSection, string>> {
+    const kept = this.#readAt;
+    return kept && kept.family === this.#family && (kept.model === null || kept.model === (this.current?.model ?? null)) ? kept.at : {};
   }
 
   readState(section: ReadSection): ReadCapability {
@@ -522,6 +555,8 @@ export class DeviceAccess {
       writes: this.writes,
       reads: Object.fromEntries(READ_SECTIONS.map((section) => [section, this.readState(section)])) as Record<ReadSection, ReadCapability>,
       features: Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, this.writeState(feature)])) as Record<WriteFeature, WriteFeatureState>,
+      writeReasons: Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, this.writeReason(feature)])) as Record<WriteFeature, WriteReason>,
+      readAtIso: { ...this.#readTimes() },
       lteBands: this.experimentalLteBands,
       lockRats: this.experimentalLockRats,
       ...(this.lanSections.length ? { lanSections: this.lanSections } : {}),

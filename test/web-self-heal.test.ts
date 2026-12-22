@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { SELF_HEAL_OFF, type SelfHealStatus } from "../src/self-heal-status.ts";
 import { interpolate } from "../web/src/core/i18n.ts";
-import { lockRollbackNote, reportsConnection, selfHealRows } from "../web/src/core/self-heal-view.ts";
+import { SETTING_END_SHOWN_MS, lockRollbackNote, reportsConnection, selfHealRows } from "../web/src/core/self-heal-view.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { type MessageKey, zhCN } from "../web/src/i18n/zh-CN.ts";
 
@@ -104,14 +104,14 @@ describe("web core: WAN self-healing in the controls drawer", () => {
   it("follows a lock window from the watch to the WAN coming back, and the redial budget", () => {
     assert.deepEqual(selfHealRows(ON, tEn, clock).map((row) => row.tone), ["ok", "ok"]);
     assert.match(selfHealRows(ON, tEn, clock)[0]?.value ?? "", /after 10 min/);
-    assert.match(lockRollbackNote(ON, tEn) ?? "", /on[\s\S]*10 minutes after locking[\s\S]*tries to undo the lock/);
+    assert.match(lockRollbackNote(ON, tEn) ?? "", /on[\s\S]*10 minutes after locking[\s\S]*tries to remove all locks\. It does not restore/);
 
     const watching: SelfHealStatus = {
       ...ON,
       lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: null, undo: "unlock" } },
     };
     const [lock] = selfHealRows(watching, tEn, clock);
-    assert.deepEqual([lock?.tone, /by 08:10, try to undo the lock/.test(lock?.value ?? "")], ["pending", true]);
+    assert.deepEqual([lock?.tone, /by 08:10, try to remove the lock/.test(lock?.value ?? "")], ["pending", true]);
     const confirming: SelfHealStatus = {
       ...ON,
       lockRollback: { afterMin: 10, watch: { lockUpdatedAtIso: "2026-11-08T08:00:00.000Z", deadlineIso: "2026-11-08T08:10:00.000Z", wanUpSinceIso: "2026-11-08T08:01:00.000Z", undo: "unlock" } },
@@ -130,5 +130,40 @@ describe("web core: WAN self-healing in the controls drawer", () => {
     // The same rows in Chinese, every placeholder filled
     for (const row of [...selfHealRows(outage, tZh, clock), ...selfHealRows(watching, tZh, clock)]) assert.doesNotMatch(row.value, /\{\w+\}/);
     assert.match(lockRollbackNote(ON, tZh) ?? "", /10 分钟/);
+  });
+
+  it("shows the watch of a changed setting and how it ended, with self-healing off too", () => {
+    const iso = (minute: number): string => `2026-11-08T08:0${minute}:00.000Z`;
+    const now = Date.parse(iso(9));
+    const watch = { kind: "network_mode", changedAtIso: iso(0), deadlineIso: iso(3), wanUpSinceIso: null, restorable: true } as const;
+    const rows = (settings: NonNullable<SelfHealStatus["settings"]>, connectionStatus = "902", nowMs = now, tr = tEn) =>
+      selfHealRows({ ...SELF_HEAL_OFF, settings }, tr, clock, { device: { connectionStatus } } as Parameters<typeof reportsConnection>[0], false, nowMs);
+    const open = rows({ watching: [watch], ended: [] });
+    assert.deepEqual(open.map((row) => row.label), ["Lock rollback", "Watch after a change", "Auto redial"]);
+    assert.deepEqual([open[1]?.tone, open[1]?.value], ["pending", "Network mode: put back if still offline at 08:03"]);
+    assert.match(rows({ watching: [{ ...watch, wanUpSinceIso: iso(1) }], ended: [] })[1]?.value ?? "", /online since 08:01/);
+    assert.match(rows({ watching: [{ ...watch, restorable: false }], ended: [] })[1]?.value ?? "", /only reported/);
+    // A router that does not say whether it is online is promised nothing
+    assert.match(rows({ watching: [watch], ended: [] }, "")[1]?.value ?? "", /does not say if it is online/);
+
+    const outcomes = ["kept", "restored", "failed", "no_previous", "no_status", "stopped"] as const;
+    const kinds = ["sim_slot", "network_mode", "operator", "apn"] as const;
+    const ended = (outcome: (typeof outcomes)[number], kind: (typeof kinds)[number] = "apn") => ({ watching: [], ended: [{ kind, changedAtIso: iso(0), endedAtIso: iso(5), outcome }] });
+    assert.deepEqual(outcomes.map((outcome) => rows(ended(outcome))[1]?.tone), ["ok", "pending", "pending", "pending", "pending", "muted"]);
+    assert.match(rows(ended("restored"))[1]?.value ?? "", /^Access point: .*sent the earlier value back/, "sent, not said to be back");
+    for (const tr of [tEn, tZh]) for (const kind of kinds) for (const outcome of outcomes) {
+      const value = rows(ended(outcome, kind), "902", now, tr)[1]?.value ?? "";
+      assert.ok(value.length > 0 && !/\{\w+\}|undefined/.test(value), `${kind} ${outcome}`);
+    }
+    // Sent back, but not read back: said apart from one that was
+    for (const [tr, said] of [[tEn, /but the router has not confirmed it/], [tZh, /还没核对到已改回/]] as const) {
+      const end = { kind: "apn", changedAtIso: iso(0), endedAtIso: iso(5), outcome: "restored" } as const;
+      const [plain, unconfirmed] = [rows({ watching: [], ended: [end] }, "902", now, tr)[1], rows({ watching: [], ended: [{ ...end, unconfirmed: true }] }, "902", now, tr)[1]];
+      assert.doesNotMatch(plain?.value ?? "", said);
+      assert.match(unconfirmed?.value ?? "", said);
+      assert.equal(unconfirmed?.tone, "pending");
+    }
+    // A day later it is no news
+    assert.equal(rows(ended("kept"), "902", Date.parse(iso(5)) + SETTING_END_SHOWN_MS).length, 2);
   });
 });

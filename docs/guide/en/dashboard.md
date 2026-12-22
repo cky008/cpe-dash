@@ -81,6 +81,8 @@ Lists neighboring cells the router detects, sorted by signal strength. The cell 
 
 ## Data usage
 
+The figures cover the whole router, not single devices.
+
 - **Real-time rates**: upload and download rate curves.
 - **Daily and monthly usage**: two gauge rings. Click "Usage caps" to set a monthly data cap; the ring changes color and triggers an alert when exceeded. The billing day follows the router's setting.
 
@@ -101,11 +103,11 @@ Where the router reports them, it also shows:
 
 Compare throughput and signal over 1, 6, 12 or 24 hours, or choose `7d`, `30d`, `1y` or a custom range. Drag the brush at the bottom to zoom in. When the selected period has router temperature readings, **Temperature** plots the average and maximum for each interval. Saving history settings refreshes the chart in connected consoles, including custom ranges. By default, FengSui keeps 5-second samples for 3 hours, minute summaries for 7 days, hourly summaries for 13 months and daily summaries for 5 years. Adjust the periods under [Settings → History](configuration.md).
 
-Open **Data analysis** below **Carrier aggregation** to explore usage, signal, devices and activity. January defaults to last year. Other months default to this year. Select a year to open its annual cards or **Save a copy** to keep the details. In December and January, a **Year in review** link appears in the header on wide screens and on the right of the analysis card on smaller screens.
+Open **Data analysis** below **Carrier aggregation** to explore usage, signal, devices and activity. January defaults to last year. Other months default to this year. Select a year to open its annual cards or **Save a copy** to keep the details. Outlined dates on the calendar have a curve but no usage. **Open the history chart** shows that part of the curve. In December and January, a **Year in review** link appears in the header on wide screens and on the right of the analysis card on smaller screens.
 
 ## Connected devices
 
-See device names, connection types, IP addresses, link speeds and DHCP leases. If the router offers firewall MAC filtering, **Block internet** applies to wired and wireless devices. For a wireless device, you can also block Wi-Fi in the confirmation. Each restriction has its own label. On routers with only a Wi-Fi list, blocking affects Wi-Fi access only. See [Manage devices and access](devices.md).
+See device names, connection types, IP addresses, link speeds and DHCP leases. A link speed is the speed of the link, not data usage. If the router offers firewall MAC filtering, **Block internet** applies to wired and wireless devices. For a wireless device, you can also block Wi-Fi in the confirmation. Each restriction has its own label. On routers with only a Wi-Fi list, blocking affects Wi-Fi access only. See [Manage devices and access](devices.md).
 
 ## Appearance
 

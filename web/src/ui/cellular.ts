@@ -1,12 +1,14 @@
-import type { ApnView, CellularSettingsSnapshot, FiveGMode, NetworkMode, OperatorChoice, SimSlotRef, UssdAnswer } from "../../../src/api-contract.ts";
+import type { ApnView, CellularSettingsSnapshot, DataLimitSetting, FiveGMode, NetworkMode, OperatorChoice, OperatorSelection, SimSlotRef, UssdAnswer } from "../../../src/api-contract.ts";
+import { sameSimSlot } from "../../../src/cellular.ts";
 import type { WriteFeature, CellularWriteFeature } from "../../../src/features.ts";
-import { FIVE_G_KEYS, type LimitUnit, MODE_KEYS, alertPercent, apnForm, apnTakesCredentials, apnUsesProfile, isPin, isUssdCode, limitBytes, limitFields, modeChoices, operatorLine, pinOffer, slotChoices } from "../core/cellular-view.ts";
+import { FIVE_G_KEYS, type LimitUnit, MODE_KEYS, type SwitchWrite, VERDICT_KEYS, type WriteVerdict, alertPercent, apnForm, apnInUse, apnTakesCredentials, apnUsesProfile, apnVerdict, forgetWritten, isPin, isUssdCode, keepReadBack, limitBytes, limitFields, limitVerdict, modeChoices, modeVerdict, operatorLine, operatorVerdict, pinOffer, roamingReading, roamingWrite, slotChoices, switchView } from "../core/cellular-view.ts";
+import { formatClock } from "../core/format.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { driverFamilyOf } from "../core/lock-form.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
 import type { CellularTextKey } from "../i18n/cellular.ts";
 import type { AppContext, ConfirmOptions } from "./context.ts";
-import { type Child, h, icon } from "./dom.ts";
+import { type Child, h, icon, isBusy } from "./dom.ts";
 import { withHelp } from "./help.ts";
 import { runBusy } from "./widgets.ts";
 
@@ -44,7 +46,19 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   let answer: UssdAnswer | null = null;
   let shown: ReadonlyArray<CellularWriteFeature> = [];
   // What is typed survives a redraw (a poll or another write redraws the section)
-  const typed = { apnMode: null as "auto" | "manual" | null, apn: "", ipType: "ipv4v6", auth: "none", limitOn: null as boolean | null, amount: "", unit: "GB" as LimitUnit, percent: "" };
+  const untyped = () => ({ apnMode: null as "auto" | "manual" | null, apn: "", ipType: "ipv4v6", auth: "none", limitRead: false, limitOn: null as boolean | null, amount: "", unit: "GB" as LimitUnit, percent: "" });
+  const typed = untyped();
+  type Switch = "airplaneSwitch" | "roaming";
+  /** The last write of each switch and what was read of it: a later reading of the router says how it stands. */
+  const written = new Map<Switch, SwitchWrite>();
+  /** The settings written since they were last read, where nothing read back says what they are now. */
+  const unread = new Set<CellularWriteFeature>();
+  /** The switches drawn, by feature, each with the line under it, and those whose write is being asked for or sent. */
+  const inputs = new Map<Switch, { input: HTMLInputElement; line: HTMLElement }>();
+  const pending = new Set<Switch>();
+  let slotButtons: Array<{ slot: SimSlotRef; pick: HTMLButtonElement }> = [];
+  /** The router these readings are of: another one starts with none. */
+  let epoch = ctx.store.state.routerEpoch;
 
   const fail = (err: unknown): void => ctx.toast(ctx.describeError(err), "error");
   /** The fields whose text is held nowhere but in the field itself. */
@@ -53,18 +67,35 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   const forget = (key: string): void => {
     for (const input of keptFields()) if (input.dataset["keep"] === key) input.value = "";
   };
-  const took = (next: CellularSettingsSnapshot | null | undefined): void => {
-    if (next) cellular = next;
-    ctx.toast(t("done"), "success");
+  /** What a write came to: the settings read after it (`null`: that read did not come) and what they say of it. */
+  interface Taken {
+    cellular?: CellularSettingsSnapshot | null;
+    /** Left out: the answer does not say (clearing the traffic counters). */
+    verdict?: WriteVerdict;
+    /** What to say instead, where reading the settings again would not show the result. */
+    text?: CellularTextKey;
+    /** The settings as known without the read after it, where the write's own session read the new value. */
+    known?: CellularSettingsSnapshot | null;
+  }
+  /** The router took a write. It is called done only where it reads back as asked; a value from before it is not shown as the one in use. */
+  const took = (feature: CellularWriteFeature, { cellular: next, verdict, known, text }: Taken): void => {
+    if (next) unread.clear();
+    if (verdict === "unread" || (verdict === "differs" && !next)) unread.add(feature);
+    else unread.delete(feature);
+    cellular = next ?? known ?? forgetWritten(cellular, feature);
+    ctx.toast(t(text ?? (verdict ? VERDICT_KEYS[verdict] : "reset_sent")), verdict === undefined ? "info" : verdict === "checked" ? "success" : "warning");
     draw();
   };
   /** One confirmed write: asked, sent once, and the section redrawn with what the router reports afterwards. */
-  const write = (feature: CellularWriteFeature, trigger: HTMLButtonElement, options: ConfirmOptions, send: () => Promise<{ cellular?: CellularSettingsSnapshot | null } | void>, undo?: () => void): void => {
+  const write = (feature: CellularWriteFeature, trigger: HTMLButtonElement, options: ConfirmOptions, send: () => Promise<Taken>, undo?: () => void): void => {
     void confirm([feature], options).then((ok) => {
       if (!ok) return undo?.();
+      const asked = epoch;
       runBusy(trigger, () =>
         send().then(
-          (res) => took(res ? res.cellular : null),
+          (res) => {
+            if (asked === epoch) took(feature, res);
+          },
           (err: unknown) => {
             undo?.();
             fail(err);
@@ -75,12 +106,16 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   };
   const read = (trigger?: HTMLButtonElement): void => {
     // The first time the daemon's last read will do; with none yet (it reads these when asked), read now
+    const of = epoch;
     const run = (): Promise<void> =>
       (asked ? ctx.api.refreshCellular() : ctx.api.cellular().then((res) => (res.cellular === null ? ctx.api.refreshCellular() : res)))
         .then((res) => {
-          cellular = res.cellular ?? cellular;
+          if (of !== epoch || !res.cellular) return;
+          cellular = res.cellular;
+          unread.clear();
         }, fail)
         .finally(() => {
+          if (of !== epoch) return;
           asked = true;
           draw();
         });
@@ -89,41 +124,97 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   };
   const modeName = (mode: NetworkMode): string => t(MODE_KEYS[mode]);
   const slotName = (slot: SimSlotRef): string => t(slot.kind === "physical" ? "slot_physical" : "slot_embedded", { index: slot.index });
-  const toggle = (checked: boolean, label: string, onChange: (next: boolean, input: HTMLInputElement) => void): HTMLElement => {
+  const toggle = (label: string, onChange: (next: boolean, input: HTMLInputElement) => void): HTMLInputElement => {
     const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch", "aria-label": label } });
-    input.checked = checked;
     input.addEventListener("change", () => onChange(input.checked, input));
     return input;
+  };
+  /** How a switch stands (`on: null`: the router has not said, drawn as neither on nor off), and what is known of its last write. */
+  const switchState = (feature: Switch): ReturnType<typeof switchView> => {
+    const telemetry = ctx.store.state.telemetry;
+    const status = telemetry?.status ?? null;
+    const polled = telemetry && { value: feature === "roaming" ? status?.roaming?.dataAllowed : status?.airplaneMode, atMs: telemetry.capturedAtMs };
+    const read = feature === "roaming" ? roamingReading(cellular) : null;
+    const last = written.get(feature) ?? null;
+    const view = switchView(last, polled, read);
+    // Once it was read as asked, a later change is somebody else's and not this write's doing
+    if (last && view.verdict === "checked") written.set(feature, { ...last, observed: last.requested });
+    return view;
+  };
+  const showSwitch = (feature: Switch, input: HTMLInputElement, line: HTMLElement): void => {
+    const { on, verdict } = switchState(feature);
+    input.checked = on === true;
+    input.indeterminate = on === null;
+    // A write that reads back as asked needs no line: the switch says it
+    const text = verdict && verdict !== "checked" ? t(VERDICT_KEYS[verdict]) : "";
+    if (line.textContent !== text) line.textContent = text;
+    line.hidden = text === "";
+    // An empty line describes nothing
+    if (text) input.setAttribute("aria-describedby", line.id);
+    else input.removeAttribute("aria-describedby");
+  };
+  const showSlot = (pick: HTMLButtonElement, current: boolean): void => {
+    pick.classList.toggle("btn-primary", current);
+    pick.classList.toggle("btn-ghost", !current);
+    pick.disabled = current;
+    pick.setAttribute("aria-pressed", String(current));
+  };
+  /** Bring the switches and the SIM slots drawn up to the latest poll, in place: a redraw would undo a choice being made in another row. */
+  const syncSwitches = (): void => {
+    for (const [feature, { input, line }] of inputs) if (!pending.has(feature)) showSwitch(feature, input, line);
+    const choices = slotChoices(cellular, ctx.store.state.telemetry?.status ?? null);
+    for (const { slot, pick } of slotButtons) {
+      const current = choices.some((choice) => choice.current && sameSimSlot(choice.slot, slot));
+      if (String(current) !== pick.getAttribute("aria-pressed") && !isBusy(pick)) showSlot(pick, current);
+    }
   };
   /**
    * A switch asks first; saying no, or the router refusing, puts it back where it was. It takes no other tap while
    * its write is asked for and sent. The label names it by id: the busy state's hidden button comes first in the row
    * and would be the label's control otherwise, so the row's text would toggle nothing.
    */
-  const switchRow = (feature: CellularWriteFeature, label: Child, name: string, on: boolean, copy: (next: boolean) => ConfirmOptions, send: (next: boolean) => Promise<unknown>): HTMLElement => {
+  const switchRow = (feature: Switch, label: Child, name: string, copy: (next: boolean) => ConfirmOptions, send: (next: boolean) => Promise<SwitchWrite>): HTMLElement => {
     const proxy = h("button", { class: "hidden", attrs: { type: "button" } });
-    const input = toggle(on, name, (next, input) => {
+    const input = toggle(name, (next, input) => {
       input.disabled = true;
+      pending.add(feature);
+      const { routerEpoch } = ctx.store.state;
       write(
         feature,
         proxy,
         copy(next),
-        () => send(next).then(() => undefined),
+        () =>
+          send(next).then((sent): Taken => {
+            if (routerEpoch !== ctx.store.state.routerEpoch) return {};
+            pending.delete(feature);
+            written.set(feature, sent);
+            return { verdict: switchState(feature).verdict ?? "differs" };
+          }),
         () => {
-          input.checked = !next;
-          input.disabled = false;
+          if (routerEpoch !== ctx.store.state.routerEpoch) return;
+          pending.delete(feature);
+          // Another row's write may have redrawn the section meanwhile: the switch now shown, not the one tapped
+          const drawn = inputs.get(feature);
+          if (drawn) drawn.input.disabled = false;
+          syncSwitches();
         }
       );
     });
     input.id = `fs-cellular-${feature}`;
+    const line = h("p", { class: "text-[0.6875rem] text-warning pb-2", attrs: { id: `${input.id}-line`, role: "status" } });
+    showSwitch(feature, input, line);
+    input.disabled = pending.has(feature);
+    inputs.set(feature, { input, line });
     return h(
-      "label",
-      { class: "flex items-center justify-between gap-3 py-2 border-b border-dashed border-base-content/10 cursor-pointer", attrs: { for: input.id }, data: { cellular: feature } },
-      h("span", { class: "text-sm font-semibold" }, label),
-      proxy,
-      input
+      "div",
+      { class: "border-b border-dashed border-base-content/10" },
+      h("label", { class: "flex items-center justify-between gap-3 py-2 cursor-pointer", attrs: { for: input.id }, data: { cellular: feature } }, h("span", { class: "text-sm font-semibold" }, label), proxy, input),
+      line
     );
   };
+
+  /** The line of a setting written since it was last read, where nothing says yet what it is now. */
+  const unreadNote = (feature: CellularWriteFeature): HTMLElement | null => (unread.has(feature) ? h("p", { class: "text-[0.6875rem] text-warning", data: { unread: feature } }, t("done_unread")) : null);
 
   const modeRow = (): HTMLElement | null => {
     const { current, options, fiveG } = modeChoices(cellular);
@@ -157,20 +248,26 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
       // The 5G mode is sent only where it changes: that part was never checked on a real router, whatever the mode's state
       const fiveGMode = fiveGSelect && mode === "auto" && fiveGSelect.value !== fiveGNow ? (fiveGSelect.value as FiveGMode) : undefined;
       const body = [t("mode_body", { mode: modeName(mode) }), ...(fiveGMode ? [t("fiveg_body", { mode: fiveGName(fiveGMode) }), t("fiveg_unverified")] : []), rollback()];
-      write("networkMode", apply, { title: t("mode_title"), body, confirmLabel: t("mode_apply"), tone: "warning" }, () => ctx.api.networkMode(mode, fiveGMode));
+      write("networkMode", apply, { title: t("mode_title"), body, confirmLabel: t("mode_apply"), tone: "warning" }, () =>
+        ctx.api.networkMode(mode, fiveGMode).then((res) => ({ cellular: res.cellular, verdict: modeVerdict({ mode, fiveGMode }, res.readback, res.cellular), ...(res.readback === "match" ? { known: keepReadBack(cellular, { mode }) } : {}) }))
+      );
     });
-    const now = [current ? t("mode_now", { mode: modeName(current) }) : t("mode_unknown"), ...(fiveG?.current ? [t("fiveg_now", { mode: fiveGName(fiveG.current) })] : fiveG?.kept ? [t("fiveg_kept", { mode: fiveGName(fiveG.kept) })] : [])].join(" · ");
-    return row(withHelp(ctx, t("mode"), "network-mode"), note(now), h("div", { class: "flex flex-wrap gap-2", data: { cellular: "networkMode" } }, select, fiveGSelect, apply));
+    const now = [current ? t("mode_now", { mode: modeName(current) }) : t(unread.has("networkMode") ? "mode_unread" : "mode_unknown"), ...(fiveG?.current ? [t("fiveg_now", { mode: fiveGName(fiveG.current) })] : fiveG?.kept ? [t("fiveg_kept", { mode: fiveGName(fiveG.kept) })] : [])].join(" · ");
+    return row(withHelp(ctx, t("mode"), "network-mode"), note(now), unreadNote("networkMode"), h("div", { class: "flex flex-wrap gap-2", data: { cellular: "networkMode" } }, select, fiveGSelect, apply));
   };
 
+  const sendOperator = (operator: OperatorSelection): Promise<Taken> =>
+    ctx.api.operator(operator).then((res) => ({ cellular: res.cellular, verdict: operatorVerdict(operator, res.readback, res.cellular), ...(res.readback === "match" ? { known: keepReadBack(cellular, { operator }) } : {}) }));
   const operatorRow = (): HTMLElement => {
     const selection = cellular?.operator?.selection ?? null;
     const search = button(t("operator_scan"));
     search.addEventListener("click", () => {
       void confirm(["operatorSelect"], { title: t("operator_scan_title"), body: [t("operator_scan_body")], confirmLabel: t("operator_scan"), tone: "warning" }).then((ok) => {
         if (!ok) return;
+        const of = epoch;
         runBusy(search, () =>
           ctx.api.operatorScan().then((res) => {
+            if (of !== epoch) return;
             scan = res.operators;
             draw();
           }, fail)
@@ -178,13 +275,13 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
       });
     });
     const auto = button(t("operator_use_auto"));
-    auto.addEventListener("click", () => write("operatorSelect", auto, { title: t("operator_auto_title"), body: [t("operator_auto_body")], confirmLabel: t("operator_use_auto") }, () => ctx.api.operator({ mode: "auto" })));
+    auto.addEventListener("click", () => write("operatorSelect", auto, { title: t("operator_auto_title"), body: [t("operator_auto_body")], confirmLabel: t("operator_use_auto") }, () => sendOperator({ mode: "auto" })));
     const found = (scan ?? []).map((operator) => {
       const line = operatorLine(operator);
       const use = button(t(line.selectable ? "operator_use" : "operator_forbidden"));
       use.disabled = !line.selectable;
       use.addEventListener("click", () =>
-        write("operatorSelect", use, { title: t("operator_select_title"), body: [t("operator_select_body", { name: line.name }), rollback()], confirmLabel: t("operator_use"), tone: "warning" }, () => ctx.api.operator({ mode: "manual", plmn: operator.plmn, rat: operator.rat }))
+        write("operatorSelect", use, { title: t("operator_select_title"), body: [t("operator_select_body", { name: line.name }), rollback()], confirmLabel: t("operator_use"), tone: "warning" }, () => sendOperator({ mode: "manual", plmn: operator.plmn, rat: operator.rat }))
       );
       return h(
         "div",
@@ -196,6 +293,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     return row(
       withHelp(ctx, t("operator"), "operator-select"),
       selection ? note(t(selection === "manual" ? "operator_manual" : "operator_auto")) : null,
+      unreadNote("operatorSelect"),
       h("div", { class: "flex flex-wrap gap-2", data: { cellular: "operatorSelect" } }, search, auto),
       scan ? (found.length > 0 ? h("div", { class: "space-y-1.5" }, ...found) : note(t("operator_none"))) : null
     );
@@ -210,10 +308,13 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
         "div",
         { class: "flex flex-wrap gap-2", data: { cellular: "simSlot" } },
         ...slots.map(({ slot, current }) => {
-          const pick = button(slotName(slot), current ? "btn-primary" : "btn-ghost");
-          pick.disabled = current;
-          pick.setAttribute("aria-pressed", String(current));
-          pick.addEventListener("click", () => write("simSlot", pick, { title: t("slot_title"), body: [t("slot_body", { slot: slotName(slot) }), rollback()], confirmLabel: slotName(slot), tone: "warning" }, () => ctx.api.simSlot(slot)));
+          const pick = button(slotName(slot));
+          showSlot(pick, current);
+          slotButtons.push({ slot, pick });
+          pick.addEventListener("click", () => write("simSlot", pick, { title: t("slot_title"), body: [t("slot_body", { slot: slotName(slot) }), rollback()], confirmLabel: slotName(slot), tone: "warning" }, () =>
+            // The slot in use comes with the poll, not with the settings: the next one says
+            ctx.api.simSlot(slot).then((res) => ({ cellular: res.cellular, verdict: "unread", text: "slot_sent" }))
+          ));
           return pick;
         })
       )
@@ -289,33 +390,38 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     const credentials = apnTakesCredentials(family);
     const apply = button(t("apn_apply"), "btn-warning");
     apply.addEventListener("click", () => {
-      if (mode === "auto") return write("apn", apply, { title: t("apn_title"), body: [t("apn_body_auto"), rollback()], confirmLabel: t("apn_apply"), tone: "warning" }, () => ctx.api.apn({ mode: "auto" }));
+      if (mode === "auto") return write("apn", apply, { title: t("apn_title"), body: [t("apn_body_auto"), rollback()], confirmLabel: t("apn_apply"), tone: "warning" }, () => ctx.api.apn({ mode: "auto" }).then((res) => ({ cellular: res.cellular, verdict: apnVerdict({ mode: "auto" }, res.cellular) })));
       const fields = { apn: name.value.trim(), auth: (credentials ? auth.value : "none") as "none" | "pap" | "chap", username: credentials ? user.value : "", password: credentials ? password.value : "" };
       const verdict = apnForm(fields);
       if (verdict !== "ok") return ctx.toast(t(verdict === "apn" ? "apn_invalid" : "apn_credentials_invalid"), "warning");
       write("apn", apply, { title: t("apn_title"), body: [t("apn_body_manual"), ...(apnUsesProfile(family) ? [t("apn_profile")] : []), rollback()], confirmLabel: t("apn_apply"), tone: "warning" }, () =>
         ctx.api.apn({ mode: "manual", ...fields, ipType: ipType.value as "ipv4" | "ipv6" | "ipv4v6" }).then((res) => {
           forget("apn-password");
-          return res;
+          return { cellular: res.cellular, verdict: apnVerdict({ mode: "manual", apn: fields.apn }, res.cellular) };
         })
       );
     });
+    // Nothing said where the router does not say: "chosen by the router" is something it reports
+    const inUse = apnInUse(view);
     return row(
       withHelp(ctx, t("apn"), "apn"),
-      view ? note(view.mode === "manual" && view.apn ? t("apn_now_manual", { apn: view.apn }) : t("apn_now_auto")) : null,
+      inUse ? note(inUse.kind === "auto" ? t("apn_now_auto") : t("apn_now_manual", { apn: inUse.kind === "named" ? inUse.apn : t("apn_manual") })) : null,
+      unreadNote("apn"),
       h("div", { class: "space-y-2", data: { cellular: "apn" } }, modes, ...(mode === "manual" ? [name, h("div", { class: "flex gap-2" }, ipType, ...(credentials ? [auth] : [])), ...(credentials ? [h("div", { class: "flex gap-2" }, user, password)] : [])] : []), h("div", { class: "flex justify-end" }, apply))
     );
   };
 
   const limitRow = (): HTMLElement => {
     const current = cellular?.dataLimit ?? null;
-    if (typed.limitOn === null && current) {
+    if (typed.limitOn === null && !typed.limitRead && current) {
       const fields = limitFields(current.bytes);
-      Object.assign(typed, { limitOn: current.enabled === true, amount: fields.amount, unit: fields.unit, percent: current.alertPercent === null ? "" : String(current.alertPercent) });
+      Object.assign(typed, { limitRead: true, limitOn: current.enabled, amount: fields.amount, unit: fields.unit, percent: current.alertPercent === null ? "" : String(current.alertPercent) });
     }
     // A tick, not a switch: unlike airplane mode and roaming beside it, nothing changes until Save
     const on = h("input", { class: "checkbox checkbox-sm checkbox-primary", attrs: { type: "checkbox", "aria-label": t("limit") } });
     on.checked = typed.limitOn === true;
+    // The router has not said whether its limit is on: neither ticked nor clear
+    on.indeterminate = typed.limitOn === null;
     on.addEventListener("change", () => (typed.limitOn = on.checked));
     on.setAttribute("role", "switch");
     const amount = field({ type: "text", inputmode: "decimal", placeholder: "20", "aria-label": t("limit_size") }, typed.amount);
@@ -332,29 +438,34 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     const percent = field({ type: "text", inputmode: "numeric", placeholder: t("limit_alert"), "aria-label": t("limit_alert") }, typed.percent);
     percent.addEventListener("input", () => (typed.percent = percent.value));
     const save = button(t("limit_apply"), "btn-warning");
+    const send = (limit: DataLimitSetting): Promise<Taken> =>
+      ctx.api.dataLimit(limit.enabled ? { enabled: true, bytes: limit.bytes, alertPercent: limit.alertPercent } : { enabled: false }).then((res) => ({ cellular: res.cellular, verdict: limitVerdict(limit, res.cellular) }));
     save.addEventListener("click", () => {
-      if (!on.checked) return write("dataLimit", save, { title: t("limit_title"), body: [t("limit_body_off")], confirmLabel: t("limit_apply") }, () => ctx.api.dataLimit({ enabled: false }));
+      if (!on.checked) return write("dataLimit", save, { title: t("limit_title"), body: [t("limit_body_off")], confirmLabel: t("limit_apply") }, () => send({ enabled: false, bytes: null, alertPercent: null }));
       const bytes = limitBytes(amount.value, unit.value as LimitUnit);
       const share = alertPercent(percent.value);
       if (bytes === null) return ctx.toast(t("limit_invalid"), "warning");
       if (share === undefined) return ctx.toast(t("limit_alert_invalid"), "warning");
-      write("dataLimit", save, { title: t("limit_title"), body: [t("limit_body_on", { size: `${amount.value.trim()} ${unit.value}` })], confirmLabel: t("limit_apply") }, () => ctx.api.dataLimit({ enabled: true, bytes, alertPercent: share }));
+      write("dataLimit", save, { title: t("limit_title"), body: [t("limit_body_on", { size: `${amount.value.trim()} ${unit.value}` })], confirmLabel: t("limit_apply") }, () => send({ enabled: true, bytes, alertPercent: share }));
     });
-    return row(withHelp(ctx, t("limit"), "data-limit"), h("div", { class: "flex items-center gap-2", data: { cellular: "dataLimit" } }, on, amount, unit, percent, save), note(t("limit_on_save")));
+    return row(withHelp(ctx, t("limit"), "data-limit"), h("div", { class: "flex items-center gap-2", data: { cellular: "dataLimit" } }, on, amount, unit, percent, save), unreadNote("dataLimit"), note(t("limit_on_save")));
   };
 
   const ussdRow = (): HTMLElement => {
     const code = field({ type: "text", inputmode: "tel", maxlength: "40", placeholder: t("ussd_placeholder"), "aria-label": t("ussd"), "data-keep": "ussd" });
     const waiting = answer?.awaitsReply === true;
     const send = button(t(waiting ? "ussd_reply" : "ussd_send"), "btn-warning");
-    const ask = (body: Parameters<AppContext["api"]["ussd"]>[0], trigger: HTMLButtonElement): void =>
+    const ask = (body: Parameters<AppContext["api"]["ussd"]>[0], trigger: HTMLButtonElement): void => {
+      const of = epoch;
       runBusy(trigger, () =>
         ctx.api.ussd(body).then((res) => {
+          if (of !== epoch) return;
           answer = res.ussd;
           forget("ussd");
           draw();
         }, fail)
       );
+    };
     send.addEventListener("click", () => {
       const value = code.value.trim();
       if (!isUssdCode(value)) return ctx.toast(t("ussd_invalid"), "warning");
@@ -371,15 +482,17 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   };
 
   const draw = (): void => {
-    const status = ctx.store.state.telemetry?.status ?? null;
+    inputs.clear();
+    slotButtons = [];
     const has = (feature: CellularWriteFeature): boolean => shown.includes(feature);
     const refresh = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: "read-cellular" } }, icon("refresh"), t("read"));
     refresh.addEventListener("click", () => read(refresh));
     const reset = button(t("reset"));
-    reset.addEventListener("click", () => write("trafficReset", reset, { title: t("reset_title"), body: [t("reset_body")], confirmLabel: t("reset"), tone: "warning" }, () => ctx.api.trafficReset().then(() => undefined)));
+    reset.addEventListener("click", () => write("trafficReset", reset, { title: t("reset_title"), body: [t("reset_body")], confirmLabel: t("reset"), tone: "warning" }, () => ctx.api.trafficReset().then(() => ({}))));
     const rows: Array<HTMLElement | null> = [
       h("h4", { class: "fs-card-title text-[0.9rem] flex items-center gap-2" }, t("title"), h("span", { class: "ml-auto" }, refresh)),
       !asked ? note(t("loading")) : cellular === null && shown.some((f) => f === "networkMode" || f === "simSlot") ? note(t("unread")) : null,
+      cellular ? note(t("read_at", { time: formatClock(cellular.capturedAtMs, new Date(cellular.capturedAtMs).toDateString() !== new Date().toDateString()) })) : null,
       ...[
         has("networkMode") ? modeRow() : null,
         has("operatorSelect") ? operatorRow() : null,
@@ -390,10 +503,10 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
               "airplaneSwitch",
               withHelp(ctx, t("airplane"), "airplane-mode"),
               t("airplane"),
-              status?.airplaneMode === true,
               // Nothing but the local network turns it off again: a word is typed first
               (next) => (next ? { title: t("airplane_on_title"), body: [t("airplane_on_body"), t("airplane_on_remote"), ctx.t("common.type_to_confirm", { word: t("airplane_word") })], confirmLabel: t("airplane_on_action"), tone: "error", typeToConfirm: t("airplane_word") } : { title: t("airplane_off_title"), body: [t("airplane_off_body")], confirmLabel: t("airplane_off_action") }),
-              (next) => ctx.api.airplaneMode(next)
+              // The answer only repeats what was asked: the next poll that carries the switch says how it stands
+              (next) => ctx.api.airplaneMode(next).then(() => ({ requested: next, observed: null, atMs: ctx.store.state.telemetry?.capturedAtMs ?? 0 }))
             )
           : null,
         has("roaming")
@@ -401,9 +514,8 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
               "roaming",
               withHelp(ctx, t("roaming"), "roaming"),
               t("roaming"),
-              (status?.roaming?.dataAllowed ?? cellular?.dataRoaming) === true,
               (next) => (next ? { title: t("roaming_on_title"), body: [t("roaming_on_body")], confirmLabel: t("roaming_on_action"), tone: "warning" } : { title: t("roaming_off_title"), body: [t("roaming_off_body")], confirmLabel: t("roaming_off_action"), tone: "warning" }),
-              (next) => ctx.api.roaming(next)
+              (next) => ctx.api.roaming(next).then((res) => roamingWrite(res.write))
             )
           : null,
         has("apn") ? apnRow() : null,
@@ -423,8 +535,25 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
   /** What the section was last drawn for: the settings shown, in which language. */
   let drawnFor = "";
   let reading = false;
+  /** Another router: nothing read from the earlier one, or typed for it, is this one's. */
+  const startOver = (): void => {
+    epoch = ctx.store.state.routerEpoch;
+    cellular = null;
+    asked = false;
+    reading = false;
+    scan = null;
+    answer = null;
+    drawnFor = "";
+    written.clear();
+    unread.clear();
+    pending.clear();
+    Object.assign(typed, untyped());
+    host.replaceChildren();
+  };
+  ctx.store.subscribe("telemetry", syncSwitches);
   return {
     render: (open) => {
+      if (epoch !== ctx.store.state.routerEpoch) startOver();
       // The drawer redraws on every poll that touches the locks. Drawing this section again then would
       // empty a PIN or a USSD code being typed, so it is drawn again only for other settings or another language
       const key = `${ctx.tr.locale}|${open.join(",")}`;

@@ -37,6 +37,9 @@ COPY package.json ./
 COPY LICENSE THIRD_PARTY_NOTICES.md ./
 COPY --from=build /src/dist ./dist
 COPY locales ./locales
+# Which build this is, for GET /api/health (src/version.ts): --build-arg BUILD_COMMIT=<commit>; without it, "unknown"
+ARG BUILD_COMMIT=""
+RUN printf '{"commit":"%s","builtAtIso":"%s"}\n' "$BUILD_COMMIT" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > build.json
 # The data directory holds only AES-256-GCM encrypted files written 0600; keep the directory private too
 RUN mkdir -p /app/data && chown node:node /app/data && chmod 0700 /app/data
 USER node

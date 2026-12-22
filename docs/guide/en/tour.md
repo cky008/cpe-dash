@@ -40,7 +40,7 @@ Select Restore and leave the Wi-Fi box clear. Check which list will change in th
 
 ### Check what is still blocked
 
-Only the Wi-Fi badge remains. To let the TV rejoin, restore Wi-Fi separately in Access control. Some changes take effect when the device reconnects.
+Only the Wi-Fi badge remains. To let the TV rejoin, restore Wi-Fi separately in Access control. The device then usually reconnects by itself. That can take a few minutes, and it may join a different Mesh node.
 
 ![The remaining Wi-Fi badge on the TV](../../screenshots/tour-en-wifi.webp)
 
@@ -86,7 +86,7 @@ Select the pencil next to the mesh node. Enter “Study mesh node”, check the 
 
 ### Find the renamed node
 
-When supported, FengSui saves the nickname on the router. The device may move in the list. Access control uses the new name too.
+This demo router supports renaming, so FengSui saves the nickname on it. Otherwise the nickname stays in FengSui. The device may move in the list. Access control uses the new name too.
 
 ![The renamed node in Connected devices](../../screenshots/tour-en-renamed.webp)
 
@@ -98,7 +98,7 @@ Select the pencil again. When the original name is available and differs from th
 
 ### See where the name is saved
 
-Select Back to the H168-383 at the top of the demo and use the pencil again. Here FengSui saves nicknames locally. After reconnection, compare conflicting names before choosing one. After a timeout, refresh to check what was saved.
+Select Back to the H168-383 at the top of the demo and use the pencil again. Changing names on the router is not open on the H168-383 yet, so the nickname appears only in FengSui. Remove FengSui nickname later deletes just this local name and leaves the router unchanged. After reconnection, compare conflicting names before choosing one. After a timeout, refresh to check what was saved.
 
 ![A notice that FengSui will store the nickname](../../screenshots/tour-en-local.webp)
 
@@ -118,7 +118,7 @@ Open the LAN and security panel on the devices card. Start with the DHCP pool an
 
 ### Check an IP reservation
 
-Open the reservation action on the device row. Check existing reservations, the device, its current address and the subnet. Check for conflicts before changing an address. The device may need a new lease.
+Open the reservation action on the device row. Check existing reservations, the device, its current address and the subnet. Check for conflicts before changing an address. After saving, the address may change only once the device renews its lease or reconnects.
 
 ![Device and address fields for a reservation](../../screenshots/tour-en-reservation.webp)
 
@@ -138,7 +138,7 @@ Open History in Settings. Compare estimated storage use and choose retention per
 
 ### Set your privacy preference
 
-Open the palette in the header. Choose whether to mask details or show everything on opening the console. The eye button changes the current view, including analytics. Check device names and cell details before sharing screenshots.
+Open the palette in the header. Choose whether to mask details or show everything on opening the console. The eye button changes the current view, including analytics. Names in the device list are not masked. Check device names and cell details before sharing screenshots.
 
 ![Privacy choices in the appearance panel](../../screenshots/tour-en-privacy.webp)
 
@@ -240,7 +240,7 @@ Check the timestamp while viewing a copy. Choose the latest data action to retur
 
 ### Check the date range first
 
-Select Data analysis in the console. Check the year and dates before comparing usage, device count and WAN uptime. Gaps indicate periods without observations.
+Select Data analysis in the console. Check the year and dates before comparing usage, device count and WAN uptime. Gaps indicate periods without observations. They are not zeros.
 
 ![The analytics overview in the dark console](../../screenshots/tour-en-overview.webp)
 
@@ -258,7 +258,7 @@ Switch to Usage. Download and upload rates are measured separately. Find the sam
 
 ### Pick a date on the calendar
 
-Select a recorded day to open its hourly chart below. You can also choose a month to start with its busiest day.
+Select a recorded day to open its hourly chart below. You can also choose a month to start with its busiest day. Outlined dates have a curve but no usage.
 
 ![A date selected in the usage calendar](../../screenshots/tour-en-days.webp)
 

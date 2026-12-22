@@ -22,7 +22,7 @@ order: 10
 | `SMS_STORAGE_HIGH` / `SMS_STORAGE_FULL` | 路由器的短信存储快满或已满 |
 | `DATA_THRESHOLD` | 本月流量超过你设的阈值 |
 | `LOCK_ROLLED_BACK` 等 | 自愈解锁或重拨了（见[锁频与锁小区](locking.md)） |
-| `SETTING_ROLLED_BACK` | 改了网络制式、手动选网、SIM 卡槽或接入点之后断网 3 分钟，烽燧已把这一项改回原来的值（见[蜂窝设置](router-switches.md#蜂窝设置)） |
+| `SETTING_ROLLED_BACK` | 改了网络制式、手动选网、SIM 卡槽或接入点之后断网 3 分钟，烽燧已把这一项改回原来的值。也可能只是提交了改回，还没核对到，告警里会写明（见[蜂窝设置](router-switches.md#蜂窝设置)） |
 | `SETTING_ROLLBACK_FAILED` | 上面这次改回没有成功，需要你自己到控制抽屉或路由器的管理页改回去 |
 | `SETTING_NOT_ROLLED_BACK` | 改完之后断网 3 分钟，但原来的值当时没读到，烽燧什么都没改 |
 | `ROLLBACK_WATCH_ENDED` | 烽燧还在看守之前那台路由器上的一次锁定或设置改动，连接就换成了另一台。这项改动不会再自动改回：它要是让之前那台断了网，请在那台路由器上改回 |

@@ -4,38 +4,86 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
-### Added
+### Highlights
+- **Look back on your year** Open **Data analysis** for monthly and hourly usage, heatmaps, speed, signal and time online by device, then flip through the illustrated **Year in review**. Save a copy to keep the details after history expires.
+- **Keep more than a week of history** Hourly records now stay for 13 months and daily ones for 5 years by default. Pick shorter or longer periods, and what to record, in **Settings → History**.
+- **More control over the devices at home** Pause a device or set a bedtime in **Access schedules**. On HiLink routers that offer them, you can also block a wired or wireless device from the internet, reserve IP addresses, filter IPs and domains and manage port forwarding. These HiLink writes are not open on the H168-383 yet.
+- **"Submitted" is no longer shown as "done"** A router can accept a change and never apply it. FengSui now shows the value it read back, says when a change is still unchecked and lets you read it again.
+- **Know what a lock or network change puts at risk** During a lock watch, FengSui can check from its host whether the internet still works. The controls drawer shows the watch after a network change, and on the H168-383 the lock dialogs say which settings cannot be put back.
 
-- Choose **Mask details** or **Show all** in **Appearance** for this browser. The header eye button changes visibility temporarily, including in data analysis.
-- Edit nicknames in **Connected devices**. FengSui saves them on the router when supported and keeps encrypted local nicknames otherwise. After reconnecting, you can choose which name to keep if they differ. A failed or unverified write never silently overwrites your choice.
-- During a band or cell lock watch, FengSui now checks internet reachability from the host when WAN status is missing or down. The HTTPS checks are on by default. Turn off **Check internet after locking** in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false` on hosts with another network path.
-- Set a bedtime, pause a device or grant access temporarily in **Access schedules**. Native time rules take priority. For other schedules FengSui needs an active device list and a running daemon. Review changes and restore or forget a saved schedule from the console.
-- Open **Data analysis** below **Carrier aggregation** all year for monthly and hourly usage, daily and weekly heatmaps, speed and signal readings, and online time by device. January opens on the previous year. Other months open on the current year. Choose a year to see its illustrated cards and the same data in detail. The dashboard also links to the cards in December and January.
-- Save separate encrypted copies of a year’s analysis on demand. Each copy keeps the readings available at the time, even after history expires.
-- Choose how long to keep each level in **Settings → History**. Adjust recording by category, see estimated disk use and review how many records a shorter window or erasure would affect before confirming.
-- Keep observed traffic by hour and day, radio and uptime statistics, connection changes, encrypted device and cell records and local activity counts. FengSui uses existing polls and leaves gaps where a router provides no readings.
-- Edit IP block and allow lists under **Connected devices → LAN & security**. The editor checks for changes made while it was open and protects the host and the requesting device when identified. Support for IPv6 and ranges depends on the router.
-- Manage domain lists in **LAN & security**. A list can target individual devices when the router supports it. Confirming switches the list without turning on the firewall.
-- Manage port forwarding on supported HiLink routers. Check reserved ports, see a private WAN warning and review the source and destination before enabling a rule.
-- See UPnP port mappings beside the switch on routers that offer them. FengSui reads the list only when you open it.
-- Edit SIP ALG on compatible HiLink routers after checking the uplink, with a separate confirmation and read-back.
-- Read recent router logs on demand on supported HiLink models. Privacy mode hides whole lines and FengSui does not store them.
-- View up to a year of signal, speed and temperature in the dashboard. Select exact dates for longer ranges. The API and MCP also accept 7d, 30d and 1y and still return at most 1,440 points.
-- On supported HiLink routers, reserve the current or another available IPv4 address for a connected device, change it before renewal and view the DHCP pool, lease and DNS. The H168-383 still needs an attended check.
-- On HiLink routers that report the feature, use **Block internet** to manage wired and wireless devices. The firewall list keeps LAN access available. For a wireless device you can also block Wi-Fi in the same confirmation. Each list keeps its own mode. Separate labels show which restrictions apply. Switches, local encrypted labels and history, and separate REST and MCP controls are included. Try it on the fictional HiLink Lab demo. H168-383 support awaits an attended check.
+### Added
+- **Data analysis, all year round.** Open it below **Carrier aggregation** for monthly and hourly usage, daily and weekly heatmaps, speed and signal readings and online time by device. January opens on the previous year, other months on the current one. Any listed year also opens as illustrated cards. The dashboard links to **Year in review** in December and January.
+- **Save a copy of a year's analysis.** Each encrypted copy keeps the readings available at the time, even after history expires. Agents and scripts can read copies through `GET /api/year-reports` and `get_year_report`; only the console can save or delete them.
+- **Days from before the upgrade appear in the yearly analysis.** Earlier versions kept only a curve of speed, signal and temperature. Those days now show their averages and peaks, say why usage is missing and link to the history chart. FengSui does not work usage out from speeds or fill gaps with zero.
+- **Choose how long to keep history in Settings → History.** Each level of detail has its own period and each category its own switch. The page estimates disk use and shows how many records a shorter period or an erasure would remove before you confirm.
+- **History now covers more than curves.** FengSui keeps traffic by hour and day, radio and uptime statistics, connection changes, encrypted device and cell records and local activity counts. It takes them from its existing polls and leaves gaps where the router reports nothing.
+- **See up to a year of signal, speed and temperature on the dashboard.** Select exact dates for longer ranges. The API and MCP also accept `7d`, `30d` and `1y` and still return at most 1,440 points.
+- **Block wired and wireless devices from the internet with Block internet.** This works on HiLink routers that report a firewall MAC filter. The device can still reach your home network. For a wireless device you can block Wi-Fi in the same confirmation, and labels show which restrictions apply. REST and MCP have separate controls. You can try it on the fictional HiLink Lab router in the demo.
+- **Pause a device, grant access for a while or set a bedtime in Access schedules.** The router's own time rules are used where they fit. For other schedules FengSui changes the list and restores it, so it needs an active list and has to keep running. When a schedule ends, the open dialog says whether the list was read back as restored.
+- **Give devices nicknames in Connected devices.** FengSui writes the name to the router where that is open and otherwise keeps it encrypted on its own side, and says which. If the two names differ, you choose which to keep. A failed or unconfirmed write is never quietly replaced with a local name. **Remove FengSui nickname** leaves the name on the router alone.
+- **Reserve an IP address for a device on supported HiLink routers.** Keep the current IPv4 address or pick another free one. **LAN & security** also shows the DHCP pool, lease time and DNS. If the device list still has a different address, both are shown. After you remove a reservation, the device may keep its address even after reconnecting.
+- **Edit IP and domain filters in LAN & security.** Each has a block list and an allow list. Domain rules can target individual devices when the router supports it. FengSui checks for edits made elsewhere and protects its host and the requesting device in IP lists when it can identify them. Saving does not turn on the firewall or the filter.
+- **Manage port forwarding on supported HiLink routers.** FengSui checks reserved ports and UPnP conflicts and warns about a private WAN address. New rules default to disabled.
+- **Filter and forwarding confirmations say what each rule does once saved.** They mark added, changed and unchanged rules and say when enabled rules take effect right away. They warn that removing an allow list rule can cut traffic at once and that a forward with no source limit is open to any internet address.
+- **See the ports devices opened through UPnP.** The list is read-only and FengSui reads it only when you open it. If UPnP is on but FengSui does not offer the list for that router, the controls drawer says so.
+- **Change SIP ALG on compatible HiLink routers.** FengSui checks the uplink first, asks for a separate confirmation and reads the switch and port back. Make a test call afterwards.
+- **Read recent router logs on supported HiLink models.** FengSui reads them only when you ask and does not store them. Privacy mode hides whole lines.
+- **FengSui checks from its host whether the internet still works after a lock.** During a band or cell lock watch, it sends HTTPS checks to Cloudflare, Apple and Google if the router reports no WAN status or an outage. Any reply holds off the rollback. The checks are on by default. Turn off **Check internet after locking** in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false` if the host has another way online.
+- **The controls drawer shows the watch after a SIM slot, network mode, operator or access point change.** It says until when FengSui watches, whether it has an earlier value to put back and how the watch ended. It appears with self-healing off too.
+- **Lock dialogs on the H168-383 say what a lock changes and what cannot be put back.** Unlocking everything returns to automatic selection. It does not restore the settings from before the lock.
+- **Choose Mask details or Show all for this browser in Appearance.** The eye button in the header changes visibility for the moment, including in data analysis.
+- **See which build is running.** **Settings → Device**, device reports, `GET /api/health` and the MCP session status show the commit and build time. An image you build yourself shows the commit as unknown unless you pass `BUILD_COMMIT`.
 
 ### Changed
-
-- The console and online demo gzip limits are now 286 KiB and 612 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
-- History now uses encrypted time ranges. A save replaces only changed parts. Back up before upgrading. Backup, restore, doctor and rekey include the indexed parts.
-- **The Wi-Fi list now only offers Wi-Fi devices.** "Choose from connected devices" in Access control lists wireless devices only (Wi-Fi 7 multi-link devices included). A typed MAC that belongs to a known wired device is not added; the panel says the Wi-Fi list cannot keep it out and where its internet can be cut instead. A wired device already on the list is marked "Wired: this list has no effect on it".
-- **Devices on a Mesh node's Wi-Fi are marked.** The H168-383 reports a device on the Wi-Fi of a Mesh node behind one of its LAN ports. FengSui still lists it as a Wi-Fi device, marks it "via a Mesh node", and its Block confirmation says that whether the router's Wi-Fi list reaches it has not been checked yet.
-- On routers with just the Wi-Fi list, a wired device's action cell now says "Wired: the Wi-Fi list can't block it" instead of showing a dash.
-- The firewall switch "MAC filter" is now called **Firewall MAC filter**. It controls internet access for wired and wireless devices. Open **Access control** to edit the list where supported.
-- MCP device access tools now reject requests that supply both a MAC and an IPv4 address. Provide one identifier. An IPv4 address must belong to a single online device at lookup and still match before writing.
+- The console and online demo gzip limits are now 304 KiB and 640 KiB. Both include code loaded on demand. The demo runs the same history validation and rollback logic as the daemon.
+- **History is stored in encrypted parts.** `timeseries.json` is now an index (format 2) with `timeseries.json.part-*` files beside it, and a save rewrites only the parts that changed. Backup, restore, doctor and rekey include them. If you copy the data by hand, stop FengSui and copy the whole directory.
+- **`HISTORY_RETENTION_HOURS` now only sets the first retention of the minute records.** Once FengSui has saved its history settings, **Settings → History** decides.
+- **Redial reports what happened to the connection.** The controls drawer separates the router accepting the command, the connection dropping and its return. If nothing is seen within 120 seconds, it says the effect is unconfirmed.
+- **Cellular changes say whether the router reports the new value.** You see whether it matches, differs or could not be read, and no green success message appears without a reading. On the H168-383, a value that differs also raises an alert.
+- **Notifications and the audit log say a change was sent.** The router's answer alone does not prove that the change took effect. Telegram uses the same wording for airplane mode.
+- **REST and MCP write answers include what was read back.** Redial, mobile data, Wi-Fi 7, antenna, network mode, operator and data roaming have new fields for this. The MCP tools tell agents not to call an unconfirmed change done or send it again on their own.
+- **Settings → Device explains why a write is unavailable.** It separates writes not open on this model yet, not supported by the router, not built, turned off by you and not decided because too little was read. Device reports carry the same reasons and the time each part was last read.
+- **Access control shows when each part was read.** The Wi-Fi list, firewall list, time rules and device list each have their own time. After a change, the list, whether the device is online and its internet access are separate lines. FengSui does not test a device's internet access.
+- **Restoring Wi-Fi no longer promises an instant reconnect.** It can take a few minutes and the device may join another Mesh node. If it stays offline, connect it by hand.
+- **The Wi-Fi list only offers Wi-Fi devices.** Wi-Fi 7 multi-link devices are included. The MAC of a known wired device is not added, and the panel says where to cut its internet access instead. A wired device already on the list is marked "Wired: this list has no effect on it". On routers with just the Wi-Fi list, its row says the list can't block it.
+- **Devices on a Mesh node's Wi-Fi are marked "via a Mesh node".** The router reports them behind a LAN port, but FengSui lists them as Wi-Fi devices. The confirmation says that whether the Wi-Fi list reaches them has not been checked on every model and node.
+- **The firewall switch "MAC filter" is now called Firewall MAC filter.** It controls internet access for wired and wireless devices. Open **Access control** to edit the list where supported.
+- **MCP device access tools reject a request with both a MAC and an IPv4 address.** Provide one. An IPv4 address must belong to a single online device and still match just before the write.
+- **OpenWrt DHCP leases no longer count as online devices.** A lease can outlast the connection, so FengSui shows the leases and leaves online counts blank.
+- **FengSui stops at startup if two data files are set to the same path.** Give `STATE_FILE`, `SMS_FILE`, `CONTACTS_FILE` and `TELEGRAM_STATE_FILE` different names.
 
 ### Fixed
-- Wi-Fi 7 multi-link devices (`wifi7-mld` on the H168-383) now show their Wi-Fi signal reading; it was left out before.
+- **Wi-Fi 7, antenna and mobile data settings no longer show a value the router never applied.** The console used to switch to the new value as soon as the router accepted the request. It now keeps the last value read, and **Read and check** reads the router again.
+- **An automatic restore the router did not confirm is no longer reported as done.** The alert now says the earlier value was sent back but not confirmed.
+- **Choosing the network mode already in use no longer replaces the watch on an earlier change.** FengSui can still put back the mode from before that change.
+- **Automatic recovery leaves later choices alone.** Before undoing a lock or network change, FengSui checks the router again. It keeps settings you changed meanwhile and stops if the connection now leads to a different router. Turning mobile data off or airplane mode on ends pending recovery, even after a restart.
+- **4G and 5G locks are followed separately.** If the router releases or confirms only one of them, FengSui keeps watching the other. This covers HiLink, ZTE and OpenWrt routers. If undoing one lock could erase a separate setting, FengSui stops and alerts you.
+- **On the H168-383, a 4G cell lock no longer makes FengSui forget an earlier 5G band lock.** The router does not let FengSui read whether the 5G lock still holds, so its state shows as unknown.
+- **Missing traffic readings show as gaps instead of zero.** The live rates, chart and usage card leave them blank, and `/metrics` leaves out the value. The monthly usage alert skips a reading without a monthly total.
+- **Switching to another router clears the previous one's readings.** Its devices, access lists, settings and live rates no longer stay on screen.
+- **A write you turn off is stopped even if it is already in the queue.** FengSui checks the switch again just before the first command that changes the router.
+- **`backup --keep` keeps older backups when the new one may be incomplete.** It stops deleting if a store is missing, damaged or was set aside as unreadable. Changing the key while FengSui runs now includes the data of services that are turned off.
+- **The AI agent test keeps results beyond the last 20 writes.** It also asks you again if the token or the agent switches would need more access than you agreed to.
+- **Wi-Fi 7 multi-link devices show their Wi-Fi signal.** The reading was left out for `wifi7-mld` on the H168-383.
+
+### Documentation
+- **An illustrated tour covers device controls, data analysis and the yearly report.** It is in both languages and uses the simulated router. The guide also explains history settings, access schedules, LAN and security, backups and the check after a lock.
+
+### Tests
+- The H165-383 retest kit covers the new device and network writes (#71). It compares two device reports offline and never writes to the router.
+- Maintainer tools can check a router page capture offline against FengSui's own parsers. They print no values from the capture.
+
+### Known limitations
+- **Seven new writes are not open on the H168-383 yet.** These are the firewall device list, device names on the router, IP reservations, IP filters, domain filters, port forwarding and SIP ALG. FengSui does not offer its UPnP port list or router log either. Nicknames there are kept in FengSui, and the Wi-Fi list and time rules work as before.
+- The new LAN, security and firewall list writes have only been checked against simulated routers. On other HiLink models where identification finds them, they are on by default and can be turned off one by one in **Settings → Device**.
+- FengSui cannot show usage per device. The figures cover the whole router, and a device's link rate is not its traffic.
+
+### Upgrading
+- You can upgrade straight from v1.11.7. Nothing has to change in `.env` or `docker-compose.yml`, and your settings, messages and history are kept.
+- **Back up first.** The first save moves history to the new format, which v1.11.7 cannot read. To go back, restore the backup.
+- **Curves from before the upgrade only go back as far as v1.11.7 kept them,** which is 7 days by default. Older ones cannot be recovered.
+- **Read the settings once.** An earlier version may have saved a Wi-Fi 7, antenna or mobile data value the router never applied. Open the controls drawer and select **Read router settings** to update it.
+- **The internet check after a lock is on by default.** The sites it contacts can see your public IP address. Set `LOCK_WAN_CHECK=false` before upgrading if you do not want these requests.
 
 ## [1.11.7] — 2026-12-20
 

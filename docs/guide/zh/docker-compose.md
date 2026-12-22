@@ -193,6 +193,13 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 `docker-compose.yml` 本身只拉取发布的镜像，没有 `build`；源码目录里的 `docker-compose.build.yml` 加上 `build: .`，并把本地构建的镜像叫作 `cpe-dash:local`，不会和发布的 `ghcr.io/cky008/cpe-dash` 混在一起。之后的 `docker compose` 命令都带上这两个 `-f`。
 
+想让「设置 → 设备」和 `GET /api/health` 写明运行的是哪次提交，把最后一条换成先构建、再启动。不带这个参数也能用，只是显示「未知」。
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml build --build-arg BUILD_COMMIT="$(git rev-parse HEAD)"
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
+```
+
 ### 使用主机网络
 
 需要 `PEER_DISCOVERY_ENABLED` 时：取消 `network_mode: host` 一行的注释，删掉 `ports:` 和它下面的一行，再运行 `docker compose up -d`。控制台在宿主机的 `18384` 端口；要换端口，改 `environment:` 下的 `WEB_PORT=18384`。主机网络下容器和宿主机共用网络，少了一层隔离。

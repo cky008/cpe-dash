@@ -87,6 +87,7 @@ jobs:
           load: true
           push: false
           tags: cpe-dash:ci
+          build-args: BUILD_COMMIT=${{ github.sha }}
           # Recheck Alpine's security updates even when the pinned base image is unchanged.
           no-cache-filters: runtime
           cache-from: type=gha,scope=${{ matrix.arch }}

@@ -309,8 +309,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         return;
       }
       case "control:applied":
-        // An experimental write whose read-back differs is a warning, not a success
-        ctx.toast(tr.pick(event.data.summaryZh, event.data.summaryEn), event.data.check?.readback === "mismatch" ? "warning" : "success");
+        // A write whose read-back differs, or could not be read, is a warning, not a success
+        ctx.toast(tr.pick(event.data.summaryZh, event.data.summaryEn), event.data.check?.readback === "mismatch" || event.data.check?.readback === "unknown" ? "warning" : "success");
         // A lock opens (an unlock closes) self-healing's window: show it without waiting for the next poll
         if (event.data.lockState) void refreshSessionStatus();
         return;

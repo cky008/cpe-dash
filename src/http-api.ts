@@ -47,7 +47,7 @@ import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
 import { SmsHttpRoutes } from "./sms/http-routes.ts";
 import type { SmsService } from "./sms/service.ts";
 import type { SseEventBus } from "./sse-bus.ts";
-import { FENGSUI_VERSION } from "./version.ts";
+import { BUILD_INFO, FENGSUI_VERSION } from "./version.ts";
 
 /**
  * The REST API behind the sign-in: every registered operation's handler (the routes and their input
@@ -226,6 +226,7 @@ export class FengSuiApi {
       service: "cpe-dash",
       codename: "FengSui",
       version: FENGSUI_VERSION,
+      build: BUILD_INFO,
       uptimeSec: Math.floor((Date.now() - this.startedAtMs) / 1000),
       busySec: busyMs === null ? null : Math.floor(busyMs / 1000),
     };

@@ -47,7 +47,7 @@ export const ACCESS_OPERATIONS = {
       tool: "set_device_internet_access",
       title: "Block or Restore a Wi-Fi Device",
       description:
-        "Cut one Wi-Fi device off the network (action 'block', add to the deny list or remove from the active allow list) or let it back on ('unblock'). FengSui refuses to block the machine it runs on. Use it only for a device the user named; get_access_control shows who is blocked.",
+        "Cut one Wi-Fi device off the network (action 'block', add to the deny list or remove from the active allow list) or let it back on ('unblock'). FengSui refuses to block the machine it runs on. Use it only for a device the user named; get_access_control shows who is blocked. The result confirms the list only: read list_terminal_topology again to see whether the device left or came back, which can take minutes.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: { expectedMode: { type: "string", enum: ["allow", "deny", "off"], description: "Stop if the mode changed or enabling the list would block other devices." }, action: { type: "string", enum: ["block", "unblock"], description: "'block' cuts the device off, 'unblock' lets it back on." }, ...DEVICE_PROPS },
       required: ["action"],
@@ -93,7 +93,7 @@ export const ACCESS_OPERATIONS = {
     },
     mcp: {
       tool: "set_device_firewall_access", title: "Block or Restore Internet Access",
-      description: "Block one device on the firewall by adding it to the deny list or removing it from the allow list. Restore reverses this. LAN and Wi-Fi stay connected. Requires both firewall switches for enforcement. Check get_access_control first.",
+      description: "Block one device on the firewall by adding it to the deny list or removing it from the allow list. Restore reverses this. LAN and Wi-Fi stay connected. Connections already open may keep working for a while, and one site that still loads does not prove that others do. Requires both firewall switches for enforcement. Check get_access_control first.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: { expectedMode: { type: "string", enum: ["allow", "deny"], description: "Stop if the current mode differs from the one you checked." }, action: { type: "string", enum: ["block", "unblock"], description: "Block the device or restore internet access." }, ...DEVICE_PROPS }, required: ["action"], input: readFirewallAccessTool,
     },
@@ -108,7 +108,7 @@ export const ACCESS_OPERATIONS = {
     },
     mcp: {
       tool: "set_firewall_mac_filter", title: "Change the Firewall MAC List",
-      description: "Add and remove addresses on the current list, or replace it when choosing a mode. Allow mode blocks every unlisted device. Supply the entire new list, including this device and the host running FengSui. Never change policy without explicit permission.",
+      description: "Add and remove addresses on the current list, or replace it when choosing a mode. Allow mode blocks every unlisted device. Supply the entire new list, including this device and the host running FengSui. Never change policy without explicit permission. Connections already open may keep working for a while, and one site that still loads does not prove that others do.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
       properties: { expectedPolicy: { type: "string", enum: ["allow", "deny"], description: "For list edits, stop if the policy no longer matches the one you checked." }, mode: { type: "string", enum: ["allow", "deny"], description: "Allow only listed devices, or deny listed devices." }, macAddresses: FIREWALL_MACS, add: FIREWALL_MACS, remove: FIREWALL_MACS },
       input: args => readFirewallTable(args, true),
@@ -132,7 +132,7 @@ export const ACCESS_OPERATIONS = {
       tool: "manage_internet_time_rule",
       title: "Create, Update or Delete an Internet Time Rule",
       description:
-        "Create or update a single-device internet time rule (parental control). Delete removes the whole rule by ID for all devices listed, including shared rules. A rule is an ALLOWED online window on chosen weekdays: once a device has rules, it is cut off outside all of its windows. Times are HH:mm in 15-minute steps; an end before the start runs past midnight. get_access_control lists the rules and their ids.",
+        "Create or update a single-device internet time rule (parental control). Delete removes the whole rule by ID for all devices listed, including shared rules. A rule is an ALLOWED online window on chosen weekdays: once a device has rules, it is cut off outside all of its windows. The router repeats it every week and enforces it itself. Times are HH:mm in 15-minute steps; an end before the start runs past midnight. get_access_control lists the rules and their ids.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
       properties: {
         action: { type: "string", enum: ["create", "update", "delete"], description: "'create' a rule, 'update' or 'delete' the one with id." },

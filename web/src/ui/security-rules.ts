@@ -3,6 +3,7 @@ import { accessHosts, normalizeMac } from "../../../src/access-state.ts";
 import { ruleAddresses, IP_PROTOCOLS, type Forward, type DomainRule, type IpRule, type PortForwards, planForwards, readForward, readForwardChange, type DomainRules, readDomainChange, readDomainRule, type IpRules, type ListMode, readIpChange, readIpRule } from "../../../src/network-rules.ts";
 import { canWrite } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
+import { narrowsAllowList, openToAll, reviewRules } from "../core/rule-review.ts";
 import type { AppContext } from "./context.ts";
 import { h, mount } from "./dom.ts";
 import { deviceLabel } from "./sensitive.ts";
@@ -114,11 +115,13 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
       try { send = opts.prepare(mode, rows); }
       catch { error(); return; }
       const body = [label(mode) + " · " + details, risk];
-      const kept = new Set(rows.map(row => JSON.stringify(row)));
-      for (const original of opts[mode] ?? []) {
-        if (!kept.has(JSON.stringify(original))) body.push(t("lan.remove") + " · " + opts.describe(original));
+      const review = reviewRules(opts[mode] ?? [], rows, switching);
+      if (opts.active === true && review.startsNow) body.push(t("lan.immediate"));
+      if (opts.active === true && narrowsAllowList(mode, review.removed, switching)) body.push(t("lan.allowCut"));
+      for (const row of review.removed) body.push(t("lan.remove") + " · " + opts.describe(row));
+      for (const { row, changed } of review.rows) {
+        body.push(t(changed ? "lan.changed" : "lan.unchanged") + " · " + t(row.enabled ? "lan.on" : "lan.offRule") + " · " + opts.describe(row));
       }
-      for (const row of rows) body.push(t(row.enabled ? "lan.on" : "lan.offRule") + " · " + opts.describe(row));
       if (switching) body.push(t("lan.switchRisk"));
       if (opts.active === false) body.push(t("lan.inactive"));
       await panel.write(opts.feature, saveLabel, body, send);
@@ -257,7 +260,7 @@ export function portPanel(panel: LanPanel, state: PortForwards): HTMLElement {
   const names = { tcp: "TCP", udp: "UDP", both: "TCP/UDP" };
   const editorView = editor(panel, panel.drafts.port, {
     feature: state.section, heading: t("lan.portForward"), limit: state.limit, mode: "deny", deny: state.rules, allow: null,
-    active: true, removeOnly: !state.excluded, note: reserved, risk: () => t("lan.expose"),
+    active: true, removeOnly: !state.excluded, note: reserved, risk: (_mode, rows) => t("lan.expose") + (openToAll(rows) ? " " + t("lan.openAll") : ""),
     describe: row => (masked ? "••••" : row.name) + " · " + names[row.protocol] + "\n" +
       (row.remote ? ip(row.remote) : t("lan.allSources")) + " · WAN " + row.wanPorts + " → " + ip(row.lan) + " · " + row.lanPorts + (row.macAddress ? "\n" + device(row.macAddress) : ""),
     form: row => {

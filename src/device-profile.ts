@@ -1,5 +1,6 @@
 import type { LanSection } from "./lan-settings.ts";
-import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteResultRecord } from "./device-states.ts";
+import type { BuildInfo } from "./version.ts";
+import type { ReadCapability, ReadState, ReadbackOutcome, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
 import { type DeviceVerification, deviceVerification, isUnsupportedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { type ProbeAnswer, type ProbeSign, SECURITY_MENU, ROUTER_FAMILY_FACTS, type RouterFamily } from "./router-family.ts";
 import { hexToBands, isAllBands64 } from "./band-mask.ts";
@@ -654,6 +655,21 @@ function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Par
 }
 
 /**
+ * What the probe says of each generic write that needs a sign, to explain the gate's answer (which goes
+ * by `experimentalEvidence`): `supported`, `unsupported` only where the router said so (an endpoint it
+ * answered as missing, a menu or module it keeps off), else `unknown`: not enough was read to tell.
+ */
+export function experimentalVerdicts(probe: DeviceProbeResult, family: RouterFamily = "huawei"): Partial<Record<WriteFeature, EndpointState>> {
+  const missing = ({ path }: ProbeAnswer): boolean => probe.endpoints.some((e) => e.path === path && e.state === "unsupported");
+  const states = experimentalStates(probe, family);
+  for (const feature of WRITE_FEATURES) {
+    const sign = ROUTER_FAMILY_FACTS[family].probe?.[feature];
+    if (sign && states[feature] === "unknown" && ((sign.all ?? []).some(missing) || (sign.any?.length && sign.any.every(missing)))) states[feature] = "unsupported";
+  }
+  return states;
+}
+
+/**
  * The sides of `net/lock-freq` the probe found (`lte_info`, `nr_info` with their `lock_mode`): the
  * RATs a generic cell lock may name there, and with NR a 5G band lock too.
  */
@@ -774,6 +790,8 @@ export interface DeviceReportEndpoint extends EndpointProbe {
 export interface DeviceReport {
   reportVersion: typeof DEVICE_REPORT_VERSION;
   fengsuiVersion: string;
+  /** The build of that version: the first 9 digits of its commit, and when it was built (`null`: the build did not say). */
+  build?: BuildInfo;
   generatedAtIso: string;
   verification: DeviceVerification;
   identity: DeviceIdentity | null;
@@ -854,12 +872,17 @@ export interface DeviceReportAccess {
   reads: Record<ReadSection, ReadCapability>;
   /** Per write feature, what it is on this router (verified, enabled, disabled, unsupported, not implemented). */
   features?: Record<WriteFeature, WriteFeatureState>;
+  /** Per write feature, why it is in that state (fixed words, never a value from the router). */
+  writeReasons?: Record<WriteFeature, WriteReason>;
+  /** Per read section, when FengSui last read it since it started. A section left out was not read in that time. */
+  readAtIso?: Partial<Record<ReadSection, string>>;
 }
 
 export function buildDeviceReport(input: {
   probe: DeviceProbeResult | null;
   apiErrors: ApiErrorSnapshot;
   fengsuiVersion: string;
+  build?: BuildInfo;
   generatedAtIso: string;
   access?: (DeviceReportAccess & { model?: string | null }) | null;
   writes?: ReadonlyArray<WriteResultRecord>;
@@ -869,13 +892,17 @@ export function buildDeviceReport(input: {
   listData?: Partial<Record<"neighbors" | "topology", boolean>>;
 }): DeviceReport {
   const apiErrors = { sinceIso: input.apiErrors.sinceIso, entries: input.apiErrors.entries.map((e) => ({ ...e })) };
-  const base = { reportVersion: DEVICE_REPORT_VERSION, fengsuiVersion: input.fengsuiVersion, generatedAtIso: input.generatedAtIso } as const;
+  // Shortened: the report's second pass blanks 10 digits in a row, which a full commit can hold
+  const build = input.build ? { build: { commit: input.build.commit?.slice(0, 9) ?? null, builtAtIso: input.build.builtAtIso } } : {};
+  const base = { reportVersion: DEVICE_REPORT_VERSION, fengsuiVersion: input.fengsuiVersion, ...build, generatedAtIso: input.generatedAtIso } as const;
   const access: DeviceReportAccess | null = input.access
     ? {
         ...(input.access.family ? { family: input.access.family } : {}),
         writes: input.access.writes,
         reads: Object.fromEntries(Object.entries(input.access.reads).map(([section, read]) => [section, { state: read.state, code: read.code }])) as Record<ReadSection, ReadCapability>,
         ...(input.access.features ? { features: { ...input.access.features } } : {}),
+        ...(input.access.writeReasons ? { writeReasons: { ...input.access.writeReasons } } : {}),
+        ...(input.access.readAtIso ? { readAtIso: { ...input.access.readAtIso } } : {}),
       }
     : null;
   // The scheduler retains writes across router changes. Use the same model label it recorded.

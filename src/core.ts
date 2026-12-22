@@ -1,7 +1,7 @@
 import { CpeControlService } from "./cpe-controls.ts";
 import { type DeviceReport, buildDeviceReport, statusReadsOf } from "./device-profile.ts";
 import { sanitizeDeviceReport } from "./sanitize.ts";
-import { FENGSUI_VERSION } from "./version.ts";
+import { BUILD_INFO, FENGSUI_VERSION } from "./version.ts";
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { CpeMonitor, type CpeMonitorOptions } from "./cpe-monitor.ts";
 import { MutexSessionScheduler, type MutexSessionSchedulerOptions } from "./scheduler.ts";
@@ -83,6 +83,7 @@ export function deviceReportOf(core: FengSuiCore): DeviceReport {
       probe: core.monitor.getDeviceProbe(),
       apiErrors: core.scheduler.apiErrorSnapshot(),
       fengsuiVersion: FENGSUI_VERSION,
+      build: BUILD_INFO,
       generatedAtIso: new Date().toISOString(),
       access: core.scheduler.device.snapshot(),
       writes: core.scheduler.genericWrites,

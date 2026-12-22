@@ -1,6 +1,6 @@
 import { submitLock } from "./progress.ts";
 import { MAX_PCI, type RatName } from "../../../src/rf-bounds.ts";
-import { cellLockEffect, cellLockForm, driverFamilyOf } from "../core/lock-form.ts";
+import { cellLockEffect, cellLockForm, driverFamilyOf, lockScopeText } from "../core/lock-form.ts";
 import { bandLabel } from "../core/rf.ts";
 import { locksGuarded, unconfirmedWrite } from "../core/device-access-view.ts";
 import { lockRollbackNote } from "../core/self-heal-view.ts";
@@ -41,6 +41,10 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
   const submit = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "submit" } }, icon("lock"), ctx.t("cl.confirm"));
   // Whether a lock that cuts the WAN is rolled back on its own, said before it is applied
   const rollback = lockRollbackNote(ctx.store.state.selfHeal, ctx.t, ctx.store.state.telemetry, locksGuarded(ctx.store.state.scheduler));
+
+  // What this lock writes and what of it cannot be put back: a 5G one also clears the 4G part
+  const scope = h("span", { class: "block mt-1 empty:hidden", data: { role: "lock-scope" } });
+  const syncScope = (): void => scope.replaceChildren(...lockScopeText({ kind: "cell", rat }, ctx.store.state, ctx.t).map((line) => h("span", { class: "block mt-1" }, line)));
 
   // Further candidate cells, on a router that locks several of this RAT at once (the router picks among them)
   const moreRows: Array<{ band: HTMLSelectElement; arfcn: HTMLInputElement; pci: HTMLInputElement; row: HTMLElement }> = [];
@@ -158,6 +162,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
     // Candidate cells are of one network: another one starts the list again
     for (const entry of moreRows.splice(0)) entry.row.remove();
     syncMore();
+    syncScope();
     validate();
   });
   for (const el of [bandSelect, arfcnInput, pciInput, freqOnly]) {
@@ -188,6 +193,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
         "span",
         null,
         ctx.t("cl.warning"),
+        scope,
         rollback ? h("span", { class: "block mt-1" }, rollback) : null,
         // The same note the controls drawer adds to a write nobody checked on this model
         unconfirmedWrite(ctx.store.state.scheduler, ["cellLock"]) ? h("span", { class: "block mt-1", data: { role: "experimental" } }, ctx.t("ctl.experimental_note")) : null,
@@ -230,6 +236,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
   // A click beside the form keeps what was typed: only Cancel or Esc close it
   mount(dialog, form, guardedBackdrop(ctx.t("common.close"), () => undefined));
   syncMore();
+  syncScope();
   validate();
   dialog.showModal();
   // The first field, not the "?" in the title, which showModal would pick; with a cell filled in, its channel

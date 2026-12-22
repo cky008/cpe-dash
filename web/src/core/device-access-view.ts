@@ -1,4 +1,5 @@
 import { hasFeatureReports } from "../../../src/firmware.ts";
+import type { WriteReason } from "../../../src/device-states.ts";
 import type { ReadSection, SchedulerStatusSnapshot, WriteFeature, WriteFeatureState, WriteResultRecord } from "../../../src/api-contract.ts";
 
 /**
@@ -57,6 +58,27 @@ export function versionLabel(version: string, scheduler: SchedulerStatusSnapshot
 /** What a write is on the router; `unknown` before the daemon names a model. */
 export function writeState(scheduler: SchedulerStatusSnapshot | null, feature: WriteFeature): WriteFeatureState {
   return scheduler?.device.features?.[feature] ?? "unknown";
+}
+
+/** What a state alone says, for a status without reasons. */
+const STATE_REASONS: Readonly<Record<WriteFeatureState, WriteReason>> = {
+  verified: "open",
+  enabled: "open",
+  disabled: "disabled",
+  unsupported: "unsupported",
+  not_implemented: "not_implemented",
+  unknown: "unknown",
+};
+
+/** Why a write is in its state, as the daemon explains it. The controls go by `writeState`, never by this. */
+export function writeReason(scheduler: SchedulerStatusSnapshot | null, feature: WriteFeature): WriteReason {
+  return scheduler?.device.writeReasons?.[feature] ?? STATE_REASONS[writeState(scheduler, feature)];
+}
+
+/** The writes FengSui has for this router's brand but keeps closed on this verified model, in the daemon's order. */
+export function notOpenWrites(scheduler: SchedulerStatusSnapshot | null): WriteFeature[] {
+  const reasons = scheduler?.device.writeReasons;
+  return reasons ? (Object.keys(reasons) as WriteFeature[]).filter((feature) => reasons[feature] === "not_open") : [];
 }
 
 /** The server offers a local editor only for an unambiguous row. A

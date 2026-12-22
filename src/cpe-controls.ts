@@ -20,7 +20,7 @@ import type {
   UssdRequest,
   FiveGMode,
 } from "./cellular.ts";
-import { simSlotLabel } from "./cellular.ts";
+import { sameOperatorSelection, sameSimSlot, simSlotLabel } from "./cellular.ts";
 import {
   type AntennaModeName,
   type BandLockCommand,
@@ -42,9 +42,11 @@ import { UssdAgentGuard } from "./ussd-agent-guard.ts";
 import { type RouterBackend, SessionBackend } from "./router-backend.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
+import type { ReadbackOutcome } from "./device-access.ts";
 import type { BandLockOutcome, ControlSummary, RollbackRequest, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
 import { guardedCellsFor, lockForNextCommand, type EncryptedStateStore } from "./state-store.ts";
+import { type RedialStatus, type SettingWrite, acceptedWrite, observeSetting } from "./write-effect.ts";
 
 export interface AccessControlResult {
   /** The router's state after the change (`null` only if it could not be read back). */
@@ -161,7 +163,8 @@ export class CpeControlService {
     const bands = device.generic ? (device.experimentalLteBands ?? []) : undefined;
     const lock = this.getPersistedLockState();
     const onNetMode = this.scheduler.driver.lteLockOnNetMode?.(device, lock) ?? true;
-    return verifyLockState(lock, telemetry, bands, onNetMode);
+    // The other HiLink models read their lock-freq back; the H168-383 refuses to
+    return verifyLockState(lock, telemetry, bands, onNetMode, device.generic);
   }
 
   #guardedCells(lockUpdatedAtIso: string): GuardedCells | undefined {
@@ -314,7 +317,11 @@ export class CpeControlService {
 
   /** Automatic reconnect (`WAN_AUTO_RECONNECT_AFTER_MIN`), guarded like `rollBackLocks`. Never a reboot. */
   async reconnectWan(): Promise<WanRepairOutcome> {
-    return await this.#backend.autoReconnect((outcome) => (outcome.applied ? summaryOf("controls.auto_reconnect_applied") : null));
+    return await this.#backend.autoReconnect((outcome, sentAtMs) => {
+      if (!outcome.applied) return null;
+      this.monitor.noteRedial("self_heal", sentAtMs);
+      return summaryOf("controls.auto_reconnect_applied");
+    });
   }
 
   async rebootRouter(params: { confirm: boolean }): Promise<{ rebooting: true; requestedAtIso: string }> {
@@ -326,8 +333,18 @@ export class CpeControlService {
     return await this.#backend.reboot(params, summaryOf("controls.reboot_triggered"));
   }
 
-  async reconnectCellular(): Promise<{ reconnecting: true; requestedAtIso: string }> {
-    return await this.#backend.reconnect(summaryOf("controls.reconnect_triggered"));
+  /**
+   * Redial, once. The router's answer only says it took the command: `redial` starts out with nothing
+   * seen, and the regular polls fill it in (`GlobalTelemetrySnapshot.redial`).
+   */
+  async reconnectCellular(): Promise<{ reconnecting: true; requestedAtIso: string; redial: RedialStatus }> {
+    // Noted by the summary, before the next session in the queue can poll
+    let redial: RedialStatus | undefined;
+    const done = await this.#backend.reconnect((sentAtMs) => {
+      redial = this.monitor.noteRedial("request", sentAtMs);
+      return summaryOf("controls.reconnect_triggered");
+    });
+    return { ...done, redial: redial! };
   }
 
   #preparingSchedule = false;
@@ -399,33 +416,61 @@ export class CpeControlService {
     return settings;
   }
 
+  /**
+   * The three writes below return what was asked for, and in `writes` what is known of it. The cached
+   * settings keep the values last read from the router: only a reading changes them (the write's own
+   * read-back where the driver has one, else the next settings read), never the router's "OK". Each
+   * record is made in the summary, which runs before the next session in the queue.
+   */
   async setWifi7Settings(input: {
     mloEnable?: boolean;
     dbhoEnable?: boolean;
-  }): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
+  }): Promise<{ mloEnable: boolean; dbhoEnable: boolean; writes: SettingWrite[] }> {
     if (input.mloEnable === undefined && input.dbhoEnable === undefined) {
       throw new CpeControlValidationError("Specify mloEnable and/or dbhoEnable");
     }
-    const wifi7 = await this.#backend.setWifi7(input, summaryOf("controls.wifi7_updated"));
-    this.monitor.patchCachedSettings(() => ({ wifi7: { ...wifi7 } }));
-    return wifi7;
+    let writes: SettingWrite[] = [];
+    const { value: { mloEnable, dbhoEnable } } = await this.#backend.setWifi7(input, ({ value }) => {
+      const { before, observed } = value;
+      writes = this.monitor.noteSettingWrites((["mloEnable", "dbhoEnable"] as const).filter((key) => input[key] !== undefined).map((key) => ({
+        setting: key, requested: value[key], before: before[key],
+        ...(observed ? { observed: observed[key] } : observed === null ? { missedRead: "failed" as const } : {}),
+      })), () => ({ wifi7: { ...(observed ?? before) } }));
+      return summaryOf("controls.wifi7_updated");
+    });
+    return { mloEnable, dbhoEnable, writes };
   }
 
-  async setAntennaMode(mode: AntennaModeName): Promise<{ mode: AntennaModeName; rawCode: number }> {
+  async setAntennaMode(mode: AntennaModeName): Promise<{ mode: AntennaModeName; rawCode: number; writes: SettingWrite[] }> {
     if (mode !== "auto" && mode !== "internal" && mode !== "external" && mode !== "hybrid") {
       throw new CpeControlValidationError(`Invalid antenna mode "${String(mode)}"`);
     }
-    const antenna = await this.#backend.setAntennaMode(mode, summaryOf("controls.antenna_updated", { mode }));
-    this.monitor.patchCachedSettings((current) => ({
-      antenna: { ...current.antenna, mode: antenna.mode, rawCode: String(antenna.rawCode) },
-    }));
-    return antenna;
+    let writes: SettingWrite[] = [];
+    const { value: antenna } = await this.#backend.setAntennaMode(mode, ({ value, readback }) => {
+      const before = this.monitor.getCachedSettings()?.antenna.mode ?? null;
+      writes = this.monitor.noteSettingWrites([{
+        setting: "antennaMode", requested: value.mode, before,
+        ...(readback === "match" ? { observed: value.mode } : readback === "unknown" ? { missedRead: "failed" as const } : {}),
+        // The mode or the antenna in use differed, and the driver does not say what it read
+        ...(readback === "mismatch" ? { mismatch: true as const } : {}),
+      }], (current) => readback === "match" ? { antenna: { ...current.antenna, mode: value.mode, rawCode: String(value.rawCode) } } : {});
+      return summaryOf("controls.antenna_updated", { mode });
+    });
+    return { ...antenna, writes };
   }
 
-  async setMobileData(enabled: boolean): Promise<{ mobileDataEnabled: boolean }> {
-    const result = await this.#backend.setMobileData(enabled, summaryOf("controls.mobile_data_updated"));
-    this.monitor.patchCachedSettings(() => ({ mobileDataEnabled: result.mobileDataEnabled }));
-    return result;
+  async setMobileData(enabled: boolean): Promise<{ mobileDataEnabled: boolean; writes: SettingWrite[] }> {
+    let writes: SettingWrite[] = [];
+    const { value: mobileDataEnabled } = await this.#backend.setMobileData(enabled, ({ value, readback }) => {
+      const before = this.monitor.getCachedSettings()?.mobileDataEnabled ?? null;
+      const observed = readback === "match" ? value : readback === "mismatch" ? !value : undefined;
+      writes = this.monitor.noteSettingWrites([{
+        setting: "mobileDataEnabled", requested: value, before,
+        ...(observed !== undefined ? { observed } : readback === "unknown" ? { missedRead: "failed" as const } : {}),
+      }], () => (observed !== undefined ? { mobileDataEnabled: observed } : {}));
+      return summaryOf("controls.mobile_data_updated");
+    });
+    return { mobileDataEnabled, writes };
   }
 
   /**
@@ -520,7 +565,8 @@ export class CpeControlService {
     }
     const { verified, ...timeRules } = await this.#accessEdit(false, () =>
       this.#backend.manageTimeRule(change, ctx, r => r.verified ? timeRuleSummary(change) : summaryOf("controls.access_submitted")));
-    return { accessControl: await this.#foldAccessControl({ timeRules }), changed: verified, verified, alsoBlocked: [] };
+    // Unverified, the table may be the one from before the write (its read-back failed)
+    return { accessControl: await this.#foldAccessControl({ timeRules }, !verified), changed: verified, verified, alsoBlocked: [] };
   }
 
   // ------------------------------------------------------------------ cellular settings (`src/cellular.ts`)
@@ -539,32 +585,36 @@ export class CpeControlService {
     this.onLinkChange?.({ kind, change, appliedAtMs: Date.now() });
   }
 
-  async setNetworkMode(mode: NetworkMode, opts: { confirm: boolean; fiveGMode?: FiveGMode }): Promise<{ networkMode: NetworkMode; cellular: CellularSettingsSnapshot | null }> {
+  async setNetworkMode(mode: NetworkMode, opts: { confirm: boolean; fiveGMode?: FiveGMode }): Promise<{ networkMode: NetworkMode; readback: ReadbackOutcome; cellular: CellularSettingsSnapshot | null }> {
     requireCellularConfirmation(opts.confirm);
     const outcome = await this.#backend.setNetworkMode(mode, summaryOf("controls.network_mode_updated", { mode }), opts.fiveGMode);
-    this.#noteLinkChange(outcome.previous === null ? null : { ...outcome, kind: "network_mode", previous: outcome.previous }, "network_mode");
-    return { networkMode: mode, cellular: await this.#cellularAfter() };
+    const { previous, previous5gOption } = outcome;
+    // The same mode again: an outage is not this write's doing, and an earlier watch keeps its way back
+    if (!outcome.unchanged) this.#noteLinkChange(previous === null ? null : { kind: "network_mode", previous, ...(previous5gOption === undefined ? {} : { previous5gOption }) }, "network_mode");
+    return { networkMode: mode, readback: outcome.readback, cellular: await this.#cellularAfter() };
   }
 
-  /** Search for networks in range: up to a minute, and many routers drop the connection meanwhile. */
+  /** Search for networks in range: one to three minutes, and many routers drop the connection meanwhile. */
   async scanOperators(opts: { confirm: boolean }): Promise<OperatorChoice[]> {
     requireCellularConfirmation(opts.confirm);
     return await this.#backend.scanOperators((found) => summaryOf("controls.operators_scanned", { count: found.length }));
   }
 
-  async selectOperator(selection: OperatorSelection, opts: { confirm: boolean }): Promise<{ operator: OperatorSelection; cellular: CellularSettingsSnapshot | null }> {
+  async selectOperator(selection: OperatorSelection, opts: { confirm: boolean }): Promise<{ operator: OperatorSelection; readback: ReadbackOutcome; cellular: CellularSettingsSnapshot | null }> {
     requireCellularConfirmation(opts.confirm);
     const summary = selection.mode === "auto" ? summaryOf("controls.operator_auto") : summaryOf("controls.operator_selected", { plmn: selection.plmn });
-    const { previous } = await this.#backend.selectOperator(selection, summary);
+    const { previous, readback } = await this.#backend.selectOperator(selection, summary);
     // Handing the choice back to the router is the safe state: nothing to put back from there
-    if (selection.mode === "manual") this.#noteLinkChange(previous === null ? null : { kind: "operator", previous }, "operator");
-    return { operator: selection, cellular: await this.#cellularAfter() };
+    // The same choice again changes nothing: no watch, and an earlier one keeps its way back
+    if (selection.mode === "manual" && !(previous !== null && sameOperatorSelection(previous, selection))) this.#noteLinkChange(previous === null ? null : { kind: "operator", previous }, "operator");
+    return { operator: selection, readback, cellular: await this.#cellularAfter() };
   }
 
   async setSimSlot(slot: SimSlotRef, opts: { confirm: boolean }): Promise<{ simSlot: SimSlotRef; cellular: CellularSettingsSnapshot | null }> {
     requireCellularConfirmation(opts.confirm);
     const { previous } = await this.#backend.setSimSlot(slot, { zh: t("zh-CN", "controls.sim_slot_updated", { slot: simSlotLabel("zh-CN", slot) }), en: t("en", "controls.sim_slot_updated", { slot: simSlotLabel("en", slot) }) });
-    this.#noteLinkChange(previous === null ? null : { kind: "sim_slot", previous }, "sim_slot");
+    // The slot already in use changes nothing: no watch, and an earlier one keeps its way back
+    if (!sameSimSlot(previous, slot)) this.#noteLinkChange(previous === null ? null : { kind: "sim_slot", previous }, "sim_slot");
     return { simSlot: slot, cellular: await this.#cellularAfter() };
   }
 
@@ -602,11 +652,24 @@ export class CpeControlService {
     return await this.#backend.setAirplaneMode(enabled, summaryOf(enabled ? "controls.airplane_on" : "controls.airplane_off"));
   }
 
-  async setRoaming(enabled: boolean, opts: { confirm: boolean }): Promise<{ dataRoaming: boolean }> {
+  /**
+   * `dataRoaming` is the switch as the write's session read it back, or what was asked for where it
+   * could not be read: `write.state` tells which. The cached settings only ever take the reading.
+   */
+  async setRoaming(enabled: boolean, opts: { confirm: boolean }): Promise<{ dataRoaming: boolean; write: SettingWrite<"dataRoaming"> }> {
     requireCellularConfirmation(opts.confirm);
-    const done = await this.#backend.setRoaming(enabled, summaryOf(enabled ? "controls.roaming_on" : "controls.roaming_off"));
-    this.monitor.patchCachedCellularRoaming(done.dataRoaming);
-    return done;
+    const before = this.monitor.getCachedCellular()?.dataRoaming ?? null;
+    let write!: SettingWrite<"dataRoaming">;
+    const { observed } = await this.#backend.setRoaming(enabled, (done) => {
+      const nowMs = Date.now();
+      write = acceptedWrite("dataRoaming", enabled, before, nowMs);
+      if (done.observed !== null) {
+        write = observeSetting(write, done.observed, nowMs);
+        this.monitor.patchCachedCellularRoaming(done.observed);
+      } else write = { ...write, missedRead: "failed" };
+      return summaryOf(enabled ? "controls.roaming_on" : "controls.roaming_off");
+    });
+    return { dataRoaming: observed ?? enabled, write };
   }
 
   async setDataLimit(limit: DataLimitSetting, opts: { confirm: boolean }): Promise<{ dataLimit: DataLimitSetting; cellular: CellularSettingsSnapshot | null }> {
@@ -630,8 +693,8 @@ export class CpeControlService {
     return await this.#backend.sendUssd(request, summaryOf(request.kind === "cancel" ? "controls.ussd_cancelled" : "controls.ussd_sent"));
   }
 
-  async #foldAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory" | "firewallNotes">>): Promise<AccessControlSnapshot | null> {
-    if (this.monitor.patchCachedAccessControl(patch)) return this.monitor.getCachedAccessControl();
+  async #foldAccessControl(patch: Partial<Pick<AccessControlSnapshot, "wifiMacFilter" | "wifiUnavailable" | "timeRules" | "firewallMacFilter" | "firewallHistory" | "firewallNotes">>, unread = false): Promise<AccessControlSnapshot | null> {
+    if (this.monitor.patchCachedAccessControl(patch, unread)) return this.monitor.getCachedAccessControl();
     // The verified edit and its journal are already saved locally. A missing
     // initial snapshot must not turn it into a failed write or invite a retry.
     return await this.monitor.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);

@@ -16,13 +16,15 @@ import type {
   WriteResultRecord,
 } from "../../../src/api-contract.ts";
 import type { DeviceSupportRow, SupportMark } from "../../../src/device-catalog.ts";
+import type { WriteReason } from "../../../src/device-states.ts";
+import type { BuildInfo } from "../../../src/version.ts";
 import { deviceIssueUrl } from "../../../src/feedback.ts";
-import { type DeviceFeature, featureAccess } from "../../../src/features.ts";
+import { type DeviceFeature, FEATURE_COLUMNS, type WriteFeature, featureAccess, isWriteFeature } from "../../../src/features.ts";
 import { unnamedModel } from "../../../src/router-family.ts";
 import { EXPERIMENT_GUARD_MIN } from "../../../src/self-heal-status.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
 import { type NoticeTone, schemeText } from "./console-view.ts";
-import { formatAgo } from "./format.ts";
+import { formatAgo, formatClock } from "./format.ts";
 import { DOCS_SITE } from "./help.ts";
 import type { Locale } from "./i18n.ts";
 
@@ -50,11 +52,13 @@ export const STATE_KEYS: Readonly<Record<EndpointState, SettingsTextKey>> = {
 
 /**
  * What the verified model's feature list says of a feature: tested on it, not there, or neither, which is a
- * reading nobody checked, or a write the gate keeps closed until somebody has.
+ * reading nobody checked, or a write the gate keeps closed until somebody has (`reason` tells that from
+ * a write FengSui does not have for the router).
  */
-export function deviceFeatureKey(feature: DeviceFeature, capability: FeatureCapability): SettingsTextKey {
+export function deviceFeatureKey(feature: DeviceFeature, capability: FeatureCapability, reason?: WriteReason): SettingsTextKey {
   if (capability.source === "verified") return "source_verified";
   if (capability.state !== "unknown") return STATE_KEYS[capability.state];
+  if (reason === "not_implemented") return "capability_not_implemented";
   return featureAccess(feature) === "write" ? "capability_not_open" : "capability_not_verified";
 }
 
@@ -94,6 +98,14 @@ export const WRITE_STATE_KEYS: Readonly<Record<WriteFeatureState, SettingsTextKe
   not_implemented: "exp_state_not_implemented",
   unknown: "exp_state_unknown",
 };
+
+/** The same with the daemon's reason: the gate's `unsupported` and `not_implemented` each stand for two different things. */
+export function writeStateKey(state: WriteFeatureState, reason: WriteReason): SettingsTextKey {
+  if (state === "unsupported" && reason === "insufficient") return "exp_state_insufficient";
+  if (state === "not_implemented" && reason === "not_open") return "exp_state_not_open";
+  if (state === "not_implemented" && reason === "unsupported") return "exp_state_unsupported";
+  return WRITE_STATE_KEYS[state];
+}
 
 export const READBACK_KEYS: Readonly<Record<ReadbackOutcome, SettingsTextKey>> = {
   match: "exp_readback_match",
@@ -224,6 +236,30 @@ export function detectedText(profile: DeviceProfile, nowMs: number, locale: Loca
   return t("detected_at", { when: formatAgo(Date.parse(profile.identity.detectedAtIso), nowMs, locale), origin: t(ORIGIN_KEYS[profile.origin]) });
 }
 
+/**
+ * The three kinds of time in a report, apart: when it was made, when the router was identified, and
+ * when each section was last read. What was not read says so instead of borrowing another time.
+ */
+export function reportTimes(report: DeviceReport, locale: Locale, t: Text): Array<{ label: string; value: string }> {
+  const at = (iso: string): string => formatClock(Date.parse(iso), true);
+  const reads = report.access?.readAtIso;
+  const sections = (Object.keys(SECTION_KEYS) as ReadSection[]).filter((section) => report.access?.reads[section].state !== "unavailable");
+  return [
+    { label: t("report_generated_at"), value: at(report.generatedAtIso) },
+    { label: t("report_identified_at"), value: report.capabilities ? at(report.capabilities.probedAtIso) : t("report_time_none") },
+    ...(reads ? [{
+      label: t("report_read_at"),
+      value: sections.map((section) => `${t(SECTION_KEYS[section])} ${reads[section] ? at(reads[section]) : t("report_time_none")}`).join(locale === "en" ? ", " : "、"),
+    }] : []),
+  ];
+}
+
+/** Which build the daemon runs: `1a2b3c4d5 · 12-22 20:00`; the part it does not know says so. */
+export function buildText(build: BuildInfo, t: Text): string {
+  if (!build.commit && !build.builtAtIso) return t("build_unknown");
+  return `${build.commit?.slice(0, 9) ?? t("build_unknown")} · ${build.builtAtIso ? formatClock(Date.parse(build.builtAtIso), true) : t("build_unknown")}`;
+}
+
 /** An endpoint's state, with the router's error code when it gave one. */
 export function endpointText(endpoint: EndpointProbe, t: Text): string {
   const state = t(STATE_KEYS[endpoint.state]);
@@ -289,9 +325,16 @@ export function supportIntro(row: Pick<DeviceSupportRow, "family" | "model">): {
   return row.model !== null ? { key: "support_row", params: { model: row.model } } : { key: "support_unlisted", params: {} };
 }
 
-/** The row's modules in the console's language, each with its mark (`""`: FengSui does not do it there yet). */
-export function supportCells(row: DeviceSupportRow, locale: Locale): Array<{ label: string; mark: SupportMark }> {
-  return row.modules.map((module) => ({ label: locale === "en" ? module.en : module.zh, mark: module.mark }));
+/**
+ * The row's modules in the console's language, each with its mark (`""`: FengSui does not do it there
+ * yet). `notOpen` marks an empty one whose writes FengSui has, but keeps closed on this model.
+ */
+export function supportCells(row: DeviceSupportRow, locale: Locale, closed: ReadonlyArray<WriteFeature> = []): Array<{ label: string; mark: SupportMark; notOpen?: true }> {
+  return row.modules.map((module) => {
+    const features = module.mark === "" ? FEATURE_COLUMNS.find((column) => column.zh === module.zh)?.features : undefined;
+    const notOpen = features?.some((feature) => isWriteFeature(feature) && closed.includes(feature)) ?? false;
+    return { label: locale === "en" ? module.en : module.zh, mark: module.mark, ...(notOpen ? { notOpen } : {}) };
+  });
 }
 
 /** The conditions and notes under the row, in the console's language. */

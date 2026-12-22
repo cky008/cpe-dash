@@ -17,7 +17,6 @@ import {
   type UssdAnswer,
   type UssdRequest,
   pinAttemptAllowed,
-  sameOperatorSelection,
   sameSimSlot,
   type FiveGMode,
 } from "../cellular.ts";
@@ -42,6 +41,7 @@ import type { DeviceProbeResult, ProbeOrigin } from "../device-profile.ts";
 import type {
   BandLockOutcome,
   LinkChangeOutcome,
+  NetworkModeOutcome,
   LockContext,
   UnlockContext,
   LockOutcome,
@@ -50,6 +50,7 @@ import type {
   SmsListing,
   SmsSendOutcome,
   WanRepairOutcome,
+  Wifi7Outcome,
   WriteContext,
 } from "../router-contract.ts";
 import { type DriverFamily, ROUTER_FAMILY_FACTS, familyWritesAnywhere, unnamedModel } from "../router-family.ts";
@@ -295,7 +296,7 @@ export class DriverRouterSession implements RouterSession {
     return this.#session.cellular;
   }
 
-  async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<LinkChangeOutcome<NetworkMode>> {
+  async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
     if (fiveGMode !== undefined) throw new CpeControlValidationError("This router has no 5G mode apart from its network mode: leave fiveGMode out");
     const cellular = this.#cellular("switch the network mode");
     if (!cellular.setNetworkMode) throw noWrite("switch the network mode");
@@ -305,7 +306,7 @@ export class DriverRouterSession implements RouterSession {
     if (!offered.includes(mode)) throw new CpeControlValidationError(`This router offers no "${mode}" network mode (it offers ${offered.join(", ") || "none"})`);
     await cellular.setNetworkMode(mode, write.check, this.#wait);
     const previous = before.networkMode ?? null;
-    return { previous: previous === mode ? null : previous };
+    return previous === mode ? { previous: null, unchanged: true } : { previous };
   }
 
   async scanOperators(write: WriteContext): Promise<OperatorChoice[]> {
@@ -323,7 +324,7 @@ export class DriverRouterSession implements RouterSession {
     await cellular.selectOperator(selection, write.check, this.#wait);
     // What it is put back to is how the router chose before: by itself, or the operator it was kept on
     const previous: OperatorSelection | null = before?.selection === "auto" ? { mode: "auto" } : before?.selection === "manual" && before.plmn !== null ? { mode: "manual", plmn: before.plmn, rat: null } : null;
-    return { previous: previous !== null && sameOperatorSelection(previous, selection) ? null : previous };
+    return { previous };
   }
 
   async setSimSlot(slot: SimSlotRef, write: WriteContext): Promise<LinkChangeOutcome<SimSlotRef>> {
@@ -333,8 +334,7 @@ export class DriverRouterSession implements RouterSession {
     if (before.simSlots && !before.simSlots.some((offered) => sameSimSlot(offered, slot))) throw new CpeControlValidationError("This router has no such SIM slot");
     this.#rates.reset();
     await cellular.setSimSlot(slot, write.check);
-    const previous = before.simSlot ?? null;
-    return { previous: sameSimSlot(previous, slot) ? null : previous };
+    return { previous: before.simSlot ?? null };
   }
 
   async setApn(choice: ApnChoice, write: WriteContext): Promise<LinkChangeOutcome<ApnRestore>> {
@@ -406,11 +406,12 @@ export class DriverRouterSession implements RouterSession {
     return { airplaneMode: enabled };
   }
 
-  async setRoaming(enabled: boolean, write: WriteContext): Promise<{ dataRoaming: boolean }> {
+  async setRoaming(enabled: boolean, write: WriteContext): Promise<{ dataRoaming: boolean | null }> {
     const cellular = this.#cellular("switch data roaming");
     if (!cellular.setRoaming) throw noWrite("switch data roaming");
     await cellular.setRoaming(enabled, write.check);
-    return { dataRoaming: enabled };
+    const { readback } = write.check;
+    return { dataRoaming: readback === "match" ? enabled : readback === "mismatch" ? !enabled : null };
   }
 
   async setDataLimit(limit: DataLimitSetting, write: WriteContext): Promise<DataLimitSetting> {
@@ -967,7 +968,7 @@ export class DriverRouterSession implements RouterSession {
     return Promise.reject(noWrite("change the router's security switches"));
   }
 
-  setWifi7(): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
+  setWifi7(): Promise<Wifi7Outcome> {
     return Promise.reject(noWrite("change the Wi-Fi 7 settings"));
   }
 

@@ -3,7 +3,7 @@ import { after, before, describe, it } from "node:test";
 import { type EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../src/session-errors.ts";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
-import { genericBandLock, genericMobileData, genericReboot, genericReconnect, readWanRepairBlockerTolerant } from "../src/protocols/hilink/generic-writes.ts";
+import { genericBandLock, genericMobileData, genericReboot, genericReconnect, genericRoaming, readWanRepairBlockerTolerant } from "../src/protocols/hilink/generic-writes.ts";
 import { newWriteCheck } from "../src/device-access.ts";
 import { validateGenericBandLock } from "../src/control-input.ts";
 import { genericDeleteSms, genericMarkSmsRead, genericSendSms } from "../src/drivers/huawei/sms.ts";
@@ -157,6 +157,32 @@ describe("generic writes: LTE band lock (net/net-mode)", () => {
     const check = newWriteCheck();
     assert.deepEqual(await genericBandLock(session, check, [1], ADVERTISED), { bands: [1], before: "800800c5" });
     assert.deepEqual(check, { endpoints: ["/api/net/net-mode"], readback: "unknown", reason: "unreadable" });
+  });
+});
+
+describe("generic writes: a switch is told as it was read back", () => {
+  const CONNECTION = "<response><RoamAutoConnectEnable>0</RoamAutoConnectEnable><MaxIdelTime>600</MaxIdelTime><ConnectMode>0</ConnectMode><MTU>1500</MTU></response>";
+  /** A router that takes every write; `after` is what it answers from the second read on (an error: refused). */
+  const taking = (first: string, after: string | Error): EphemeralCpeSession => {
+    let gets = 0;
+    return {
+      get: async () => {
+        gets += 1;
+        if (gets === 1) return first;
+        if (after instanceof Error) throw after;
+        return after;
+      },
+      postXml: async () => "<response>OK</response>",
+    } as unknown as EphemeralCpeSession;
+  };
+
+  it("resolves data roaming as the router reports it: changed, left as it was, or not readable", async () => {
+    const on = CONNECTION.replace("Enable>0<", "Enable>1<");
+    for (const [after, value, readback] of [[on, true, "match"], [CONNECTION, false, "mismatch"], [new CpeApiError("100004"), null, "unknown"]] as const) {
+      const check = newWriteCheck();
+      assert.equal(await genericRoaming(taking(CONNECTION, after), check, true), value);
+      assert.equal(check.readback, readback);
+    }
   });
 });
 

@@ -193,6 +193,13 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 `docker-compose.yml` itself only pulls the published image and has no `build`; `docker-compose.build.yml`, in the source tree, adds `build: .` and names the local build `cpe-dash:local`, so it is never mixed up with the published `ghcr.io/cky008/cpe-dash`. Pass both `-f` files to every later `docker compose` command.
 
+To have Settings → Device and `GET /api/health` name the commit you run, build first and then start, in place of the last command. Without this argument everything works, and the commit shows as "unknown".
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.build.yml build --build-arg BUILD_COMMIT="$(git rev-parse HEAD)"
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
+```
+
 ### Use host networking
 
 When you need `PEER_DISCOVERY_ENABLED`: uncomment the `network_mode: host` line, delete `ports:` and the line under it, and run `docker compose up -d`. The console is on port `18384` of the host; to change it, change `WEB_PORT=18384` under `environment:`. With host networking the container shares the host's network, so you lose a layer of isolation.

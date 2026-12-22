@@ -1,6 +1,7 @@
 import type { TerminalHostEntry } from "../../../src/api-contract.ts";
-import { type NicknameChange, validDeviceName } from "../../../src/device-nickname.ts";
+import { type NicknameChange, type NicknameLocalReason, validDeviceName } from "../../../src/device-nickname.ts";
 import { canEditNickname, unconfirmedWrite } from "../core/device-access-view.ts";
+import type { MessageKey } from "../i18n/zh-CN.ts";
 import { type AppContext, sameRouter } from "./context.ts";
 import { finishNickname } from "./access-result.ts";
 import { h, modalBackdrop } from "./dom.ts";
@@ -8,16 +9,27 @@ import { deviceLabel } from "./sensitive.ts";
 import { watchDialogsForToasts } from "./services.ts";
 import { runBusy } from "./widgets.ts";
 
+/** Why the name stays in FengSui, said before anything is typed and again before it is saved. */
+const LOCAL_REASONS: Readonly<Record<NicknameLocalReason, MessageKey>> = {
+  not_open: "topo.name_not_open",
+  not_implemented: "topo.name_not_built",
+  unsupported: "topo.name_unsupported",
+  insufficient: "topo.name_unread",
+};
+
 /** The selection follows a specific router observation, including the old name. */
 export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
   if (!host.nickname || document.getElementById("nicknameDialog")) return;
-  const { revision, canRestore, mode, routerName, routerNameMasked } = host.nickname;
+  const { revision, canRestore, mode, reason, routerName, routerNameMasked } = host.nickname;
   const binding = !!host.nickname.needsBinding;
   const localName = host.nickname.unboundName ?? host.displayName;
   const local = mode === "local" || binding;
   const conflict = mode === "conflict";
   const masked = ctx.privacy.isMasked("topology");
   const t = ctx.t;
+  const storage = t(!local ? "topo.name_native" : reason ? LOCAL_REASONS[reason] : "topo.name_local");
+  // Taking the FengSui nickname off never resets the name on the router
+  const restoreLabel = t(local ? "topo.remove_local" : "topo.restore_name");
   const localChoice = t(binding ? "topo.bind_name" : "topo.use_local");
   const routerChoice = routerNameMasked ? t("topo.check_router_name") : routerName ?? "";
   const current = sameRouter(ctx);
@@ -32,12 +44,12 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
   if (!ctx.privacy.isMasked("topology") && validDeviceName(host.displayName)) field.value = host.displayName;
   const save = h("button", { class: "btn btn-primary btn-sm rounded-lg", attrs: { type: "submit" }, data: { name: "save" } }, t("common.save"));
   const cancel = h("button", { class: "btn btn-ghost btn-sm rounded-lg", attrs: { type: "button" } }, t("common.cancel"));
-  const restore = h("button", { class: "btn btn-ghost btn-sm rounded-lg mr-auto", attrs: { type: "button" }, data: { name: "restore" } }, t("topo.restore_name"));
+  const restore = h("button", { class: "btn btn-ghost btn-sm rounded-lg mr-auto", attrs: { type: "button" }, data: { name: "restore" } }, restoreLabel);
   const meter = h("span", { class: "text-xs num muted" });
   const form = h("form", { class: "modal-box max-w-sm space-y-4" },
     h("div", { class: "space-y-1" }, h("h2", { class: "font-semibold", attrs: { id: "nicknameTitle" } }, t("topo.rename")),
       h("p", { class: "text-sm muted break-words" }, who)),
-    h("p", { class: "text-xs muted" }, t(local ? "topo.name_local" : "topo.name_native")),
+    h("p", { class: "text-xs muted" }, storage),
     h("label", { class: "block space-y-2" },
       h("span", { class: "flex items-center justify-between text-sm" }, t("topo.nickname"), meter), field,
       h("span", { class: "block text-xs muted", attrs: { id: "nicknameHint" } }, t("topo.name_hint"))),
@@ -58,7 +70,7 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
       try {
         const chooseRouter = "resolve" in change && change.resolve === "router";
         const title = "resolve" in change ? (chooseRouter ? t("topo.use_router") : localChoice)
-          : t("nickname" in change ? "topo.rename" : "topo.restore_name");
+          : "nickname" in change ? t("topo.rename") : restoreLabel;
         const body = [who];
         if ("resolve" in change) {
           body.push(t(chooseRouter ? "topo.drop_local" : binding ? "topo.bind_note" : "topo.copy_local"));
@@ -67,7 +79,7 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
         } else {
           body.push("nickname" in change ? t("topo.nickname") + " · " + change.nickname
             : t(local ? "topo.drop_local" : "topo.restore_note"));
-          if (local) body.push(t("topo.name_local"));
+          if (local && "nickname" in change) body.push(storage);
         }
         if (!local && !chooseRouter && unconfirmedWrite(ctx.store.state.scheduler, ["deviceNickname"])) body.push(t("ctl.experimental_note"));
         if (!await ctx.confirm({ title, body, confirmLabel: "nickname" in change ? t("common.save") : title, tone: "warning" })) return;
@@ -79,6 +91,8 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
         const result = await ctx.api.deviceNickname({ ...change, confirm: true });
         dialog.close();
         await finishNickname(ctx, current, result, selected);
+        // The router refused the name for good and FengSui kept it: say it did not reach the router
+        if (current() && !local && result.storage === "local" && !("resolve" in change && change.resolve === "router")) ctx.toast(t("topo.name_fell_back"), "warning");
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");
       } finally { busy = false; }
@@ -91,7 +105,8 @@ export function openNickname(ctx: AppContext, host: TerminalHostEntry): void {
       button.addEventListener("click", () => apply(button, { revision, resolve: source }));
       return h("div", { class: "space-y-2" },
         h("p", { class: "text-xs muted" }, t(source === "local" ? "topo.local_name" : "topo.router_name")),
-        h("p", { class: "font-medium break-all", attrs: { dir: "auto" } }, name || t("topo.unnamed")), button);
+        h("p", { class: "font-medium break-all", attrs: { dir: "auto" } }, name || t("topo.unnamed")),
+        h("p", { class: "text-xs muted" }, t(source === "router" ? "topo.drop_local" : binding ? "topo.bind_note" : "topo.copy_local")), button);
     };
     const choices = h("div", { class: "space-y-4" });
     const reveal = () => choices.replaceChildren(choice("router", routerChoice), choice("local", localName));

@@ -383,10 +383,11 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     ...(options.notifyFetchImpl ? { lockProbeFetch: options.notifyFetchImpl } : {}),
     lockProbeEnabled: () => behaviour.lockWanCheck,
   });
-  // Off, it says so, unless a lock on a router nobody verified is being watched (that watch runs whatever the settings say)
+  // Off, it says so, along with the watches that run whatever the settings say: a lock on a router nobody verified, a changed setting
   const selfHealStatus = (): SelfHealStatus => {
-    if (selfHeal.enabled) return selfHeal.status();
-    return { ...SELF_HEAL_OFF, lockRollback: selfHeal.status().lockRollback };
+    const now = selfHeal.status();
+    if (selfHeal.enabled) return now;
+    return { ...SELF_HEAL_OFF, lockRollback: now.lockRollback, ...(now.settings ? { settings: now.settings } : {}) };
   };
 
   // A band or cell lock on a router nobody verified is watched whoever asked for it, and undone if the WAN stays down

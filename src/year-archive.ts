@@ -131,12 +131,13 @@ export class YearArchive {
       const observed = Number(row.date.slice(0, 4));
       if (row.last <= now && observed >= 1970 && observed <= currentYear) years.add(observed);
     }
+    for (const observed of source.timeseries.curveYears(now)) if (observed >= 1970 && observed <= currentYear) years.add(observed);
     if (chosen < currentYear - 1 && !years.has(chosen)) throw new CpeControlValidationError("No history for that year.");
     years.add(chosen);
     const through = chosen === currentYear ? now : new Date(chosen + 1, 0, 1).getTime() - 1;
     const report = buildYearReport({
       days, hours, current: chosen === currentYear ? source.getCachedTelemetry() : null,
-      now: through, generatedAtMs: now, policy, since: since(this.#file),
+      now: through, generatedAtMs: now, policy, since: since(this.#file), curve: source.timeseries,
     });
     if (!validReport(report)) throw damaged();
     return { report, calendar: { currentYear, years: [...years].sort((a, b) => b - a) } };
@@ -147,7 +148,7 @@ export class YearArchive {
       if (this.#entries.length >= this.limit) throw full();
       const now = at ?? Date.now();
       const { report, calendar } = this.preview(source, year ?? new Date(now).getFullYear(), now);
-      if (report.year < calendar.currentYear - 1 && !report.firstDay) {
+      if (report.year < calendar.currentYear - 1 && !report.firstDay && !report.trend) {
         throw new CpeControlValidationError("No retained data to save for that year.");
       }
       const ref = { id: crypto.randomBytes(16).toString("hex"), year: report.year, generatedAtMs: now };

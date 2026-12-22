@@ -57,8 +57,12 @@ const DEMO_CSP =
 // checks took the demo to 604.2 KiB. Per-radio recovery on incomplete
 // tables brought it to 608.2 KiB. Keeping device protection and rollback
 // status current across slow polls put the console just over 284 KiB on
-// Node 26.12.1. Keep counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 612 : 286) * 1024;
+// Node 26.12.1. Telling a write the router accepted from its effect, the
+// year's curves for days the summaries miss and the H168-383 field
+// follow-ups took the console to 300.8 KiB and the demo to 635.2 KiB; the
+// owner allowed the caps to rise, to 304 KiB and 640 KiB.
+// Keep counting all lazy code.
+const GZIP_BUDGET_BYTES = (DEMO ? 640 : 304) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

@@ -62,8 +62,10 @@ export class CellularMcpTools implements McpToolProvider {
       // Some routers give the roaming switch only in cellular settings. It says nothing about the current network.
       const roaming = status?.roaming;
       // Ties are possible within a millisecond. Prefer a requested refresh, otherwise the poll.
-      const newerSetting = cellular && (!telemetry || cellular.capturedAtMs > telemetry.capturedAtMs ||
-        (fresh !== null && cellular.capturedAtMs === telemetry.capturedAtMs));
+      // A roaming write reads the switch back on its own: it can be newer than the rest of the settings.
+      const settingAtMs = cellular?.readAtMs?.dataRoaming ?? cellular?.capturedAtMs ?? 0;
+      const newerSetting = cellular && (!telemetry || settingAtMs > telemetry.capturedAtMs ||
+        (fresh !== null && settingAtMs === telemetry.capturedAtMs));
       const dataAllowed = newerSetting ? cellular.dataRoaming ?? roaming?.dataAllowed ?? null : roaming?.dataAllowed ?? cellular?.dataRoaming ?? null;
       return {
         ok: true,

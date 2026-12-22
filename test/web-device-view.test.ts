@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { CATALOG_SECTIONS, deviceSupportRow } from "../src/device-catalog.ts";
+import { DeviceAccess } from "../src/device-access.ts";
 import { type DeviceProfile, type DeviceReport, buildDeviceReport } from "../src/device-profile.ts";
 import { DEVICE_FEATURES } from "../src/features.ts";
+import { sanitizeDeviceReport } from "../src/sanitize.ts";
 import {
   deviceFeatureKey,
   featureKey,
@@ -15,6 +17,8 @@ import {
   reportFileName,
   reportIssueLink,
   reportJson,
+  reportTimes,
+  buildText,
   verificationNotice,
   SUPPORT_MARK_KEYS,
   checksSummary,
@@ -131,6 +135,33 @@ describe("web core: device view", () => {
     assert.equal(bandText([1, 3, 20]), "B1 B3 B20");
     assert.equal(bandText([]), null);
     assert.equal(bandText(null), null);
+  });
+
+  it("names the build by nine digits of its commit and its time, and says what is unknown", () => {
+    const t = (key: keyof (typeof SETTINGS_TEXT)["en"]): string => SETTINGS_TEXT.en[key];
+    const commit = "0123456789".repeat(4);
+    assert.match(buildText({ commit, builtAtIso: "2026-11-02T10:00:00Z" }, t), /^012345678 · \d\d-\d\d \d\d:\d\d$/);
+    assert.equal(buildText({ commit, builtAtIso: null }, t), "012345678 · unknown");
+    assert.match(buildText({ commit: null, builtAtIso: "2026-11-02T10:00:00Z" }, t), /^unknown · \d\d-/);
+    assert.equal(buildText({ commit: null, builtAtIso: null }, t), "unknown");
+    // The report carries the same nine digits, which its second pass leaves alone
+    const input = { probe: null, apiErrors: { sinceIso: "2026-11-02T08:00:00.000Z", entries: [] }, fengsuiVersion: "1.5.0", generatedAtIso: "2026-11-02T10:00:00.000Z" };
+    const build = { commit, builtAtIso: "2026-11-02T10:00:00Z" };
+    assert.deepEqual(sanitizeDeviceReport(buildDeviceReport({ ...input, build })).build, { commit: "012345678", builtAtIso: build.builtAtIso });
+    assert.equal(Object.hasOwn(buildDeviceReport(input), "build"), false);
+  });
+
+  it("lists when the report was made, the router identified and each section read, and says what has no time", () => {
+    const access = new DeviceAccess();
+    access.see("H168-383", "4.4.0.1");
+    access.noteRead("telemetry", { available: true }, Date.parse("2026-11-02T09:59:00.000Z"));
+    const report = buildDeviceReport({ probe: null, apiErrors: { sinceIso: "2026-11-02T08:00:00.000Z", entries: [] }, fengsuiVersion: "1.5.0", generatedAtIso: "2026-11-02T10:00:00.000Z", access: access.snapshot() });
+    const t = (key: keyof (typeof SETTINGS_TEXT)["en"]): string => SETTINGS_TEXT.en[key];
+    const [made, identified, read] = reportTimes(report, "en", t);
+    assert.deepEqual([made?.label, identified], ["Report created", { label: "Router identified", value: "not recorded" }]);
+    assert.match(made?.value ?? "", /^\d\d-\d\d \d\d:\d\d$/);
+    assert.match(read?.value ?? "", /^Signal and traffic \d\d-\d\d \d\d:\d\d, Nearby cells not recorded/);
+    assert.equal(reportTimes({ ...report, access: null }, "en", t).length, 2, "a report without them has no such line");
   });
 
   it("names the report file after the model and the time, and pretty-prints it", () => {

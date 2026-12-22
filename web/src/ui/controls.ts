@@ -1,13 +1,14 @@
-import type { AntennaModeName, BandLockRequest, RouterSettingsSnapshot } from "../../../src/api-contract.ts";
+import type { AntennaModeName, BandLockRequest, RedialStatus, RouterSettingsSnapshot, SettingWrite } from "../../../src/api-contract.ts";
+import type { WatchedSetting } from "../../../src/write-effect.ts";
 import { H168_383_LTE_BANDS, H168_383_NR_BANDS, bandsToHexMask } from "../../../src/rf-bounds.ts";
 import { VERIFIED_FIRMWARE } from "../../../src/firmware.ts";
 import { ApiError } from "../core/api.ts";
 import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
-import { type ControlsBlock, controlsBlock } from "../core/controls-block.ts";
+import { type ControlsBlock, type EffectNote, type RedialSeen, agedRedial, controlsBlock, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
 import { experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
-import { bandText, cellLockEffect, driverFamilyOf, locksNrBands, parseBandText } from "../core/lock-form.ts";
+import { bandText, cellLockEffect, driverFamilyOf, lockScopeText, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
 import { lockRollbackNote, selfHealRows } from "../core/self-heal-view.ts";
@@ -173,9 +174,87 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
   };
 
-  const patchSettings = (patch: Partial<RouterSettingsSnapshot>): void => {
-    const current = ctx.store.state.settings;
-    if (current) ctx.store.update({ settings: { ...current, ...patch } }, ["settings"]);
+  /** An effect note as text, with the date where the reading is not today's. */
+  const effectText = (note: EffectNote): string =>
+    ctx.t(note.key, note.atMs === undefined ? undefined : { time: formatClock(note.atMs, new Date(note.atMs).toDateString() !== new Date(ctx.now()).toDateString()) });
+  const effectClass = (note: EffectNote): string => `text-[0.6875rem] ${note.tone === "ok" ? "text-success" : "text-warning"}`;
+
+  /** The reply to the redial asked for here, until the polls carry it. */
+  let redialAnswer: { redial: RedialStatus; routerEpoch: number } | null = null;
+  // One element for good: it follows the polls without the drawer being drawn again
+  const redialLine = h("p", { attrs: { role: "status" }, data: { role: "redial" } });
+  let seenRedial: RedialSeen | null = null;
+  /** The redial to speak of, aged by this page's clock: with no poll getting through, no telemetry comes to end the watch. */
+  const currentRedial = (): RedialStatus | null => {
+    const { telemetry, routerEpoch } = ctx.store.state;
+    const redial = shownRedial(telemetry, redialAnswer?.routerEpoch === routerEpoch ? redialAnswer.redial : null);
+    if (!redial) return null;
+    seenRedial = redialSeen(redial, seenRedial, ctx.now());
+    return agedRedial(redial, seenRedial, ctx.now());
+  };
+  const renderRedial = (): void => {
+    const redial = currentRedial();
+    const note = redial && redialNote(redial);
+    const text = note
+      ? [note.selfHeal ? ctx.t("ctl.redial_self_heal") : "", effectText(note), note.link ? effectText(note.link) : ""].filter(Boolean).join(ctx.tr.locale === "zh-CN" ? "" : " ")
+      : "";
+    redialLine.className = note ? effectClass(note) : "hidden";
+    // The same words again would be read out again
+    if (redialLine.textContent !== text) redialLine.textContent = text;
+  };
+  const sendRedial = async (): Promise<void> => {
+    const { routerEpoch } = ctx.store.state;
+    try {
+      const { redial } = await ctx.api.reconnect();
+      redialAnswer = redial ? { redial, routerEpoch } : null;
+      renderRedial();
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  /** Read the settings now, because its owner asked: one login. */
+  const readSettingsOn = (button: HTMLButtonElement): void =>
+    runBusy(button, async () => {
+      try {
+        const acceptRead = settingsReply(ctx, true);
+        const res = await ctx.api.refreshSettings();
+        await acceptRead(res.settings, undefined, res.schedulerStatus);
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+  /** Under a control: what the readings since say of its last write, and a read to settle it where one can. */
+  const writeStatus = (setting: WatchedSetting): HTMLElement | null => {
+    const record = ctx.store.state.settings?.writes?.find((w) => w.setting === setting);
+    if (!record) return null;
+    const note = settingWriteNote(record);
+    let check: HTMLElement | null = null;
+    if (note.check) {
+      const button = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button", title: ctx.t("ctl.write_check_hint") }, data: { allowWhenBlocked: "", action: "check-write" } }, icon("refresh"), ctx.t("ctl.write_check"));
+      button.addEventListener("click", () => readSettingsOn(button));
+      check = h("div", { class: "flex items-center gap-2" }, button, h("span", { class: "text-[0.6875rem] faint" }, ctx.t("ctl.write_check_hint")));
+    }
+    return h(
+      "div",
+      { class: "space-y-1", attrs: { role: "status" }, data: { write: setting, state: record.state } },
+      h("p", { class: effectClass(note) }, effectText(note)),
+      note.otherSession ? h("p", { class: "text-[0.6875rem] faint" }, ctx.t("ctl.write_other_session")) : null,
+      check
+    );
+  };
+
+  /**
+   * Send a write whose "OK" promises nothing. The switch goes back to the last value read from the
+   * router (drawn again here where no new settings came to do it), and the record of what was
+   * asked for goes with the settings.
+   */
+  const submitSetting = async (send: () => Promise<ReadonlyArray<SettingWrite>>): Promise<void> => {
+    const before = ctx.store.state;
+    const writes = await send();
+    ctx.store.noteSettingWrites(before, writes);
+    if (dialog.open && ctx.store.state.settings === before.settings) render();
   };
 
   /**
@@ -234,9 +313,9 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const describe = (rat: "LTE" | "NR", value: Array<number> | "all" | undefined): string =>
       value === undefined ? "" : value === "all" ? ctx.t("ctl.all_bands", { rat }) : value.map((b) => bandLabel(rat, b)).join("+");
     const summary = [describe("LTE", lte), describe("NR", nr)].filter(Boolean).join(" · ");
-    // Whether a lock that cuts the WAN is rolled back on its own, said before it is applied
+    // What it writes and what cannot be put back, and whether a lock that cuts the WAN is rolled back on its own: said before it is applied
     void ctx
-      .confirm({ title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" })
+      .confirm({ title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...lockScopeText({ kind: "bands", ...body }, ctx.store.state, ctx.t), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" })
       .then((ok) => {
         if (!ok) return;
         runBusy(button, async () => {
@@ -517,29 +596,32 @@ export function mountControls(ctx: AppContext): { open(): void } {
       )
     );
 
+  /** Mobile data on and off as two buttons, for where its state is not read, or not read back since the last change. */
+  const mobileDataButtons = (): HTMLButtonElement[] => {
+    const on = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" }, data: { action: "mobile-on" } }, icon("signal"), ctx.t("ctl.mobile_data_on"));
+    const off = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" }, data: { action: "mobile-off" } }, icon("x"), ctx.t("ctl.mobile_data_off"));
+    on.addEventListener("click", () => {
+      void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_data_on"), body: [], confirmLabel: ctx.t("ctl.mobile_data_on") }).then((ok) => {
+        if (ok) runBusy(on, () => submitSetting(async () => (await ctx.api.mobileData(true)).writes).catch(fail));
+      });
+    });
+    off.addEventListener("click", () => {
+      void confirmExperimental(["mobileData"], mobileOffConfirm()).then((ok) => {
+        if (ok) runBusy(off, () => submitSetting(async () => (await ctx.api.mobileData(false)).writes).catch(fail));
+      });
+    });
+    return [on, off];
+  };
+
   /** Mobile data, redial and reboot on a model nobody verified: only those turned on. */
   const experimentalSystemSection = (open: ReadonlyArray<string>): HTMLElement => {
     const buttons: HTMLElement[] = [];
-    if (open.includes("mobileData")) {
-      const on = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("signal"), ctx.t("ctl.mobile_data_on"));
-      const off = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("x"), ctx.t("ctl.mobile_data_off"));
-      on.addEventListener("click", () => {
-        void confirmExperimental(["mobileData"], { title: ctx.t("ctl.mobile_data_on"), body: [], confirmLabel: ctx.t("ctl.mobile_data_on") }).then((ok) => {
-          if (ok) runBusy(on, () => ctx.api.mobileData(true).then(() => undefined, fail));
-        });
-      });
-      off.addEventListener("click", () => {
-        void confirmExperimental(["mobileData"], mobileOffConfirm()).then((ok) => {
-          if (ok) runBusy(off, () => ctx.api.mobileData(false).then(() => undefined, fail));
-        });
-      });
-      buttons.push(on, off);
-    }
+    if (open.includes("mobileData")) buttons.push(...mobileDataButtons());
     if (open.includes("reconnect")) {
       const redial = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("zap"), ctx.t("ctl.reconnect"));
       redial.addEventListener("click", () => {
         void confirmExperimental(["reconnect"], { title: ctx.t("ctl.reconnect_title"), body: [ctx.t("ctl.reconnect_body")], confirmLabel: ctx.t("ctl.reconnect"), tone: "warning" }).then((ok) => {
-          if (ok) runBusy(redial, () => ctx.api.reconnect().then(() => undefined, fail));
+          if (ok) runBusy(redial, sendRedial);
         });
       });
       buttons.push(redial);
@@ -559,7 +641,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       });
       buttons.push(reboot);
     }
-    return section(ctx.t("ctl.system"), h("div", { class: "flex flex-wrap gap-2 justify-end" }, ...buttons));
+    return section(ctx.t("ctl.system"), h("div", { class: "flex flex-wrap gap-2 justify-end" }, ...buttons), open.includes("mobileData") ? writeStatus("mobileDataEnabled") : null, open.includes("reconnect") ? redialLine : null);
   };
 
   // The cellular settings are a section of their own, loaded when a router has one of them open
@@ -596,7 +678,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     applyBtn.addEventListener("click", () => applyBands(applyBtn));
     const unlockBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("unlock"), ctx.t("ctl.unlock_all"));
     unlockBtn.addEventListener("click", () => {
-      void ctx.confirm({ title: ctx.t("ctl.unlock_title"), body: [ctx.t("ctl.unlock_body")], confirmLabel: ctx.t("ctl.unlock_all") }).then((ok) => {
+      void ctx.confirm({ title: ctx.t("ctl.unlock_title"), body: [ctx.t("ctl.unlock_body"), ...lockScopeText({ kind: "unlock" }, ctx.store.state, ctx.t)], confirmLabel: ctx.t("ctl.unlock_all") }).then((ok) => {
         if (!ok) return;
         runBusy(unlockBtn, async () => {
           try {
@@ -632,15 +714,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     // A read: offered while writes are refused too
     const accept = settingsReply(ctx);
     const readBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { allowWhenBlocked: "" } }, icon("refresh"), ctx.t("ctl.settings_read"));
-    const readSettings = () => runBusy(readBtn, async () => {
-      try {
-        const acceptRead = settingsReply(ctx, true);
-        const res = await ctx.api.refreshSettings();
-        await acceptRead(res.settings, undefined, res.schedulerStatus);
-      } catch (err) {
-        fail(err);
-      }
-    });
+    const readSettings = () => readSettingsOn(readBtn);
     readBtn.addEventListener("click", readSettings);
 
     // Whether antennas are plugged in is the H168-383's to say: another model's answer carries no such state
@@ -726,7 +800,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
             });
         })
       ),
-      settings?.upnpEnabled && ctx.store.state.scheduler?.device?.lanSections?.includes("upnpMappings") && upnpList,
+      // On, with a list FengSui does not offer here: said, so that it does not pass for "no ports open"
+      settings?.upnpEnabled && (scheduler?.device?.lanSections?.includes("upnpMappings") ? upnpList : scheduler?.device?.model ? h("p", { class: "text-xs muted", data: { upnpUnlisted: "1" } }, ctx.t("lan.upnpUnlisted")) : null),
       h("div", { class: "flex items-center gap-2 py-1.5 border-b border-dashed border-base-content/10" }, h("span", { class: "text-sm flex-1" }, withHelp(ctx, ctx.t("ctl.dmz"), "dmz")), dmzInput, dmzToggle),
       dmzError.node,
       ...FIREWALL_SWITCHES.map(([key, label, help]) => {
@@ -780,13 +855,11 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 input.checked = !next;
                 return;
               }
-              write(input, async () => {
-                const res = await ctx.api.wifi7({ mloEnable: next });
-                patchSettings({ wifi7: res.wifi7 });
-              });
+              write(input, () => submitSetting(async () => (await ctx.api.wifi7({ mloEnable: next })).wifi7.writes));
             });
         })
       ),
+      writeStatus("mloEnable"),
       switchRow(
         withHelp(ctx, ctx.t("ctl.dbho"), "dbho"),
         toggle(settings?.wifi7.dbhoEnable ?? false, noSettings, (next, input) => {
@@ -800,13 +873,11 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 input.checked = !next;
                 return;
               }
-              write(input, async () => {
-                const res = await ctx.api.wifi7({ dbhoEnable: next });
-                patchSettings({ wifi7: res.wifi7 });
-              });
+              write(input, () => submitSetting(async () => (await ctx.api.wifi7({ dbhoEnable: next })).wifi7.writes));
             });
         })
-      )
+      ),
+      writeStatus("dbhoEnable")
     );
 
     const antennaSection = section(
@@ -819,7 +890,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
           const button = h("button", { class: `btn btn-sm join-item flex-1 ${settings?.antenna.mode === mode ? "btn-primary" : "btn-ghost"}`, attrs: { type: "button", "aria-pressed": String(settings?.antenna.mode === mode) } }, ctx.t(label));
           button.disabled = noSettings;
           button.addEventListener("click", () => {
-            if (settings?.antenna.mode === mode) return;
+            // Not read back since the last change: the mode shown may no longer be the router's
+            if (settings?.antenna.mode === mode && !settings.writes?.some((w) => w.setting === "antennaMode" && w.state === "unread")) return;
             const a1 = insertKnown && Boolean(settings?.antenna.antenna1Inserted);
             const a2 = insertKnown && Boolean(settings?.antenna.antenna2Inserted);
             const tone =
@@ -839,8 +911,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 if (!ok) return;
                 runBusy(button, async () => {
                   try {
-                    const res = await ctx.api.antenna(mode);
-                    if (settings) patchSettings({ antenna: { ...settings.antenna, mode: res.antenna.mode, rawCode: String(res.antenna.rawCode) } });
+                    await submitSetting(async () => (await ctx.api.antenna(mode)).antenna.writes);
                   } catch (err) {
                     fail(err);
                   }
@@ -850,6 +921,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           return button;
         })
       ),
+      writeStatus("antennaMode"),
       settings && insertKnown
         ? h(
             "p",
@@ -865,7 +937,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const reconnectBtn = h("button", { class: "btn btn-ghost btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("zap"), ctx.t("ctl.reconnect"));
     reconnectBtn.addEventListener("click", () => {
       void ctx.confirm({ title: ctx.t("ctl.reconnect_title"), body: [ctx.t("ctl.reconnect_body")], confirmLabel: ctx.t("ctl.reconnect"), tone: "warning" }).then((ok) => {
-        if (ok) runBusy(reconnectBtn, () => ctx.api.reconnect().then(() => undefined, fail));
+        if (ok) runBusy(reconnectBtn, sendRedial);
       });
     });
     const rebootBtn = h("button", { class: "btn btn-error btn-outline btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("power"), ctx.t("ctl.reboot"));
@@ -885,25 +957,27 @@ export function mountControls(ctx: AppContext): { open(): void } {
 
     const systemSection = section(
       ctx.t("ctl.system"),
-      switchRow(
-        withHelp(ctx, ctx.t("ctl.mobile_data"), "mobile-data"),
-        toggle(settings?.mobileDataEnabled ?? true, noSettings, (next, input) => {
-          const run = (): void =>
-            write(input, async () => {
-              const res = await ctx.api.mobileData(next);
-              patchSettings({ mobileDataEnabled: res.mobileDataEnabled });
-            });
-          if (next) {
-            run();
-            return;
-          }
-          void ctx.confirm(mobileOffConfirm()).then((ok) => {
-            if (ok) run();
-            else input.checked = true;
-          });
-        })
-      ),
-      h("div", { class: "flex flex-wrap gap-2 justify-end pt-1" }, reconnectBtn, rebootBtn)
+      // A switch would offer only the opposite of a reading that may no longer hold: both ways, so that turning it off never hides the way back
+      mobileDataUnsure(settings)
+        ? h("div", { class: "space-y-1.5", data: { role: "mobile-data-unsure" } }, h("p", { class: "text-sm" }, withHelp(ctx, ctx.t("ctl.mobile_data"), "mobile-data")), h("div", { class: "flex flex-wrap gap-2 justify-end" }, ...mobileDataButtons()))
+        : switchRow(
+            withHelp(ctx, ctx.t("ctl.mobile_data"), "mobile-data"),
+            toggle(settings?.mobileDataEnabled ?? true, noSettings, (next, input) => {
+              const run = (): void =>
+                write(input, () => submitSetting(async () => (await ctx.api.mobileData(next)).writes));
+              if (next) {
+                run();
+                return;
+              }
+              void ctx.confirm(mobileOffConfirm()).then((ok) => {
+                if (ok) run();
+                else input.checked = true;
+              });
+            })
+          ),
+      writeStatus("mobileDataEnabled"),
+      h("div", { class: "flex flex-wrap gap-2 justify-end pt-1" }, reconnectBtn, rebootBtn),
+      redialLine
     );
 
     const block = controlsBlock(scheduler, avoidance);
@@ -936,6 +1010,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const deviceBtn = h("button", { class: "btn btn-sm btn-primary rounded-lg gap-1.5", attrs: { type: "button" }, data: { action: "open-device", allowWhenBlocked: "" } }, icon("cpu"), ctx.t("dev.open_device"));
     deviceBtn.addEventListener("click", () => dialog.close());
     renderSelfHeal();
+    renderRedial();
     const selfHealSection = section(withHelp(ctx, ctx.t("ctl.self_heal"), "self-heal"), selfHealList, h("p", { class: "text-[0.6875rem] faint" }, ctx.t("heal.hint")));
     let sections: HTMLElement[];
     if (lockedModel === null) {
@@ -1022,11 +1097,16 @@ export function mountControls(ctx: AppContext): { open(): void } {
     label?.replaceWith(currentLock(label.dataset["currentLock"] === "details"));
   });
   ctx.store.subscribe(["scheduler", "telemetry"], () => {
+    // Its time on this page starts when it arrives, not when the drawer is opened
+    currentRedial();
     if (!dialog.open) return;
     // A block that starts or ends turns the controls off or on again; otherwise only the self-heal rows change
     const { scheduler, avoidance } = ctx.store.state;
     if (controlsBlock(scheduler, avoidance) !== shownBlock) render();
-    else renderSelfHeal();
+    else {
+      renderSelfHeal();
+      renderRedial();
+    }
   });
   ctx.tr.onChange(() => {
     if (dialog.open) render();

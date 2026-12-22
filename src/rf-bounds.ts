@@ -16,6 +16,12 @@ export type RatName = "LTE" | "NR";
  */
 export const H168_383_LTE_BANDS: ReadonlyArray<number> = [1, 3, 5, 7, 8, 20, 28, 32, 38, 40, 41, 42, 43, 71];
 
+/**
+ * The `NetworkBand` every `net-mode` write of FengSui carries on the H168-383, whatever the router
+ * reported before: a router whose own value differs does not get it back from a band lock or an unlock.
+ */
+export const H168_383_NETWORK_BAND_HEX = "3fffffff";
+
 /** Downlink EARFCN range per H168-383 LTE band (3GPP TS 36.101, Table 5.7.3-1). */
 export const LTE_DL_EARFCN_RANGES: Readonly<Record<number, readonly [number, number]>> = {
   1: [0, 599],

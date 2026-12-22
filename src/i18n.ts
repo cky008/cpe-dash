@@ -155,6 +155,7 @@ export type I18nKey =
   | "alerts.experiment_lock_rolled_back"
   | "alerts.experiment_lock_restored"
   | "alerts.link_change_rolled_back"
+  | "alerts.link_change_restore_unconfirmed"
   | "alerts.link_change_rollback_failed"
   | "alerts.link_change_not_rolled_back"
   | "alerts.wan_auto_reconnect"

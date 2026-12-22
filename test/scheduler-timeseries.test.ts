@@ -925,7 +925,8 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
       mloEnable: true,
       dbhoEnable: true,
     });
-    assert.deepEqual(wifi7Result, { mloEnable: true, dbhoEnable: true });
+    assert.deepEqual([wifi7Result.mloEnable, wifi7Result.dbhoEnable], [true, true]);
+    assert.deepEqual(wifi7Result.writes.map((w) => [w.setting, w.state]), [["mloEnable", "unread"], ["dbhoEnable", "unread"]]);
 
     // 8. setAntennaMode
     const antResult = await core.controls.setAntennaMode("auto" satisfies AntennaModeName);
@@ -1293,7 +1294,7 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     await stopFengSuiCore(core);
   });
 
-  it("folds confirmed Wi-Fi 7, antenna and mobile-data writes into cached settings and pushes a settings event without extra sessions", async () => {
+  it("keeps the last read settings after accepted Wi-Fi 7, antenna and mobile-data writes, pushes their records without extra sessions, and lets the next read judge them", async () => {
     const fx = createSchedulerFixture({});
     const core = createFengSuiCore({
       connection: fx.connection,
@@ -1325,14 +1326,16 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     assert.equal(settingsEvents.length, 4);
     const latest = core.monitor.getCachedSettings();
     assert.ok(latest);
-    assert.deepEqual(latest.wifi7, { mloEnable: false, dbhoEnable: true });
-    assert.equal(latest.antenna.mode, "external");
-    assert.equal(latest.antenna.rawCode, "2");
-    assert.equal(latest.mobileDataEnabled, false);
+    // This router says OK to every write and changes nothing, as the H168-383 did for Wi-Fi 7
+    assert.deepEqual([latest.wifi7, latest.antenna, latest.mobileDataEnabled], [baseline.wifi7, baseline.antenna, true]);
+    const records = (snap: RouterSettingsSnapshot | null): unknown[] => (snap?.writes ?? []).map((w) => [w.setting, w.requested, w.state]).sort();
+    assert.deepEqual(records(latest), [["antennaMode", "external", "unread"], ["mloEnable", false, "unread"], ["mobileDataEnabled", false, "unread"]]);
     // Capture timestamps keep marking the last full read; untouched fields are carried over as-is
     assert.equal(latest.capturedAtMs, baseline.capturedAtMs);
     assert.equal(latest.natType, baseline.natType);
     assert.deepEqual(settingsEvents[3], latest);
+
+    assert.deepEqual(records(await core.monitor.refreshSettings()), [["antennaMode", "external", "unchanged"], ["mloEnable", false, "unchanged"], ["mobileDataEnabled", false, "unchanged"]]);
 
     await stopFengSuiCore(core);
   });

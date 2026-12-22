@@ -9,6 +9,7 @@ import type {
   TelegramChatRecord,
   WriteFeature,
 } from "../../../src/api-contract.ts";
+import type { BuildInfo } from "../../../src/version.ts";
 import type { AuditEntry } from "../../../src/audit-log.ts";
 import {
   type BehaviourKey,
@@ -23,7 +24,7 @@ import {
 } from "../../../src/behaviour-settings.ts";
 import { TOKEN_LIFETIMES_DAYS, TOKEN_PERMISSIONS, type TokenPermission } from "../../../src/console-policy.ts";
 import type { PublicTokenRecord } from "../../../src/console-settings.ts";
-import { DEVICE_FEATURES } from "../../../src/features.ts";
+import { DEVICE_FEATURES, isWriteFeature } from "../../../src/features.ts";
 import { deviceIssueUrl } from "../../../src/feedback.ts";
 import { FAMILY_AUTO, type RouterFamily, routerFamilyOf } from "../../../src/router-family.ts";
 import type { ConnectionTestResult } from "../../../src/scheduler.ts";
@@ -44,13 +45,12 @@ import {
   tokenFlowText,
   tokenState,
 } from "../core/console-view.ts";
-import { experimentalOffer, experimentalWrites, hasReportedFeatures, hasSwitch, readbackTone, reportVerified } from "../core/device-access-view.ts";
+import { experimentalOffer, experimentalWrites, hasReportedFeatures, hasSwitch, notOpenWrites, readbackTone, reportVerified, writeReason, writeState } from "../core/device-access-view.ts";
 import {
   featureKey,
   READBACK_KEYS,
   READ_STATE_KEYS,
   SECTION_KEYS,
-  WRITE_STATE_KEYS,
   bandText,
   checksSummary,
   detectedText,
@@ -61,6 +61,8 @@ import {
   reportFileName,
   reportIssueLink,
   reportJson,
+  reportTimes,
+  buildText,
   supportCells,
   supportIntro,
   supportDocsUrl,
@@ -69,6 +71,7 @@ import {
   switchScope,
   verificationNotice,
   writeResultDetail,
+  writeStateKey,
   writesText,
 } from "../core/device-view.ts";
 import { PAUSE_CHOICES_MINUTES } from "../../../src/connection-pause.ts";
@@ -183,6 +186,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   let audit: AuditEntry[] | null = null;
   let device: DeviceProfileResponse | null = null;
   let report: DeviceReport | null = null;
+  /** The daemon's build (`null`: not read yet), read again each time the Device tab opens. */
+  let build: BuildInfo | null = null;
   /** The experimental writes and their recent results (read again each time the Device tab opens). */
   let experimental: ExperimentalWritesResponse | null = null;
   const switching = new Set<WriteFeature>();
@@ -512,6 +517,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         "div",
         { class: "space-y-2" },
         summaryOf(report),
+        h("dl", { class: "space-y-0.5 text-xs", data: { role: "report-times" } }, ...reportTimes(report, ctx.tr.locale, t).map(({ label, value }) =>
+          h("div", { class: "flex flex-wrap gap-x-2" }, h("dt", { class: "faint" }, label), h("dd", { class: "muted" }, value)))),
         h("div", { class: "text-xs muted" }, t("report_preview")),
         // Text only, never markup (the report is the router's data)
         h("pre", { class: "font-mono text-[0.6875rem] leading-snug max-h-64 overflow-auto rounded-lg bg-base-200/70 p-2 whitespace-pre-wrap break-all" }, json),
@@ -546,15 +553,16 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     const row = device?.support ?? null;
     if (!row) return null;
     const locale = ctx.tr.locale;
-    const cells = supportCells(row, locale).map(({ label, mark }) =>
-      h(
+    const cells = supportCells(row, locale, notOpenWrites(ctx.store.state.scheduler)).map(({ label, mark, notOpen }) => {
+      const said = notOpen ? t("exp_state_not_open") : supportMarkText(mark, t);
+      return h(
         "li",
-        { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs", data: { mark: mark || "none" }, attrs: { title: supportMarkText(mark, t) } },
+        { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs", data: { mark: mark || "none" }, attrs: { title: said } },
         h("span", { class: "truncate" }, label),
-        h("span", { class: "ml-auto font-semibold", attrs: { "aria-hidden": "true" } }, mark),
-        h("span", { class: "sr-only" }, supportMarkText(mark, t))
-      )
-    );
+        h("span", { class: `ml-auto ${notOpen ? "faint shrink-0" : "font-semibold"}`, attrs: { "aria-hidden": "true" } }, notOpen ? t("capability_not_open") : mark),
+        h("span", { class: "sr-only" }, said)
+      );
+    });
     const notes = supportNotes(row, locale);
     const issueUrl = row.model === null && !ctx.demo ? deviceIssueUrl(device?.profile?.identity ?? null) : null;
     const intro = supportIntro(row);
@@ -587,12 +595,15 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
       const features = DEVICE_FEATURES.map((feature) => {
         const capability = profile.capabilities.features[feature];
         const supported = capability.state === "supported";
+        const scheduler = ctx.store.state.scheduler;
+        const reason = isWriteFeature(feature) ? writeReason(scheduler, feature) : undefined;
+        const title = isWriteFeature(feature) && !supported ? t(writeStateKey(writeState(scheduler, feature), writeReason(scheduler, feature))) : "";
         return h(
           "li",
-          { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs" },
+          { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs", ...(title ? { title } : {}) },
           icon(supported ? "check" : "info", supported ? "text-success" : "text-base-content/40"),
           h("span", { class: "truncate" }, t(featureKey(feature))),
-          h("span", { class: "ml-auto faint" }, t(deviceFeatureKey(feature, capability)))
+          h("span", { class: "ml-auto faint" }, t(deviceFeatureKey(feature, capability, reason)))
         );
       });
       const endpoints = profile.capabilities.endpoints.map((endpoint) =>
@@ -625,7 +636,18 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         h("div", { class: "space-y-1" }, h("div", { class: "fs-label" }, t("endpoints_title")), h("ul", { class: "divide-y divide-base-content/[0.06]" }, ...endpoints), h("p", { class: "text-xs faint" }, t("endpoints_note")))
       );
     }
-    return h("div", { class: "space-y-4" }, notice(t(verdict.key, verdict.params), verdict.tone), supportBlock(), accessBlock(), scheduleButton(ctx), experimentalBlock(), agentBlock(), h("p", { class: "muted" }, t("device_intro")), details, reportBlock());
+    return h("div", { class: "space-y-4" }, notice(t(verdict.key, verdict.params), verdict.tone), supportBlock(), accessBlock(), scheduleButton(ctx), experimentalBlock(), agentBlock(), h("p", { class: "muted" }, t("device_intro")), details, h("p", { class: "text-xs muted", data: { role: "build" } }, t("build_line", { build: build ? buildText(build, t) : DASH })), reportBlock());
+  };
+
+  const loadBuild = (): void => {
+    void ctx.api
+      .health()
+      .then((res) => {
+        // A daemon from before builds were recorded says nothing
+        build = res.build ?? { commit: null, builtAtIso: null };
+        if (tab === "device") render();
+      })
+      .catch(() => undefined);
   };
 
   const loadExperimental = (): void => {
@@ -696,7 +718,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
           "span",
           { class: "flex-1 min-w-0 text-sm" },
           label,
-          h("span", { class: `block text-[0.6875rem] ${state === "enabled" ? "text-warning" : "faint"}` }, t(WRITE_STATE_KEYS[state])),
+          h("span", { class: `block text-[0.6875rem] ${state === "enabled" ? "text-warning" : "faint"}` }, t(writeStateKey(state, writeReason(scheduler, feature)))),
           scope ? h("span", { class: "block text-[0.6875rem] faint" }, scope) : null
         ),
         control
@@ -874,6 +896,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     if (!access || access.writes === "unknown") return null;
     const unverified = access.writes === "experimental";
     const open = experimentalWrites(ctx.store.state.scheduler);
+    // The model is verified as a whole, and what FengSui added since is still closed on it: say both
+    const closed = notOpenWrites(ctx.store.state.scheduler);
     const reads = (Object.keys(SECTION_KEYS) as Array<keyof typeof SECTION_KEYS>).map((section) => {
       const read = access.reads[section];
       const good = read.state === "verified" || read.state === "available";
@@ -895,6 +919,9 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         icon(!unverified ? "unlock" : open.length > 0 ? "alert" : "lock"),
         writesText(access.writes, open.length, t, reportVerified(ctx.store.state.scheduler), hasReportedFeatures(ctx.store.state.scheduler))
       ),
+      closed.length > 0
+        ? h("p", { class: "text-xs muted", data: { role: "not-open" } }, t("access_writes_not_open", { count: closed.length, names: closed.map((feature) => t(featureKey(feature))).join(ctx.tr.locale === "en" ? ", " : "、") }))
+        : null,
       h("ul", { class: "grid grid-cols-1 sm:grid-cols-2 gap-1.5" }, ...reads),
       unverified ? h("p", { class: "text-xs faint" }, t("access_note")) : null
     );
@@ -1556,7 +1583,10 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     else if (next === "telegram" && summary?.telegram.configured === true) load("chats");
     else render();
     // The experimental writes and their results change with every write: read them each time
-    if (next === "device") loadExperimental();
+    if (next === "device") {
+      loadExperimental();
+      loadBuild();
+    }
   };
 
   const history = historyEditor(ctx, t, (s) => { summary = s; }, () => { if (dialog.open && tab === "history") render(); });

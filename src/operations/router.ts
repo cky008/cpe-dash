@@ -159,7 +159,7 @@ export const ROUTER_OPERATIONS = {
       tool: "reconnect_cellular",
       title: "Reconnect the Mobile Connection",
       description:
-        "Drop and set up again the router's mobile data connection without restarting it; the internet is down for a few seconds and the WAN address may change. On a router without a reconnect command of its own, FengSui turns the connection off and on again, and always sends the turn-on, even when the session is cut short.",
+        "Drop and set up again the router's mobile data connection without restarting it; the internet is down for a few seconds and the WAN address may change. On a router without a reconnect command of its own, FengSui turns the connection off and on again, and always sends the turn-on, even when the session is cut short. The result only says the router took the command: send it once, then call get_cpe_telemetry after a while and read redial.effect (observed, or unconfirmed with a reason). unconfirmed does not mean it failed.",
       annotations: ONE_SHOT,
       properties: {},
     },
@@ -226,7 +226,7 @@ export const ROUTER_OPERATIONS = {
       tool: "set_mobile_data",
       title: "Turn Mobile Data On or Off",
       description:
-        "Turn the router's mobile data on (enabled: true) or off (enabled: false). While it is off the router has no internet over the mobile network, though it stays reachable on the LAN. FengSui never turns it back on on its own: it stays off until someone turns it on here or in the console. Requires confirm: true.",
+        "Turn the router's mobile data on (enabled: true) or off (enabled: false). While it is off the router has no internet over the mobile network, though it stays reachable on the LAN. FengSui never turns it back on on its own: it stays off until someone turns it on here or in the console. The result repeats what was asked for; writes[].state says whether the router has confirmed it (unread: not read back yet, so call get_router_settings with refresh: true; do not send the change again). Requires confirm: true.",
       annotations: REPEATABLE,
       properties: { enabled: { type: "boolean", description: "true turns mobile data on, false turns it off." } },
       required: ["enabled"],
@@ -241,7 +241,7 @@ export const ROUTER_OPERATIONS = {
       tool: "set_wifi_and_antenna",
       title: "Change Wi-Fi Multi-Link, 5 GHz Priority and the Antenna",
       description:
-        "Turn Wi-Fi multi-link operation (MLO) or 5 GHz priority on or off, and/or choose which cellular antennas the router uses. Send only what changes; a setting this router does not have is refused before anything is sent. get_router_settings shows the current state. Wi-Fi devices may reconnect after an MLO or 5 GHz priority change.",
+        "Turn Wi-Fi multi-link operation (MLO) or 5 GHz priority on or off, and/or choose which cellular antennas the router uses. Send only what changes; a setting this router does not have is refused before anything is sent. get_router_settings shows the current state. Wi-Fi devices may reconnect after an MLO or 5 GHz priority change. The result repeats what was asked for; writes[].state says whether the router has confirmed it (unread: not read back yet, so call get_router_settings with refresh: true; unchanged: the router still has the old value). Do not send a change again because it is unread or unchanged.",
       annotations: REPEATABLE,
       properties: {
         mloEnable: { type: "boolean", description: "Wi-Fi multi-link operation (MLO): devices that support it use several bands at once. Some older devices connect badly while it is on." },

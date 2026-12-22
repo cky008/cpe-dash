@@ -319,7 +319,7 @@ describe("HiLink shared writes: router switches", () => {
     const { cpe, session, posts } = router();
     const check = newWriteCheck();
     const { value } = await session((s) => checkedWifi7(s, check, { mloEnable: true }));
-    assert.deepEqual(value, { mloEnable: true, dbhoEnable: true });
+    assert.deepEqual(value, { mloEnable: true, dbhoEnable: true, before: { mloEnable: false, dbhoEnable: true }, observed: { mloEnable: true, dbhoEnable: true } });
     assert.deepEqual(posts(), [{ path: "/api/wlan/wlandbho", body: '{"MloEnable":true,"DbhoEnable":true}' }]);
     assert.deepEqual([check.readback, cpe.settings.wifi7.MloEnable], ["match", true]);
     await assert.rejects(session((s) => checkedWifi7(s, newWriteCheck(), {})), CpeControlValidationError);

@@ -211,16 +211,21 @@ describe("cellular settings through the daemon (zte-goform)", () => {
       assert.deepEqual([fx.linkChanges[0]?.kind, fx.linkChanges[0]?.change], ["sim_slot", { kind: "sim_slot", previous: { kind: "physical", index: 1 } }]);
       const record = fx.core.scheduler.genericWrites.at(-1);
       assert.deepEqual([record?.action, record?.feature, record?.endpoints, record?.readback], ["set_sim_slot", "simSlot", ["zte-goform:SET_SIM_SLOT"], "match"]);
-      assert.match(fx.applied.at(-1)?.summaryEn ?? "", /^SIM slot switched to: built-in card 1 \(experimental write, read back: matches\)$/);
-      assert.match(fx.applied.at(-1)?.summaryZh ?? "", /^已切换 SIM 卡槽：内置卡 1/);
+      assert.match(fx.applied.at(-1)?.summaryEn ?? "", /^Sent the SIM slot change: built-in card 1 \(experimental write, read back: matches\)$/);
+      assert.match(fx.applied.at(-1)?.summaryZh ?? "", /^已提交切换 SIM 卡槽：内置卡 1/);
+
+      // The slot in use again: sent as before, and no new watch in place of the open one
+      await fx.core.controls.setSimSlot({ kind: "embedded", index: 1 }, { confirm: true });
+      assert.deepEqual([posted(state, "SET_SIM_SLOT").length, fx.linkChanges.length], [2, 1]);
 
       const mode = await fx.core.controls.setNetworkMode("wcdma", { confirm: true });
       assert.equal(mode.networkMode, "wcdma");
       assert.equal(mode.cellular?.networkMode?.current, "wcdma", "the snapshot after the write");
       assert.deepEqual(fx.linkChanges.at(-1)?.change, { kind: "network_mode", previous: "auto" });
-      // The same value again: nothing new to go back to
+      // The same value again starts no new watch, and the earlier one keeps its way back
       await fx.core.controls.setNetworkMode("wcdma", { confirm: true });
-      assert.equal(fx.linkChanges.at(-1)?.change, null);
+      assert.equal(fx.linkChanges.length, 2);
+      assert.deepEqual(fx.linkChanges.at(-1)?.change, { kind: "network_mode", previous: "auto" });
       // A mode the family does not offer never reaches the router
       const before = posted(state, "SET_BEARER_PREFERENCE").length;
       await assert.rejects(fx.core.controls.setNetworkMode("gsm", { confirm: true }), /offers no "gsm" network mode/);
@@ -240,7 +245,7 @@ describe("cellular settings through the daemon (zte-goform)", () => {
       assert.deepEqual(await fx.core.controls.revertLinkChange({ kind: "sim_slot", previous: { kind: "physical", index: 1 } }), { applied: true });
       assert.equal(state.values["sim_slot"], "0");
       assert.equal(fx.applied.at(-1)?.action, "auto_restore_sim_slot");
-      assert.match(fx.applied.at(-1)?.summaryEn ?? "", /^The WAN did not come back: put the SIM slot back to what it was/);
+      assert.match(fx.applied.at(-1)?.summaryEn ?? "", /^The WAN did not come back: sent the earlier value of the SIM slot back/);
       assert.deepEqual(await fx.core.controls.revertLinkChange({ kind: "network_mode", previous: "lte" }), { applied: true });
       assert.equal(state.values["net_select"], "Only_LTE");
       assert.equal(fx.linkChanges.length, 0, "a way back is not itself watched");

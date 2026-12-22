@@ -4,6 +4,7 @@ import { interpolate } from "../core/i18n.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount, svg } from "./dom.ts";
 import { type Chapter, type YearWord, yearPage } from "./year-pages.ts";
+import { HISTORY_EVENT, type HistoryRange } from "../core/history-range.ts";
 import { yearTemplatePicker } from "../core/year-season.ts";
 import { landscape } from "./year-landscape.ts";
 import { annualCover, yearStory } from "./year-story.ts";
@@ -151,7 +152,7 @@ export function mountYear(ctx: AppContext): YearPanel {
       saved ? t("live") : icon("refresh"));
     const create = h("button", { class: "yr-create", data: { year: "create" },
       on: { click: () => { void load(undefined, "create"); } } }, t("create"));
-    create.disabled = reports.length >= limit || (!report.firstDay && report.year < calendar.currentYear - 1);
+    create.disabled = reports.length >= limit || (!report.firstDay && !report.trend && report.year < calendar.currentYear - 1);
     const actions = h("div", { class: "yr-actions" },
       view !== "year" && years,
       isDialog && h("button", { class: "yr-link", data: { year: "archive" }, on: { click: () => {
@@ -171,25 +172,40 @@ export function mountYear(ctx: AppContext): YearPanel {
       date = day;
       location.hash = "analysis";
     };
+    const openTrend = (detail: HistoryRange) => {
+      const send = () => { document.dispatchEvent(new CustomEvent<HistoryRange>(HISTORY_EVENT, { detail })); };
+      if (dialog.open) {
+        dialog.close();
+        send();
+        return;
+      }
+      // The header shows the dashboard first: the chart needs its width.
+      window.addEventListener("hashchange", send, { once: true });
+      location.hash = "";
+    };
     if (isDialog) mountTo.append(actions);
     else if (!isStory) {
       head.append(h("a", { class: "yr-pill", attrs: { href: storyLink() } }, icon("chevron-left"), t("back")));
     }
-    if (isStory && !report.firstDay && !saved) {
+    if (isStory && !report.firstDay && !report.trend && !saved) {
       mountTo.append((template?.cover ?? annualCover)(title, t("intro_year"), actions, template?.art));
       mountTo.append(h("a", { class: "yr-archive", attrs: { href: "#analysis" } }, ctx.t("nav.analysis")));
       return;
     }
     if (isStory) {
-      (template?.story ?? yearStory)({ ctx, report, art: template?.art, head, mountTo, actions, t, details, index: card, remember: i => { card = i; } });
+      (template?.story ?? yearStory)({ ctx, report, art: template?.art, head, mountTo, actions, t, details, openTrend, index: card, remember: i => { card = i; } });
       return;
     }
     const tabs = h("div", { class: "yr-tabs", attrs: { role: "group", "aria-label": t("overview_label") } });
     const page = h("div", { class: "yr-content" });
+    const { firstDay: day, trend } = report;
     mountTo.append(tabs,
       h("div", { class: "yr-period" }, h("span", null, t("period", { year: report.year, end: report.through })),
-        h("span", null, report.firstDay ? t("start", { day: report.firstDay }) : t("missing"))),
+        h("span", null, trend && (!day || trend.firstDay < day) ? t(day ? "start_curve" : "only_curve", { curve: trend.firstDay, day: day ?? "" }) :
+          day ? t("start", { day }) : t("missing"))),
       page);
+    // Saved before the report listed its dates. A copy is never filled in later.
+    if (!report.dates) page.before(h("p", { class: "yr-limited" }, t("dates_unknown")));
     if (report.truncated) page.before(h("p", { class: "yr-limited" }, t("limited")));
     const show = (part: Chapter): void => {
       chapter = part;
@@ -204,7 +220,7 @@ export function mountYear(ctx: AppContext): YearPanel {
         show(target);
         tabs.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
         tabs.scrollIntoView({ block: "nearest" });
-      }, date, template?.art, day => { date = day; }));
+      }, openTrend, date, template?.art, day => { date = day; }));
     };
     for (const part of chapters) tabs.append(h("button", { data: { year: part },
       on: { click: () => { date = undefined; show(part); } } }, t(part)));

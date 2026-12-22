@@ -4,6 +4,7 @@ import {
   validHour, validUsage, value,
 } from "./history-validation.ts";
 import type { YearReport } from "./year-report.ts";
+import { TREND_KEYS, type ReportDate, type TrendMoment, type TrendStat, type YearTrend } from "./year-trend.ts";
 import type { HourUsage } from "./year-usage.ts";
 import type { Extremes } from "./history-period.ts";
 
@@ -29,6 +30,25 @@ function validTraffic(t: NonNullable<YearReport["traffic"]>, inside: (d: string)
     count(t.resets) && metric(t.dl) && metric(t.ul);
 }
 
+function moment(w: TrendMoment): boolean {
+  if (!record(w)) return false;
+  return "at" in w ? count(w.at) : count(w.from) && count(w.to) && w.to > w.from;
+}
+const stat = (s: TrendStat) => record(s) && count(s.count) && s.count > 0 && [s.sum, s.min, s.max].every(Number.isFinite) &&
+  s.max >= s.min && moment(s.minWhen) && moment(s.maxWhen);
+const stats = (m: YearTrend["metrics"]) => record(m) && Object.entries(m).every(([key, s]) =>
+  (TREND_KEYS as readonly string[]).includes(key) && stat(s));
+
+function validTrend(t: YearTrend, inside: (d: string) => boolean): boolean {
+  return record(t) && stats(t.metrics) && stats(t.combined) && inside(t.firstDay) && inside(t.lastDay) && t.firstDay <= t.lastDay &&
+    Object.keys(t.combined).length > 0 && Object.keys(t.metrics).every(key => Object.hasOwn(t.combined, key)) &&
+    list(t.days, d => record(d) && inside(d.date) && (d.through === undefined || (inside(d.through) && d.through > d.date)) &&
+      (d.shared === undefined || d.shared === true) &&
+      count(d.fromMs) && count(d.toMs) && d.toMs > d.fromMs && maybeAmount(d.hours) && stats(d.metrics)) && t.days.length <= 732;
+}
+const validDates = (dates: ReportDate[], inside: (d: string) => boolean) => list(dates, d => record(d) && inside(d.date) &&
+  typeof d.usage === "boolean" && list(d.statistics, key => HISTORY_CATEGORIES.includes(key))) && dates.length <= 366;
+
 /** The calendar labels are frozen in the time zone used when saving. The
  * current host may be in a different zone, including on the other side of midnight. */
 export function validReport(r: YearReport): boolean {
@@ -47,6 +67,8 @@ export function validReport(r: YearReport): boolean {
       starts.push(coverage.firstDay);
     } else if (key !== "service" && key !== "traffic" && r[key] !== null) return false;
   }
+  // Copies saved before the curve was read have neither field.
+  if ((r.trend != null && !validTrend(r.trend, inside)) || (r.dates !== undefined && !validDates(r.dates, inside))) return false;
   if (r.firstDay !== (starts.sort()[0] ?? null)) return false;
   const { traffic, signal, devices, cells, connection, router, service, messages } = r;
   if (traffic && !validTraffic(traffic, inside, Number(r.through.slice(5, 7)))) return false;

@@ -22,7 +22,7 @@ Alerts appear under the bell icon in the console and can also be pushed to you. 
 | `SMS_STORAGE_HIGH` / `SMS_STORAGE_FULL` | The router's SMS storage is nearly full or full |
 | `DATA_THRESHOLD` | Monthly data usage exceeds your configured cap |
 | `LOCK_ROLLED_BACK` and others | Self-healing released a lock or reconnected (see [Band and cell locking](locking.md)) |
-| `SETTING_ROLLED_BACK` | The internet stayed down for 3 minutes after a change of the network mode, the operator, the SIM slot or the access point, and FengSui put that setting back to what it was (see [Cellular settings](router-switches.md#cellular-settings)) |
+| `SETTING_ROLLED_BACK` | The internet stayed down for 3 minutes after a change of the network mode, the operator, the SIM slot or the access point, and FengSui put that setting back to what it was. It may also have only sent the earlier value back without confirming it yet; the alert says so (see [Cellular settings](router-switches.md#cellular-settings)) |
 | `SETTING_ROLLBACK_FAILED` | Putting that setting back did not work: change it back yourself in the Controls drawer or on the router's own page |
 | `SETTING_NOT_ROLLED_BACK` | The internet stayed down for 3 minutes after the change, but the earlier value was not read at the time, so FengSui changed nothing |
 | `ROLLBACK_WATCH_ENDED` | FengSui was connected to another router while it was still watching a lock or a setting it had changed on the earlier one. It no longer puts that change back: undo it on the earlier router if it cut that router's internet |

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { SchedulerStatusSnapshot } from "../src/api-contract.ts";
 import { H168_383_LTE_BANDS, checkCellLockInput } from "../src/rf-bounds.ts";
-import { bandText, cellLockEffect, cellLockForm, driverFamilyOf, locksNrBands, parseBandText } from "../web/src/core/lock-form.ts";
+import { bandText, cellLockEffect, cellLockForm, driverFamilyOf, lockScopeNotes, lockScopeText, locksNrBands, parseBandText } from "../web/src/core/lock-form.ts";
 
 const status = (family: string | undefined): SchedulerStatusSnapshot => ({ device: family === undefined ? {} : { family } }) as unknown as SchedulerStatusSnapshot;
 
@@ -98,5 +98,76 @@ describe("web core: lock forms per router brand", () => {
     assert.equal(parseBandText("LTE", "78"), null, "an NR band is no LTE band");
     assert.equal(parseBandText("LTE", ",;"), null);
     assert.deepEqual([bandText("all"), bandText([1, 3]), bandText([]), bandText(null), bandText(undefined)], ["all", "1, 3", "", "", ""]);
+  });
+});
+
+describe("web core: what a lock on the verified router says before it is sent", () => {
+  const reading = { networkMode: "00", networkOption: "2", networkBandHex: "2a5", lteBandHex: "5" };
+
+  it("names the settings written, the lock left alone and each reason it cannot be undone", () => {
+    assert.deepEqual(lockScopeNotes({ kind: "bands", lteBands: [1] }, reading, { nrBands: [78], cellLock: null }), [
+      { key: "lock.writes_net_mode", params: { option: "networkOption" }, tone: "info" },
+      { key: "lock.mode_kept", tone: "info" },
+      { key: "lock.untouched", params: { rat: "5G" }, tone: "info" },
+      { key: "lock.loss_network_differs", tone: "loss" },
+    ]);
+    assert.deepEqual(lockScopeNotes({ kind: "bands", nrBands: "all" }, reading, { nrBands: [], cellLock: { rat: "LTE" } }), [
+      { key: "lock.writes_freq_clear", tone: "info" },
+      { key: "lock.loss_freq_unread", tone: "loss" },
+      { key: "lock.loss_peer", params: { rat: "4G" }, tone: "loss" },
+    ]);
+    assert.deepEqual(lockScopeNotes({ kind: "unlock" }, reading, null)[4], { key: "lock.unlock_result", tone: "info" }, "an unlock is not a restore");
+    assert.equal(lockScopeNotes({ kind: "cell", rat: "LTE" }, reading, null)[0]?.key, "lock.writes_freq_lte");
+    assert.equal(lockScopeNotes({ kind: "cell", rat: "NR" }, reading, null)[0]?.key, "lock.writes_freq_nr");
+  });
+
+  it("describes both networks of the form's request, and clears nothing it does not say", () => {
+    // The band form always names both: a 4G choice goes out with "every 5G band"
+    const notes = lockScopeNotes({ kind: "bands", lteBands: [1], nrBands: "all" }, reading, { nrBands: [78], cellLock: { rat: "LTE" } });
+    assert.deepEqual(notes.map((note) => note.key), ["lock.writes_net_mode", "lock.mode_kept", "lock.writes_freq_clear", "lock.loss_network_differs", "lock.loss_freq_unread", "lock.loss_peer"]);
+  });
+
+  it("keeps an earlier 5G lock on record beside a 4G cell lock, and says that lock was not written", () => {
+    const notes = lockScopeNotes({ kind: "cell", rat: "LTE" }, reading, { nrBands: [78], cellLock: { rat: "LTE" } });
+    assert.deepEqual(notes.map((note) => [note.key, note.params?.["rat"]]), [["lock.writes_freq_lte", undefined], ["lock.untouched", "5G"], ["lock.loss_freq_unread", undefined]]);
+  });
+
+  it("says every 4G band is one fixed setting, unless the router already reads back exactly that", () => {
+    const keys = (write: Parameters<typeof lockScopeNotes>[0], lteBandHex: string) => lockScopeNotes(write, { ...reading, lteBandHex }, null).map((note) => note.key);
+    for (const write of [{ kind: "unlock" }, { kind: "bands", lteBands: "all" }] as const) {
+      // The router's own full list goes on to B71
+      assert.ok(keys(write, "40000007a0880800d5").includes("lock.lte_all_fixed"));
+      assert.ok(keys(write, "").includes("lock.lte_all_fixed"), "nothing read to compare with");
+      assert.ok(!keys(write, "7fffffffffffffff").includes("lock.lte_all_fixed"));
+    }
+    assert.ok(!keys({ kind: "bands", lteBands: [1] }, "40000007a0880800d5").includes("lock.lte_all_fixed"));
+  });
+
+  it("says the network mode stays only where the write carries the one that was read", () => {
+    const keys = (networkMode: string) => lockScopeNotes({ kind: "bands", lteBands: [1] }, { ...reading, networkMode }, null).map((note) => note.key);
+    assert.ok(keys("00").includes("lock.mode_kept"));
+    assert.ok(!keys("08").includes("lock.mode_kept"));
+    assert.ok(keys("08").includes("lock.loss_mode_replaced"));
+  });
+
+  it("names each 5G band it writes, and says when they are only the ones on record", () => {
+    const record = { nrBands: [78, 41], cellLock: { rat: "LTE" as const } };
+    const nr = (nrBands: number[]) => lockScopeNotes({ kind: "bands", lteBands: [1], nrBands }, reading, record).filter((note) => note.key === "lock.writes_nr_bands" || note.key === "lock.nr_from_record");
+    assert.deepEqual(nr([41, 78]), [{ key: "lock.writes_nr_bands", params: { bands: "N41 N78" }, tone: "info" }, { key: "lock.nr_from_record", tone: "info" }]);
+    assert.deepEqual(nr([78]), [{ key: "lock.writes_nr_bands", params: { bands: "N78" }, tone: "info" }], "the user's own choice");
+  });
+
+  it("calls a recorded 4G lock a 4G band request leaves alone a cell or frequency lock", () => {
+    const notes = lockScopeNotes({ kind: "bands", lteBands: [1] }, reading, { nrBands: [], cellLock: { rat: "LTE" } });
+    assert.deepEqual(notes.filter((note) => note.key.startsWith("lock.untouched")), [{ key: "lock.untouched_lte", tone: "info" }]);
+  });
+
+  it("gives the lines only for the verified router, whose requests they describe", () => {
+    const text = (device: object | null): string[] =>
+      lockScopeText({ kind: "unlock" }, { scheduler: device === null ? null : ({ device } as unknown as SchedulerStatusSnapshot), telemetry: null, lockState: null }, (key) => key);
+    assert.deepEqual(text({ writes: "allowed", family: "huawei" }), [
+      "lock.writes_net_mode", "lock.lte_all_fixed", "lock.writes_freq_clear", "lock.unlock_result", "lock.loss_mode_unread", "lock.loss_network_unread", "lock.loss_lte_unread", "lock.loss_freq_unread",
+    ]);
+    for (const device of [null, { writes: "experimental", family: "huawei" }, { writes: "unknown" }, { writes: "allowed", family: "openwrt" }]) assert.deepEqual(text(device), []);
   });
 });

@@ -11,6 +11,8 @@ In the "Controls" drawer in the top right, alongside [Band and cell locking](loc
 > [!NOTE]
 > The drawer does not poll these settings periodically. After opening the drawer, click "Read router settings" to see the router's current state.
 
+After a change to mobile data, the antenna, MLO or 5 GHz priority, the drawer keeps showing the value it last read and says "Submitted, not checked yet". "Read and check" logs in to the router once. The change is done only when the new value is read. "No effect seen" means the earlier value was still there. The reason is unknown, and FengSui does not send it again.
+
 ## Security switches
 
 <a id="upnp"></a>
@@ -22,6 +24,7 @@ UPnP (Universal Plug and Play) allows devices on your local network to request t
 - **On**: Convenient, but any device (including compromised smart home gadgets) can open ports on the router on its own.
 - **Off**: More secure; a few apps that require inbound connections might fail to connect.
 - Recommendation: Turn it off if you do not need it. Most consumer 5G connections sit behind carrier-grade NAT (CGNAT), so inbound connections might not reach your router even with UPnP enabled.
+- The [mapping list](devices.md) shows which ports devices opened. It is not offered on the H168-383 yet, and a missing list does not mean no ports are open.
 
 <a id="dmz"></a>
 
@@ -86,20 +89,20 @@ Some models include external antenna ports. You can select "Auto," "Built-in," o
 
 <a id="mobile-data"></a>
 
-- **Mobile data**: When turned off, the router stops using the SIM card for internet access, while the local network continues to work. Turning it off asks for a confirmation word, since reaching FengSui over the mobile connection, you cannot get back in once it is off.
-- **Reconnect cellular data**: Disconnects and reconnects to the operator network, similar to toggling airplane mode on a phone. The connection restores within a few seconds to half a minute. Try this first if your connection stalls.
+- **Mobile data**: When turned off, the router stops using the SIM card for internet access, while the local network continues to work. Turning it off asks for a confirmation word, since reaching FengSui over the mobile connection, you cannot get back in once it is off. While FengSui has not read whether it is on or off, you see two buttons here, **Turn mobile data on** and **Turn mobile data off**. The switch comes back once the new value is read.
+- **Reconnect cellular data**: Disconnects and reconnects to the operator network, similar to toggling airplane mode on a phone. The connection restores within a few seconds to half a minute. Try this first if your connection stalls. Once the router accepts the command, the drawer says whether the drop and the return were seen. If neither shows after about two minutes, it says "Effect unconfirmed". That does not mean the redial failed.
 - **Reboot router**: Reboots the entire router, interrupting your home internet connection for one to two minutes. Requires entering a confirmation phrase. Once the restart goes out, the top of the dashboard says the router is restarting, and the note goes away once the router is back.
 
 FengSui self-healing only reconnects automatically and never reboots the router; see [Band and cell locking](locking.md#self-heal).
 
 ## Cellular settings
 
-The "Cellular settings" section of the Controls drawer covers how the router connects to the operator: which network generation, which operator, which SIM card and which access point. Each router shows only the settings it has; [Supported devices](supported-devices.md) lists them per model. On the H168-383, data roaming, the network mode, operator search and selection, and clearing the traffic counters were verified on a real router ([#3](https://github.com/cky008/cpe-dash/issues/3)). Reports also confirm network mode and the data limit on the [ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45), and network mode, operator selection, data roaming and resetting traffic counters on the [Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71). Other available settings without a device check remain [experimental writes](other-routers.md). Each is sent once and checked in the same connection. You can turn individual writes off under Settings → Device.
+The "Cellular settings" section of the Controls drawer covers how the router connects to the operator: which network generation, which operator, which SIM card and which access point. Each router shows only the settings it has; [Supported devices](supported-devices.md) lists them per model. On the H168-383, data roaming, the network mode, operator search and selection, and clearing the traffic counters were verified on a real router ([#3](https://github.com/cky008/cpe-dash/issues/3)). Reports also confirm network mode and the data limit on the [ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45), and network mode, operator selection, data roaming and resetting traffic counters on the [Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71). Other available settings without a device check remain [experimental writes](other-routers.md). Each is sent once. Most are read back in the same connection, and FengSui says whether the router reports the new value, reports something else, or was not read yet. For the last two, choose "Read" again in a while and do not count the change as done. You can turn individual writes off under Settings → Device.
 
 ![The Cellular settings section of the Controls drawer: the settings a ZTE mobile router has](../../screenshots/cellular-settings.webp)
 
 > [!NOTE]
-> After you change the network mode, pick an operator by hand, switch the SIM slot or change the access point, FengSui puts that setting back to what it was if the internet stays down for more than 3 minutes, and sends an alert. Where the earlier value could not be read, FengSui changes nothing and says so in the alert. Turning mobile data off or airplane mode on is a disconnect you asked for, so FengSui does not undo it.
+> After you change the network mode, pick an operator by hand, switch the SIM slot or change the access point, FengSui puts that setting back to what it was if the internet stays down for more than 3 minutes, and sends an alert. If the alert says the router has not confirmed it, read the setting once yourself. Where the earlier value could not be read, FengSui changes nothing and says so in the alert. Turning mobile data off or airplane mode on is a disconnect you asked for, so FengSui does not undo it.
 
 <a id="network-mode"></a>
 
@@ -161,7 +164,7 @@ The APN (access point name) tells the operator which service this SIM card conne
 
 ### Data limit and traffic counters
 
-This is the monthly limit the router itself keeps. It is separate from FengSui's own [traffic alerts](notifications.md): at the warning share you set, the router warns in its own way. "Clear traffic counters" sets the router's own counters back to zero and cannot be undone; FengSui's traffic charts are not affected.
+This is the monthly limit the router itself keeps. It is separate from FengSui's own [traffic alerts](notifications.md): at the warning share you set, the router warns in its own way. "Clear traffic counters" sets the router's own counters back to zero and cannot be undone. After "Sent the request to clear the traffic counters", the new figures come with the next read; FengSui's traffic charts are not affected.
 
 On a TP-Link router the limit is between 1 MB and 9999 GB and the warning share between 1% and 99%; when FengSui changes the limit, the billing day set on the router stays as it is.
 

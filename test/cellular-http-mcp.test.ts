@@ -16,6 +16,7 @@ import { SseEventBus } from "../src/sse-bus.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
+import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
 import { ZTE_PASSWORD, zteRouter } from "./helpers/zte-goform-router.ts";
 
 /**
@@ -282,6 +283,32 @@ describe("MCP: the cellular settings", () => {
       // A tool of a setting this router has no write for is not there to call
       const hidden = await fx.tool("set_airplane_mode", { enabled: true, confirm: true });
       assert.equal(hidden.isError, true);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("reports the roaming switch a write read back, not the poll from before it", async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 0, 1) });
+    const router = zwrtRouter();
+    const fx = daemonOn("zte-zwrt", router.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
+    try {
+      await fx.core.monitor.identifyDevice();
+      const tools = new CellularMcpTools({ core: fx.core });
+      const allowed = async (): Promise<unknown> => ((await tools.execute("get_cellular_settings", {}))["roaming"] as { dataAllowed: unknown }).dataAllowed;
+      const settings = await fx.core.monitor.refreshCellular({ ignoreCooldown: true });
+      t.mock.timers.tick(1000);
+      const poll = await fx.core.monitor.refreshTelemetry({ ignoreCooldown: true });
+      assert.deepEqual([settings?.dataRoaming, poll?.status?.roaming?.dataAllowed, await allowed()], [true, true, true]);
+      t.mock.timers.tick(1000);
+      // The write reads only the switch back: the settings as a whole stay older than the poll
+      fx.core.monitor.patchCachedCellularRoaming(false);
+      assert.equal(fx.core.monitor.getCachedCellular()?.capturedAtMs, settings?.capturedAtMs);
+      assert.equal(await allowed(), false);
+      // The next poll is newer again
+      t.mock.timers.tick(1000);
+      await fx.core.monitor.refreshTelemetry({ ignoreCooldown: true });
+      assert.equal(await allowed(), true);
     } finally {
       await fx.cleanup();
     }

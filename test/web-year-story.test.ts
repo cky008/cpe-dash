@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type HistoryDay, calendarDate, track } from "../src/history-period.ts";
 import { historyPreset } from "../src/history-retention.ts";
-import { buildYearReport } from "../src/year-report.ts";
-import { hourSlots, annualGrid, typedDay, yearHighlights } from "../web/src/core/year-highlights.ts";
+import { type YearReport, buildYearReport } from "../src/year-report.ts";
+import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { hourSlots, annualGrid, chartOf, curveOf, curveStory, dateCounts, momentRange, onlyCurve, typedDay, yearHighlights } from "../web/src/core/year-highlights.ts";
 import { reportSeason, yearTemplatePicker } from "../web/src/core/year-season.ts";
 
 function row(day: number, hour: number, bytes: number | null): HistoryDay {
@@ -112,8 +113,8 @@ describe("annual story highlights", () => {
     assert.deepEqual(f.scenes, ["speed", "end"]);
     assert.equal(f.hourlyDays, 0);
     assert.equal(f.measured, null);
-    assert.deepEqual(f.download, { mean: 40, peak: 100, at: b.first });
-    assert.deepEqual(f.upload, { mean: 0, peak: 0, at: a.first });
+    assert.deepEqual(f.download, { mean: 40, peak: 100, when: { at: b.first } });
+    assert.deepEqual(f.upload, { mean: 0, peak: 0, when: { at: a.first } });
   });
 
   it("retains upload-only records without inventing a download, and limits hourly coverage to measured days", () => {
@@ -177,5 +178,119 @@ describe("analysis calendar", () => {
     assert.equal(rows[59]!.date, "2028-02-29");
     assert.deepEqual(rows.at(-1), { date: "2028-12-31", week: 52, weekday: 6 });
     assert.equal(annualGrid(2012).columns, 54);
+  });
+});
+
+describe("dates with only a history curve", () => {
+  const start = (day: number, hour = 0) => new Date(2026, 8, day, hour).getTime();
+  /** Two days of curve, then statistics from noon on September 3, and one more day after a gap. */
+  function upgraded(days = [row(3, 12, 500), row(5, 0, 700)]) {
+    const series = new TimeSeriesRingBuffer();
+    const sample = (tsMs: number, downloadBps: number, temperatureCelsius: number | null = null) => series.push({ tsMs, downloadBps,
+      uploadBps: null, lteRsrpDbm: -100, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius }, tsMs);
+    for (let at = start(1, 10); at < start(1, 12); at += 60_000) sample(at, at === start(1, 11) ? 900 : 100, 40);
+    for (let at = start(2, 10); at < start(2, 11); at += 60_000) sample(at, 100);
+    for (let at = start(3, 8); at < start(3, 9); at += 60_000) sample(at, 100);
+    return buildYearReport({ days, hours: [], now: start(6, 12), since: null, current: null, policy: historyPreset("standard"), curve: series });
+  }
+
+  it("separates curve-only dates, dates with statistics and dates with no record", () => {
+    const r = upgraded();
+    assert.deepEqual(onlyCurve(r), ["2026-09-01", "2026-09-02"]);
+    assert.deepEqual(onlyCurve(r, "usage"), ["2026-09-01", "2026-09-02"]);
+    assert.deepEqual(onlyCurve(r, "signal"), ["2026-09-01", "2026-09-02", "2026-09-03"]);
+    // The 4th and the 6th hold nothing. Days before the first record are not counted as gaps.
+    assert.deepEqual(dateCounts(r), { statistics: 2, trend: 2, none: 2, unknown: 0 });
+  });
+
+  it("describes the part of each category only the curve covers, with the morning before the statistics", () => {
+    const r = upgraded();
+    const usage = curveOf(r, "traffic")!;
+    assert.deepEqual([usage.first, usage.last, usage.count], ["2026-09-01", "2026-09-03", 3]);
+    assert.equal(usage.fromMs, start(1, 10));
+    assert.ok(usage.toMs <= start(3, 12));
+    assert.equal(curveOf(r, "router")?.count, 1);
+    for (const key of ["connection", "devices", "cells", "messages", "service"] as const) assert.equal(curveOf(r, key), null, key);
+  });
+
+  it("sums up only the dates without statistics, not the hours before these began", () => {
+    const r = upgraded();
+    // The morning of September 3 is faster than either date the chapter is about.
+    const stat = r.trend!.days.find(d => d.date === "2026-09-03")!.metrics.downloadBps!;
+    stat.max = 5000;
+    stat.sum = 5000 * stat.count;
+    const story = curveStory(r);
+    assert.deepEqual(story.dates, ["2026-09-01", "2026-09-02"]);
+    const { downloadBps: speed, temperatureCelsius: heat } = story.facts;
+    assert.deepEqual([speed?.sum, speed?.count, speed?.max], [179 * 100 + 900, 180, 900]);
+    assert.deepEqual([heat?.sum, heat?.count, heat?.max], [120 * 40, 120, 40]);
+    assert.equal(story.facts.uploadBps, undefined);
+    assert.deepEqual([story.fromMs, story.metric], [start(1, 10), "throughput"]);
+    assert.ok(story.toMs <= start(2, 11));
+  });
+
+  it("leaves out figures shared with a date that has statistics and picks a chart that has readings", () => {
+    const { trend, dates } = upgraded();
+    const [day] = trend!.days;
+    const shared = { ...day!, date: "2026-09-02", through: "2026-09-03" };
+    const story = curveStory({ dates: dates!, trend: { ...trend!, days: [shared] } });
+    assert.deepEqual([story.dates, story.facts, story.shared], [["2026-09-02"], {}, []]);
+    const { lteRsrpDbm, temperatureCelsius } = day!.metrics;
+    assert.equal(chartOf({ temperatureCelsius: temperatureCelsius! }), "temperature");
+    assert.equal(chartOf({ temperatureCelsius: temperatureCelsius!, lteRsrpDbm: lteRsrpDbm! }), "signal");
+  });
+
+  it("keeps an old bucket mixed with statistics out of the figures, but not its dates", () => {
+    const { trend, dates } = upgraded();
+    const [day] = trend!.days;
+    const shared = { ...day!, date: "2026-09-02", through: "2026-09-03", shared: true as const, hours: null };
+    // With nothing else left, the curve alone has no figure of its own.
+    const mixed = { dates: dates!, trend: { ...trend!, metrics: {}, days: [shared] } };
+    const story = curveStory(mixed);
+    assert.deepEqual([story.dates, story.facts, story.shared], [["2026-09-02"], {}, [shared]]);
+    assert.deepEqual([story.fromMs, story.toMs, story.metric], [shared.fromMs, shared.toMs, "throughput"]);
+    assert.deepEqual([curveOf(mixed, "traffic")?.first, curveOf(mixed, "traffic")?.last], ["2026-09-02", "2026-09-03"]);
+    // Next to a clean date, only that one counts.
+    const both = curveStory({ dates: dates!, trend: { ...trend!, days: [day!, shared] } });
+    assert.deepEqual(both.facts, day!.metrics);
+  });
+
+  it("tells the story of an old speed without a volume, a zero or an exact time", () => {
+    const f = yearHighlights(upgraded([]));
+    assert.deepEqual(f.scenes, ["speed", "curve", "end"]);
+    assert.equal(f.measured, null);
+    assert.equal(f.upload, null);
+    assert.deepEqual(f.hours, new Array(24).fill(null));
+    assert.equal(f.download?.peak, 900);
+    assert.equal(f.download?.mean, (239 * 100 + 900) / 240);
+    const { when } = f.download!;
+    assert.ok("from" in when && when.from === start(1, 11) && when.to > when.from);
+  });
+
+  it("leaves the exact time of a peak that the statistics measured", () => {
+    const day = row(3, 12, 500);
+    day.traffic!.dl = track(undefined, 5000, day.first);
+    const f = yearHighlights(upgraded([day]));
+    assert.deepEqual(f.download?.when, { at: day.first });
+    assert.equal(f.download?.peak, 5000);
+  });
+
+  it("keeps the dates of an older copy unknown", () => {
+    const { trend, dates, ...rest } = upgraded();
+    const old: YearReport = rest;
+    assert.ok(trend && dates);
+    assert.deepEqual(onlyCurve(old), []);
+    assert.equal(curveOf(old, "traffic"), null);
+    assert.equal(dateCounts(old), null);
+    assert.deepEqual(yearHighlights(old).scenes, ["usage", "day", "end"]);
+  });
+
+  it("writes a time span with both ends, and to the second when it ends within a minute", () => {
+    const from = start(1, 14);
+    for (const locale of ["en", "zh-CN"] as const) {
+      const minute = momentRange({ from, to: from + 60_000 }, locale);
+      assert.match(minute, /00\D+.*01/);
+      assert.match(momentRange({ from, to: from + 20_000 }, locale), /00:00\D+.*00:20/);
+    }
   });
 });

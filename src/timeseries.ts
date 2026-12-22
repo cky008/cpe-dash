@@ -621,6 +621,64 @@ export class TimeSeriesRingBuffer {
     return { preset, fromMs, toMs, bucketMs, retainedFromMs: Math.min(...cutoff), points };
   }
 
+  /** Walk the retained curve between two times, every observation once. A bucket is read as its
+   * minutes for as long as these still hold all of it (a shorter bucket is a tighter bound on a peak), and as
+   * its 5 s rows only where the caller asks for a split. A bucket no finer tier covers is handed over
+   * whole: the caller decides what may be said about it. The rows are live. Never edit them. */
+  curve(now: number, from: number, to: number, decide: (row: Readonly<TimeSeriesSlotRecord>, start: number, end: number) => "skip" | "split" | "keep",
+    take: (row: Readonly<TimeSeriesSlotRecord>, start: number, end: number) => void): void {
+    const cutoff = HISTORY_TIERS.map(tier => this.#horizon(tier, now));
+    const visit = (level: number, row: TimeSeriesSlotRecord): void => {
+      const start = row.epochMs, end = start + HISTORY_STEP[HISTORY_TIERS[level]!];
+      const choice = decide(row, start, end);
+      if (choice === "skip") return;
+      const finest = choice === "split" ? 0 : 1;
+      for (let next = level - 1; next >= finest; next--) {
+        const tier = HISTORY_TIERS[next]!;
+        const parts: TimeSeriesSlotRecord[] = [];
+        let seen = 0;
+        for (let t = Math.max(start, cutoff[next]!); t < end; t += HISTORY_STEP[tier]) {
+          const part = this.#get(tier, t);
+          if (part) { parts.push(part); seen += readingCount(part); }
+        }
+        if (seen >= readingCount(row)) {
+          for (const part of parts) visit(next, part);
+          return;
+        }
+      }
+      take(row, start, end);
+    };
+    // As in query(): the coarsest rows first, then what a longer-lived finer tier holds before them.
+    let stop = to;
+    for (let i = HISTORY_TIERS.length - 1; i >= 0 && stop > from; i--) {
+      const tier = HISTORY_TIERS[i]!, step = HISTORY_STEP[tier];
+      for (const block of this.#levels[tier].values()) {
+        if (block.start >= stop || block.start + HISTORY_SHARD[tier] <= from) continue;
+        for (const row of block.rows.values()) {
+          if (row.epochMs >= cutoff[i]! && row.epochMs < stop && row.epochMs + step > from) visit(i, row);
+        }
+      }
+      stop = Math.min(stop, cutoff[i]!);
+    }
+  }
+
+  /** The local calendar years with a retained curve in a category still switched on. A bucket
+   * across New Year belongs to neither. */
+  curveYears(now: number): Set<number> {
+    const years = new Set<number>();
+    const { categories } = this.#policy;
+    for (const tier of ["hour", "day"] as const) {
+      const cutoff = this.#horizon(tier, now);
+      for (const block of this.#levels[tier].values()) for (const row of block.rows.values()) {
+        if (row.epochMs < cutoff || row.epochMs > now) continue;
+        if (!(["traffic", "signal", "router"] as const).some(k => categories[k] && channels[k].some(c => row[c].count))) continue;
+        const year = new Date(row.epochMs).getFullYear();
+        if (new Date(Math.min(now, row.epochMs + HISTORY_STEP[tier] - 1)).getFullYear() === year) years.add(year);
+      }
+    }
+    return years;
+  }
+
   toSnapshot(nowMs = Date.now()): SerializedTimeSeriesSnapshot {
     const rows = (tier: HistoryTier) => {
       const start = this.#horizon(tier, nowMs);

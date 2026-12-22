@@ -814,6 +814,7 @@ describe("the console in a browser", () => {
 
     const roamingWrites = (): number => (d.router.cpe?.stats.writes ?? []).filter((write) => write.path === "/api/dialup/connection").length;
     const before = roamingWrites();
+    const roamingWas = await page.evaluate<boolean>(`document.querySelector('[data-cellular="roaming"] input[type="checkbox"]').checked`);
     // The row's text toggles the switch (a hidden button comes first in the row), and the switch takes no other tap meanwhile
     await page.click('[data-cellular="roaming"] > span > span');
     await page.waitUntil(isOpen("confirmDialog"), "the roaming confirmation");
@@ -825,6 +826,134 @@ describe("the console in a browser", () => {
     const audited = () => d.stack.audit.list(500).find((e) => e.action === "set_roaming");
     await until(() => audited() !== undefined, "the audit entry");
     assert.deepEqual([audited()?.outcome, audited()?.channel], ["applied", "web"]);
+    // The switch then stands where the write put it: no poll of this router carries it, and it must not fall back to the read before
+    const roamingSwitch = `document.querySelector('[data-cellular="roaming"] input[type="checkbox"]')`;
+    await page.waitUntil(`${roamingSwitch}.disabled === false`, "the roaming switch, once its write is done");
+    assert.deepEqual(await page.evaluate<boolean[]>(`[${roamingSwitch}.checked, ${roamingSwitch}.indeterminate]`), [!roamingWas, false]);
+    assert.deepEqual(page.exceptions, []);
+    await closeDialogs(page);
+  });
+
+  it("leaves the roaming switch between on and off until its write is read back", async () => {
+    await signIn(page, live());
+    await page.click('[data-action="open-controls"]');
+    await page.waitUntil(`document.querySelector('#controlsDialog [data-section="cellular"][data-loaded="1"] [data-cellular="roaming"]') !== null`, "the cellular settings, once they are read");
+    const input = `document.querySelector('[data-cellular="roaming"] input[type="checkbox"]')`;
+    const line = `document.getElementById(${input}.id + '-line')`;
+    const described = `${input}.getAttribute('aria-describedby') === ${line}.id`;
+    assert.deepEqual(await page.evaluate<boolean[]>(`[${input}.indeterminate, ${line}.hidden, ${input}.hasAttribute('aria-describedby')]`), [false, true, false], "nothing to say, so nothing describes it");
+    const was = await page.evaluate<boolean>(`${input}.checked`);
+    // The daemon's answer to a write it could not read back; nothing reaches the router
+    await page.evaluate(`(() => {
+      const real = window.fetch;
+      window.fetch = async (input, init) => {
+        if (!String(input).endsWith('/api/control/roaming')) return real(input, init);
+        const { enabled } = JSON.parse(init.body);
+        const now = Date.now();
+        const write = { setting: 'dataRoaming', requested: enabled, before: !enabled, acceptedAtIso: new Date(now).toISOString(), acceptedAtMs: now, state: 'unread', observed: null, observedAtMs: null, missedRead: 'failed' };
+        return new Response(JSON.stringify({ ok: true, dataRoaming: enabled, write }), { headers: { 'Content-Type': 'application/json' } });
+      };
+      return true;
+    })()`);
+    await page.click('[data-cellular="roaming"] > span > span');
+    await page.waitUntil(isOpen("confirmDialog"), "the roaming confirmation");
+    await page.click("#confirmOk");
+    await page.waitUntil(`${input}.disabled === false`, "the switch, once its write is done");
+    assert.deepEqual(await page.evaluate<boolean[]>(`[${input}.checked, ${input}.indeterminate, ${line}.hidden]`), [false, true, false]);
+    assert.match(await page.evaluate<string>(`${line}.textContent`), /the result was not read yet/);
+    assert.equal(await page.evaluate<boolean>(described), true, "the line is the switch's description now");
+    // Reading the router settles it: this write never got there, so the switch is where it was, and the line says so
+    await page.click('[data-action="read-cellular"]');
+    await page.waitUntil(`${input}.indeterminate === false`, "the switch as the router reports it");
+    assert.equal(await page.evaluate<boolean>(`${input}.checked`), was);
+    assert.match(await page.evaluate<string>(`${line}.textContent`), /does not report the new value/);
+    assert.deepEqual(page.exceptions, []);
+    await closeDialogs(page);
+  });
+
+  it("offers the way back right after mobile data is turned off, before anything was read (H168-383)", async () => {
+    const d = live();
+    await signIn(page, d);
+    await page.click('[data-action="open-controls"]');
+    const drawer = "document.getElementById('controlsDialog')";
+    const toggle = `${drawer}.querySelector('input[aria-label="Mobile data"]')`;
+    await page.waitUntil(`${toggle}?.disabled === false`, "the mobile data switch");
+    const bodies = (): string[] => (d.router.cpe?.stats.writes ?? []).filter((w) => w.path === "/api/dialup/mobile-dataswitch").map((w) => w.body);
+    const before = bodies().length;
+    await page.evaluate(`${toggle}.click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /FengSui does not turn it back on by itself/);
+    await page.evaluate("(() => { const input = document.getElementById('confirmTypeInput'); input.value = 'disconnect'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()");
+    await page.click("#confirmOk");
+    const on = `${drawer}.querySelector('[data-role="mobile-data-unsure"] [data-action="mobile-on"]')`;
+    await page.waitUntil(`${on}?.disabled === false`, "the way back");
+    assert.equal(await page.evaluate<boolean>(`${toggle} === null`), true, "no switch that could only turn it off again");
+    await page.evaluate(`${on}.click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the confirmation to turn it on");
+    await page.click("#confirmOk");
+    await until(() => bodies().length === before + 2, "both writes");
+    assert.deepEqual(bodies().slice(before).map((body) => /<dataswitch>(\d)/.exec(body)?.[1]), ["0", "1"]);
+    assert.deepEqual(page.exceptions, []);
+    await closeDialogs(page);
+  });
+
+  it("does not show a write it could not read back as a success", async () => {
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };`,
+    });
+    try {
+      await signIn(page, live());
+      await page.waitUntil("Boolean(window.push)", "the event stream");
+      for (const [readback, tone] of [["unknown", "warning"], ["mismatch", "warning"], ["match", "success"]] as const) {
+        const text = `Simulated ${readback}`;
+        await page.evaluate(`window.push.dispatchEvent(new MessageEvent('control:applied', { data: JSON.stringify({ action: "set_roaming", tsIso: "", summaryZh: ${literal(text)}, summaryEn: ${literal(text)}, check: { endpoints: [], readback: ${literal(readback)} } }) })); true`);
+        const shown = `[...document.querySelectorAll('#toasts > *')].find((el) => el.textContent.includes(${literal(text)}))`;
+        await page.waitUntil(`Boolean(${shown})`, `the ${readback} notice`);
+        assert.equal(await page.evaluate<string | undefined>(`${shown}.dataset.tone`), tone, readback);
+      }
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    }
+  });
+
+  it("keeps an accepted Wi-Fi 7 write and a redial apart from their effect, and reads only when asked (H168-383)", async () => {
+    const d = live();
+    const cpe = d.router.cpe;
+    assert.ok(cpe);
+    await signIn(page, d);
+    await page.click('[data-action="open-controls"]');
+    const mlo = `document.querySelector('#controlsDialog input[aria-label="Wi-Fi 7 multi-link (MLO)"]')`;
+    await page.waitUntil(`${mlo}?.disabled === false`, "the MLO switch, once the settings are read");
+    // FengSui offers no port mapping list for it: not shown as none, and nothing is asked
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#controlsDialog [data-action=upnpMappings]') === null"), true);
+    assert.equal(cpe.count("/api/ntwk/lan_upnp_portmapping"), 0);
+    const was = await page.evaluate<boolean>(`${mlo}.checked`);
+    const status = `document.querySelector('#controlsDialog [data-write="mloEnable"]')`;
+    const flip = async (): Promise<void> => {
+      await page.evaluate(`${mlo}.click(); true`);
+      await page.waitUntil(isOpen("confirmDialog"), "the MLO confirmation");
+      await page.click("#confirmOk");
+      await page.waitUntil(`${status}?.dataset.state === 'unread'`, "the write, submitted and not checked");
+    };
+    const reads = (): number => cpe.count("/api/wlan/wlandbho", "GET");
+    await flip();
+    // The write itself reads the other half of the setting first; nothing after it does
+    const before = reads();
+    await sleep(1_000);
+    assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), was, "the switch stays at the value read last");
+    assert.match(await page.evaluate<string>(`${status}.textContent`), /not checked yet/);
+    assert.equal(reads(), before, "nothing is read on its own");
+    await page.evaluate(`${status}.querySelector('[data-action=check-write]').click(); true`);
+    await page.waitUntil(`${status}?.dataset.state === 'confirmed'`, "the reading asked for");
+    assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), !was);
+    await flip();
+
+    const line = "document.querySelector('#controlsDialog [data-role=redial]')";
+    assert.equal(await page.evaluate<string>(`${line}.textContent`), "");
+    await page.evaluate("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Redial cellular').click(); true");
+    await page.waitUntil(isOpen("confirmDialog"), "the redial confirmation");
+    await page.click("#confirmOk");
+    await page.waitUntil(`/^Redial accepted\\. Watching/.test(${line}.textContent)`, "the redial, accepted and watched");
     assert.deepEqual(page.exceptions, []);
     await closeDialogs(page);
   });
@@ -843,6 +972,8 @@ describe("the console in a browser", () => {
     await page.evaluate("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Lock the selected bands').click(); true");
     await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
     assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Lock rollback is on[\s\S]*HTTPS/);
+    // What it writes on this router, and what cannot be put back
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Writes the 4G bands \(LTEBand\)[\s\S]*Clears both the 4G and 5G parts[\s\S]*does not let FengSui read its cell locks/);
     await page.click("#confirmCancel");
     await sleep(300);
     assert.equal(lockWrites(), before, "a cancel writes nothing");
@@ -855,7 +986,7 @@ describe("the console in a browser", () => {
     // The dashboard says it too, with the time left, once the drawer is closed
     await closeDialogs(page);
     const watch = "document.querySelector('#progressArea [data-progress=lock-watch]')";
-    await page.waitUntil(`/tries to undo the lock \\(in \\d\\d:\\d\\d:\\d\\d\\)|the lock is kept \\(in /.test(${watch}?.textContent ?? '')`, "the lock window on the dashboard");
+    await page.waitUntil(`/tries to remove the lock \\(in \\d\\d:\\d\\d:\\d\\d\\)|the lock is kept \\(in /.test(${watch}?.textContent ?? '')`, "the lock window on the dashboard");
     // Taken off from there, after a confirmation
     await page.evaluate(`${watch}.querySelector('[data-action=unlock-now]').click(); true`);
     await page.waitUntil(isOpen("confirmDialog"), "the unlock confirmation");
@@ -1680,6 +1811,9 @@ describe("the console in a browser", () => {
     // Keep a background poll from adding a second sample to the seeded report.
     t.mock.method(journal, "telemetry", () => {});
     t.mock.method(journal, "topology", () => {});
+    // The shared daemon's curve still holds its earlier polls. The seeded statistics replace the ones that
+    // covered them, so the report would average those polls in as time with only a curve.
+    t.mock.method(d.stack.timeseries, "curve", () => {});
     const previous = journal.snapshot(at);
     const period = { first: at, last: at, date: calendarDate(time),
       traffic: { bytes: 33554432, down: 31457280, up: 2097152, measuredMs: 300000, resets: 0, dl: track(undefined, 14000000, at) },

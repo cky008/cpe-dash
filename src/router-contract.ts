@@ -1,7 +1,7 @@
 import type { FiveGOption, NetworkMode } from "./cellular.ts";
-import type { GlobalTelemetrySnapshot, GuardedBands, GuardedCells, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
+import type { AntennaModeName, GlobalTelemetrySnapshot, GuardedBands, GuardedCells, PersistedLockState, WanRepairSkipReason } from "./cpe-domain.ts";
 import type { WriteFeature } from "./features.ts";
-import type { WriteCheck } from "./device-access.ts";
+import type { ReadbackOutcome, WriteCheck } from "./device-access.ts";
 import type { DriverNetworkMode } from "./protocols/readings.ts";
 import type { SmsAbilities, SmsFetchResult, SmsSendResult, SmsWireMessage } from "./sms/types.ts";
 
@@ -49,7 +49,34 @@ export interface LoginFreeProbe {
   probePublic(path: PublicProbePath): Promise<string>;
 }
 
+/** A settings write the router accepted. */
+export interface AcceptedSetting<T> {
+  /** The value asked for. */
+  value: T;
+  /** What the write's own session read back (`none`: it did not read, as on the H168-383). */
+  readback: ReadbackOutcome;
+}
+
+export interface AntennaChoice {
+  mode: AntennaModeName;
+  rawCode: number;
+}
+
+/** The Wi-Fi 7 switches as sent, with what the same session read before and, where it reads back, after. */
+export interface Wifi7Outcome extends Wifi7Switches {
+  before: Wifi7Switches;
+  /** Left out: not read back. `null`: the read-back failed. */
+  observed?: Wifi7Switches | null;
+}
+
+export interface Wifi7Switches {
+  mloEnable: boolean;
+  dbhoEnable: boolean;
+}
+
 export interface NetworkModeOutcome extends LinkChangeOutcome<NetworkMode> {
+  /** The router was in this mode already: there is nothing to put back, and nothing to watch. */
+  unchanged?: true;
   /** Separate 5G preference to restore with the preferred mode, if the router reported it. */
   previous5gOption?: FiveGOption;
 }
@@ -203,4 +230,5 @@ export interface RollbackRequest {
  * `airplane_mode`: the radio was switched off on purpose).
  */
 /** `restored`: a lock rollback wrote the saved band setting back (left out: every lock was cleared, or another repair). */
-export type WanRepairOutcome = { applied: true; lockState?: PersistedLockState; restored?: true } | { applied: false; skipped: WanRepairSkipReason | "lock_changed" | "airplane_mode" | "check_expired" };
+/** `readback`: what the write's own session read of it, where that is not the value it put back (left out: it is, or the repair does not say). */
+export type WanRepairOutcome = { applied: true; lockState?: PersistedLockState; restored?: true; readback?: Exclude<ReadbackOutcome, "match"> } | { applied: false; skipped: WanRepairSkipReason | "lock_changed" | "airplane_mode" | "check_expired" };

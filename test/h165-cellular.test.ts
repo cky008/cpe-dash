@@ -99,6 +99,19 @@ describe("H165-383 cellular controls (#71)", () => {
     } finally { await fx.cleanup(); }
   });
 
+  it("opens no link watch for the mode it is in already: an outage would not be that write's doing", async () => {
+    const fx = router();
+    try {
+      await fx.core.monitor.identifyDevice();
+      const same = await fx.core.controls.setNetworkMode("auto", { confirm: true });
+      assert.equal(same.readback, "match");
+      assert.equal(fx.mock.stats.writes.filter(w => w.path === MODE).length, 1, "still sent once");
+      assert.deepEqual(fx.linkChanges, []);
+      await fx.core.controls.setNetworkMode("lte", { confirm: true });
+      assert.equal(fx.linkChanges.length, 1);
+    } finally { await fx.cleanup(); }
+  });
+
   it("sets the 5G mode (SA, NSA, SA+NSA) with the mode in one write, puts it back on rollback, and refuses NSA in 5G only (#71)", async () => {
     const fx = router();
     try {

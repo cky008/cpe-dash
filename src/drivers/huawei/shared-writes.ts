@@ -3,6 +3,7 @@ import { type AntennaModeName, type CellLockCommand, type GuardedCells, CpeContr
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { buildXmlRequest, getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
+import type { Wifi7Outcome } from "../../router-contract.ts";
 import { type BandInput, type RatName, bandsToHexMask, parseBandNumber, validatePci } from "../../rf-bounds.ts";
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
 import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../../band-mask.ts";
@@ -718,7 +719,7 @@ export async function checkedSecuritySwitches(
 }
 
 /** Wi-Fi 7 band aggregation (MLO) and "5 GHz preferred" (DBHO): the H168-383's JSON, then read back. */
-export async function checkedWifi7(session: EphemeralCpeSession, check: WriteCheck, input: { mloEnable?: boolean; dbhoEnable?: boolean }): Promise<{ mloEnable: boolean; dbhoEnable: boolean }> {
+export async function checkedWifi7(session: EphemeralCpeSession, check: WriteCheck, input: { mloEnable?: boolean; dbhoEnable?: boolean }): Promise<Wifi7Outcome> {
   if (input.mloEnable === undefined && input.dbhoEnable === undefined) throw new CpeControlValidationError("Specify mloEnable and/or dbhoEnable");
   const current = parseWifi7DbhoJson(await session.get(WLANDBHO));
   const next = { MloEnable: input.mloEnable ?? current.mloEnable, DbhoEnable: input.dbhoEnable ?? current.dbhoEnable };
@@ -731,7 +732,7 @@ export async function checkedWifi7(session: EphemeralCpeSession, check: WriteChe
     read = null;
   }
   settleCheck(check, read === null ? null : read.mloEnable === next.MloEnable && read.dbhoEnable === next.DbhoEnable);
-  return { mloEnable: next.MloEnable, dbhoEnable: next.DbhoEnable };
+  return { mloEnable: next.MloEnable, dbhoEnable: next.DbhoEnable, before: current, observed: read };
 }
 
 /**

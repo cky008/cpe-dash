@@ -146,7 +146,7 @@ describe("cellular settings through the daemon (openwrt)", () => {
       assert.deepEqual([result.apnMode, result.cellular?.apn?.apn], ["manual", "example.apn"]);
       const previous = { mode: "context", apn: "internet", ipType: "ipv4v6" } as const;
       assert.deepEqual(fx.linkChanges.at(-1)?.change, { kind: "apn", previous });
-      assert.equal(fx.applied.at(-1)?.summaryEn, "Access point (APN) changed (experimental write, read back: matches)");
+      assert.equal(fx.applied.at(-1)?.summaryEn, "Sent the access point (APN) change (experimental write, read back: matches)");
       assert.ok(!fx.trail().includes("example.apn"), "the summary and the records name no access point");
       // The WAN is up: nothing to put back
       assert.deepEqual(await fx.core.controls.revertLinkChange({ kind: "apn", previous }), { applied: false, skipped: "wan_up" });
@@ -171,7 +171,7 @@ describe("cellular settings through the daemon (openwrt)", () => {
       await assert.rejects(fx.core.controls.enterSimPin("1234", { confirm: true }), (err: unknown) => err instanceof CpeControlValidationError && err.message === PIN_REFUSALS.unknown);
       assert.deepEqual(wrote(state.executedCommands, "AT+CPIN="), []);
       assert.deepEqual(await fx.core.controls.setAirplaneMode(true, { confirm: true }), { airplaneMode: true });
-      assert.equal(fx.applied.at(-1)?.summaryZh, "飞行模式已打开，路由器已断开移动网络（实验性写入，回读一致）");
+      assert.equal(fx.applied.at(-1)?.summaryZh, "已提交打开飞行模式（实验性写入，回读一致）");
       assert.equal(fx.linkChanges.length, 0, "a deliberate disconnect is never put back");
     } finally {
       await fx.cleanup();

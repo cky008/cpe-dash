@@ -17,7 +17,7 @@ import {
   SchedulerStoppedError,
   isRefusal,
 } from "./scheduler.ts";
-import { EXPERIMENT_GUARD_MIN, LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, type SelfHealStatus } from "./self-heal-status.ts";
+import { EXPERIMENT_GUARD_MIN, LOCK_CONFIRM_MS, RECONNECT_MAX_PER_DAY, type SelfHealStatus, type SettingWatchEnd, type SettingWatchOutcome } from "./self-heal-status.ts";
 import { checkLockInternet, LOCK_PROBE_INTERVAL_MS, WAN_PROBE_FAILURES_BEFORE_DOWN } from "./wan-probe.ts";
 import type { PauseBlock } from "./connection-pause.ts";
 import { narrowedWatch } from "./state-store.ts";
@@ -118,6 +118,8 @@ interface LinkWatch {
   armedAtMs: number;
   deadlineMs: number;
   upSinceMs: number | null;
+  /** The last poll that saw the WAN up: a gap after it breaks the proof, as with a lock. */
+  lastOnlineMs?: number;
   retryAtMs: number;
   failures: number;
 }
@@ -193,6 +195,8 @@ export class WanSelfHeal {
   #manualOnline: { since: number; last: number } | null = null;
   /** The settings watched after a change that can cut the WAN, one per kind. */
   readonly #linkWatches = new Map<LinkChangeKind, LinkWatch>();
+  /** How the last watch of each kind ended (in memory: a restart starts with none). */
+  readonly #linkEnds = new Map<LinkChangeKind, SettingWatchEnd>();
   #downSinceMs: number | null = null;
   /** Whether this router has ever said if the WAN is up, and since when its polls have not (`null`: the last one did). */
   #statusSeen = false;
@@ -259,7 +263,16 @@ export class WanSelfHeal {
     // The day's cap also holds one back: until enough of the last 24 h's redials have aged out
     const capUntil = recent.length >= RECONNECT_MAX_PER_DAY ? (recent[recent.length - RECONNECT_MAX_PER_DAY] ?? now) + DAY_MS : 0;
     const next = Number.isFinite(this.#nextReconnectAtMs) ? Math.max(this.#nextReconnectAtMs, capUntil) : this.#nextReconnectAtMs;
+    const watching = [...this.#linkWatches.values()].map((link) => ({
+      kind: link.kind,
+      changedAtIso: iso(link.armedAtMs),
+      deadlineIso: iso(link.deadlineMs),
+      wanUpSinceIso: link.upSinceMs === null ? null : iso(link.upSinceMs),
+      restorable: link.change !== null,
+    }));
+    const ended = [...this.#linkEnds.values()].map((end) => ({ ...end }));
     return {
+      ...(watching.length + ended.length > 0 ? { settings: { watching, ended } } : {}),
       lockRollback: {
         ...(this.#probeFetch ? { probeEnabled: this.#probeEnabled() } : {}),
         afterMin: this.lockRollbackAfterMs > 0 ? Math.round(this.lockRollbackAfterMs / 60_000) : null,
@@ -407,7 +420,7 @@ export class WanSelfHeal {
       }
       for (const link of this.#linkWatches.values()) {
         link.upSinceMs = null;
-        if (at - link.deadlineMs > ROLLBACK_GIVE_UP_MS) this.#endLinkWatch(link);
+        if (at - link.deadlineMs > ROLLBACK_GIVE_UP_MS) this.#endLinkWatch(link, "stopped");
       }
       return false;
     }
@@ -488,11 +501,16 @@ export class WanSelfHeal {
    * asked for it: if the WAN is down and not back within `EXPERIMENT_GUARD_MS`, the setting is put back
    * to the value it had right before the change. A second change of the same setting inside the watch
    * keeps the value from before the first one: the last the WAN was seen up with.
+   *
+   * Choosing again what is already in use does not come here, so it neither opens a watch nor extends
+   * an open one: where it makes the router attach again just before the deadline, the earlier change
+   * can be put back. The session that would put it back reads the WAN first and writes nothing if it is up.
    */
   guardLinkChange(notice: LinkChangeNotice): void {
     this.#bindChange();
     const open = this.#linkWatches.get(notice.kind);
     const armedAtMs = Number.isFinite(notice.appliedAtMs) ? notice.appliedAtMs : this.#now();
+    this.#linkEnds.delete(notice.kind);
     this.#linkWatches.set(notice.kind, {
       kind: notice.kind,
       change: open?.change ?? notice.change,
@@ -516,7 +534,7 @@ export class WanSelfHeal {
     return { reason: "watch", untilIso: Number.isFinite(last) ? new Date(last).toISOString() : null };
   }
 
-  /** The settings still watched (the console says so next to each). */
+  /** The settings still watched. */
   get linkWatches(): Array<{ kind: LinkChangeKind; deadlineMs: number; restorable: boolean }> {
     return [...this.#linkWatches.values()].map((watch) => ({ kind: watch.kind, deadlineMs: watch.deadlineMs, restorable: watch.change !== null }));
   }
@@ -532,8 +550,12 @@ export class WanSelfHeal {
     this.#saveLinkWatches();
   }
 
-  #endLinkWatch(watch: LinkWatch): void {
-    if (this.#linkWatches.get(watch.kind) === watch) this.#linkWatches.delete(watch.kind);
+  #endLinkWatch(watch: LinkWatch, outcome: SettingWatchOutcome, unconfirmed = false): void {
+    // A newer change of the same setting may have taken over while a way back waited: that one is still open
+    if (this.#linkWatches.get(watch.kind) === watch) {
+      this.#linkWatches.delete(watch.kind);
+      this.#linkEnds.set(watch.kind, { kind: watch.kind, changedAtIso: new Date(watch.armedAtMs).toISOString(), endedAtIso: new Date(this.#now()).toISOString(), outcome, ...(unconfirmed ? { unconfirmed } : {}) });
+    }
     this.#saveLinkWatches();
   }
 
@@ -551,9 +573,18 @@ export class WanSelfHeal {
     for (const watch of [...this.#linkWatches.values()]) {
       if (at < watch.armedAtMs) continue;
       if (up) {
+        // Long past its deadline with polls too far apart to prove anything: up now, so nothing to put back
+        if (at - watch.deadlineMs > ROLLBACK_GIVE_UP_MS) {
+          this.#endLinkWatch(watch, "stopped");
+          continue;
+        }
+        // Two readings with a silence between them are not two minutes online
+        const gap = at - (watch.lastOnlineMs ?? at);
+        if (gap < 0 || gap > this.#evidenceGapMs) watch.upSinceMs = null;
+        watch.lastOnlineMs = at;
         watch.upSinceMs ??= at;
         if (at - watch.upSinceMs >= LOCK_CONFIRM_MS) {
-          this.#endLinkWatch(watch);
+          this.#endLinkWatch(watch, "kept");
           this.#log(`[self-heal] WAN stayed up after the ${watch.kind} change; keeping it`);
         }
         continue;
@@ -562,12 +593,12 @@ export class WanSelfHeal {
       if (at < watch.deadlineMs || at < watch.retryAtMs) continue;
       const minutes = Math.round((at - watch.armedAtMs) / 60_000);
       if (watch.change === null) {
-        this.#endLinkWatch(watch);
+        this.#endLinkWatch(watch, "no_previous");
         this.#raiseLink("warning", "SETTING_NOT_ROLLED_BACK", "alerts.link_change_not_rolled_back", watch.kind, { minutes });
         continue;
       }
       if (at - watch.deadlineMs > ROLLBACK_GIVE_UP_MS) {
-        this.#endLinkWatch(watch);
+        this.#endLinkWatch(watch, "failed");
         this.#raiseLink("critical", "SETTING_ROLLBACK_FAILED", "alerts.link_change_rollback_failed", watch.kind, { reason: this.#lastFailure ?? "timeout" });
         continue;
       }
@@ -578,7 +609,7 @@ export class WanSelfHeal {
 
   async #revertLink(watch: LinkWatch, change: LinkChange, at: number): Promise<void> {
     const failed = (reason: string): void => {
-      this.#endLinkWatch(watch);
+      this.#endLinkWatch(watch, "failed");
       this.#raiseLink("critical", "SETTING_ROLLBACK_FAILED", "alerts.link_change_rollback_failed", watch.kind, { reason });
     };
     let outcome: WanRepairOutcome;
@@ -601,18 +632,21 @@ export class WanSelfHeal {
     if (!outcome.applied) {
       if (outcome.skipped === "wan_up") {
         watch.upSinceMs = at;
+        watch.lastOnlineMs = at;
         watch.retryAtMs = at + SELF_HEAL_RETRY_MS;
       } else {
         // Mobile data or the radio is switched off on purpose: the outage is not this change's doing
-        this.#endLinkWatch(watch);
+        this.#endLinkWatch(watch, "stopped");
         this.#log(`[self-heal] ${outcome.skipped === "airplane_mode" ? "airplane mode is on" : "mobile data is switched off"}; not putting the ${watch.kind} change back`);
       }
       return;
     }
-    this.#endLinkWatch(watch);
+    // The router took the request; whether it is back at the earlier value is what the same session read afterwards
+    const unconfirmed = outcome.readback !== undefined;
+    this.#endLinkWatch(watch, "restored", unconfirmed);
     // The modem needs time to attach again before a redial could help
     this.#downSinceMs = at;
-    this.#raiseLink("warning", "SETTING_ROLLED_BACK", "alerts.link_change_rolled_back", watch.kind, { minutes: Math.round((at - watch.armedAtMs) / 60_000) });
+    this.#raiseLink("warning", "SETTING_ROLLED_BACK", unconfirmed ? "alerts.link_change_restore_unconfirmed" : "alerts.link_change_rolled_back", watch.kind, { minutes: Math.round((at - watch.armedAtMs) / 60_000) });
   }
 
   #raiseLink(severity: AlertEventRecord["severity"], code: string, key: I18nKey, kind: LinkChangeKind, params: Readonly<Record<string, string | number>>): void {
@@ -640,7 +674,7 @@ export class WanSelfHeal {
     if (!off) return;
     this.#decisionVersion += 1;
     if (this.#lockWatch) this.#endWatch(this.#lockWatch);
-    for (const link of this.#linkWatches.values()) this.#endLinkWatch(link);
+    for (const link of this.#linkWatches.values()) this.#endLinkWatch(link, "stopped");
   }
 
   /** Some modems report only a disconnected PPP link, not the owner's switch.
@@ -696,7 +730,7 @@ export class WanSelfHeal {
       if (!probingLock && lock && at - lock.deadlineMs > ROLLBACK_GIVE_UP_MS) this.#expireLock(lock);
       for (const watch of this.#linkWatches.values()) {
         if (at - watch.deadlineMs <= ROLLBACK_GIVE_UP_MS) continue;
-        this.#endLinkWatch(watch);
+        this.#endLinkWatch(watch, "failed");
         this.#raiseLink("critical", "SETTING_ROLLBACK_FAILED", "alerts.link_change_rollback_failed", watch.kind, { reason: "timeout" });
       }
       return;
@@ -707,7 +741,7 @@ export class WanSelfHeal {
     }
     for (const watch of [...this.#linkWatches.values()]) {
       if (at < watch.deadlineMs) continue;
-      this.#endLinkWatch(watch);
+      this.#endLinkWatch(watch, "no_status");
       this.#log(`[self-heal] this router does not say whether the WAN is up; keeping the ${watch.kind} change`);
     }
   }
@@ -757,14 +791,14 @@ export class WanSelfHeal {
     const up = status === "901" && !this.#internetDown();
     if (this.#stillDisconnected(at, up && !manual && !snap.device.connectionInferred)) {
       if (lock) this.#endWatch(lock);
-      for (const link of this.#linkWatches.values()) this.#endLinkWatch(link);
+      for (const link of this.#linkWatches.values()) this.#endLinkWatch(link, "stopped");
       return;
     }
     if (manual) {
       this.#downSinceMs = null;
       for (const link of this.#linkWatches.values()) {
         link.upSinceMs = null;
-        if (at >= link.deadlineMs) this.#endLinkWatch(link);
+        if (at >= link.deadlineMs) this.#endLinkWatch(link, "stopped");
       }
       if (!lock) return;
     }
@@ -881,9 +915,11 @@ export class WanSelfHeal {
     this.#statuslessSinceMs = null;
     const lock = this.#lockWatch;
     const links = [...this.#linkWatches.values()];
-    if (lock === null && links.length === 0) return;
     if (lock) this.#endWatch(lock);
-    for (const watch of links) this.#endLinkWatch(watch);
+    for (const watch of links) this.#endLinkWatch(watch, "stopped");
+    // How the earlier router's changes went says nothing about this one
+    this.#linkEnds.clear();
+    if (lock === null && links.length === 0) return;
     this.#log("[self-heal] the connection points at another router; the changes watched on the earlier one are not put back");
     this.#raise("warning", "ROLLBACK_WATCH_ENDED", "alerts.rollback_watch_ended");
   }

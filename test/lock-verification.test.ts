@@ -51,6 +51,18 @@ function lock(partial: Partial<PersistedLockState>): PersistedLockState {
 }
 
 describe("lockState reconciliation against what the router reports", () => {
+  it("leaves a recorded 5G lock beside a matching 4G cell lock open only where lock-freq cannot be read back", async () => {
+    const snap = await snapshot();
+    const onCell = lock({ mode: "cell_lock", lteBands: [1], nrBands: [78], cellLock: { rat: "LTE", band: 1, arfcn: 300, pci: 211 } });
+    const h168 = verifyLockState(onCell, snap);
+    assert.deepEqual([h168.status, h168.openPart, h168.issues], ["unknown", "recorded_nr_bands", []]);
+    const readBack = verifyLockState(onCell, snap, undefined, true, true);
+    assert.deepEqual([readBack.status, readBack.openPart], ["consistent", undefined]);
+    // A cell that differs is a drift on both
+    const elsewhere = { ...onCell, cellLock: { rat: "LTE", band: 1, arfcn: 300, pci: 142 } } as const;
+    for (const nrRead of [false, true]) assert.deepEqual([verifyLockState(elsewhere, snap, undefined, true, nrRead).status, verifyLockState(elsewhere, snap, undefined, true, nrRead).openPart], ["drift", undefined]);
+  });
+
   it("reads back the LTE band mask: unlocked and explicit band locks", async () => {
     const full = await snapshot();
     const unlocked = verifyLockState(lock({}), full);
@@ -282,3 +294,38 @@ it("does not confirm a full reset from a matching LTE mask alone", async () => {
   } });
   assert.equal(verifyLockState(state, await snapshot()).status, "unknown");
 });
+
+for (const [model, status] of [["H168-383", "unknown"], ["H155-381", "consistent"]] as const) {
+  it(`does not add up two short mismatches of a 4G cell lock beside 5G bands on ${model}`, async () => {
+    const snap = await snapshot();
+    const dir = tempDir("fengsui-lockalert-");
+    const core = createFengSuiCore({
+      connection: mockConnection(createStrictCpe()),
+      stateStore: new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "lockalert_key" }),
+      timeseries: new TimeSeriesRingBuffer({ retentionHours: 24 }),
+    });
+    core.monitor.init();
+    try {
+      core.scheduler.noteRouterModel(model, "4.4.0.1", "");
+      core.stateStore.update({ lockState: lock({ mode: "cell_lock", lteBands: [1], nrBands: [78], cellLock: { rat: "LTE", band: 1, arfcn: 300, pci: 211 } }) });
+      const codes: string[] = [];
+      core.scheduler.on("alert", (a: { code: string }) => {
+        if (a.code.startsWith("LOCK_")) codes.push(a.code);
+      });
+      const engine = new AlertEngine({ scheduler: core.scheduler, monitor: core.monitor, controls: core.controls, lockDriftAfterMs: 60_000 });
+      const t0 = Date.parse("2026-10-30T12:00:00Z");
+      const at = (ms: number, pci: number): GlobalTelemetrySnapshot => ({ ...snap, rf: { ...snap.rf, pci }, capturedAtMs: t0 + ms, capturedAtIso: new Date(t0 + ms).toISOString() });
+      assert.deepEqual([core.controls.lockVerificationOf(at(0, 142)).status, core.controls.lockVerificationOf(at(0, 211)).status], ["drift", status]);
+      engine.ingestTelemetry(at(0, 142));
+      engine.ingestTelemetry(at(5_000, 211));
+      engine.ingestTelemetry(at(600_000, 142));
+      assert.deepEqual(codes, [], "a new mismatch starts its own time");
+      engine.ingestTelemetry(at(661_000, 142));
+      engine.ingestTelemetry(at(665_000, 211));
+      assert.deepEqual(codes, ["LOCK_DRIFT", "LOCK_REALIGNED"]);
+    } finally {
+      await stopFengSuiCore(core);
+      removeTempDir(dir);
+    }
+  });
+}

@@ -2,6 +2,11 @@
 #
 #   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 #
+# To have GET /api/health name the commit, build with it first, then start without --build:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml build --build-arg BUILD_COMMIT="$(git rev-parse HEAD)"
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d
+#
 # The local build gets a name of its own, so it is never taken for (or pushed as) the published ghcr.io image.
 
 services:

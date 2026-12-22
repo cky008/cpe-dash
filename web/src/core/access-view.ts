@@ -71,7 +71,8 @@ function isWifiHost(host: TerminalHostEntry): boolean {
  * How a device reaches the router, as far as the Wi-Fi list is concerned. `mesh-wifi`: a Wi-Fi
  * device the router reports behind one of its LAN ports (`Layer2Interface` `LAN1`…): it is on the
  * Wi-Fi of a Mesh node plugged in there (an H168-383 HAR, 2026-12-20). Whether the router's Wi-Fi
- * list reaches such a device depends on the node, and nobody has checked it yet.
+ * list reaches such a device depends on the node. Checked once on an H168-383 (2026-12-22): the device
+ * dropped off, and once removed from the list came back on the main router. No other node or model yet.
  */
 export type HostLink = "wired" | "wifi" | "mesh-wifi" | "unknown";
 

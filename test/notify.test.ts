@@ -2287,6 +2287,36 @@ describe("Telegram: cellular settings behind a confirm card", () => {
     }
   });
 
+  it("says the network mode changed only where it was read back, and in both languages what is known otherwise", async () => {
+    for (const [locale, readback, said] of [
+      ["en", "mismatch", /does not report "4G only"/],
+      ["en", "unknown", /has not confirmed it yet/],
+      ["zh-CN", "mismatch", /读回来的不是「仅 4G」/],
+      ["zh-CN", "unknown", /还没核对到路由器已经改过来/],
+    ] as const) {
+      const router = zteRouter({ sim: true, simSlot: "0" });
+      const daemon = daemonOn("zte-goform", router.mock.fetchImpl, "http://192.168.0.1", ZTE_PASSWORD);
+      const tg = cellularBot(daemon.core, locale);
+      try {
+        await daemon.core.monitor.refreshTelemetry();
+        let writes = 0;
+        daemon.core.controls.setNetworkMode = async (mode) => {
+          writes += 1;
+          return { networkMode: mode, readback, cellular: null };
+        };
+        await tg.message("/netmode");
+        await tg.callback("nm:lte");
+        await tg.callback(tg.card().buttons.find((data) => data.startsWith("nmok:")) ?? "nmok:missing");
+        assert.match(tg.card().text, said);
+        assert.doesNotMatch(tg.card().text, /✅/);
+        assert.equal(writes, 1, "sent once, whatever was read back");
+      } finally {
+        await tg.close();
+        await daemon.cleanup();
+      }
+    }
+  });
+
   it("sends a USSD code once after its confirmation and shows the operator's answer, never logging the code or the answer", async () => {
     const router = zteRouter({ sim: true, simSlot: "0", ussd: { text: "Balance: 5.00 EUR. 1 Top up", awaitsReply: true } });
     const daemon = daemonOn("zte-goform", router.mock.fetchImpl, "http://192.168.0.1", ZTE_PASSWORD);
@@ -2370,7 +2400,7 @@ describe("Telegram: cellular settings behind a confirm card", () => {
       await tg.callback("ap:1");
       assert.match(tg.card().text, /only FengSui's console can turn it off/);
       await tg.callback(tg.card().buttons.find((data) => data.startsWith("apok:")) ?? "apok:missing");
-      assert.match(tg.card().text, /Airplane mode is on/);
+      assert.match(tg.card().text, /Sent the request to turn airplane mode on/);
       assert.ok(router.calls.some((c) => JSON.stringify(c.args).includes("AT+CFUN=4")), "the radio went off");
     } finally {
       await tg.close();

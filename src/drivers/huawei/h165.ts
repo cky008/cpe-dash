@@ -111,7 +111,8 @@ export async function h165NetworkMode(session: EphemeralCpeSession, check: Write
   }
   if (refusal && result.match === false && result.actual === previous && result.afterOption === previousOption) throw refusal;
   settleCheck(check, result.match);
-  return { previous: changed ? previous : null, previous5gOption: previousOption };
+  // Choosing what it is in already cannot cut the connection, so nothing watches for it
+  return { previous: changed ? previous : null, previous5gOption: previousOption, ...(changed ? {} : { unchanged: true as const }) };
 }
 
 export async function h165Reconnect(session: EphemeralCpeSession, check: WriteCheck): Promise<void> {
