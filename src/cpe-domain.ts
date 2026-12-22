@@ -374,7 +374,7 @@ export interface PersistedLockState {
     explicitBands?: true;
     /** Factory lists named by a shared reset. NSA may only be read back. */
     resetDefaults?: DriverBandForm;
-    /** A later default list cannot exclude bands used in this watch. */
+    /** A later default list must cover previously seen selections and advertised bands. */
     observedBands?: { lte: number[]; nr: number[] };
     lteBands: number[] | "all" | null;
     nrBands: number[] | "all" | null;

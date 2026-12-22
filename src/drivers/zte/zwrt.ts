@@ -15,7 +15,7 @@ import { carrierOf, carriersFromRows, servingModeOf } from "../cells.ts";
 import { zwrtNeighbors } from "./neighbors.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "../login.ts";
-import { RollbackExpired, acceptedLockStep, awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
+import { RollbackExpired, acceptedLockStep, awaitConnection, incompleteResetList, noteSent, sameBands, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
 import { settleSmsListing, storedIndices, textOfUcs2Hex, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
@@ -492,7 +492,10 @@ function resetReading(before: DriverLockState, after: DriverLockState): DriverLo
     if (current === undefined && prior !== undefined) result[key] = null;
     if (!Array.isArray(current)) continue;
     if (Array.isArray(prior) && prior.some(band => !current.includes(band))) result[supported] = null;
-    else if (!after[supported]?.length) result[key] = null;
+    else if (incompleteResetList(current, after[supported])) {
+      (result.unconfirmedExpansion ??= {})[key] = current;
+      result[key] = null;
+    }
   }
   return result;
 }
@@ -791,7 +794,7 @@ class ZwrtSession implements DriverSessionHandle {
     if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
     const reply = await this.#readLocks().catch(() => null);
     const after = reply?.state ?? null;
-    settleUnlock(check, after && resetReading(before, after), { nr: true, mode: resetMode, cells });
+    settleUnlock(check, after && resetReading(before, after), { nr: true, mode: resetMode, cells, before });
     // Some models omit a field entirely. A field seen before the reset needs a readable answer.
     if (check.readback === "match" && (reply?.unreadableCell || (hasNrCell && !after?.nrCell) || (hasLteCell && !after?.lteCell))) {
       settleCheck(check, null);

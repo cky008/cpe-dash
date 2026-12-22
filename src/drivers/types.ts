@@ -78,6 +78,9 @@ export interface DriverLockState {
   resetDefaults?: DriverBandForm;
   /** A shared reset can return a full list instead of the usual unlocked sentinel. */
   expandedReset?: true;
+  /** Explicit selections already read after reset. Only their equivalence
+   * to automatic is unknown while the factory list is incomplete. */
+  unconfirmedExpansion?: Partial<Record<"lteBands" | "nrBands" | "nrNsaBands", number[]>>;
   /** A reported list without the table needed to interpret it safely. */
   missingBandCapabilities?: true;
   /** Bands the router offers, when it names them. */

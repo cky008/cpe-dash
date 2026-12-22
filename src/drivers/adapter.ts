@@ -65,7 +65,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, confirmedBandLists, confirmedOpenLists, observedLists, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, sameSelection, matchesBandTarget, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, confirmedBandLists, confirmedOpenLists, observedLists, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, completedUnlock, unfinishedUnlock, sameBands, sameSelection, matchesBandTarget, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -578,13 +578,14 @@ export class DriverRouterSession implements RouterSession {
     }
     const matched = write.check.readback === "match";
     if (before && (write.check.readback === "mismatch" || (widening && !matched))) {
-      const partial = progress(partialBands(write.check, before, requested), true);
-      // A shared reset can also leave a narrower, unrelated selection.
-      // Compare against only the releases we confirmed. An unexpected
+      const changes = partialBands(write.check, before, requested);
+      const partial = progress(changes, true);
+      // A shared reset or numeric form can leave an unrelated selection.
+      // Compare against only the changes we confirmed. An unexpected
       // third value belongs to the owner, even during an older watch.
-      if (widening && before.resetDefaults && write.check.readback === "mismatch") {
-        const comparable = partial && pending ? { ...partial.state, updatedAtIso: previous.updatedAtIso } : previous;
-        const observed = recordDriverEdit(comparable, watched, write.check, ctx.observedRelease);
+      if (before.resetDefaults && write.check.readback === "mismatch") {
+        const comparable = partial ? { ...partial.state, updatedAtIso: previous.updatedAtIso } : previous;
+        const observed = recordDriverEdit(comparable, watched, write.check, ctx.observedRelease, undefined, changes?.missing);
         if (observed) return { state: observed, experimental: true, saved: null, unchanged: true, ...changed };
       }
       if (partial) return partial;
@@ -725,7 +726,7 @@ export class DriverRouterSession implements RouterSession {
     if (ctx && write.check.readback !== "match") {
       return await unfinishedUnlock(write.check, ctx);
     }
-    return genericLockState("all");
+    return completedUnlock(write.check, ctx?.previous);
   }
 
   /** The WAN's state is the driver's own reading. */
@@ -877,7 +878,7 @@ export class DriverRouterSession implements RouterSession {
         const needsCells = expectCellReleases(write.check, watched, guarded, current);
         await this.#session.unlockAll(write.check, restore, preserveMode ? () => false : this.#unlockMode(write));
         verifyRollbackReadback(write.check, needsCells || current.supportedNrNsa !== undefined);
-        const lockState = cells ? driverBandLockState(null, current, write.check, false, watched.bandReadback?.observedBands) : genericLockState("all");
+        const lockState = cells ? driverBandLockState(null, current, write.check, false, watched.bandReadback?.observedBands) : completedUnlock(write.check, watched);
         if (kept && prior) {
           if (!confirmedPeer(prior, write.check)) throw new PartialRollbackConflict("The router did not confirm the earlier cell after recovery.");
           lockState.mode = "cell_lock";

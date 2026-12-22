@@ -216,23 +216,27 @@ export async function unfinishedUnlock(
   const old = previous.bandReadback;
   if (readAfterError && !check.endpoints.length) return previous;
   const after = readAfterError ? await readAfterError().catch(() => null) : incomplete.get(check);
+  const before = resetScope.get(check)?.before;
   // A router can already be locked when first connected. The lock we
   // actually saw after the request takes precedence over an empty cache.
   if (after && check.readback === "mismatch" && (!old || previous.mode === "unlocked")) {
-    return settleDriverLock(previous, after, (current, cells) => ctx.partlyApplied(current, cells));
+    const pending = before && missingSteps(check, after, null, before);
+    return settleDriverLock(previous, after, (current, cells) => ctx.partlyApplied(current, cells), false, pending, before);
   }
-  const reset = !readAfterError && check.readback === "unknown" ? resetScope.get(check) : undefined;
+  const reset = !readAfterError && check.readback === "unknown" ? resetScope.get(check)?.scope : undefined;
   if (reset && previous.mode === "unlocked") {
     // There may never have been a baseline. Silence on the first
     // release does not establish that the router is unlocked.
     const read = reportedBands(after ?? undefined).bandReadback ?? { lteBands: null, nrBands: null, networkMode: null };
+    retainSupport(read, old, before, after);
     const state: PersistedLockState = { ...genericLockState("all"), mode: "band_lock",
       bandReadback: { ...read, unconfirmed: { fullReset: reset } } };
     ctx.partlyApplied(state, guarded);
     return state;
   }
   if (!old) return previous;
-  const missing = missingSteps(check, after, null, old) ?? (reset ? {} : undefined);
+  const unanswered = missingSteps(check, after, null, before ?? old);
+  const missing = unanswered ? { ...unanswered } : reset ? {} : undefined;
   if (reset && missing) missing.fullReset = reset;
   // A partial shared reset remains a separate release on each side.
   // Keep the masks we really saw to detect a subsequent manual edit.
@@ -241,6 +245,8 @@ export async function unfinishedUnlock(
   if (old.resetDefaults && missing?.nrBands === "all") releases.nr = true;
   if (missing && Object.keys(releases).length) missing.releases = releases;
   const evidence = { ...old };
+  retainSupport(evidence, old, before, after);
+  rememberExpansion(evidence, after);
   const state = { ...previous, bandReadback: evidence };
   if (missing) evidence.unconfirmed = { ...old.unconfirmed, ...missing };
   if (!after) {
@@ -252,7 +258,7 @@ export async function unfinishedUnlock(
     if ((done && !done.has(key)) || !old[key]) continue;
     const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
     const current = after[key];
-    const seen = key === "lteBands" ? old.observedBands?.lte : key === "nrBands" ? old.observedBands?.nr : undefined;
+    const seen = key === "lteBands" ? evidence.observedBands?.lte : key === "nrBands" ? evidence.observedBands?.nr : undefined;
     if (!current || !matchesBandTarget(after, "all", current, supported, seen)) continue;
     evidence[key] = current;
     if (old.resetDefaults && key !== "nrNsaBands") {
@@ -284,7 +290,7 @@ export async function unfinishedUnlock(
   const remaining = remainingCells(guarded, released);
   state.cellLock ??= remaining.LTE ?? remaining.NR ?? remaining.retained ?? null;
   state.mode = state.cellLock ? "cell_lock" : "band_lock";
-  const edited = recordDriverEdit(state, remaining, after, ctx.observedRelease);
+  const edited = recordDriverEdit(state, remaining, after, ctx.observedRelease, undefined, unanswered);
   if (edited) return edited;
   ctx.partlyApplied(state, guarded ? remaining : undefined);
   return state;
@@ -364,7 +370,7 @@ export function configuredBands(check: WriteCheck): Pick<PersistedLockState, "ba
 
 function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandReadback"> {
   if (!saved) return {};
-  const { lteBands, nrBands, nrNsaBands, networkMode } = saved;
+  const { lteBands, nrBands, nrNsaBands, networkMode } = { ...saved, ...saved.unconfirmedExpansion };
   const cellFields: NonNullable<NonNullable<PersistedLockState["bandReadback"]>["cellFields"]> = {};
   for (const key of ["lteCell", "nrCell"] as const) {
     const cell = saved[key];
@@ -380,6 +386,26 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
 type BandEvidence = NonNullable<PersistedLockState["bandReadback"]>;
 const selections = ["lteBands", "nrBands", "nrNsaBands"] as const;
 
+/** Keep a reported expansion as comparison evidence, even while the
+ * release itself is pending. Re-selecting the old band on the router is
+ * now a new owner choice, unlike a truly missing reply. */
+function rememberExpansion(evidence: BandEvidence, after?: DriverLockState | null): void {
+  const expanded = after?.unconfirmedExpansion;
+  if (!expanded) return;
+  Object.assign(evidence, expanded);
+  const earlier = evidence.observedBands;
+  evidence.observedBands = {
+    lte: [...new Set([...(earlier?.lte ?? []), ...(expanded.lteBands ?? [])])],
+    nr: [...new Set([...(earlier?.nr ?? []), ...(expanded.nrBands ?? [])])],
+  };
+}
+
+/** Some resets expand to a list before the complete factory table is
+ * available. A strict superset cannot yet be compared to automatic. */
+export function incompleteResetList(bands: DriverLockState["lteBands"], table?: number[] | null): boolean {
+  return Array.isArray(bands) && (!table?.length || (bands.length > table.length && table.every(band => bands.includes(band))));
+}
+
 /** A manual full reset must never cause us to put old restrictions
  * back once every field is confirmed open. A rejected or ignored step
  * leaves the existing partial-recovery policy intact. */
@@ -391,15 +417,15 @@ export function confirmFullReset(
   // Some devices report every open band as a concrete list. Until the
   // default table is available, a delayed list cannot prove a manual edit.
   if (current?.expandedReset && pending?.releases && (
-    (pending.releases.lte && Array.isArray(current.lteBands) && !current.supportedLte?.length) ||
-    (pending.releases.nr && Array.isArray(current.nrBands) && !current.supportedNr?.length)
+    (pending.releases.lte && incompleteResetList(current.lteBands, current.supportedLte)) ||
+    (pending.releases.nr && incompleteResetList(current.nrBands, current.supportedNr))
   )) return "pending";
   if (!scope) return;
   if (!current) return "pending";
   const results = resetComparisons(current, scope, previous.bandReadback?.observedBands, true);
   if (results.includes(false)) return;
   if (results.includes(null)) return "pending";
-  const state = genericLockState("all");
+  const state = unlockedState(current, previous);
   state.updatedAtIso = previous.updatedAtIso;
   observed?.(state, {}, true);
   return state;
@@ -509,6 +535,46 @@ export function requestedReleases(target: DriverBandLockTarget, form?: Pick<Driv
   return { lte, nr };
 }
 
+/** Successful shared resets retain both the before and after readings.
+ * AUTO itself may not advertise any lists. The next command still needs
+ * the previously reported support to recognize a truncated table. */
+export function completedUnlock(check: WriteCheck, previous?: PersistedLockState): PersistedLockState {
+  return unlockedState(configuredLocks.get(check), previous, resetScope.get(check)?.before);
+}
+
+function unlockedState(after?: DriverLockState, previous?: PersistedLockState, before?: DriverLockState): PersistedLockState {
+  const state = genericLockState("all");
+  if (!after?.resetDefaults) return state;
+  const evidence = reportedBands(after).bandReadback;
+  if (evidence) {
+    retainSupport(evidence, previous?.bandReadback, before, after);
+    state.bandReadback = evidence;
+  }
+  return state;
+}
+
+/** Seen selections and named defaults are lower bounds on support.
+ * Never send their union to the router or use it as a factory table.
+ * Only the actual form of the current selection blocks an incompatible
+ * retry. An earlier AUTO reading can legitimately have no table. */
+function retainSupport(next: BandEvidence, prior?: BandEvidence, before?: DriverLockState | null, after?: DriverLockState | null): void {
+  const factory = before?.resetDefaults ?? prior?.resetDefaults;
+  if (factory && !coversBandForm(next.resetDefaults, factory)) next.resetDefaults = factory;
+  if (!next.resetDefaults) return;
+  const observed = (side: "lte" | "nr") => {
+    const key = side === "lte" ? "lteBands" : "nrBands";
+    const group = side === "lte" ? "lte" : "nrSa";
+    const support = new Set(prior?.observedBands?.[side]);
+    for (const reading of [prior, before, after]) {
+      const selection = reading?.[key];
+      if (Array.isArray(selection)) for (const band of selection) support.add(band);
+      for (const band of reading?.resetDefaults?.[group] ?? []) support.add(band);
+    }
+    return [...support];
+  };
+  next.observedBands = { lte: observed("lte"), nr: observed("nr") };
+}
+
 /** Keep comparison evidence separate from the write verdict. Unchanged
  * fields carry their earlier reading. For a silent submitted field only
  * its original and requested values remain possible until read again. */
@@ -518,16 +584,7 @@ function completeEvidence(
 ): void {
   const prior = previous.bandReadback;
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
-  const factory = before?.resetDefaults ?? prior?.resetDefaults;
-  if (factory && !coversBandForm(next.resetDefaults, factory)) next.resetDefaults = factory;
-  if (next.resetDefaults) {
-    // Selections are lower bounds on support. Never present their union
-    // as a factory table or write it back to the router.
-    const observed = (key: "lteBands" | "nrBands", earlier: number[] = []) => [...new Set([
-      ...earlier, ...[before?.[key], after?.[key]].flatMap(list => Array.isArray(list) ? list : []),
-    ])];
-    next.observedBands = { lte: observed("lteBands", prior?.observedBands?.lte), nr: observed("nrBands", prior?.observedBands?.nr) };
-  }
+  retainSupport(next, prior, before, after);
   const options = before?.bandForm ?? prior?.bandForm;
   if (options && !coversBandForm(next.bandForm, options)) {
     next.bandForm = options;
@@ -547,6 +604,7 @@ function completeEvidence(
     if (wanted != null) pending[key] = wanted;
     else if (before?.[key] == null && prior?.unconfirmed?.[key]) pending[key] = prior.unconfirmed[key];
   }
+  rememberExpansion(next, after);
   const parts = after?.modeParts ?? before?.modeParts ?? prior?.modeParts;
   if (parts) {
     const preference = before?.modeParts?.preference ?? prior?.modeParts?.preference ?? null;
@@ -761,7 +819,9 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
 // on a shorter list. Wait for a comparable form before deciding which.
 export function incompleteBandForm(lock: PersistedLockState, current: DriverLockState | null): boolean {
   const options = lock.bandReadback?.bandForm;
-  if (current?.expandedReset && current.resetDefaults && !coversBandForm(current.resetDefaults, lock.bandReadback?.resetDefaults)) return true;
+  // A completed reset has no active restriction to protect. Keep the
+  // earlier lists as evidence without blocking a new explicit lock.
+  if (lock.mode !== "unlocked" && current?.expandedReset && current.resetDefaults && !coversBandForm(current.resetDefaults, lock.bandReadback?.resetDefaults)) return true;
   return !!current?.missingBandCapabilities || !coversBandForm(current?.bandForm, options);
 }
 
@@ -824,7 +884,7 @@ export function cellLockChanges(
  * Missing readings alone cannot retire a watch. */
 export function recordDriverEdit(
   previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], reading: DriverLockState | WriteCheck | null,
-  observedRelease: UnlockContext["observedRelease"], submitted?: DriverBandLockTarget
+  observedRelease: UnlockContext["observedRelease"], submitted?: DriverBandLockTarget, unanswered?: PendingSteps
 ): PersistedLockState | undefined {
   if (!reading) return;
   const current = "endpoints" in reading ? (incomplete.get(reading) ?? configuredLocks.get(reading)) : reading;
@@ -834,7 +894,7 @@ export function recordDriverEdit(
     // restrictions. A rejected selection is never our recovery target.
     if ("endpoints" in reading && reading.readback === "mismatch" && !submitted &&
         (Array.isArray(current.lteBands) || Array.isArray(current.nrBands) || Array.isArray(current.nrNsaBands) ||
-         current.lteCell?.locked || current.nrCell?.locked)) return settleDriverLock(previous, current, observedRelease);
+         current.lteCell?.locked || current.nrCell?.locked)) return settleDriverLock(previous, current, observedRelease, false, unanswered);
     return;
   }
   const targets = [previous.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer];
@@ -857,7 +917,9 @@ export function recordDriverEdit(
     } } : {}) } : {}),
   } : current;
   if (!replaced && !bandsEdited(previous, untouched)) return;
-  return settleDriverLock(previous, current, observedRelease);
+  // A third value retires this watch. Its peer can still be waiting
+  // for a reply to this command. Never carry earlier pending steps over.
+  return settleDriverLock(previous, current, observedRelease, false, unanswered);
 }
 
 /** Render expanded factory lists only after a confirmed release or
@@ -878,12 +940,15 @@ export function confirmedBandLists<T extends Pick<DriverLockState, "lteBands" | 
 /** Persist the current owner settings when a manual edit or a completed
  * release ends the old chain, even if the following command is refused. */
 export function settleDriverLock(
-  previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"], confirmedRelease = false
+  previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"],
+  confirmedRelease = false, missing?: PendingSteps, before?: DriverLockState
 ): PersistedLockState {
-  const observed = previous.bandReadback?.observedBands;
   const evidence = reportedBands(current);
-  if (observed && evidence.bandReadback?.resetDefaults) evidence.bandReadback.observedBands = observed;
-  if (confirmedRelease) current = confirmedBandLists(current, observed);
+  if (evidence.bandReadback) {
+    retainSupport(evidence.bandReadback, previous.bandReadback, before, current);
+    if (missing) evidence.bandReadback.unconfirmed = missing;
+  }
+  if (confirmedRelease) current = confirmedBandLists(current, evidence.bandReadback?.observedBands);
   const lte = current.lteBands ?? "all";
   const nr = current.nrBands;
   const state = genericLockState(lte, Array.isArray(nr) ? nr : []);
@@ -1050,13 +1115,13 @@ export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, 
 }
 
 type ResetScope = NonNullable<PendingSteps["fullReset"]>;
-const resetScope = new WeakMap<WriteCheck, ResetScope>();
+const resetScope = new WeakMap<WriteCheck, { scope: ResetScope; before?: DriverLockState }>();
 
 // A delayed check has exactly the same scope as the driver's original
 // readback. A disabled mode switch must not make a reset look incomplete.
 function resetComparisons(after: DriverLockState, opts: ResetScope, observed?: BandEvidence["observedBands"], delayed = false): Array<boolean | null> {
   const released = (bands: DriverLockState["lteBands"], offered: number[] | null, seen?: number[]) =>
-    delayed && after.expandedReset && Array.isArray(bands) && !offered?.length ? null : matchesBandTarget(after, "all", bands, offered, seen);
+    delayed && after.expandedReset && incompleteResetList(bands, offered) ? null : matchesBandTarget(after, "all", bands, offered, seen);
   const results: Array<boolean | null> = [released(after.lteBands, after.supportedLte, observed?.lte)];
   if (opts.nr) results.push(released(after.nrBands, after.supportedNr, observed?.nr));
   if (after.nrNsaBands !== undefined) results.push(released(after.nrNsaBands, after.supportedNrNsa ?? after.readOnlyNsaDefaults ?? null));
@@ -1077,10 +1142,10 @@ function resetComparisons(after: DriverLockState, opts: ResetScope, observed?: B
 }
 
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
-export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean; cells?: readonly ("LTE" | "NR")[] }): void {
+export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean; cells?: readonly ("LTE" | "NR")[]; before?: DriverLockState }): void {
   const expected = expectedReleases.get(check);
   const scope = { nr: opts.nr, mode: opts.mode, cells: [...(expected?.cells ?? [])] };
-  if (!opts.cells) resetScope.set(check, scope);
+  if (!opts.cells) resetScope.set(check, { scope, ...(opts.before ? { before: opts.before } : {}) });
   if (!after) return settle(check, []);
   if (opts.cells) {
     rememberConfiguredBands(check, after);
@@ -1091,6 +1156,7 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
   }
   const results = resetComparisons(after, scope, expected?.seen);
   if (results.some(r => r !== true)) incomplete.set(check, after);
+  else if (after.resetDefaults) rememberConfiguredBands(check, after);
   settle(check, results);
 }
 
