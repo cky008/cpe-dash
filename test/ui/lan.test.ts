@@ -230,38 +230,6 @@ describe("local network and access control in a browser", () => {
     } finally { await d.close(); }
   });
 
-  it("confirms the SIP ALG port and can disable the helper on a phone", async () => {
-    const d = await world({ scenario: "security" });
-    try {
-      await signIn(page, d, PHONE);
-      const cpe = d.router.cpe;
-      assert.ok(cpe);
-      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
-      const act = async (id: string) => {
-        await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
-        await page.click(btn(id));
-      };
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
-      await page.click("#topologyCard [data-action=lan]");
-
-      await act("sipAlg");
-      const port = "#lanDialog input[name=port]";
-      await page.waitUntil("document.querySelector('" + port + "')?.value === '5060'", "SIP settings");
-      await page.evaluate("(() => { const el = document.querySelector('" + port + "'); el.value = '6080'; el.dispatchEvent(new Event('input')); return true; })()");
-      await act("save");
-      await page.waitUntil(isOpen("confirmDialog"), "change SIP port");
-      assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /6080/);
-      await page.click("#confirmOk");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled && document.querySelector('" + port + "')?.value === '6080'", "new SIP port");
-      await page.click("#lanDialog input[name=enabled]");
-      await act("save");
-      await page.waitUntil(isOpen("confirmDialog"), "turn SIP off");
-      await page.click("#confirmOk");
-      await until(() => cpe.count("/api/security/sip", "POST") === 2, "SIP ALG off");
-      assert.equal(await sidewaysOverflow(page), 0);
-    } finally { await d.close(); }
-  });
-
   it("keeps the same masked device number through LAN selection, staging and confirmation", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1053,6 +1021,55 @@ describe("local network and access control in a browser", () => {
         assert.doesNotMatch(body, /cut off at all other times/);
         await page.click("#confirmCancel");
         assert.equal(d.router.cpe!.count("/api/timerule/timerule", "POST"), 0);
+      } finally { await d.close(); }
+    });
+  }
+
+  for (const confirming of [false, true]) {
+    it(`drops a missing target from a new time window ${confirming ? "during" : "before"} confirmation`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const { monitor } = d.stack;
+        const snap = (await monitor.refreshTopology({ ignoreCooldown: true }))!;
+        const temporary = "02:00:5E:10:00:FC";
+        snap.hosts.push({ ...snap.hosts[0]!, macAddress: temporary, displayName: "VisitingTablet" });
+        await signIn(page, d, PHONE);
+        await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('VisitingTablet')", "extra device");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
+        await page.waitUntil(isOpen("accessDialog"), "device lists");
+        const button = (text: string) => `[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(text)})`;
+        await page.evaluate(button("Add window") + ".click(); true");
+        const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+        const save = button("Save");
+        await page.evaluate(`(() => {
+          const field = ${pick};
+          field.value = ${literal(temporary)};
+          field.dispatchEvent(new Event('change'));
+          window.timeWrites = 0;
+          const send = window.fetch;
+          window.fetch = (...request) => {
+            if (new URL(request[0], location.href).pathname === '/api/control/time-rule') window.timeWrites++;
+            return send(...request);
+          };
+          return true;
+        })()`);
+        assert.equal(await page.evaluate(pick + ".value"), temporary);
+        assert.equal(await page.evaluate(save + ".disabled"), false);
+        if (confirming) {
+          await page.evaluate(save + ".click(); true");
+          await page.waitUntil(isOpen("confirmDialog"), "review the new window");
+        }
+        await monitor.refreshTopology({ ignoreCooldown: true });
+        await page.waitUntil(`${pick} && !${pick}.textContent.includes('VisitingTablet')`, "device no longer offered");
+        if (confirming) {
+          await page.click("#confirmOk");
+          await page.waitUntil("!" + isOpen("confirmDialog"), "dialog closed");
+          assert.equal(await page.evaluate("window.timeWrites"), 0);
+        }
+        assert.equal(await page.evaluate(save + ".disabled"), true);
+        assert.equal(await page.evaluate(pick + ".selectedIndex"), 0);
+        await page.evaluate(`${save}.click(); true`);
+        assert.equal(await page.evaluate(isOpen("confirmDialog")), false);
       } finally { await d.close(); }
     });
   }

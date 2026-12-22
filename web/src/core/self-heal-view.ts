@@ -17,14 +17,19 @@ export interface SelfHealRow {
  * or the lock it is watching) and the automatic redial (the day's budget, the next allowed redial).
  * `clock` formats a time of day; nothing is shown before the daemon has said.
  */
-export function selfHealRows(status: SelfHealStatus | null, t: Text, clock: (ms: number) => string): SelfHealRow[] {
+export function selfHealRows(
+  status: SelfHealStatus | null, t: Text, clock: (ms: number) => string,
+  telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null = null, guarded = false
+): SelfHealRow[] {
   if (!status) return [];
   const { lockRollback: lock, reconnect } = status;
   const at = (iso: string): string => clock(Date.parse(iso));
 
   // A watch shows with the rollback off too: on a router nobody verified, every lock is watched
   let lockRow: SelfHealRow;
-  if (lock.watch === null && lock.afterMin === null) lockRow = { label: t("heal.lock"), value: t("heal.off"), tone: "muted" };
+  if (lock.watch === null && !guarded && lock.afterMin === null) lockRow = { label: t("heal.lock"), value: t("heal.off"), tone: "muted" };
+  else if (!reportsConnection(telemetry) && !lock.probeEnabled) lockRow = { label: t("heal.lock"), value: t("heal.note_blind"), tone: "pending" };
+  else if (lock.watch === null && guarded) lockRow = { label: t("heal.lock"), value: lockRollbackNote(status, t, telemetry, true)!, tone: "ok" };
   else if (lock.watch === null) lockRow = { label: t("heal.lock"), value: t("heal.lock_armed", { min: lock.afterMin ?? 0 }), tone: "ok" };
   else if (lock.watch.wanUpSinceIso === null) {
     const key = lock.watch.undo === "restore" ? "heal.lock_watching_restore" : "heal.lock_watching";

@@ -7,10 +7,15 @@ import type { AppContext } from "./context.ts";
 import { h, mount } from "./dom.ts";
 import { deviceLabel } from "./sensitive.ts";
 
-interface Draft<T> { mode?: ListMode; rows?: T[] }
+interface Draft<T> {
+  mode?: ListMode;
+  rows?: T[];
+  // A redraw can happen before the user finishes entering a valid rule.
+  editing?: { index: number; value: () => T };
+}
 
 export interface LanPanel {
-  drafts: { ip: Draft<IpRule>; domain: Draft<DomainRule>; port: Draft<Forward> };
+  drafts: { ip: Draft<IpRule>; domain: Draft<DomainRule>; port: Draft<Forward>; sip?: { enabled: boolean; port: string } };
   ctx: AppContext;
   action: (id: string, label: string, send: () => Promise<void>, style?: string) => HTMLButtonElement;
   write: (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => Promise<void>;
@@ -44,7 +49,8 @@ interface RuleEditor<T extends { enabled: boolean }> {
   note: string;
   describe: (row: T) => string;
   risk?: (mode: ListMode, rows: T[]) => string;
-  form: (row: T | undefined, mode: ListMode) => { view: HTMLElement; read: () => T };
+  form: (row: T | undefined, mode: ListMode) => { view: HTMLElement; value: () => T };
+  parse: (value: T) => T;
   prepare: (mode: ListMode, rows: T[]) => () => Promise<LanChangeResponse>;
 }
 
@@ -59,18 +65,24 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
   const reset = (next: ListMode) => { mode = next; rows = opts[mode]!.slice(); draw(); };
   const error = () => ctx.toast(t(opts.feature === "portForward" ? "lan.badForward" : opts.feature === "domainFilter" ? "lan.domainInvalid" : "lan.invalid"), "error");
   const edit = (index: number) => {
-    const row = rows[index];
-    if (row && ctx.privacy.isMasked("topology")) { ctx.toast(t("lan.revealFirst"), "warning"); return; }
-    const form = opts.form(row, mode);
+    const cancel = button("cancel", t("common.cancel"), draw);
+    if (ctx.privacy.isMasked("topology")) {
+      // Keep revealed fields out of the document until the owner reveals them again.
+      if (draft.editing) { mount(root, muted(t("lan.revealFirst")), cancel); return; }
+      if (rows[index]) { ctx.toast(t("lan.revealFirst"), "warning"); return; }
+    }
+    const form = opts.form(draft.editing?.value() ?? rows[index], mode);
+    draft.editing = { index, value: form.value };
     const stage = () => {
-      try { rows[index] = form.read(); }
+      try { rows[index] = opts.parse(form.value()); }
       catch { error(); return; }
       draw();
     };
-    mount(root, form.view, line(button("stage", t("lan.draft"), stage, "btn-primary"), button("cancel", t("common.cancel"), draw)));
+    mount(root, form.view, line(button("stage", t("lan.draft"), stage, "btn-primary"), cancel));
     root.querySelector("input, select")?.scrollIntoView({ block: "nearest" });
   };
   const draw = () => {
+    delete draft.editing;
     draft.mode = mode;
     draft.rows = rows;
     const dirty = JSON.stringify(rows) !== JSON.stringify(opts[mode]);
@@ -121,7 +133,8 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
     }
     root.append(actions);
   };
-  draw();
+  if (editable && draft.editing) edit(draft.editing.index);
+  else draw();
   return root;
 }
 
@@ -185,10 +198,10 @@ export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
       const help = [t("lan.wild"), state.oneSide && t("lan.one"), state.ranges && t("lan.ranges"), state.ipv6 && t("lan.v6")].filter(Boolean).join(" ");
       const view = h("div", { class: "space-y-3" }, muted(help), choose, field(t("lan.protocol"), protocol),
         field(t("lan.lanIp"), lan), field(t("lan.lanPorts"), local), field(t("lan.wanIp"), wan), field(t("lan.wanPorts"), remote));
-      const read = () => readIpRule({ protocol: IP_PROTOCOLS[protocol.selectedIndex], enabled: row?.enabled ?? true,
-        lan: chosen || lan.value.trim(), wan: wan.value.trim(), macAddress, lanPorts: local.disabled ? "" : local.value.trim(), wanPorts: remote.disabled ? "" : remote.value.trim() });
-      return { view, read };
+      return { view, value: () => ({ protocol: IP_PROTOCOLS[protocol.selectedIndex]!, enabled: row?.enabled ?? true,
+        lan: chosen || lan.value, wan: wan.value, macAddress, lanPorts: local.value, wanPorts: remote.value }) };
     },
+    parse: r => readIpRule({ ...r, lan: r.lan.trim(), wan: r.wan.trim(), lanPorts: r.protocol === "icmp" ? "" : r.lanPorts.trim(), wanPorts: r.protocol === "icmp" ? "" : r.wanPorts.trim() }),
     prepare: (mode, rules) => {
       const { revision } = state;
       readIpChange({ revision, mode, rules });
@@ -222,8 +235,9 @@ export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
         }
         view.append(choices);
       } else view.append(muted(t("lan.allDevices")));
-      return { view, read: () => readDomainRule({ enabled: row?.enabled ?? true, domain: domain.value.trim(), macAddresses: [...selected] }) };
+      return { view, value: () => ({ enabled: row?.enabled ?? true, domain: domain.value, macAddresses: [...selected] }) };
     },
+    parse: r => readDomainRule({ ...r, domain: r.domain.trim() }),
     prepare: (mode, rules) => {
       const { revision } = state;
       readDomainChange({ revision, mode, rules });
@@ -265,9 +279,10 @@ export function portPanel(panel: LanPanel, state: PortForwards): HTMLElement {
       const view = h("div", { class: "space-y-3" }, muted(t("lan.forwardHint")), muted(reserved), field(t("lan.service"), name),
         field(t("lan.protocol"), protocol), field(t("lan.remote"), source), field(t("lan.wanPorts"), from), choose,
         field(t("lan.lanIp"), lan), field(t("lan.lanPorts"), to));
-      return { view, read: () => readForward({ name: name.value.trim(), enabled: row?.enabled ?? false, protocol: Object.keys(names)[protocol.selectedIndex],
-        lan: chosen || lan.value.trim(), remote: source.value.trim(), macAddress, wanPorts: from.value.trim(), lanPorts: to.value.trim() }) };
+      return { view, value: () => ({ name: name.value, enabled: row?.enabled ?? false, protocol: (Object.keys(names) as Forward["protocol"][])[protocol.selectedIndex]!,
+        lan: chosen || lan.value, remote: source.value, macAddress, wanPorts: from.value, lanPorts: to.value }) };
     },
+    parse: r => readForward({ ...r, name: r.name.trim(), lan: r.lan.trim(), remote: r.remote.trim(), wanPorts: r.wanPorts.trim(), lanPorts: r.lanPorts.trim() }),
     prepare: (_mode, rules) => {
       const { revision } = state;
       planForwards(state, readForwardChange({ revision, rules }));

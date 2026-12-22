@@ -29,6 +29,8 @@ export function mountYear(ctx: AppContext): YearPanel {
   let generation = 0;
   let data: YearReportResponse | null = null;
   let calendar: YearReportResponse["calendar"];
+  interface Selection { id?: string | undefined; year?: number | undefined; checkCalendar?: boolean }
+  let retry: Selection | undefined;
   let saved = "", error = "";
   let chapter: Chapter = "overview";
   // The eye within analysis is a temporary override for this view only.
@@ -38,6 +40,7 @@ export function mountYear(ctx: AppContext): YearPanel {
 
   function reset(): void {
     data = null;
+    retry = undefined;
     saved = error = "";
     chapter = "overview";
     date = undefined;
@@ -45,9 +48,11 @@ export function mountYear(ctx: AppContext): YearPanel {
     reveal = undefined;
   }
 
-  async function load(id?: string, action?: "create" | "delete", selectedYear?: number): Promise<void> {
+  async function load(choice: Selection = {}, action?: "create" | "delete"): Promise<void> {
     const run = ++generation;
-    const year = selectedYear ?? (view === "year" ? edition ?? undefined : data?.report?.year);
+    let { id } = choice;
+    const checkCalendar = action === "delete" || !!choice.checkCalendar;
+    const year = choice.year ?? (view === "year" ? edition ?? undefined : data?.report?.year);
     if (action) {
       const confirmed = await ctx.confirm({
         title: t(action), confirmLabel: t(action), tone: action === "delete" ? "error" : "primary",
@@ -67,9 +72,11 @@ export function mountYear(ctx: AppContext): YearPanel {
       if (run !== generation) return;
       // An old year may have existed solely because of the deleted copy.
       // Re-read the calendar before requesting a year that can disappear.
-      const current = action === "delete" ? await ctx.api.yearReports("auto") : null;
+      const current = checkCalendar ? await ctx.api.yearReports("auto") : null;
       if (run !== generation) return;
-      const value = current && (!year || current.report?.year === year || !current.calendar?.years.includes(year))
+      // A delete reply may have been lost. The refreshed list settles whether the copy remains.
+      if (current && id && !current.reports.some(r => r.id === id)) id = undefined;
+      const value = current && !id && (!year || current.report?.year === year || !current.calendar?.years.includes(year))
         ? current : await ctx.api.yearReports(id ?? year ?? "auto");
       if (run !== generation) return;
       if (value.calendar) calendar = value.calendar;
@@ -77,6 +84,8 @@ export function mountYear(ctx: AppContext): YearPanel {
       saved = id ?? "";
     } catch (e) {
       if (run !== generation) return;
+      // Retry the read only. A successful save has already supplied the new copy's ID.
+      retry = { id, year, checkCalendar };
       error = ctx.describeError(e);
     }
     render();
@@ -112,7 +121,10 @@ export function mountYear(ctx: AppContext): YearPanel {
     } else mount(main, mountTo);
     if (error) {
       mountTo.append(h("p", { class: "text-error", attrs: { role: "alert" } }, error),
-        h("button", { class: "btn btn-sm", on: { click: () => { void load(); } } }, t("retry")));
+        h("button", { class: "btn btn-sm", on: { click: () => { void load(retry); } } }, t("retry")));
+      if (retry?.id || (retry?.year && view !== "year")) {
+        mountTo.append(h("button", { class: "btn btn-sm btn-ghost", on: { click: () => { void load(); } } }, t("live")));
+      }
       return;
     }
     if (!data) {
@@ -126,12 +138,12 @@ export function mountYear(ctx: AppContext): YearPanel {
       attrs: { "aria-label": t("year_label") } },
       ...calendar.years.map(y => h("option", { attrs: { value: String(y) } }, String(y))));
     years.value = String(report.year);
-    years.addEventListener("change", () => { void load(undefined, undefined, Number(years.value)); });
+    years.addEventListener("change", () => { void load({ year: Number(years.value) }); });
     const select = h("select", { class: "select select-sm yr-copies", data: { year: "copies" }, attrs: { "aria-label": t("saved") } },
       h("option", { attrs: { value: "" } }, saved ? t("live") : t("copies", { count: copies.length })),
       ...copies.map(r => h("option", { attrs: { value: r.id } }, t("copy") + " · " + stamp(r.generatedAtMs))));
     select.value = saved;
-    select.addEventListener("change", () => { void load(select.value || undefined); });
+    select.addEventListener("change", () => { void load({ id: select.value || undefined }); });
     const refresh = h("button", { class: "yr-update", data: { year: "refresh" }, title: saved ? t("live") : ctx.t("topo.refresh"),
       attrs: { "aria-label": saved ? t("live") : ctx.t("topo.refresh") }, on: { click: () => { void load(); } } },
       saved ? t("live") : icon("refresh"));
@@ -149,7 +161,7 @@ export function mountYear(ctx: AppContext): YearPanel {
       !archived && !saved && create,
       copies.length > 0 && select,
       !archived && saved && h("button", { class: "yr-remove", data: { year: "delete" },
-        on: { click: () => { void load(saved, "delete"); } } }, t("delete")));
+        on: { click: () => { void load({ id: saved }, "delete"); } } }, t("delete")));
     if (!archived && !saved && reports.length >= limit) actions.append(h("p", { class: "basis-full" }, t("full", { count: limit })));
     if (ctx.demo) actions.append(h("p", { class: "basis-full text-xs" }, t("demo")));
     const details = (part: Chapter, day?: string) => {

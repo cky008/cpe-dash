@@ -636,6 +636,10 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const currentRouter = sameRouter(ctx, "accessReply");
     const expectedRevision = ctx.store.state.accessControl?.timeRules.revision;
     if (!(await ctx.confirm({ title, body: lines, confirmLabel: label, tone: "warning" }))) return false;
+    if (body.action === "create" && (!body.rule || draft?.macAddress !== body.rule.macAddress || !deviceChoices(ctx).has(body.rule.macAddress))) {
+      ctx.toast(ctx.t("topo.name_stale"), "warning");
+      return false;
+    }
     try {
       const res = await ctx.api.timeRule({ ...body, expectedRouter, expectedRevision });
       if (!currentRouter(res.accessControl)) return false;
@@ -652,6 +656,8 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const t = texts(ctx);
     const current = draft;
     const owner = rules.find(r => r.id === current.id)?.devices[0];
+    // An existing rule owns its device even offline. A new one must have a visible choice.
+    if (current.id === null && !deviceChoices(ctx).has(current.macAddress)) current.macAddress = "";
     const select = h("select", { class: "select select-sm w-full", attrs: { "aria-label": t("pick_device") } }, h("option", { attrs: { value: "" } }, t("pick_device")));
     if (owner) select.appendChild(h("option", { attrs: { value: current.macAddress } }, labelFor(ctx, current.macAddress, owner.name)));
     else for (const x of deviceChoices(ctx).values()) {

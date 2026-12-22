@@ -159,8 +159,10 @@ export function mountControls(ctx: AppContext): { open(): void } {
   // polled every 10 s and a full render would reset a half-typed DMZ address
   const selfHealList = h("div");
   const renderSelfHeal = (): void => {
+    const { selfHeal, scheduler, telemetry } = ctx.store.state;
+    const guarded = locksGuarded(scheduler) && experimentalWrites(scheduler).some(f => f === "bandLock" || f === "cellLock");
     selfHealList.replaceChildren(
-      ...selfHealRows(ctx.store.state.selfHeal, ctx.t, (ms) => formatClock(ms, false)).map((row) =>
+      ...selfHealRows(selfHeal, ctx.t, (ms) => formatClock(ms, false), telemetry, guarded).map((row) =>
         h(
           "div",
           { class: "flex items-start justify-between gap-3 py-1.5 border-b border-dashed border-base-content/10" },
@@ -947,6 +949,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
           h("div", { class: "fs-notice", data: { tone: "pending" } }, icon("lock", "mt-0.5"), h("span", { class: "text-sm" }, ctx.t("dev.no_writes_controls", { model: lockedModel, verified: [...new Set(VERIFIED_FIRMWARE.map((entry) => entry.model))].join(", ") }))),
           h("div", { class: "flex justify-end" }, deviceBtn)
         ),
+        selfHealSection,
       ];
     } else {
       sections = [
@@ -963,6 +966,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         ...(otherBrand === null && (open.includes("bandLock") || open.includes("cellLock"))
           ? [experimentalBandSection(scheduler?.device.lteBands ?? [], open.includes("bandLock"), (scheduler?.device.lockRats ?? []).includes("NR"))]
           : []),
+        selfHealSection,
         // A HiLink model with the H168-383's switches gets the H168-383's sections, which read the settings it reports
         ...(otherBrand === null && open.includes("securitySwitches") ? [securitySection] : []),
         ...(otherBrand === null && open.includes("wifi") ? [wifiSection] : []),
@@ -1017,7 +1021,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const label = dialog.querySelector<HTMLElement>("[data-current-lock]");
     label?.replaceWith(currentLock(label.dataset["currentLock"] === "details"));
   });
-  ctx.store.subscribe(["scheduler"], () => {
+  ctx.store.subscribe(["scheduler", "telemetry"], () => {
     if (!dialog.open) return;
     // A block that starts or ends turns the controls off or on again; otherwise only the self-heal rows change
     const { scheduler, avoidance } = ctx.store.state;

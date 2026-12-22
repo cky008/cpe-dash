@@ -61,9 +61,32 @@ describe("web core: WAN self-healing in the controls drawer", () => {
     assert.equal(rows(false, 2)[1]?.tone, "pending");
   });
 
+  it("avoids promising an automatic undo with no WAN status and no host check", () => {
+    const when = "2026-11-08T08:03:00.000Z";
+    for (const device of [{ connectionStatus: "" }, { connectionStatus: "901", connectionInferred: true }]) {
+      const reading = { device } as Parameters<typeof reportsConnection>[0];
+      for (const undo of ["unlock", "restore"] as const) {
+        const idle = { ...ON, lockRollback: { afterMin: 10, probeEnabled: false, watch: null } };
+        const status = { ...idle, lockRollback: { ...idle.lockRollback,
+          watch: { lockUpdatedAtIso: when, deadlineIso: when, wanUpSinceIso: null, undo } } };
+        for (const state of [idle, status]) {
+          const [row] = selfHealRows(state, tEn, clock, reading);
+          assert.match(row?.value ?? "", /manually/);
+          assert.doesNotMatch(row?.value ?? "", /If still offline|Clear locks if/);
+          assert.match(selfHealRows(state, tZh, clock, reading)[0]?.value ?? "", /不会自动回退/);
+        }
+        const checked = { ...status, lockRollback: { ...status.lockRollback, probeEnabled: true } };
+        assert.match(selfHealRows(checked, tEn, clock, reading)[0]?.value ?? "", /by 08:03/);
+        assert.equal(selfHealRows(SELF_HEAL_OFF, tEn, clock, reading)[0]?.value, "Off");
+      }
+    }
+  });
+
   it("on a router whose every lock is watched, says the 3-minute watch writes the earlier setting back, rollback on or off", () => {
     assert.match(lockRollbackNote(SELF_HEAL_OFF, tEn, null, true) ?? "", /3 minutes[\s\S]*band setting from before the lock[\s\S]*even with lock rollback off/);
     assert.match(lockRollbackNote(ON, tEn, null, true) ?? "", /10 minutes/, "the owner's longer window is the one that counts");
+    assert.match(selfHealRows(SELF_HEAL_OFF, tEn, clock, null, true)[0]?.value ?? "", /3 minutes/);
+    assert.match(selfHealRows(ON, tEn, clock, null, true)[0]?.value ?? "", /10 minutes/);
     assert.match(lockRollbackNote(SELF_HEAL_OFF, tZh, null, true) ?? "", /3 分钟[\s\S]*锁定前的频段设置[\s\S]*锁频回滚关着也一样/);
     // A router that does not say whether it is connected: nothing can see the outage, watched or not
     const blind = { device: { connectionStatus: "" } } as Parameters<typeof reportsConnection>[0];

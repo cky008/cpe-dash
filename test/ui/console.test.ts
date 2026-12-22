@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ChromeHandle, type Page, type Viewport, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
 import { OPENWRT_PASSWORD } from "../helpers/openwrt-router.ts";
+import { FAMILY_WRITE_FEATURES } from "../../src/router-family.ts";
 import { BRAND_SCENARIOS, DEMO_CERT_FINGERPRINT, type DemoDaemon, type DemoDaemonOptions, startDemoDaemon } from "../../scripts/demo-router.ts";
 import { TimeSeriesRingBuffer } from "../../src/timeseries.ts";
 import { calendarDate, dayStart, hourStart, track } from "../../src/history-period.ts";
@@ -1387,6 +1388,98 @@ describe("the console in a browser", () => {
       await page.goto(`${d.baseUrl}/`);
     }
   });
+
+  for (const step of ["year", "copy", "save", "delete", "lost save reply", "lost delete reply", "refused delete"]) {
+    it(`retries the selected report after a failure involving ${step} without repeating writes`, async () => {
+      const d = await world();
+      try {
+        const archive = d.stack.core.reports!;
+        const series = new TimeSeriesRingBuffer();
+        const source = { timeseries: series, getCachedTelemetry: () => null };
+        const preview = archive.preview.bind(archive), capture = archive.capture.bind(archive);
+        const clock = new Date(2039, 3, 5, 12).getTime();
+        archive.preview = (_, year, now) => preview(source, year, now ?? clock);
+        archive.capture = (_, now, year) => capture(source, now ?? clock, year);
+        const at = new Date(2038, 11, 30, 16).getTime();
+        series.journal.event("received", at);
+        const chosen = await capture(source, at);
+        const another = await capture(source, at + 1000);
+        const saving = step.endsWith("save") || step === "lost save reply";
+        const deleting = step === "delete" || step === "lost delete reply" || step === "refused delete";
+        const interrupted = step.startsWith("lost") || step === "refused delete";
+        const parent = step === "copy" || saving ? "#analysisView" : "#yearDialog";
+        await signIn(page, d, PHONE);
+        if (parent === "#yearDialog") await page.click('#analysisCard [data-action="open-year"]');
+        else await page.evaluate("location.hash = 'analysis'; true");
+        const pick = (field: string, value: string) => page.evaluate(`(() => {
+          const s = document.querySelector('${parent} [data-year=${field}]');
+          s.value = ${literal(value)};
+          s.dispatchEvent(new Event('change'));
+          return true;
+        })()`);
+        const year = `document.querySelector('${parent} [data-year=year]')?.value`;
+        const copy = `document.querySelector('${parent} [data-year=copies]')?.value`;
+        await page.waitUntil(year + " === '2039'", "initial year");
+        if (step !== "year") {
+          await pick("year", "2038");
+          await page.waitUntil(year + " === '2038'", "prior year");
+        }
+        if (deleting) {
+          await pick("copies", chosen.id);
+          await page.waitUntil(copy + " === " + literal(chosen.id), "copy to remove");
+        }
+        await page.evaluate(`(() => {
+          window.writeCount = 0;
+          let failures = ${interrupted ? 1 : 2};
+          const send = window.fetch;
+          window.fetch = async (...request) => {
+            const url = new URL(request[0], location.href);
+            if (url.pathname === '/api/console/year-reports') {
+              window.writeCount++;
+              if (${interrupted}) {
+                if (${step !== "refused delete"}) await send(...request);
+                return Response.json({ error: 'Test failure' }, { status: 503 });
+              }
+            }
+            if (url.pathname === '/api/year-reports' && failures-- > 0) {
+              return Response.json({ error: 'Test failure' }, { status: 503 });
+            }
+            return send(...request);
+          };
+          return true;
+        })()`);
+        if (step === "year") await pick("year", "2038");
+        else if (step === "copy") await pick("copies", chosen.id);
+        else {
+          await page.click(`${parent} [data-year=${saving ? "create" : "delete"}]`);
+          await page.waitUntil(isOpen("confirmDialog"), "confirm once");
+          await page.click("#confirmOk");
+        }
+        for (let i = 0; i < 2; i++) {
+          const retry = parent + " [role=alert] + button";
+          await page.waitUntil(`document.querySelector('${retry}')`, "read interrupted");
+          await page.click(retry);
+        }
+        await page.waitUntil(year, "report after retry");
+        assert.equal(await page.evaluate(year), "2038");
+        assert.equal(await page.evaluate("window.writeCount"), saving || deleting ? 1 : 0);
+        const created = archive.list().find(r => r.id !== chosen.id && r.id !== another.id);
+        assert.equal(!!created, saving);
+        const expected = step === "copy" || step === "refused delete" ? chosen.id : step === "save" ? created?.id : "";
+        assert.equal(await page.evaluate(copy), expected);
+        if (deleting && step !== "refused delete") assert.deepEqual(archive.list(), [another]);
+        if (step === "copy") {
+          await archive.delete(chosen.id);
+          await pick("copies", chosen.id);
+          const latest = parent + " [role=alert] + button + button";
+          await page.waitUntil(`document.querySelector('${latest}')`, "explicit way back when the copy disappeared");
+          await page.click(latest);
+          await page.waitUntil(year + " === '2039'", "latest data");
+        }
+        assert.equal(await sidewaysOverflow(page), 0);
+      } finally { await d.close(); }
+    });
+  }
 
   it("opens the selected saved year outside the season and keeps the exact snapshot on return", async () => {
     const d = live(), archive = d.stack.core.reports!;
@@ -3704,6 +3797,33 @@ describe("the console on routers of other brands", () => {
       }
       return out;
     })()`);
+  }
+
+  for (const scenario of ["openwrt", "unverified"] as const) {
+    it(`shows ongoing lock checks on ${scenario} regardless of enabled controls`, async () => {
+      const demo = await brand(scenario);
+      try {
+        const { selfHeal, settings, scheduler } = demo.stack;
+        assert.ok(selfHeal);
+        if (scenario === "unverified") {
+          for (const feature of FAMILY_WRITE_FEATURES) settings.disableWrite("B535-232", feature);
+          scheduler.device.setDisabledWrites(settings.disabledWrites);
+        }
+        const status = selfHeal.status();
+        const now = new Date().toISOString();
+        selfHeal.status = () => ({ ...status, lockRollback: { afterMin: null, probeEnabled: true,
+          watch: { lockUpdatedAtIso: now, wanUpSinceIso: null, deadlineIso: new Date(Date.now() + 180_000).toISOString(),
+            undo: "restore", probe: { checkedAtIso: now, failures: 2, pending: false } } } });
+        await signIn(page, demo, PHONE);
+        await page.click('[data-action="open-controls"]');
+        await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+        const text = await page.evaluate<string>("document.querySelector('#controlsDialog').textContent");
+        assert.match(text, /WAN self-healing/);
+        assert.match(text, /Consecutive checks without a reply · 2/);
+        assert.match(text, /restore the band setting/);
+        assert.equal(await sidewaysOverflow(page), 0);
+      } finally { await demo.close(); }
+    });
   }
 
   for (const [index, scenario] of (["unverified", ...BRAND_SCENARIOS] as const).entries()) {

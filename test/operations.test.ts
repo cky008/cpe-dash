@@ -46,6 +46,13 @@ import {
 const MCP_OPERATIONS = OPERATION_NAMES.filter((op): op is McpOperation => operationRecord(op).mcp !== undefined);
 
 describe("the operation registry", () => {
+  it("directs agents to the actual lock watch instead of promising a fixed rollback", () => {
+    const { description } = toolDefinition("experimentalWrite");
+    assert.match(description, /at least 3 minutes/);
+    assert.match(description, /get_cpe_session_status.+selfHeal\.lockRollback\.watch/);
+    assert.match(description, /host check/i);
+  });
+
   it("has each REST route once, under /api/sms exactly the SMS table's, and the server's own routes as GETs", () => {
     assert.equal(REST_OPERATIONS.length, OPERATION_NAMES.filter((op) => operationRecord(op).rest).length, "a method and path twice");
     for (const op of REST_OPERATIONS) {

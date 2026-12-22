@@ -26,6 +26,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   function freshDrafts(): LanPanel["drafts"] { return { ip: {}, domain: {}, port: {} }; }
   let error = "";
   let busy = false;
+  const fields = h("fieldset", { class: "flex-1 min-w-0 overflow-y-auto px-5 py-4 space-y-3 text-sm", attrs: { "aria-live": "polite" } });
   let request = 0;
   const ip = (value: string) => sensitive(ctx, "ip", value, "topology");
   const note = (text: string) => h("p", { class: "text-xs muted" }, text);
@@ -66,7 +67,12 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     if (unconfirmedWrite(ctx.store.state.scheduler, [feature])) body.push(t("ctl.experimental_note"));
     if (!await ctx.confirm({ title: label, body, confirmLabel: label, tone: "warning" })) return;
     if (!currentRouter()) return;
-    const result = await send();
+    // Keep the eye and close buttons available, but don't accept new edits
+    // while a confirmed save could replace this revision and all its drafts.
+    fields.disabled = true;
+    let result: LanChangeResponse;
+    try { result = await send(); }
+    finally { fields.disabled = false; }
     if (!currentRouter()) return;
     if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
       ctx.toast(t(result.verified ? "lan.verified" : "ctl.write_partial"), result.verified ? "success" : "warning");
@@ -189,8 +195,8 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       return rows;
     }
     const toggle = h("input", { class: "toggle toggle-sm", attrs: { name: "enabled", type: "checkbox", role: "switch" } });
-    toggle.checked = enabled;
-    const field = h("input", { class: "input input-sm w-full", attrs: { name: "port", value: String(port), inputmode: "numeric", maxlength: "5" } });
+    toggle.checked = drafts.sip?.enabled ?? enabled;
+    const field = h("input", { class: "input input-sm w-full", attrs: { name: "port", value: drafts.sip?.port ?? String(port), inputmode: "numeric", maxlength: "5" } });
     const save = action("save", t("common.save"), async () => {
       const next = { enabled: toggle.checked, port: toggle.checked ? Number(field.value) : port, revision };
       await write("sipAlg", label, [status(enabled, port) + " → " + status(next.enabled, next.port), t("lan.sipNote")],
@@ -199,6 +205,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     const sync = () => {
       field.disabled = !toggle.checked;
       if (!toggle.checked) field.value = String(port);
+      drafts.sip = { enabled: toggle.checked, port: field.value };
       save.disabled = !/^[1-9]\d{0,4}$/.test(field.value) || Number(field.value) > 65535 ||
         (toggle.checked === enabled && Number(field.value) === port);
     };
@@ -244,15 +251,15 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       tab.setAttribute("aria-pressed", String(key === section));
       tabs.append(tab);
     }
+    mount(fields, sections.length > 1 ? tabs : title(t(`lan.${section}`)),
+      state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t("dev.unavailable")) :
+        contents(state));
     mount(dialog, h("div", { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },
       h("div", { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },
         h("h3", { class: "text-lg font-bold serif mr-auto", attrs: { id: "lanTitle" } }, t("lan.title")),
         revealButton(ctx, "topology"), refresh,
         h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": t("common.close") } }, icon("x")))),
-      h("div", { class: "flex-1 overflow-y-auto px-5 py-4 space-y-3 text-sm", attrs: { "aria-live": "polite" } },
-        sections.length > 1 ? tabs : title(t(`lan.${section}`)),
-        state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t("dev.unavailable")) :
-          contents(state))),
+      fields),
       modalBackdrop(t("common.close")));
   };
   const privacy = ctx.privacy.onChange(render);
