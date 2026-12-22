@@ -633,6 +633,9 @@ class ZwrtSession implements DriverSessionHandle {
       state.resetDefaults = { lte: state.supportedLte ?? [], nrSa: state.supportedNr ?? [], nrNsa: state.readOnlyNsaDefaults ?? [] };
       state.expandedReset = true;
     }
+    // Mark the shared reset even for sentinel-only readings. An explicit
+    // write may be followed by a missing reply, before we see any list.
+    state.resetDefaults ??= { lte: [], nrSa: [], nrNsa: [] };
     const hasLteCell = raw["lock_lte_cell"] !== undefined;
     const hasNrCell = raw["lock_nr_cell"] !== undefined;
     const unreadableCell = (hasLteCell && state.lteCell === null) || (hasNrCell && state.nrCell === null);
@@ -677,13 +680,19 @@ class ZwrtSession implements DriverSessionHandle {
         if (Array.isArray(full)) lte = checkLockBands("LTE", full, null);
         else if (nr !== null || now.nrBands !== "all" || !nsaIsOpen(now)) throw new RollbackExpired();
       }
-      if (lte === "all" && nr === null && (unreadableCell || !sameBands("all", now.nrBands, now.supportedNr) || !nsaIsOpen(now) || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
+      // An explicit list on the untouched radio may match a truncated
+      // factory table. Only its automatic sentinel permits a manual reset.
+      const explicitPeer = !target.restore && (now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all"));
+      if (lte === "all" && nr === null && (unreadableCell || explicitPeer || !sameBands("all", now.nrBands, now.supportedNr) || !nsaIsOpen(now) || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
       if (!shared && nr === "all" && now.nrBands !== "all") {
         const full = bandsOf(fieldOf(await this.#bandDefaults(), "default_nr5g_sa_band_lock"));
         if (!Array.isArray(full) && target.restore) throw new RollbackExpired();
         if (!Array.isArray(full)) throw new CpeControlValidationError("This router did not report the list for every NR band: name the NR bands or unlock everything");
+        if (!target.restore && (!now.nrBands || !now.nrBands.every(band => full.includes(band)))) {
+          throw new CpeControlValidationError("The default NR band list does not cover the current bands. Nothing was written.");
+        }
         nr = checkLockBands("NR", full, null);
       }
     }

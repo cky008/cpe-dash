@@ -65,7 +65,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, confirmedBandLists, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -613,7 +613,7 @@ export class DriverRouterSession implements RouterSession {
    * family's notes define that lock; with `more`, several candidate cells at once where they define that.
    */
   async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState, guarded?: RollbackRequest["guardedCells"], observedRelease?: LockContext["observedRelease"]): Promise<LockOutcome> {
-    if (previous.bandReadback?.unconfirmed?.fullReset || previous.bandReadback?.unconfirmed?.releases) {
+    if (previous.bandReadback?.unconfirmed?.fullReset || previous.bandReadback?.unconfirmed?.releases || previous.bandReadback?.unconfirmed?.listed) {
       const current = await this.#session.lockState();
       if (incompleteBandForm(previous, current)) throw new CpeControlValidationError("Cannot confirm the earlier band selection. Nothing was written.");
       const reset = confirmFullReset(previous, current, observedRelease);
@@ -822,7 +822,7 @@ export class DriverRouterSession implements RouterSession {
             await this.#session.setBandLock({ ...remaining, restore }, write.check);
             verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-            const lockState = driverBandLockState(saved, after, write.check);
+            const lockState = driverBandLockState(saved, after, write.check, true);
             if (prior) {
               if (settled.some(cell => !confirmedPeer(cell, write.check))) {
                 throw new PartialRollbackConflict("The router did not confirm the earlier cell after restoring the bands.");
@@ -1104,12 +1104,14 @@ function bandLockOfSaved(saved: SavedBandSetting, grouped: boolean): DriverBandL
 
 /** A cell release has no band target. Keep the bands the module actually reported,
  * never the serving cell's band. The separate NSA list is not a shared 5G setting. */
-function driverBandLockState(target: DriverBandLockTarget | null, before: DriverLockState | null, check: WriteCheck): PersistedLockState {
+function driverBandLockState(target: DriverBandLockTarget | null, before: DriverLockState | null, check: WriteCheck, restored = false): PersistedLockState {
   const evidence = configuredBands(check);
-  const read = evidence.bandReadback;
+  const automatic = !target || ((target.keepLte || target.lte === "all") && (target.nr === null || target.nr === "all"));
+  const expanded = !!evidence.bandReadback?.resetDefaults && check.readback === "match" && (restored || automatic);
+  const read = expanded && evidence.bandReadback ? confirmedBandLists(evidence.bandReadback) : evidence.bandReadback;
   // A grouped form can translate a set covering every offered band to
   // automatic. Until confirmed, either submitted 5G group may restrict it.
-  const grouped = read?.bandForm && check.readback === "match";
+  const grouped = read && (expanded || (read.bandForm && check.readback === "match"));
   const lte = (grouped ? read.lteBands : target?.lte) ?? read?.lteBands ?? before?.lteBands ?? "all";
   const nr = (grouped ? read.nrBands : target?.nr) ?? read?.nrBands ?? before?.nrBands ?? "all";
   const state = genericLockState(lte === "all" ? "all" : [...lte], nr === "all" ? [] : [...nr]);

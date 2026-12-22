@@ -384,6 +384,10 @@ export interface PersistedLockState {
     unconfirmed?: {
       /** A later, separate release, not part of the first combined form. */
       releases?: GuardedBands;
+      /** A numeric list stays protected as a restriction until a later
+       * factory table confirms it opens the group. A first combined
+       * selection can retire only as a whole. */
+      listed?: { lte?: true; nr?: true; together?: true };
       /** Acknowledged clears without an immediate cell reading. */
       cellReleases?: ("LTE" | "NR")[];
       /** What the driver expected a completed reset to release. */
