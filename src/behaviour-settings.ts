@@ -15,7 +15,7 @@ export interface BehaviourValues {
   agentWrites: boolean;
   /** MCP access-control writes, on top of `agentWrites`. */
   agentAccessControl: boolean;
-  /** On a model nobody verified, agents may turn experimental writes on or off and test them (on top of `agentWrites`). */
+  /** Agents may turn experimental writes off or back on and test them, on whichever model has them (on top of `agentWrites`). */
   agentExperimental: boolean;
   agentSms: AgentSmsAccess;
   agentSmsSendPolicy: "known" | "any";

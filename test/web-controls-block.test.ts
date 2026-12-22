@@ -4,7 +4,7 @@ import type { AccessControlSnapshot, AvoidanceBroadcastPayload, GlobalTelemetryS
 import { REDIAL_SHOWN_MS, REDIAL_WINDOW_MS, acceptedRedial, acceptedWrite, observeSetting } from "../src/write-effect.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
-import { agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../web/src/core/controls-block.ts";
+import { agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial, activatesUnseen } from "../web/src/core/controls-block.ts";
 
 interface Flags {
   tripped?: boolean;
@@ -51,6 +51,14 @@ describe("firewallActivation", () => {
     assert.deepEqual(firewallActivation("macFilterSwitch", off, { ...list("deny"), firewallMacFilter: null }, gate()), unread);
     // The console does not know whether the daemon checks the list, so no sentence claims either
     for (const text of [zhCN, en]) for (const key of ["ctl.fw_list_unread", "ctl.fw_list_deny", "ctl.fw_list_allow"] as const) assert.doesNotMatch(text[key], /检查|check/i);
+  });
+
+  it("speaks of lists the router may hide for either filter, and for the firewall only over one that is on", () => {
+    for (const key of ["ipFilterSwitch", "urlFilterSwitch"] as const) {
+      assert.equal(activatesUnseen(key, off), true);
+      assert.equal(activatesUnseen("mainSwitch", { ...off, mainSwitch: false, [key]: true }), true);
+    }
+    for (const key of ["mainSwitch", "macFilterSwitch", "wanPortPingSwitch"] as const) assert.equal(activatesUnseen(key, { ...off, macFilterSwitch: true }), false, key);
   });
 
   it("does not let a closed IP or domain filter write keep the firewall itself from being turned on", () => {

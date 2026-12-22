@@ -185,27 +185,57 @@ async function applySip(session: EphemeralCpeSession, check: WriteCheck, change:
 
 type FilterLists = IpRules | DomainRules;
 
+/**
+ * The two lists of a filter, then its switches. The H168-383 answers `100002` for its domain lists while
+ * their switch is off: refused by a filter that is not in force, they are hidden, not broken. Any other
+ * refusal stays the router error it is. Either way each endpoint is read at most once.
+ */
+async function filterLists<T>(session: EphemeralCpeSession, tag: string, readLists: () => Promise<T>) {
+  let lists: T | null = null;
+  let refused: CpeApiError | null = null;
+  try { lists = await readLists(); } catch (error) {
+    if (!(error instanceof CpeApiError) || error.code !== "100002") throw error;
+    refused = error;
+  }
+  const state = await filterState(session, tag);
+  if (refused && state.active !== false) throw refused;
+  return { lists, state };
+}
+
+const HIDDEN = { mode: "deny", allow: null, hidden: true } as const;
+
 export async function readSecurityRules(session: EphemeralCpeSession, section: FilterLists["section"], scope = ""): Promise<FilterLists> {
   const flags = await options(session);
   if (section === "domainFilter") {
     const { allow: dual, ...limits } = flags[section];
-    const deny = parseDomainRules(await session.get(DOMAIN_FILTERS.deny), "deny", limits.perDevice.deny);
-    const allow = dual ? parseDomainRules(await session.get(DOMAIN_FILTERS.allow), "allow", limits.perDevice.allow) : null;
-    if (!deny || (dual && !allow)) invalidRule("Cannot read the complete domain lists");
-    return versionedLan(session, scope, { section, ...limits, mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null,
-      ...await filterState(session, "firewallurlfilterswitch") });
+    const { lists, state } = await filterLists(session, "firewallurlfilterswitch", async () => {
+      const deny = parseDomainRules(await session.get(DOMAIN_FILTERS.deny), "deny", limits.perDevice.deny);
+      const allow = dual ? parseDomainRules(await session.get(DOMAIN_FILTERS.allow), "allow", limits.perDevice.allow) : null;
+      if (!deny || (dual && !allow)) invalidRule("Cannot read the complete domain lists");
+      return { mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null };
+    });
+    return versionedLan(session, scope, { section, ...limits, ...(lists ?? { ...HIDDEN, deny: [] }), ...state });
   }
   const { allow: dual, ...limits } = flags[section];
-  const deny = parseIpRules(await session.get(IP_FILTERS.deny), "deny");
-  const allow = dual ? parseIpRules(await session.get(IP_FILTERS.allow), "allow") : null;
-  if (!deny || (dual && !allow)) invalidRule("Cannot read the complete IP filter lists");
-  return versionedLan(session, scope, { section, ...limits, mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null,
-    ...await filterState(session, "FirewallIPFilterSwitch") });
+  const { lists, state } = await filterLists(session, "FirewallIPFilterSwitch", async () => {
+    const deny = parseIpRules(await session.get(IP_FILTERS.deny), "deny");
+    const allow = dual ? parseIpRules(await session.get(IP_FILTERS.allow), "allow") : null;
+    if (!deny || (dual && !allow)) invalidRule("Cannot read the complete IP filter lists");
+    return { mode: allow?.mode ?? "deny", deny: deny.rules, allow: allow?.rules ?? null };
+  });
+  return versionedLan(session, scope, { section, ...limits, ...(lists ?? { ...HIDDEN, deny: [] }), ...state });
 }
 
-/** Check the saved rules before enabling a switch, even when the list itself did not change. */
+/**
+ * Check the saved rules before enabling a switch, even when the list itself did not change. A list the
+ * router hides until its filter is on cannot be checked, and is let through: refusing would leave no way
+ * to turn the filter on, and the router's own page turns it on unseen too. These filters are for traffic
+ * to the internet, so FengSui should still be there to turn it off again; on a real H168-383 the LAN was
+ * seen to go on working only under the MAC list, not checked for the IP and domain lists.
+ */
 export async function checkSecurityActivation(session: EphemeralCpeSession, section: FilterLists["section"], ctx: AccessRequestContext): Promise<void> {
   const before = await readSecurityRules(session, section);
+  if (before.hidden) return;
   const { protectedRows, hosts } = await ruleHosts(session, ctx, before.section === "ipFilter" && before.ipv6);
   if (before.section === "domainFilter") checkDomainAccess(before, before.mode, before[before.mode]!, protectedRows);
   else {
@@ -220,6 +250,7 @@ export async function applySecurityRules(session: EphemeralCpeSession, check: Wr
   if (change.section === "portForward") return applyForwards(session, check, change, scope, knownWan);
   const { section, mode, rules } = change;
   const before = await readSecurityRules(session, section, scope);
+  if (before.hidden) invalidRule("The router does not show this list while the firewall or this filter is off. Turn them on and read the list again before editing.");
   if (before.switches?.main == null || before.switches.filter === null) invalidRule("Check the firewall switches before editing");
   const { protectedRows, hosts } = await ruleHosts(session, ctx, before.section === "ipFilter" && before.ipv6);
   let request: Record<string, unknown>;
@@ -240,7 +271,8 @@ export async function applySecurityRules(session: EphemeralCpeSession, check: Wr
   let after: FilterLists | null = null;
   try { after = await readSecurityRules(session, section, scope); } catch { /* accepted but not confirmed */ }
   const { revision: _old, ...table } = before;
-  const verified = after === null ? null : after.revision === versionedLan(session, scope, { ...table, mode, [mode]: rules }).revision;
+  // Turned off meanwhile and hidden: nothing was read to compare with
+  const verified = after === null || after.hidden ? null : after.revision === versionedLan(session, scope, { ...table, mode, [mode]: rules }).revision;
   settleCheck(check, verified);
   return { settings: after, changed: verified === true, verified: verified === true };
 }

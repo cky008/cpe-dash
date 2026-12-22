@@ -288,6 +288,56 @@ describe("H168-383: what was not verified on it is experimental, and on by defau
     });
   });
 
+  it("offers a domain list hidden behind its switch, says it is hidden, and turns the switch on unseen (2026-12-22)", async () => {
+    const dir = tempDir("fengsui-h168-hidden-");
+    const cpe = h168();
+    cpe.router.lan.hidesDormant = ["domains"];
+    const fx = await run(cpe, dir);
+    try {
+      await fx.identified();
+      assert.deepEqual([fx.device.writeState("domainFilter"), fx.device.lanSections.includes("domainFilter")], ["enabled", true], "identified with the switch off");
+      const read = async () => {
+        const res = await fx.send("/api/lan-settings/refresh", { section: "domainFilter" });
+        assert.equal(res.status, 200, await res.clone().text());
+        return ((await res.json()) as { settings: { hidden?: boolean; active: boolean; deny: unknown[]; revision: string } }).settings;
+      };
+      const hidden = await read();
+      assert.deepEqual([hidden.hidden, hidden.active], [true, false]);
+      const rules = [{ enabled: false, domain: "media.example.org", macAddresses: [DEVICE] }];
+      assert.equal((await fx.send("/api/control/domain-filter", { mode: "deny", revision: hidden.revision, rules, confirm: true })).status, 400);
+      assert.equal(cpe.stats.writes.length, 0);
+
+      const expectedRevision = fx.stack.monitor.getCachedAccessControl()?.firewallMacFilter?.revision;
+      assert.ok(expectedRevision);
+      const on = await fx.send("/api/control/security", { firewall: { urlFilterSwitch: true }, expectedRevision, confirm: true });
+      assert.equal(on.status, 200, await on.clone().text());
+      assert.equal(cpe.router.firewall.urlFilter, 1);
+      const shown = await read();
+      assert.deepEqual([shown.hidden, shown.active, shown.deny], [undefined, true, []]);
+      const save = async (revision: string, list: unknown[]) => {
+        const res = await fx.send("/api/control/domain-filter", { mode: "deny", revision, rules: list, confirm: true });
+        const text = await res.text();
+        assert.match(text, /"verified":true/);
+        return (JSON.parse(text) as { settings: { revision: string } }).settings.revision;
+      };
+      await save(await save(shown.revision, rules), []);
+      assert.equal(cpe.router.lan.domains.deny, "");
+    } finally {
+      await fx.stack.close();
+      removeTempDir(dir);
+    }
+  });
+
+  it("turns the firewall on over a hidden domain list whose switch is already on, with one write", async () => {
+    await withH168(async (fx, cpe) => {
+      cpe.router.lan.hidesDormant = ["domains"];
+      Object.assign(cpe.router.firewall, { main: 0, ipFilter: 0, macFilter: 0, urlFilter: 1 });
+      const res = await security(fx, { firewall: { mainSwitch: true } });
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.deepEqual([cpe.router.firewall.main, cpe.stats.writes.map((w) => w.path)], [1, ["/api/security/firewall-switch"]]);
+    });
+  });
+
   /** `POST /api/control/security` with the revision of the MAC list as it is now, or one sent earlier. */
   const security = async (fx: Run, change: object, reviewed?: string | null) => {
     const revision = reviewed === undefined ? (await fx.stack.monitor.refreshAccessControl({ ignoreCooldown: true }))?.firewallMacFilter?.revision : reviewed;
@@ -450,6 +500,32 @@ describe("H168-383: restarts and upgrades", () => {
       const refused = await fx.send("/api/control/sip-alg", request);
       assert.equal(((await refused.json()) as ApiErrorEnvelope).errorCode, "DEVICE_WRITE_DISABLED");
       assert.deepEqual([refused.status, cpe.stats.challengeCalls, cpe.stats.writes.length], [409, sessions, 0]);
+    } finally {
+      await fx.stack.close();
+      removeTempDir(dir);
+    }
+  });
+
+  it("opens domain filtering from the identification an earlier build stored with that filter off", async () => {
+    const dir = tempDir("fengsui-h168-exp-");
+    const cpe = h168();
+    cpe.router.lan.hidesDormant = ["domains"];
+    let fx = await run(cpe, dir);
+    try {
+      await fx.identified();
+      await fx.stack.monitor.identifyDevice();
+      await fx.stack.close();
+      // What was asked has not changed since f7cea5a4, only what it is taken to say
+      const asked = cpe.stats.requests.length;
+      const listReads = cpe.count("/api/security/url-filter");
+      fx = await run(cpe, dir, { start: false });
+      assert.equal(fx.stack.monitor.getDeviceProbe()?.endpoints.find((e) => e.path === "/api/security/url-filter")?.state, "unsupported");
+      assert.equal(fx.device.writeState("domainFilter"), "enabled");
+      assert.equal(cpe.stats.requests.length, asked, "from what is stored");
+      // The list itself is offered once this run has seen the router, still without identifying it anew
+      assert.ok(await fx.stack.monitor.refreshTelemetry({ ignoreCooldown: true }));
+      assert.equal(fx.device.lanSections.includes("domainFilter"), true);
+      assert.equal(cpe.count("/api/security/url-filter"), listReads);
     } finally {
       await fx.stack.close();
       removeTempDir(dir);

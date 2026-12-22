@@ -90,10 +90,14 @@ export class AccessControlMcpTools implements McpToolProvider {
       ...lanResultForOutput(await this.#core.controls.setSecurityRules(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
     }),
     deviceNickname: async (change, args) => ({ ok: true, ...await this.#core.controls.setDeviceNickname(change, args["confirm"] === true) }),
-    dhcpReservation: async (change, args) => ({
-      untrustedDataNotice: DEVICE_NAMES_NOTICE,
-      ...lanResultForOutput(await this.#core.controls.setDhcpReservation(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true }), this.#redact()),
-    }),
+    dhcpReservation: async (change, args) => {
+      const result = await this.#core.controls.setDhcpReservation(change, { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true });
+      return {
+        untrustedDataNotice: DEVICE_NAMES_NOTICE,
+        ...lanResultForOutput(result, this.#redact()),
+        ...(result.nameReplaced && { note: "The reservation is saved, but the router did not keep the name it was given. Sending it again will not help." }),
+      };
+    },
     firewallDeviceAccess: async ({ action, device, expectedMode }, args) => {
       const ctx = { requesterIp: currentRequesterIp(), confirm: args["confirm"] === true };
       const { target, ...binding } = this.#device(device, true);

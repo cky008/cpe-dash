@@ -80,6 +80,11 @@ export function firewallActivation(
   return { reviewed, note: list.policy === "allow" ? { key: "ctl.fw_list_allow", count } : count > 0 ? { key: "ctl.fw_list_deny", count } : null };
 }
 
+/** Turning this switch on can put an IP or URL filter list in force that the router did not show before: worth saying first. */
+export function activatesUnseen(key: keyof RouterSettingsSnapshot["firewall"], firewall: RouterSettingsSnapshot["firewall"]): boolean {
+  return key === "ipFilterSwitch" || key === "urlFilterSwitch" || (key === "mainSwitch" && (firewall.ipFilterSwitch || firewall.urlFilterSwitch));
+}
+
 /**
  * Whether mobile data stands on or off is not known: never read, or changed and not read back. One switch
  * would then only offer the opposite of an old reading, so the drawer offers both ways instead.

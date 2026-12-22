@@ -6,7 +6,7 @@ import { ApiError } from "../core/api.ts";
 import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
-import { type ControlsBlock, type EffectNote, type RedialSeen, agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
+import { type ControlsBlock, type EffectNote, type RedialSeen, activatesUnseen, agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
 import { experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, lockScopeText, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
@@ -815,7 +815,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
             const tone = (!next && key !== "wanPortPingSwitch") || (next && key === "macFilterSwitch") || list?.note ? ("warning" as const) : undefined;
             void confirmExperimental(["securitySwitches"], {
                 title: ctx.t(next ? conf.onTitle : conf.offTitle),
-                body: [ctx.t(next ? conf.onBody : conf.offBody), ...(list?.note ? [ctx.t(list.note.key, { count: list.note.count })] : [])],
+                body: [ctx.t(next ? conf.onBody : conf.offBody), ...(next && settings && activatesUnseen(key, settings.firewall) ? [ctx.t("ctl.fw_unseen")] : []), ...(list?.note ? [ctx.t(list.note.key, { count: list.note.count })] : [])],
                 confirmLabel: switchAction(ctx, next, ctx.t(label)),
                 ...(tone ? { tone } : {}),
               })

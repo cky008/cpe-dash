@@ -455,9 +455,10 @@ sequenceDiagram
 
 #### `GET /api/dhcp/settings`
 
-只读地址池起止、网关与子网掩码、租期（秒）、DNS 和 DHCP 开关。打开 DHCP 面板时才读详细设置。识别未验证机型时只保留应答结构。固定地址需要同会话读取这份设置、完整的绑定表以及 `HostInfo`。自选地址时按设备原地址核实唯一的在线设备，再核对目标地址是否可用。地址冲突、绑定表不完整、有不能原样保留的条目或管理设备会被换地址时，不提交。表上限 32 项。只提交一次，再读绑定表逐项核对地址、MAC 和名称。H168-383 上是实验性写入，默认开启，还没有登记过真机结果。
+只读地址池起止、网关与子网掩码、租期（秒）、DNS 和 DHCP 开关。打开 DHCP 面板时才读详细设置。识别未验证机型时只保留应答结构。固定地址需要同会话读取这份设置、完整的绑定表以及 `HostInfo`。自选地址时按设备原地址核实唯一的在线设备，再核对目标地址是否可用。地址冲突、绑定表不完整、有不能原样保留的条目或管理设备会被换地址时，不提交。表上限 32 项。只提交一次，再读绑定表逐行核对 MAC 和地址，名称不参与核对。H168-383 上是实验性写入，默认开启，还没有登记过真机结果。
 
 #### `GET / POST /api/dhcp/static-addr-info`（DHCP 静态 MAC-IP 绑定）
+- **名称由路由器决定**：2026-12-22 在 H168-383（固件 4.4.0.1）上写入一条带名称的绑定，MAC 和 IP 照写，读回的 `hostname` 却是设备自己上报的主机名。不带名称时会怎样没有测。
 - **`GET` 响应样本**：
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -601,9 +602,26 @@ sequenceDiagram
 
 `feature-switch` 的 `whitelist_display` 和 `ipv6_enable` 分别决定白名单和 IPv6 选项。`ipflt_anyone_para_enable` 的低两位各表示允许空一侧地址和 IPv4 范围。写入前核对两张表、版本和被保护的地址。提交一次，回读两表、模式与开关。模式切换和 IPv6 待真机核对。
 
+2026-12-22 在 H168-383（固件 4.4.0.1）上看到：
+
+- 四个端口字段不能为空，空着提交回 `9003`。原厂页面不填端口时发起始 `1`、结束 `65535`，读回也是这两个值。烽燧照此发送，读到 `1` 和 `65535`（或两个 `0`）就当作不限端口。
+- 读回的行没有 `LanEndAddress`、`WanEndAddress`、`SrcPreFix`、`DestPreFix`（都带 `LanIPFilter` 前缀），多一个 `ID`。顶层标签的先后每次读取会变。`Status=0` 的行会保存并读回。
+- 外网端口留空：原厂页面同样发 `1` 和 `65535`，被接受并原样读回。
+- 没测过：ICMP 规则、IPv6、白名单的行。前两种按同一规则发 `1` 和 `65535`。烽燧自己这样发，还待真机复测。
+
 #### 域名过滤规则
 
-管理页用 `urlfilters/urlfilter` 整表提交到 `/api/security/url-filter`（黑名单）或 `/api/security/white-url-filter`（白名单）。白名单接口读取的 `currentmode` 为 0 时是黑名单，1 时是白名单。每条含 `value`、`status`。仅在当前列表支持设备范围时带 `devicemacs/devicemac`。支持范围由 `url_devmac_enable` 和 `url_trustlist_devmac_enable` 分别决定。`url_whitelist_display` 控制是否有白名单。`urlfilter` 下的 `number`、`device_number`、`max_device_number` 限制条目数、每条设备数、整表设备数。模式切换和写后回读均待真机核对。
+管理页用 `urlfilters/urlfilter` 整表提交到 `/api/security/url-filter`（黑名单）或 `/api/security/white-url-filter`（白名单）。白名单接口读取的 `currentmode` 为 0 时是黑名单，1 时是白名单。每条含 `value`、`status`。仅在当前列表支持设备范围时带 `devicemacs/devicemac`。支持范围由 `url_devmac_enable` 和 `url_trustlist_devmac_enable` 分别决定。`url_whitelist_display` 控制是否有白名单。`urlfilter` 下的 `number`、`device_number`、`max_device_number` 限制条目数、每条设备数、整表设备数。模式切换待真机核对。
+
+2026-12-22 在 H168-383（固件 4.4.0.1）上看到：
+
+- 指定了设备的行，读回是 `devicemacs`、`status`、`ID`、`value`。`ID` 是路由器给的行号，烽燧读的时候跳过，写的时候不发。停用的新规则（`status` 为 0）会保存并读回。
+- URL 过滤开关（`firewallurlfilterswitch`）关着时，`url-filter` 回 `100002`，打开后又能读，内容没变。烽燧读名单遇到 `100002`，且同一会话里 `firewall-switch` 显示这份名单没有生效，就返回 `hidden: true`，不当成故障，也不当成空名单。名单应当生效却回 `100002`，仍是路由器错误。IP 过滤和总开关走同一段代码，但它们关着时名单读不读得到，没在真机上看过。
+- 打开开关前先检查将要生效的名单，在 H168-383 上只限带了名单版本（`expectedRevision`）的请求。控制台切防火墙总开关和 MAC 过滤时才可能带，单独打开 URL 或 IP 过滤从不带，也就不检查，这是原有行为。没验证过的型号每次都检查。被藏起来的名单没法检查，直接放行，确认框里写明。
+- 面向所有设备的行，读回是 `status`、`ID`、`value`，没有 `devicemacs` 这个元素。停用后形状不变，`status` 为 0。这是原厂页面写入后读到的。
+- 原厂页面新增这种规则只发 `value` 和 `status`，停用时发 `status`、`ID`、`value` 和空的 `devicename`，删掉唯一一行时发空的 `urlfilters`，三次都被接受。烽燧没指定设备时也不发 `devicemacs`，但每次都写回整表，不发 `ID` 和 `devicename`。烽燧这样新增、修改和删除，都待真机复测。
+- `devicemacs` 里出现空的 `devicemac` 时，烽燧整表拒读，免得下次写回时把规则扩大到所有设备。真机上没出现过这种形状。
+- 没测过：白名单的行、总开关或 IP 过滤关着时名单读不读得到。
 
 #### 虚拟服务器
 
@@ -1127,6 +1145,7 @@ H155、H153、H158 不同固件的 4G 锁频写法不同。烽燧在加密的锁
 | `smsWrite` | `sms/sms-count` 应答带 `LocalUnread` 与 `LocalInbox` |
 | `bandLock` 的 5G 部分 | `net/lock-freq` 应答带 `nr_info/lock_mode`（只影响能不能锁 5G 频段，LTE 锁频照上一行） |
 | `cellLock` | `net/lock-freq` 应答带 `lte_info/lock_mode` 或 `nr_info/lock_mode`；只能锁应答里有的那一边 |
+| `domainFilter` | `security/feature-switch` 和 `system/HostInfo` 有应答，并且 `security/url-filter` 有应答，或 `security/feature-switch` 带 `url_whitelist_display` 与 `url_devmac_enable`，且安全菜单完整读到并显示 `urlfilter`（H168-383 的 URL 过滤关着时名单接口回 `100002`）。名单接口有应答时，没有安全菜单的老布局也算，认得出菜单的仍要有 `urlfilter` |
 | `securitySwitches` | `security/upnp` 带 `UpnpStatus`，`security/dmz` 带 `DmzStatus` 与 `DmzIPAddress`，`security/firewall-switch` 带五个开关（`FirewallMainSwitch`、`FirewallIPFilterSwitch`、`FirewallWanPortPingSwitch`、`firewallmacfilterswitch`、`firewallurlfilterswitch`） |
 | `wifi` | `wlan/wlandbho` 有应答（JSON） |
 | `antenna` | `device/antenna_set_type` 带 `antennasettype` |

@@ -8,6 +8,20 @@ export class LanRouter {
   forwards = "";
   domains = { deny: "", allow: "", mode: 0 };
   ip = { deny: "", allow: "", mode: 0 };
+  /**
+   * The lists the router refuses to show (`100002`) while the firewall or their own switch is off. The real
+   * H168-383 does this for its domain lists; nobody has checked its IP lists. Off by default: a router that
+   * shows its dormant lists is what most tests, and the demo, edit them on.
+   */
+  hidesDormant: ReadonlyArray<"domains" | "ip"> = [];
+
+  /** The real H168-383 reads its IP rows back without end addresses and prefixes. Off by default: they come back as sent. */
+  bareIpRows = false;
+
+  hidden(path: string, firewall: { main: number; ipFilter: number; urlFilter: number }): boolean {
+    const list = /^\/api\/security\/(?:white-)?url-filter$/.test(path) ? "domains" : /^\/api\/security\/(?:white-)?lan-ip-filter$/.test(path) ? "ip" : null;
+    return list !== null && this.hidesDormant.includes(list) && !(firewall.main && (list === "ip" ? firewall.ipFilter : firewall.urlFilter));
+  }
 
   get(path: string): string | undefined {
     if (path === "/config/global/config.xml") return "<config><systemlog_enabled>1</systemlog_enabled>" +
@@ -39,7 +53,8 @@ export class LanRouter {
     }
   }
 
-  post(path: string, xml: string): boolean | undefined {
+  /** Taken or not; a string is the error code the real router answered. */
+  post(path: string, xml: string): boolean | string | undefined {
     if (path === "/api/security/sip") {
       const enabled = getXmlTag(xml, "SipStatus");
       const port = getXmlTag(xml, "SipPort");
@@ -62,7 +77,9 @@ export class LanRouter {
       const rows = getXmlBlocks(xml, "urlfilter");
       if (rows.length > 32 || !xml.includes("<urlfilters>") || xml.includes("<currentmode>") || rows.some(row =>
         !getXmlTag(row, "value") || !/^[01]$/.test(getXmlTag(row, "status") ?? "") || getXmlBlocks(row, "devicemac").length > 16)) return false;
-      this.domains[allow ? "allow" : "deny"] = rows.map(row => "<urlfilter>" + row + "</urlfilter>").join("");
+      this.domains[allow ? "allow" : "deny"] = rows.map((row, i) =>
+        // The H168-383 numbers each row, puts the domain last and keeps no `devicemacs` for a rule without devices
+        "<urlfilter>" + row.replace(/<value>.*?<\/value>/s, "").replace(/<devicemacs>\s*<\/devicemacs>|<devicemacs\/>/, "") + "<ID>" + (i + 1) + "</ID><value>" + getXmlTag(row, "value") + "</value></urlfilter>").join("");
       this.domains.mode = Number(allow);
       return true;
     }
@@ -72,7 +89,9 @@ export class LanRouter {
       if (rows.length > 32 || !xml.includes("<IPFilters>") || xml.includes("<currentmode>") || rows.some(row =>
         getXmlTag(row, "LanIPFilterPolicy") !== (allow ? "0" : "1") || !/^[01]$/.test(getXmlTag(row, "LanIPFilterFlag") ?? "") ||
         !/^(?:0|1|6|17)$/.test(getXmlTag(row, "LanIPFilterProtocol") ?? "") || !/^[01]$/.test(getXmlTag(row, "LanIPFilterStatus") ?? ""))) return false;
-      this.ip[allow ? "allow" : "deny"] = rows.map((row, i) => `<IPFilter><ID>${i + 1}</ID>${row}</IPFilter>`).join("");
+      // The H168-383 refuses a blank port (firmware 4.4.0.1); "any port" is 1 to 65535
+      if (rows.some(row => ["LanStart", "LanEnd", "WanStart", "WanEnd"].some(end => !getXmlTag(row, "LanIPFilter" + end + "Port")))) return "9003";
+      this.ip[allow ? "allow" : "deny"] = rows.map((row, i) => `<IPFilter><ID>${i + 1}</ID>${this.bareIpRows ? row.replace(/<(LanIPFilter(?:LanEndAddress|WanEndAddress|SrcPreFix|DestPreFix))>[^<]*<\/\1>/g, "") : row}</IPFilter>`).join("");
       this.ip.mode = Number(allow);
       return true;
     }

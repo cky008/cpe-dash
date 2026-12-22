@@ -1974,6 +1974,34 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     } finally { await close(); }
   });
 
+  it("tells REST and MCP that the router did not keep a reservation name, without the name reaching the audit or events", async () => {
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true);
+    try {
+      const macAddress = "00:00:5E:00:53:03";
+      cpe.router.reportedNames.set(macAddress, "example-phone");
+      const seen: unknown[] = [];
+      stack.scheduler.on("control:audit", e => seen.push(e));
+      stack.scheduler.on("control:applied", e => seen.push(e));
+      const reserve = { action: "reserve", macAddress, ipAddress: "192.168.8.30", name: "Study", confirm: true };
+      const answer = await fetch(base + "/api/control/dhcp-reservation", {
+        method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json" }, body: JSON.stringify(reserve),
+      });
+      assert.equal(answer.status, 200);
+      const text = await answer.text();
+      assert.match(text, /"changed":true,"verified":true,"nameReplaced":true/);
+      const call = (args: Record<string, unknown>) => mcp("tools/call", { name: "set_dhcp_reservation", arguments: { ...reserve, ...args } });
+      const told = await call({ name: "Desk" });
+      assert.match(told, /"verified":true.*"nameReplaced":true/);
+      assert.match(told, /did not keep the name/);
+      const plain = await call({ name: "example-phone" });
+      assert.match(plain, /"changed":false/);
+      assert.doesNotMatch(plain, /nameReplaced|did not keep the name/);
+      assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 2);
+      assert.ok(seen.length >= 2);
+      assert.doesNotMatch(text + told + plain + JSON.stringify([seen, stack.scheduler.genericWrites]), /Study|Desk|example-phone/);
+    } finally { await close(); }
+  });
+
   it("checks a custom reservation against the original lease, fresh neighbors, protected hosts and stale edits", async () => {
     let hosts = ACCESS_HOSTS;
     const { stack, cpe, base, close } = await startAccessStack({}, true, p => p === "/api/system/HostInfo" ? { body: hosts } : undefined);

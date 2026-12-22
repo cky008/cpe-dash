@@ -703,9 +703,13 @@ function signReader(probe: DeviceProbeResult): (sign: ProbeSign) => EndpointStat
     const seen = new Set((probe.observations.find((o) => o.path === path)?.fields ?? []).map((f) => f.tag.toLowerCase()));
     return answered(path) && tags.every((tag) => seen.has(tag.toLowerCase()));
   };
-  const holds = (sign: ProbeSign): boolean => (sign.all ?? []).every(has) && (sign.any === undefined || sign.any.some(has)) && (sign.lteBands !== true || (probe.lteBands?.length ?? 0) > 0);
+  const holds = (sign: ProbeSign): boolean => (sign.all ?? []).every(has) && (sign.any === undefined || sign.any.some((answer) => has(answer) && (!answer.needsMenu || menuShows(sign)))) && (sign.lteBands !== true || (probe.lteBands?.length ?? 0) > 0);
   const config = probe.observations.find(o => o.path === "/config/global/config.xml");
   const menu = config?.fields.filter(field => field.tag.startsWith("security."));
+  const menuShows = (sign: ProbeSign): boolean => {
+    const field = menu?.find(item => item.tag === "security." + sign.menu);
+    return config?.truncated === false && field?.count === 1 && field.value === "1";
+  };
   return (sign: ProbeSign): EndpointState => {
     if (!holds(sign)) return "unknown";
     if (config?.truncated && (sign.menu || sign.enabledSwitch?.path === config.path)) return "unknown";

@@ -62,6 +62,8 @@ export interface LanResult {
   settings: LanSettings | null;
   changed: boolean;
   verified: boolean;
+  /** The reservation is saved, but the router did not keep the name it was given. Never carries the name. */
+  nameReplaced?: true;
 }
 
 export type ReservationChange = { expectedIp?: string; revision?: string } & (
@@ -109,6 +111,11 @@ export function readReservation(args: Fields): ReservationChange {
 export function sameReservations(a: Reservation[], b: Reservation[]): boolean {
   return a.length === b.length && a.every(row => b.some(other =>
     row.macAddress === other.macAddress && row.ipAddress === other.ipAddress && row.name === other.name));
+}
+
+/** The same MAC and IP pairs. The router may store the device's own hostname in place of the name it was sent. */
+export function sameBindings(a: Reservation[], b: Reservation[]): boolean {
+  return a.length === b.length && a.every(row => b.some(other => row.macAddress === other.macAddress && row.ipAddress === other.ipAddress));
 }
 
 export function planReservation(

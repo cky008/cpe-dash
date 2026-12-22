@@ -76,8 +76,9 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     finally { fields.disabled = false; }
     if (!currentRouter()) return;
     if (!result.changed || !result.verified || ctx.store.state.sse.state !== "live") {
-      // Read back but different is not the same as no reading at all.
-      ctx.toast(t(result.verified ? "lan.verified" : result.settings ? "lan.mismatch" : "ctl.write_partial"), result.verified ? "success" : "warning");
+      // Read back but different is not the same as no reading at all, or as a list the router hides by now.
+      const read = result.settings && !("hidden" in result.settings && result.settings.hidden);
+      ctx.toast(t(result.verified ? "lan.verified" : read ? "lan.mismatch" : "ctl.write_partial"), result.verified ? "success" : "warning");
     }
     drafts = freshDrafts();
     reservedIp = undefined;

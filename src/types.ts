@@ -50,7 +50,7 @@ export interface AppConfig {
    * block / unblock, MAC filter changes, internet time rules). Reading the state is always available.
    */
   mcpAllowAccessControl: boolean;
-  /** `MCP_ALLOW_EXPERIMENTAL`: AI agents may turn experimental writes on (a model nobody verified) and test them. */
+  /** `MCP_ALLOW_EXPERIMENTAL`: AI agents may turn experimental writes off or back on (they are on by default on every model) and test them. */
   mcpAllowExperimental: boolean;
   /**
    * The serve daemon's Streamable HTTP endpoint that `cpe-dash mcp` (the stdio bridge) forwards to:

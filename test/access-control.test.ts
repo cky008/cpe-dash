@@ -846,6 +846,81 @@ describe("LAN settings in the driver", () => {
       assert.equal(writes(path).length, 1);
     }
   });
+
+  it("confirms a reservation by MAC and IP when the router stores the device's own hostname, and says the name was not kept", async () => {
+    const { cpe, run, writes } = setup(undefined, true);
+    cpe.router.reservations.push({ HostHw: TABLET, HostIp: "192.168.8.40", hostname: "Shelf" });
+    cpe.router.reportedNames.set(PHONE, "example-phone").set(TABLET, "example-tablet");
+    const check = newWriteCheck();
+    const saved = await run(s => applyReservation(s, check, { ...change, name: "Study" }, ctx));
+    assert.deepEqual([saved.changed, saved.verified, saved.nameReplaced], [true, true, true]);
+    assert.equal(check.readback, "match");
+    assert.ok(saved.settings?.section === "dhcp");
+    assert.deepEqual(saved.settings.reservations, [
+      { macAddress: TABLET, ipAddress: "192.168.8.40", name: "example-tablet" },
+      { macAddress: PHONE, ipAddress: change.ipAddress, name: "example-phone" },
+    ]);
+    assert.equal(writes(path).length, 1);
+
+    // Saved again as the router shows it, with or without its name: nothing to write
+    for (const again of [change, { ...change, name: "example-phone" }]) {
+      const same = await run(s => applyReservation(s, newWriteCheck(), again, ctx));
+      assert.deepEqual([same.changed, same.verified, same.nameReplaced], [false, true, undefined]);
+    }
+    assert.equal(writes(path).length, 1);
+
+    // Asking for another name is one more write each time, never a retry
+    const renamed = await run(s => applyReservation(s, newWriteCheck(), { ...change, name: "Study" }, ctx));
+    assert.deepEqual([renamed.verified, renamed.nameReplaced], [true, true]);
+    assert.equal(writes(path).length, 2);
+  });
+
+  it("does not mention the name when it was kept, not given, or the row was removed", async () => {
+    const kept = setup(undefined, true);
+    const named = await kept.run(s => applyReservation(s, newWriteCheck(), { ...change, name: "Study" }, ctx));
+    assert.deepEqual([named.verified, "nameReplaced" in named], [true, false]);
+    const { cpe, run } = setup(undefined, true);
+    cpe.router.reportedNames.set(PHONE, "example-phone");
+    for (const request of [change, { ...change, ipAddress: "192.168.8.31", name: "" }, { action: "remove", macAddress: PHONE } as const]) {
+      const result = await run(s => applyReservation(s, newWriteCheck(), request, ctx));
+      assert.deepEqual([result.changed, result.verified, "nameReplaced" in result], [true, true, false]);
+    }
+  });
+
+  it("still reports a mismatch when an address, a MAC or a neighbouring row differs, whatever the names say", async () => {
+    const line = (mac: string, address: string, name: string) =>
+      `<Host><ID>1</ID><HostIndex>1</HostIndex><HostEnabled>1</HostEnabled><HostHw>${mac}</HostHw><HostIp>${address}</HostIp><hostname>${name}</hostname></Host>`;
+    const other = line(TABLET, "192.168.8.40", "Shelf"), mine = line(PHONE, change.ipAddress, "Study");
+    for (const rows of [
+      other + line(PHONE, "192.168.8.31", "Study"),
+      other + line("02:00:5E:10:00:09", change.ipAddress, "Study"),
+      line(TABLET, "192.168.8.41", "Shelf") + mine,
+      mine,
+      other,
+      other + mine + line("02:00:5E:10:00:09", "192.168.8.99", ""),
+    ]) {
+      let reads = 0;
+      const { cpe, run, writes } = setup((p, m) => p === path && m === "GET" && ++reads === 2
+        ? { body: `<response><Hosts>${rows}</Hosts></response>` } : undefined, true);
+      cpe.router.reservations.push({ HostHw: TABLET, HostIp: "192.168.8.40", hostname: "Shelf" });
+      const check = newWriteCheck();
+      const result = await run(s => applyReservation(s, check, { ...change, name: "Study" }, ctx));
+      assert.deepEqual([result.changed, result.verified, "nameReplaced" in result, check.readback], [false, false, false, "mismatch"], rows);
+      assert.ok(result.settings);
+      assert.equal(writes(path).length, 1);
+    }
+  });
+
+  it("claims nothing about the name when the accepted write could not be read back", async () => {
+    let reads = 0;
+    const { cpe, run, writes } = setup((p, m) => p === path && m === "GET" && ++reads === 2 ? "transport" : undefined, true);
+    cpe.router.reportedNames.set(PHONE, "example-phone");
+    const check = newWriteCheck();
+    const result = await run(s => applyReservation(s, check, { ...change, name: "Study" }, ctx));
+    assert.deepEqual(result, { settings: null, changed: false, verified: false });
+    assert.equal(check.readback, "unknown");
+    assert.equal(writes(path).length, 1);
+  });
 });
 
 describe("IP lists in the driver", () => {

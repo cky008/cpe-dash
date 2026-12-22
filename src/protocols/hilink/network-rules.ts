@@ -1,4 +1,4 @@
-import { type DomainRule, readDomainRule, type IpRule, type ListMode, MAX_RULES, invalidRule, readIpRule } from "../../network-rules.ts";
+import { ALL_PORTS, type DomainRule, readDomainRule, type IpRule, type ListMode, MAX_RULES, invalidRule, readIpRule } from "../../network-rules.ts";
 import { type TableNode, leaf, readTableXml, tableFields } from "./table-xml.ts";
 import { getXmlTag } from "./xml.ts";
 
@@ -107,7 +107,8 @@ export function buildIpRules(mode: ListMode, rows: IpRule[]) {
     const split = (ip: string, ports: string) => {
       const [address, prefix = v6 ? "128" : "0"] = ip.split("/");
       const [first, end = ""] = (address || (v6 ? "::" : "0.0.0.0")).split("-");
-      const [from, to = from] = ports.split("-");
+      // The router refuses blank ports (9003). Its own page sends the whole range for "any port"
+      const [from, to = from] = (ports || ALL_PORTS).split("-");
       return { start: first!.replaceAll("*", "0"), end, from, to, mask: first!.split("*").length - 1, prefix };
     };
     const a = split(r.lan, r.lanPorts);
@@ -127,9 +128,10 @@ export function buildIpRules(mode: ListMode, rows: IpRule[]) {
 
 export function parseDomainRules(xml: string, mode: ListMode, scoped: boolean) {
   return parseFilterTable(xml, mode, "urlfilters", "urlfilter", node => {
-    const fields = tableFields(node, ["value", "status", "devicemacs"]);
+    // The router numbers its rows (`ID`). It is read past and never sent
+    const fields = tableFields(node, ["value", "status", "devicemacs", "ID"]);
     const state = leaf(fields, "status");
-    if (!fields || (state !== "0" && state !== "1")) invalidRule("Unexpected domain rule");
+    if (!fields || fields.get("ID")?.children.length || (state !== "0" && state !== "1")) invalidRule("Unexpected domain rule");
     const devices = fields.get("devicemacs");
     if (devices && (!scoped || devices.text || devices.children.some(d => d.tag !== "devicemac" || d.children.length))) {
       invalidRule("Unexpected device list");
@@ -141,6 +143,7 @@ export function parseDomainRules(xml: string, mode: ListMode, scoped: boolean) {
 export function buildDomainRules(rules: DomainRule[], scoped: boolean) {
   return { urlfilters: { urlfilter: rules.map(row => {
     if (!scoped && row.macAddresses.length) invalidRule("This domain list cannot target individual devices");
-    return { value: row.domain, status: row.enabled ? "1" : "0", ...(scoped ? { devicemacs: { devicemac: row.macAddresses } } : {}) };
+    // No devices chosen: no `devicemacs`, as the H168-383's own page sends it and the router keeps it
+    return { value: row.domain, status: row.enabled ? "1" : "0", ...(row.macAddresses.length ? { devicemacs: { devicemac: row.macAddresses } } : {}) };
   }) } };
 }

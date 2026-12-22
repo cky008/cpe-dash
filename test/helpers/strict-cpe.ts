@@ -114,6 +114,8 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
     lan: new LanRouter(),
     nicknames: new Map<string, string>(),
     reservations: [] as Array<{ hostname: string; HostHw: string; HostIp: string }>,
+    /** MAC to the hostname the device reported. The H168-383 stores it in place of the reservation name it is sent. Empty: keeps the name sent. */
+    reportedNames: new Map<string, string>(),
     firewallList: { policy: "2", rows: [] as Array<{ status: string; value: string }> },
     firewall: { main: 1, ipFilter: 1, wanPing: 0, macFilter: 0, urlFilter: 0 },
     wifi: { MloEnable: true, DbhoEnable: true },
@@ -366,6 +368,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
       if (p === "/api/system/HostInfo") return reply(HOST_INFO_JSON);
       if (p === "/config/webuicfg/config.xml") return reply("<config><lanmacfilter><number>32</number></lanmacfilter></config>");
       if (opts.lan) {
+        if (router.lan.hidden(p, router.firewall)) return xmlError("100002");
         const response = router.lan.get(p);
         if (response !== undefined) return reply(response);
       }
@@ -411,7 +414,7 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
     stats.writes.push({ path: p, body: plainBody });
     if (opts.lan && !encType) {
       const ok = router.lan.post(p, plainBody);
-      if (ok !== undefined) return ok ? reply("<response>OK</response>") : xmlError("100005");
+      if (ok !== undefined) return ok === true ? reply("<response>OK</response>") : xmlError(ok || "100005");
     }
     if (opts.lan && p === "/api/lan/changedevicename") {
       const id = getXmlTag(plainBody, "ID"), name = getXmlTag(plainBody, "ActualName");
@@ -424,7 +427,8 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
       if (encType || blocks.length > 32 || !plainBody.includes("<Hosts>") ||
           blocks.some((r, i) => getXmlTag(r, "index") !== String(i + 1) || !getXmlTag(r, "HostHw") || !getXmlTag(r, "HostIp"))) return xmlError("100005");
       router.reservations = blocks.map(r => ({
-        hostname: huaweiXssDecode(getXmlTag(r, "hostname") ?? ""), HostHw: getXmlTag(r, "HostHw") ?? "", HostIp: getXmlTag(r, "HostIp") ?? "",
+        hostname: router.reportedNames.get(getXmlTag(r, "HostHw") ?? "") ?? huaweiXssDecode(getXmlTag(r, "hostname") ?? ""),
+        HostHw: getXmlTag(r, "HostHw") ?? "", HostIp: getXmlTag(r, "HostIp") ?? "",
       }));
       return reply("<response>OK</response>");
     }

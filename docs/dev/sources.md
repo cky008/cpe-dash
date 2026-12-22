@@ -1169,9 +1169,15 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 
 依据是 HiLink 管理页的 IP 过滤表单、IPv4 黑名单的添加、清空和回读。管理页读 `/api/security/feature-switch` 决定白名单、IPv6 和地址输入选项，从 `/config/webuicfg/config.xml` 的 `lanipfilter/number` 读取条数上限。未给上限时取 16，最多 32 条。白名单及模式切换、IPv6、通配符、地址范围的写法来自页面逻辑，仍待逐项实测。清单见[现场核对](access-verification.md)。
 
+2026-12-22 在 H168-383（固件 4.4.0.1）上核对：烽燧把端口留空发出去，路由器回 `9003`，原表没变。原厂页面填同样的内容，发的是 `1` 和 `65535`，路由器接受并原样读回。读回的行带 `ID`，没有结束地址和前缀。外网端口留空时，原厂页面同样发 `1` 和 `65535`，被接受并原样读回。ICMP、IPv6 和白名单的行没测，烽燧改成发 `1` 和 `65535` 之后也还没在真机上复测。
+
 ### 域名过滤
 
-HiLink 管理页的「域名过滤」读取 `/api/security/url-filter` 和 `/api/security/white-url-filter`。空表和 `currentmode` 有读数依据。**写入只依据管理页的表单和提交逻辑，未核对过真机写入**。模式、限额和设备范围分别取自 `security/feature-switch` 与 `webuicfg/config.xml`。页面选择接口来切换模式，需要专门核对两份名单是否保留。
+HiLink 管理页的「域名过滤」读取 `/api/security/url-filter` 和 `/api/security/white-url-filter`。空表和 `currentmode` 有读数依据。写入依据管理页的表单和提交逻辑。模式、限额和设备范围分别取自 `security/feature-switch` 与 `webuicfg/config.xml`。页面选择接口来切换模式，需要专门核对两份名单是否保留。
+
+2026-12-22 在 H168-383（固件 4.4.0.1）上核对：烽燧写入一条限定设备、停用的规则（现场执行者说明，这次只写过指定了设备的规则），路由器保存了，读回的行多一个 `ID`，旧版因此读不了整张表，也没能用烽燧删掉。规则后来在原厂页面删除。URL 过滤开关关着时，烽燧读 `url-filter` 得到 `100002`，重新打开后又能读，内容没变。面向所有设备的规则，同一天在原厂页面上写过：新增只发 `value` 和 `status`，读回是 `status`、`ID`、`value`，没有 `devicemacs`，停用后形状不变，删除时发空的 `urlfilters`。烽燧照此不发 `devicemacs`，自己写这种规则还没在真机上试过。修复后的读取、核对、整表修改和删除也还没在真机上复测。没测的有：白名单的行、总开关或 IP 过滤关着时名单读不读得到、开关关着时重新识别。
+
+识别时用 `security/feature-switch` 的 `url_whitelist_display` 和 `url_devmac_enable` 作名单接口之外的依据，这台 H168-383 的应答里两项都有。只看有没有这两项不够，别的型号可能写着 0，所以还要安全菜单里显示 `urlfilter`。没有用 `firewall-switch`：识别 H168-383 时不读它，加上就多发一个请求。
 
 ### 虚拟服务器（端口转发）
 

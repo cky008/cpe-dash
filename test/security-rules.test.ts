@@ -2,16 +2,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { newWriteCheck } from "../src/device-access.ts";
 import { fetchLanSettings } from "../src/drivers/huawei/lan-settings.ts";
-import { applySecurityRules } from "../src/drivers/huawei/security-rules.ts";
+import { applySecurityRules, checkSecurityActivation } from "../src/drivers/huawei/security-rules.ts";
 import { type SecurityChange, readDomainChange, readForwardChange, readIpChange } from "../src/network-rules.ts";
 import { type EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { parseDomainRules, parseIpRules } from "../src/protocols/hilink/network-rules.ts";
 import { parseForwards } from "../src/protocols/hilink/port-forwarding.ts";
 import { getXmlBlocks } from "../src/protocols/hilink/xml.ts";
+import { CpeApiError } from "../src/session-errors.ts";
 import { narrowsAllowList, openToAll, reviewRules } from "../web/src/core/rule-review.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
-import { createStrictCpe } from "./helpers/strict-cpe.ts";
+import { type StrictFault, createStrictCpe } from "./helpers/strict-cpe.ts";
 
 /** What each rule table really sends and shows: its state, whom it covers, and the rows nobody edited. */
 
@@ -46,7 +47,8 @@ const TABLES: Table[] = [
     other: { domain: "books.example.org", macAddresses: [] },
     blanks: ["<urlfilter/>", "<urlfilter><value></value><status>0</status></urlfilter>",
       // An empty device must never be taken for "no devices chosen", which means every device.
-      "<urlfilter><value>media.example.org</value><status>1</status><devicemacs><devicemac></devicemac></devicemacs></urlfilter>"],
+      "<urlfilter><value>media.example.org</value><status>1</status><devicemacs><devicemac></devicemac></devicemacs></urlfilter>",
+      `<urlfilter><value>media.example.org</value><status>1</status><devicemacs><devicemac></devicemac><devicemac>${PHONE}</devicemac></devicemacs></urlfilter>`],
   },
   {
     section: "portForward", path: "/api/security/virtual-servers", row: "Server", status: "VirtualServerStatus",
@@ -56,12 +58,13 @@ const TABLES: Table[] = [
   },
 ];
 
-function lab(onRead: (path: string) => void = () => undefined) {
+function lab(onRead: (path: string) => StrictFault | undefined = () => undefined) {
   const cpe = createStrictCpe({
     lan: true,
     fault: (path, method) => {
       if (method !== "GET") return undefined;
-      onRead(path);
+      const fault = onRead(path);
+      if (fault) return fault;
       return path === "/api/system/HostInfo" ? { body: HOSTS } : undefined;
     },
   });
@@ -90,7 +93,7 @@ function lab(onRead: (path: string) => void = () => undefined) {
     const result = await run(s => applySecurityRules(s, check, change, { requesterIp: null }));
     return { result, check };
   };
-  return { writes, stored, read, save };
+  return { cpe, run, writes, stored, read, save };
 }
 
 const rowsOf = (settings: unknown) => {
@@ -114,6 +117,7 @@ describe("security rules: what a save sends and reports", () => {
       let armed = false;
       const router = lab(p => {
         if (armed && p === path && router.writes(path).length) router.stored(section, xml => xml.replace(`<${status}>0<`, `<${status}>1<`));
+        return undefined;
       });
       const { revision } = await router.read(section);
       armed = true;
@@ -129,10 +133,12 @@ describe("security rules: what a save sends and reports", () => {
         let armed = false;
         const router = lab(p => {
           if (armed && p === path && router.writes(path).length > 1) router.stored(section, xml => xml.replace(`<${status}>1<`, `<${status}>0<`));
+          return undefined;
         });
         const first = await router.save(section, (await router.read(section)).revision, [{ ...other, enabled: true }]);
         assert.equal(first.result.verified, true);
-        const kept = getXmlBlocks(router.stored(section), row)[0]!.replace(/<ID>\d+<\/ID>/, "");
+        // As first sent: the router adds a number and orders the fields its own way
+        const kept = getXmlBlocks(router.writes(path)[0]!, row)[0]!;
         armed = altered;
         const second = await router.save(section, (await router.read(section)).revision, [{ ...other, enabled: true }, { ...rule, enabled: false }]);
         assert.equal(getXmlBlocks(router.writes(path)[1]!, row)[0], kept);
@@ -160,13 +166,171 @@ describe("security rules: what a save sends and reports", () => {
     const everyone = await save("domainFilter", (await read("domainFilter")).revision, [{ domain: "media.example.org", enabled: true, macAddresses: [] }]);
     assert.ok(everyone.result.verified && everyone.result.settings?.section === "domainFilter");
     assert.deepEqual(everyone.result.settings.deny, [{ domain: "media.example.org", enabled: true, macAddresses: [] }]);
-    assert.match(writes("/api/security/url-filter")[0]!, /<devicemacs><\/devicemacs>/);
+    assert.doesNotMatch(writes("/api/security/url-filter")[0]!, /devicemacs/, "as the router's own page sends it");
 
     const forward = { ...TABLES[2]!.rule, enabled: true };
     const limited = await save("portForward", (await read("portForward")).revision, [forward]);
     assert.ok(limited.result.verified && limited.result.settings?.section === "portForward");
     assert.deepEqual(limited.result.settings.rules, [forward]);
     assert.match(writes("/api/security/virtual-servers")[0]!, /<VirtualServerStatus>1<\/VirtualServerStatus><VirtualServerRemoteIP>198\.51\.100\.10</);
+  });
+});
+
+/** What a real H168-383 (firmware 4.4.0.1) did on 2026-12-22, on the router that does the same. */
+describe("security rules: as the real H168-383 answers", () => {
+  const refused = (code: string) => (error: unknown) => error instanceof CpeApiError && error.code === code;
+
+  it("adds a domain rule, reads it back numbered, and removes it again", async () => {
+    const { read, save, stored } = lab();
+    const saved = await save("domainFilter", (await read("domainFilter")).revision, [{ domain: "media.example.org", enabled: false, macAddresses: [PHONE] }]);
+    assert.ok(saved.result.verified && saved.check.readback === "match");
+    assert.match(stored("domainFilter"), /<ID>1<\/ID>/);
+    const again = await read("domainFilter");
+    assert.deepEqual(rowsOf(again), [{ domain: "media.example.org", enabled: false, macAddresses: [PHONE] }]);
+    const removed = await save("domainFilter", again.revision, []);
+    assert.deepEqual([removed.result.verified, stored("domainFilter")], [true, ""]);
+  });
+
+  it("adds an IP rule with blank LAN ports: taken, and read back as what was asked for", async () => {
+    const { read, save, writes, cpe } = lab();
+    const rule = { enabled: false, protocol: "tcp", lan: "192.168.8.30", wan: "198.51.100.10", lanPorts: "", wanPorts: "443", macAddress: "" };
+    const { result, check } = await save("ipFilter", (await read("ipFilter")).revision, [rule]);
+    assert.deepEqual([result.verified, check.readback, rowsOf(result.settings)], [true, "match", [rule]]);
+    const path = "/api/security/lan-ip-filter";
+    assert.equal(writes(path).length, 1);
+    const unchanged = await save("ipFilter", (await read("ipFilter")).revision, [{ ...rule, lanPorts: "1-65535" }]);
+    assert.deepEqual([unchanged.result.changed, writes(path).length], [false, 1], "the whole range is the same rule");
+    // The router's half of it: blank ports are 9003
+    assert.equal(cpe.router.lan.post(path, writes(path)[0]!.replace(/>1<\/LanIPFilterLanStartPort>/, "></LanIPFilterLanStartPort>")), "9003");
+  });
+
+  it("removes one of two domain rules whose fields come in any order: only the other is sent, without its number", async () => {
+    const { read, save, stored, writes } = lab();
+    const keep = { domain: "books.example.org", enabled: true, macAddresses: [PHONE] };
+    stored("domainFilter", () => `<urlfilter><value>media.example.org</value><ID>1</ID><devicemacs><devicemac>${PHONE}</devicemac></devicemacs><status>0</status></urlfilter>` +
+      `<urlfilter><ID>2</ID><status>1</status><value>books.example.org</value><devicemacs><devicemac>${PHONE}</devicemac></devicemacs></urlfilter>`);
+    const before = await read("domainFilter");
+    assert.equal(rowsOf(before).length, 2);
+    const { result } = await save("domainFilter", before.revision, [keep]);
+    assert.deepEqual([result.verified, rowsOf(result.settings)], [true, [keep]]);
+    const sent = writes("/api/security/url-filter");
+    assert.equal(sent.length, 1);
+    assert.equal(getXmlBlocks(sent[0]!, "urlfilter").length, 1);
+    assert.match(sent[0]!, /books\.example\.org/);
+    assert.doesNotMatch(sent[0]!, /media\.example\.org|<ID>/);
+  });
+
+  it("adds, turns on and removes a rule for every device in the shape the real H168-383 keeps it", async () => {
+    const path = "/api/security/url-filter";
+    const { read, save, stored, writes } = lab();
+    const rule = { domain: "media.example.org", enabled: false, macAddresses: [] };
+    for (const enabled of [false, true]) {
+      const { result, check } = await save("domainFilter", (await read("domainFilter")).revision, [{ ...rule, enabled }]);
+      assert.equal(stored("domainFilter"), `<urlfilter><status>${Number(enabled)}</status><ID>1</ID><value>media.example.org</value></urlfilter>`);
+      assert.deepEqual([result.verified, check.readback, rowsOf(result.settings)], [true, "match", [{ ...rule, enabled }]]);
+      assert.deepEqual(rowsOf(await read("domainFilter")), [{ ...rule, enabled }]);
+    }
+    const gone = await save("domainFilter", (await read("domainFilter")).revision, []);
+    assert.deepEqual([gone.result.verified, rowsOf(gone.result.settings), stored("domainFilter")], [true, [], ""]);
+    assert.equal(writes(path).length, 3);
+    for (const body of writes(path)) assert.doesNotMatch(body, /devicemacs|devicename|<ID>/);
+    assert.match(writes(path)[2]!, /<urlfilters><\/urlfilters>/);
+  });
+
+  it("does not confirm a rule for every device read back with a blank one, and sends it once (no real router has shown that shape, so it is not guessed at)", async () => {
+    const path = "/api/security/url-filter";
+    const router = lab(p => {
+      if (p === path && router.writes(path).length) router.stored("domainFilter", xml => xml.replace("<ID>", "<devicemacs><devicemac></devicemac></devicemacs><ID>"));
+      return undefined;
+    });
+    const { result, check } = await router.save("domainFilter", (await router.read("domainFilter")).revision, [{ domain: "media.example.org", enabled: false, macAddresses: [] }]);
+    assert.deepEqual([result.verified, result.settings, check.readback, router.writes(path).length], [false, null, "unknown", 1]);
+    await assert.rejects(router.read("domainFilter"), /complete domain lists/);
+  });
+
+  it("adds an IP rule with blank internet ports: sent as 1 to 65535, and read back as what was asked for", async () => {
+    const { read, save, writes } = lab();
+    const rule = { enabled: false, protocol: "tcp", lan: "192.168.8.30", wan: "198.51.100.10", lanPorts: "443", wanPorts: "", macAddress: "" };
+    const { result, check } = await save("ipFilter", (await read("ipFilter")).revision, [rule]);
+    assert.deepEqual([result.verified, check.readback, rowsOf(result.settings)], [true, "match", [rule]]);
+    const sent = writes("/api/security/lan-ip-filter");
+    assert.equal(sent.length, 1);
+    assert.match(sent[0]!, /<LanIPFilterWanStartPort>1<\/LanIPFilterWanStartPort>/);
+    assert.match(sent[0]!, /<LanIPFilterWanEndPort>65535<\/LanIPFilterWanEndPort>/);
+  });
+
+  it("confirms IP rules read back without end addresses and prefixes, as the real router does", async () => {
+    const { cpe, read, save, stored } = lab();
+    cpe.router.lan.bareIpRows = true;
+    const rule = { enabled: false, protocol: "tcp", lan: "192.168.8.30", wan: "198.51.100.10", lanPorts: "", wanPorts: "", macAddress: PHONE };
+    const { result, check } = await save("ipFilter", (await read("ipFilter")).revision, [rule]);
+    assert.doesNotMatch(stored("ipFilter"), /EndAddress|PreFix/);
+    assert.deepEqual([result.verified, check.readback, rowsOf(result.settings)], [true, "match", [rule]]);
+  });
+
+  it("hides both lists when only the allow list is refused while the filter is off", async () => {
+    const { read } = lab(path => path === "/api/security/white-url-filter" ? { cpeError: "100002" } : undefined);
+    const view = await read("domainFilter");
+    assert.ok(view.section === "domainFilter");
+    assert.deepEqual([view.hidden, view.active, view.deny, view.allow], [true, false, [], null]);
+  });
+
+  // Seen on the real router only for the domain lists with their own switch off. The rest is the same code, not evidence.
+  for (const [section, list, own, paths] of [
+    ["domainFilter", "domains", "urlFilter", ["/api/security/url-filter", "/api/security/white-url-filter"]],
+    ["ipFilter", "ip", "ipFilter", ["/api/security/lan-ip-filter", "/api/security/white-lan-ip-filter"]],
+  ] as const) {
+    it(`${section}: a list the router hides while it is off reads as hidden, not empty, and takes no write`, async () => {
+      for (const off of [own, "main"] as const) {
+        const { cpe, run, read, save } = lab();
+        cpe.router.lan.hidesDormant = [list];
+        Object.assign(cpe.router.firewall, { main: 1, [own]: 1 });
+        const shown = await read(section);
+        assert.ok(shown.section === section && shown.active === true && !("hidden" in shown));
+
+        cpe.router.firewall[off] = 0;
+        const from = cpe.stats.requests.length;
+        const view = await read(section);
+        assert.ok(view.section === section);
+        assert.deepEqual([view.hidden, view.active, view.mode, view.deny, view.allow], [true, false, "deny", [], null]);
+        assert.deepEqual(view.switches, { main: off !== "main", filter: off === "main" });
+        assert.notEqual(view.revision, shown.revision);
+        const asked = cpe.stats.requests.slice(from).map(r => r.path);
+        assert.deepEqual([...paths, "/api/security/firewall-switch"].map(p => asked.filter(a => a === p).length), [1, 0, 1], "refused once is enough");
+
+        await assert.rejects(save(section, view.revision, []), /does not show this list/);
+        await run(s => checkSecurityActivation(s, section, { requesterIp: null }));
+        assert.equal(cpe.stats.writes.length, 0);
+        cpe.router.firewall[off] = 1;
+        assert.equal((await read(section)).revision, shown.revision, "back as it was");
+      }
+    });
+
+    it(`${section}: a refusal with the filter in force, unknown, or for another reason stays the router's error`, async () => {
+      for (const [code, bits] of [["100002", "1"], ["100002", ""], ["100003", "0"]] as const) {
+        const { read } = lab(path => path === paths[0] ? { cpeError: code } : path === "/api/security/firewall-switch"
+          ? { body: `<response><FirewallMainSwitch>1</FirewallMainSwitch><FirewallIPFilterSwitch>${bits}</FirewallIPFilterSwitch><firewallurlfilterswitch>${bits}</firewallurlfilterswitch></response>` } : undefined);
+        await assert.rejects(read(section), refused(code));
+      }
+    });
+  }
+
+  it("a list hidden by the time it is read back was not confirmed, and is not sent again", async () => {
+    const { cpe, read, save, writes } = lab();
+    cpe.router.lan.hidesDormant = ["domains"];
+    cpe.router.firewall.urlFilter = 1;
+    const { revision } = await read("domainFilter");
+    const post = cpe.router.lan.post.bind(cpe.router.lan);
+    cpe.router.lan.post = (path, xml) => { cpe.router.firewall.urlFilter = 0; return post(path, xml); };
+    const { result, check } = await save("domainFilter", revision, [{ domain: "media.example.org", enabled: true, macAddresses: [PHONE] }]);
+    assert.deepEqual([result.verified, check.readback, writes("/api/security/url-filter").length], [false, "unknown", 1]);
+  });
+
+  it("says so in both languages, naming the switch, instead of calling the list empty", () => {
+    for (const text of [zhCN, en]) {
+      assert.ok(text["lan.domainHidden"].includes(text["ctl.fw_url"]) && text["lan.ipHidden"].includes(text["ctl.fw_ip"]));
+      for (const key of ["ctl.fw_url", "ctl.fw_ip", "lan.title"] as const) assert.ok(text["ctl.fw_unseen"].includes(text === en ? text[key].replace(/ filter$/, "") : text[key]), key);
+    }
   });
 });
 

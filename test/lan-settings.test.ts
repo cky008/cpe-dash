@@ -4,7 +4,7 @@ import { parseRouterLog, parseSip } from "../src/protocols/hilink/lan-settings.t
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { normalizeMac } from "../src/access-state.ts";
-import { type DhcpPool, type Reservation, planReservation, readReservation, sameReservations } from "../src/lan-settings.ts";
+import { type DhcpPool, type Reservation, planReservation, readReservation, sameBindings, sameReservations } from "../src/lan-settings.ts";
 import { buildReservations, parseDhcpPool, parseReservations } from "../src/protocols/hilink/lan-settings.ts";
 import { jsonToXml } from "../src/protocols/hilink/xml.ts";
 
@@ -62,6 +62,8 @@ describe("DHCP settings and reservations", () => {
     assert.equal(jsonToXml("request", buildReservations([])), "<request><Hosts></Hosts></request>");
     assert.ok(sameReservations([item, extra], [extra, item]));
     assert.ok(!sameReservations([item], [{ ...item, name: "different" }]));
+    assert.ok(sameBindings([item, extra], [extra, { ...item, name: "different" }]), "the router may choose the label");
+    for (const other of [[], [extra], [item, extra], [{ ...item, ipAddress: "192.0.2.99" }], [{ ...item, macAddress: second }]]) assert.ok(!sameBindings([item], other));
   });
   it("preserves spaces in labels of other reservations and stops an edit if the previous address changed", () => {
     const spaced = list(row.replace("Reader &amp; tablet", " Reader "));

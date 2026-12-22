@@ -230,6 +230,29 @@ describe("LAN panels", () => {
     }
   });
 
+  it("offers domain filtering where the list is refused but the menu names its options: the H168-383 with that filter off", async () => {
+    const device = new DeviceAccess();
+    device.see("B535-232", null);
+    const menuOf = (entry: string) => `<config><advanceset><security><lanipfilter>lanipfilter</lanipfilter>${entry}</security></advanceset></config>`;
+    const see = async (features: string, list: boolean, menu = menuOf("<urlfilter>urlfilter</urlfilter>")) => {
+      const answers = { ...B535, ...LAN_ANSWERS, "/api/system/HostInfo": "[]", "/api/security/feature-switch": `<response>${features}</response>`, ...(menu ? { "/config/global/config.xml": menu } : {}) };
+      const session = fakeSession(list ? answers : without(answers, "/api/security/url-filter"));
+      device.noteProbe(await probeDevice(session, { nowIso: NOW, origin: "startup" }));
+      return [device.writeState("domainFilter"), device.lanSections.includes("domainFilter")];
+    };
+    const options = "<url_whitelist_display>1</url_whitelist_display><url_devmac_enable>1</url_devmac_enable>";
+    assert.deepEqual(await see(options, false), ["enabled", true]);
+    assert.deepEqual(await see("<ipv6_enable>1</ipv6_enable>", true), ["enabled", true], "the list itself is enough");
+    assert.deepEqual(await see("<ipv6_enable>1</ipv6_enable>", false), ["unsupported", false]);
+    // The options count only beside a menu that shows the page: a router without the filter may name them as 0
+    const zero = options.replaceAll(">1<", ">0<");
+    const cut = menuOf("<urlfilter>1</urlfilter>" + "<lanipfilter>1</lanipfilter>".repeat(401));
+    for (const menu of ["", "<config><other/></config>", menuOf(""), menuOf("<urlfilter>0</urlfilter>"), cut]) {
+      for (const features of [options, zero]) assert.deepEqual(await see(features, false, menu), ["unsupported", false], menu.slice(0, 120));
+    }
+    assert.deepEqual(await see(zero, true, ""), ["enabled", true], "an older layout still goes by the list itself");
+  });
+
   it("honours a recognised security menu even if an endpoint answers for a hidden feature", async () => {
     const device = new DeviceAccess();
     device.see("B535-232", null);

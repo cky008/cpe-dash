@@ -4,7 +4,7 @@ import { type AccessRequestContext, accessGuardFromHosts, canonicalAddress, onli
 import { completeAccessGuard, normalizeMac } from "../../access-plan.ts";
 import { CpeControlValidationError } from "../../control-error.ts";
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
-import { type DhcpSettings, type LanResult, type LanSection, type LanSettings, type ReservationChange, planReservation, sameReservations } from "../../lan-settings.ts";
+import { type DhcpSettings, type LanResult, type LanSection, type LanSettings, type ReservationChange, planReservation, sameBindings } from "../../lan-settings.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { ROUTER_LOG, parseRouterLog, UPNP_MAPPINGS, parseUpnpMappings, DHCP_POOL, RESERVATIONS, buildReservations, parseDhcpPool, parseReservations } from "../../protocols/hilink/lan-settings.ts";
 import { parseHostInfoJson } from "../../protocols/hilink/parsers.ts";
@@ -95,6 +95,9 @@ export async function applyReservation(session: EphemeralCpeSession, check: Writ
   }
   const next = planReservation(before.reservations, before.pool, change, hosts);
   if (!next) return { settings: before, changed: false, verified: true };
-  return replaceTable(session, check, RESERVATIONS, buildReservations(next), parseReservations,
-    actual => sameReservations(next, actual), reservations => versionedLan(session, scope, { section: "dhcp", pool: before.pool, reservations }));
+  const result = await replaceTable(session, check, RESERVATIONS, buildReservations(next), parseReservations,
+    actual => sameBindings(next, actual), reservations => versionedLan(session, scope, { section: "dhcp", pool: before.pool, reservations }));
+  const saved = result.verified && result.settings?.section === "dhcp"
+    ? result.settings.reservations?.find(row => row.macAddress === change.macAddress) : undefined;
+  return change.action === "reserve" && change.name && saved && saved.name !== change.name ? { ...result, nameReplaced: true } : result;
 }

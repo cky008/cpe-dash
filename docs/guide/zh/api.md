@@ -179,11 +179,11 @@ curl -X POST \
 | `POST` | `/api/control/firewall-device-access` | 管理设备上网 | 断外网时加入禁止名单或移出允许名单，恢复时反向操作 | `{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}` |
 | `POST` | `/api/control/firewall-mac-filter` | 管理设备上网 | 增删防火墙 MAC 名单条目，或用整份新名单切换允许、禁止模式 | `{"remove":["02:00:5E:10:00:01"],"confirm":true}` |
 | `POST` | `/api/control/time-rule` | 管理设备上网 | 新建或修改单设备上网时段，按 ID 删除整条时段会影响全部成员 | `{"action":"delete","id":"1","confirm":true}` |
-| `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，sipAlg 返回开关、端口和冲突，upnpMappings 只看设备申请的端口，routerLog 按需读取日志。settings 为 null 表示没读到，不等于没有条目 | `{"section":"dhcp"}` |
+| `POST` | `/api/lan-settings/refresh` | 任何令牌 | 按需读取局域网和安全设置，dhcp 返回地址池和固定 IP，ipFilter 和 domainFilter 分别返回 IP 或域名规则和版本，portForward 返回端口转发和限制，sipAlg 返回开关、端口和冲突，upnpMappings 只看设备申请的端口，routerLog 按需读取日志。settings 为 null 表示没读到，不等于没有条目。hidden 为 true 表示路由器在过滤关着时不给看名单，不等于名单是空的 | `{"section":"dhcp"}` |
 | `POST` | `/api/control/ip-filter` | 管理设备上网 | 替换并选用一份 IP 过滤表。先读 ipFilter，保留原有规则，固定设备地址。过滤开关打开时，启用的行保存后就生效 | `{"revision":"<ipFilter.revision>","mode":"deny","rules":[{"enabled":true,"protocol":"tcp","lan":"192.0.2.21","wanPorts":"443"}],"confirm":true}` |
 | `POST` | `/api/control/domain-filter` | 管理设备上网 | 替换并选用一份域名过滤表。先读 domainFilter，保留原有条目及其适用设备。过滤开关打开时，启用的行保存后就生效 | `{"revision":"<domainFilter.revision>","mode":"deny","rules":[{"enabled":true,"domain":"media.example.org","macAddresses":["02:00:5E:10:00:03"]}],"confirm":true}` |
 | `POST` | `/api/control/device-nickname` | 管理设备上网 | 用设备列表里的 nickname.revision 设昵称、恢复原名、移除烽燧昵称或解决昵称冲突。nickname.reason 说明为什么只能存在烽燧里 | `{"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","nickname":"Desk","confirm":true}` |
-| `POST` | `/api/control/dhcp-reservation` | 管理设备上网 | 为一台设备固定 IPv4 地址或解除 DHCP 绑定。verified 只表示绑定表已核对，设备续租或重连后才可能换地址 | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |
+| `POST` | `/api/control/dhcp-reservation` | 管理设备上网 | 为一台设备固定 IPv4 地址或解除 DHCP 绑定。verified 只表示绑定表已核对，设备续租或重连后才可能换地址。nameReplaced 表示地址已经固定，但路由器没有采用给的名字 | `{"action":"reserve","macAddress":"02:00:5E:10:00:02","ipAddress":"192.0.2.21","confirm":true}` |
 
 ### 短信
 

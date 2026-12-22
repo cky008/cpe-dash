@@ -174,6 +174,7 @@ function hostChoice(ctx: AppContext, fill: (ip: string, mac: string, label: stri
 export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
   const { ctx } = panel;
   const { t } = ctx;
+  if (state.hidden) return muted(t("lan.ipHidden"));
   const { label: device } = ruleDevices(ctx);
   const protocols = { both: "TCP/UDP", icmp: "ICMP", tcp: "TCP", udp: "UDP" };
   const format = (ip: string, ports: string) => (ip ? ctx.privacy.isMasked("topology") ? "••••" : ip : t("lan.any")) + (ports ? " · " + ports : "");
@@ -216,6 +217,7 @@ export function ipPanel(panel: LanPanel, state: IpRules): HTMLElement {
 export function domainPanel(panel: LanPanel, state: DomainRules): HTMLElement {
   const { ctx } = panel;
   const { t } = ctx;
+  if (state.hidden) return muted(t("lan.domainHidden"));
   const masked = ctx.privacy.isMasked("topology");
   const { devices, label } = ruleDevices(ctx);
   return editor(panel, panel.drafts.domain, {

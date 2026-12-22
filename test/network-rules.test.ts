@@ -52,6 +52,37 @@ describe("IP access lists", () => {
     assert.equal(parseIpRules(xml([rule, rule]), "deny"), null);
   });
 
+  it("sends 1 to 65535 for blank ports, and reads that range, typed or sent back, as blank", () => {
+    const blank = { enabled: true, protocol: "tcp", lan: "192.0.2.21", wan: "198.51.100.10", lanPorts: "", wanPorts: "", macAddress: "" };
+    const every = (side: string) => `<LanIPFilter${side}StartPort>1</LanIPFilter${side}StartPort><LanIPFilter${side}EndPort>65535</LanIPFilter${side}EndPort>`;
+    // ICMP, a blank WAN side and IPv6 go by the same rule; nobody has sent those to a real router yet
+    for (const row of [blank, { ...blank, protocol: "icmp" }, { ...blank, protocol: "both", lan: "2001:db8::21", wan: "" }]) {
+      const read = readIpRule(row);
+      const raw = xml([read]);
+      assert.ok(raw.includes(every("Lan")) && raw.includes(every("Wan")), raw);
+      assert.deepEqual(parseIpRules(raw, "deny")?.rules, [read]);
+      assert.deepEqual(readIpRule({ ...row, lanPorts: "1-65535", wanPorts: "1-65535" }), read, "one spelling");
+    }
+    const mixed = readIpRule({ ...blank, wanPorts: "443" });
+    assert.ok(xml([mixed]).includes(every("Lan")) && xml([mixed]).includes("<LanIPFilterWanEndPort>443<"));
+    assert.throws(() => change([blank, { ...blank, lanPorts: "1-65535" }]), /duplicate/i);
+    // 0 and 0 still read as every port, a narrower range does not
+    assert.deepEqual(parseIpRules(xml([mixed]).replace(every("Lan"), every("Lan").replace(">1<", ">0<").replace(">65535<", ">0<")), "deny")?.rules, [mixed]);
+    assert.equal(parseIpRules(xml([mixed]).replace(">65535<", ">65534<"), "deny")?.rules[0]?.lanPorts, "1-65534");
+    // A port forward names its ports: the same range stays a range there
+    assert.equal(readForward({ name: "Lab", enabled: false, protocol: "tcp", lan: "192.0.2.21", lanPorts: "1-65535", wanPorts: "1-65535" }).lanPorts, "1-65535");
+  });
+
+  it("reads the row a real H168-383 sent back for a chosen device: no end address or prefix, a number, and every port", () => {
+    const fields = { Protocol: 6, Status: 0, LanStartAddress: "192.0.2.21", LanStartPort: 1, LanEndPort: 65535, WanStartAddress: "198.51.100.10",
+      WanStartPort: 443, WanEndPort: 443, SrcStartIPMask: 0, DestStartIPMask: 0, Policy: 1, Flag: 0 };
+    const row = Object.entries(fields).map(([key, value]) => `<LanIPFilter${key}>${value}</LanIPFilter${key}>`).join("") +
+      `<ID>1</ID><LanIPFilterLanMacAddress>${macAddress}</LanIPFilterLanMacAddress>`;
+    assert.deepEqual(parseIpRules(`<response><IPFilters><IPFilter>${row}</IPFilter></IPFilters></response>`, "deny"), { mode: "deny", rules: [
+      { enabled: false, protocol: "tcp", lan: "192.0.2.21", wan: "198.51.100.10", lanPorts: "", wanPorts: "443", macAddress },
+    ] });
+  });
+
   it("reads strictly typed input, rejects reversed addresses, malformed prefixes, mixed families, wildcards and ambiguous ports", () => {
     for (const patch of [{ lan: "" }, { lan: "0.0.0.0" }, { lan: "10.0.1.1/24" }, { lan: "192.*.2.*" }, { lan: "192.0.2.7-192.0.2.4" },
       { lan: "::/0" }, { lan: "fe80::1" }, { lan: "2001:db8::m/64" }, { lan: "2001:db8::/129" }, { wan: "2001:db8::1" },
@@ -138,6 +169,47 @@ describe("domain access lists", () => {
       assert.equal(parseDomainRules(bad, "deny", true), null);
     }
     assert.equal(parseDomainRules(xml, "deny", false), null);
+  });
+
+  it("reads past the number the router gives each row, on either list, and never sends it", () => {
+    const number = (xml: string, id = "<ID>1</ID>") => xml.replace("<value>", id + "<value>");
+    assert.deepEqual(parseDomainRules(number(reply()), "deny", true), { mode: "deny", rules: [row] });
+    assert.deepEqual(parseDomainRules(number(reply([row], true, true)), "allow", true), { mode: "allow", rules: [row] });
+    // The order a real H168-383 used
+    const real = `<response><urlfilters><urlfilter><devicemacs><devicemac>${macAddress}</devicemac></devicemacs><status>0</status><ID>1</ID><value>${row.domain}</value></urlfilter></urlfilters></response>`;
+    assert.deepEqual(parseDomainRules(real, "deny", true)?.rules, [{ ...row, enabled: false }]);
+    for (const id of ["<ID><x/></ID>", "<ID>1</ID><ID>2</ID>", "<id>1</id>"]) assert.equal(parseDomainRules(number(reply(), id), "deny", true), null, id);
+    assert.doesNotMatch(reply(), /<ID>/);
+  });
+
+  it("reads a rule as covering every device only when it lists none: an empty device field, or no field at all", () => {
+    const all = { ...row, macAddresses: [] };
+    const real = `<response><urlfilters><urlfilter><status>0</status><ID>1</ID><value>${row.domain}</value></urlfilter></urlfilters></response>`;
+    assert.deepEqual(parseDomainRules(real, "deny", true), { mode: "deny", rules: [{ ...all, enabled: false }] }, "as a real H168-383 keeps it");
+    assert.deepEqual(buildDomainRules([all], true), { urlfilters: { urlfilter: [{ value: row.domain, status: "1" }] } }, "sent as its own page sends it");
+    const empty = reply([all]);
+    for (const field of ["", "<devicemacs></devicemacs>", "<devicemacs/>"]) {
+      const text = empty.replace("</urlfilter>", field + "</urlfilter>");
+      assert.deepEqual(parseDomainRules(text, "deny", true)?.rules, [all]);
+    }
+  });
+
+  it("reads the mode before or after the rows: the real router's order changes from read to read", () => {
+    const mode = "<currentmode>1</currentmode>";
+    for (const [table, parse] of [
+      [reply([row], true, true), (text: string) => parseDomainRules(text, "allow", true)],
+      [xml([rule], true), (text: string) => parseIpRules(text, "allow")],
+    ] as const) {
+      const moved = table.replace(mode, "").replace("</response>", mode + "</response>");
+      assert.notEqual(moved, table);
+      assert.ok(parse(table)?.rules.length === 1 && parse(table)?.mode === "allow");
+      assert.deepEqual(parse(moved), parse(table));
+    }
+  });
+
+  it("keeps a hidden list marked on masked copies", () => {
+    const view = lanForOutput({ ...before, active: false, allow: null, hidden: true }, true);
+    assert.ok(view?.section === "domainFilter" && view.hidden === true && view.allow === null);
   });
 
   it("applies separate firmware settings per list and checks device counts, protected devices and stale revisions", () => {

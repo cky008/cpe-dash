@@ -130,6 +130,8 @@ export const SECURITY_MENU = ["macfilter", "lanipfilter", "virtualserver", "sipa
 export interface ProbeAnswer {
   path: string;
   tags?: ReadonlyArray<string>;
+  /** In a sign's `any`: counts only where the security menu was read whole and shows the sign's own entry. */
+  needsMenu?: true;
 }
 
 /**
@@ -153,6 +155,15 @@ const LOCK_FREQ = "/api/net/lock-freq";
 const NET_MODE_SETTINGS: ProbeAnswer = { path: "/api/net/net-mode", tags: ["NetworkMode", "NetworkBand", "LTEBand"] };
 /** `net/net-mode` or `net/net-mode-list`: the router has the `net` module (`net/reconnect`, `net/register` and `net/plmn-list` are in it). */
 const NET_MODULE: ReadonlyArray<ProbeAnswer> = [{ path: "/api/net/net-mode" }, { path: "/api/net/net-mode-list" }];
+
+/**
+ * The domain list, or its options where the security menu shows its page: the H168-383 answers `100002`
+ * for the list while its switch is off. The options alone prove nothing, another model may name them as 0. Not `firewall-switch`: identifying that model does not read it.
+ */
+const DOMAIN_FILTER: ReadonlyArray<ProbeAnswer> = [
+  { path: "/api/security/url-filter" },
+  { path: "/api/security/feature-switch", tags: ["url_whitelist_display", "url_devmac_enable"], needsMenu: true },
+];
 
 /**
  * A form of a family's interface some of its routers speak, with fewer of the family's features on
@@ -192,7 +203,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     lan: {
       dhcp: { any: [{ path: "/api/dhcp/settings" }, { path: "/api/dhcp/static-addr-info" }] },
       ipFilter: { menu: "lanipfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }] },
-      domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }] },
+      domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }], any: DOMAIN_FILTER },
       portForward: { menu: "virtualserver", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }] },
       upnpMappings: { menu: "upnp", enabledSwitch: { path: "/api/security/feature-switch", tag: "upnp_portmapping_display" }, all: [{ path: "/api/security/upnp", tags: ["UpnpStatus"] }] },
       sipAlg: { menu: "sipalgsettings", all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
@@ -217,7 +228,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
       deviceNickname: { all: [{ path: "/api/system/HostInfo", tags: ["@nickname"] }] },
       dhcpReservation: { all: [{ path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask", "DhcpStatus"] }, { path: "/api/dhcp/static-addr-info" }, { path: "/api/system/HostInfo" }] },
       ipFilter: { menu: "lanipfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/lan-ip-filter" }, { path: "/api/system/HostInfo" }] },
-      domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/url-filter" }, { path: "/api/system/HostInfo" }] },
+      domainFilter: { menu: "urlfilter", all: [{ path: "/api/security/feature-switch" }, { path: "/api/system/HostInfo" }], any: DOMAIN_FILTER },
       portForward: { menu: "virtualserver", all: [{ path: "/api/security/feature-switch" }, { path: "/api/security/virtual-servers" }, { path: "/api/dhcp/settings", tags: ["DhcpIPAddress", "DhcpLanNetmask"] }] },
       sipAlg: { menu: "sipalgsettings", all: [{ path: "/api/security/sip", tags: ["SipStatus", "SipPort"] }] },
       firewallMacFilter: { menu: "macfilter", enabledSwitch: { path: "/api/global/module-switch", tag: "fw_macfilter_enabled" }, all: [{ path: "/api/system/HostInfo" }] },

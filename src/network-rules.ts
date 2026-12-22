@@ -15,6 +15,12 @@ export interface FilterTables<T> {
   switches?: { main: boolean | null; filter: boolean | null };
   deny: T[];
   allow: T[] | null;
+  /**
+   * The router does not show its lists while the firewall or this filter is off. `mode`, `deny` and
+   * `allow` then say nothing about what it has stored (`deny` is empty and `allow` null), and nothing
+   * can be saved until the filter is on.
+   */
+  hidden?: true;
   revision: string;
   limit: number;
 }
@@ -84,6 +90,14 @@ export function readPorts(s: string): string {
   return start === end ? start! : s;
 }
 
+/** Every port, as the router stores it. An IP rule keeps it blank: "any port" has one spelling to compare. */
+export const ALL_PORTS = "1-65535";
+
+function readIpPorts(value: string): string {
+  const ports = readPorts(value);
+  return ports === ALL_PORTS ? "" : ports;
+}
+
 /** URL provides one spelling for equivalent literals, including in the offline demo. */
 /** Addresses eligible for the device selector in IP and forwarding rules. */
 export function ruleAddresses(ipv4: string, ipv6: readonly string[]): string[] {
@@ -121,8 +135,8 @@ export function readIpRule(row: Fields): IpRule {
   const protocol = oneOf(row, "protocol", IP_PROTOCOLS);
   const lan = address(value("lan"));
   const wan = address(value("wan"));
-  const lanPorts = readPorts(value("lanPorts"));
-  const wanPorts = readPorts(value("wanPorts"));
+  const lanPorts = readIpPorts(value("lanPorts"));
+  const wanPorts = readIpPorts(value("wanPorts"));
   const macAddress = value("macAddress") ? normalizeMac(value("macAddress")) : "";
   if (!lan && !wan) invalidRule("Specify a LAN or WAN address");
   if (lan && wan && lan.includes(":") !== wan.includes(":")) invalidRule("Use the same IP version on both sides");
@@ -192,7 +206,6 @@ export function checkIpAccess(before: IpRules, change: IpChange, protectedHosts:
         (!before.ipv6 && (r.lan || r.wan).includes(":"))) invalidRule("This router does not offer that IP filter option");
   }
   if (!protectedHosts.length) invalidRule("Cannot identify the protected host");
-  const allPorts = (s: string) => !s || s === "1-65535";
   for (const h of protectedHosts) {
     const ips = [h.ipv4Address].filter(ip => isIpv4(ip) && ip !== "0.0.0.0");
     for (const addr of h.ipv6Addresses) {
@@ -202,7 +215,7 @@ export function checkIpAccess(before: IpRules, change: IpChange, protectedHosts:
     const unsafe = mode === "deny"
       ? rules.some(r => r.enabled && ((!!h.macAddress && r.macAddress === h.macAddress) || ips.some(ip => covers(r, ip))))
       : ips.some(ip => !rules.some(r => r.enabled && (!r.macAddress || r.macAddress === h.macAddress) && covers(r, ip) &&
-          r.protocol === "both" && !r.wan && allPorts(r.wanPorts) && allPorts(r.lanPorts)));
+          r.protocol === "both" && !r.wan && !r.wanPorts && !r.lanPorts));
     if (!ips.length || unsafe) invalidRule("Keep full access for every protected device");
   }
 }
