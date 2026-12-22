@@ -37,6 +37,7 @@
     "build:demo": "node --experimental-strip-types scripts/build-web.ts --demo",
     "demo": "node --experimental-strip-types scripts/demo-server.ts",
     "screenshots": "node --experimental-strip-types scripts/screenshots.ts",
+    "screenshots:tour": "npm run build:demo && node --experimental-strip-types scripts/tour-screenshots.ts",
     "brand:trace": "node --experimental-strip-types scripts/trace-logo.ts",
     "brand:icon": "node --experimental-strip-types scripts/brand-icon.ts",
     "test": "node --experimental-strip-types --test test/*.test.ts",

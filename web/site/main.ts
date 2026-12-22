@@ -5,6 +5,7 @@
  * network beyond the site's own search index, no storage beyond the chosen theme.
  */
 
+import { startTour } from "./tour.ts";
 import { THEME_KEY, applySiteTheme, resolveSiteTheme, storedSiteTheme } from "./theme.ts";
 
 interface SearchEntry {
@@ -101,7 +102,7 @@ menuToggle?.addEventListener("click", () => {
   for (const a of menuBody.querySelectorAll<HTMLAnchorElement>(".docs-drawer-toc a")) {
     a.removeAttribute("aria-current");
     const heading = document.getElementById(decodeURIComponent(a.hash.slice(1)));
-    if (heading && heading.getBoundingClientRect().top <= 120) here = a;
+    if (heading && !heading.hidden && (heading.closest(".tour-reader") || heading.getBoundingClientRect().top <= 120)) here = a;
   }
   here?.setAttribute("aria-current", "true");
   drawer.showModal();
@@ -121,7 +122,9 @@ window.matchMedia("(min-width: 1024px)").addEventListener("change", (event) => {
 
 // ---------- On this page ----------
 const tocLinks = [...document.querySelectorAll<HTMLAnchorElement>("[data-toc] a")];
-if (tocLinks.length > 0 && "IntersectionObserver" in window) {
+const tour = document.querySelector<HTMLElement>("[data-tour]");
+if (tour) startTour(tour);
+if (!tour?.classList.contains("tour-reader") && tocLinks.length > 0 && "IntersectionObserver" in window) {
   const byId = new Map(tocLinks.map((a) => [decodeURIComponent(a.hash.slice(1)), a]));
   const observer = new IntersectionObserver(
     (entries) => {

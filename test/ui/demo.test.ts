@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import http from "node:http";
+import type http from "node:http";
+import { serveDemoAssets } from "../../scripts/demo-assets.ts";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
@@ -15,9 +16,6 @@ import { setup, step, teardown } from "./hooks.ts";
  */
 
 const ROOT = path.resolve(import.meta.dirname, "..", "..");
-const DEMO = path.join(ROOT, "dist", "demo");
-const TYPES: Readonly<Record<string, string>> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".txt": "text/plain" };
-
 /** A call to the page's own back end (what the console's `fetch` reaches), answered as JSON. */
 function api(method: "GET" | "POST", route: string, body?: unknown): string {
   const init = method === "POST" ? `{ method: "POST", body: ${JSON.stringify(JSON.stringify(body ?? {}))} }` : "{}";
@@ -37,18 +35,7 @@ describe("the live demo in a browser", () => {
   setup(async () => {
     const build = spawnSync(process.execPath, ["--experimental-strip-types", path.join(ROOT, "scripts", "build-web.ts"), "--demo"], { cwd: ROOT, encoding: "utf8", timeout: 180_000 });
     assert.equal(build.status, 0, `the demo build failed:\n${build.stdout}\n${build.stderr}`);
-    server = http.createServer((req, res) => {
-      const pathname = decodeURIComponent(new URL(req.url ?? "/", "http://demo.invalid").pathname);
-      const file = path.join(DEMO, pathname === "/" ? "index.html" : pathname);
-      if (!file.startsWith(DEMO) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
-        res.writeHead(404);
-        res.end();
-        return;
-      }
-      res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] ?? "application/octet-stream" });
-      res.end(fs.readFileSync(file));
-    });
-    await step("the demo's static server", () => new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve)));
+    server = await step("the demo's static server", serveDemoAssets);
     const address = server.address();
     base = `http://127.0.0.1:${typeof address === "object" && address ? address.port : 0}`;
     chrome = await step("headless Chrome", () => launchChrome());

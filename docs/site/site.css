@@ -711,6 +711,215 @@ html:has(.docs-drawer[open]) {
   text-align: center;
   margin-top: 0.5rem;
 }
+/* The illustrated tour remains an ordinary article without scripting. */
+/* Keep the first device visible below the standard pre-release note. */
+.docs-grid:has([data-tour]) { padding-top: 1.5rem; }
+.article:has([data-tour]) > p:first-child { margin: 0 0 0.4rem; }
+.article:has([data-tour]) > .description {
+  margin: 0.6rem 0 0;
+  font-size: 1rem;
+}
+.article:has([data-tour]) > [data-unreleased] {
+  margin: 1rem 0;
+  padding: 0.62rem 0.9rem;
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+.article:has([data-tour]) > [data-unreleased] p { display: inline; }
+.article:has([data-tour]) > [data-unreleased] .callout-title { margin-right: 0.55rem; }
+.article [data-tour]:not(.tour-reader) figure img {
+  width: min(100%, 20rem);
+  margin-inline: auto;
+}
+.tour-reader {
+  display: grid;
+  grid-template-areas: "bar" "meter" "chapter" "title" "explain" "nav" "shot";
+  grid-template-columns: minmax(0, 1fr);
+  margin-top: 1rem;
+  padding: clamp(1rem, 3vw, 2rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 1.55rem;
+  box-shadow: var(--shadow);
+}
+.tour-bar,
+.tour-controls,
+.tour-bar label {
+  display: flex;
+  align-items: center;
+}
+.tour-bar {
+  grid-area: bar;
+  gap: 0.8rem;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.tour-count {
+  color: var(--brand);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
+}
+.tour-bar label {
+  position: relative;
+  min-height: 2.75rem;
+  margin-left: auto;
+  font-weight: 600;
+  color: var(--link);
+}
+.tour-bar label::after {
+  content: "";
+  width: 0.46rem;
+  height: 0.46rem;
+  margin: -0.22rem 0.2rem 0 0.55rem;
+  border: solid currentColor;
+  border-width: 0 0.12rem 0.12rem 0;
+  transform: rotate(45deg);
+}
+.tour-bar select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  cursor: pointer;
+  font-size: 1rem;
+}
+.tour-bar label:focus-within {
+  outline: 2px solid var(--link);
+  outline-offset: 0.2rem;
+  border-radius: 0.3rem;
+}
+.tour-reader progress {
+  grid-area: meter;
+  appearance: none;
+  border: 0;
+  width: 100%;
+  height: 0.25rem;
+  border-radius: 1rem;
+  margin: 0.35rem 0 1.55rem;
+  overflow: hidden;
+  color: var(--brand);
+  background: var(--line);
+}
+.tour-reader progress::-webkit-progress-bar { background: transparent; }
+.tour-reader progress::-webkit-progress-value { background: var(--brand); }
+.tour-reader progress::-moz-progress-bar { background: var(--brand); }
+.article .tour-reader h2 {
+  grid-area: chapter;
+  margin: 0;
+  padding: 0;
+  color: var(--brand);
+  font-size: 0.88rem;
+  letter-spacing: 0.025em;
+  font-weight: 600;
+}
+.article .tour-reader h3 {
+  grid-area: title;
+  margin: 0.7rem 0 0;
+  font-size: clamp(1.38rem, 2.5vw, 1.8rem);
+  line-height: 1.28;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+}
+.tour-reader .anchor { display: none; }
+.article .tour-reader > p {
+  grid-area: explain;
+  margin: 0.85rem 0 0;
+  line-height: 1.76;
+  font-size: 1rem;
+}
+.tour-controls {
+  grid-area: nav;
+  margin: 1.4rem 0 1.6rem;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.tour-controls button,
+.tour-reader [data-close] {
+  border-radius: 99rem;
+  background: var(--brand);
+  color: var(--brand-ink);
+  padding: 0.6rem 1.1rem;
+  min-height: 2.75rem;
+  font-size: 0.94rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tour-controls [data-prev] {
+  color: var(--brand);
+  background: var(--bg-soft);
+  border: 1px solid var(--line);
+}
+.tour-controls button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tour-controls button:enabled:hover,
+.tour-reader [data-close]:hover { text-decoration: underline; }
+.article .tour-reader figure {
+  grid-area: shot;
+  text-align: center;
+  align-self: start;
+  justify-self: center;
+  width: min(100%, 18.3rem);
+  margin: 0;
+}
+.tour-reader [data-zoom] {
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+  border-radius: 14px;
+}
+.tour-reader [data-zoom] img { width: 100%; }
+.article .tour-reader figcaption {
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+.tour-reader dialog {
+  margin: auto;
+  width: min(calc(100% - 1rem), 37rem);
+  max-width: none;
+  max-height: 94dvh;
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  color: var(--ink);
+  background: var(--surface);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.tour-reader dialog::backdrop { background: rgb(0 0 0 / 0.66); }
+.tour-reader [data-close] {
+  position: sticky;
+  top: 0.5rem;
+  display: block;
+  margin: 0.5rem 0.5rem 0.5rem auto;
+  box-shadow: var(--shadow);
+}
+.tour-reader dialog img { width: 100%; }
+body:has(.tour-reader dialog[open]) { overflow: hidden; }
+
+@media (min-width: 700px) {
+  .tour-reader {
+    grid-template-columns: minmax(0, 1fr) min(42%, 15.5rem);
+    grid-template-rows: auto auto 1fr auto auto auto 1fr;
+    grid-template-areas:
+      "bar bar"
+      "meter meter"
+      ". shot"
+      "chapter shot"
+      "title shot"
+      "explain shot"
+      "nav shot";
+    column-gap: clamp(1.3rem, 3vw, 2rem);
+  }
+  .tour-controls { align-self: start; margin-bottom: 0; }
+}
+@media print {
+  .tour-reader { display: block; padding: 0; border: 0; box-shadow: none; }
+  .tour-reader > :is(h2,h3,p,figure)[hidden] { display: block !important; }
+  .article .tour-reader figure { margin: 1rem auto 2rem; }
+  .tour-controls, .tour-bar, .tour-reader progress { display: none; }
+}
 /* Inline diagrams (docs/diagrams/): their classes take the page's colours, so they follow the toggle */
 .article figure.diagram svg {
   display: block;

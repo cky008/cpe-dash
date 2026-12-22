@@ -561,7 +561,8 @@ ${searchDialog}${menu ? menuDialog : ""}
       const nav = sections
         .map((s) => `<h2>${e(s.name)}</h2>${s.pages.map((p) => `<a href="${r}${info.prefix}docs/${p.slug}/"${p.slug === page.slug ? ' aria-current="page"' : ""}>${e(p.title)}</a>`).join("")}`)
         .join("");
-      const toc = page.headings.filter((h) => h.level <= 3);
+      const tour = page.slug === "tour";
+      const toc = page.headings.filter((h) => h.level <= (tour ? 2 : 3));
       const prev = rendered[i - 1];
       const next = rendered[i + 1];
       const pager = `<nav class="pager mt-16 grid gap-4 sm:grid-cols-2" aria-label="${UI[info.locale].previous} / ${UI[info.locale].next}">${prev ? `<a href="../${prev.slug}/"><span class="faint text-sm">← ${ui.previous}</span><span class="block font-semibold mt-1">${e(prev.title)}</span></a>` : "<span></span>"}${next ? `<a class="sm:text-right" href="../${next.slug}/"><span class="faint text-sm">${ui.next} →</span><span class="block font-semibold mt-1">${e(next.title)}</span></a>` : ""}</nav>`;
@@ -573,7 +574,7 @@ ${searchDialog}${menu ? menuDialog : ""}
     <h1 class="mt-2">${e(page.title)}</h1>
     <p class="description">${e(page.description)}</p>
     ${unreleased ? `<div class="callout callout-note" role="note" data-unreleased><p class="callout-title">${ui.unreleasedTitle}</p><p>${e(ui.unreleased.replace("{version}", `v${version}`))} <a href="${REPO_URL}/releases/tag/v${e(version)}" rel="noopener" target="_blank">v${e(version)}</a>.</p></div>` : ""}
-    ${page.html}
+    ${tour ? `<div data-tour>${page.html}</div>` : page.html}
     ${pager}
     <p class="faint text-sm mt-10"><a class="hover:underline" href="${REPO_URL}/edit/main/${page.file}" rel="noopener" target="_blank">${ui.edit}</a></p>
   </article>

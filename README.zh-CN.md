@@ -94,7 +94,7 @@ until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 
 完整文档在[文档站](https://fengsui.iocky.com/)上，支持搜索：
 
-- **开始使用**：[烽燧是什么](https://fengsui.iocky.com/docs/overview/) · [支持的设备](https://fengsui.iocky.com/docs/supported-devices/) · [快速开始](https://fengsui.iocky.com/docs/quick-start/) · [安装与升级](https://fengsui.iocky.com/docs/install/)
+- **开始使用**：[烽燧是什么](https://fengsui.iocky.com/docs/overview/) · [支持的设备](https://fengsui.iocky.com/docs/supported-devices/) · [快速开始](https://fengsui.iocky.com/docs/quick-start/) · [图解导览](https://fengsui.iocky.com/docs/tour/) · [安装与升级](https://fengsui.iocky.com/docs/install/)
 - **使用烽燧**：[控制台](https://fengsui.iocky.com/docs/dashboard/) · [锁频与锁小区](https://fengsui.iocky.com/docs/locking/) · [路由器开关](https://fengsui.iocky.com/docs/router-switches/) · [短信](https://fengsui.iocky.com/docs/sms/) · [设备与上网管理](https://fengsui.iocky.com/docs/devices/) · [告警与通知](https://fengsui.iocky.com/docs/notifications/) · [AI 智能体（MCP）](https://fengsui.iocky.com/docs/agents/)
 - **看懂数据**：[看懂信号](https://fengsui.iocky.com/docs/signal/) · [频段、载波与小区](https://fengsui.iocky.com/docs/bands-and-cells/)
 - **管理**：[Docker Compose 配置](https://fengsui.iocky.com/docs/docker-compose/) · [配置参考](https://fengsui.iocky.com/docs/configuration/) · [API 参考](https://fengsui.iocky.com/docs/api/) · [安全与隐私](https://fengsui.iocky.com/docs/security/) · [备份与恢复](https://fengsui.iocky.com/docs/backup/) · [其他型号与品牌](https://fengsui.iocky.com/docs/other-routers/) · [架构与协议](https://fengsui.iocky.com/docs/architecture/)

@@ -75,6 +75,7 @@ Open `http://<this machine IP>:18384` in your browser:
 
 ## Next steps
 
+- Take the [guided tour](tour.md) to name devices, explore hourly traffic and read your annual report.
 - To receive SMS messages and alerts on your phone or Telegram: see [Alerts and notifications](notifications.md).
 - To lock bands or cells: read [Band and cell locking](locking.md) first to learn how to avoid losing your connection.
 - To access the console remotely: read [Security and privacy](security.md) first. Do not map the port directly to the public internet.

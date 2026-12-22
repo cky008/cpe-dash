@@ -75,6 +75,7 @@ until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 
 ## 接下来
 
+- 跟着[图解导览](tour.md)给设备改名，查看分时流量和年度报告。
 - 想在手机或 Telegram 上收短信和告警：看[告警与通知](notifications.md)。
 - 想锁定频段或小区：先读[锁频与锁小区](locking.md)，里面讲了怎样避免断网。
 - 准备在外面访问控制台：先读[安全与隐私](security.md)。不要把端口直接映射到公网。

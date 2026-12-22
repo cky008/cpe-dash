@@ -57,6 +57,48 @@ describe("documentation site (scripts/build-docs.ts)", () => {
     }
   });
 
+  it("publishes the same step-by-step tour in both languages with local demo images and stable chapter links", () => {
+    const lists: string[][] = [];
+    for (const lang of ["zh", "en"]) {
+      const guide = (topic: string) => fs.readFileSync(path.join(site, lang === "en" ? "en" : "", "docs", topic, "index.html"), "utf8");
+      const tour = guide("tour");
+      const link = lang === "en" ? "../../../en/docs/tour/" : "../../docs/tour/";
+      for (const page of ["quick-start", "dashboard"]) assert.ok(guide(page).includes(`<a href="${link}">`));
+      assert.match(tour, /<div data-tour>/);
+      const body = tour.split("<div data-tour>")[1]?.split("</article>")[0] ?? "";
+      const chapters = [...body.matchAll(/<h2 id="([^"]+)"/g)];
+      const steps = [...body.matchAll(/<h3 id="([^"]+)"/g)];
+      const images = [...body.matchAll(/<img src="[^"]*\/screenshots\/tour-(zh|en)-([\w-]+)\.webp" width="(\d+)" height="(\d+)" alt="([^"]+)" loading="lazy"/g)];
+      assert.ok(chapters.length >= 8 && steps.length >= 36);
+      assert.equal(steps.length, images.length);
+      const ids = [...chapters, ...steps].map(m => m[1]);
+      assert.equal(new Set(ids).size, ids.length);
+      const names = images.map(m => m[2] ?? "");
+      assert.deepEqual(names.slice(0, 3), ["filter", "device", "both"]);
+      assert.deepEqual(names.slice(6, 9), ["internet-allow", "wifi-allow", "allow"]);
+      assert.equal(names[names.indexOf("usage") - 1], "year-link");
+      const intro = body.split(/<figure/)[0]!;
+      assert.ok(intro.includes("HiLink Lab") && intro.includes("?router=security"));
+      assert.ok(intro.includes(lang === "en" ? "Turn on MAC filtering" : "打开 MAC 过滤"));
+      assert.ok(body.includes("H168-383"));
+      assert.ok(body.includes(lang === "en" ? "today’s date" : "当前日期"));
+      assert.ok(body.includes(lang === "en" ? "Year in review · 2026" : "查看 2026 年度报告"));
+      if (lang === "en") {
+        assert.match(body, /\bUsage\b/);
+        assert.match(body, /Signal &amp; WAN/);
+      }
+      assert.equal(new Set(names).size, names.length);
+      lists.push(names);
+      for (const [, locale, , width, height, alt] of images) {
+        assert.equal(locale, lang);
+        assert.ok(Number(width) >= 390 && Number(height) >= 800 && alt && alt.length > 6);
+      }
+      assert.ok(names.includes("nickname") && names.includes("privacy") && names.includes("hours") && names.includes("end"));
+      assert.doesNotMatch(body, /<iframe|<img [^>]*src="https?:/);
+    }
+    assert.deepEqual(lists[0], lists[1]);
+  });
+
   it("opens the docs menu over the text from the header, which stays in view, and nowhere in the page twice", () => {
     for (const [lang, label] of [["zh", "文档目录"], ["en", "Docs menu"]] as const) {
       const prefix = lang === "en" ? ["en"] : [];
