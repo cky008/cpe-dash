@@ -602,7 +602,10 @@ export function completeBandReadback(
   const after = incomplete.get(check) ?? configuredLocks.get(check);
   if (!state.bandReadback && !before && !previous.bandReadback) return;
   const next = state.bandReadback ??= { lteBands: null, nrBands: null, networkMode: null };
-  completeEvidence(next, after, previous, before, target, separate && check.readback === "unknown");
+  // The aggregate verdict can be a mismatch even when another radio
+  // has not reported yet. A later release still applies to that radio.
+  const unresolved = check.readback === "unknown" || (check.readback === "mismatch" && !!next.resetDefaults);
+  completeEvidence(next, after, previous, before, target, separate && unresolved);
   // A manual release may have expanded into a list. A list that was
   // already present on an untouched radio (or did not change at all)
   // needs independent confirmation. Keep its actual selection visible.
@@ -632,7 +635,7 @@ export function completeBandReadback(
   // A shared-reset driver can report the same short factory table
   // throughout one session. Never drop protection for a numeric list
   // until an independent session has confirmed that it opens the group.
-  if (next.resetDefaults && check.readback !== "mismatch") {
+  if (next.resetDefaults && (separate || check.readback !== "mismatch")) {
     // At this point the factory table can be empty, partial or complete.
     // A superset is a candidate only. delayedReleases checks equality on
     // a fresh reading before cancelling any part of the watch.

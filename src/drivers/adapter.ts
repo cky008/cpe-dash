@@ -578,13 +578,15 @@ export class DriverRouterSession implements RouterSession {
     }
     const matched = write.check.readback === "match";
     if (before && (write.check.readback === "mismatch" || (widening && !matched))) {
-      // The first shared reset has no earlier watch to recover. If it
-      // actually narrowed a band, show the reading, not our intent.
-      if (widening && before.resetDefaults && previous.mode === "unlocked" && write.check.readback === "mismatch") {
-        const observed = recordDriverEdit(previous, watched, write.check, ctx.observedRelease);
+      const partial = progress(partialBands(write.check, before, requested), true);
+      // A shared reset can also leave a narrower, unrelated selection.
+      // Compare against only the releases we confirmed. An unexpected
+      // third value belongs to the owner, even during an older watch.
+      if (widening && before.resetDefaults && write.check.readback === "mismatch") {
+        const comparable = partial && pending ? { ...partial.state, updatedAtIso: previous.updatedAtIso } : previous;
+        const observed = recordDriverEdit(comparable, watched, write.check, ctx.observedRelease);
         if (observed) return { state: observed, experimental: true, saved: null, unchanged: true, ...changed };
       }
-      const partial = progress(partialBands(write.check, before, requested), true);
       if (partial) return partial;
       if (ignoredBands(write.check, before, requested)) {
         const observed = edited ?? recordDriverEdit(previous, watched, write.check, ctx.observedRelease);
