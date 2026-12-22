@@ -30,7 +30,6 @@ import {
   type GlobalTelemetrySnapshot,
   type GuardedBands,
   bandsAfterReleases,
-  remainingCells,
   type NeighborScanSnapshot,
   type PersistedLockState,
   type RouterSettingsSnapshot,
@@ -66,7 +65,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { RollbackExpired, delayedReleases, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { type LockProgress, RollbackExpired, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -443,8 +442,21 @@ export class DriverRouterSession implements RouterSession {
     if (target.networkMode !== null) write.requireFeature?.("networkMode");
     const before = await this.#session.lockState().catch((): DriverLockState | null => null);
     let previous = ctx.previousLock();
-    const watched = ctx.guardedCells?.(previous.updatedAtIso);
-    let edited = recordDriverEdit(previous, watched, before, ctx.observedRelease);
+    const reset = confirmFullReset(previous, before, ctx.observedRelease);
+    if (reset === "pending") throw new CpeControlValidationError("Cannot confirm the earlier unlock. Nothing was written.");
+    if (reset) previous = reset;
+    let watched = ctx.guardedCells?.(previous.updatedAtIso);
+    const changed: Pick<BandLockOutcome, "previousChanged" | "clearedCells"> = {};
+    const observeCells = (reading: DriverLockState | WriteCheck | null) => {
+      const resolved = resolveCellReleases(previous, watched, reading, ctx.observedRelease);
+      if (resolved) {
+        previous = resolved.state;
+        watched = resolved.remaining;
+        changed.clearedCells = [...(changed.clearedCells ?? []), ...resolved.cleared];
+      }
+    };
+    observeCells(before);
+    let edited = reset ?? recordDriverEdit(previous, watched, before, ctx.observedRelease);
     const earlier = edited ? undefined : ctx.guardedBands?.(previous.updatedAtIso);
     let releasedBands = earlier ? delayedReleases(previous, before) : {};
     let pending = bandsAfterReleases(earlier, releasedBands);
@@ -456,7 +468,7 @@ export class DriverRouterSession implements RouterSession {
       pending = undefined;
       releasedBands = {};
     }
-    const changed: { previousChanged?: true } = edited ? { previousChanged: true } : {};
+    if (edited) changed.previousChanged = true;
     // The bands a command leaves out are the router's to keep: unread, they would be overwritten with a guess
     // (a list of none is no reading either: written back, it would leave the router no LTE band at all)
     const lteRead = before?.lteBands ?? null;
@@ -492,9 +504,10 @@ export class DriverRouterSession implements RouterSession {
         .find(cell => cell && cell.rat !== state.cellLock?.rat && before && confirmedPeer(cell, before));
       return { retainedCell: state.cellLock, ...(peer ? { retainedPeer: peer } : {}) };
     };
-    const progress = (left: DriverLockState | null, accepted: boolean,
-      missing?: NonNullable<PersistedLockState["bandReadback"]>["unconfirmed"]): BandLockOutcome | undefined => {
-      if (!before || !left?.lteBands) return;
+    const progress = (observed: LockProgress | null, accepted: boolean): BandLockOutcome | undefined => {
+      if (!before || !observed) return;
+      const { left, missing } = observed;
+      if (!left.lteBands) return;
       const lteChanged = !!missing?.lteBands || !sameBands(left.lteBands, before.lteBands, left.supportedLte);
       const nsaChanged = !!missing?.nrNsaBands || left.nrNsaBands && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa);
       const nrChanged = !!missing?.nrBands || (left.nrBands && !sameBands(left.nrBands, before.nrBands, left.supportedNr)) || nsaChanged;
@@ -526,10 +539,11 @@ export class DriverRouterSession implements RouterSession {
     } catch (error) {
       // A later rejection never undoes a confirmed earlier change.
       const observed = await lockProgress(write.check, before, requested, () => this.#session.lockState());
-      const partial = observed && progress(observed.left, false, observed.missing);
+      const partial = progress(observed, false);
       if (partial) ctx.partlyApplied?.(partial);
       throw error;
     }
+    if (!edited) observeCells(write.check);
     edited ??= recordDriverEdit(previous, watched, write.check, ctx.observedRelease, requested);
     if (edited) {
       changed.previousChanged = true;
@@ -584,12 +598,22 @@ export class DriverRouterSession implements RouterSession {
    * family's notes define that lock; with `more`, several candidate cells at once where they define that.
    */
   async lockCell(command: CellLockCommand, write: WriteContext, previous: PersistedLockState, guarded?: RollbackRequest["guardedCells"], observedRelease?: LockContext["observedRelease"]): Promise<LockOutcome> {
+    if (previous.bandReadback?.unconfirmed?.fullReset) {
+      const current = await this.#session.lockState();
+      const reset = confirmFullReset(previous, current, observedRelease);
+      if (reset === "pending") throw new CpeControlValidationError("Cannot confirm the earlier unlock. Nothing was written.");
+      if (reset) {
+        previous = reset;
+        guarded = undefined;
+      }
+    }
     try {
       return await this.#applyCellLock(command, write, previous, guarded, observedRelease);
     } catch (error) {
       if (previous.mode !== "unlocked" && write.check.endpoints.length) {
         const after = await this.#session.lockState().catch(() => null);
-        recordDriverEdit(previous, guarded, after, observedRelease);
+        const result = resolveCellReleases(previous, guarded, after, observedRelease);
+        recordDriverEdit(result?.state ?? previous, result?.remaining ?? guarded, after, observedRelease);
       }
       throw error;
     }
@@ -598,8 +622,10 @@ export class DriverRouterSession implements RouterSession {
   async #applyCellLock(command: CellLockCommand, write: WriteContext, previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], observedRelease: LockContext["observedRelease"]): Promise<LockOutcome> {
     const outcome = (state: PersistedLockState): LockOutcome => {
       if (write.check.readback === "mismatch") {
-        const edited = recordDriverEdit(previous, guarded, write.check, observedRelease);
-        return { state: edited ?? previous, experimental: true, unchanged: true, ...(edited ? { previousChanged: true } : {}) };
+        const result = resolveCellReleases(previous, guarded, write.check, observedRelease);
+        const prior = result?.state ?? previous;
+        const edited = recordDriverEdit(prior, result?.remaining ?? guarded, write.check, observedRelease);
+        return { state: edited ?? prior, experimental: true, unchanged: true, ...(edited ? { previousChanged: true } : {}) };
       }
       const changes = cellLockChanges(write.check, previous, guarded, state.cellLock!.rat, this.#session.singleCellSlot);
       Object.assign(state, cellReadback(write.check, previous));
@@ -670,7 +696,10 @@ export class DriverRouterSession implements RouterSession {
   async rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {
     const saved = request.restore ? bandLockOfSaved(request.restore) : null;
     const restoring = saved !== null;
-    if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: restoring };
+    const requestedLock = request.currentLock();
+    if (requestedLock.mode === "unlocked" || requestedLock.updatedAtIso !== request.lockUpdatedAtIso) {
+      return { outcome: { applied: false, skipped: "lock_changed" }, restored: restoring };
+    }
     const telemetry = await this.#session.telemetry();
     const skipped = request.checkIdentity?.(telemetry.model ?? unnamedModel(this.family), telemetry.ids?.imei ?? null);
     if (skipped) return { outcome: { applied: false, skipped }, restored: restoring };
@@ -688,16 +717,12 @@ export class DriverRouterSession implements RouterSession {
       // Resolve a delayed release before deciding whether this is still a
       // mixed rollback. No setting may change until recheck validates the reading.
       const current = await this.#session.lockState();
-      const cleared = earlier.bandReadback?.unconfirmed?.cellReleases?.filter(rat =>
-        (rat === "LTE" ? current.lteCell : current.nrCell)?.locked === false &&
-        (earlier.cellLock?.rat === rat || request.guardedCells?.[rat]));
-      const guarded = cleared?.length ? remainingCells(request.guardedCells, cleared) : request.guardedCells;
-      const watched = { ...earlier };
-      if (cleared?.length) {
-        if (watched.cellLock && cleared.includes(watched.cellLock.rat)) watched.cellLock = guarded?.LTE ?? guarded?.NR ?? null;
-        if (!watched.cellLock) watched.mode = "band_lock";
-        request.partlyUndone?.(watched, guarded);
-      }
+      const reset = confirmFullReset(earlier, current, request.observedRelease);
+      if (reset) throw new RollbackExpired(reset === "pending" ? "check_expired" : "lock_changed");
+      const resolved = resolveCellReleases(earlier, request.guardedCells, current,
+        (state, cells) => request.partlyUndone?.(state, cells));
+      const watched = resolved?.state ?? earlier;
+      const guarded = resolved?.remaining ?? request.guardedCells;
       const released = delayedReleases(watched, current);
       const left = bandsAfterReleases(request.guardedBands?.(), released);
       const lastBandReleased = left && !Object.keys(left).length && Object.keys(released).length > 0;
@@ -709,7 +734,7 @@ export class DriverRouterSession implements RouterSession {
         throw new RollbackExpired("lock_changed");
       }
       if (cells?.length === 0) {
-        if (cleared?.length) settleDriverLock(watched, current, request.observedRelease);
+        if (resolved) settleDriverLock(watched, current, request.observedRelease);
         throw new RollbackExpired("lock_changed");
       }
       // A mode we cannot reset need not be present to release a lock.

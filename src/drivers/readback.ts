@@ -110,6 +110,7 @@ export function acceptedLockStep(check: WriteCheck, ...parts: LockPart[]): void 
 }
 
 type PendingSteps = NonNullable<BandEvidence["unconfirmed"]>;
+export interface LockProgress { left: DriverLockState; missing?: PendingSteps }
 
 /** A later command can fail just when an earlier acknowledged step
  * cannot be queried. Only the exact step sent may explain a later
@@ -141,46 +142,46 @@ function missingSteps(
 export async function lockProgress(
   check: WriteCheck, before: DriverLockState | null, target: DriverBandLockTarget | null,
   read: () => Promise<DriverLockState>
-): Promise<{ left: DriverLockState; missing?: PendingSteps } | null> {
+): Promise<LockProgress | null> {
   const done = acceptedSteps.get(check);
   if (!before || !done) return null;
   const after = await read().catch(() => null);
-  const missing = missingSteps(check, after, target, before);
-  const left = after ? confirmedSteps(check, before, target, after, done) : null;
-  if (!missing) return left ? { left } : null;
-  if (!left) rememberConfiguredBands(check, before);
-  return { left: left ?? before, missing };
+  return stepProgress(check, before, target, after, done);
 }
 
 // A form can be acknowledged but only partly applied. Keep the original
 // evidence for every field except those that match our exact request.
 const incomplete = new WeakMap<WriteCheck, DriverLockState>();
-/** Compare the submitted fields only. An absent value is never proof
- * that the old selection survived a request. */
+/** A missing answer is inconclusive unless the command resubmitted
+ * exactly the original value. Such a no-op cannot explain another change. */
 export function ignoredBands(check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget): boolean {
   const after = incomplete.get(check);
   if (!after || check.readback !== "mismatch") return false;
-  const same = (key: "lteBands" | "nrBands" | "nrNsaBands", supported?: number[] | null) =>
-    !!before[key] && sameBands(before[key], after[key] ?? null, supported) === true;
+  const same = (key: "lteBands" | "nrBands" | "nrNsaBands", supported?: number[] | null) => {
+    const wanted = key === "lteBands" ? target.lte
+      : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
+    return !!before[key] && sameBands(before[key], after[key] ?? wanted, supported) === true;
+  };
   return (target.keepLte || same("lteBands", after.supportedLte)) &&
     (target.nr === null || (same("nrBands", after.supportedNr) &&
       (before.nrNsaBands == null && after.nrNsaBands == null || same("nrNsaBands", after.supportedNrNsa)))) &&
-    (target.networkMode === null || (before.networkMode !== null && after.networkMode === before.networkMode));
+    (target.networkMode === null || (before.networkMode !== null && (after.networkMode ?? target.networkMode) === before.networkMode &&
+      (target.nrDisable === undefined || (after.modeParts?.nrDisable ?? target.nrDisable) === before.modeParts?.nrDisable)));
 }
 
-export function partialBands(check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget): DriverLockState | null {
+export function partialBands(check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget): LockProgress | null {
   const after = incomplete.get(check);
   if (!after) return null;
   const requested: LockPart[] = target.keepLte ? [] : ["lteBands"];
   if (target.nr !== null) requested.push("nrBands", "nrNsaBands");
   if (target.networkMode !== null && before.modeParts) requested.push("preference", "nrDisable");
-  const left = confirmedSteps(check, before, target, after, requested);
+  const observed = stepProgress(check, before, target, after, requested);
   if (target.networkMode !== null && after.networkMode === target.networkMode && before.networkMode !== target.networkMode) {
-    const updated = { ...(left ?? before), networkMode: target.networkMode };
-    rememberConfiguredBands(check, updated);
-    return updated;
+    const left = { ...(observed?.left ?? before), networkMode: target.networkMode };
+    rememberConfiguredBands(check, left);
+    return { ...observed, left };
   }
-  return left;
+  return observed;
 }
 
 /** An incomplete manual unlock keeps the same watch and timestamp. Record
@@ -194,7 +195,9 @@ export async function unfinishedUnlock(
   const old = previous.bandReadback;
   if (!old || (readAfterError && !check.endpoints.length)) return previous;
   const after = readAfterError ? await readAfterError().catch(() => null) : incomplete.get(check);
-  const missing = missingSteps(check, after, null, old);
+  const reset = !readAfterError && check.readback === "unknown" ? resetScope.get(check) : undefined;
+  const missing = missingSteps(check, after, null, old) ?? (reset ? {} : undefined);
+  if (reset && missing) missing.fullReset = reset;
   const evidence = { ...old };
   const state = { ...previous, bandReadback: evidence };
   if (missing) evidence.unconfirmed = { ...old.unconfirmed, ...missing };
@@ -240,13 +243,15 @@ export async function unfinishedUnlock(
   return state;
 }
 
-function confirmedSteps(
+function stepProgress(
   check: WriteCheck, before: DriverLockState, target: DriverBandLockTarget | null,
-  after: DriverLockState, done: Iterable<LockPart>
-): DriverLockState | null {
+  after: DriverLockState | null, done: Iterable<LockPart>
+): LockProgress | null {
+  const missing = missingSteps(check, after, target, before);
   const left = { ...before };
   let changed = false;
   for (const key of done) {
+    if (!after) break;
     if (key === "lteCell" || key === "nrCell") {
       if (!target && before[key]?.locked && after[key]?.locked === false) {
         left[key] = after[key];
@@ -272,9 +277,9 @@ function confirmedSteps(
     left[key] = now;
     changed = true;
   }
-  if (!changed) return null;
+  if (!changed && !missing) return null;
   rememberConfiguredBands(check, left);
-  return left;
+  return { left, ...(missing ? { missing } : {}) };
 }
 
 interface CellPair { arfcn: number | null; pci: number | null; band?: number | null; scsKhz?: number | null }
@@ -323,6 +328,58 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
 
 type BandEvidence = NonNullable<PersistedLockState["bandReadback"]>;
 const selections = ["lteBands", "nrBands", "nrNsaBands"] as const;
+
+/** A manual full reset must never cause us to put old restrictions
+ * back once every field is confirmed open. A rejected or ignored step
+ * leaves the existing partial-recovery policy intact. */
+export function confirmFullReset(
+  previous: PersistedLockState, current: DriverLockState | null, observed?: UnlockContext["observedRelease"]
+): PersistedLockState | "pending" | undefined {
+  const scope = previous.bandReadback?.unconfirmed?.fullReset;
+  if (!scope) return;
+  if (!current) return "pending";
+  const results = resetComparisons(current, scope);
+  if (results.includes(false)) return;
+  if (results.includes(null)) return "pending";
+  const state = genericLockState("all");
+  state.updatedAtIso = previous.updatedAtIso;
+  observed?.(state, {}, true);
+  return state;
+}
+
+/** A missing cell reply can arrive in the next lock's preflight, its
+ * readback, or a later recovery. Narrow the same watch in all three
+ * places before deciding whether the remaining cell belongs to us. */
+export function resolveCellReleases(
+  previous: PersistedLockState, guarded: RollbackRequest["guardedCells"],
+  reading: DriverLockState | WriteCheck | null, observed?: UnlockContext["observedRelease"]
+): { state: PersistedLockState; remaining: ReturnType<typeof remainingCells>; cleared: ("LTE" | "NR")[] } | undefined {
+  const prior = previous.bandReadback;
+  const waiting = prior?.unconfirmed?.cellReleases;
+  if (!prior || !waiting?.length || !reading) return;
+  const current = "endpoints" in reading ? incomplete.get(reading) ?? configuredLocks.get(reading) : reading;
+  if (!current) return;
+  const cleared = waiting.filter(rat => (rat === "LTE" ? current.lteCell : current.nrCell)?.locked === false &&
+    (previous.cellLock?.rat === rat || guarded?.[rat] || guarded?.retained?.rat === rat || guarded?.retainedPeer?.rat === rat));
+  if (!cleared.length) return;
+  const remaining = remainingCells(guarded, cleared);
+  const evidence = { ...prior };
+  const state = { ...previous, bandReadback: evidence };
+  const pending = { ...prior.unconfirmed };
+  const rest = waiting.filter(rat => !cleared.includes(rat));
+  if (rest.length) pending.cellReleases = rest;
+  else delete pending.cellReleases;
+  if (Object.keys(pending).length) evidence.unconfirmed = pending;
+  else delete evidence.unconfirmed;
+  for (const rat of cleared) {
+    evidence.cellFields = { ...evidence.cellFields, [rat === "LTE" ? "lteCell" : "nrCell"]: [] };
+    if (state.cellLock?.rat === rat) state.cellLock = null;
+  }
+  state.cellLock ??= remaining.LTE ?? remaining.NR ?? remaining.retained ?? null;
+  state.mode = state.cellLock ? "cell_lock" : "band_lock";
+  observed?.(state, remaining);
+  return { state, remaining, cleared };
+}
 
 /** A later release may only become readable at the deadline. Keep
  * that selection open without losing the other half of the rollback. */
@@ -382,6 +439,11 @@ function completeEvidence(
   // An unrelated missing field makes the whole readback incomplete.
   // Remember every explicitly released side until a later observation
   // confirms it, including a release for which both NR lists were visible.
+  const unseen = prior?.unconfirmed?.cellReleases?.filter(rat => {
+    const key = rat === "LTE" ? "lteCell" : "nrCell";
+    return !before?.[key] && !after?.[key];
+  });
+  if (unseen?.length) pending.cellReleases = unseen;
   const older = prior?.unconfirmed?.releases;
   const releases: GuardedBands = {};
   if (target && !target.keepLte ? separate && target.lte === "all" : older?.lte && pending.lteBands === "all") releases.lte = true;
@@ -419,6 +481,10 @@ export function cellReadback(check: WriteCheck, previous: PersistedLockState): P
     if (known) fields[side] = [...new Set([...known, ...(fields[side] ?? [])])];
   }
   if (required) {
+    // The new cell command supersedes any pending release of this side.
+    if (next.unconfirmed?.cellReleases) {
+      next.unconfirmed.cellReleases = next.unconfirmed.cellReleases.filter(rat => (rat === "LTE" ? "lteCell" : "nrCell") !== required.side);
+    }
     const expected = fields[required.side] ??= [];
     expected.push("arfcn", "pci");
     if (required.fields !== "pair") expected.push("band");
@@ -734,8 +800,35 @@ export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, 
   return expected.size > 0;
 }
 
+type ResetScope = NonNullable<PendingSteps["fullReset"]>;
+const resetScope = new WeakMap<WriteCheck, ResetScope>();
+
+// A delayed check has exactly the same scope as the driver's original
+// readback. A disabled mode switch must not make a reset look incomplete.
+function resetComparisons(after: DriverLockState, opts: ResetScope): Array<boolean | null> {
+  const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
+  if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
+  if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
+
+  for (const rat of ["LTE", "NR"] as const) {
+    const cell = rat === "LTE" ? after.lteCell : after.nrCell;
+    if (cell) results.push(!cell.locked);
+    else if (opts.cells.includes(rat)) results.push(null);
+  }
+  if (opts.mode) {
+    results.push(after.networkMode === null ? null : after.networkMode === "auto");
+    if (after.modeParts) {
+      results.push(after.modeParts.nrDisable === null ? null : after.modeParts.nrDisable === 0);
+      results.push(after.modeParts.preference === null ? null : after.modeParts.preference === "auto");
+    }
+  }
+  return results;
+}
+
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
 export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean; cells?: readonly ("LTE" | "NR")[] }): void {
+  const scope = { nr: opts.nr, mode: opts.mode, cells: [...(expectedReleases.get(check) ?? [])] };
+  if (!opts.cells) resetScope.set(check, scope);
   if (!after) return settle(check, []);
   if (opts.cells) {
     rememberConfiguredBands(check, after);
@@ -744,19 +837,7 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
       return cell ? !cell.locked : null;
     }));
   }
-  const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
-  if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
-  if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
-  const expected = expectedReleases.get(check);
-  for (const rat of ["LTE", "NR"] as const) {
-    const cell = rat === "LTE" ? after.lteCell : after.nrCell;
-    if (cell) results.push(!cell.locked);
-    else if (expected?.has(rat)) results.push(null);
-  }
-  if (opts.mode) {
-    results.push(after.networkMode === null ? null : after.networkMode === "auto");
-    if (after.modeParts) results.push(after.modeParts.nrDisable === null ? null : after.modeParts.nrDisable === 0);
-  }
+  const results = resetComparisons(after, scope);
   if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);
 }

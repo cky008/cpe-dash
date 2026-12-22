@@ -380,6 +380,8 @@ export interface PersistedLockState {
       releases?: GuardedBands;
       /** Acknowledged clears without an immediate cell reading. */
       cellReleases?: ("LTE" | "NR")[];
+      /** What the driver expected a completed reset to release. */
+      fullReset?: { nr: boolean; mode: boolean; cells: ("LTE" | "NR")[] };
       lteBands?: number[] | "all";
       nrBands?: number[] | "all";
       nrNsaBands?: number[] | "all";
