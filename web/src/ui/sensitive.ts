@@ -1,3 +1,4 @@
+import { maskDeviceName } from "../../../src/privacy-mask.ts";
 import { DASH } from "../core/format.ts";
 import { type SensitiveKind, displayValue } from "../core/privacy.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
@@ -13,14 +14,14 @@ export function sensitive(ctx: AppContext, kind: SensitiveKind, value: string, s
 }
 
 /** A router or a previous entry can use the address itself as the device name. */
-export function visibleDeviceName(ctx: AppContext, name: string): string {
-  return ctx.privacy.isMasked("topology") ? name.replace(/(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}/gi, mac => displayValue("mac", mac, true)) : name;
+export function visibleDeviceName(ctx: AppContext, name: string, address?: string): string {
+  return ctx.privacy.isMasked("topology") ? maskDeviceName(name, address) : name;
 }
 
 /** Use one label for the option, the preview and the confirmation. */
 export function deviceLabel(ctx: AppContext, name: string, address: string): string {
   const id = ctx.privacy.deviceAddress(address);
-  return name && name.toUpperCase() !== address.toUpperCase() ? visibleDeviceName(ctx, name) + " · " + id : id;
+  return name && name.toUpperCase() !== address.toUpperCase() ? visibleDeviceName(ctx, name, address) + " · " + id : id;
 }
 
 /** The eye buttons' names: one per scope, so a list of the page's buttons tells them apart. */

@@ -1,4 +1,5 @@
 import type {
+  AccessControlEndpointResponse,
   AccessControlSnapshot,
   AccessGuardInfo,
   AlertEventRecord,
@@ -163,6 +164,14 @@ function liveFromTelemetry(state: Readonly<AppState>, snapshot: GlobalTelemetryS
 
 /** Fold one SSE frame into state. Side effects (toasts, notifications) stay in the UI layer. */
 export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Reduction {
+  // A read can overtake an ordered series of pushes. Replaying a table
+  // we already moved past would discard drafts on the current revision.
+  if (event.name === "access-control" || event.name === "topology" || event.name === "settings") {
+    const current = state[event.name === "access-control" ? "accessControl" : event.name];
+    if (current?.routerRevision && current.routerRevision === event.data.routerRevision && current.capturedAtMs > event.data.capturedAtMs) {
+      return { patch: {}, topics: [] };
+    }
+  }
   switch (event.name) {
     case "hello": {
       const d = event.data;
@@ -289,6 +298,14 @@ export class Store {
     this.update({ lockState: same ? now.lockState : snapshot.lockState, lockVerification }, ["locks"]);
   }
 
+  /** The list and the caller's protection have independent lifetimes.
+   * Keep a valid list reply after a topology push, but let the new
+   * device snapshot's own cache read determine who is protected. */
+  loadAccess(before: Readonly<AppState>, { accessControl, guard }: Pick<AccessControlEndpointResponse, "accessControl" | "guard">): void {
+    if (before.routerEpoch !== this.#state.routerEpoch) return;
+    this.update({ accessControl, ...(before.topology === this.#state.topology && { accessGuard: guard }) }, ["accessControl"]);
+  }
+
   /** Merge a batch of cached reads once. A push received in flight takes
    * priority, then the newest capture. Do not mix observation revisions. */
   loadSnapshots(before: Readonly<AppState>, snapshots: Partial<Pick<AppState, "topology" | "accessControl" | "accessGuard" | "settings">>): void {
@@ -306,13 +323,16 @@ export class Store {
     for (const field of fields) {
       if (revision && patch[field] && patch[field]?.routerRevision !== revision) delete patch[field];
     }
-    if (!("accessControl" in patch)) delete patch.accessGuard;
+    if (!("accessControl" in patch) || now.topology !== before.topology) delete patch.accessGuard;
     const topics: Topic[] = fields.filter(k => k in patch);
     if (topics.length) this.update(patch, topics);
   }
 
   update(patch: Partial<AppState>, topics: ReadonlyArray<Topic>): void {
     this.#state = { ...this.#state, ...patch };
+    // An empty list cache still returns a guard object. It can predate the
+    // first device scan. Request current protection when the list arrives.
+    if (patch.accessControl === null) this.#state.accessGuard = null;
     // A settings read is also an observation of the current router.
     // An earlier device selection must not survive a change of revision.
     const revision = patch.settings?.routerRevision ?? patch.accessControl?.routerRevision ?? patch.topology?.routerRevision;

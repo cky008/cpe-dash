@@ -1162,6 +1162,45 @@ describe("web core: state store and SSE reducer", () => {
     assert.ok(messages.length > 0);
   });
 
+  for (const name of ["access-control", "topology", "settings"] as const) {
+    it(`ignores an older ${name} event already overtaken by a read from the same router`, () => {
+      const field = name === "access-control" ? "accessControl" : name;
+      const frame = (routerRevision: string, capturedAtMs: number) => ({ routerRevision, capturedAtMs }) as never;
+      const store = new Store();
+      const push = (data: never) => store.apply(reduceSseEvent(store.state, { name, data }));
+      let updates = 0;
+      store.subscribe(field, () => { updates++; });
+      const read = frame("current", 30);
+      store.update({ [field]: read }, [field]);
+      push(frame("current", 20));
+      assert.equal(store.state[field], read);
+      assert.equal(updates, 1, "an older frame cannot disturb a draft");
+      for (const next of [frame("current", 30), frame("current", 40), frame("replacement", 10)]) {
+        push(next);
+        assert.equal(store.state[field], next, "a tie, a newer sample or a router change still applies");
+      }
+    });
+  }
+
+  it("merges a late initial list independently from the caller seen before a topology push", () => {
+    const initialGuard = { requesterMac: null, daemonHostMac: null };
+    const recent = { requesterMac: "02:00:5E:10:00:03", daemonHostMac: null };
+    const onRouter = (capturedAtMs: number) => ({ routerRevision: "same", capturedAtMs }) as never;
+    for (const reconnect of [false, true]) for (const guardFirst of [true, false]) {
+      const store = new Store();
+      if (reconnect) store.update({ topology: onRouter(1), accessControl: onRouter(1), accessGuard: initialGuard }, ["topology", "accessControl"]);
+      const before = store.state;
+      const latest = onRouter(3);
+      store.apply(reduceSseEvent(store.state, { name: "topology", data: latest }));
+      if (guardFirst) store.update({ accessGuard: recent }, ["accessControl"]);
+      const control = onRouter(2);
+      store.loadSnapshots(before, { topology: onRouter(2), accessControl: control, accessGuard: { ...initialGuard } });
+      assert.equal(store.state.topology, latest);
+      assert.equal(store.state.accessControl, control);
+      assert.equal(store.state.accessGuard, guardFirst ? recent : before.accessGuard);
+    }
+  });
+
   it("clears the old router's devices and guards even when the new list arrives first", () => {
     const store = new Store();
     const guard = { requesterMac: "02:00:5E:10:00:01", daemonHostMac: null };

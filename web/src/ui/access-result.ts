@@ -36,7 +36,7 @@ export function settingsReply(ctx: AppContext, reading = false) {
     const table = latest?.firewallMacFilter;
     if (latest && table && result && pending(latest) && table.mainSwitch === settings.firewall.mainSwitch &&
         table.macFilterSwitch === settings.firewall.macFilterSwitch) {
-      ctx.store.update({ accessControl: latest, accessGuard: result.guard }, ["accessControl"]);
+      ctx.store.loadAccess(current, result);
     } else if (!ctx.store.state.accessControl?.firewallMacFilter) ctx.toast(texts(ctx)("fw_unknown"), "warning");
   };
 }

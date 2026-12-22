@@ -91,6 +91,8 @@ export function mountYear(ctx: AppContext): YearPanel {
     render();
   }
 
+  const storyLink = () => data?.report?.year === edition ? "#year" : "#year-archive";
+
   function render(): void {
     if (!view) return;
     const isDialog = view === "dialog";
@@ -171,8 +173,7 @@ export function mountYear(ctx: AppContext): YearPanel {
     };
     if (isDialog) mountTo.append(actions);
     else if (!isStory) {
-      const href = year === edition ? "#year" : "#year-archive";
-      head.append(h("a", { class: "yr-pill", attrs: { href } }, icon("chevron-left"), t("back")));
+      head.append(h("a", { class: "yr-pill", attrs: { href: storyLink() } }, icon("chevron-left"), t("back")));
     }
     if (isStory && !report.firstDay && !saved) {
       mountTo.append((template?.cover ?? annualCover)(title, t("intro_year"), actions, template?.art));
@@ -246,6 +247,13 @@ export function mountYear(ctx: AppContext): YearPanel {
       dialog.showModal();
     },
     enter(next, season) {
+      // A seasonal shortcut change is not a navigation. Keep this page's
+      // privacy choice, focus, pending read and retry target intact.
+      if (view === "analysis" && next === view) {
+        edition = season;
+        analysis.querySelector(".yr-pill")?.setAttribute("href", storyLink());
+        return;
+      }
       if (next === "archive" && !data?.report) {
         location.replace("#analysis");
         return;

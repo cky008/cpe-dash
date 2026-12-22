@@ -42,6 +42,474 @@ describe("local network drafts on a phone", () => {
     await page.click(lan(section));
     await page.waitUntil(`document.querySelector('${lan("save")}')`, "read settings");
   };
+  it("completes caller protection from cache after a newer list beats the first topology", async () => {
+    const d = await world({ scenario: "security" });
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };
+        const send = window.fetch;
+        window.listReads = 0;
+        window.fetch = async (...request) => {
+          const result = await send(...request);
+          if (new URL(result.url).pathname !== '/api/access-control') return result;
+          const data = await result.json();
+          data.guard.requesterMac = '02:00:5E:10:00:03';
+          if (++window.listReads === 1) {
+            const table = structuredClone(data.accessControl);
+            table.timeRules.rules[0].endTime = "23:45";
+            table.timeRules.revision = "second";
+            table.capturedAtMs += 50;
+            window.push.dispatchEvent(new MessageEvent('access-control', { data: JSON.stringify(table) }));
+          } else if (!window.ready) await new Promise(resolve => { window.releaseGuard = resolve; });
+          return Response.json(data);
+        };`,
+    });
+    try {
+      await signIn(page, d, PHONE);
+      const target = "[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes('living-room-tv'))";
+      await page.waitUntil(target + "?.lastElementChild.querySelector('button')", "initial topology and access list");
+      assert.ok(await page.evaluate(target + ".lastElementChild.querySelector('button').disabled"), "no blocking while protection is unknown");
+      await page.evaluate("window.ready = true; window.releaseGuard?.(); true");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "device lists");
+      await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window').click(); true");
+      const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      await page.waitUntil(pick + "?.options.length > 1", "eligible devices without another push", 2500);
+      assert.ok(await page.evaluate(target + ".lastElementChild.querySelector('button').disabled"));
+      assert.ok(!await page.evaluate(pick + ".textContent.includes('living-room-tv')"));
+      assert.ok(await page.evaluate("document.querySelector('#accessDialog').textContent.includes('23:45')"), "keeps the newer list");
+      assert.ok(await page.evaluate<number>("window.listReads") <= 2);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await d.close();
+    }
+  });
+
+  for (const [first, newest] of [["list", "list"], ["caller", "list"], ["list", "caller"], ["caller", "caller"]] as const) {
+    it(`merges a refreshed list across a caller change (${first} arrives first, ${newest} has the latest window)`, async () => {
+      const d = await world({ scenario: "security" });
+      const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+        source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };
+          const send = window.fetch;
+          window.fetch = async (...request) => {
+            const result = await send(...request);
+            const path = new URL(result.url).pathname;
+            if (path === "/api/topology") window.devices = (await result.clone().json()).topology;
+            if (path === "/api/access-control/refresh") {
+              const data = await result.json();
+              data.guard.requesterMac = null;
+              data.accessControl.timeRules.rules[0].endTime = "23:46";
+              data.accessControl.capturedAtMs += 200;
+              await new Promise(resolve => { window.finishList = resolve; });
+              return Response.json(data);
+            }
+            if (path === "/api/access-control" && window.finishList) {
+              const data = await result.json();
+              data.guard.requesterMac = '02:00:5E:10:00:03';
+              data.accessControl.timeRules.rules[0].endTime = "23:47";
+              data.accessControl.capturedAtMs += ${newest === "caller" ? 300 : 100};
+              if (!window.ready) await new Promise(resolve => { window.finishCaller = resolve; });
+              return Response.json(data);
+            }
+            return result;
+          };`,
+      });
+      try {
+        await signIn(page, d, PHONE);
+        const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes('living-room-tv'))?.lastElementChild.querySelector('button')";
+        await page.waitUntil(row, "initial guest");
+        assert.equal(await page.evaluate(row + ".disabled"), false);
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+        await page.waitUntil(isOpen("accessDialog"), "lists");
+        await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Refresh').click();true");
+        await page.waitUntil("!!window.finishList", "reading both lists");
+        await page.evaluate("window.push.dispatchEvent(new MessageEvent('topology', { data: JSON.stringify(window.devices) }))");
+        await page.waitUntil("!!window.finishCaller", "reading new protection");
+        const hasWindow = (kind: string) => `document.querySelector('#accessDialog').textContent.includes('${kind === "list" ? "23:46" : "23:47"}')`;
+        for (const kind of first === "list" ? ["list", "caller"] : ["caller", "list"]) {
+          if (kind === "list") {
+            await page.evaluate("window.finishList(); true");
+            await page.waitUntil(hasWindow(first === "list" ? "list" : newest), "list merged", 2500);
+          } else {
+            await page.evaluate("window.ready = true; window.finishCaller(); true");
+            await page.waitUntil(row + "?.disabled", "caller protected", 2500);
+          }
+        }
+        assert.equal(await page.evaluate(row + ".disabled"), true);
+        assert.equal(await page.evaluate(hasWindow(newest)), true);
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+        await d.close();
+      }
+    });
+  }
+
+  it("applies delayed caller protection even if a manual refresh echoes the pushed topology", async () => {
+    const d = await world({ scenario: "security" });
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };`,
+    });
+    try {
+      await signIn(page, d, PHONE);
+      const target = "[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes('living-room-tv'))?.lastElementChild.querySelector('button')";
+      await page.waitUntil(target, "new caller was originally a guest");
+      assert.equal(await page.evaluate(target + ".disabled"), false);
+      await page.evaluate(`(() => {
+        const send = window.fetch;
+        window.callbacks = [];
+        window.fetch = async (...request) => {
+          const result = await send(...request);
+          const path = new URL(result.url).pathname;
+          if (path === "/api/topology/refresh") {
+            const snap = (await result.clone().json()).topology;
+            window.push.dispatchEvent(new MessageEvent('topology', { data: JSON.stringify(snap) }));
+          }
+          if (path === "/api/access-control") {
+            const data = await result.json();
+            data.guard.requesterMac = '02:00:5E:10:00:03';
+            if (!window.ready) await new Promise(resolve => window.callbacks.push(resolve));
+            return Response.json(data);
+          }
+          return result;
+        };
+        return true;
+      })()`);
+      const refresh = "[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.trim() === 'Refresh')";
+      await page.evaluate(refresh + ".click(); true");
+      await page.waitUntil("window.callbacks.length && !" + refresh + ".hasAttribute('aria-busy')", "refresh response before guard", 3500);
+      await page.evaluate("window.ready = true; window.callbacks.forEach(done => done()); true");
+      await page.waitUntil(target + "?.disabled", "caller now protected", 2500);
+      assert.ok(await page.evaluate<number>("window.callbacks.length") <= 2);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await d.close();
+    }
+  });
+
+  for (const layer of ["wifi", "allow"]) {
+    it(`adds newly protected devices to the ${layer} draft without changing manual choices`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        await signIn(page, d, PHONE);
+        await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "initial devices");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+        await page.waitUntil(isOpen("accessDialog"), "device lists");
+        if (layer === "wifi") await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Whitelist').click(); true");
+        else await page.click("#accessDialog [data-policy=allow]");
+        const apply = `#accessDialog [data-apply=${layer}]`;
+        const choice = (name: string) => `[...document.querySelector('${apply}').closest('section').querySelectorAll('label')].find(l => l.textContent.includes('${name}'))?.querySelector('input[type=checkbox]')`;
+        const manual = choice("phone-wifi7"), guest = choice("living-room-tv");
+        await page.waitUntil(manual + " && " + guest, "devices offered");
+        await page.evaluate(manual + ".click(); true");
+        assert.ok(await page.evaluate(manual + ".checked"));
+        assert.equal(await page.evaluate(guest + ".disabled"), false);
+        assert.equal(await page.evaluate(guest + ".checked"), false);
+        await page.evaluate(`(() => {
+          const send = window.fetch;
+          window.fetch = async (...request) => {
+            const result = await send(...request);
+            if (new URL(result.url).pathname !== '/api/access-control') return result;
+            const data = await result.json();
+            data.guard.requesterMac = window.moved ? null : '02:00:5E:10:00:03';
+            return Response.json(data);
+          };
+          return true;
+        })()`);
+        await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+        await page.waitUntil(guest + ".disabled", "caller is protected", 3000);
+        assert.ok(await page.evaluate(guest + ".checked"));
+        assert.ok(await page.evaluate(manual + ".checked"));
+        await page.click(apply);
+        await page.waitUntil(isOpen("confirmDialog"), "ready to apply");
+        const preview = await page.evaluate<string>("document.querySelector('#confirmBody').textContent");
+        assert.match(preview, /living-room-tv/);
+        assert.match(preview, /phone-wifi7/);
+        await page.click("#confirmCancel");
+        await page.evaluate("window.moved = true; true");
+        await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+        await page.waitUntil("!" + guest + ".disabled", "previous caller is editable", 3000);
+        assert.equal(await page.evaluate(guest + ".checked"), false);
+        assert.ok(await page.evaluate(manual + ".checked"));
+      } finally { await d.close(); }
+    });
+  }
+
+  for (const priorDevices of [true, false]) {
+    it(`protects the new caller on the first automatic list refresh (cached devices: ${priorDevices})`, async () => {
+      const d = await world({ scenario: "security" });
+      const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+        source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };
+          const send = window.fetch;
+          window.fetch = async (...request) => {
+            const result = await send(...request);
+            const path = new URL(result.url).pathname;
+            if (path === "/api/topology") {
+              const data = await result.json();
+              window.devices = data.topology;
+              if (!${priorDevices}) data.topology = null;
+              return Response.json(data);
+            }
+            if (path === "/api/access-control/refresh") {
+              const data = await result.json();
+              data.guard.requesterMac = null;
+              window.table = data.accessControl;
+              await new Promise(resolve => { window.complete = resolve; });
+              return Response.json(data);
+            }
+            if (path === "/api/access-control") {
+              const data = await result.json();
+              if (!window.published) data.accessControl = null;
+              if (window.newDevices) {
+                data.guard.requesterMac = "02:00:5E:10:00:03";
+                window.seen = true;
+              }
+              return Response.json(data);
+            }
+            return result;
+          };`,
+      });
+      try {
+        await signIn(page, d, PHONE);
+        const open = "[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control'))";
+        await page.waitUntil("window.devices && " + open, "initial load");
+        if (priorDevices) await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "previous device list");
+        await page.evaluate(open + ".click(); true");
+        await page.waitUntil("!!window.complete", "automatic read for empty list");
+        await page.evaluate("window.newDevices = true; window.push.dispatchEvent(new MessageEvent('topology', { data: JSON.stringify(window.devices) }))");
+        await page.waitUntil("window.seen", "caller identified before list arrival");
+        await page.evaluate("window.published = true; window.push.dispatchEvent(new MessageEvent('access-control', { data: JSON.stringify(window.table) }));window.complete();true");
+        const add = "[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window')";
+        await page.waitUntil(add + " && !" + add + ".disabled", "first list");
+        await page.evaluate(add + ".click();true");
+        const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+        await page.waitUntil(pick + "?.options.length > 1", "other devices are eligible", 2500);
+        assert.equal(await page.evaluate(pick + ".textContent.includes('living-room-tv')"), false);
+        assert.equal(await page.evaluate("[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes('living-room-tv')).lastElementChild.querySelector('button').disabled"), true);
+      } finally {
+        await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+        await d.close();
+      }
+    });
+  }
+
+  it("recovers the protected-device list when topology arrives first after switching routers", async (t) => {
+    const d = await world({ scenario: "security" });
+    try {
+      const { monitor, scheduler } = d.stack;
+      const cpe = d.router.cpe!;
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "initial devices");
+      await page.evaluate(`(() => {
+        const send = window.fetch;
+        window.missingLists = false;
+        window.listRefreshes = 0;
+        window.fetch = async (...request) => {
+          const result = await send(...request);
+          const path = new URL(result.url).pathname;
+          if (path === "/api/access-control" && !(await result.clone().json()).accessControl) window.missingLists = true;
+          if (path === "/api/access-control/refresh") window.listRefreshes++;
+          return result;
+        };
+        return true;
+      })()`);
+      // Model a slow or unavailable list on the first automatic sweep.
+      const refresh = monitor.refreshAccessControl.bind(monitor);
+      t.mock.method(monitor, "refreshAccessControl", async () => null);
+      await scheduler.applyConnection({ url: "http://192.168.8.2", username: "admin", password: cpe.password, family: "huawei" });
+      await page.waitUntil("!document.querySelector('#topologyCard tbody tr')", "previous router retired", 2500);
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const topology = await monitor.refreshTopology({ ignoreCooldown: true });
+      assert.ok(topology?.hosts.length);
+      assert.equal(!!monitor.getCachedAccessControl(), false);
+      await page.waitUntil("window.missingLists", "no access list for new router yet", 3500);
+      await refresh({ ignoreCooldown: true });
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "device lists");
+      const add = "[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window')";
+      await page.waitUntil(add + " && !" + add + ".disabled", "new router has time windows", 3000);
+      await page.evaluate(add + ".click(); true");
+      const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      await page.waitUntil(pick + "?.options.length > 1", "eligible devices without another refresh", 2500);
+      const choices = await page.evaluate<string[]>(`[...${pick}.options].map(o => o.value)`);
+      assert.ok(choices.includes("02:00:5E:10:00:03"));
+      assert.ok(!choices.includes("02:00:5E:10:00:01"));
+      assert.equal(await page.evaluate("window.listRefreshes"), 0);
+    } finally { await d.close(); }
+  });
+
+  for (const kind of ["online", "bedtime", "pause", "window"]) {
+    it(`requires a new ${kind} choice if the device changes while confirming`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        const { monitor } = d.stack;
+        const snap = (await monitor.refreshTopology({ ignoreCooldown: true }))!;
+        const visit = kind === "online" || kind === "pause";
+        const host = snap.hosts.find(h => h.macAddress === "02:00:5E:10:00:03")!;
+        const mac = visit ? "02:00:5E:10:00:FC" : host.macAddress;
+        if (visit) snap.hosts.push({ ...host, displayName: "VisitingTablet", macAddress: mac });
+        else host.displayName = "VisitingTablet";
+        await signIn(page, d, PHONE);
+        await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('VisitingTablet')", "initial device");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+        await page.waitUntil(isOpen("accessDialog"), "device lists");
+        const native = kind === "window";
+        const select = native ? '#accessDialog select[aria-label="Choose a device…"]' : '#scheduleDialog [data-schedule=device]';
+        const choose = (key: string, value: string) => page.evaluate(`(() => {
+          const field = document.querySelector(${literal(key)});
+          field.value = ${literal(value)};
+          field.dispatchEvent(new Event('change'));
+          return true;
+        })()`);
+        const click = (key: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
+        if (native) await click("Add window");
+        else await page.click("#accessDialog [data-action=open-schedules]");
+        await page.waitUntil(`document.querySelector(${literal(select)})?.textContent.includes('VisitingTablet')`, "device picker populated");
+        await choose(select, mac);
+        if (!native) await choose("#scheduleDialog [data-schedule=kind]", kind);
+        if (native) await click("Save");
+        else await page.click("#scheduleDialog [data-schedule=save]");
+        await page.waitUntil(isOpen("confirmDialog"), "review before topology refresh");
+        assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /VisitingTablet/);
+        await page.evaluate(`(() => {
+          window.submitted = false;
+          const send = window.fetch;
+          window.fetch = (...request) => {
+            const path = new URL(request[0], location.href).pathname;
+            if (path === '/api/control/time-rule' || path === '/api/console/access-schedules' && request[1]?.method === 'POST') window.submitted = true;
+            return send(...request);
+          };
+          return true;
+        })()`);
+        await monitor.refreshTopology({ ignoreCooldown: true });
+        await page.waitUntil("!document.querySelector('#topologyCard').textContent.includes('VisitingTablet')", "new device list");
+        await page.click("#confirmOk");
+        await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
+        assert.equal(await page.evaluate("window.submitted"), false);
+        assert.equal(await page.evaluate(`document.querySelector(${literal(select)})?.value`), "");
+      } finally { await d.close(); }
+    });
+  }
+
+  it("keeps a new window on a list already read over HTTP when earlier pushes catch up", async () => {
+    const d = await world({ scenario: "security" });
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };
+        const send = window.fetch;
+        window.fetch = async (...request) => {
+          const result = await send(...request);
+          if (new URL(result.url).pathname === '/api/access-control') window.list = (await result.clone().json()).accessControl;
+          return result;
+        };
+        window.replay = (delta) => {
+          const frame = structuredClone(window.list);
+          frame.capturedAtMs += delta;
+          if (delta) frame.timeRules.revision = String(delta);
+          window.push.dispatchEvent(new MessageEvent('access-control', { data: JSON.stringify(frame) }));
+        };`,
+    });
+    try {
+      await signIn(page, d, PHONE);
+      await page.waitUntil("window.list && document.querySelector('#topologyCard tbody tr')", "initial list");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "lists");
+      await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window').click();true");
+      const device = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      const chosen = "02:00:5E:10:00:03";
+      await page.evaluate(`(() => {
+        const s = ${device}; s.value = ${literal(chosen)}; s.dispatchEvent(new Event('change'));
+        window.replay(-10); window.replay(0); return true;
+      })()`);
+      assert.equal(await page.evaluate(device + "?.value"), chosen);
+      await page.evaluate("window.replay(10); true");
+      assert.equal(await page.evaluate(device), null, "an actual newer revision still retires the draft");
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await d.close();
+    }
+  });
+
+  for (const change of ["create", "edit"]) {
+    it(`preserves a newer time window after a delayed ${change} response to the first one`, async () => {
+      const d = await world({ scenario: "security" });
+      try {
+        await signIn(page, d, PHONE);
+        await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "device list");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+        await page.waitUntil(isOpen("accessDialog"), "device lists");
+        const choose = (key: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
+        const device = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+        const pick = (mac: string) => page.evaluate(`(() => {
+          const s = ${device}; s.value = ${literal(mac)}; s.dispatchEvent(new Event('change'));
+          return true;
+        })()`);
+        if (change === "create") {
+          await choose("Add window");
+          await pick("02:00:5E:10:00:03");
+        } else {
+          await page.click('#accessDialog button[aria-label="Edit"]');
+          await page.evaluate(`(() => {
+            const s = ${device}.closest('section').querySelectorAll('select')[1];
+            s.selectedIndex = s.selectedIndex === 4 ? 5 : 4;
+            s.dispatchEvent(new Event('change'));
+            return true;
+          })()`);
+        }
+        await holdReply("time-rule");
+        await choose("Save");
+        await page.waitUntil(isOpen("confirmDialog"), "review first rule");
+        await page.click("#confirmOk");
+        await page.waitUntil(`!!window.releaseReply && !${device}`, "new table has already arrived by event", 5000);
+        await choose("Add window");
+        const next = "02:00:5E:10:00:04";
+        await pick(next);
+        assert.equal(await page.evaluate(device + "?.value"), next);
+        await page.evaluate("window.releaseReply(); true");
+        await page.waitUntil(`[...document.querySelectorAll('.toast-item')].some(n => n.textContent.includes('Submitted'))`, "earlier save completed");
+        assert.equal(await page.evaluate(device + "?.value"), next);
+      } finally { await d.close(); }
+    });
+  }
+
+
+  it("holds the pending window still through redraws and allows correction after refusal", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      await signIn(page, d, PHONE);
+      await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "device list");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(isOpen("accessDialog"), "device lists");
+      const choose = (key: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
+      const device = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      await choose("Add window");
+      await page.evaluate(`(() => {
+        const s = ${device};
+        s.value = "02:00:5E:10:00:03";
+        s.dispatchEvent(new Event('change'));
+        const send = window.fetch;
+        window.fetch = async (...request) => {
+          if (String(request[0]).endsWith('/api/control/time-rule')) {
+            window.fetch = send;
+            await new Promise(resolve => { window.releaseReply = resolve; });
+            return Response.json({ error: 'Test failure' }, { status: 409 });
+          }
+          return send(...request);
+        };
+        return true;
+      })()`);
+      await choose("Save");
+      await page.waitUntil(isOpen("confirmDialog"), "review");
+      await page.click("#confirmOk");
+      await page.waitUntil("!!window.releaseReply", "save in progress");
+      const locked = device + ".matches(':disabled')";
+      assert.equal(await page.evaluate(locked), true);
+      await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
+      assert.equal(await page.evaluate(locked), true);
+      await page.evaluate("window.releaseReply(); true");
+      await page.waitUntil("!" + locked, "refused");
+      assert.equal(await page.evaluate(device + ".value"), "02:00:5E:10:00:03");
+    } finally { await d.close(); }
+  });
+
   for (const section of ["ipFilter", "domainFilter", "portForward"]) {
     it(`preserves an unfinished ${section} form and its target while changing privacy`, async () => {
       const d = await world({ scenario: "security" });

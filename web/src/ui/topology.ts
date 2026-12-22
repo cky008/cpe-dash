@@ -72,7 +72,7 @@ export function mountTopology(ctx: AppContext): void {
     const button = h("button", {
       class: conflict ? "btn btn-xs btn-outline btn-warning shrink-0 rounded-lg" : "btn btn-ghost btn-xs btn-square shrink-0 rounded-lg muted",
       title: label, data: { action: "nickname", ...(conflict ? { nameConflict: "1" } : {}) },
-      attrs: { type: "button", "aria-label": label + " · " + (visibleDeviceName(ctx, host.displayName) || ctx.privacy.deviceAddress(host.macAddress)) },
+      attrs: { type: "button", "aria-label": label + " · " + (visibleDeviceName(ctx, host.displayName, host.macAddress) || ctx.privacy.deviceAddress(host.macAddress)) },
     }, conflict ? label : icon("pencil", "text-sm"));
     button.addEventListener("click", () => runBusy(button, async () => {
       const current = sameRouter(ctx);
@@ -112,7 +112,7 @@ export function mountTopology(ctx: AppContext): void {
             { class: "min-w-0" },
             // DHCP / mDNS names are untrusted: text node only (contract §2.3)
             h("div", { class: "flex min-w-0 items-center gap-1" },
-              h("span", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName) || ctx.t("topo.unnamed")),
+              h("span", { class: "font-medium truncate" }, visibleDeviceName(ctx, host.displayName, host.macAddress) || ctx.t("topo.unnamed")),
               edit),
             host.routerDisplayName !== undefined && (!edit || host.nickname?.mode !== "conflict")
               ? h("div", { class: "text-[0.6875rem] text-primary" }, ctx.t("topo.name_here")) : null,

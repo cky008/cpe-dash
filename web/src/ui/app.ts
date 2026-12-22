@@ -199,17 +199,25 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     }
   );
 
+  // A control event supersedes an old rollback notice. A timer tick must
+  // let a slow successful poll finish, even if it takes several intervals.
+  let sessionRead: symbol | undefined;
   /** `background`: the periodic poll, which nobody is waiting on. */
   const refreshSessionStatus = async (background = false): Promise<void> => {
+    if (background && sessionRead) return;
+    const request = Symbol();
+    sessionRead = request;
     try {
       const before = store.state;
       const snapshot = await api.sessionStatus(background ? { priority: "low" } : undefined);
-      if (before.routerEpoch !== store.state.routerEpoch) return;
+      if (request !== sessionRead || before.routerEpoch !== store.state.routerEpoch) return;
       const { status, selfHeal } = snapshot;
       store.syncLocks(before, snapshot);
       store.update({ scheduler: status, avoidance: status.avoidance, selfHeal }, ["scheduler"]);
     } catch {
       // The SSE banner already reports an unreachable daemon
+    } finally {
+      if (request === sessionRead) sessionRead = undefined;
     }
   };
 
@@ -248,6 +256,31 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     if (alerts.status === "fulfilled") store.update({ alerts: mergeAlerts(store.state.alerts, alerts.value.alerts) }, ["alerts"]);
   };
 
+  // The caller's protected devices come only from the daemon cache. Observe
+  // merged snapshots too: either half can arrive by push or by HTTP echo.
+  let previousTopology = store.state.topology;
+  let previousGuard = store.state.accessGuard;
+  store.subscribe(["topology", "accessControl"], () => {
+    const { topology, accessControl, accessGuard } = store.state;
+    const changed = topology !== previousTopology && accessGuard === previousGuard;
+    previousTopology = topology;
+    previousGuard = accessGuard;
+    if (!topology || (!changed && (accessGuard || !accessControl))) return;
+    void api.accessControl().then(r => {
+      const current = store.state;
+      const list = r.accessControl;
+      if (current.topology !== topology || !list || topology.routerRevision !== list.routerRevision) return;
+      // A manual refresh may have finished in between. Compare the table
+      // actually on screen, independently of the caller-specific guard.
+      const newer = !current.accessControl || list.capturedAtMs > current.accessControl.capturedAtMs;
+      const sameGuard = current.accessGuard === accessGuard;
+      if (newer || sameGuard) store.update({
+        ...(sameGuard && { accessGuard: r.guard }),
+        ...(newer && { accessControl: list }),
+      }, ["accessControl"]);
+    }).catch(() => undefined);
+  });
+
   const notifySideEffects = (event: SseEvent): void => {
     switch (event.name) {
       case "router:changed":
@@ -255,17 +288,6 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         privacy.forgetDevices();
         void refreshSessionStatus();
         return;
-      case "topology": {
-        const before = store.state.accessControl;
-        // The guard is specific to this browser. Fetch it from the daemon's
-        // cache, never from a broadcast or a new router session.
-        void api.accessControl().then(r => {
-          if (store.state.topology === event.data && event.data.routerRevision === r.accessControl?.routerRevision) {
-            store.update({ accessGuard: r.guard, accessControl: store.state.accessControl === before ? r.accessControl : store.state.accessControl }, ["accessControl"]);
-          }
-        }).catch(() => undefined);
-        return;
-      }
       case "hello":
         void loadSnapshots();
         // `hello` carries the scheduler but not what self-healing will do next

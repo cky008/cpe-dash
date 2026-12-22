@@ -1389,6 +1389,47 @@ describe("the console in a browser", () => {
     }
   });
 
+  for (const boundary of ["February", "December"]) {
+    it(`preserves temporary masking, focus and a saved analysis across the ${boundary} boundary`, async () => {
+      const d = await world();
+      try {
+        const archive = d.stack.core.reports!;
+        const series = new TimeSeriesRingBuffer();
+        const source = { timeseries: series, getCachedTelemetry: () => null };
+        const preview = archive.preview.bind(archive);
+        const january = boundary === "February";
+        const start = new Date(2039, january ? 0 : 10, 28, 12).getTime();
+        const next = new Date(2039, january ? 1 : 11, 1, 12).getTime();
+        archive.preview = (_, year, now) => preview(source, year, now ?? start);
+        const time = new Date(january ? 2038 : 2039, 10, 20, 12), at = time.getTime();
+        series.journal.restore({ usageHour: [], usageDay: [{ first: at, last: at, date: calendarDate(time), epochMs: dayStart(time), hour: 0,
+          clients: [{ mac: "02:00:5E:10:00:01", name: "Example printer", first: at, last: at, onlineMs: 15000, medium: "wired" }],
+          devices: { peak: 1, at, samples: 1, sum: 1 },
+          cells: { combinations: [{ key: "B1@300#211", samples: 2, ms: 5000 }], neighbors: [], switches: 1 } }] }, series.policy, at);
+        const copy = await archive.capture(source, at);
+        await signIn(page, d, PHONE);
+        await page.evaluate(`Date.now = () => ${start}; document.getElementById("privacyBtn").click(); location.hash = 'analysis'; true`);
+        const saved = "document.querySelector('#analysisView [data-year=copies]')";
+        await page.waitUntil(`${saved}?.options.length === 2`, "saved year");
+        await page.evaluate(`${saved}.value = ${literal(copy.id)}; ${saved}.dispatchEvent(new Event('change')); true`);
+        await page.waitUntil(`${saved}?.value === ${literal(copy.id)}`, "selected copy");
+        await page.click("#analysisView [data-year=devices]");
+        const names = "document.querySelector('#analysisView .yr-split:has(.yr-ranks)').textContent";
+        assert.match(await page.evaluate<string>(names), /Example printer/);
+        const eye = "#analysisView [data-year=reveal]";
+        await page.click(eye);
+        assert.doesNotMatch(await page.evaluate<string>(names), /Example printer|B1@/);
+        const back = "document.querySelector('#analysisView .yr-pill')?.hash";
+        assert.equal(await page.evaluate(back), january ? "#year" : "#year-archive");
+        await page.evaluate(`Date.now = () => ${next}; ${january ? "" : "document.dispatchEvent(new Event('visibilitychange'));"} true`);
+        await page.waitUntil(`${back} === "${january ? "#year-archive" : "#year"}"`, "updated back link", 3000);
+        assert.doesNotMatch(await page.evaluate<string>(names), /Example printer|B1@/);
+        assert.ok(await page.evaluate(`document.activeElement.matches('${eye}')`));
+        assert.equal(await page.evaluate(saved + ".value"), copy.id);
+      } finally { await d.close(); }
+    });
+  }
+
   for (const step of ["year", "copy", "save", "delete", "lost save reply", "lost delete reply", "refused delete"]) {
     it(`retries the selected report after a failure involving ${step} without repeating writes`, async () => {
       const d = await world();
@@ -1409,6 +1450,7 @@ describe("the console in a browser", () => {
         const interrupted = step.startsWith("lost") || step === "refused delete";
         const parent = step === "copy" || saving ? "#analysisView" : "#yearDialog";
         await signIn(page, d, PHONE);
+        if (step === "copy") await page.evaluate("Date.now = () => new Date(2039, 0, 31, 12).getTime(); true");
         if (parent === "#yearDialog") await page.click('#analysisCard [data-action="open-year"]');
         else await page.evaluate("location.hash = 'analysis'; true");
         const pick = (field: string, value: string) => page.evaluate(`(() => {
@@ -1458,6 +1500,12 @@ describe("the console in a browser", () => {
         for (let i = 0; i < 2; i++) {
           const retry = parent + " [role=alert] + button";
           await page.waitUntil(`document.querySelector('${retry}')`, "read interrupted");
+          if (step === "copy" && !i) {
+            await page.evaluate(`window.retryButton = document.querySelector('${retry}');
+              Date.now = () => new Date(2039, 1, 1, 12).getTime(); document.dispatchEvent(new Event('visibilitychange')); true`);
+            await page.waitUntil("document.getElementById('annualLink').dataset.season === ''", "February");
+            assert.ok(await page.evaluate("window.retryButton.isConnected"), "keep the failed read until retry");
+          }
           await page.click(retry);
         }
         await page.waitUntil(year, "report after retry");
@@ -3798,6 +3846,96 @@ describe("the console on routers of other brands", () => {
       return out;
     })()`);
   }
+
+  function simulateRollbackProgress(demo: DemoDaemon, readFailures: () => number): void {
+    const heal = demo.stack.selfHeal!;
+    const status = heal.status();
+    const now = new Date().toISOString();
+    const deadlineIso = new Date(Date.now() + 180_000).toISOString();
+    heal.status = () => ({ ...status, lockRollback: { afterMin: null, probeEnabled: true,
+      watch: { lockUpdatedAtIso: now, wanUpSinceIso: null, deadlineIso,
+        undo: "restore", probe: { checkedAtIso: now, failures: readFailures(), pending: false } } } });
+  }
+
+  it("keeps updating rollback progress when a successful poll takes longer than its interval", async () => {
+    const demo = await brand("unverified");
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `const schedule = window.setInterval;
+        window.setInterval = (fn, delay, ...args) => {
+          if (delay === 10000) { (window.polls ??= []).push(fn); return 0; }
+          return schedule(fn, delay, ...args);
+        };`,
+    });
+    try {
+      let failures = 1;
+      simulateRollbackProgress(demo, () => failures);
+      await signIn(page, demo, PHONE);
+      await page.click('[data-action="open-controls"]');
+      const text = "document.querySelector('#controlsDialog').textContent";
+      await page.waitUntil(text + ".includes('Consecutive checks without a reply · 1')", "initial progress");
+      await page.evaluate(`(() => {
+        const send = window.fetch;
+        window.waiting = [];
+        window.fetch = async (...request) => {
+          const result = await send(...request);
+          if (new URL(result.url).pathname === '/api/session/status') await new Promise(resolve => window.waiting.push(resolve));
+          return result;
+        };
+        window.tick = () => window.polls.forEach(fn => fn());
+        return true;
+      })()`);
+      for (failures = 2; failures <= 3; failures++) {
+        await page.evaluate("window.tick(); true");
+        await page.waitUntil("window.waiting.length === 1", "slow reply held");
+        await page.evaluate("window.tick(); window.waiting.shift()(); true");
+        await page.waitUntil(text + `.includes('Consecutive checks without a reply · ${failures}')`, "progress after an overlapping tick", 2500);
+      }
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await demo.close();
+    }
+  });
+
+  it("keeps the newest rollback observation when a prior status reply arrives last", async () => {
+    const demo = await brand("unverified");
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `window.EventSource = class extends EventTarget { constructor() { super(); window.push = this; } close() {} };`,
+    });
+    try {
+      let failures = 7;
+      simulateRollbackProgress(demo, () => failures);
+      await signIn(page, demo, PHONE);
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "controls");
+      await page.evaluate(`(() => {
+        const send = window.fetch;
+        window.fetch = async (...request) => {
+          const result = await send(...request);
+          if (new URL(result.url).pathname === '/api/session/status') {
+            window.fetch = send;
+            await new Promise(resolve => { window.releaseStatus = resolve; });
+          }
+          return result;
+        };
+        window.changeLock = () => window.push.dispatchEvent(new MessageEvent('control:applied', { data: JSON.stringify({
+          summaryZh: "模拟", summaryEn: "Simulated",
+          lockState: { mode: "unlocked", updatedAtIso: new Date().toISOString(), lteBands: "all", nrBands: [], cellLock: null }
+        }) }));
+        return window.changeLock();
+      })()`);
+      await page.waitUntil("!!window.releaseStatus", "old status held", 2500);
+      failures = 1;
+      await page.evaluate("window.changeLock()");
+      const text = "document.querySelector('#controlsDialog').textContent";
+      await page.waitUntil(text + ".includes('Consecutive checks without a reply · 1')", "latest status", 2500);
+      await page.evaluate("window.releaseStatus(); true");
+      await sleep(180);
+      assert.match(await page.evaluate<string>(text), /Consecutive checks without a reply · 1/);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await demo.close();
+    }
+  });
 
   for (const scenario of ["openwrt", "unverified"] as const) {
     it(`shows ongoing lock checks on ${scenario} regardless of enabled controls`, async () => {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { maskDeviceName } from "../src/privacy-mask.ts";
 import { PrivacyState, displayValue, maskCodeInText, maskValue } from "../web/src/core/privacy.ts";
 
 describe("web core: privacy mode", () => {
@@ -18,6 +19,16 @@ describe("web core: privacy mode", () => {
     assert.equal(maskCodeInText("Code 123-456, or 123 456", "123456"), "Code •••••••, or •••••••", "written in halves");
     assert.equal(maskCodeInText("Code 12", "12"), "Code 12");
     assert.equal(maskCodeInText("plain", null), "plain");
+  });
+
+  it("masks addresses inside labels consistently across the console and saved reports", () => {
+    const mac = "02:00:5E:10:00:01";
+    assert.equal(maskDeviceName("BRW02005e100001", mac), "BRW…");
+    assert.equal(maskDeviceName("Printer-0200.5E10.0001", mac), "Printer-…");
+    assert.equal(maskDeviceName("书房 020_05e.1000-01 电视", mac), "书房 … 电视");
+    assert.equal(maskDeviceName("Guest 02:00-5E:10-00:03 and 0200.5e10.0002", mac), "Guest … and …");
+    assert.equal(maskDeviceName("Guest 02-00-5E-10-00-03"), "Guest …");
+    assert.equal(maskDeviceName("Studio 2026 · A19F", mac), "Studio 2026 · A19F");
   });
 
   it("masks every code the analysis finds, though the message has no code to copy, and leaves the rest readable", () => {

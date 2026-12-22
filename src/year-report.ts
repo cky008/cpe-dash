@@ -2,6 +2,7 @@ import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { type ClientDay, type HistoryDay, type HistoryPeriod, type Medium, calendarDate } from "./history-period.ts";
 import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
 import { latestUptime, recoverDay } from "./history-recovery.ts";
+import { maskDeviceName } from "./privacy-mask.ts";
 import { MODES, combine, maximum, sumKeys } from "./year-stats.ts";
 import { yearUsage } from "./year-usage.ts";
 
@@ -79,17 +80,6 @@ function connections(days: HistoryDay[], retained: HistoryDay[], year: number, g
   return { ...totals, longest, mostDrops };
 }
 
-/** A name can contain this device's own address in arbitrary groups, or a
- * different address in a common notation. Neither belongs in a saved report. */
-function reportDeviceName(name: string, mac: string): string {
-  const digits = mac.match(/[\da-f]/gi);
-  if (digits?.length === 12) {
-    // Only twelve hex digits enter this expression. Its separators cannot match a digit.
-    name = name.replace(new RegExp(digits.join("[\\s:._-]*"), "gi"), "…");
-  }
-  return name.replace(/[\da-f]{2}([:\s._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|[\da-f]{4}([:\s._-])[\da-f]{4}\2[\da-f]{4}|[\da-f]{6}[:\s._-][\da-f]{6}|[\da-f]{12,}/gi, "…");
-}
-
 function devices(days: HistoryDay[]) {
   const members = new Map<string, Omit<ClientDay, "mac"> & { days: number }>();
   const present = new Map<string, Set<string>>();
@@ -122,7 +112,7 @@ function devices(days: HistoryDay[]) {
   for (const m of members.values()) media[m.medium]++;
   const peak = maximum(days, d => d.devices?.peak ?? null)?.devices;
   const top = [...members].sort(([, a], [, b]) => b.onlineMs - a.onlineMs || b.days - a.days || a.first - b.first)
-    .slice(0, 10).map(([mac, row]) => ({ ...row, name: reportDeviceName(row.name, mac) }));
+    .slice(0, 10).map(([mac, row]) => ({ ...row, name: maskDeviceName(row.name, mac) }));
   return { peak: peak?.peak ?? null, at: peak?.at ?? null, average: samples ? sum / samples : null,
     distinct: truncated && !members.size ? null : members.size, top, media, truncated };
 }

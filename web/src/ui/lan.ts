@@ -165,7 +165,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
         dialog.querySelector<HTMLInputElement>("input[name=reservedIp]")?.focus();
       }, "btn-ghost") : null;
       rows.append(h("div", { class: "flex flex-wrap items-center gap-2 py-2" },
-        h("div", { class: "flex-1 min-w-32" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name) || t("topo.unnamed")),
+        h("div", { class: "flex-1 min-w-32" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name, r.macAddress) || t("topo.unnamed")),
           ip(r.ipAddress), h("div", { class: "text-xs muted" }, sensitive(ctx, "mac", r.macAddress, "topology"))),
         editable ? h("div", { class: "flex flex-wrap gap-1" }, edit, release) : null));
     }
@@ -178,7 +178,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     for (const entry of entries) {
       const host = ctx.store.state.topology?.hosts.find(h => h.active && h.ipv4Address === entry.internalClient);
       rows.append(h("div", { class: "rounded-xl bg-base-200/50 p-3 space-y-1" },
-        h("div", { class: "text-sm font-bold break-all" }, visibleDeviceName(ctx, host?.displayName ?? "") || t("lan.upnpClient")),
+        h("div", { class: "text-sm font-bold break-all" }, visibleDeviceName(ctx, host?.displayName ?? "", host?.macAddress) || t("lan.upnpClient")),
         ip(entry.internalClient), h("p", { class: "num text-sm" }, entry.protocol + " · WAN " + entry.externalPort + " → LAN " + entry.internalPort),
         entry.description && !ctx.privacy.isMasked("topology") && h("p", { class: "text-xs muted break-all" }, entry.description)));
     }

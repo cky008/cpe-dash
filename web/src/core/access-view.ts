@@ -1,4 +1,4 @@
-import { accessHosts } from "../../../src/access-state.ts";
+import { accessHosts, routerLabel } from "../../../src/access-state.ts";
 import { type AccessGuard, type ProtectedDevice, normalizeMac } from "../../../src/access-plan.ts";
 import type { AccessGuardInfo, TerminalHostEntry, TimeRule } from "../../../src/api-contract.ts";
 import type { Locale } from "./i18n.ts";
@@ -28,6 +28,23 @@ export function formatWeekMask(mask: string, locale: Locale): string {
   if (mask === "0000011") return zh ? "周末" : "Weekends";
   const names = DAY_NAMES[locale].filter((_, i) => mask[i] === "1");
   return names.join(zh ? "、" : ", ");
+}
+
+// Both editors create new router windows. Offer the same eligible devices
+// and check every duplicate row for the local administrator.
+export function scheduleTargets(rows: readonly TerminalHostEntry[], guard: AccessGuardInfo | null): Map<string, TerminalHostEntry> {
+  if (!guard) return new Map();
+  const choices = accessHosts(rows);
+  for (const address of [guard.daemonHostMac, guard.requesterMac]) if (address) choices.delete(normalizeMac(address) ?? "");
+  for (const host of rows) if (host.isLocalDevice) choices.delete(normalizeMac(host.macAddress) ?? "");
+  return choices;
+}
+
+export function sameScheduleTarget(selected?: TerminalHostEntry, latest?: TerminalHostEntry): boolean {
+  if (!selected || !latest) return false;
+  const mac = normalizeMac(selected.macAddress);
+  return !!mac && mac === normalizeMac(latest.macAddress) &&
+    selected.displayName === latest.displayName && routerLabel(selected) === routerLabel(latest);
 }
 
 /** An end at or before the start means the window runs past midnight. */

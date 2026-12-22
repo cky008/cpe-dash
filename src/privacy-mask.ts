@@ -67,3 +67,14 @@ export function maskIpAddress(raw: string): string {
   }
   return "****";
 }
+
+/** A name can contain this device's own address in arbitrary groups, or a
+ * different address in a common notation. Hide both in the console and saved reports. */
+export function maskDeviceName(name: string, mac = ""): string {
+  const digits = mac.match(/[\da-f]/gi);
+  if (digits?.length === 12) {
+    // Only twelve hex digits enter this expression. Its separators cannot match a digit.
+    name = name.replace(new RegExp(digits.join("[\\s:._-]*"), "gi"), "…");
+  }
+  return name.replace(/(?:[\da-f]{2}[:-]){5}[\da-f]{2}|[\da-f]{2}([:\s._-])(?:[\da-f]{2}\1){4}[\da-f]{2}(?!\1[\da-f]{2})|[\da-f]{4}([:\s._-])[\da-f]{4}\2[\da-f]{4}|[\da-f]{6}[:\s._-][\da-f]{6}|[\da-f]{12,}/gi, "…");
+}

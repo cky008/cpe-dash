@@ -1032,7 +1032,8 @@ describe("local network and access control in a browser", () => {
         const { monitor } = d.stack;
         const snap = (await monitor.refreshTopology({ ignoreCooldown: true }))!;
         const temporary = "02:00:5E:10:00:FC";
-        snap.hosts.push({ ...snap.hosts[0]!, macAddress: temporary, displayName: "VisitingTablet" });
+        snap.hosts.push({ ...snap.hosts[0]!, macAddress: temporary, isLocalDevice: false, displayName: "VisitingTablet" });
+        snap.hosts.push({ ...snap.hosts[0]!, macAddress: "02:00:5E:10:00:FB", isLocalDevice: true, displayName: "LocalAdmin" });
         await signIn(page, d, PHONE);
         await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('VisitingTablet')", "extra device");
         await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
@@ -1041,6 +1042,7 @@ describe("local network and access control in a browser", () => {
         await page.evaluate(button("Add window") + ".click(); true");
         const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
         const save = button("Save");
+        assert.equal(await page.evaluate(pick + ".textContent.includes('LocalAdmin')"), false);
         await page.evaluate(`(() => {
           const field = ${pick};
           field.value = ${literal(temporary)};
@@ -1429,6 +1431,46 @@ describe("local network and access control in a browser", () => {
       } finally { await d.close(); }
     });
   }
+
+  it("masks addresses inside device names, action labels and confirmations without changing saved names", async () => {
+    const d = await world({ scenario: "security" });
+    try {
+      const cpe = d.router.cpe!;
+      const { monitor } = d.stack;
+      const snap = (await monitor.refreshTopology({ ignoreCooldown: true }))!;
+      const device = snap.hosts.find(h => h.displayName === "tablet-upstairs")!;
+      const digits = device.macAddress.replaceAll(":", "");
+      const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('BRW'))";
+      const full = device.displayName = "BRW" + digits.toLowerCase();
+      const others = snap.hosts.filter(h => h !== device && h.active);
+      for (const [index, format] of [[0, [4, 8]], [1, [3, 10]]] as const) {
+        const host = others[index]!;
+        const ref = host.macAddress.replaceAll(":", "");
+        host.displayName = "Printer-" + [ref.slice(0, format[0]), ref.slice(format[0], format[1]), ref.slice(format[1])].join(".");
+      }
+      await signIn(page, d, PHONE);
+      await page.waitUntil(row + "?.querySelector('[data-action=nickname]')", "named device");
+      const content = "document.querySelector('#topologyCard tbody').textContent";
+      assert.match(await page.evaluate<string>(content), /BRW…/);
+      assert.equal((await page.evaluate<string>(content)).match(/Printer-…/g)?.length, 2);
+      const label = row + ".querySelector('[data-action=nickname]').getAttribute('aria-label')";
+      assert.match(await page.evaluate<string>(label), /BRW…$/);
+      await page.click("#privacyBtn");
+      await page.waitUntil(content + ".includes(" + literal(full) + ")", "actual name is visible");
+      assert.equal(await page.evaluate<boolean>(label + ".endsWith(" + literal(full) + ")"), true);
+      await page.click("#privacyBtn");
+      await page.waitUntil(content + ".includes('BRW…')", "name masked again");
+      await page.evaluate(row + ".lastElementChild.querySelector('button').click();true");
+      await page.waitUntil(isOpen("confirmDialog"), "device confirmation");
+      const confirmation = await page.evaluate<string>("document.querySelector('#confirmDialog').textContent");
+      assert.match(confirmation, /BRW…/);
+      assert.doesNotMatch(confirmation, /BRW[\da-f]{12}/i);
+      await page.click("#confirmCheckInput");
+      await page.click("#confirmOk");
+      await until(() => cpe.router.macFilter.ssids[0]!.deny.some(([addr]) => addr === device.macAddress), "blocked on Wi-Fi");
+      assert.deepEqual(cpe.router.macFilter.ssids[0]!.deny.find(([addr]) => addr === device.macAddress), [device.macAddress, full]);
+    } finally { await d.close(); }
+  });
 
   it("keeps a local device nickname on screen and off the combined Wi-Fi list", async () => {
     const d = await world({ scenario: "security" });

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { parseHostInfoJson, parseHostListXml } from "../src/protocols/hilink/parsers.ts";
 import type { TerminalHostEntry, TimeRule } from "../src/api-contract.ts";
-import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, wifiListCandidates, wifiListNote } from "../web/src/core/access-view.ts";
+import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, scheduleTargets, sameScheduleTarget, wifiListCandidates, wifiListNote } from "../web/src/core/access-view.ts";
 
 /** RFC 7042 documentation MACs only (AGENTS.md 铁律二). */
 function host(mac: string, over: Partial<TerminalHostEntry> = {}): TerminalHostEntry {
@@ -28,6 +28,25 @@ function host(mac: string, over: Partial<TerminalHostEntry> = {}): TerminalHostE
 }
 
 describe("web core: access-control view helpers", () => {
+  it("uses the same eligible devices for new windows and scheduled access", () => {
+    const mac = (n: number) => `00:00:5E:00:53:0${n}`;
+    const hosts = [1, 2, 3, 4].map(n => host(mac(n)));
+    hosts.push(host(mac(3), { isLocalDevice: true, active: false }), host("invalid"));
+    const guard = { daemonHostMac: mac(1), requesterMac: mac(2).replaceAll(":", "-").toLowerCase() };
+    assert.deepEqual([...scheduleTargets(hosts, guard).keys()], [mac(4)]);
+    assert.equal(scheduleTargets(hosts, null).size, 0);
+  });
+
+  it("checks the displayed and original router names when confirming a scheduled target", () => {
+    const target = host("00:00:5E:00:53:01", { displayName: "Local", routerDisplayName: "Original" });
+    assert.ok(sameScheduleTarget(target, { ...target, leaseTimeRemainingSec: 8 }));
+    assert.ok(!sameScheduleTarget(target, undefined));
+    assert.ok(!sameScheduleTarget(host("invalid"), host("invalid")));
+    assert.ok(!sameScheduleTarget(target, { ...target, displayName: "Renamed" }));
+    assert.ok(!sameScheduleTarget(target, { ...target, routerDisplayName: "Changed" }));
+    assert.ok(!sameScheduleTarget(target, { ...target, macAddress: "00:00:5E:00:53:02" }));
+  });
+
   it("offers Wi-Fi only with wireless evidence and protects an administrator on an unknown link", () => {
     const rows = [{}, { InterfaceType: "Other", Layer2Interface: "LAN1" }, { InterfaceType: "Wireless", Layer2Interface: "LAN1" },
       { InterfaceType: "wifi7-mld" }, { Layer2Interface: "SSID1" }, { Frequency: "6GHz" }, { Frequency: "5GHz" },

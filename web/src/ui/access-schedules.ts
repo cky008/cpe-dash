@@ -3,7 +3,7 @@ import type { AccessScheduleResponse } from "../../../src/api-contract.ts";
 import { cleanDeviceName, findTimeRuleConflicts, normalizeMac } from "../../../src/access-plan.ts";
 import { type AccessLayer, type AccessPlan, type AccessTiming, checkScheduledList, nativeWindow, ownsAccess } from "../../../src/access-schedule.ts";
 import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
-import { dayNames, formatWeekMask, hostLink } from "../core/access-view.ts";
+import { dayNames, formatWeekMask, hostLink, sameScheduleTarget, scheduleTargets } from "../core/access-view.ts";
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
@@ -57,8 +57,9 @@ export function openSchedules(ctx: AppContext): void {
   };
   const readLists = async (fresh = false): Promise<void> => {
     const currentRouter = sameRouter(ctx, fresh ? "accessControl" : "accessReply");
+    const before = ctx.store.state;
     const res = fresh ? await ctx.api.refreshAccessControl() : await ctx.api.accessControl();
-    if (!closed && currentRouter(res.accessControl)) ctx.store.update({ accessControl: res.accessControl, accessGuard: res.guard }, ["accessControl"]);
+    if (!closed && currentRouter(res.accessControl)) ctx.store.loadAccess(before, res);
   };
   const read = async (fresh = false): Promise<void> => {
     const currentRouter = sameRouter(ctx);
@@ -130,15 +131,12 @@ export function openSchedules(ctx: AppContext): void {
       startTime > endTime ? h("p", { class: "text-xs muted" }, a.overnight) : null);
   };
 
+  const candidates = () => scheduleTargets(ctx.store.state.topology?.hosts ?? [], ctx.store.state.accessGuard);
   const editor = () => {
     const { scheduler, topology, accessControl: ac, accessGuard: guard } = ctx.store.state;
     const a = ctx.words.access;
     if (!ac || !topology || !guard) return h("p", { class: "text-sm muted" }, t("missing"));
-    const hosts = accessHosts(topology.hosts);
-    for (const host of topology.hosts) {
-      const address = normalizeMac(host.macAddress);
-      if (address && (host.isLocalDevice || address === guard.daemonHostMac || address === guard.requesterMac)) hosts.delete(address);
-    }
+    const hosts = candidates();
     const target = hosts.get(mac);
     if (!target) mac = "";
     const name = cleanDeviceName(routerLabel(target));
@@ -188,6 +186,13 @@ export function openSchedules(ctx: AppContext): void {
       const body = [label(target?.displayName ?? "", mac), t(kind) + " · " + schedule(timing), ...lines];
       if (unconfirmedWrite(scheduler, [rule || layer === "wifi" ? "accessControl" : "firewallMacFilter"])) body.push(ctx.t("ctl.experimental_note"));
       if (!await ctx.confirm({ title: title(), body, confirmLabel: a.save, tone: "warning" }) || closed) return;
+      const latest = candidates().get(mac);
+      if (mac !== plan.macAddress || !sameScheduleTarget(target, latest) ||
+          (!rule && plan.layer === "wifi" && !latest?.medium.startsWith("WIFI_"))) {
+        mac = "";
+        error = ctx.t("topo.name_stale");
+        return;
+      }
       if (rule) {
         const res = await ctx.api.timeRule({ action: "create", expectedRouter: ac.routerRevision, expectedRevision: ac.timeRules.revision, rule, confirm: true });
         if (!currentRouter(res.accessControl)) return;
@@ -256,7 +261,8 @@ export function openSchedules(ctx: AppContext): void {
   let router = ctx.store.state.accessControl?.routerRevision;
   const onLists = ctx.store.subscribe(["topology", "accessControl"], () => {
     const next = ctx.store.state.accessControl?.routerRevision;
-    if (next !== router) mac = "";
+    // A disappearance during confirmation invalidates the choice even if the device returns.
+    if (next !== router || (mac && !candidates().has(mac))) mac = "";
     router = next;
     if (!busy) render();
   });
