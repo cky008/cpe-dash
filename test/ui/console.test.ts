@@ -3820,6 +3820,43 @@ describe("the console on routers of other brands", () => {
     assert.deepEqual(page.exceptions, []);
   }
 
+  it("shows a verified external band change without a write event or losing a half-typed selection", async (t) => {
+    const demo = await brand("pinsu");
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: `const schedule = window.setInterval;
+        window.setInterval = (fn, delay, ...args) => {
+          if (delay === 10000) (window.testPolls ??= []).push(fn);
+          return schedule(fn, delay, ...args);
+        };`,
+    });
+    try {
+      const first = { ...demo.stack.controls.getPersistedLockState(), mode: "band_lock" as const, lteBands: [3] };
+      demo.stack.stateStore.update({ lockState: first });
+      const drift = { status: "drift" as const, issues: ["B3 no longer selected"], checkedAtIso: null, routerLteBands: [7] };
+      t.mock.method(demo.stack.controls, "getLockVerification", () => demo.stack.controls.getPersistedLockState().lteBands === first.lteBands
+        ? drift : { ...drift, status: "consistent", issues: [] });
+      await signIn(page, demo);
+      await page.waitUntil("document.querySelector('#bannerArea').textContent.includes('B3 no longer selected')", "the old drift warning");
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+      const field = "document.querySelector('#controlsDialog input[data-bands=lte]')";
+      const current = "document.getElementById('controlsDialog').textContent";
+      await page.waitUntil(`${field} && ${current}.includes('Band lock · B3')`, "the current band");
+      await page.evaluate(`(() => { const input = ${field}; input.value = '1,3'; input.dispatchEvent(new Event('input')); input.focus(); return true; })()`);
+      // The independent read closed the old watch, with no control:applied.
+      demo.stack.stateStore.update({ lockState: { ...first, lteBands: [7] } });
+      await page.evaluate("window.testPolls.forEach((poll) => poll()); true");
+      await page.waitUntil(`${current}.includes('Band lock · B7')`, "the actual setting on the next poll", 3000);
+      await page.waitUntil("!document.querySelector('#bannerArea').textContent.includes('B3 no longer selected')", "the warning to clear");
+      assert.deepEqual(await page.evaluate(`[${field}.value, document.activeElement === ${field}]`), ["1,3", true]);
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+      await closeDialogs(page);
+      await demo.close();
+    }
+  });
+
   it("reports only submission when the stream is connecting and the band reply retains the old choice", async (t) => {
     const demo = await brand("pinsu");
     try {

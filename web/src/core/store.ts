@@ -232,7 +232,7 @@ export function reduceSseEvent(state: Readonly<AppState>, event: SseEvent): Redu
       return { patch: { scheduler }, topics: ["scheduler"] };
     }
     case "control:applied":
-      return event.data.lockState ? { patch: { lockState: event.data.lockState }, topics: ["locks"] } : { patch: {}, topics: [] };
+      return event.data.lockState ? { patch: { lockState: event.data.lockState, lockVerification: null }, topics: ["locks"] } : { patch: {}, topics: [] };
     case "alert":
       return { patch: { alerts: mergeAlerts(state.alerts, [event.data]) }, topics: ["alerts"] };
     case "sms:status":
@@ -277,9 +277,21 @@ export class Store {
     return this.#state;
   }
 
+  /** A manual edit can end an existing watch without a new timestamp
+   * or a write event. Never pair a newer choice with a late poll's verdict. */
+  syncLocks(before: Readonly<AppState>, snapshot: Pick<AppState, "lockState" | "lockVerification">): void {
+    const now = this.#state;
+    if (now.routerEpoch !== before.routerEpoch || now.lockState !== before.lockState || now.lockVerification !== before.lockVerification) return;
+    if (!snapshot.lockState || !snapshot.lockVerification) return;
+    const same = JSON.stringify(now.lockState) === JSON.stringify(snapshot.lockState);
+    const lockVerification = snapshot.lockVerification;
+    if (same && JSON.stringify(now.lockVerification) === JSON.stringify(lockVerification)) return;
+    this.update({ lockState: same ? now.lockState : snapshot.lockState, lockVerification }, ["locks"]);
+  }
+
   /** Merge a batch of cached reads once. A push received in flight takes
    * priority, then the newest capture. Do not mix observation revisions. */
-  loadSnapshots(before: Readonly<AppState>, snapshots: Partial<Pick<AppState, "topology" | "accessControl" | "accessGuard" | "settings" | "lockVerification">>): void {
+  loadSnapshots(before: Readonly<AppState>, snapshots: Partial<Pick<AppState, "topology" | "accessControl" | "accessGuard" | "settings">>): void {
     const now = this.#state;
     if (now.routerEpoch !== before.routerEpoch) return;
     const fields = ["topology", "accessControl", "settings"] as const;
@@ -295,9 +307,7 @@ export class Store {
       if (revision && patch[field] && patch[field]?.routerRevision !== revision) delete patch[field];
     }
     if (!("accessControl" in patch)) delete patch.accessGuard;
-    if (!("settings" in patch)) delete patch.lockVerification;
     const topics: Topic[] = fields.filter(k => k in patch);
-    if ("lockVerification" in patch) topics.push("locks");
     if (topics.length) this.update(patch, topics);
   }
 

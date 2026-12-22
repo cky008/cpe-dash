@@ -332,6 +332,7 @@ export interface AuthLoginRequest {
   - `recentAlerts`：最多保留最近 100 条，按时间升序
 - **`TelemetryRefreshResponse`**：POST /api/telemetry/refresh（不含 lockState / recentAlerts）
 - **`SessionStatusResponse`**：GET /api/session/status
+  - `lockState` 和 `lockVerification` 与 `GET /api/telemetry` 取自同一份缓存。用户在路由器上改过频段，烽燧核对后可能直接结束观察。控制台通过这两个字段更新当前设置和核对提示，不需要再登录路由器。
   - `selfHeal`：WAN 自愈接下来会做什么（两部分都关闭时 afterMin 为 null）
 - **`SelfHealStatus`**：src/self-heal-status.ts（零依赖，守护进程、控制台与在线演示共用）；不含路由器或设备标识
   - `lockRollback.afterMin`：LOCK_ROLLBACK_AFTER_MIN；null = 关闭

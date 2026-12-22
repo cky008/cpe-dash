@@ -1,4 +1,4 @@
-import type { PersistedLockState } from "../../../src/api-contract.ts";
+import type { LockStateResponse } from "../../../src/api-contract.ts";
 import { formatClock, formatCountdown } from "../core/format.ts";
 import { unlockTextKeys } from "../core/device-access-view.ts";
 import { type RebootWatch, lockWatchView, rebootView } from "../core/progress-view.ts";
@@ -13,8 +13,11 @@ export function noteReboot(): void {
 }
 
 /** Only the event carries the read-back verdict. A 200 reply can retain the previous lock. */
-export function recordLockReply(ctx: AppContext, state: PersistedLockState): void {
-  ctx.store.update({ lockState: state }, ["locks"]);
+export async function submitLock(ctx: AppContext, request: Promise<LockStateResponse>): Promise<void> {
+  const before = ctx.store.state;
+  const { lockState } = await request;
+  if (before.routerEpoch !== ctx.store.state.routerEpoch) return;
+  if (before.lockState === ctx.store.state.lockState) ctx.store.update({ lockState, lockVerification: null }, ["locks"]);
   if (ctx.store.state.sse.state !== "live") ctx.toast(ctx.t("ctl.lock_submitted"), "info");
 }
 
@@ -46,8 +49,7 @@ export function mountProgress(ctx: AppContext, opts: { refreshStatus(): Promise<
       if (!ok) return;
       undo.disabled = true;
       try {
-        const res = await ctx.api.unlock();
-        recordLockReply(ctx, res.lockState);
+        await submitLock(ctx, ctx.api.unlock());
         await opts.refreshStatus();
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");

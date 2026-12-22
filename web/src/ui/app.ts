@@ -202,7 +202,11 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   /** `background`: the periodic poll, which nobody is waiting on. */
   const refreshSessionStatus = async (background = false): Promise<void> => {
     try {
-      const { status, selfHeal } = await api.sessionStatus(background ? { priority: "low" } : undefined);
+      const before = store.state;
+      const snapshot = await api.sessionStatus(background ? { priority: "low" } : undefined);
+      if (before.routerEpoch !== store.state.routerEpoch) return;
+      const { status, selfHeal } = snapshot;
+      store.syncLocks(before, snapshot);
       store.update({ scheduler: status, avoidance: status.avoidance, selfHeal }, ["scheduler"]);
     } catch {
       // The SSE banner already reports an unreachable daemon
@@ -229,18 +233,17 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
           scheduler: v.schedulerStatus,
           avoidance: v.schedulerStatus.avoidance,
           telemetry: store.state.telemetry === before.telemetry ? v.telemetry : store.state.telemetry,
-          lockState: v.lockState,
-          lockVerification: v.lockVerification,
           alerts: mergeAlerts(store.state.alerts, v.recentAlerts),
         },
-        ["scheduler", "telemetry", "locks", "alerts"]
+        ["scheduler", "telemetry", "alerts"]
       );
-    }
+      store.syncLocks(before, v);
+    } else if (settings.status === "fulfilled") store.syncLocks(before, settings.value);
     if (neighbors.status === "fulfilled") store.update({ neighbors: neighbors.value.neighbors }, ["neighbors"]);
     store.loadSnapshots(before, {
       ...(topology.status === "fulfilled" && { topology: topology.value.topology }),
       ...(access.status === "fulfilled" && { accessControl: access.value.accessControl, accessGuard: access.value.guard }),
-      ...(settings.status === "fulfilled" && { settings: settings.value.settings, lockVerification: settings.value.lockVerification }),
+      ...(settings.status === "fulfilled" && { settings: settings.value.settings }),
     });
     if (alerts.status === "fulfilled") store.update({ alerts: mergeAlerts(store.state.alerts, alerts.value.alerts) }, ["alerts"]);
   };

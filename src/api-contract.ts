@@ -552,6 +552,9 @@ export interface TelemetryRefreshResponse {
 export interface SessionStatusResponse {
   ok: true;
   status: SchedulerStatusSnapshot;
+  /** A verified external edit may end a rollback window without a control event. */
+  lockState: PersistedLockState;
+  lockVerification: LockVerification;
   /** What WAN self-healing will do next (both parts off: `afterMin` is `null`). */
   selfHeal: SelfHealStatus;
 }

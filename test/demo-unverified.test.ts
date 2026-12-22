@@ -54,6 +54,9 @@ describe("demo world: an unverified model", () => {
       // The band lock and the redial go the generic way and are read back
       const locked = (await (await fetch(`${demo.baseUrl}/api/control/band-lock`, { method: "POST", headers, body: JSON.stringify({ lteBands: ["B3"], confirm: true }) })).json()) as LockStateResponse;
       assert.deepEqual([locked.lockState.mode, locked.lockState.lteBands], ["band_lock", [3]]);
+      const cached = await get<SessionStatusResponse>("/api/session/status");
+      assert.deepEqual(cached.lockState, locked.lockState);
+      assert.deepEqual(cached.lockVerification, demo.stack.controls.getLockVerification());
       assert.equal((await fetch(`${demo.baseUrl}/api/control/band-lock`, { method: "POST", headers, body: JSON.stringify({ lteBands: ["B28"], confirm: true }) })).status, 400, "not a band this router advertises");
       assert.equal((await fetch(`${demo.baseUrl}/api/control/reconnect`, { method: "POST", headers, body: JSON.stringify({ confirm: true }) })).status, 200);
       demo.router.advance();

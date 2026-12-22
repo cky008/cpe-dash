@@ -889,6 +889,44 @@ describe("web core: state store and SSE reducer", () => {
     assert.equal(unseenAlertCount(alerts, "2026-10-31T11:00:00.000Z"), 0);
   });
 
+  it("clears a drift warning as soon as the lock it describes is replaced", () => {
+    const store = new Store();
+    store.update({ lockVerification: { status: "drift", issues: ["outside N41"], checkedAtIso: null, routerLteBands: null } }, ["locks"]);
+    const lockState = { mode: "unlocked", updatedAtIso: "", lteBands: "all", nrBands: [], cellLock: null } as const;
+    store.apply(reduceSseEvent(store.state, { name: "control:applied", data: {
+      action: "unlock_rf_locks", tsIso: "", summaryZh: "", summaryEn: "", lockState: { ...lockState, nrBands: [] },
+    } }));
+    assert.equal(store.state.lockVerification, null);
+  });
+
+  it("adopts a cached lock and its matching verification together, including changes under the same watch", () => {
+    const store = new Store();
+    let draws = 0;
+    store.subscribe(["locks"], () => { draws++; });
+    const check = (lte: number) => ({
+      lockState: { mode: "band_lock" as const, updatedAtIso: "same", lteBands: [lte], nrBands: [], cellLock: null },
+      lockVerification: { status: "consistent" as const, issues: [], checkedAtIso: null, routerLteBands: [lte] },
+    });
+    const before = store.state;
+    store.syncLocks(before, check(3));
+    const prior = store.state;
+    store.syncLocks(prior, check(7));
+    assert.deepEqual(store.state.lockState, check(7).lockState);
+    assert.deepEqual(store.state.lockVerification, check(7).lockVerification);
+    store.syncLocks(prior, check(1));
+    assert.deepEqual(store.state.lockState, check(7).lockState, "a late poll cannot undo a new setting");
+    store.syncLocks(store.state, check(7));
+    assert.equal(draws, 2, "an unchanged poll keeps the controls in place");
+    const updated = { ...check(7), lockVerification: { ...check(7).lockVerification, status: "drift" as const, issues: ["B3"] } };
+    store.syncLocks(store.state, updated);
+    assert.equal(store.state.lockVerification?.status, "drift");
+    const current = store.state;
+    store.apply(reduceSseEvent(current, { name: "router:changed", data: {} }));
+    store.syncLocks(current, check(7));
+    assert.equal(store.state.lockState, null);
+    assert.equal(store.state.lockVerification, null);
+  });
+
   it("folds every SSE event into state and the right topics", () => {
     const state = initialState();
     const hello = reduceSseEvent(state, {

@@ -1,4 +1,4 @@
-import { recordLockReply } from "./progress.ts";
+import { submitLock } from "./progress.ts";
 import { MAX_PCI, type RatName } from "../../../src/rf-bounds.ts";
 import { cellLockEffect, cellLockForm, driverFamilyOf } from "../core/lock-form.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -213,12 +213,8 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
     submit.disabled = true;
     // Locking can take the router a few seconds: say so on the button until it answers
     submit.replaceChildren(h("span", { class: "loading loading-spinner loading-xs", attrs: { "aria-hidden": "true" } }), ctx.t("cl.applying"));
-    ctx.api
-      .cellLock({ rat: check.value.rat, band: check.value.band, arfcn: check.value.arfcn, pci: check.value.pci, ...(more?.ok && more.cells.length > 0 ? { more: more.cells } : {}) })
-      .then((res) => {
-        recordLockReply(ctx, res.lockState);
-        dialog.close();
-      })
+    void submitLock(ctx, ctx.api.cellLock({ rat: check.value.rat, band: check.value.band, arfcn: check.value.arfcn, pci: check.value.pci, ...(more?.ok && more.cells.length > 0 ? { more: more.cells } : {}) }))
+      .then(() => dialog.close())
       .catch((err: unknown) => {
         formError.textContent = ctx.describeError(err);
         submit.replaceChildren(icon("lock"), ctx.t("cl.confirm"));

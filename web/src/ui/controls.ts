@@ -16,7 +16,7 @@ import { settingsReply } from "./access-result.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "../core/status-view.ts";
-import { noteReboot, recordLockReply } from "./progress.ts";
+import { noteReboot, submitLock } from "./progress.ts";
 import { runBusy } from "./widgets.ts";
 import type { HelpTopicId } from "../core/help.ts";
 import { withHelp } from "./help.ts";
@@ -134,6 +134,13 @@ export function mountControls(ctx: AppContext): { open(): void } {
   /** A band lock on another brand's router: the bands as typed (kept across re-renders). */
   const typedBands = { lte: "", nr: "" };
 
+  const currentLock = (details: boolean): HTMLElement => {
+    const { lockState, lockVerification } = ctx.store.state;
+    return h("p", { class: "text-xs muted", data: { currentLock: details ? "details" : "summary" } },
+      ctx.t("ctl.current", { summary: describeLock(ctx, lockState) }),
+      details && lockVerification?.status === "drift" ? h("span", { class: "text-warning" }, ` · ${lockVerification.issues.join("; ")}`) : null);
+  };
+
   const syncSelectionFromLock = (): void => {
     const lock = ctx.store.state.lockState;
     lteSelected.clear();
@@ -232,8 +239,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         if (!ok) return;
         runBusy(button, async () => {
           try {
-            const res = await ctx.api.bandLock(body);
-            recordLockReply(ctx, res.lockState);
+            await submitLock(ctx, ctx.api.bandLock(body));
           } catch (err) {
             fail(err);
           }
@@ -346,7 +352,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
    * lock-freq has a 5G part (`nrOpen`). With the band lock off but the cell lock on, only the way back.
    */
   const experimentalBandSection = (bands: ReadonlyArray<number>, bandLockOpen: boolean, nrOpen: boolean): HTMLElement => {
-    const current = h("p", { class: "text-xs muted" }, ctx.t("ctl.current", { summary: describeLock(ctx, ctx.store.state.lockState) }));
+    const current = currentLock(false);
     if (!bandLockOpen) return section(withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"), current, h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton()));
     const mask = maskSpan(bands, genericSelected);
     const refreshMask = (): void => {
@@ -377,8 +383,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         if (!ok) return;
         runBusy(applyBtn, async () => {
           try {
-            const res = await ctx.api.bandLock(body);
-            recordLockReply(ctx, res.lockState);
+            await submitLock(ctx, ctx.api.bandLock(body));
           } catch (err) {
             fail(err);
           }
@@ -429,8 +434,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         if (!ok) return;
         runBusy(unlockBtn, async () => {
           try {
-            const res = await ctx.api.unlock();
-            recordLockReply(ctx, res.lockState);
+            await submitLock(ctx, ctx.api.unlock());
             syncSelectionFromLock();
             render();
           } catch (err) {
@@ -448,7 +452,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
    * alone turned on there is no band to lock, only the way back.
    */
   const driverLockSection = (family: DriverFamily, bandLockOpen: boolean): HTMLElement => {
-    const current = h("p", { class: "text-xs muted" }, ctx.t("ctl.current", { summary: describeLock(ctx, ctx.store.state.lockState) }));
+    const current = currentLock(false);
     if (!bandLockOpen) return section(withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"), current, h("div", { class: "flex gap-2 justify-end" }, experimentalUnlockButton()));
     const nrShown = locksNrBands(family);
     const applyBtn = h("button", { class: "btn btn-warning btn-sm rounded-lg gap-1.5", attrs: { type: "button" } }, icon("lock"), ctx.t("ctl.apply_bands"));
@@ -471,8 +475,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         if (!ok) return;
         runBusy(applyBtn, async () => {
           try {
-            const res = await ctx.api.bandLock(body);
-            recordLockReply(ctx, res.lockState);
+            await submitLock(ctx, ctx.api.bandLock(body));
           } catch (err) {
             fail(err);
           }
@@ -573,7 +576,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
   };
 
   const render = (opening = false): void => {
-    const { settings, lockState, lockVerification, avoidance, scheduler } = ctx.store.state;
+    const { settings, avoidance, scheduler } = ctx.store.state;
     const noSettings = settings === null;
 
     const lteMask = maskSpan(H168_383_LTE_BANDS, lteSelected);
@@ -595,8 +598,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         if (!ok) return;
         runBusy(unlockBtn, async () => {
           try {
-            const res = await ctx.api.unlock();
-            recordLockReply(ctx, res.lockState);
+            await submitLock(ctx, ctx.api.unlock());
             syncSelectionFromLock();
             render();
           } catch (err) {
@@ -615,7 +617,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
 
     const bandSection = section(
       withHelp(ctx, ctx.t("ctl.band_lock"), "lock-band"),
-      h("p", { class: "text-xs muted" }, ctx.t("ctl.current", { summary: describeLock(ctx, lockState) }), lockVerification?.status === "drift" ? h("span", { class: "text-warning" }, ` · ${lockVerification.issues.join("; ")}`) : null),
+      currentLock(true),
       h("div", { class: "flex items-center gap-2 text-xs font-semibold" }, ctx.t("ctl.lte_bands"), lteMask, quick(H168_383_LTE_BANDS, lteSelected)),
       bandGrid("LTE", H168_383_LTE_BANDS, lteSelected, refreshMasks),
       h("div", { class: "flex items-center gap-2 text-xs font-semibold pt-1" }, ctx.t("ctl.nr_bands"), nrMask, quick(H168_383_NR_BANDS, nrSelected)),
@@ -1006,8 +1008,14 @@ export function mountControls(ctx: AppContext): { open(): void } {
   };
 
   // Not on "scheduler": its 10 s poll would reset a half-typed DMZ address
-  ctx.store.subscribe(["settings", "locks"], () => {
+  ctx.store.subscribe(["settings"], () => {
     if (dialog.open) render();
+  });
+  // A background verification must not replace the field being edited.
+  ctx.store.subscribe(["locks"], () => {
+    if (!dialog.open) return;
+    const label = dialog.querySelector<HTMLElement>("[data-current-lock]");
+    label?.replaceWith(currentLock(label.dataset["currentLock"] === "details"));
   });
   ctx.store.subscribe(["scheduler"], () => {
     if (!dialog.open) return;

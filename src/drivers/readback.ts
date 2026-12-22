@@ -234,6 +234,12 @@ export async function unfinishedUnlock(
   if (!old) return previous;
   const missing = missingSteps(check, after, null, old) ?? (reset ? {} : undefined);
   if (reset && missing) missing.fullReset = reset;
+  // A partial shared reset remains a separate release on each side.
+  // Keep the masks we really saw to detect a subsequent manual edit.
+  const releases = { ...old.unconfirmed?.releases };
+  if (old.resetDefaults && missing?.lteBands === "all") releases.lte = true;
+  if (old.resetDefaults && missing?.nrBands === "all") releases.nr = true;
+  if (missing && Object.keys(releases).length) missing.releases = releases;
   const evidence = { ...old };
   const state = { ...previous, bandReadback: evidence };
   if (missing) evidence.unconfirmed = { ...old.unconfirmed, ...missing };
@@ -246,8 +252,13 @@ export async function unfinishedUnlock(
     if ((done && !done.has(key)) || !old[key]) continue;
     const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
     const current = after[key];
-    if (!current || !sameBands("all", current, supported)) continue;
+    const seen = key === "lteBands" ? old.observedBands?.lte : key === "nrBands" ? old.observedBands?.nr : undefined;
+    if (!current || !matchesBandTarget(after, "all", current, supported, seen)) continue;
     evidence[key] = current;
+    if (old.resetDefaults && key !== "nrNsaBands") {
+      releases[key === "lteBands" ? "lte" : "nr"] = true;
+      evidence.unconfirmed = { ...evidence.unconfirmed, releases };
+    }
     if (key === "lteBands") state.lteBands = "all";
     if (key === "nrBands") state.nrBands = [];
   }
@@ -309,7 +320,8 @@ function stepProgress(
     const wanted = !target ? "all" : key === "lteBands" ? target.lte
       : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
     const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
-    if (now == null || was == null || wanted === null || !matchesBandTarget(after, wanted, now, supported) || sameSelection(after, was, now, supported)) continue;
+    const seen = key === "lteBands" ? target?.observedBands?.lte : key === "nrBands" ? target?.observedBands?.nr : undefined;
+    if (now == null || was == null || wanted === null || !matchesBandTarget(after, wanted, now, supported, seen) || sameSelection(after, was, now, supported)) continue;
     left[key] = now;
     changed = true;
   }
@@ -384,7 +396,7 @@ export function confirmFullReset(
   )) return "pending";
   if (!scope) return;
   if (!current) return "pending";
-  const results = resetComparisons(current, scope, true);
+  const results = resetComparisons(current, scope, previous.bandReadback?.observedBands, true);
   if (results.includes(false)) return;
   if (results.includes(null)) return "pending";
   const state = genericLockState("all");
@@ -472,8 +484,9 @@ export function delayedReleases(lock: PersistedLockState, reading: DriverLockSta
   if (!pending || !current) return released;
   const { releases } = pending;
   const listed = confirmedOpenLists(lock, current);
-  if ((releases?.lte || listed?.lte) && sameBands("all", current.lteBands, current.supportedLte)) released.lte = true;
-  if ((releases?.nr || listed?.nr) && sameBands("all", current.nrBands, current.supportedNr) &&
+  const seen = lock.bandReadback?.observedBands;
+  if ((releases?.lte || listed?.lte) && matchesBandTarget(current, "all", current.lteBands, current.supportedLte, seen?.lte)) released.lte = true;
+  if ((releases?.nr || listed?.nr) && matchesBandTarget(current, "all", current.nrBands, current.supportedNr, seen?.nr) &&
       (current.supportedNrNsa === undefined || sameBands("all", current.nrNsaBands ?? null, current.supportedNrNsa))) released.nr = true;
   if (releases?.networkMode && current.networkMode === "auto" &&
       (!current.modeParts || current.modeParts.nrDisable === 0)) released.networkMode = true;
@@ -862,12 +875,12 @@ export function confirmedBandLists<T extends Pick<DriverLockState, "lteBands" | 
 /** Persist the current owner settings when a manual edit or a completed
  * release ends the old chain, even if the following command is refused. */
 export function settleDriverLock(
-  previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"]
+  previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"], confirmedRelease = false
 ): PersistedLockState {
   const observed = previous.bandReadback?.observedBands;
   const evidence = reportedBands(current);
   if (observed && evidence.bandReadback?.resetDefaults) evidence.bandReadback.observedBands = observed;
-  current = confirmedBandLists(current, observed);
+  if (confirmedRelease) current = confirmedBandLists(current, observed);
   const lte = current.lteBands ?? "all";
   const nr = current.nrBands;
   const state = genericLockState(lte, Array.isArray(nr) ? nr : []);
@@ -1018,7 +1031,7 @@ export function settleCellLocks(check: WriteCheck, targets: ReadonlyArray<Driver
 
 /** A full reset may skip unsupported radios. It must still account for
  * every cell we know about, even if this particular reading is silent. */
-const expectedReleases = new WeakMap<WriteCheck, Set<"LTE" | "NR">>();
+const expectedReleases = new WeakMap<WriteCheck, { cells: Set<"LTE" | "NR">; seen: BandEvidence["observedBands"] }>();
 export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, guarded?: RollbackRequest["guardedCells"], current?: DriverLockState): boolean {
   const expected = new Set<"LTE" | "NR">();
   for (const cell of [lock.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer]) {
@@ -1029,7 +1042,7 @@ export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, 
   const fields = lock.bandReadback?.cellFields;
   if (fields?.lteCell?.length) expected.add("LTE");
   if (fields?.nrCell?.length) expected.add("NR");
-  if (expected.size) expectedReleases.set(check, expected);
+  expectedReleases.set(check, { cells: expected, seen: lock.bandReadback?.observedBands });
   return expected.size > 0;
 }
 
@@ -1038,11 +1051,11 @@ const resetScope = new WeakMap<WriteCheck, ResetScope>();
 
 // A delayed check has exactly the same scope as the driver's original
 // readback. A disabled mode switch must not make a reset look incomplete.
-function resetComparisons(after: DriverLockState, opts: ResetScope, delayed = false): Array<boolean | null> {
-  const released = (bands: DriverLockState["lteBands"], offered: number[] | null) =>
-    delayed && after.expandedReset && Array.isArray(bands) && !offered?.length ? null : sameBands("all", bands, offered);
-  const results: Array<boolean | null> = [released(after.lteBands, after.supportedLte)];
-  if (opts.nr) results.push(released(after.nrBands, after.supportedNr));
+function resetComparisons(after: DriverLockState, opts: ResetScope, observed?: BandEvidence["observedBands"], delayed = false): Array<boolean | null> {
+  const released = (bands: DriverLockState["lteBands"], offered: number[] | null, seen?: number[]) =>
+    delayed && after.expandedReset && Array.isArray(bands) && !offered?.length ? null : matchesBandTarget(after, "all", bands, offered, seen);
+  const results: Array<boolean | null> = [released(after.lteBands, after.supportedLte, observed?.lte)];
+  if (opts.nr) results.push(released(after.nrBands, after.supportedNr, observed?.nr));
   if (after.nrNsaBands !== undefined) results.push(released(after.nrNsaBands, after.supportedNrNsa ?? after.readOnlyNsaDefaults ?? null));
 
   for (const rat of ["LTE", "NR"] as const) {
@@ -1062,7 +1075,8 @@ function resetComparisons(after: DriverLockState, opts: ResetScope, delayed = fa
 
 /** Every lock cleared: all bands on both RATs (where the router names them) and no cell lock. */
 export function settleUnlock(check: WriteCheck, after: DriverLockState | null, opts: { nr: boolean; mode: boolean; cells?: readonly ("LTE" | "NR")[] }): void {
-  const scope = { nr: opts.nr, mode: opts.mode, cells: [...(expectedReleases.get(check) ?? [])] };
+  const expected = expectedReleases.get(check);
+  const scope = { nr: opts.nr, mode: opts.mode, cells: [...(expected?.cells ?? [])] };
   if (!opts.cells) resetScope.set(check, scope);
   if (!after) return settle(check, []);
   if (opts.cells) {
@@ -1072,7 +1086,7 @@ export function settleUnlock(check: WriteCheck, after: DriverLockState | null, o
       return cell ? !cell.locked : null;
     }));
   }
-  const results = resetComparisons(after, scope);
+  const results = resetComparisons(after, scope, expected?.seen);
   if (results.some(r => r !== true)) incomplete.set(check, after);
   settle(check, results);
 }

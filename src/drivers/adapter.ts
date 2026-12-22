@@ -464,7 +464,7 @@ export class DriverRouterSession implements RouterSession {
     if (before && pending && !Object.keys(pending).length && Object.keys(releasedBands).length && !watched?.LTE && !watched?.NR) {
       // The next combination is a first form again. Its entire baseline
       // belongs to this new command, including an independently open side.
-      edited = settleDriverLock(previous, before, ctx.observedRelease);
+      edited = settleDriverLock(previous, before, ctx.observedRelease, true);
       previous = edited;
       pending = undefined;
       releasedBands = {};
@@ -485,7 +485,8 @@ export class DriverRouterSession implements RouterSession {
     if (nrDisable != null && before?.modeParts?.nrDisable == null) {
       throw new CpeControlValidationError("Cannot confirm the module's NR preference. Nothing was written.");
     }
-    const form = { lte, ...(before?.bandForm ? { bandForm: before.bandForm } : {}), ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode,
+    const observedBands = previous.bandReadback?.observedBands;
+    const form = { lte, ...(observedBands ? { observedBands } : {}), ...(before?.bandForm ? { bandForm: before.bandForm } : {}), ...(target.lte === null ? { keepLte: true } : {}), nr: target.nr, networkMode: target.networkMode,
       ...(nrDisable == null ? {} : { nrDisable }) };
     const requested = grouped && before ? groupedBands(form, before.supportedNr, before.supportedNrNsa) : form;
     const open = requestedReleases(requested);
@@ -534,6 +535,16 @@ export class DriverRouterSession implements RouterSession {
         guardedBands.networkMode = true;
       }
       const state = withCell(driverBandLockState(applied, left, write.check), guardedBands, accepted);
+      if (pending && left.resetDefaults) {
+        if (lteChanged && open.lte && !missing?.lteBands && !guardedBands.lte) {
+          releasedBands.lte = true;
+          state.lteBands = "all";
+        }
+        if (nrChanged && open.nr && nrFree && !guardedBands.nr) {
+          releasedBands.nr = true;
+          state.nrBands = [];
+        }
+      }
       if (missing && state.bandReadback) state.bandReadback.unconfirmed = { ...state.bandReadback.unconfirmed, ...missing };
       if (Object.keys(guardedBands).length && !state.cellLock) state.mode = "band_lock";
       const relaxed = !Object.keys(guardedBands).length;
@@ -541,8 +552,7 @@ export class DriverRouterSession implements RouterSession {
         ...(relaxed ? { widensOnly: true, ...(pending && state.cellLock ? { onlyCells: true } : {}) } : {}) };
     };
     try {
-      const observedBands = previous.bandReadback?.observedBands;
-      await this.#session.setBandLock(observedBands ? { ...form, observedBands } : form, write.check);
+      await this.#session.setBandLock(form, write.check);
     } catch (error) {
       // A later rejection never undoes a confirmed earlier change.
       const observed = await lockProgress(write.check, before, requested, () => this.#session.lockState());
@@ -568,6 +578,12 @@ export class DriverRouterSession implements RouterSession {
     }
     const matched = write.check.readback === "match";
     if (before && (write.check.readback === "mismatch" || (widening && !matched))) {
+      // The first shared reset has no earlier watch to recover. If it
+      // actually narrowed a band, show the reading, not our intent.
+      if (widening && before.resetDefaults && previous.mode === "unlocked" && write.check.readback === "mismatch") {
+        const observed = recordDriverEdit(previous, watched, write.check, ctx.observedRelease);
+        if (observed) return { state: observed, experimental: true, saved: null, unchanged: true, ...changed };
+      }
       const partial = progress(partialBands(write.check, before, requested), true);
       if (partial) return partial;
       if (ignoredBands(write.check, before, requested)) {
@@ -749,7 +765,7 @@ export class DriverRouterSession implements RouterSession {
         ? (["LTE", "NR"] as const).filter(rat => watched.cellLock?.rat === rat || guarded?.[rat]?.rat === rat)
         : undefined;
       if (lastBandReleased && !guarded?.LTE && !guarded?.NR) {
-        settleDriverLock(watched, current, request.observedRelease);
+        settleDriverLock(watched, current, request.observedRelease, true);
         throw new RollbackExpired("lock_changed");
       }
       if (cells?.length === 0) {

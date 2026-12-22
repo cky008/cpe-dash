@@ -350,7 +350,10 @@ export class FengSuiApi {
         }) satisfies SettingsEndpointResponse,
       accessControlView: (_input, call) => this.#accessControlView(core.monitor.getCachedAccessControl(), call) satisfies AccessControlEndpointResponse,
       cellular: () => ({ ok: true, schedulerStatus: core.scheduler.getStatus(), cellular: core.monitor.getCachedCellular() }) satisfies CellularEndpointResponse,
-      sessionStatus: () => ({ ok: true, status: core.scheduler.getStatus(), selfHeal: selfHealStatus() }) satisfies SessionStatusResponse,
+      sessionStatus: () => ({
+        ok: true, status: core.scheduler.getStatus(), selfHeal: selfHealStatus(),
+        lockState: core.controls.getPersistedLockState(), lockVerification: core.controls.getLockVerification(),
+      }) satisfies SessionStatusResponse,
       deviceProfile: () => {
         // Identity and capabilities carry no identifier, so every caller gets the same answer; tokens and
         // agents read it too, so it takes the device report's second pass as well
