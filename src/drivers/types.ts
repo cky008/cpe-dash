@@ -68,6 +68,10 @@ export interface DriverLockState {
   nrCell: CellLockState | null;
   networkMode: DriverNetworkMode | null;
   modeParts?: DriverModeParts;
+  /** A shared reset can return a full list instead of the usual unlocked sentinel. */
+  expandedReset?: true;
+  /** A reported list without the table needed to interpret it safely. */
+  missingBandCapabilities?: true;
   /** Bands the router offers, when it names them. */
   supportedLte: number[] | null;
   supportedNr: number[] | null;
@@ -274,6 +278,8 @@ export interface DriverSession {
   readonly singleCellSlot?: boolean;
   /** A band-only command cannot release either radio's configured cell. */
   readonly independentBands?: boolean;
+  /** A combined form with explicit, possibly empty LTE, SA and NSA groups. */
+  readonly groupedBandSelection?: boolean;
   nrDisableForMode?(mode: DriverNetworkMode): 0 | 1 | 2 | null;
   setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void>;
   setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void>;

@@ -5,7 +5,7 @@ import type { CellLockState, DriverNetworkMode } from "../../protocols/readings.
 import { arfcnOf, intOf, nonNegativeOf, pciOf, textOf } from "../../protocols/values.ts";
 import { lteBandOfIndex, spacingOf } from "../bands.ts";
 import { longTextOf } from "../cellular.ts";
-import type { DriverLockState } from "../types.ts";
+import type { DriverBandLockTarget, DriverLockState } from "../types.ts";
 
 /**
  * The cellular settings of a TP-Link router as its own page reads and writes them, in both forms of
@@ -141,10 +141,6 @@ export function nxBandList(bands: NxBands): string {
   return [...bands.lte.map((band) => `B${band}`), ...bands.nrSa.map((band) => `N${band}S`), ...bands.nrNsa.map((band) => `N${band}N`)].map((name) => `${name};`).join("");
 }
 
-function union(a: ReadonlyArray<number>, b: ReadonlyArray<number>): number[] {
-  return [...new Set([...a, ...b])].sort((x, y) => x - y);
-}
-
 function covers(selected: ReadonlyArray<number>, supported: ReadonlyArray<number>): boolean {
   return supported.every((band) => selected.includes(band));
 }
@@ -192,21 +188,29 @@ export function nxModeOf(selected: unknown, optionList: unknown): NetworkMode | 
 export function nxLockState(search: Record<string, string> | null, lteCell: Record<string, string> | null, nrCell: Record<string, string> | null, cfg: Record<string, string> | null): DriverLockState {
   const supported = parseNxBands(search?.["supportBandList"]);
   const mode = intOf(search?.["selectedMode"]);
-  const selected = mode === 2 ? parseNxBands(search?.["selectedBand"]) : null;
-  const supportedNr = supported === null ? null : union(supported.nrSa, supported.nrNsa);
+  const selected = mode === 2 && supported ? parseNxBands(search?.["selectedBand"]) : null;
+  const hasNr = supported && (supported.nrSa.length > 0 || supported.nrNsa.length > 0);
+  // A manual selection may leave any one of LTE, SA and NSA empty.
+  // An absent or unreadable form is not an explicit empty group.
+  const readable = selected && selected.lte.length + selected.nrSa.length + selected.nrNsa.length > 0;
   const bandsOf = (chosen: number[] | null, offered: number[] | null): number[] | "all" | null => {
     if (mode === 1) return "all";
-    if (mode !== 2 || chosen === null) return null;
-    return offered !== null && offered.length > 0 && covers(chosen, offered) ? "all" : chosen;
+    if (!readable || chosen === null || !offered) return null;
+    return covers(chosen, offered) ? "all" : chosen;
   };
   return {
+    ...(search && mode !== 1 && !readable ? { missingBandCapabilities: true as const } : {}),
     lteBands: bandsOf(selected?.lte ?? null, supported?.lte ?? null),
-    nrBands: supportedNr !== null && supportedNr.length === 0 ? null : bandsOf(selected === null ? null : union(selected.nrSa, selected.nrNsa), supportedNr),
+    nrBands: hasNr ? bandsOf(selected?.nrSa ?? null, supported.nrSa) : null,
+    ...(hasNr ? {
+      nrNsaBands: bandsOf(selected?.nrNsa ?? null, supported.nrNsa),
+      supportedNrNsa: supported.nrNsa,
+    } : {}),
     lteCell: lteCell === null ? null : cellLock(lteCell["lteCelllockEnable"], lteCell["EARFCN"], lteCell["pci"], lteCell["band"], "LTE"),
     nrCell: nrCell === null ? null : cellLock(nrCell["nrCelllockEnable"], nrCell["NRARFCN"], nrCell["pci"], nrCell["band"], "NR", nrCell["scs"]),
     networkMode: lockMode(nxModeOf(cfg?.["networkPreferredModeSelected"], cfg?.["networkPreferredModeOptionList"])),
     supportedLte: supported === null || supported.lte.length === 0 ? null : supported.lte,
-    supportedNr: supportedNr === null || supportedNr.length === 0 ? null : supportedNr,
+    supportedNr: hasNr ? supported.nrSa : null,
   };
 }
 
@@ -215,17 +219,16 @@ export function nxLockState(search: Record<string, string> | null, lteCell: Reco
  * or `null` when it holds every band the router offers (the page's "automatic"). 4G bands come from
  * the request; 5G bands the request leaves alone stay as the router has them selected.
  */
-export function nxSelection(target: { lte: number[] | "all"; nr: number[] | "all" | null }, supported: NxBands, selected: NxBands | null): NxBands | null {
+export function nxSelection(target: Pick<DriverBandLockTarget, "lte" | "nr" | "nrNsa">, supported: NxBands, selected: NxBands | null): NxBands | null {
   const lte = target.lte === "all" ? supported.lte : target.lte;
   const kept = selected ?? supported;
-  const wanted = target.nr;
-  const nr =
-    wanted === null
-      ? { nrSa: kept.nrSa, nrNsa: kept.nrNsa }
-      : wanted === "all"
-        ? { nrSa: supported.nrSa, nrNsa: supported.nrNsa }
-        : { nrSa: supported.nrSa.filter((band) => wanted.includes(band)), nrNsa: supported.nrNsa.filter((band) => wanted.includes(band)) };
-  const out: NxBands = { lte: [...lte].sort((a, b) => a - b), ...nr };
+  const group = (name: "nrSa" | "nrNsa", wanted: DriverBandLockTarget["nr"]) =>
+    wanted === null ? kept[name] : wanted === "all" ? supported[name] : supported[name].filter(band => wanted.includes(band));
+  const out: NxBands = {
+    lte: [...lte].sort((a, b) => a - b),
+    nrSa: group("nrSa", target.nr),
+    nrNsa: group("nrNsa", target.nrNsa === undefined ? target.nr : target.nrNsa),
+  };
   if (out.lte.length + out.nrSa.length + out.nrNsa.length === 0) throw new CpeControlValidationError("Choose at least one band");
   return covers(out.lte, supported.lte) && covers(out.nrSa, supported.nrSa) && covers(out.nrNsa, supported.nrNsa) ? null : out;
 }

@@ -15,7 +15,7 @@ import { carrierOf, carriersFromRows, servingModeOf } from "../cells.ts";
 import { zwrtNeighbors } from "./neighbors.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "../login.ts";
-import { RollbackExpired, acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
+import { RollbackExpired, acceptedLockStep, awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
 import { settleSmsListing, storedIndices, textOfUcs2Hex, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
@@ -500,6 +500,7 @@ class ZwrtSession implements DriverSessionHandle {
   readonly family = FAMILY;
   readonly #rpc: Rpc;
   #info: Record<string, unknown> | null = null;
+  #defaults?: Promise<unknown>;
   #open = true;
 
   constructor(rpc: Rpc) {
@@ -600,6 +601,23 @@ class ZwrtSession implements DriverSessionHandle {
     this.#guard();
     const raw = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo");
     const state = parseZwrtLockState(raw);
+    // A later preflight can be the first good reading after a reset.
+    // Ask only about explicit lists and reuse this session's default table.
+    if ([state.lteBands, state.nrBands, state.nrNsaBands].some(Array.isArray)) {
+      const defaults = await this.#bandDefaults();
+      const lte = fieldOf(defaults, "default_lte_ext_band_lock");
+      const nr = fieldOf(defaults, "default_nr5g_sa_band_lock");
+      const supportedLte = bandsOf(lte);
+      const supportedNr = bandsOf(nr);
+      if (Array.isArray(supportedLte)) state.supportedLte = supportedLte;
+      if (Array.isArray(supportedNr)) state.supportedNr = supportedNr;
+      // Preserve the exact writable masks for independent restorations.
+      if (state.nrNsaBands !== undefined) {
+        const nsa = fieldOf(defaults, "default_nr5g_nsa_band_lock");
+        state.nrNsaBands = releasedBands(null, state.nrNsaBands, nsa) ?? state.nrNsaBands;
+      }
+      state.expandedReset = true;
+    }
     const hasLteCell = raw["lock_lte_cell"] !== undefined;
     const hasNrCell = raw["lock_nr_cell"] !== undefined;
     const unreadableCell = (hasLteCell && state.lteCell === null) || (hasNrCell && state.nrCell === null);
@@ -618,8 +636,9 @@ class ZwrtSession implements DriverSessionHandle {
     if (result !== undefined && intOf(result) !== 0) throw new CpeApiError(`result${intOf(result) ?? ""}`, `${object}.${method} refused`);
   }
 
-  async #bandDefaults(): Promise<unknown> {
-    return (await this.#rpc.call("uci", "get", { config: "zwrt_zte_nwinfo", section: "default_band_lock" }).catch(() => null))?.["values"];
+  #bandDefaults(): Promise<unknown> {
+    return this.#defaults ??= this.#rpc.call("uci", "get", { config: "zwrt_zte_nwinfo", section: "default_band_lock" })
+      .then(reply => reply["values"]).catch(() => null);
   }
 
   /** Preserve the other radio and cell locks when only one band group was requested. */
@@ -633,7 +652,7 @@ class ZwrtSession implements DriverSessionHandle {
       const { state: now, unreadableCell } = await this.#readLocks();
       target.restore?.recheck(now);
       if (restoringAll) protectNsa(now);
-      if (nr === null && (unreadableCell || now.nrBands !== "all" || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
+      if (nr === null && (unreadableCell || !sameBands("all", now.nrBands, now.supportedNr) || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
       if (!restoringAll && nr === "all" && now.nrBands !== "all") {
@@ -685,7 +704,7 @@ class ZwrtSession implements DriverSessionHandle {
     if ((cells?.includes("LTE") && !before.lteCell) || (cells?.includes("NR") && !before.nrCell)) throw new RollbackExpired();
     if (cells?.includes("NR")) {
       // The only documented NR release also resets every band list.
-      if (before.lteBands !== "all" || before.nrBands !== "all" || (before.nrNsaBands !== undefined && before.nrNsaBands !== "all")) {
+      if (!sameBands("all", before.lteBands, before.supportedLte) || !sameBands("all", before.nrBands, before.supportedNr) || (before.nrNsaBands !== undefined && before.nrNsaBands !== "all")) {
         throw new PartialRollbackConflict("This router cannot clear a 5G cell without resetting the band selection. Check the settings on the router.");
       }
       restore?.requireBandWrite?.();

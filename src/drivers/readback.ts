@@ -335,10 +335,17 @@ const selections = ["lteBands", "nrBands", "nrNsaBands"] as const;
 export function confirmFullReset(
   previous: PersistedLockState, current: DriverLockState | null, observed?: UnlockContext["observedRelease"]
 ): PersistedLockState | "pending" | undefined {
-  const scope = previous.bandReadback?.unconfirmed?.fullReset;
+  const pending = previous.bandReadback?.unconfirmed;
+  const scope = pending?.fullReset;
+  // Some devices report every open band as a concrete list. Until the
+  // default table is available, a delayed list cannot prove a manual edit.
+  if (current?.expandedReset && pending?.releases && (
+    (pending.releases.lte && Array.isArray(current.lteBands) && !current.supportedLte?.length) ||
+    (pending.releases.nr && Array.isArray(current.nrBands) && !current.supportedNr?.length)
+  )) return "pending";
   if (!scope) return;
   if (!current) return "pending";
-  const results = resetComparisons(current, scope);
+  const results = resetComparisons(current, scope, true);
   if (results.includes(false)) return;
   if (results.includes(null)) return "pending";
   const state = genericLockState("all");
@@ -390,7 +397,7 @@ export function delayedReleases(lock: PersistedLockState, reading: DriverLockSta
   if (!pending || !current) return released;
   if (pending.lte && sameBands("all", current.lteBands, current.supportedLte)) released.lte = true;
   if (pending.nr && sameBands("all", current.nrBands, current.supportedNr) &&
-      (current.nrNsaBands === undefined || sameBands("all", current.nrNsaBands, current.supportedNrNsa))) released.nr = true;
+      (current.supportedNrNsa === undefined || sameBands("all", current.nrNsaBands ?? null, current.supportedNrNsa))) released.nr = true;
   if (pending.networkMode && current.networkMode === "auto" &&
       (!current.modeParts || current.modeParts.nrDisable === 0)) released.networkMode = true;
   return released;
@@ -406,14 +413,14 @@ function completeEvidence(
   const prior = previous.bandReadback;
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
   for (const key of selections) {
-    if (after?.[key]?.length) continue;
-    const original = before?.[key]?.length ? before[key] : prior?.[key];
-    if (!original?.length) continue;
+    if (after?.[key] != null) continue;
+    const original = before?.[key] ?? prior?.[key];
+    if (original == null) continue;
     next[key] = original;
     const wanted = !target ? null : key === "lteBands" ? (target.keepLte ? null : target.lte)
       : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
     if (wanted != null) pending[key] = wanted;
-    else if (!before?.[key]?.length && prior?.unconfirmed?.[key]) pending[key] = prior.unconfirmed[key];
+    else if (before?.[key] == null && prior?.unconfirmed?.[key]) pending[key] = prior.unconfirmed[key];
   }
   const parts = after?.modeParts ?? before?.modeParts ?? prior?.modeParts;
   if (parts) {
@@ -541,7 +548,7 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
     } else if (saved.networkMode !== null && current.networkMode === null) return true;
   }
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
-    if (saved[key]?.length && !current[key]?.length) return true;
+    if (saved[key] != null && current[key] == null) return true;
   }
   for (const key of ["lteCell", "nrCell"] as const) {
     const fields = saved.cellFields?.[key];
@@ -561,11 +568,11 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
       : key === "lteBands" ? lock.lteBands : lock.nrBands.length ? lock.nrBands : "all";
     const before = saved?.[key] ?? expected;
     const now = current[key];
-    if (!now?.length) continue;
+    if (now == null) continue;
     const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa;
     const pending = saved?.unconfirmed?.[key];
     if (pending && sameBands(pending, now, supported)) continue;
-    if (before == null ? Array.isArray(now) && now.length > 0 : !sameBands(before, now, supported)) return true;
+    if (before == null ? Array.isArray(now) : !sameBands(before, now, supported)) return true;
   }
   if (saved?.modeParts) {
     // A half-applied form can have no single normalized mode. Compare
@@ -805,9 +812,11 @@ const resetScope = new WeakMap<WriteCheck, ResetScope>();
 
 // A delayed check has exactly the same scope as the driver's original
 // readback. A disabled mode switch must not make a reset look incomplete.
-function resetComparisons(after: DriverLockState, opts: ResetScope): Array<boolean | null> {
-  const results: Array<boolean | null> = [sameBands("all", after.lteBands, after.supportedLte)];
-  if (opts.nr) results.push(sameBands("all", after.nrBands, after.supportedNr));
+function resetComparisons(after: DriverLockState, opts: ResetScope, delayed = false): Array<boolean | null> {
+  const released = (bands: DriverLockState["lteBands"], offered: number[] | null) =>
+    delayed && after.expandedReset && Array.isArray(bands) && !offered?.length ? null : sameBands("all", bands, offered);
+  const results: Array<boolean | null> = [released(after.lteBands, after.supportedLte)];
+  if (opts.nr) results.push(released(after.nrBands, after.supportedNr));
   if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
 
   for (const rat of ["LTE", "NR"] as const) {

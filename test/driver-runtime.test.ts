@@ -846,6 +846,8 @@ function safetyNet(fx: ReturnType<typeof runtimeFixture>, goDown: () => void = (
   fx.core.controls.onExperimentalLock = (change) => heal.guardExperimentalLock(change);
   return {
     alerts,
+    start: () => heal.start(),
+    stop: () => heal.stop(),
     /** The router loses service, and a poll sees the WAN down `minutes` after the lock. */
     downAfter: async (lock: PersistedLockState, minutes: number): Promise<void> => {
       goDown();
@@ -4501,6 +4503,230 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       await fx.cleanup();
     }
   });
+
+  /** Exercise the watcher with a simulated offline host and no live requests. */
+  function offlineWatch(fx: ReturnType<typeof runtimeFixture>) {
+    const { scheduler, controls, monitor } = fx.core;
+    let clock = Date.now();
+    const heal = new WanSelfHeal({ controls, scheduler, monitor, lockRollbackAfterMs: 0, reconnectAfterMs: 0, now: () => clock,
+      log: () => undefined, lockProbeFetch: async () => { throw new Error("offline"); } });
+    controls.onExperimentalLock = event => heal.guardExperimentalLock(event);
+    return {
+      start: () => heal.start(),
+      stop: () => heal.stop(),
+      run: async (lock: PersistedLockState, seconds = [120, 150, 180, 240, 300, 360, 420]) => {
+        const snap = await monitor.refreshTelemetry();
+        assert.ok(snap);
+        for (const sec of seconds) {
+          clock = Date.parse(lock.updatedAtIso) + sec * 1000;
+          await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+        }
+      },
+    };
+  }
+
+  for (const stage of ["recovery", "readback", "before another lock"] as const) {
+    for (const operation of ["lte", "nr", "cell"] as const) it(`preserves the module's expanded bands across a missing capability list (${stage}, ${operation})`, async () => {
+      let skip = -1;
+      const fx = runtimeFixture({ refuseCommand: cmd => cmd === 'AT+QNWPREFCFG="ue_capability_band"' && --skip === 0 });
+      const heal = offlineWatch(fx);
+      const { controls } = fx.core;
+      try {
+        await controls.unlockAllLocks();
+        const { lteBand, nrBand, nsaBand } = fx.state;
+        if (stage === "readback") skip = 2;
+        if (operation === "cell") await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 222 });
+        else {
+          if (stage === "readback") {
+            fx.state.lteBand = "1:3";
+            fx.state.nrBand = "41";
+            fx.state.nsaBand = "28";
+            skip = -1;
+            await controls.lockBands({ lteBands: [3], nrBands: [78] });
+            skip = 3;
+            await controls.lockBands(operation === "nr" ? { nrBands: "all" } : { lteBands: "all" });
+          } else await controls.lockBands(operation === "nr" ? { nrBands: [78] } : { lteBands: [3] });
+          assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+        }
+        fx.state.serving = "none";
+        if (stage !== "readback") skip = 1;
+        if (stage === "before another lock") {
+          await controls.lockBands(operation === "nr" ? { nrBands: [78] } : { lteBands: [3] })
+            .catch((err: unknown) => assert.ok(err instanceof CpeControlValidationError));
+        }
+        await heal.run(controls.getPersistedLockState());
+        assert.ok(skip <= 0);
+        const expected = stage !== "readback" || operation === "cell" ? [lteBand, nrBand, nsaBand]
+          : operation === "nr" ? ["1:3", nrBand, nsaBand] : [lteBand, "41", "28"];
+        assert.deepEqual([fx.state.lteBand, fx.state.nrBand, fx.state.nsaBand], expected);
+        assert.equal(fx.state.lock4g, "0");
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  const nxOffers = "B1;B3;B7;N41S;N41N;N78S;N78N;";
+  function nxFixture(selectedBand = "") {
+    const tp = tplinkRouter({ form: "ex", omitWanStatus: true, networkType: "3",
+      bandSearch: { supportBandList: nxOffers, selectedBand, selectedMode: selectedBand ? "2" : "1" } });
+    const create = (dir?: string) => runtimeFixture({ ...(dir ? { dir } : {}), family: "tplink", url: TPLINK_URL, username: "user", password: TPLINK_PASSWORD, fetchImpl: tp.mock.fetchImpl });
+    return { bands: tp.state.bandSearch, create };
+  }
+
+  for (const target of ["LTE", "NR"] as const) it(`keeps a TP-Link ${target} lock under watch through missing band capabilities`, async () => {
+    const { bands, create } = nxFixture();
+    const fx = create();
+    const heal = offlineWatch(fx);
+    try {
+      const lock = await fx.core.controls.lockBands(target === "LTE" ? { lteBands: [3] } : { nrBands: [78] });
+      assert.equal(bands["selectedMode"], "2");
+      bands["supportBandList"] = "";
+      await heal.run(lock, [120, 150, 180]);
+      assert.equal(bands["selectedMode"], "2");
+      bands["supportBandList"] = nxOffers;
+      await heal.run(lock, [240, 300, 360, 420]);
+      assert.equal(bands["selectedMode"], "1");
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  for (const restart of [false, true]) {
+    for (const initial of ["B1;B3;N41S;", "B1;B3;N41N;", "B1;B3;", "N41S;N41N;", "N41S;", "B1;B3;N41S;N78S;N41N;"]) {
+      for (const side of ["both", "nr", "lte"] as const) {
+        it(`puts back the exact EX/NX band groups (${initial}, ${side}, restart ${restart})`, async () => {
+          const { bands, create } = nxFixture(initial);
+          const dir = tempDir("fengsui-nx-groups-");
+          let fx = create(dir);
+          let heal = offlineWatch(fx);
+          try {
+            const lock = await fx.core.controls.lockBands(side === "both" ? { lteBands: [3], nrBands: [78] }
+              : side === "nr" ? { nrBands: [78] } : { lteBands: [3] });
+            assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+            assert.notEqual(bands["selectedBand"], initial);
+            if (restart) {
+              await heal.stop();
+              await fx.cleanup(true);
+              fx = create(dir);
+              await fx.core.monitor.refreshTelemetry();
+              heal = offlineWatch(fx);
+              heal.start();
+            }
+            await heal.run(lock);
+            assert.deepEqual([bands["selectedMode"], bands["selectedBand"]], ["2", initial]);
+          } finally { await heal.stop(); await fx.cleanup(); }
+        });
+      }
+    }
+    for (const next of ["B1;B3;B7;N78S;", "B1;B3;B7;N78N;", "B1;B3;B7;", "N78S;N78N;"]) {
+      it(`preserves a manual EX/NX group edit (${next}, restart ${restart})`, async () => {
+        const { bands, create } = nxFixture();
+        const dir = tempDir("fengsui-nx-edit-");
+        let fx = create(dir);
+        let heal = offlineWatch(fx);
+        try {
+          const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+          assert.equal(bands["selectedBand"], "B1;B3;B7;N78S;N78N;");
+          bands["selectedBand"] = next;
+          if (restart) {
+            await heal.stop();
+            await fx.cleanup(true);
+            fx = create(dir);
+            await fx.core.monitor.refreshTelemetry();
+            heal = offlineWatch(fx);
+            heal.start();
+          }
+          await heal.run(lock);
+          assert.deepEqual([bands["selectedMode"], bands["selectedBand"]], ["2", next]);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const prior of ["B1;N41S;", "B1;N78N;", "B1;"]) it(`limits an asymmetric EX/NX request to the offered 5G groups (${prior})`, async () => {
+    const { bands, create } = nxFixture(prior);
+    bands["supportBandList"] = "B1;B3;N41S;N78N;N79N;";
+    const fx = create();
+    const heal = offlineWatch(fx);
+    try {
+      const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [79] });
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+      assert.equal(bands["selectedBand"], "B3;N79N;");
+      await heal.run(lock);
+      assert.equal(bands["selectedBand"], prior);
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  for (const operation of ["full", "partial", "partial gap", "partial NSA", "cell", "both cells", "cell and NSA", "unknown", "changed"] as const) {
+    for (const restart of [false, true]) it(`honours zWRT defaults during a recovery (${operation}, restart ${restart})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      const opts = { everyBand, bandDefaults: everyBand, fail: "" };
+      const z = zwrtRouter(opts);
+      const dir = tempDir("fengsui-zwrt-full-");
+      let dropAfter = "";
+      const fetchImpl: typeof fetch = async (input, init) => {
+        if (dropAfter && z.calls.at(-1)?.method === dropAfter) {
+          opts.fail = "zte_nwinfo_api.nwinfo_get_netinfo";
+          dropAfter = "";
+        }
+        try { return await z.mock.fetchImpl(input, init); }
+        finally { opts.fail = ""; }
+      };
+      const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      let fx = setup();
+      const net = () => safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      let heal = net();
+      const controls = fx.core.controls;
+      try {
+        if (operation.startsWith("partial")) {
+          if (operation === "partial NSA") z.netinfo["nr5g_nsa_band_lock"] = "41";
+          z.netinfo["lte_band"] = "1,3";
+          z.netinfo["nr5g_sa_band_lock"] = "41";
+          await controls.lockBands({ lteBands: [3], nrBands: [78] });
+          dropAfter = "nwinfo_set_sa_bandlock";
+          await controls.lockBands({ nrBands: "all" });
+        } else if (operation === "full" || operation === "unknown") {
+          z.netinfo["lte_band"] = "3";
+          z.netinfo["nr5g_sa_band_lock"] = everyBand.nr;
+          await controls.lockBands({ lteBands: [1, 3, 7] });
+          dropAfter = "nwinfo_reset_band_cell_setting";
+          await controls.unlockAllLocks();
+          if (operation === "unknown") opts.bandDefaults = { lte: "", nr: "", nsa: "" };
+        } else {
+          if (operation === "cell and NSA" || operation === "changed") z.netinfo["nr5g_nsa_band_lock"] = everyBand.nsa;
+          await controls.unlockAllLocks();
+          if (operation === "both cells") await controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 222 });
+          await controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+          if (operation === "changed") z.netinfo["nr5g_nsa_band_lock"] = "41";
+        }
+        assert.equal(dropAfter, "");
+        const lock = controls.getPersistedLockState();
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = setup();
+          await fx.core.monitor.refreshTelemetry();
+          heal = net();
+          heal.start();
+        }
+        if (operation === "partial gap") opts.bandDefaults = { lte: "", nr: "", nsa: "" };
+        await heal.downAfter(lock, 3);
+        if (operation === "partial gap") {
+          assert.equal(z.netinfo["lte_band"], "3");
+          assert.equal(z.netinfo["nr5g_sa_band_lock"], everyBand.nr);
+          opts.bandDefaults = everyBand;
+          await heal.downAfter(lock, 5);
+        }
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], everyBand.nr);
+        assert.equal(z.netinfo["lte_band"], operation.startsWith("partial") ? "1,3" : everyBand.lte);
+        if (operation === "partial NSA") assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
+        if (operation === "changed") {
+          assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
+          assert.equal(z.netinfo["lock_nr_cell"], "142,650000,78");
+        } else {
+          assert.equal(z.netinfo["lock_nr_cell"], "0,0,0");
+          assert.ok(!z.netinfo["lock_lte_cell"] || z.netinfo["lock_lte_cell"] === "0,0");
+        }
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
 
   it("does not clear a new zWRT band selection during a cell rollback", async () => {
     for (const setting of ["lte_band_lock", "nr5g_sa_band_lock", "nr5g_nsa_band_lock"]) {

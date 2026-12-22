@@ -9,7 +9,7 @@ import { USSD_POLLS, USSD_POLL_MS, emptyUssd, settleUssd, ussdText } from "../..
 import { fieldOf, intOf, labelOf, nonNegativeOf, textOf } from "../../protocols/values.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { checkCellLock, checkLockBands } from "../bands.ts";
+import { checkCellLock, checkLockBands, groupedBands } from "../bands.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, wrongPassword } from "../login.ts";
@@ -516,9 +516,11 @@ class TplinkSession implements DriverSessionHandle {
    */
   // The band configuration and cell locks use separate objects on both forms.
   readonly independentBands = true;
+  get groupedBandSelection(): boolean { return this.#dialect === "ex"; }
 
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     if (target.networkMode !== null) throw notOnRecord("switch the network mode with a band selection");
+    let expected = target;
     if (this.#dialect === "mr") {
       const cfg = await this.#settings();
       target.restore?.recheck(mrLockState(cfg, await this.#object(MR_CELL_LOCK)));
@@ -536,18 +538,34 @@ class TplinkSession implements DriverSessionHandle {
       const supported = parseNxBands(search?.["supportBandList"]);
       if (search === null || supported === null) throw noFeature("band selection");
       const supportedNr = [...new Set([...supported.nrSa, ...supported.nrNsa])];
-      if (target.lte !== "all") checkLockBands("LTE", target.lte, supported.lte);
-      if (target.nr !== null && target.nr !== "all") {
+      const mode = intOf(search["selectedMode"]);
+      const selected = mode === 2 ? parseNxBands(search["selectedBand"]) : null;
+      if (mode !== 1 && (!selected || !selected.lte.length && !selected.nrSa.length && !selected.nrNsa.length)) {
+        throw noFeature("the current band selection");
+      }
+      if (!target.keepLte && target.lte !== "all" && (!target.restore || target.lte.length)) checkLockBands("LTE", target.lte, supported.lte);
+      if (target.nrNsa !== undefined) {
+        // The saved lists are exact. Never widen one group or drop an
+        // unsupported band in order to restore the other.
+        for (const [chosen, offered] of [[target.nr, supported.nrSa], [target.nrNsa, supported.nrNsa]] as const) {
+          if (!Array.isArray(chosen) || !chosen.length) continue;
+          if (!offered.length) throw noFeature("a previously selected 5G band group");
+          checkLockBands("NR", chosen, offered);
+        }
+      } else if (target.nr !== null && target.nr !== "all") {
         if (supportedNr.length === 0) throw new CpeControlValidationError("This router offers no 5G bands to select");
         checkLockBands("NR", target.nr, supportedNr);
       }
-      const selection = nxSelection(target, supported, intOf(search["selectedMode"]) === 2 ? parseNxBands(search["selectedBand"]) : null);
+      expected = supportedNr.length ? groupedBands(target, supported.nrSa, supported.nrNsa) : { ...target, nr: null };
+      if (target.keepLte) expected = { ...expected, lte: selected?.lte ?? "all" };
+      const selection = nxSelection(expected, supported, selected);
       const attrs: Record<string, string> = selection === null ? { selectedMode: "1" } : { selectedMode: "2", selectedBand: nxBandList(selection) };
       await this.#write(check, `${NX_BAND_SEARCH}.set`, [{ operation: "set", oid: NX_BAND_SEARCH, stack: this.#lte, attrs }]);
     }
     const after = await this.lockState().catch(() => null);
-    // "Every 5G band" asks nothing of a router that has none
-    settleBandLock(check, after !== null && after.nrBands === null && target.nr === "all" ? { ...target, nr: null } : target, after);
+    // "Every 5G band" asks nothing of a 4G-only form. A missing
+    // post-write selection on a known 5G form remains unconfirmed.
+    settleBandLock(check, this.#dialect === "mr" ? { ...target, nr: null } : expected, after);
   }
 
   /**

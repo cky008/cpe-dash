@@ -555,6 +555,16 @@ export class OpenwrtSession implements DriverSessionHandle {
     return this.#brand === "quectel" ? QUECTEL_MODES[mode].disable : null;
   }
 
+  // The preference fields are explicit lists even when every band is
+  // open. Only use a previous capability table from this same session,
+  // and only for comparison. Writes still require a fresh response.
+  #capabilities = "";
+  async #readCapabilities(forWrite = false): Promise<string> {
+    const reply = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
+    if (reply.includes('"lte_band"') || reply.includes('"nr5g_band"')) this.#capabilities = reply;
+    return forWrite ? reply : this.#capabilities;
+  }
+
   async lockState(): Promise<DriverLockState> {
     this.#guard();
     if (!this.#identity) await this.initModem();
@@ -597,7 +607,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     }
 
     // Quectel Lock State
-    const caps = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
+    const caps = await this.#readCapabilities();
     const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
     const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
     const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;
@@ -613,10 +623,9 @@ export class OpenwrtSession implements DriverSessionHandle {
     const nrRaw = prefNr.match(/\+QNWPREFCFG:\s*"nr5g_band",\s*([0-9:]+)/)?.[1];
     const nsaRaw = prefNsa.match(/\+QNWPREFCFG:\s*"nsa_nr5g_band",\s*([0-9:]+)/)?.[1];
     // A setting the module did not answer for is unknown, never "every band"
-    const lteBands = lteRaw ? (lteCaps && lteRaw === lteCaps ? "all" : listToBands(lteRaw.replace(/:/g, ","))) : null;
-    const nrBands = nrRaw ? (nrCaps && nrRaw === nrCaps ? "all" : listToBands(nrRaw.replace(/:/g, ","))) : null;
-
-    const nrNsaBands = nsaRaw ? (nsaCaps && nsaRaw === nsaCaps ? "all" : listToBands(nsaRaw)) : null;
+    const lteBands = lteRaw && lteCaps ? (lteRaw === lteCaps ? "all" : listToBands(lteRaw)) : null;
+    const nrBands = nrRaw && nrCaps ? (nrRaw === nrCaps ? "all" : listToBands(nrRaw)) : null;
+    const nrNsaBands = nsaRaw && nsaCaps ? (nsaRaw === nsaCaps ? "all" : listToBands(nsaRaw)) : null;
     const mode = quectelModeOf(prefMode, prefDisable);
     const { preference, nrDisable } = quectelModeParts(prefMode, prefDisable);
     const networkMode = mode === "auto" || mode === "lte" || mode === "nr_sa" || mode === "nr_nsa" ? mode : null;
@@ -638,6 +647,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       nrCell,
       networkMode,
       modeParts: { preference: preference === "wcdma" ? null : preference, nrDisable },
+      ...(!lteCaps || !nrCaps || !nsaCaps ? { missingBandCapabilities: true as const } : {}),
       supportedLte: listToBands(lteCaps ?? null),
       supportedNr: listToBands(nrCaps ?? null),
       nrNsaBands,
@@ -691,7 +701,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     const nsa = target.nrNsa === undefined ? nr
       : Array.isArray(target.nrNsa) ? checkLockBands("NR", target.nrNsa, null) : target.nrNsa;
     const wantsAll = (!target.keepLte && lte === "all") || nr === "all" || nsa === "all";
-    const caps = wantsAll ? await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "") : "";
+    const caps = wantsAll ? await this.#readCapabilities(true) : "";
     const lteList = lte === "all" ? (caps.match(/"lte_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(lte, ":");
     const nrList = nr === null ? null : nr === "all" ? (caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(nr, ":");
     const nsaList = nsa === null ? null : nsa === "all"
@@ -823,7 +833,7 @@ export class OpenwrtSession implements DriverSessionHandle {
     if (cells) return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
 
     // Restore full bands from factory capability if available
-    const caps = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
+    const caps = await this.#readCapabilities(true);
     const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
     const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
     const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;

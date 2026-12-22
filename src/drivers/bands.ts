@@ -1,7 +1,7 @@
 import { CpeControlValidationError } from "../control-error.ts";
 import { intOf } from "../protocols/values.ts";
 import { LTE_BANDS, NR_BANDS, lteBandInfo, nrBandInfo } from "../rf-math.ts";
-import type { DriverCellLockTarget } from "./types.ts";
+import type { DriverBandLockTarget, DriverCellLockTarget } from "./types.ts";
 import type { DriverRat, SubcarrierSpacingKhz } from "../protocols/readings.ts";
 import { hexToBands, isMaskBand, maskOfBands, maskToHex } from "../band-mask.ts";
 
@@ -91,6 +91,15 @@ export function checkLockBands(rat: DriverRat, bands: ReadonlyArray<number>, sup
     out.add(band);
   }
   return [...out].sort((a, b) => a - b);
+}
+
+/** A single user selection applies to every offered use of the requested
+ * bands. A restore already carries each side separately, including none. */
+export function groupedBands(target: DriverBandLockTarget, sa: number[] | null, nsa?: number[] | null): DriverBandLockTarget {
+  const wanted = target.nr;
+  if (target.nrNsa !== undefined || wanted === null || !sa || !nsa) return target;
+  const project = (offered: number[]) => wanted === "all" || !offered.length ? "all" : offered.filter(band => wanted.includes(band));
+  return { ...target, nr: project(sa), nrNsa: project(nsa) };
 }
 
 /** A spacing reported in kHz. A missing or malformed field must not select the default. */
