@@ -68,6 +68,10 @@ export interface DriverLockState {
   nrCell: CellLockState | null;
   networkMode: DriverNetworkMode | null;
   modeParts?: DriverModeParts;
+  /** Only a known LTE-only form can ignore an explicit NR release. */
+  lteOnlyBands?: true;
+  /** Canonical options for a combined form where a full selection means automatic. */
+  bandForm?: string;
   /** A shared reset can return a full list instead of the usual unlocked sentinel. */
   expandedReset?: true;
   /** A reported list without the table needed to interpret it safely. */
@@ -77,6 +81,8 @@ export interface DriverLockState {
   supportedNr: number[] | null;
   /** Present for modems with a separate, writable NSA band list. */
   supportedNrNsa?: number[] | null;
+  /** A reported NSA default for shared resets, not a separately writable list. */
+  readOnlyNsaDefaults?: number[] | null;
 }
 
 /** Automatic changes recheck any fresher lock reading used to build a command. */
@@ -89,6 +95,7 @@ export interface DriverRestore {
 }
 
 export interface DriverBandLockTarget {
+  bandForm?: string;
   restore?: DriverRestore;
   nrDisable?: 0 | 1 | 2;
   /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */

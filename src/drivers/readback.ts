@@ -323,6 +323,7 @@ function reportedBands(saved?: DriverLockState): Pick<PersistedLockState, "bandR
     if (cell) cellFields[key] = cell.locked ? (["arfcn", "pci", "band", "scsKhz"] as const).filter(field => cell[field] != null) : [];
   }
   return { bandReadback: { lteBands, nrBands, ...(nrNsaBands === undefined ? {} : { nrNsaBands }), networkMode, cellFields,
+    ...(saved.bandForm ? { bandForm: saved.bandForm } : {}),
     ...(saved.modeParts ? { modeParts: saved.modeParts } : {}) } };
 }
 
@@ -412,6 +413,8 @@ function completeEvidence(
 ): void {
   const prior = previous.bandReadback;
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
+  const options = before?.bandForm ?? prior?.bandForm;
+  if (options && !next.bandForm) next.bandForm = options;
   for (const key of selections) {
     if (after?.[key] != null) continue;
     const original = before?.[key] ?? prior?.[key];
@@ -559,7 +562,15 @@ export function missingLockReadback(lock: PersistedLockState, current: DriverLoc
   return false;
 }
 
+// The same selected bands can mean either a lock or automatic selection
+// on a shorter list. Wait for a comparable form before deciding which.
+export function incompleteBandForm(lock: PersistedLockState, current: DriverLockState | null): boolean {
+  const options = lock.bandReadback?.bandForm;
+  return !!current?.missingBandCapabilities || (!!options && options !== current?.bandForm);
+}
+
 export function bandsEdited(lock: PersistedLockState, current: DriverLockState): boolean {
+  if (incompleteBandForm(lock, current)) return false;
   const saved = lock.bandReadback;
   for (const key of ["lteBands", "nrBands", "nrNsaBands"] as const) {
     // Readback may expand "all" into a model-specific list. Only fall back to
@@ -569,7 +580,7 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
     const before = saved?.[key] ?? expected;
     const now = current[key];
     if (now == null) continue;
-    const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa;
+    const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa ?? current.readOnlyNsaDefaults;
     const pending = saved?.unconfirmed?.[key];
     if (pending && sameBands(pending, now, supported)) continue;
     if (before == null ? Array.isArray(now) : !sameBands(before, now, supported)) return true;
@@ -817,7 +828,7 @@ function resetComparisons(after: DriverLockState, opts: ResetScope, delayed = fa
     delayed && after.expandedReset && Array.isArray(bands) && !offered?.length ? null : sameBands("all", bands, offered);
   const results: Array<boolean | null> = [released(after.lteBands, after.supportedLte)];
   if (opts.nr) results.push(released(after.nrBands, after.supportedNr));
-  if (after.nrNsaBands !== undefined) results.push(sameBands("all", after.nrNsaBands, after.supportedNrNsa));
+  if (after.nrNsaBands !== undefined) results.push(released(after.nrNsaBands, after.supportedNrNsa ?? after.readOnlyNsaDefaults ?? null));
 
   for (const rat of ["LTE", "NR"] as const) {
     const cell = rat === "LTE" ? after.lteCell : after.nrCell;

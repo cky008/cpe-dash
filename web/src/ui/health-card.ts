@@ -1,7 +1,6 @@
-import type { LockVerification, PersistedLockState } from "../../../src/api-contract.ts";
+import type { LockVerification } from "../../../src/api-contract.ts";
 import { DASH, formatDuration } from "../core/format.ts";
-import { bandLabel } from "../core/rf.ts";
-import { batteryLine, loadText, routerUptimeSec, sensorsText, wifiText } from "../core/status-view.ts";
+import { batteryLine, describeLock, loadText, routerUptimeSec, sensorsText, wifiText } from "../core/status-view.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, mount, perFrame, setText } from "./dom.ts";
@@ -13,25 +12,6 @@ const VERIFY_KEYS: Readonly<Record<LockVerification["status"], MessageKey>> = {
   settling: "health.verify_settling",
   unknown: "health.verify_unknown",
 };
-
-/** One-line description of the persisted lock (`B1+B3 · N78`, `NR N78 / 650000 / PCI 211`). */
-export function describeLock(ctx: AppContext, lock: PersistedLockState | null): string {
-  const read = lock?.bandReadback;
-  if (!lock || lock.mode === "unlocked") return ctx.t(read && (read.lteBands === null || read.nrBands === null || read.nrNsaBands === null)
-    ? "health.lock_incomplete" : "health.lock_unlocked");
-  if (lock.mode === "cell_lock" && lock.cellLock) {
-    const c = lock.cellLock;
-    const kind = ctx.t(c.pci === null ? "health.lock_freq" : "health.lock_cell");
-    const more = c.more && c.more.length > 0 ? ` +${c.more.length}` : "";
-    return `${kind} · ${bandLabel(c.rat, c.band)} / ${c.arfcn}${c.pci === null ? "" : ` / PCI ${c.pci}`}${more}`;
-  }
-  const lte = lock.lteBands === "all" ? read?.lteBands === null ? "" : "LTE all" : lock.lteBands.map((b) => bandLabel("LTE", b)).join("+");
-  const bands = (list: number[]) => list.map(b => bandLabel("NR", b)).join("+");
-  const nr = bands(lock.nrBands);
-  const nsa = Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : "";
-  const distinct = read?.nrNsaBands != null && nsa !== nr;
-  return `${ctx.t("health.lock_band")} · ${[lte, nr && distinct ? "SA " + nr : nr, nsa && distinct ? "NSA " + nsa : ""].filter(Boolean).join(" · ")}`;
-}
 
 /** Runtime & health: honest N/A for the temperature the firmware does not expose. */
 export function mountHealthCard(ctx: AppContext): void {

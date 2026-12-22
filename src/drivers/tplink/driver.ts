@@ -537,6 +537,9 @@ class TplinkSession implements DriverSessionHandle {
       target.restore?.recheck(nxLockState(search, await this.#object(NX_CELL_LOCKS.LTE, this.#lte), await this.#object(NX_CELL_LOCKS.NR, this.#lte), await this.#settings()));
       const supported = parseNxBands(search?.["supportBandList"]);
       if (search === null || supported === null) throw noFeature("band selection");
+      if (target.bandForm && target.bandForm !== nxBandList(supported)) {
+        throw new CpeControlValidationError("The band options changed before the write. Nothing was written.");
+      }
       const supportedNr = [...new Set([...supported.nrSa, ...supported.nrNsa])];
       const mode = intOf(search["selectedMode"]);
       const selected = mode === 2 ? parseNxBands(search["selectedBand"]) : null;
@@ -565,7 +568,8 @@ class TplinkSession implements DriverSessionHandle {
     const after = await this.lockState().catch(() => null);
     // "Every 5G band" asks nothing of a 4G-only form. A missing
     // post-write selection on a known 5G form remains unconfirmed.
-    settleBandLock(check, this.#dialect === "mr" ? { ...target, nr: null } : expected, after);
+    const readable = !target.bandForm || target.bandForm === after?.bandForm;
+    settleBandLock(check, this.#dialect === "mr" ? { ...target, nr: null } : expected, readable ? after : null);
   }
 
   /**

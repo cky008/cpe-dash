@@ -1,4 +1,5 @@
-import type { GlobalTelemetrySnapshot } from "../../../src/api-contract.ts";
+import { bandLabel } from "./rf.ts";
+import type { GlobalTelemetrySnapshot, PersistedLockState } from "../../../src/api-contract.ts";
 import { type BatteryStatus, type RoamingStatus, type SimCardStatus, type SimState, type SystemStatus, type TemperatureSensor, type WifiStatus, simIsLocked } from "../../../src/router-status.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import { formatDuration } from "./format.ts";
@@ -132,4 +133,24 @@ export function sensorsText(sensors: ReadonlyArray<TemperatureSensor>, t: Text):
 export function routerUptimeSec(telemetry: Pick<GlobalTelemetrySnapshot, "device" | "capturedAtMs" | "unavailable"> | null, nowMs: number): number | null {
   if (!telemetry || telemetry.unavailable?.includes("uptime")) return null;
   return telemetry.device.uptimeSec + Math.max(0, Math.floor((nowMs - telemetry.capturedAtMs) / 1000));
+}
+
+/** One-line description of the persisted lock (`B1+B3 · N78`, `NR N78 / 650000 / PCI 211`). */
+export function describeLock({ t }: { t: Text }, lock: PersistedLockState | null): string {
+  const read = lock?.bandReadback;
+  if (!lock || lock.mode === "unlocked") return t(read && (read.lteBands === null || read.nrBands === null || read.nrNsaBands === null)
+    ? "health.lock_incomplete" : "health.lock_unlocked");
+  if (lock.mode === "cell_lock" && lock.cellLock) {
+    const c = lock.cellLock;
+    const kind = t(c.pci === null ? "health.lock_freq" : "health.lock_cell");
+    const more = c.more && c.more.length > 0 ? ` +${c.more.length}` : "";
+    return `${kind} · ${bandLabel(c.rat, c.band)} / ${c.arfcn}${c.pci === null ? "" : ` / PCI ${c.pci}`}${more}`;
+  }
+  const lte = lock.lteBands === "all" ? read?.lteBands === null ? "" : "LTE all"
+    : lock.lteBands.length ? lock.lteBands.map(b => bandLabel("LTE", b)).join("+") : "LTE " + t("health.no_bands");
+  const bands = (list: number[]) => list.length ? list.map(b => bandLabel("NR", b)).join("+") : t("health.no_bands");
+  const nr = Array.isArray(read?.nrBands) ? bands(read.nrBands) : lock.nrBands.length ? bands(lock.nrBands) : "";
+  const nsa = Array.isArray(read?.nrNsaBands) ? bands(read.nrNsaBands) : "";
+  const distinct = read?.nrNsaBands != null && nsa !== nr;
+  return `${t("health.lock_band")} · ${[lte, nr && distinct ? "SA " + nr : nr, nsa && distinct ? "NSA " + nsa : ""].filter(Boolean).join(" · ")}`;
 }

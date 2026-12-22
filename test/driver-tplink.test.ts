@@ -719,7 +719,7 @@ describe("tp-link: the page's cellular forms, read", () => {
     assert.deepEqual(bandsOfMask("524293", "160"), [1, 3, 20, 38, 40]);
     assert.deepEqual([bandsOfMask("0", "0"), bandsOfMask("x", "0"), bandsOfMask("-2147483648", "0")], [[], null, null]);
     const locked = mrLockState({ bandSelectSwitch: "1", bandSelectedMaskL: "5", bandSelectedMaskH: "0", networkPreferredMode: "2" }, { rfInfoCellIDLock: "1", rfInfoEARFCN: "300", rfInfoPCI: "211" });
-    assert.deepEqual(locked, { lteBands: [1, 3], nrBands: null, lteCell: { locked: true, arfcn: 300, pci: 211, band: null }, nrCell: null, networkMode: "lte", supportedLte: null, supportedNr: null });
+    assert.deepEqual(locked, { lteOnlyBands: true, lteBands: [1, 3], nrBands: null, lteCell: { locked: true, arfcn: 300, pci: 211, band: null }, nrCell: null, networkMode: "lte", supportedLte: null, supportedNr: null });
     const open = mrLockState({ bandSelectSwitch: "0", networkPreferredMode: "3" }, { rfInfoCellIDLock: "0", rfInfoEARFCN: "300", rfInfoPCI: "211" });
     assert.deepEqual([open.lteBands, open.lteCell, open.networkMode], ["all", { locked: false }, "auto"]);
     assert.deepEqual(mrLockState(null, null), { lteBands: null, nrBands: null, lteCell: null, nrCell: null, networkMode: null, supportedLte: null, supportedNr: null });
@@ -741,7 +741,7 @@ describe("tp-link: the page's cellular forms, read", () => {
     assert.equal(nxSelection({ lte: "all", nr: null }, supported, null), null);
     assert.throws(() => nxSelection({ lte: [], nr: [] }, supported, null), CpeControlValidationError);
     const state = nxLockState({ supportBandList: "B1;B3;N78S;N78N;", selectedMode: "2", selectedBand: "B1;N78S;N78N;" }, { lteCelllockEnable: "1", pci: "211", EARFCN: "300", band: "1" }, { nrCelllockEnable: "0", pci: "-1", NRARFCN: "-1", band: "0" }, { networkPreferredModeSelected: "5G SA Only", networkPreferredModeOptionList: "5G Preferred,5G SA Only" });
-    assert.deepEqual(state, { lteBands: [1], nrBands: "all", nrNsaBands: "all", lteCell: { locked: true, arfcn: 300, pci: 211, band: 1 }, nrCell: { locked: false }, networkMode: "nr_sa", supportedLte: [1, 3], supportedNr: [78], supportedNrNsa: [78] });
+    assert.deepEqual(state, { bandForm: "B1;B3;N78S;N78N;", lteBands: [1], nrBands: "all", nrNsaBands: "all", lteCell: { locked: true, arfcn: 300, pci: 211, band: 1 }, nrCell: { locked: false }, networkMode: "nr_sa", supportedLte: [1, 3], supportedNr: [78], supportedNrNsa: [78] });
     const auto = nxLockState({ supportBandList: "B1;B3;", selectedMode: "1", selectedBand: "" }, null, null, null);
     assert.deepEqual([auto.lteBands, auto.nrBands, auto.lteCell, auto.supportedNr, auto.networkMode], ["all", null, null, null, null], "a 4G router has no 5G bands to report");
     assert.deepEqual(nxLockState(null, null, null, null).lteBands, null);

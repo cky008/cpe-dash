@@ -88,7 +88,8 @@ export function mrLockState(cfg: Record<string, string> | null, cell: Record<str
   const on = intOf(cfg?.["bandSelectSwitch"]);
   const bands = on === 1 ? bandsOfMask(cfg?.["bandSelectedMaskL"], cfg?.["bandSelectedMaskH"]) : null;
   return {
-    lteBands: on === null ? null : on === 1 ? bands : "all",
+    ...(on === 0 || bands ? { lteOnlyBands: true as const } : {}),
+    lteBands: on === 0 ? "all" : bands,
     nrBands: null,
     lteCell: cell === null ? null : cellLock(cell["rfInfoCellIDLock"], cell["rfInfoEARFCN"], cell["rfInfoPCI"], null, "LTE"),
     nrCell: null,
@@ -192,14 +193,18 @@ export function nxLockState(search: Record<string, string> | null, lteCell: Reco
   const hasNr = supported && (supported.nrSa.length > 0 || supported.nrNsa.length > 0);
   // A manual selection may leave any one of LTE, SA and NSA empty.
   // An absent or unreadable form is not an explicit empty group.
-  const readable = selected && selected.lte.length + selected.nrSa.length + selected.nrNsa.length > 0;
+  const options = supported && nxBandList(supported);
+  const readable = selected && supported && selected.lte.length + selected.nrSa.length + selected.nrNsa.length > 0 &&
+    covers(supported.lte, selected.lte) && covers(supported.nrSa, selected.nrSa) && covers(supported.nrNsa, selected.nrNsa);
   const bandsOf = (chosen: number[] | null, offered: number[] | null): number[] | "all" | null => {
     if (mode === 1) return "all";
     if (!readable || chosen === null || !offered) return null;
     return covers(chosen, offered) ? "all" : chosen;
   };
   return {
-    ...(search && mode !== 1 && !readable ? { missingBandCapabilities: true as const } : {}),
+    ...(options ? { bandForm: options } : {}),
+    ...(!hasNr && supported?.lte.length && (mode === 1 || readable) ? { lteOnlyBands: true as const } : {}),
+    ...(search && (!options || (mode !== 1 && !readable)) ? { missingBandCapabilities: true as const } : {}),
     lteBands: bandsOf(selected?.lte ?? null, supported?.lte ?? null),
     nrBands: hasNr ? bandsOf(selected?.nrSa ?? null, supported.nrSa) : null,
     ...(hasNr ? {

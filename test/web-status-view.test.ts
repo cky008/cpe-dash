@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { GlobalTelemetrySnapshot } from "../src/api-contract.ts";
 import type { BatteryStatus, SimCardStatus } from "../src/router-status.ts";
-import { airplaneLine, batteryLine, loadText, roamingLine, routerUptimeSec, sensorsText, simPinLine, simSlotText, simStateLine, wifiText } from "../web/src/core/status-view.ts";
+import { airplaneLine, batteryLine, describeLock, loadText, roamingLine, routerUptimeSec, sensorsText, simPinLine, simSlotText, simStateLine, wifiText } from "../web/src/core/status-view.ts";
 import { en } from "../web/src/i18n/en.ts";
 import type { MessageKey } from "../web/src/i18n/zh-CN.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
@@ -82,4 +82,15 @@ describe("console: the router's status in words (web/src/core/status-view.ts)", 
     assert.equal(routerUptimeSec({ ...telemetry, unavailable: ["uptime"] }, 1_010_000), null);
     assert.equal(routerUptimeSec(null, 0), null);
   });
+});
+
+it("describes the real standalone and non-standalone restrictions including an empty group", () => {
+  const name = (sa: number[], nsa: number[]) => describeLock({ t: translator(en) }, {
+    mode: "band_lock", cellLock: null, updatedAtIso: "", lteBands: [3], nrBands: [41, 78],
+    bandReadback: { lteBands: [3], nrBands: sa, nrNsaBands: nsa, networkMode: null },
+  });
+  assert.equal(name([41], [78]), "Band lock · B3 · SA N41 · NSA N78");
+  assert.equal(name([], [78]), "Band lock · B3 · SA none · NSA N78");
+  assert.equal(name([41], []), "Band lock · B3 · SA N41 · NSA none");
+  assert.equal(name([41], [41]), "Band lock · B3 · N41");
 });

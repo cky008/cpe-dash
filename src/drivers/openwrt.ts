@@ -307,6 +307,18 @@ function fibocomBands(act: ReturnType<typeof parseFibocomAct>): Pick<DriverLockS
 // Session Implementation
 // --------------------------------------------------------------------------
 
+// Distinguish the three factory lists. A partial reply can never authorize
+// writing the standalone defaults to a module's non-standalone preference.
+function moduleBands(reply: string) {
+  const lte = reply.match(/"lte_band",\s*([0-9:]+)(?=[,\s]|$)/)?.[1];
+  const nr = reply.match(/"nr5g_band",\s*([0-9:]+)(?=[,\s]|$)/)?.[1];
+  const nsa = reply.match(/"nsa_nr5g_band",\s*([0-9:]+)(?=[,\s]|$)/)?.[1];
+  if (!lte || !nr || !nsa) return null;
+  const lists = [lte, nr, nsa].map(value => listToBands(value));
+  if (lists.some(list => !list?.length)) return null;
+  return { lte, nr, nsa, form: lists.map(list => list?.join(":")).join("/") };
+}
+
 export class OpenwrtSession implements DriverSessionHandle {
   readonly family = FAMILY;
   readonly hostSource = "dhcp-leases";
@@ -558,11 +570,21 @@ export class OpenwrtSession implements DriverSessionHandle {
   // The preference fields are explicit lists even when every band is
   // open. Only use a previous capability table from this same session,
   // and only for comparison. Writes still require a fresh response.
-  #capabilities = "";
-  async #readCapabilities(forWrite = false): Promise<string> {
+  #capabilities: ReturnType<typeof moduleBands> = null;
+  async #readCapabilities(forWrite = false) {
     const reply = await this.#ubus.execAt('AT+QNWPREFCFG="ue_capability_band"').catch(() => "");
-    if (reply.includes('"lte_band"') || reply.includes('"nr5g_band"')) this.#capabilities = reply;
-    return forWrite ? reply : this.#capabilities;
+    const current = moduleBands(reply);
+    if (!current) return forWrite ? null : this.#capabilities;
+    if (this.#capabilities && this.#capabilities.form !== current.form) return null;
+    this.#capabilities = current;
+    return current;
+  }
+
+  async #writeCapabilities(restoring: boolean) {
+    const caps = await this.#readCapabilities(true);
+    if (caps) return caps;
+    if (restoring) throw new RollbackExpired();
+    throw new CpeAnswerFormatError("The module named no capability band list to unlock to: nothing was written");
   }
 
   async lockState(): Promise<DriverLockState> {
@@ -608,9 +630,9 @@ export class OpenwrtSession implements DriverSessionHandle {
 
     // Quectel Lock State
     const caps = await this.#readCapabilities();
-    const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
-    const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
-    const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;
+    const lteCaps = caps?.lte;
+    const nrCaps = caps?.nr;
+    const nsaCaps = caps?.nsa;
     const prefLte = await this.#ubus.execAt('AT+QNWPREFCFG="lte_band"').catch(() => "");
     const prefNr = await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_band"').catch(() => "");
     const prefNsa = await this.#ubus.execAt('AT+QNWPREFCFG="nsa_nr5g_band"').catch(() => "");
@@ -647,7 +669,7 @@ export class OpenwrtSession implements DriverSessionHandle {
       nrCell,
       networkMode,
       modeParts: { preference: preference === "wcdma" ? null : preference, nrDisable },
-      ...(!lteCaps || !nrCaps || !nsaCaps ? { missingBandCapabilities: true as const } : {}),
+      ...(caps ? { bandForm: caps.form } : { missingBandCapabilities: true as const }),
       supportedLte: listToBands(lteCaps ?? null),
       supportedNr: listToBands(nrCaps ?? null),
       nrNsaBands,
@@ -701,15 +723,10 @@ export class OpenwrtSession implements DriverSessionHandle {
     const nsa = target.nrNsa === undefined ? nr
       : Array.isArray(target.nrNsa) ? checkLockBands("NR", target.nrNsa, null) : target.nrNsa;
     const wantsAll = (!target.keepLte && lte === "all") || nr === "all" || nsa === "all";
-    const caps = wantsAll ? await this.#readCapabilities(true) : "";
-    const lteList = lte === "all" ? (caps.match(/"lte_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(lte, ":");
-    const nrList = nr === null ? null : nr === "all" ? (caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1] ?? null) : bandsToList(nr, ":");
-    const nsaList = nsa === null ? null : nsa === "all"
-      ? (caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1] ?? null)
-      : bandsToList(nsa, ":");
-    if ((!target.keepLte && lte === "all" && lteList === null) || (nr === "all" && nrList === null) || (nsa === "all" && nsaList === null)) {
-      throw new CpeAnswerFormatError("The module named no capability band list to unlock to: nothing was written");
-    }
+    const caps = wantsAll ? await this.#writeCapabilities(!!target.restore) : null;
+    const lteList = lte === "all" ? (caps?.lte ?? null) : bandsToList(lte, ":");
+    const nrList = nr === null ? null : nr === "all" ? (caps?.nr ?? null) : bandsToList(nr, ":");
+    const nsaList = nsa === null ? null : nsa === "all" ? (caps?.nsa ?? null) : bandsToList(nsa, ":");
     const send = async (label: string, cmd: string): Promise<void> => {
       noteSent(check, FAMILY, label);
       if (isAtError(await this.#ubus.execAt(cmd))) throw new CpeApiError("at-error", `${label} refused`);
@@ -824,28 +841,20 @@ export class OpenwrtSession implements DriverSessionHandle {
       return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
     }
 
+    // Before even the first cell release, establish the exact defaults
+    // for the whole reset. A targeted cell release needs no band writes.
+    const caps = cells ? null : await this.#writeCapabilities(!!restore);
     if (!cells || cells.includes("LTE")) {
       await clear("AT+QNWLOCK/4g", 'AT+QNWLOCK="common/4g",0', "lteCell");
     }
     if (!cells || cells.includes("NR")) {
       await clear("AT+QNWLOCK/5g", 'AT+QNWLOCK="common/5g",0', "nrCell");
     }
-    if (cells) return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
+    if (!caps) return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
 
-    // Restore full bands from factory capability if available
-    const caps = await this.#readCapabilities(true);
-    const lteCaps = caps.match(/"lte_band",\s*([0-9:]+)/)?.[1];
-    const nrCaps = caps.match(/"nr5g_band",\s*([0-9:]+)/)?.[1];
-    const nsaCaps = caps.match(/"nsa_nr5g_band",\s*([0-9:]+)/)?.[1] ?? nrCaps;
-    if (lteCaps) {
-      await clear("AT+QNWPREFCFG/lte_band", `AT+QNWPREFCFG="lte_band",${lteCaps}`, "lteBands");
-    }
-    if (nrCaps) {
-      await clear("AT+QNWPREFCFG/nr5g_band", `AT+QNWPREFCFG="nr5g_band",${nrCaps}`, "nrBands");
-    }
-    if (nsaCaps) {
-      await clear("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${nsaCaps}`, "nrNsaBands");
-    }
+    await clear("AT+QNWPREFCFG/lte_band", `AT+QNWPREFCFG="lte_band",${caps.lte}`, "lteBands");
+    await clear("AT+QNWPREFCFG/nr5g_band", `AT+QNWPREFCFG="nr5g_band",${caps.nr}`, "nrBands");
+    await clear("AT+QNWPREFCFG/nsa_nr5g_band", `AT+QNWPREFCFG="nsa_nr5g_band",${caps.nsa}`, "nrNsaBands");
     if (canResetMode() && previous?.modeParts?.nrDisable !== 0) {
       await clear("AT+QNWPREFCFG/nr5g_disable_mode", 'AT+QNWPREFCFG="nr5g_disable_mode",0', "nrDisable");
     }

@@ -368,6 +368,8 @@ export interface PersistedLockState {
   retainedBandInfo?: Partial<Record<"LTE" | "NR", { primary: number[]; all: string }>>;
   /** Configured bands and mode read back after a lock. The target cell's band is not a band setting. */
   bandReadback?: {
+    /** Offered groups used to interpret this form, never a restore target. */
+    bandForm?: string;
     lteBands: number[] | "all" | null;
     nrBands: number[] | "all" | null;
     nrNsaBands?: number[] | "all" | null;

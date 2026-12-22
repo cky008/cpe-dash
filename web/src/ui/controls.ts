@@ -15,7 +15,7 @@ import type { MessageKey } from "../i18n/zh-CN.ts";
 import { settingsReply } from "./access-result.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { describeLock } from "./health-card.ts";
+import { describeLock } from "../core/status-view.ts";
 import { noteReboot } from "./progress.ts";
 import { runBusy } from "./widgets.ts";
 import type { HelpTopicId } from "../core/help.ts";

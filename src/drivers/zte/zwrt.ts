@@ -316,8 +316,21 @@ function zwrtRoaming(value: unknown): boolean | null {
 }
 
 /** A global reset would also erase a separate NSA restriction. */
+/** A missing default table does not prove a separate restriction. Wait
+ * before a shared reset, but still allow independent restores. */
+function nsaIsOpen(state: DriverLockState): boolean {
+  return state.nrNsaBands === undefined || sameBands("all", state.nrNsaBands, state.readOnlyNsaDefaults) === true;
+}
+
+function checkResetEvidence(state: DriverLockState, otherBands: boolean): void {
+  if ((Array.isArray(state.nrNsaBands) && !state.readOnlyNsaDefaults?.length) ||
+      (otherBands && ((Array.isArray(state.nrBands) && !state.supportedNr?.length) ||
+        (Array.isArray(state.lteBands) && !state.supportedLte?.length)))) throw new RollbackExpired();
+}
+
 function protectNsa(state: DriverLockState): void {
-  if (state.nrNsaBands !== undefined && state.nrNsaBands !== "all") {
+  checkResetEvidence(state, false);
+  if (!nsaIsOpen(state)) {
     throw new PartialRollbackConflict("This router cannot reset all bands without also resetting its independent NSA selection. Check the router settings.");
   }
 }
@@ -613,8 +626,9 @@ class ZwrtSession implements DriverSessionHandle {
       if (Array.isArray(supportedNr)) state.supportedNr = supportedNr;
       // Preserve the exact writable masks for independent restorations.
       if (state.nrNsaBands !== undefined) {
-        const nsa = fieldOf(defaults, "default_nr5g_nsa_band_lock");
-        state.nrNsaBands = releasedBands(null, state.nrNsaBands, nsa) ?? state.nrNsaBands;
+        // Keep the observed list stable across a missing defaults response.
+        const nsa = bandsOf(fieldOf(defaults, "default_nr5g_nsa_band_lock"));
+        state.readOnlyNsaDefaults = Array.isArray(nsa) ? nsa : null;
       }
       state.expandedReset = true;
     }
@@ -652,7 +666,8 @@ class ZwrtSession implements DriverSessionHandle {
       const { state: now, unreadableCell } = await this.#readLocks();
       target.restore?.recheck(now);
       if (restoringAll) protectNsa(now);
-      if (nr === null && (unreadableCell || !sameBands("all", now.nrBands, now.supportedNr) || (now.nrNsaBands !== undefined && now.nrNsaBands !== "all") || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
+      if (target.restore && nr === null) checkResetEvidence(now, true);
+      if (nr === null && (unreadableCell || !sameBands("all", now.nrBands, now.supportedNr) || !nsaIsOpen(now) || now.nrCell?.locked !== false || now.lteCell?.locked === true)) {
         throw new CpeControlValidationError("This router's only way back to every LTE band also clears its NR band and cell locks: unlock everything instead, or name the LTE bands");
       }
       if (!restoringAll && nr === "all" && now.nrBands !== "all") {
@@ -704,7 +719,8 @@ class ZwrtSession implements DriverSessionHandle {
     if ((cells?.includes("LTE") && !before.lteCell) || (cells?.includes("NR") && !before.nrCell)) throw new RollbackExpired();
     if (cells?.includes("NR")) {
       // The only documented NR release also resets every band list.
-      if (!sameBands("all", before.lteBands, before.supportedLte) || !sameBands("all", before.nrBands, before.supportedNr) || (before.nrNsaBands !== undefined && before.nrNsaBands !== "all")) {
+      checkResetEvidence(before, true);
+      if (!sameBands("all", before.lteBands, before.supportedLte) || !sameBands("all", before.nrBands, before.supportedNr) || !nsaIsOpen(before)) {
         throw new PartialRollbackConflict("This router cannot clear a 5G cell without resetting the band selection. Check the settings on the router.");
       }
       restore?.requireBandWrite?.();

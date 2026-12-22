@@ -37,6 +37,8 @@ export interface OpenwrtRouterOptions {
   /** Commands (by prefix) the module answers `ERROR` to. */
   atErrors?: ReadonlyArray<string>;
   refuseCommand?: (cmd: string) => boolean;
+  /** Override one capability reply without dropping a preference read. */
+  capabilityReply?: (reply: string) => string;
   noNsaReadback?: boolean;
   /** The parts the modem's message storage starts with (`false`: a module without SMS commands). */
   sms?: StoredPdu[] | false;
@@ -372,7 +374,8 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
         return reply("OK\n");
       }
       if (cmd === 'AT+QNWPREFCFG="ue_capability_band"') {
-        return reply('+QNWPREFCFG: "ue_capability_band","lte_band",1:3:5:7:8:20:28:38:40:41,"nr5g_band",1:3:28:41:77:78:79,"nsa_nr5g_band",1:3:28:41:78\n\nOK\n');
+        const answer = '+QNWPREFCFG: "ue_capability_band","lte_band",1:3:5:7:8:20:28:38:40:41,"nr5g_band",1:3:28:41:77:78:79,"nsa_nr5g_band",1:3:28:41:78\n\nOK\n';
+        return reply(opts.capabilityReply?.(answer) ?? answer);
       }
 
       // 3GPP TS 27.007: mode, format (0: long name), operator, access technology
