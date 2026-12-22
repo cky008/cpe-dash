@@ -112,13 +112,17 @@ describe("web core: device view", () => {
     assert.notEqual(detectedText(profile(), NOW, "en", en), detectedText({ ...profile(), origin: "connection-test" }, NOW, "en", en));
   });
 
-  it("says verified only of a tested feature; a write nobody checked is not open, a reading not verified", () => {
+  it("says verified only of a tested feature; a write nobody checked is experimental, a reading not verified", () => {
     const none = { state: "unknown", source: "none" } as const;
     const said = (key: SettingsTextKey): string[] => [SETTINGS_TEXT["zh-CN"][key], SETTINGS_TEXT.en[key]];
-    assert.deepEqual(said(deviceFeatureKey("bandLock", { state: "supported", source: "verified" })), ["已验证", "verified"]);
-    assert.deepEqual(said(deviceFeatureKey("simSlot", none)), ["未开放", "not open"]);
-    assert.deepEqual(said(deviceFeatureKey("battery", none)), ["未验证", "not verified"]);
-    assert.deepEqual(said(deviceFeatureKey("ussd", { state: "unsupported", source: "none" })), ["不支持", "unsupported"]);
+    assert.deepEqual(said(deviceFeatureKey({ state: "supported", source: "verified" }, { state: "verified", reason: "open" })), ["已验证", "verified"]);
+    assert.deepEqual(said(deviceFeatureKey({ state: "supported", source: "verified" })), ["已验证", "verified"]);
+    assert.deepEqual(said(deviceFeatureKey({ state: "supported", source: "probe" }, { state: "enabled", reason: "open" })), ["实验性", "experimental"], "its settings answered the probe, the write is still unchecked");
+    assert.deepEqual(said(deviceFeatureKey({ state: "supported", source: "probe" }, { state: "disabled", reason: "disabled" })), ["已关闭", "turned off"]);
+    assert.deepEqual(said(deviceFeatureKey(none, { state: "unsupported", reason: "insufficient" })), ["未知", "unknown"]);
+    assert.deepEqual(said(deviceFeatureKey(none, { state: "not_implemented", reason: "not_implemented" })), ["未实现", "not implemented"]);
+    assert.deepEqual(said(deviceFeatureKey(none)), ["未验证", "not verified"]);
+    assert.deepEqual(said(deviceFeatureKey({ state: "unsupported", source: "none" }, { state: "unsupported", reason: "unsupported" })), ["不支持", "unsupported"]);
     for (const locale of ["zh-CN", "en"] as const) assert.doesNotMatch(SETTINGS_TEXT[locale].verification_verified, /全部功能|Every FengSui feature/);
   });
 

@@ -169,10 +169,11 @@ describe("the supported devices guide page", () => {
     // The status reads and the cellular settings came later: the reads follow the facts (an indoor CPE
     // has no battery); of the writes, the ones checked on it in person are filed (issue #3: the mode and
     // the operator ✓, roaming and the counters but no APN or limit △, USSD switched off —), the rest is
-    // not done on it; everything else is verified
+    // not done on it; internet blocking and the LAN writes are open on it as experimental ones (△, their
+    // conditions under the table); everything else is verified
     const later = FEATURE_COLUMNS.map((module) => module.features.includes("firewallMacFilter") || module.features.includes("dhcpReservation") || module.features.every((feature) => STATUS_READ_FEATURES.includes(feature as StatusReadFeature) || isCellularWriteFeature(feature)));
     assert.deepEqual(later.filter(Boolean).length, 8);
-    const filed: Readonly<Record<string, string>> = { accessControl: "△", battery: "—", simCard: "△", networkMode: "✓", roaming: "△", ussd: "—" };
+    const filed: Readonly<Record<string, string>> = { accessControl: "✓/△", battery: "—", simCard: "△", networkMode: "✓", roaming: "△", ussd: "—", deviceNickname: "△" };
     assert.deepEqual(rows(en, "huawei")[0], ["H168-383", "Indoor CPE", ...FEATURE_COLUMNS.map((module, i) => (!later[i] ? "✓" : (filed[module.features[0] ?? ""] ?? ""))), ""], "the verified model: verified, and the cellular settings checked on it");
     assert.match(en, /- △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point \(APN\) and the data limit here yet \(every model in this table\)/);
     // Generic reads and writes ?; nearby cells, the locks, the switches and access control △: the H168-383's
@@ -306,7 +307,7 @@ describe("the supported devices guide page", () => {
     assert.equal(findCatalogModel("zte-goform", "ZLT M30S")?.model, "ZLT M30S");
     // The legend: four marks and the empty cell, nothing more than the table needs
     const legend = zh.split("\n<a id=")[0] ?? "";
-    for (const mark of ["**✓ 已验证**", "**? 等待回报**", "**△ 部分支持或有条件**", "**— 不支持**", "空白：烽燧还没有做，或者在这个型号上尚未开放写入"]) assert.ok(legend.includes(mark), mark);
+    for (const mark of ["**✓ 已验证**", "**? 等待回报**", "**△ 部分支持或有条件**", "**— 不支持**", "空白：烽燧还没有做。"]) assert.ok(legend.includes(mark), mark);
     assert.ok(legend.includes("路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用"), legend);
     // A cell whose parts differ shows both marks, and the legend then says how to read them
     assert.equal(marksOf(zh, "openwrt", "Quectel RM520N-GL")?.[3], "?/△");
@@ -424,8 +425,10 @@ describe("the row of the router the console shows", () => {
     assert.equal(findCatalogModel("huawei", "MU5250"), null, "only on an interface the model has");
     const h168 = deviceSupportRow("huawei", "H168-383");
     assert.deepEqual(h168.modules.map((m) => m.mark), rows(supportedDevicesSection("en"), "huawei")[0]?.slice(2, -1), "the console's row is the table's");
-    // Its notes: the battery it does not have, and the data settings it has in part
-    assert.deepEqual(h168.notes.map((n) => n.en), ["Access control: Wi-Fi lists and time rules only; internet blocking not open on this model yet", "Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
+    // Its notes: what each experimental LAN write needs, the battery it does not have, and the data settings it has in part
+    const lan = h168.notes.filter((n) => n.en.startsWith("LAN & security: "));
+    assert.equal(lan.length, 8, "a condition for each of the column's features");
+    assert.deepEqual(h168.notes.filter((n) => !lan.includes(n)).map((n) => n.en), ["Access control: requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect","Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
   });
 
   it("gives a model the list lacks its brand's defaults and its brand's section", () => {

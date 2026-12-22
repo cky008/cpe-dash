@@ -71,15 +71,18 @@ Right after a lock or a change of the network mode, the operator, the SIM slot o
 
 <a id="write-refused"></a>
 
-## A write is refused (a router that was not verified)
+## A write is refused
 
-On a router other than the H168-383, FengSui makes only the writes it implements for that router. When one is refused, the router received no request:
+On every model, FengSui makes only the writes it implements for that router and you have not turned off. When one is refused, the router received no request:
 
 | Message or error code | Cause and what to do |
 | :--- | :--- |
 | "This write is turned off for this router", `DEVICE_WRITE_DISABLED` | The write was turned off. Turn it back on under Experimental writes in Settings → Device |
 | "FengSui cannot make this change on this router", `DEVICE_UNVERIFIED_READ_ONLY` | FengSui has no implementation of this write for the model yet, or the router lacks what the write needs (Settings → Device shows "not on this router"). Use the router's own web page instead, and consider [posting a device report](other-routers.md#report) |
+| "FengSui has not finished identifying this router", `DEVICE_NOT_IDENTIFIED` | FengSui has not read the model yet, or knows it but has not yet seen what this write needs. This is common right after installing, upgrading or changing the router. Nothing was written. Settings → Device says "not identified yet; it updates once identification finishes". Try again in a moment. If it stays that way, restart FengSui or test the connection under Settings → Router. Renaming devices waits until the device list has a device in it |
 | The alert `WRITE_READBACK_MISMATCH` | The write was sent, but reading it back shows another value, so the router may not have applied it. Check on the router's own web page; if the write is unreliable, turn it off and post a report |
+
+If the router and FengSui start together after a power cut and something cannot be read for a moment, that does not turn a write off: on the same model and firmware, FengSui keeps what it identified last time.
 
 See [Other models and brands](other-routers.md#writes).
 

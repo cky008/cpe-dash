@@ -359,11 +359,49 @@ describe("MCP and the write gate", () => {
     }
   });
 
+  it("says an unlock waits for the identification when the band lock is off and the cell lock is not known yet", async () => {
+    // H165-383: its band lock is on record as verified (#71), its cell lock goes by what identification shows
+    const cpe = createCpeFamily({ login: "scram", tokenFlow: "token", model: "H165-383", endpoints: LTE_ROUTER });
+    const fresh = mcpFixture(cpe);
+    try {
+      await fresh.core.monitor.refreshTelemetry();
+      const device = fresh.core.scheduler.device;
+      assert.equal(device.current?.model, "H165-383");
+      device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
+      assert.deepEqual([device.writeAccess("bandLock"), device.writeAccess("cellLock")], ["disabled", "unknown"]);
+      assert.ok(!(await fresh.tools()).includes("unlock_rf_locks"));
+      const sessions = cpe.stats.requests.length;
+      // Not a router that cannot, and not turned off either: the cell lock alone would let it through
+      assert.equal((await fresh.call("unlock_rf_locks", { confirm: true }))["errorCode"], "DEVICE_NOT_IDENTIFIED");
+      assert.equal((await fresh.call("lock_band", { lteBands: ["B1"], confirm: true }))["errorCode"], "DEVICE_WRITE_DISABLED");
+      assert.equal(cpe.stats.requests.length, sessions);
+      assert.deepEqual(cpe.stats.writes, []);
+    } finally {
+      await fresh.cleanup();
+    }
+  });
+
   it("maps the scheduler's refusal too, for a write that found the model in its own session", async () => {
-    // Nothing identified yet: the tool is offered, and the write's own read of the model refuses it
+    // No model yet: the tool is offered, and the write's own read of the model refuses it
     const cpe = createCpeFamily({ login: "scram", tokenFlow: "token", model: "B535-232" });
+    const fresh = mcpFixture(cpe);
+    try {
+      assert.ok((await fresh.tools()).includes("reconnect_cellular"));
+      assert.equal((await fresh.call("reconnect_cellular", { confirm: true }))["errorCode"], "DEVICE_NOT_IDENTIFIED", "never identified: what it has is not known");
+      assert.deepEqual(cpe.stats.writes, []);
+      const waiting = await fresh.tools();
+      for (const name of ["lock_band", "lock_cell", "unlock_rf_locks", "reconnect_cellular"]) assert.ok(!waiting.includes(name), `${name} waits for the identification`);
+      const sessions = cpe.stats.requests.length;
+      assert.equal((await fresh.call("lock_band", { lteBands: ["B1"], confirm: true }))["errorCode"], "DEVICE_NOT_IDENTIFIED");
+      assert.equal(cpe.stats.requests.length, sessions);
+      assert.match(String((await fresh.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"]), /has not finished identifying this router/);
+    } finally {
+      await fresh.cleanup();
+    }
     const fx = mcpFixture(cpe);
     try {
+      // An identification of this model is on record, and showed no sign of a redial
+      fx.core.scheduler.device.noteEvidence("B535-232", {}, null);
       assert.ok((await fx.tools()).includes("reconnect_cellular"));
       const result = await fx.call("reconnect_cellular", { confirm: true });
       assert.deepEqual([result["errorCode"], result["model"], result["feature"]], ["DEVICE_UNVERIFIED_READ_ONLY", "B535-232", "reconnect"]);

@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import { type AccessControlSnapshot, type FirewallJournal, firewallNotes } from "./access-control.ts";
 import type { CellularSettingsSnapshot } from "./cellular.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, RouterSettingsSnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
-import type { DeviceProbeResult } from "./device-profile.ts";
+import { type DeviceProbeResult, keepAnswers } from "./device-profile.ts";
 import type { ControlAction, ReadSection } from "./features.ts";
 import type { DiscoveredEndpoint } from "./endpoint-discovery.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
@@ -488,8 +488,14 @@ export class CpeMonitor extends EventEmitter {
     if (this.#identifyPending && this.#inflightIdentify === null) void this.#identify("high").catch(() => undefined);
   }
 
-  /** Keep a probe (also the one a console connection test of this router made) and persist it at once. */
-  async recordDeviceProbe(probe: DeviceProbeResult): Promise<void> {
+  /**
+   * Keep a probe (also the one a console connection test of this router made) and persist it at once.
+   * Endpoints that gave no answer this time keep the last one of the same build. They are not asked
+   * again by themselves: a router that never answers one would hold the admin slot for up to 70 s more
+   * at every start, and what is stored cannot tell it from one that was busy once.
+   */
+  async recordDeviceProbe(found: DeviceProbeResult): Promise<void> {
+    const probe = keepAnswers(found, this.getDeviceProbe());
     this.scheduler.noteIdentification(probe);
     this.#identifyPending = false;
     this.#identifyFailures = 0;

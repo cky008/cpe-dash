@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { AvoidanceBroadcastPayload, GlobalTelemetrySnapshot, RouterSettingsSnapshot, SchedulerStatusSnapshot } from "../src/api-contract.ts";
+import type { AccessControlSnapshot, AvoidanceBroadcastPayload, GlobalTelemetrySnapshot, RouterSettingsSnapshot, SchedulerStatusSnapshot } from "../src/api-contract.ts";
 import { REDIAL_SHOWN_MS, REDIAL_WINDOW_MS, acceptedRedial, acceptedWrite, observeSetting } from "../src/write-effect.ts";
-import { agedRedial, controlsBlock, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../web/src/core/controls-block.ts";
+import { en } from "../web/src/i18n/en.ts";
+import { zhCN } from "../web/src/i18n/zh-CN.ts";
+import { agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../web/src/core/controls-block.ts";
 
 interface Flags {
   tripped?: boolean;
@@ -22,6 +24,42 @@ const scheduler = (flags: Flags = {}): SchedulerStatusSnapshot =>
 
 const yielded = { active: true } as unknown as AvoidanceBroadcastPayload;
 const free = { active: false } as unknown as AvoidanceBroadcastPayload;
+
+describe("firewallActivation", () => {
+  const off = { mainSwitch: true, ipFilterSwitch: false, wanPortPingSwitch: false, macFilterSwitch: false, urlFilterSwitch: false };
+  const gate = (features: Record<string, string> = { firewallMacFilter: "enabled" }, lanSections: string[] = []) => ({ device: { model: "H168-383", features, lanSections } }) as unknown as SchedulerStatusSnapshot;
+  const row = (last: string, active = true) => ({ macAddress: `02:00:5E:10:00:${last}`, name: "", active });
+  const list = (policy: "allow" | "deny", entries = [row("03"), row("04"), row("05", false)]) =>
+    ({ routerRevision: "router", firewallMacFilter: { policy, entries, revision: "list", mainSwitch: true, macFilterSwitch: false } }) as unknown as AccessControlSnapshot;
+  const reviewed = { expectedRouter: "router", expectedRevision: "list" };
+
+  it("carries the list it read, and says how many saved entries take effect", () => {
+    assert.deepEqual(firewallActivation("macFilterSwitch", off, list("deny"), gate()), { reviewed, note: { key: "ctl.fw_list_deny", count: 2 } }, "the entry that is off stays off");
+    assert.deepEqual(firewallActivation("macFilterSwitch", off, list("allow", []), gate()).note, { key: "ctl.fw_list_allow", count: 0 }, "an empty allow list cuts everyone off");
+    assert.deepEqual(firewallActivation("macFilterSwitch", off, list("deny", []), gate()), { reviewed, note: null });
+    assert.deepEqual(firewallActivation("mainSwitch", { ...off, mainSwitch: false, macFilterSwitch: true }, list("deny"), gate()).note, { key: "ctl.fw_list_deny", count: 2 });
+    // The other of the two still off: nothing takes effect yet
+    assert.deepEqual(firewallActivation("mainSwitch", { ...off, mainSwitch: false }, list("deny"), gate()), { reviewed, note: null });
+    assert.deepEqual(firewallActivation("macFilterSwitch", { ...off, mainSwitch: false }, list("deny"), gate()), { reviewed, note: null });
+  });
+
+  it("carries nothing where the list was not read or its write is closed, and still says what it read", () => {
+    const counted = { reviewed: null, note: { key: "ctl.fw_list_deny", count: 2 } };
+    for (const state of ["disabled", "unsupported", "unknown", "not_implemented"]) assert.deepEqual(firewallActivation("macFilterSwitch", off, list("deny"), gate({ firewallMacFilter: state })), counted, state);
+    const unread = { reviewed: null, note: { key: "ctl.fw_list_unread", count: 0 } };
+    assert.deepEqual(firewallActivation("macFilterSwitch", off, null, gate()), unread);
+    assert.deepEqual(firewallActivation("macFilterSwitch", off, { ...list("deny"), firewallMacFilter: null }, gate()), unread);
+    // The console does not know whether the daemon checks the list, so no sentence claims either
+    for (const text of [zhCN, en]) for (const key of ["ctl.fw_list_unread", "ctl.fw_list_deny", "ctl.fw_list_allow"] as const) assert.doesNotMatch(text[key], /检查|check/i);
+  });
+
+  it("does not let a closed IP or domain filter write keep the firewall itself from being turned on", () => {
+    const main = { ...off, mainSwitch: false, macFilterSwitch: true, ipFilterSwitch: true };
+    assert.equal(firewallActivation("mainSwitch", main, list("deny"), gate({ firewallMacFilter: "enabled", ipFilter: "disabled" }, ["ipFilter"])).reviewed, null);
+    assert.deepEqual(firewallActivation("mainSwitch", main, list("deny"), gate({ firewallMacFilter: "enabled", ipFilter: "enabled" }, ["ipFilter"])).reviewed, reviewed);
+    assert.equal(firewallActivation("mainSwitch", { ...main, urlFilterSwitch: true }, list("deny"), gate({ firewallMacFilter: "enabled", ipFilter: "enabled" }, ["ipFilter"])).reviewed, null);
+  });
+});
 
 describe("controlsBlock", () => {
   it("blocks nothing while the daemon may write, or before it reports", () => {

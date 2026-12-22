@@ -59,15 +59,26 @@ const host = (name: string, nickname?: NicknameOption, macAddress = MAC): Partia
   ({ macAddress, displayName: name, ipv6Addresses: [], ...(nickname ? { nickname } : {}) });
 
 describe("local nicknames: where a name goes, and why", () => {
-  it("offers only a local name on the verified model whose renaming is not open, and says so", async () => {
+  it("sends a name to the verified model's router by default, and nowhere once its owner turned renaming off", async () => {
+    const w = world("H168-383", true);
+    const [open] = await w.read(host("Tablet", native("Tablet")));
+    assert.ok(open?.nickname);
+    assert.deepEqual([open.nickname.mode, open.nickname.reason], [undefined, undefined]);
+    w.device.setDisabledWrites([{ model: "H168-383", feature: "deviceNickname" }]);
+    assert.equal((await w.read(host("Tablet", native("Tablet"))))[0]?.nickname, undefined);
+    await assert.rejects(w.change({ revision: open.nickname.revision, nickname: "Desk" }));
+    assert.deepEqual([w.saved(), w.sent()], [[], 0]);
+  });
+
+  it("offers only a local name on the verified model whose device list showed too little, and says so", async () => {
     const w = world("H168-383");
     const [row] = await w.read(host("Tablet"));
     assert.ok(row?.nickname);
-    assert.deepEqual([row.nickname.mode, row.nickname.reason], ["local", "not_open"]);
+    assert.deepEqual([row.nickname.mode, row.nickname.reason], ["local", "insufficient"]);
     assert.deepEqual(await w.change({ revision: row.nickname.revision, nickname: "Desk" }), { changed: true, verified: true, storage: "local" });
     const [named] = await w.read(host("Tablet"));
     assert.ok(named?.nickname);
-    assert.deepEqual([named.displayName, named.routerDisplayName, named.nickname.canRestore, named.nickname.reason], ["Desk", "Tablet", true, "not_open"]);
+    assert.deepEqual([named.displayName, named.routerDisplayName, named.nickname.canRestore, named.nickname.reason], ["Desk", "Tablet", true, "insufficient"]);
     // Taking it off shows the router's name again and sends nothing
     await w.change({ revision: named.nickname.revision, restore: true });
     assert.deepEqual([w.saved(), w.sent(), w.audits], [[], 0, ["applied", "applied"]]);

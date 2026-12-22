@@ -34,9 +34,9 @@ export class CellularMcpTools implements McpToolProvider {
   }
 
   /**
-   * On this router: a write where FengSui has an implementation of its setting (on a model nobody
-   * verified the server's gate then decides, and says when its owner turned it off); the read where
-   * it has one of any of them. The verified model, whose verification predates them, lists none.
+   * On this router: a write where FengSui has an implementation of its setting (the server's gate then
+   * decides, on every model, and says when its owner turned it off); the read where it has one of any
+   * of them.
    */
   isAvailable(toolName: string): boolean {
     const device = this.#core.scheduler.device;

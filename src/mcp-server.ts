@@ -1,7 +1,7 @@
 import { TOKEN_PERMISSIONS, type TokenPermission, permissionsForScope } from "./console-policy.ts";
 import type { FengSuiCore } from "./core.ts";
 import { gateRefuses } from "./device-access.ts";
-import { CONTROL_FEATURES, featureRecord, WRITE_FEATURES, type WriteFeature } from "./features.ts";
+import { CONTROL_FEATURES, isCellularWriteFeature, WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { parseJsonSafeNullProto } from "./json-safe.ts";
 import { type AgentExperimentalOptions, CoreMcpTools } from "./mcp-core-tools.ts";
 import { MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO, decodeMcpHeaderValue, mcpNameOf } from "./mcp-headers.ts";
@@ -9,10 +9,10 @@ import { validateToolArguments } from "./mcp-schema.ts";
 import { McpToolError, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
 import type { OperationRecord } from "./operations/record.ts";
 import { mcpBinding, operationActions, operationRecord, toolDefinition, toolOperation } from "./operations/registry.ts";
-import { type AvoidanceBroadcastPayload, DeviceReadOnlyError, type MutexSessionScheduler } from "./scheduler.ts";
+import { type AvoidanceBroadcastPayload, DeviceNotIdentifiedError, DeviceReadOnlyError, type MutexSessionScheduler } from "./scheduler.ts";
 import { refusalOf } from "./refusal.ts";
 import type { SelfHealStatus } from "./self-heal-status.ts";
-import { inertRouterText } from "./firmware.ts";
+import { inertRouterText, isProtocolVerified } from "./firmware.ts";
 import { FENGSUI_VERSION } from "./version.ts";
 
 /**
@@ -230,29 +230,31 @@ export class FengSuiMcpServer {
   }
 
   /**
-   * How a tool shows on this router. Not a router write, a verified model or no model yet: as it is
-   * (the scheduler still checks the model before the write). On a model nobody verified, a router
-   * write shows only while the gate has each of its features and actions open there, then in its
-   * generic form, marked experimental (or verified by users) and asking for `confirm: true`;
-   * `refused` names the first feature that is not open, and `disabled` whether its owner turned it off.
+   * How a tool shows on this router, by the write gate's answer for each of its actions. Not a router
+   * write, or one verified on a verified model, or no model yet: as it is (the scheduler still checks
+   * the model before the write). A write shows only while the gate has each of its features and actions
+   * open; an experimental one, on any model, is marked so and asks for `confirm: true`, and a model
+   * nobody verified takes its generic form (marked verified by users where they checked it). `refused`
+   * names the first feature that is not open, and `disabled` whether its owner turned it off.
    */
-  #onThisRouter(tool: McpToolDefinition): { definition: McpToolDefinition | null; refused: WriteFeature | null; disabled: boolean } {
+  #onThisRouter(tool: McpToolDefinition): { definition: McpToolDefinition | null; refused: WriteFeature | null; disabled: boolean; waiting?: boolean } {
     const device = this.#scheduler.device;
     const op = toolOperation(tool.name);
     const actions = op === null ? [] : operationActions(op);
-    if (actions.some(action => featureRecord(CONTROL_FEATURES[action]).later)) {
-      const closed = actions.find(action => device.writes !== "experimental" && device.actionAccess(action) !== "allowed");
-      if (closed) return { definition: null, refused: CONTROL_FEATURES[closed], disabled: false };
-    }
-    if (actions.length === 0 || device.writes !== "experimental") return { definition: tool, refused: null, disabled: false };
+    if (actions.length === 0) return { definition: tool, refused: null, disabled: false };
     const needs = actions.map((action) => ({ feature: CONTROL_FEATURES[action] as WriteFeature, access: device.actionAccess(action) }));
-    const closed = needs.find((need) => gateRefuses(need.access)) ?? null;
-    if (closed) return { definition: null, refused: closed.feature, disabled: closed.access === "disabled" };
+    // A write that goes by what the router showed is not offered before the router is identified. With no
+    // model known at all, the original writes and the cellular settings still show: their session confirms the model
+    const waits = ({ access, feature }: (typeof needs)[number]): boolean =>
+      access === "unknown" && (device.current !== null || !(isProtocolVerified(feature) || isCellularWriteFeature(feature)));
+    const closed = needs.find((need) => gateRefuses(need.access) || waits(need)) ?? null;
+    if (closed) return { definition: null, refused: closed.feature, disabled: closed.access === "disabled", waiting: closed.access === "unknown" };
     const experimental = needs.some((need) => need.access === "experimental");
+    if (!experimental && !device.unverifiedModel) return { definition: tool, refused: null, disabled: false };
     const model = routerModelForAgents(device.snapshot().model);
-    const scope = device.hasFeatureReports ? "verification is per feature" : "a model FengSui was not verified on";
+    const scope = !device.unverifiedModel ? "this feature was not verified on it" : device.hasFeatureReports ? "verification is per feature" : "a model FengSui was not verified on";
     // A brand with a driver of its own writes that driver's forms, not the generic ones of an unverified model
-    const generic = (op === null ? undefined : mcpBinding(op).onUnverified?.(tool, { lteBands: device.experimentalLteBands, lockRats: device.experimentalLockRats, ownDriver: !this.#scheduler.driver.hasVerifiedModel })) ?? tool;
+    const generic = (op === null || !device.unverifiedModel ? undefined : mcpBinding(op).onUnverified?.(tool, { lteBands: device.experimentalLteBands, lockRats: device.experimentalLockRats, ownDriver: !this.#scheduler.driver.hasVerifiedModel })) ?? tool;
     return {
       refused: null,
       disabled: false,
@@ -387,9 +389,12 @@ export class FengSuiMcpServer {
   #instructions(): string {
     const device = this.#scheduler.device;
     const model = routerModelForAgents(device.snapshot().model);
-    const open = WRITE_FEATURES.filter((feature) => !gateRefuses(device.writeAccess(feature)));
+    // Not the ones still to be identified: their tools are not listed either
+    const open = WRITE_FEATURES.filter((feature) => ["allowed", "experimental"].includes(device.writeAccess(feature)));
     let unverified: string[] = [];
-    if (device.writes === "experimental" && device.hasFeatureReports) {
+    if (open.length === 0 && device.current !== null && WRITE_FEATURES.some((feature) => device.writeAccess(feature) === "unknown")) {
+      unverified = [`FengSui has not finished identifying this router (${model}): list the tools again in a moment for the changes it can make.`];
+    } else if (device.writes === "experimental" && device.hasFeatureReports) {
       const verified = open.filter(feature => device.writeState(feature) === "verified");
       const experimental = open.filter(feature => device.writeState(feature) === "enabled");
       unverified.push(device.reportVerified
@@ -407,6 +412,11 @@ export class FengSuiMcpServer {
           : [
               `This router (${model}) is a model FengSui was not verified on. The writes FengSui implements for it are open as experimental writes (${open.join(", ")}): each is sent once and read back, and its owner can turn each off. Their tools say so and need confirm: true; pass it only when the user explicitly asked for that exact change.`,
             ];
+    } else if (device.hasExperimentalWrites) {
+      const experimental = open.filter(feature => device.writeState(feature) === "enabled");
+      if (experimental.length) {
+        unverified = [`FengSui was verified on this router's model (${model}), these writes apart: ${experimental.join(", ")}. They are open as experimental writes: each is sent once and read back, and its owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change.`];
+      }
     }
     return [...this.toolProviders.flatMap((p) => (p.instructions ? [p.instructions()] : [])), ...unverified].filter(Boolean).join(" ");
   }
@@ -536,6 +546,11 @@ export class FengSuiMcpServer {
     const listed = provider?.getToolDefinitions().find((tool) => tool.name === toolName);
     const shown = provider && listed ? this.#onThisRouter(listed) : null;
     if (provider && listed && shown?.definition === null) {
+      // Not identified yet, with or without a model: said as that, not as a router that cannot
+      if (shown.waiting) {
+        const waiting = new DeviceNotIdentifiedError();
+        return wrapErr("DEVICE_NOT_IDENTIFIED", waiting.messageEn, { messageZh: waiting.messageZh });
+      }
       const refused = new DeviceReadOnlyError(this.#scheduler.device.snapshot().model ?? "?", shown.refused, shown.disabled);
       return wrapErr(refused.errorCode, refused.messageEn, { messageZh: refused.messageZh, model: refused.model, feature: refused.feature });
     }

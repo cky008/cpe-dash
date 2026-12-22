@@ -605,8 +605,9 @@ export class CpeControlService {
     const summary = selection.mode === "auto" ? summaryOf("controls.operator_auto") : summaryOf("controls.operator_selected", { plmn: selection.plmn });
     const { previous, readback } = await this.#backend.selectOperator(selection, summary);
     // Handing the choice back to the router is the safe state: nothing to put back from there
-    // The same choice again changes nothing: no watch, and an earlier one keeps its way back
-    if (selection.mode === "manual" && !(previous !== null && sameOperatorSelection(previous, selection))) this.#noteLinkChange(previous === null ? null : { kind: "operator", previous }, "operator");
+    // The same operator again changes nothing: no watch, and an earlier one keeps its way back. With a technology
+    // named it can (5G to 4G): the router does not report the one it had, so that is watched like every other change
+    if (selection.mode === "manual" && !(selection.rat === null && previous !== null && sameOperatorSelection(previous, selection))) this.#noteLinkChange(previous === null ? null : { kind: "operator", previous }, "operator");
     return { operator: selection, readback, cellular: await this.#cellularAfter() };
   }
 

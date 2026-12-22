@@ -9,6 +9,7 @@ import {
   buildDeviceReport,
   deviceProfileOf,
   endpointState,
+  experimentalProbePaths,
   probeDevice,
   readStructure,
   valueShape,
@@ -39,6 +40,9 @@ const H168_BODIES: Readonly<Partial<Record<DeviceProbePath, string>>> = {
   "/api/net/net-mode-list":
     "<response><AccessList><Access>00</Access><Access>03</Access></AccessList><LTEBandList><LTEBand><Name>LTE BC1/LTE BC3</Name><Value>5</Value></LTEBand><LTEBand><Name>LTE BC20</Name><Value>80000</Value></LTEBand></LTEBandList></response>",
 };
+
+/** What the probe asks the H168-383 after the fixed list: the read side of the writes nobody verified on it. */
+const H168_EXTRA = experimentalProbePaths("H168-383");
 
 class FakeCpeError extends Error {
   readonly code: string;
@@ -95,10 +99,12 @@ describe("device profile: the probe", () => {
     for (const p of DEVICE_PROBE_PATHS) assert.match(p, /^\/api\/[a-z_-]+\/[a-z_-]+$/);
     assert.ok(!DEVICE_PROBE_PATHS.some((p) => p.includes("plmn-list")), "the manual network scan is never probed");
     const session = fakeSession(H168_BODIES);
-    await probeDevice(session, { nowIso: NOW, origin: "startup" });
-    assert.deepEqual(session.asked, [...DEVICE_PROBE_PATHS]);
+    // A clock that stands still: the probe's own time budget never shortens a request here
+    await probeDevice(session, { nowIso: NOW, origin: "startup", clock: () => 0 });
+    assert.deepEqual(session.asked.slice(0, DEVICE_PROBE_PATHS.length), [...DEVICE_PROBE_PATHS]);
+    assert.deepEqual(session.asked, [...DEVICE_PROBE_PATHS, ...H168_EXTRA]);
     assert.equal(PROBE_REQUEST_TIMEOUT_MS, 5000);
-    assert.deepEqual(new Set(session.timeouts), new Set([PROBE_REQUEST_TIMEOUT_MS]), "a router that never answers holds the slot for at most 10 × 5 s, inside the 90 s session budget");
+    assert.deepEqual(new Set(session.timeouts), new Set([PROBE_REQUEST_TIMEOUT_MS]), "no request of it waits longer (the whole probe has its own budget)");
   });
 
   it("names each endpoint supported, unsupported (100002), restricted (100003, not unsupported) or unknown", async () => {
@@ -123,6 +129,7 @@ describe("device profile: the probe", () => {
       "/api/system/devcapacity": ["restricted", "100003"],
       "/api/net/net-mode-list": ["supported", null],
       "/api/global/module-switch": ["unknown", "125002"],
+      ...Object.fromEntries(H168_EXTRA.map((p) => [p, ["unsupported", "100002"]])),
     });
   });
 
@@ -144,7 +151,7 @@ describe("device profile: the probe", () => {
       "/api/global/module-switch": new TypeError("terminated"),
     });
     const probe = await probeDevice(session, { nowIso: NOW, origin: "connection-test" });
-    assert.deepEqual(session.asked, [...DEVICE_PROBE_PATHS], "every listed GET still went out, once");
+    assert.deepEqual(session.asked, [...DEVICE_PROBE_PATHS, ...H168_EXTRA], "every listed GET still went out, once");
     const states = Object.fromEntries(probe.endpoints.map((e) => [e.path, [e.state, e.code]]));
     assert.deepEqual(states["/api/device/basicinformation"], ["unknown", null], "an error code that is no number is not recorded");
     assert.deepEqual(states["/api/system/devcapacity"], ["unknown", null], "an answer too big to read");
@@ -152,7 +159,7 @@ describe("device profile: the probe", () => {
     assert.deepEqual(states["/api/net/net-mode-list"], ["supported", null]);
     assert.deepEqual(
       probe.observations.filter((o) => o.format === null).map((o) => o.path),
-      ["/api/device/basicinformation", "/api/system/devcapacity", "/api/global/module-switch"],
+      ["/api/device/basicinformation", "/api/system/devcapacity", "/api/global/module-switch", ...H168_EXTRA],
       "nothing of an unreadable answer is observed"
     );
     assert.deepEqual([probe.identity.model, probe.identity.softwareVersion, probe.lteBands], ["H168-383", "4.4.0.1(H1006SP19C00)", [1, 3, 20]]);

@@ -1048,7 +1048,14 @@ describe("Device access control through the daemon (REST, MCP)", () => {
 
   const hostListPath = "/api/system/HostInfo", nicknamePath = "/api/lan/changedevicename";
   const labelRow = { ID: "unit.8.", MACAddress: "02:00:5E:10:00:09", HostName: "Example printer", ActualName: "Library", Active: false };
+  /** The same device on a router whose list names no record to rename: identification finds no sign of renaming, so a name stays in FengSui. */
+  const { ID: _recordId, ...unnamedRow } = labelRow;
   const hostList = (...rows: object[]) => ({ body: JSON.stringify(rows) });
+  /** The start-up identification is done (what a name may do goes by it) and no session is open. */
+  const identified = async ({ stack, cpe }: Pick<Awaited<ReturnType<typeof startAccessStack>>, "stack" | "cpe">): Promise<void> => {
+    await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+    await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "no session open");
+  };
   it("round-trips an opaque device nickname revision over redacted REST and MCP without returning a name", async () => {
     let names = new Map<string, string>();
     const { stack, cpe, mcp, base, close } = await startAccessStack({
@@ -1196,9 +1203,10 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   }
 
   for (const generic of [false, true]) {
-    it(`saves the device nickname only in encrypted local state on ${generic ? "an ID-less list" : "H168 pending verification"}`, async () => {
-      const { stack, cpe, close, dir } = await startAccessStack({}, generic, p => !generic && p === hostListPath ? hostList(labelRow) : undefined);
+    it(`saves the device nickname only in encrypted local state on an ID-less list of ${generic ? "another model" : "the H168-383"}`, async () => {
+      const { stack, cpe, close, dir } = await startAccessStack({}, generic);
       try {
+        await identified({ stack, cpe });
         const first = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))?.hosts[0];
         assert.ok(first?.nickname && first.nickname.mode === "local");
         const draft = { revision: first.nickname.revision, nickname: "Studio" };
@@ -1348,10 +1356,12 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("serializes concurrent device nickname choices, leaving a failed local save editable", async () => {
-    const { stack, cpe, close } = await startAccessStack({}, false, p => p === hostListPath ? hostList(labelRow) : undefined);
+    const { stack, cpe, close } = await startAccessStack({}, false, p => p === hostListPath ? hostList(unnamedRow) : undefined);
     try {
+      await identified({ stack, cpe });
       const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
-      const revision = row.nickname!.revision;
+      assert.equal(row.nickname?.mode, "local");
+      const revision = row.nickname.revision;
       const count = cpe.stats.challengeCalls;
       const store = stack.core.stateStore;
       const persist = store.saveNicknames;
@@ -1578,8 +1588,9 @@ describe("Device access control through the daemon (REST, MCP)", () => {
         let actual = scenario === "same" ? "Den" : "NAS 192.168.1.20";
         const chosen = scenario === "same" ? "Den" : "NAS 192.168.8.20";
         const { stack, cpe, close } = await startAccessStack({}, native,
-          p => p === hostListPath ? hostList({ ...labelRow, ActualName: actual }) : undefined);
+          p => p === hostListPath ? hostList({ ...(native ? labelRow : unnamedRow), ActualName: actual }) : undefined);
         try {
+          await identified({ stack, cpe });
           const { monitor, scheduler, controls } = stack;
           const { stateStore } = scheduler;
           const model = scheduler.device.current!.model;
@@ -1675,11 +1686,11 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     });
   }
 
-  for (const identity of ["absent", "replacement", "matching identifier"] as const) {
-    it(`suspends local names after a failed poll without a reported model (${identity})`, async () => {
+  for (const native of [false, true]) for (const identity of ["absent", "replacement", "matching identifier"] as const) {
+    it(`suspends local names after a failed poll without a reported model (${identity}, the router ${native ? "can" : "cannot"} rename)`, async () => {
       let fail = false;
-      const { stack, close } = await startAccessStack({}, false, p => {
-        if (p === hostListPath) return hostList(labelRow);
+      const { stack, cpe, close } = await startAccessStack({}, false, p => {
+        if (p === hostListPath) return hostList(native ? labelRow : unnamedRow);
         if (p === "/api/device/basic_information" && fail) return { body: "<response/>" };
         if (p === "/api/device/information") {
           const name = fail ? "" : "<DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion>";
@@ -1690,23 +1701,30 @@ describe("Device access control through the daemon (REST, MCP)", () => {
         return undefined;
       });
       try {
-        const { monitor, controls, stateStore } = stack;
+        await identified({ stack, cpe });
+        const { monitor, controls, scheduler, stateStore } = stack;
         const live = async () => (await monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
         await monitor.refreshTelemetry({ ignoreCooldown: true });
         const initial = await live();
-        await controls.setDeviceNickname({ revision: initial.nickname!.revision, nickname: "Study" }, true);
+        assert.equal(initial.nickname?.mode, native ? undefined : "local");
+        // Where the router can rename, a local name is one saved before it could
+        if (native) await stateStore.saveNicknames([{ router: scheduler.nicknameScope!, mac: labelRow.MACAddress, name: "Study" }]);
+        else await controls.setDeviceNickname({ revision: initial.nickname!.revision, nickname: "Study" }, true);
         const saved = await live();
         assert.equal(saved.displayName, "Study");
+        assert.equal(saved.nickname?.mode, native ? "conflict" : "local");
         fail = true;
         await monitor.refreshTelemetry({ ignoreCooldown: true }).catch(() => null);
         const next = await live();
         assert.equal(next.displayName, "Library");
         assert.equal(next.nickname, undefined);
-        await assert.rejects(controls.setDeviceNickname({ revision: saved.nickname!.revision, restore: true }, true));
+        const { revision } = saved.nickname;
+        await assert.rejects(controls.setDeviceNickname(native ? { revision, resolve: "local" } : { revision, restore: true }, true));
         assert.equal(stateStore.getState().localNicknames.length, 1);
         fail = false;
         await monitor.refreshTelemetry({ ignoreCooldown: true });
         assert.equal((await live()).displayName, "Study");
+        assert.equal(cpe.stats.writes.length, 0, "a local name never goes to the router by itself");
       } finally { await close(); }
     });
   }
@@ -1717,7 +1735,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       let modem = late || situation === "no identifier" || situation === "unknown at boot" ? "" : "test-radio-A";
       let fail = false;
       const cpe = createStrictCpe({ fault: p => {
-        if (p === hostListPath) return hostList(labelRow);
+        if (p === hostListPath) return hostList(unnamedRow);
         if (p === "/api/device/information") return { body: `<response><DeviceName>H168-383</DeviceName><SoftwareVersion>4.4.0.1</SoftwareVersion><Imei>${modem}</Imei></response>` };
         if (p === "/api/device/signal" && fail) return { cpeError: "100003" };
         return undefined;
@@ -1788,20 +1806,28 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     });
   }
 
-  it("rejects ambiguous local device nickname drafts and never transfers a label between routers", async () => {
-    let rows = [labelRow];
+  for (const native of [false, true]) it(`rejects ambiguous local device nickname drafts and never transfers a label between routers (the router ${native ? "can" : "cannot"} rename)`, async () => {
+    const row = native ? labelRow : unnamedRow;
+    let rows: object[] = [row];
     const { stack, cpe, close } = await startAccessStack({}, false, p => p === hostListPath ? hostList(...rows) : undefined);
     try {
+      await identified({ stack, cpe });
       const live = async () => (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts;
       const draft = (await live())[0]!.nickname!;
-      await stack.controls.setDeviceNickname({ revision: draft.revision, nickname: "Studio" }, true);
-      const old = stack.monitor.getCachedTopology()!.hosts[0]!.nickname!;
-      rows = [labelRow, { ...labelRow, ID: "unit.9." }];
+      assert.equal(draft.mode, native ? undefined : "local");
+      const router = stack.scheduler.nicknameScope!;
+      if (native) await stack.stateStore.saveNicknames([{ router, mac: labelRow.MACAddress, name: "Studio" }]);
+      else await stack.controls.setDeviceNickname({ revision: draft.revision, nickname: "Studio" }, true);
+      const named = (await live())[0]!;
+      assert.equal(named.displayName, "Studio");
+      const { revision } = named.nickname!;
+      rows = [row, native ? { ...labelRow, ID: "unit.9." } : { ...row }];
       assert.ok((await live()).every(h => !h.nickname && h.displayName !== "Studio"));
-      await assert.rejects(stack.controls.setDeviceNickname({ revision: old.revision, restore: true }, true));
-      rows = [labelRow];
+      await assert.rejects(stack.controls.setDeviceNickname(native ? { revision, resolve: "local" } : { revision, restore: true }, true));
+      rows = [row];
       stack.scheduler.noteRouterModel("H168-383", "4.4.0.1", "other-router");
       assert.equal((await live())[0]?.displayName, "Library");
+      assert.deepEqual(stack.stateStore.getState().localNicknames.map(entry => [entry.router, entry.name]), [[router, "Studio"]], "kept, and still the former router's");
       assert.equal(cpe.stats.writes.length, 0);
     } finally { await close(); }
   });
@@ -1883,15 +1909,19 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   it("gates new MAC writes on explicit evidence and keeps the H168-383 request sequence unchanged", async () => {
     const { cpe, stack, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
     try {
-      assert.equal(stack.scheduler.device.writeState("firewallMacFilter"), "not_implemented");
+      // This router showed no firewall MAC filter and no DHCP table at identification: nothing opens, and no poll reads them
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "the sweep after it");
+      const dhcpReads = [cpe.count("/api/dhcp/settings"), cpe.count("/api/dhcp/static-addr-info")];
+      assert.deepEqual(dhcpReads, [1, 1], "asked once each, by the identification");
+      assert.equal(stack.scheduler.device.writeState("firewallMacFilter"), "unsupported");
       assert.doesNotMatch(await mcp("tools/list", {}), /set_firewall_mac_filter|set_device_firewall_access/);
       const n = cpe.stats.challengeCalls;
       await assert.rejects(stack.controls.setFirewallMacFilter({ kind: "mode", mode: "deny", entries: [] }, { requesterIp: null, confirm: true }));
       assert.equal(cpe.stats.challengeCalls, n);
-      assert.equal(stack.scheduler.device.writeState("dhcpReservation"), "not_implemented");
+      assert.equal(stack.scheduler.device.writeState("dhcpReservation"), "unsupported");
       assert.equal(await stack.monitor.readLanSettings("dhcp"), null);
-      assert.equal(cpe.count("/api/dhcp/settings"), 0);
-      assert.equal(cpe.count("/api/dhcp/static-addr-info"), 0);
+      assert.deepEqual([cpe.count("/api/dhcp/settings"), cpe.count("/api/dhcp/static-addr-info")], dhcpReads);
       assert.equal(cpe.count("/api/security/mac-filter"), 0);
     } finally { await close(); }
   });

@@ -4,7 +4,6 @@ import { SMS_LIMITS } from "./limits.ts";
 import { currentActor } from "../audit-log.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../cpe-domain.ts";
 import type { CpeMonitor } from "../cpe-monitor.ts";
-import { gateRefuses } from "../device-access.ts";
 import { t } from "../i18n.ts";
 import { type RouterBackend, SessionBackend } from "../router-backend.ts";
 import type { ControlSummary, SchedulerPriority, SmsListing, SmsSendOutcome as RouterSendOutcome } from "../router-contract.ts";
@@ -217,7 +216,7 @@ export class SmsService extends EventEmitter {
     this.forwarding = new SmsForwarder({
       stores: opts.forwarding,
       context: () => ({ countryCode: this.defaultCountryCode, ownNumber: this.monitor.getCachedTelemetry()?.device.msisdn ?? "", now: this.#now() }),
-      canSend: () => this.#abilities?.send !== false && !gateRefuses(this.scheduler.device.writeAccess("smsWrite")),
+      canSend: () => this.#abilities?.send !== false && this.scheduler.device.refusal("sms_send") === null,
       saveCursor: () => this.mirror.flush(),
       send: async (phones, content, beforeSubmit) => (await this.send({ phones, content, source: "forward", beforeSubmit })).result,
     });

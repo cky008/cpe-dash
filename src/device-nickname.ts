@@ -13,7 +13,7 @@ export interface NicknameResult {
   cleanupPending?: true;
 }
 /** Why a name can only be kept in FengSui: what the router's write is, or what this list told of the device. */
-export type NicknameLocalReason = Extract<WriteReason, "not_open" | "not_implemented" | "unsupported" | "insufficient">;
+export type NicknameLocalReason = Extract<WriteReason, "not_implemented" | "unsupported" | "insufficient">;
 
 export interface NicknameOption {
   revision: string;

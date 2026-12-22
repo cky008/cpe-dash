@@ -6967,6 +6967,8 @@ describe("write gate on a driver family", () => {
     // Back on a Huawei connection the HiLink rules apply (a cell lock only where the probe found lock-freq)
     access.setFamily("huawei");
     assert.equal(access.driverFamily, false);
+    assert.equal(access.writeState("cellLock"), "unknown", "not identified on this connection yet");
+    access.noteEvidence("MC888", {}, null);
     assert.equal(access.writeState("cellLock"), "unsupported");
     assert.deepEqual(access.readState("sms"), { state: "unknown", code: null });
 
@@ -7045,7 +7047,9 @@ describe("write gate: taking a lock off", () => {
     // A HiLink model nobody verified has no cell lock to go by: nothing changes there
     const hilink = new DeviceAccess();
     hilink.see("B535-232", null);
-    assert.equal(hilink.actionAccess("unlock_rf_locks"), "unavailable", "not identified: no sign that it has a band lock to take off");
+    assert.equal(hilink.actionAccess("unlock_rf_locks"), "unknown", "not identified yet");
+    hilink.noteEvidence("B535-232", {}, null);
+    assert.equal(hilink.actionAccess("unlock_rf_locks"), "unavailable", "identified: no sign that it has a band lock to take off");
     // The verified router writes everything, as before
     const verified = new DeviceAccess();
     verified.see("H168-383", "4.4.0.1");

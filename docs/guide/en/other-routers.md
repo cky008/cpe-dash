@@ -47,7 +47,7 @@ On the H165-383 and MC8512, the header shows “Partly verified”. It adds “r
 
 ## Writes: what FengSui implements is available by default
 
-FengSui implements some writes from each brand's interface notes. Where it implements a write for your router, that write is available by default, with no switch to turn on first. A write is marked experimental until a device report verifies it on that model.
+FengSui implements some writes from each brand's interface notes. Where it implements a write for your router, that write is available by default, with no switch to turn on first. A write is marked experimental until a device report verifies it on that model. No model is an exception: the writes added to the H168-383 later (device names, DHCP reservations, IP and domain filters, port forwarding, SIP ALG and the firewall list) follow the same rule.
 
 **Other Huawei HiLink models:**
 
@@ -59,7 +59,7 @@ FengSui implements some writes from each brand's interface notes. Where it imple
 - SMS (send, mark as read, delete)
 - Five of the cellular settings: network mode, operator selection, data roaming, clearing the traffic counters, USSD (see [Cellular settings](router-switches.md#cellular-settings))
 
-USSD is available only when the router reports its USSD module enabled. For generic writes without a confirming device report, FengSui checks for the required interfaces first. If a check fails, the write is marked “not on this router” and is never sent. When too little was read to tell, it says "not enough was read to tell whether it can be written". That does not mean the router lacks it.
+USSD is available only when the router reports its USSD module enabled. For generic writes without a confirming device report, FengSui checks for the required interfaces first. If a check fails, the write is marked “not on this router” and is never sent. When too little was read to tell, it says "not enough was read to tell whether it can be written". That does not mean the router lacks it. While identification is still under way, it says "not identified yet; it updates once identification finishes". There is no switch then, and the write answers `409 DEVICE_NOT_IDENTIFIED`.
 
 **Other brands:**
 
@@ -103,11 +103,11 @@ To stop using one of the writes:
 1. Open Settings → Device.
 2. Under Experimental writes, turn that write's switch off.
 
-It takes effect at once, and nobody can make that write afterwards, AI agents and FengSui itself (self-healing's redial, for one) included; the endpoint answers `409 DEVICE_WRITE_DISABLED`. FengSui asks once before turning the write back on. These switches also apply to verified writes. Each change is recorded in the audit log.
+It takes effect at once, and nobody can make that write afterwards, AI agents and FengSui itself (self-healing's redial, for one) included; the endpoint answers `409 DEVICE_WRITE_DISABLED`. FengSui asks once before turning the write back on. These switches also apply to verified writes, but the verified features of the H168-383 have no switch. Each change is recorded in the audit log.
 
 - One switch covers everything filed under the feature: "Send and manage SMS" covers sending, marking read and deleting; "Band lock" covers unlocking too.
 - Taking locks off has no switch of its own: with either the band lock or the cell lock on, you can unlock.
-- A switch-off is kept per model. On a router of another model, the writes FengSui implements for it are on again; back on the first router, the ones you turned off are still off.
+- A switch-off is kept per model. On a router of another model, the writes FengSui implements for it are on again; back on the first router, the ones you turned off are still off. Upgrades and restarts keep them off too.
 
 <a id="report"></a>
 
@@ -149,9 +149,10 @@ An AI agent connected to FengSui (Claude Code, Codex and the like) can run the t
 1. Under Settings → Device, choose "Copy prompt and start test". The writes are on already; what the agent lacks is your leave. FengSui first lists the settings the test turns on; confirm once, and it turns them all on and copies the prompt:
    - "Let AI agents test this router" and "Let agents change the router";
    - the "Change the router" permission for the agent's token: FengSui picks the token that last connected to it, and you can pick another one or none;
+   - when the test covers device names, DHCP reservations, IP or domain filters or the firewall list: "Let agents manage devices' internet access" too, and the "Manage devices' internet access" permission for the token;
    - SMS (ticked in the confirmation; you can untick it): the agents' SMS access set to read and write and their sending to any number (the hourly limit still applies), and the SMS permissions for the token. The agent sends one test SMS to a number you give it (your plan charges for it); once you reply from your phone, it marks the reply read and deletes both. How far it goes depends on the router's SMS interface, and the confirmation says so: a router that cannot send gets no SMS test; on one that cannot delete, the two test messages stay on the router; on one that deletes whole conversations only, give a number this router has no other messages with.
 2. Give the prompt to the agent. If the agent is already running, have it reconnect to FengSui first (in Claude Code: `/mcp`), so it sees the new tools.
-3. The prompt is made for this router: it names its brand, model and firmware, and only the reads it has and the writes open on it. The agent tests every read first, then the writes one at a time, each put back right after; the band and cell locks touch only the band and cell in use. It waits for your yes before a write that takes the internet down (a redial, a reboot, mobile data, airplane mode, the SIM slot, the network mode, the operator, the access point, the antenna), one that cannot be undone (clearing the traffic counters) and one that goes out to the network (USSD, the test SMS). It never tries the SIM PIN or access control. It does not test a write you turned off, and the test does not turn it back on for you.
+3. The prompt is made for this router: it names its brand, model and firmware, and only the reads it has and the writes open on it. On the H168-383 it covers the experimental writes only, not the verified ones. The agent tests every read first, then the writes one at a time, each put back right after; the band and cell locks touch only the band and cell in use. It waits for your yes before a write that takes the internet down (a redial, a reboot, mobile data, airplane mode, the SIM slot, the network mode, the operator, the access point, the antenna), one that cannot be undone (clearing the traffic counters) and one that goes out to the network (USSD, the test SMS). It never tries the SIM PIN, the Wi-Fi lists or internet time rules. It does not test a write you turned off, and the test does not turn it back on for you.
    Once the writes are done, it asks you to sign in to the router's own web page and check which network modes it offers and whether it locks 4G and 5G cells and bands, for the report: what the page has and FengSui cannot do tells the developers what to add. Pause the connection under Settings → Router before signing in. Sign out of the router’s page before resuming the connection.
 4. On a Huawei router it also uses `probe_router_endpoints` to find the endpoints FengSui does not use yet: only `GET`s, inside FengSui's own session, with results that hold structure and never a value. That tool reads Huawei HiLink endpoints only, so on another brand the agent goes through the device report instead: what failed or was not tested, the read sections the router did not answer, and the router's error codes.
 5. Finally it gives you a desensitized report and the issue link, for you to check and post yourself. The report has a table of results, one row per feature under the names FengSui records verified features by, so that a feature that works can be registered as it is, and a write-up of each one that failed that a developer can fix the driver from.

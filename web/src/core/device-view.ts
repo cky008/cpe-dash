@@ -19,7 +19,7 @@ import type { DeviceSupportRow, SupportMark } from "../../../src/device-catalog.
 import type { WriteReason } from "../../../src/device-states.ts";
 import type { BuildInfo } from "../../../src/version.ts";
 import { deviceIssueUrl } from "../../../src/feedback.ts";
-import { type DeviceFeature, FEATURE_COLUMNS, type WriteFeature, featureAccess, isWriteFeature } from "../../../src/features.ts";
+import type { DeviceFeature } from "../../../src/features.ts";
 import { unnamedModel } from "../../../src/router-family.ts";
 import { EXPERIMENT_GUARD_MIN } from "../../../src/self-heal-status.ts";
 import type { SettingsTextKey } from "../i18n/settings.ts";
@@ -51,15 +51,18 @@ export const STATE_KEYS: Readonly<Record<EndpointState, SettingsTextKey>> = {
 };
 
 /**
- * What the verified model's feature list says of a feature: tested on it, not there, or neither, which is a
- * reading nobody checked, or a write the gate keeps closed until somebody has (`reason` tells that from
- * a write FengSui does not have for the router).
+ * What the verified model's feature list says of a feature: tested on it, not there, or a reading nobody
+ * checked. A write goes by its own state first (`write`): experimental ones are on unless turned off.
  */
-export function deviceFeatureKey(feature: DeviceFeature, capability: FeatureCapability, reason?: WriteReason): SettingsTextKey {
-  if (capability.source === "verified") return "source_verified";
-  if (capability.state !== "unknown") return STATE_KEYS[capability.state];
-  if (reason === "not_implemented") return "capability_not_implemented";
-  return featureAccess(feature) === "write" ? "capability_not_open" : "capability_not_verified";
+export function deviceFeatureKey(capability: FeatureCapability, write?: { state: WriteFeatureState; reason: WriteReason }): SettingsTextKey {
+  if (write?.state === "enabled") return "capability_experimental";
+  if (write?.state === "disabled") return "exp_state_disabled";
+  if (capability.source === "verified" || write?.state === "verified") return "source_verified";
+  if (write?.state === "unknown") return "capability_unidentified";
+  if (write?.reason === "insufficient") return "state_unknown";
+  if (write?.reason === "unsupported") return "state_unsupported";
+  if (write?.reason === "not_implemented") return "capability_not_implemented";
+  return capability.state === "unknown" ? "capability_not_verified" : STATE_KEYS[capability.state];
 }
 
 /** The read sections, in the order the Device tab lists them. */
@@ -81,15 +84,15 @@ export const READ_STATE_KEYS: Readonly<Record<ReadState, SettingsTextKey>> = {
   unknown: "read_unknown",
 };
 
-/** Whether FengSui writes to this router; on a model nobody verified, by how many writes are open there. */
+/** Whether FengSui writes to this router, by how many writes are open there (`partial`: only some of them verified). */
 export function writesText(writes: WriteAccess, open: number, t: Text, byReports = false, partial = false): string {
-  if (writes === "allowed") return t("access_writes_allowed");
+  if (writes === "allowed" && !partial) return t("access_writes_allowed");
   if (writes === "unknown") return t("access_writes_unknown");
   if (open === 0) return t("access_writes_none");
   return t(byReports ? "access_writes_report_verified" : partial ? "access_writes_partial" : "access_writes_experimental", { count: open });
 }
 
-/** What each write is on a model nobody verified, as the experimental writes list names it. */
+/** What each write is on the router, as the experimental writes list names it. */
 export const WRITE_STATE_KEYS: Readonly<Record<WriteFeatureState, SettingsTextKey>> = {
   verified: "exp_state_verified",
   enabled: "exp_state_enabled",
@@ -102,7 +105,6 @@ export const WRITE_STATE_KEYS: Readonly<Record<WriteFeatureState, SettingsTextKe
 /** The same with the daemon's reason: the gate's `unsupported` and `not_implemented` each stand for two different things. */
 export function writeStateKey(state: WriteFeatureState, reason: WriteReason): SettingsTextKey {
   if (state === "unsupported" && reason === "insufficient") return "exp_state_insufficient";
-  if (state === "not_implemented" && reason === "not_open") return "exp_state_not_open";
   if (state === "not_implemented" && reason === "unsupported") return "exp_state_unsupported";
   return WRITE_STATE_KEYS[state];
 }
@@ -325,16 +327,9 @@ export function supportIntro(row: Pick<DeviceSupportRow, "family" | "model">): {
   return row.model !== null ? { key: "support_row", params: { model: row.model } } : { key: "support_unlisted", params: {} };
 }
 
-/**
- * The row's modules in the console's language, each with its mark (`""`: FengSui does not do it there
- * yet). `notOpen` marks an empty one whose writes FengSui has, but keeps closed on this model.
- */
-export function supportCells(row: DeviceSupportRow, locale: Locale, closed: ReadonlyArray<WriteFeature> = []): Array<{ label: string; mark: SupportMark; notOpen?: true }> {
-  return row.modules.map((module) => {
-    const features = module.mark === "" ? FEATURE_COLUMNS.find((column) => column.zh === module.zh)?.features : undefined;
-    const notOpen = features?.some((feature) => isWriteFeature(feature) && closed.includes(feature)) ?? false;
-    return { label: locale === "en" ? module.en : module.zh, mark: module.mark, ...(notOpen ? { notOpen } : {}) };
-  });
+/** The row's modules in the console's language, each with its mark (`""`: FengSui does not do it there yet). */
+export function supportCells(row: DeviceSupportRow, locale: Locale): Array<{ label: string; mark: SupportMark }> {
+  return row.modules.map((module) => ({ label: locale === "en" ? module.en : module.zh, mark: module.mark }));
 }
 
 /** The conditions and notes under the row, in the console's language. */

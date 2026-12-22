@@ -54,7 +54,7 @@ export const DEMO_CONTACTS = [
 ] as const;
 
 export interface DemoWorldOptions {
-  /** A fictional, unverified model for features awaiting an attended device check. */
+  /** The same household behind a fictional model nobody verified ("HiLink Lab"), with its UPnP mapping list on show. */
   security?: boolean;
   /** The household's clock (the page's or the process's). */
   now?: () => number;
@@ -289,10 +289,12 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     password: DEMO_CPE_PASSWORD,
     // The cellular settings checked on the real H168-383 (issue #3), answered as it did
     cellular: true,
-    lan: opts.security === true,
+    // Device names, fixed addresses, the firewall lists, port forwarding and SIP ALG: experimental on the H168-383, on by default
+    lan: true,
     fault: (p, method, headers) => {
       if (method !== "GET") return undefined;
-      if (opts.security && p === "/api/global/module-switch") return { body: "<response><fw_macfilter_enabled>1</fw_macfilter_enabled></response>" };
+      // The real H168-383 reports its USSD off (issue #3), so that stays off here
+      if (p === "/api/global/module-switch") return { body: `<response><fw_macfilter_enabled>1</fw_macfilter_enabled>${opts.security ? "" : "<ussd_enabled>0</ussd_enabled>"}</response>` };
       if (opts.security && p === "/api/device/information") return { body: "<response><DeviceName>HiLink Lab</DeviceName><SoftwareVersion>1</SoftwareVersion><WanIPAddress>100.64.0.10</WanIPAddress></response>" };
       if (p === "/api/device/signal") return { body: signalXml() };
       if (p === "/api/device/seccellinfo") return { body: secondaryXml() };
@@ -313,6 +315,9 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
       return fixed === undefined ? undefined : { body: fixed };
     },
   });
+
+  // Whether the H168-383 shows its UPnP mapping list is not on record: only the fictional model does here
+  if (!opts.security) cpe.router.lan.flags = cpe.router.lan.flags.replace("<upnp_portmapping_display>1<", "<upnp_portmapping_display>0<");
 
   // Access control: the smart plug sits on the Wi-Fi blacklist, the Wi-Fi 7 phone has school-night hours
   cpe.router.macFilter.enable = "1";

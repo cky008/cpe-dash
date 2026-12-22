@@ -140,6 +140,8 @@ export interface RouterSessionContext {
   readonly device: DeviceAccess;
   /** A read saw the router report its model (a poll on a replaced router still tells it apart). */
   noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string, partial?: boolean): void;
+  /** An ordinary read of the device list showed a record that can be named (the identification may have met an empty list). */
+  noteNicknameRow?(): void;
   /** A gap in identity invalidates earlier list confirmations until a fresh sighting. */
   accessObservation?(): number | null;
   /** Last known modem on this connection, retained over temporary gaps in the poll. */

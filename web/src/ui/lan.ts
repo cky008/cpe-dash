@@ -2,7 +2,8 @@ import type { SipSettings } from "../../../src/network-rules.ts";
 import type { LanChangeResponse, TerminalHostEntry, WriteFeature } from "../../../src/api-contract.ts";
 import { type DhcpSettings, type LanSection, type LanSettings, type UpnpMappings, onLan } from "../../../src/lan-settings.ts";
 import { normalizeMac } from "../../../src/access-state.ts";
-import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
+import { isWriteFeature } from "../../../src/features.ts";
+import { canWrite, unconfirmedWrite, writeReason } from "../core/device-access-view.ts";
 import { displayValue } from "../core/privacy.ts";
 import { DASH } from "../core/format.ts";
 import { sameRouter, type AppContext } from "./context.ts";
@@ -258,7 +259,12 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       tab.setAttribute("aria-pressed", String(key === section));
       tabs.append(tab);
     }
-    mount(fields, sections.length > 1 ? tabs : title(t(`lan.${section}`)),
+    // Readable but not writable: the settings still show, and this says why the buttons are missing
+    const feature = section === "dhcp" ? "dhcpReservation" : section;
+    const { scheduler } = ctx.store.state;
+    const reason = !isWriteFeature(feature) || canWrite(scheduler, feature) ? null : writeReason(scheduler, feature);
+    const why = reason && (reason === "disabled" ? "lan.writeOff" : reason === "insufficient" ? "lan.writeUnread" : "lan.writeNone");
+    mount(fields, sections.length > 1 ? tabs : title(t(`lan.${section}`)), why && h("p", { class: "text-xs muted", data: { role: "write-off" } }, t(why)),
       state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t(missing)) :
         contents(state));
     mount(dialog, h("div", { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },

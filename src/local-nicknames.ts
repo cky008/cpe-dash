@@ -51,7 +51,7 @@ export class LocalNicknames {
   #localReason(native: NicknameOption | undefined, rejected: boolean): NicknameLocalReason | undefined {
     if (native) return rejected ? "unsupported" : undefined;
     const reason = this.#scheduler.device.writeReason("deviceNickname");
-    return reason === "not_open" || reason === "not_implemented" || reason === "unsupported" ? reason : "insufficient";
+    return reason === "not_implemented" || reason === "unsupported" ? reason : "insufficient";
   }
 
   #selection(row: Omit<Selection, "option">, previous?: Selection, matched = false): Selection {

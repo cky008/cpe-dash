@@ -203,14 +203,14 @@ export type ApiErrorCode =
   | "TOKEN_NOT_PERMITTED"         // 403: the token lacks the permission this request needs (`permission`; v1.8.0)
   | "CONSOLE_ONLY"                // 403: /api/console/* with a Bearer token (credentials change only from a console session)
   | "CPE_NOT_CONFIGURED"          // 409: no router connection yet (finish the setup in the console)
-  | "DEVICE_UNVERIFIED_READ_ONLY" // 409: the router is a model FengSui was not verified on, and FengSui has no implementation of this write for it (nothing was sent)
+  | "DEVICE_UNVERIFIED_READ_ONLY" // 409: FengSui has no implementation of this write for the router's model, or the router did not show what the write needs (nothing was sent)
   | "DEVICE_WRITE_DISABLED"       // 409: a write FengSui implements for this router, which its owner turned off for the model (nothing was sent; v1.9.0)
-  | "DEVICE_NOT_IDENTIFIED"       // 409: the write's own session could not read the router's model; nothing was written
+  | "DEVICE_NOT_IDENTIFIED"       // 409: the write's own session could not read the router's model, or the router is not identified far enough for this write yet; nothing was written
   | "ROUTER_PAUSED"               // 409: the connection to the router is paused (Settings → Router); nothing was sent (`pause` says until when)
   | "CONNECTION_CHANGED"          // 409: another brand's router connection took over while the write waited in the queue; nothing was sent to either router
-  | "EXPERIMENTAL_UNAVAILABLE"    // 409: a write that has no switch on this router: not implemented for it, or a verified model (see `state`)
+  | "EXPERIMENTAL_UNAVAILABLE"    // 409: a write that has no switch on this router: not implemented for it, not on it, or verified on a verified model (see `state`)
   | "AGENT_TEST_PLAN_CHANGED"     // 409: refresh the settings and permissions before confirming again
-  | "AGENT_TEST_UNAVAILABLE"      // 409: the router has no experimental write for an AI agent's test (a verified model, or none identified)
+  | "AGENT_TEST_UNAVAILABLE"      // 409: the router has no experimental write for an AI agent's test (all verified, turned off or not on it, or none identified)
   | "ALREADY_SET_UP"              // 409: /api/setup/login after the console password was set
   | "WRONG_PASSWORD"              // 403: the current console password did not match
   | "PASSWORD_SIGN_IN_OFF"        // 403: /api/auth/login while password sign-in is turned off (use a linked account, or a reset code)
@@ -493,14 +493,14 @@ export interface DeviceProfileResponse {
 
 /**
  * `GET` / `POST /api/console/experimental` (console session only): what each write is on this router
- * (`device.features`: on a model nobody verified, `enabled` by default where FengSui implements it)
+ * (`device.features`: on every model, `enabled` by default where FengSui implements it and nobody verified it)
  * and the writes its owner turned off for this model.
  */
 export interface ExperimentalWritesResponse {
   ok: true;
   device: DeviceAccessSnapshot;
   disabled: DisabledWrite[];
-  /** The last generic writes (oldest first): endpoints, router code and read-back, never a value written. */
+  /** The last writes that read themselves back (oldest first): endpoints, router code and read-back, never a value written. */
   writes: WriteResultRecord[];
   /** The AI agent test at one click: the one in progress, and what starting it would turn on now. */
   agentTest: AgentTestStatus;

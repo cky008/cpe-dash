@@ -652,6 +652,37 @@ async function settingsWritten(session: EphemeralCpeSession, apiPath: string, wr
 
 const bit = (on: boolean): string => (on ? "1" : "0");
 
+const FIREWALL_BITS = ["FirewallMainSwitch", "FirewallIPFilterSwitch", "FirewallWanPortPingSwitch", "firewallmacfilterswitch", "firewallurlfilterswitch"];
+
+/** Checks a saved list before a switch puts it in force (`activating`), or one the caller reviewed. */
+export type ListReview = (section: "firewallMacFilter" | "ipFilter" | "domainFilter", before: FirewallSwitchState, activating: boolean) => Promise<void>;
+
+/**
+ * The firewall switches as they are and as asked for, once every list the change would put in force
+ * passed its check. Reads only. `reviewedMac`: the caller sent the revision of the MAC list it saw;
+ * turning on either of that list's switches is compared with it even while the other one keeps the
+ * list dormant. Turning switches off, or changing others, looks at no list.
+ */
+export async function reviewListActivation(session: EphemeralCpeSession, command: SecurityUpdateCommand, review: ListReview | undefined, reviewedMac: boolean) {
+  const xml = await session.get(FIREWALL);
+  const current = settingsOf(xml, FIREWALL, FIREWALL_BITS);
+  if (FIREWALL_BITS.some(key => current[key] !== "0" && current[key] !== "1")) {
+    throw new CpeControlValidationError("Check the firewall switch values before making this change");
+  }
+  const before = readFirewallSwitches(xml);
+  const switches = { ...before, ...Object.fromEntries(Object.entries(command.firewall ?? {}).filter(([, on]) => on !== undefined)) };
+  const compareMac = reviewedMac && (command.firewall?.mainSwitch === true || command.firewall?.macFilterSwitch === true);
+  for (const [bitName, section] of [
+    ["macFilterSwitch", "firewallMacFilter"], ["ipFilterSwitch", "ipFilter"], ["urlFilterSwitch", "domainFilter"],
+  ] as const) {
+    const activating = switches.mainSwitch && switches[bitName] && !(before.mainSwitch && before[bitName]);
+    if (!activating && !(compareMac && section === "firewallMacFilter")) continue;
+    if (!review) throw new CpeControlValidationError("Check the firewall list before activating it");
+    await review(section, before, activating);
+  }
+  return { current, switches };
+}
+
 /**
  * UPnP, the DMZ and the firewall switches, each written back whole with only the switches asked for
  * changed; every read happens before the first write, so a failed one writes nothing. Each setting is
@@ -659,7 +690,7 @@ const bit = (on: boolean): string => (on ? "1" : "0");
  */
 export async function checkedSecuritySwitches(
   session: EphemeralCpeSession, check: WriteCheck, command: SecurityUpdateCommand,
-  beforeActivation?: (section: "firewallMacFilter" | "ipFilter" | "domainFilter", before: FirewallSwitchState, activating: boolean) => Promise<void>,
+  beforeActivation?: ListReview,
   recheck?: () => void, reviewedMac = false
 ): Promise<void> {
   validateSecurityUpdateCommand(command);
@@ -677,22 +708,7 @@ export async function checkedSecuritySwitches(
     writes.push({ path: DMZ, settings: { ...current, DmzStatus: bit(command.dmz.enabled), DmzIPAddress: host } });
   }
   if (command.firewall !== undefined) {
-    const xml = await session.get(FIREWALL);
-    const bits = ["FirewallMainSwitch", "FirewallIPFilterSwitch", "FirewallWanPortPingSwitch", "firewallmacfilterswitch", "firewallurlfilterswitch"];
-    const current = settingsOf(xml, FIREWALL, bits);
-    if (bits.some(key => current[key] !== "0" && current[key] !== "1")) {
-      throw new CpeControlValidationError("Check the firewall switch values before making this change");
-    }
-    const before = readFirewallSwitches(xml);
-    const switches = { ...before, ...Object.fromEntries(Object.entries(command.firewall).filter(([, on]) => on !== undefined)) };
-    for (const [bitName, section] of [
-      ["macFilterSwitch", "firewallMacFilter"], ["ipFilterSwitch", "ipFilter"], ["urlFilterSwitch", "domainFilter"],
-    ] as const) {
-      const activating = switches.mainSwitch && switches[bitName] && !(before.mainSwitch && before[bitName]);
-      if (!activating && !(reviewedMac && section === "firewallMacFilter")) continue;
-      if (!beforeActivation) throw new CpeControlValidationError("Check the firewall list before activating it");
-      await beforeActivation(section, before, activating);
-    }
+    const { current, switches } = await reviewListActivation(session, command, beforeActivation, reviewedMac);
     writes.push({
       path: FIREWALL,
       settings: {

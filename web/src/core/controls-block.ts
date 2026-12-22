@@ -1,6 +1,7 @@
-import type { AvoidanceBroadcastPayload, GlobalTelemetrySnapshot, RedialStatus, RouterSettingsSnapshot, SchedulerStatusSnapshot, SettingWrite } from "../../../src/api-contract.ts";
+import type { AccessControlSnapshot, AvoidanceBroadcastPayload, GlobalTelemetrySnapshot, RedialStatus, RouterSettingsSnapshot, SchedulerStatusSnapshot, SettingWrite } from "../../../src/api-contract.ts";
 import { REDIAL_SHOWN_MS, settleRedial } from "../../../src/write-effect.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
+import { writeState } from "./device-access-view.ts";
 
 /**
  * Why the controls drawer cannot change the router right now, if it cannot: the daemon would refuse
@@ -51,6 +52,32 @@ export function settingWriteNote(write: SettingWrite): EffectNote & { check: boo
     check: write.state === "unchanged" || write.state === "differs",
     otherSession: write.otherSession === true,
   };
+}
+
+/**
+ * What turning on the firewall or its MAC filter does to a MAC list the router already holds, which
+ * takes effect once both are on. With the list read and its write open, the change carries the list's
+ * revision (`reviewed`), and the daemon first checks that nobody it protects would be cut off. It
+ * checks the IP and domain lists the change puts in force as well, so with one of those writes closed
+ * nothing is carried: the check would refuse the switch itself. `note`: said before the change, from
+ * what the console read alone. Whether the daemon checks is not said: on some models it does so unasked.
+ */
+export function firewallActivation(
+  key: "mainSwitch" | "macFilterSwitch",
+  firewall: RouterSettingsSnapshot["firewall"],
+  access: AccessControlSnapshot | null,
+  scheduler: SchedulerStatusSnapshot | null
+): { reviewed: { expectedRouter: string; expectedRevision: string } | null; note: { key: MessageKey; count: number } | null } {
+  const open = (feature: "firewallMacFilter" | "ipFilter" | "domainFilter"): boolean => ["enabled", "verified"].includes(writeState(scheduler, feature));
+  const checkable = (feature: "ipFilter" | "domainFilter"): boolean => open(feature) && scheduler?.device.lanSections?.includes(feature) === true;
+  const others = key === "macFilterSwitch" || ((!firewall.ipFilterSwitch || checkable("ipFilter")) && (!firewall.urlFilterSwitch || checkable("domainFilter")));
+  const list = access?.firewallMacFilter;
+  const reviewed = open("firewallMacFilter") && others && list?.revision && access?.routerRevision ? { expectedRouter: access.routerRevision, expectedRevision: list.revision } : null;
+  if (key === "mainSwitch" ? !firewall.macFilterSwitch : !firewall.mainSwitch) return { reviewed, note: null };
+  if (!list) return { reviewed, note: { key: "ctl.fw_list_unread", count: 0 } };
+  const count = list.entries.filter((entry) => entry.active).length;
+  // An allow list without entries leaves nobody online; a deny list without any does nothing
+  return { reviewed, note: list.policy === "allow" ? { key: "ctl.fw_list_allow", count } : count > 0 ? { key: "ctl.fw_list_deny", count } : null };
 }
 
 /**

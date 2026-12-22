@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
-import { PHONE, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, world } from "./console-helpers.ts";
+import { PHONE, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 
 describe("what an access change proves, in a browser", () => {
@@ -84,7 +84,7 @@ describe("what an access change proves, in a browser", () => {
       await page.waitUntil(`!['waiting', undefined].includes(${card}?.querySelector('[data-evidence]')?.dataset.evidence)`, "a later device list");
       assert.match(await page.evaluate<string>(card + ".textContent"), /Internet: FengSui has not tested this device/);
 
-      const row = "[...document.querySelectorAll('#accessDialog section:not([data-section]) li')].find(li => li.textContent.includes('living-room-tv') && li.textContent.includes('Remove'))";
+      const row = "[...document.querySelectorAll('#accessDialog [data-section=wifi] li')].find(li => li.textContent.includes('living-room-tv') && li.textContent.includes('Remove'))";
       await page.waitUntil(`!!(${row})`, "the new entry");
       await page.evaluate(`(${row}).querySelector('button').click(); true`);
       await page.waitUntil(isOpen("confirmDialog"), "removal confirmation");
@@ -119,15 +119,57 @@ describe("what an access change proves, in a browser", () => {
     } finally { await closeDialogs(page); await d.close(); }
   });
 
-  it("says on an H168-383 that the firewall list is not read instead of leaving it out", async () => {
+  it("offers the firewall list on an H168-383 by default, and only shows it once turned off", async () => {
     const d = await world();
     try {
+      const { monitor, scheduler } = d.stack;
+      await until(() => scheduler.device.writeState("firewallMacFilter") === "enabled", "the identification to find the list");
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d, PHONE);
+      await openAccess();
+      await page.waitUntil("document.querySelector('#accessDialog [data-section=firewall]')", "the list, open to edits");
+      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-firewall-unread], #accessDialog [data-firewall-readonly]') === null"), true);
+      assert.equal(await sidewaysOverflow(page), 0);
+      await closeDialogs(page);
+
+      scheduler.device.setDisabledWrites([{ model: "H168-383", feature: "firewallMacFilter" }]);
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
+      await signIn(page, d, PHONE);
+      await openAccess();
+      await page.waitUntil("document.querySelector('#accessDialog [data-firewall-readonly]')", "the read-only note");
+      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-section=firewall]') === null"), true, "nothing to edit");
+    } finally { await closeDialogs(page); await d.close(); }
+  });
+
+  it("says that a firewall list the router did not offer is not read, instead of leaving it out", async () => {
+    const d = await world();
+    try {
+      const { monitor, scheduler } = d.stack;
+      await until(() => monitor.getDeviceProbe() !== null, "model identification");
+      scheduler.device.noteEvidence("H168-383", {}, null);
+      const asked = d.router.cpe!.count("/api/security/mac-filter");
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await openAccess();
       await page.waitUntil("document.querySelector('#accessDialog [data-firewall-unread]')", "the unread list");
+      assert.equal(d.router.cpe!.count("/api/security/mac-filter"), asked, "and no request is added for it");
       assert.match(await page.evaluate<string>("document.querySelector('#accessDialog').textContent"), /does not read the firewall MAC list on this router.*Security → MAC address filter/);
-      assert.equal(d.router.cpe!.count("/api/security/mac-filter"), 0, "and no request is added for it");
       assert.equal(await sidewaysOverflow(page), 0);
+      await closeDialogs(page);
+      // Without the firewall list a wired device has no button, and the switch says where the list is edited
+      assert.match(await page.evaluate<string>("[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac')).textContent"), /Wired: the Wi-Fi list can't block it/);
+      await page.click('[data-action="open-controls"]');
+      const fw = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))";
+      await page.waitUntil(`Boolean(${fw})`, "the firewall MAC switch");
+      assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices may reach the internet.*Security → MAC address filter/);
+      await closeDialogs(page);
+
+      // The router says it has no such list: its own page is not pointed at
+      scheduler.device.noteEvidence("H168-383", { firewallMacFilter: false }, null, [], [], { firewallMacFilter: "unsupported" });
+      await signIn(page, d, PHONE);
+      await openAccess();
+      await page.waitUntil("document.querySelector('#accessDialog')?.textContent.includes('Wi-Fi access list')", "the panel");
+      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-firewall-unread]') === null"), true);
     } finally { await closeDialogs(page); await d.close(); }
   });
 });

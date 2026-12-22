@@ -5,8 +5,8 @@ import type { WriteAccess, WriteFeatureState, WriteResultRecord } from "./device
 import { AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type WriteFeature } from "./features.ts";
 
 /**
- * Testing the router with an AI agent at one click (Settings → Device, on a model FengSui was not
- * verified on). The writes FengSui implements for such a router are on already; what an agent still
+ * Testing the router with an AI agent at one click (Settings → Device, on every model with an
+ * experimental write to test). Those writes are on already, unless turned off; what an agent still
  * lacks is the owner's leave: starting the test sets the agent switches and gives the agent's token
  * what it needs, as one informed choice (SMS included unless the owner leaves it out), and ending it
  * puts back exactly what it set that is still as it left it. While something it set stays so, the
@@ -46,7 +46,7 @@ export const AGENT_TEST_REMIND_AFTER_MS = 3 * 3_600_000;
 export const AGENT_TEST_REMIND_EVERY_MS = 24 * 3_600_000;
 
 /** Why the test cannot start on this router (`409 AGENT_TEST_UNAVAILABLE`). */
-export const AGENT_TEST_UNAVAILABLE_MESSAGE = "This router has no experimental write for an AI agent to test (a model FengSui was verified on, none identified yet, or every write the test covers is turned off or not implemented for it)";
+export const AGENT_TEST_UNAVAILABLE_MESSAGE = "This router has no experimental write for an AI agent to test (none identified yet, or every write the test covers is verified on this model, turned off, not on this router or not implemented for it)";
 
 /**
  * The read tools the test's prompt has an agent call, and the read section each needs (`null`: there
@@ -177,7 +177,7 @@ export interface AgentTestTokenChoice {
 export interface AgentTestPlan {
   /** The daemon binds confirmation to the settings and token grants it offered. */
   revision?: string;
-  /** The router is a model FengSui was not verified on, with a write the test covers open on it. */
+  /** The model is known, and an experimental write the test covers is open on it. */
   available: boolean;
   /** Console settings the test needs that are not set its way. */
   settings: AgentTestSetting[];
@@ -252,7 +252,7 @@ export interface AgentTestTokenInfo {
 }
 
 /**
- * What starting the test would set: on a model FengSui was not verified on with a write the test
+ * What starting the test would set: on a router, of any model, with an experimental write the test
  * covers open on it (one its owner turned off stays off: the test leaves that choice alone), the
  * settings not set its way (those of SMS apart, for the owner to keep or leave out), and the tokens
  * that lack what the test needs, the agent's first.
@@ -272,7 +272,7 @@ export function agentTestPlan(input: {
   // The test sends its own message first, so that what it marks read and deletes is only its own: a router that cannot send has no SMS test
   const abilities: SmsAbilities = input.smsAbilities ?? { send: true, delete: "message", markRead: "router" };
   const smsOffered = input.smsReadable && device.features.smsWrite === "enabled" && abilities.send;
-  if (device.writes !== "experimental" || (covered.length === 0 && !smsOffered)) return noAgentTestPlan();
+  if (device.writes === "unknown" || (covered.length === 0 && !smsOffered)) return noAgentTestPlan();
   const unset = (keys: ReadonlyArray<AgentTestSetting>): AgentTestSetting[] => keys.filter((key) => values[key] !== AGENT_TEST_SETTINGS[key]);
   const access = covered.some(feature => feature === "deviceNickname" || feature === "dhcpReservation" || feature === "ipFilter" || feature === "domainFilter" || feature === "firewallMacFilter");
   const needed = agentTestPermissions(smsOffered, access);

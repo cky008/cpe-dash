@@ -131,6 +131,8 @@ export interface AgentPromptRouter {
   reportsConnection: boolean;
   lockWanCheck?: boolean;
   lockRollbackAfterMin?: number | null;
+  /** A model verified as a whole: only its experimental writes are tested, as the daemon counts them; the verified ones are left alone. */
+  verifiedModel?: boolean;
 }
 
 /** What the prompt asks of an agent on this router, before any wording (the tests check it brand by brand). */
@@ -160,7 +162,9 @@ const ABSENT: ReadonlySet<WriteFeatureState> = new Set<WriteFeatureState>(["not_
 
 export function agentPromptPlan(router: AgentPromptRouter): AgentPromptPlan {
   const has = (section: ReadSection): boolean => router.reads[section]?.state !== "unavailable";
-  const writes = AGENT_TEST_FEATURES.filter((feature) => OPEN.has(router.features[feature]) && (feature !== "smsWrite" || router.sms.available));
+  // Left out of the test, its tools and the report's table alike
+  const settled = (feature: WriteFeature): boolean => router.verifiedModel === true && router.features[feature] === "verified";
+  const writes = AGENT_TEST_FEATURES.filter((feature) => OPEN.has(router.features[feature]) && !settled(feature) && (feature !== "smsWrite" || router.sms.available));
   const cellular = CELLULAR_WRITE_FEATURES.some((feature) => !ABSENT.has(router.features[feature]));
   return {
     reads: AGENT_TEST_READ_TOOLS.filter(({ section }) => section === null || (section === "cellular" ? cellular : has(section))).map(({ tool }) => tool),
@@ -176,7 +180,7 @@ export function agentPromptPlan(router: AgentPromptRouter): AgentPromptPlan {
     accessControl: has("accessControl"),
     probe: router.family === "huawei",
     rows: familyFeatures(router.family, router.variant).filter(({ feature, access }) => {
-      if (access === "write") return !ABSENT.has(router.features[feature as WriteFeature]);
+      if (access === "write") return !ABSENT.has(router.features[feature as WriteFeature]) && !settled(feature as WriteFeature);
       const read = featureRead(feature as Exclude<DeviceFeature, WriteFeature>);
       return read === "status" || has(read);
     }),
@@ -253,9 +257,10 @@ export function agentTestPrompt(router: AgentPromptRouter, locale: Locale, t: Te
   const rollback = (feature: AgentTestFeature, line: string): string => {
     const key = ROLLBACK_LINES[feature];
     if (key === undefined) return line;
-    if ((feature === "bandLock" || feature === "cellLock") && (router.lockWanCheck || router.reportsConnection)) {
-      const min = Math.max(EXPERIMENT_GUARD_MIN, router.lockRollbackAfterMin ?? 0);
-      const note = then(t("agent_prompt_rollback_window", { min }), t(key));
+    const lock = feature === "bandLock" || feature === "cellLock";
+    const afterMin = router.lockRollbackAfterMin ?? 0;
+    if (lock && (router.lockWanCheck || router.reportsConnection)) {
+      const note = then(t("agent_prompt_rollback_window", { min: Math.max(EXPERIMENT_GUARD_MIN, afterMin) }), t(key));
       return then(line, router.lockWanCheck ? then(note, t("agent_prompt_rollback_check")) : note);
     }
     return then(line, t(router.reportsConnection ? key : "agent_prompt_rollback_none"));

@@ -12,7 +12,7 @@ order: 2
 - **[Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71)** · 14 features verified on 4.4.0.1(H1600SP1C983), including SMS, LTE band locking, redial, mobile data and network mode. On the tester’s network, SMS needed the router’s 5G mode set to SA. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control use the H168-383’s requests and still need a report.
 - **[ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45)** · 4 features verified on BD_FLYMODEMCNMC8512V1.0.0B04. Signal and traffic, SIM status, network mode and the data limit worked. B07 still needs a report.
 
-A ✓ indicates a device check. The Data settings column groups several features under △. Reports confirmed data roaming and clearing traffic counters on the H165-383, and the data limit on the MC8512. A check on one firmware does not confirm other builds. On the H165-383 and MC8512, you can turn individual writes off under Settings → Device.
+A ✓ indicates a device check. The Data settings column groups several features under △. Reports confirmed data roaming and clearing traffic counters on the H165-383, and the data limit on the MC8512. A check on one firmware does not confirm other builds. Writes without a device report are experimental and marked ? or △. They are on by default on every model, and you can turn each one off under Settings → Device. A △ has a condition: the write opens only if FengSui saw the matching interface when it identified the router. LAN & security and internet blocking on the H168-383 work this way. On the H165-383 and MC8512, you can turn verified writes off there too.
 
 You do not need to know which interface your router uses: leave the brand on "Detect automatically" under Settings → Router, and FengSui tells the brand before it signs in. If your model is not listed, try it anyway: models of one brand mostly share an interface, and FengSui works as it does for the brand. How FengSui works on these routers is under [Other models and brands](other-routers.md). Settings → Device in the console shows your router's row of this table.
 
@@ -21,11 +21,11 @@ To see what FengSui looks like on a router nobody verified, open the [live demo'
 <!-- devices:begin -->
 What the marks mean:
 
-- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (`VERIFIED_FEATURES`). Everything is verified on the H168-383 but the Access control, Battery, SIM card, Airplane mode, Network mode & operator, Data settings, USSD and LAN & security columns (added later: readings are marked from the facts like any other model, and a write only once it was checked on a real one and recorded; the others are not open there yet, or FengSui does not do them); it also works as usual on another firmware build and warns once with `FIRMWARE_UNVERIFIED`.
+- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (`VERIFIED_FEATURES`). Everything is verified on the H168-383 but the Access control, Battery, SIM card, Airplane mode, Network mode & operator, Data settings, USSD and LAN & security columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model, and its writes are on by default as experimental ones); it also works as usual on another firmware build and warns once with `FIRMWARE_UNVERIFIED`.
 - **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under Settings → Device.
 - **△ Partly, or with a condition**: the conditions are under each brand's table.
 - **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work.
-- An empty cell: FengSui does not do this there yet, or the write is not open on that model yet.
+- An empty cell: FengSui does not do this there yet.
 - Where a cell has more than one mark, they follow the column's parts in order: SMS is reading / sending and managing; Reboot & redial is reboot / redial; Router switches is the security switches / Wi-Fi 7 / the antenna; Access control is Wi-Fi lists and time rules / internet blocking; SIM card is its status / switching slots / the PIN; Airplane mode is its state / the switch; Network mode & operator is the network mode / choosing the operator; Data settings is data roaming / the access point (APN) / the data limit / clearing the traffic counters; LAN & security is Device nicknames / DHCP reservations / IP filtering / Domain filtering / Port forwarding / UPnP mappings / SIP ALG / Router log.
 - "Router switches" are the security switches, Wi-Fi 7 and the antenna, where the router has them (Wi-Fi 7, for one, takes a Wi-Fi 7 router).
 - Where the Interface column names two, detection connects through the first; you can choose the other under Settings → Router.
@@ -40,7 +40,7 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| H168-383 | Indoor CPE | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | △ | — | △ |  | ✓ | △ | — |  |  |
+| H168-383 | Indoor CPE | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓/△ | — | △ |  | ✓ | △ | — | △ |  |
 | H165-383 | Indoor CPE | ✓ | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ | △ | △ | — | △ |  | ✓ | △ | — | △ | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H165-383) |
 | H158-381 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | △ | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H158-381) |
 | H155-381 | Indoor CPE | ? | △ | ? | ? | △ | △ | ? | ? | △ | △ | — | △ |  | ? | △ | ? | △ | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H155-381) |
@@ -103,24 +103,23 @@ Usually at `192.168.8.1`; sign in with the user name `admin` and the admin passw
 
 Notes for this table:
 
-- △ Access control: Wi-Fi lists and time rules only; internet blocking not open on this model yet (H168-383).
+- △ Access control: requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect (every model in this table).
 - — Battery: only a mobile router has a battery (H168-383, H165-383, H158-381, H155-381, H155-382, H155-383, H153-381, H138-380, H122-373, H112-373, H112-372, H112-370, H352-381, H312-371, N5368X, B818-263, B818-260, B715s-23c, B628-265, B628-350, B618s-22d, B618s-65d, B612-233, B612s-25d, B535-836, B535-232, B528s-23a, B525s-23a, B525s-65a, B316-855, B315s-22, B315s-936, B311-221, B311-521, B311As-853, B311B-853, B310s-22, B310s-927, B310As-852, E5180s-22, E5186s-22a, E8231, E8372h-153, E8372h-320, E8372h-608, E3372, E3372h-153, E3131, E3531 and E5530As-2).
 - △ SIM card: its status only; FengSui does not do switching slots and the PIN here yet (every model in this table).
 - △ Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet (every model in this table).
+- △ LAN & security: the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving (every model in this table).
+- △ LAN & security: reserving an address requires DHCP settings, a reservation table and the connected device list (every model in this table).
+- △ LAN & security: IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options (every model in this table).
+- △ LAN & security: domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list (every model in this table).
+- △ LAN & security: port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts (every model in this table).
+- △ LAN & security: shows ports requested by LAN devices beside the UPnP switch when the router offers the list and UPnP is enabled (every model in this table).
+- △ LAN & security: SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode (every model in this table).
+- △ LAN & security: reads the router log on demand only if the router offers the menu. FengSui does not store log text (every model in this table).
 - △ Cell lock: uses the H168-383's request (`net/lock-freq`), offered only where that endpoint answers at identification, for the 4G and 5G parts it reports; a channel alone can be locked too (every model but the H168-383).
 - △ Router switches: uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick (every model but the H168-383).
 - △ Router switches: uses the H168-383's request (`wlan/wlandbho`), offered only where that endpoint answers at identification (every model but the H168-383).
 - △ Router switches: uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent (every model but the H168-383).
 - △ Access control: uses the H168-383's requests, offered only where the Wi-Fi MAC filter and the device list answer at identification; a change that could cut a device off is not sent unless the device list names the machine running FengSui (every model but the H168-383).
-- △ Access control: requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect (every model but the H168-383).
-- △ LAN & security: the device list must supply unique IDs, MAC addresses and a nickname field. FengSui reads the name back after saving (every model but the H168-383).
-- △ LAN & security: reserving an address requires DHCP settings, a reservation table and the connected device list (every model but the H168-383).
-- △ LAN & security: IP filtering requires the security menu, IP table and hosts. Allow lists, IPv6 and ranges follow the advertised options (every model but the H168-383).
-- △ LAN & security: domain filtering requires the security menu, domain lists and hosts. The router decides whether you can select devices or use an allow list (every model but the H168-383).
-- △ LAN & security: port forwarding requires virtual server and LAN settings. Additions and edits require reserved port information. FengSui does not override UPnP conflicts (every model but the H168-383).
-- △ LAN & security: shows ports requested by LAN devices beside the UPnP switch when the router offers the list and UPnP is enabled (every model but the H168-383).
-- △ LAN & security: SIP ALG requires both the switch and port. It is read-only on a bridge, an Ethernet uplink or an unconfirmed IP mode (every model but the H168-383).
-- △ LAN & security: reads the router log on demand only if the router offers the menu. FengSui does not store log text (every model but the H168-383).
 - Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. FengSui can switch the 5G mode (SA only, NSA only, SA + NSA) beside the network mode; that part was never checked on a real router. This build has USSD switched off (H165-383).
 - △ Nearby cells: FengSui reads the H168-383's nearby-cells endpoint; a router without it leaves this empty (every model but the H168-383 and H165-383).
 - △ Band lock: 4G bands come from the list the router advertises; 5G band locking uses the H168-383's request (`net/lock-freq`) and is offered only where that endpoint reports a 5G part at identification (every model but the H168-383 and H165-383).

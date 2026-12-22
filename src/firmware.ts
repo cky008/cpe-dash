@@ -1,6 +1,6 @@
 import type { DeviceFeature } from "./features.ts";
 import { type RouterFamily, familyFeatures, routerVariant } from "./router-family.ts";
-import { featureAccess, needsIndividualCheck, isStatusReadFeature } from "./features.ts";
+import { featureAccess, isStatusReadFeature } from "./features.ts";
 import type { SupportedLocale } from "./types.ts";
 
 /**
@@ -11,6 +11,21 @@ import type { SupportedLocale } from "./types.ts";
 export const VERIFIED_FIRMWARE: ReadonlyArray<{ model: string; softwareVersion: string }> = [
   { model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" },
 ];
+
+/**
+ * What FengSui read and wrote when its protocol was verified on the H168-383. The list is closed:
+ * a feature added since is not on it, so it is experimental there (on by default, as on any model)
+ * until someone checks it and `VERIFIED_FEATURES` names it.
+ */
+const PROTOCOL_VERIFIED: ReadonlySet<DeviceFeature> = new Set<DeviceFeature>([
+  "telemetry", "neighbors", "topology", "smsRead", "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData",
+  "securitySwitches", "wifi", "antenna", "accessControl",
+]);
+
+/** The protocol verification of a verified model (`isVerifiedModel`) covered this feature. */
+export function isProtocolVerified(feature: DeviceFeature): boolean {
+  return PROTOCOL_VERIFIED.has(feature);
+}
 
 /**
  * Features of other models, of any brand, that someone checked on a real router: added when an issue
@@ -199,12 +214,11 @@ export function deviceVerification(
 }
 
 /**
- * The protocol check covers the original features. Other models, cellular settings and status reads
- * need a report for the individual feature. This does not select a driver's wire protocol.
+ * The protocol check covers the features it was made with (`isProtocolVerified`). Every other feature,
+ * and every feature of another model, needs a report of its own. This does not select a driver's wire protocol.
  */
 export function verificationCovers(family: RouterFamily, model: string, feature: DeviceFeature, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): boolean {
-  const later = isStatusReadFeature(feature) || needsIndividualCheck(feature);
-  return (isVerifiedModel(model) && !later) || isVerifiedFeature(family, model, feature, featureAccess(feature), list);
+  return (isVerifiedModel(model) && isProtocolVerified(feature)) || isVerifiedFeature(family, model, feature, featureAccess(feature), list);
 }
 
 /** A report, or the protocol, showed the feature not working on this model (`UNSUPPORTED_FEATURES`). */

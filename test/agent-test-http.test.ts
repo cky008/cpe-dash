@@ -108,7 +108,7 @@ describe("the AI agent test over the console's API", () => {
     }
   });
 
-  it("refuses to start on the verified model", async () => {
+  it("covers the verified model's experimental writes, and refuses to start once its owner turned them all off", async () => {
     const demo = await startDemoDaemon({ port: 0, token: TOKEN });
     const base = demo.baseUrl;
     const headers = (cookie: string) => ({ "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: base, Cookie: cookie });
@@ -116,11 +116,21 @@ describe("the AI agent test over the console's API", () => {
       const login = await fetch(`${base}/api/auth/login`, { method: "POST", headers: headers(""), body: JSON.stringify({ password: TOKEN }) });
       const cookie = `fengsui_sid=${/fengsui_sid=([0-9a-f]{64})/.exec(login.headers.get("set-cookie") ?? "")?.[1] ?? ""}`;
       const deadline = Date.now() + 8000;
-      while ((((await (await fetch(`${base}/api/console/experimental`, { headers: { Cookie: cookie } })).json()) as ExperimentalWritesResponse).device.writes) !== "allowed") {
+      const look = async () => (await (await fetch(`${base}/api/console/experimental`, { headers: { Cookie: cookie } })).json()) as ExperimentalWritesResponse;
+      let view = await look();
+      while (!view.agentTest.plan.available) {
         assert.ok(Date.now() < deadline, "identified after start");
         await new Promise((resolve) => setTimeout(resolve, 25));
+        view = await look();
       }
-      const view = (await (await fetch(`${base}/api/console/experimental`, { headers: { Cookie: cookie } })).json()) as ExperimentalWritesResponse;
+      assert.deepEqual([view.device.model, view.device.writes], ["H168-383", "allowed"]);
+      const open = Object.entries(view.device.features).filter(([, state]) => state === "enabled").map(([feature]) => feature);
+      assert.deepEqual(open.toSorted(), ["deviceNickname", "dhcpReservation", "domainFilter", "firewallMacFilter", "ipFilter", "portForward", "sipAlg"]);
+      for (const feature of open) {
+        const off = await fetch(`${base}/api/console/experimental`, { method: "POST", headers: headers(cookie), body: JSON.stringify({ feature, enabled: false }) });
+        assert.equal(off.status, 200, feature);
+      }
+      view = await look();
       assert.deepEqual(view.agentTest, { current: null, plan: noAgentTestPlan() });
       const refused = await fetch(`${base}/api/console/agent-test`, { method: "POST", headers: headers(cookie), body: JSON.stringify({ action: "start", model: "H168-383" }) });
       assert.deepEqual([refused.status, ((await refused.json()) as { errorCode: string }).errorCode], [409, "AGENT_TEST_UNAVAILABLE"]);

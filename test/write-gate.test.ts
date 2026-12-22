@@ -10,7 +10,7 @@ import { loadConfig } from "../src/config.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { type DeviceAccessSnapshot } from "../src/device-access.ts";
 import { CONTROL_FEATURES, type ControlAction } from "../src/features.ts";
-import type { DeviceProbeResult } from "../src/device-profile.ts";
+import { DEVICE_PROBE_PATHS, type DeviceProbeResult, EXPERIMENTAL_PROBE_PATHS } from "../src/device-profile.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { type ControlAuditEvent, DeviceNotIdentifiedError, DeviceReadOnlyError, DeviceWriteDisabledError } from "../src/scheduler.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
@@ -43,7 +43,8 @@ function storedProbe(model: string): DeviceProbeResult {
   const at = "2026-11-02T10:00:00.000Z";
   return {
     identity: { model, marketingName: null, softwareVersion: "1.0.0.1", webUiVersion: null, passwordType: "4", loginScheme: "scram", ecc: false, tokenFlow: "webserver-token", detectedAtIso: at },
-    endpoints: [],
+    // Asked for everything, and answered as a router with none of it
+    endpoints: [...DEVICE_PROBE_PATHS, ...EXPERIMENTAL_PROBE_PATHS].map((path) => ({ path, state: "unsupported", code: "100002" })),
     lteBands: null,
     probedAtIso: at,
     origin: "startup",
@@ -145,6 +146,9 @@ const refusedFor = (action: ControlAction, model: string) => (err: unknown) =>
   err.statusCode === 409 &&
   (err instanceof DeviceWriteDisabledError ? /Settings → Device/.test(err.message) : /H168-383/.test(err.message));
 
+/** Refused as a router FengSui has not identified yet: what it has is not known, so nothing is written. */
+const notIdentified = (err: unknown) => err instanceof DeviceNotIdentifiedError && err.statusCode === 409;
+
 /** The two writes FengSui implements that the mock router of these tests shows it can take: a reboot and the SMS writes. */
 const IMPLEMENTED_HERE = ["reboot", "smsWrite"] as const;
 
@@ -238,13 +242,16 @@ describe("write gate: what an unverified model may not write", () => {
     fx.core.scheduler.on("device:changed", (snap: unknown) => changed.push(snap));
     try {
       assert.equal(fx.core.scheduler.getStatus().device.writes, "allowed", "likely, not yet confirmed");
-      await assert.rejects(fx.core.controls.setMobileData(false), refusedFor("set_mobile_data", "H122-373"));
+      await assert.rejects(fx.core.controls.setMobileData(false), notIdentified, "the stored identification is another router's");
       assert.deepEqual(cpe.stats.writes, []);
       assert.equal(cpe.count("/api/device/information", "GET"), 1);
       assert.deepEqual(changed.map((snap) => gateOf(snap as DeviceAccessSnapshot)), [{ model: "H122-373", verification: "unverified-model", confirmed: true, writes: "experimental" }], "owed a new identification");
       const sent = cpe.stats.requests.length;
-      await assert.rejects(fx.core.controls.setMobileData(false), refusedFor("set_mobile_data", "H122-373"));
+      await assert.rejects(fx.core.controls.setMobileData(false), notIdentified);
       assert.equal(cpe.stats.requests.length, sent, "known now: refused without a session");
+      assert.ok(await fx.core.monitor.identifyDevice());
+      await assert.rejects(fx.core.controls.setMobileData(false), refusedFor("set_mobile_data", "H122-373"), "identified: it showed no such switch");
+      assert.deepEqual(cpe.stats.writes, []);
     } finally {
       await fx.cleanup();
     }
@@ -279,7 +286,9 @@ describe("write gate: what an unverified model may not write", () => {
         try {
           const reading = read === "identification" ? fx.core.monitor.identifyDevice() : fx.core.monitor.refreshTelemetry();
           while (holding) await new Promise((resolve) => setImmediate(resolve));
-          const refused = assert.rejects(fx.core.controls.setMobileData(false), refusedFor("set_mobile_data", "B535-232"), what);
+          // A poll only names the model; an identification may be on record by the time the write looks, or not yet
+          const readOnly = refusedFor("set_mobile_data", "B535-232");
+          const refused = assert.rejects(fx.core.controls.setMobileData(false), (err) => notIdentified(err) || (read === "identification" && readOnly(err)), what);
           release();
           assert.ok(await reading, what);
           await refused;
@@ -367,7 +376,8 @@ describe("write gate: what an unverified model may not write", () => {
           await fx.core.scheduler.reloadCredentialsAndResetBreaker(h168.password);
         }
         assert.equal(fx.core.scheduler.getStatus().device.confirmed, false, `${spell}: out of sight`);
-        await assert.rejects(fx.core.controls.setMobileData(false), refusedFor("set_mobile_data", "B535-232"), spell);
+        await assert.rejects(fx.core.controls.setMobileData(false), notIdentified, spell);
+        assert.equal(fx.core.scheduler.device.current?.model, "B535-232", `${spell}: the write's session saw the other router`);
         assert.deepEqual(other.stats.writes, [], `${spell}: no write reached the other router`);
       } finally {
         await fx.cleanup();

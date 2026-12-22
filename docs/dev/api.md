@@ -110,14 +110,14 @@ export interface ApiErrorEnvelope {
     | "TOKEN_NOT_PERMITTED"      // 403: 令牌缺少这个请求需要的权限（附 `permission`：`sms-read` / `control` / `access` / `sms-write` / `all`，v1.8.0，见 2.8 节）
     | "CONSOLE_ONLY"             // 403: 令牌访问 /api/console/*、GET 或 POST /api/sms/forwarding、POST /api/sms/trash/purge
     | "CPE_NOT_CONFIGURED"       // 409: 尚未设置路由器连接（全新安装，引导未完成），不会尝试登录
-    | "DEVICE_UNVERIFIED_READ_ONLY" // 409: 路由器不是验证过的型号，烽燧在它上面没有这项写入的实现（或路由器不具备它需要的条件）：被服务端闸门拒绝，没有发出任何写请求（附 model、feature，见 2.10）
+    | "DEVICE_UNVERIFIED_READ_ONLY" // 409: 烽燧在这台路由器上没有这项写入的实现，或识别时没有看到它需要的条件（任何型号都一样）：被服务端闸门拒绝，没有发出任何写请求（附 model、feature，见 2.10）
     | "DEVICE_WRITE_DISABLED"    // 409: 烽燧在这台路由器上实现了这项写入，但用户已经在「设置 → 设备」把它关闭：被服务端闸门拒绝，没有发出任何写请求（附 model、feature，见 2.11；v1.9.0）
     | "ROUTER_PAUSED"            // 409: 连接路由器已暂停（见下方「暂停连接」）：写操作在任何会话之前被拒，免登录的探测也不发；什么都没发给路由器（附 pause、messageZh）
     | "CONNECTION_CHANGED"       // 409: 这项写入在队列里等待期间，路由器连接换成了另一台路由器（控制台保存了另一个地址或另一个品牌的连接）：它的入参是按原来那台检查的，也是发给原来那台的，所以两台都不发，不建会话（附 messageZh；同一个地址只改凭据不受影响，写入先在自己的会话里确认型号）
-    | "DEVICE_NOT_IDENTIFIED"    // 409: 本次运行还没见过路由器的型号，写操作在自己的会话里也没读到它（华为读 device/information，其他品牌由驱动识别；接口里不报告型号的品牌按品牌事实里的名字，不会遇到），没有写入（见 2.10）
-    | "EXPERIMENTAL_UNAVAILABLE" // 409: 这项写入在这台路由器上没有开关可关可开（已验证型号、烽燧没有实现、路由器不具备条件、还没识别型号；附 state，见 2.11）
+    | "DEVICE_NOT_IDENTIFIED"    // 409: 还没识别完：写操作在自己的会话里没读到型号；或型号已知，但还没有这个型号的识别记录、记录里没问过这项写入要看的接口、改名要看的设备列表当时是空的（华为读 device/information，其他品牌由驱动识别；接口里不报告型号的品牌按品牌事实里的名字，不会遇到），没有写入（见 2.10）
+    | "EXPERIMENTAL_UNAVAILABLE" // 409: 这项写入在这台路由器上没有开关可关可开（H168-383 上已验证的功能、烽燧没有实现、路由器不具备条件、还没识别型号；附 state，见 2.11）
     | "AGENT_TEST_PLAN_CHANGED"  // 409: 测试设置或令牌权限已变，刷新后重新确认
-    | "AGENT_TEST_UNAVAILABLE"   // 409: 这台路由器没有可供 AI 智能体测试的实验性写入（已验证型号、还没识别型号，或测试覆盖的写入它都没有、都被关闭了），一键测试不能开始（见 2.12）
+    | "AGENT_TEST_UNAVAILABLE"   // 409: 这台路由器没有可供 AI 智能体测试的实验性写入（还没识别型号，或测试覆盖的写入它都没有、都已验证、都被关闭了），一键测试不能开始（见 2.12）
     | "ALREADY_SET_UP"           // 409: 控制台密码已设定后再调用 /api/setup/login
     | "WRONG_PASSWORD"           // 403: 修改密码时当前密码不正确；免登录进来的会话修改登录方式时没给对控制台密码
     | "PASSWORD_SIGN_IN_OFF"     // 403: 密码登录已在控制台关闭时调用 /api/auth/login（不检查密码；用绑定的账号登录，或用重置码）
@@ -326,7 +326,7 @@ export interface AuthLoginRequest {
   - `id`：UUID
 - **`LockVerification`**：GET /api/telemetry；lockState 与最新遥测的对账（Phase 2.5）。LTE 频段掩码来自 GET /api/net/net-mode，是唯一能读回的锁定设置； NR 锁频段与锁小区只能对照实际服务的载波（主小区、载波聚合分量、辅小区）判断。
   - `status`：consistent：路由器与已下发的锁定一致；drift：不一致（官方后台改过、调制解调器放弃了锁定或锁定未生效）；
-  - `status`：settling：不一致但距下发不足 90s（可能仍在重新附着）；unknown：尚无遥测，或没有观测能判定某个已锁定的部分（如 NR 空闲，或锁 4G 小区之前留下的 5G 频段锁，路由器不让读它是否还有效）
+  - `status`：settling：不一致但距下发不足 90s（可能仍在重新附着）；unknown：尚无遥测，或没有观测能判定某个已锁定的部分（如 NR 空闲，或锁 4G 小区之前留下的 5G 频段锁，路由器不让读它是否还有效）。`openPart?: "recorded_nr_bands"` 只和 `unknown` 一起出现：能核对的都一致，只剩烽燧记录里的 5G 频段锁读不回来
   - `checkedAtIso`：所核对遥测快照的 capturedAtIso
   - `routerLteBands`：路由器实际启用的 LTE 频段（解锁时为 14 个全频段）
   - `issues`：英文，每个不一致一条
@@ -397,9 +397,9 @@ export type AlertCode =
   | "ROLLBACK_WATCH_ENDED"     // warning：还有改动在看守期内（锁定，或上面四项设置），路由器连接换成了另一台（保存了另一个地址或品牌的连接，或同一地址上的路由器报出了另一个型号）：看守结束，什么都不写。要改回的值是在之前那台上读到的，不能写给现在这台
   | "WAN_AUTO_RECONNECT"       // warning：WAN 断开达 WAN_AUTO_RECONNECT_AFTER_MIN 后的自动重拨（action = "auto_reconnect_cellular"；间隔 10/30/60 分钟）
   | "WAN_RECONNECT_EXHAUSTED"  // critical：24 小时内 4 次自动重拨已用完，WAN 仍断开（从不自动重启）
-  | "SELF_HEAL_READ_ONLY"      // warning：路由器是未验证的型号，闸门拒绝了自愈要做的写入（烽燧在这个型号上没有它的实现，或用户把它关闭了，见 2.10 / 2.11）：自愈本会解除锁定或重拨但没有写入；每次锁定、每次断网各一次，不计入重拨次数
+  | "SELF_HEAL_READ_ONLY"      // warning：闸门拒绝了自愈要做的写入（烽燧在这台路由器上没有它的实现，或用户把它关闭了，见 2.10 / 2.11）：自愈本会解除锁定或重拨但没有写入；每次锁定、每次断网各一次，不计入重拨次数
   | "MODEL_UNVERIFIED"         // warning：路由器型号不在验证清单上：烽燧在这个型号上实现了的写操作默认可用（没有在真机上验证过，只发一次、写后回读），可在「设置 → 设备」逐项关闭（见 2.11）；每个型号一次（持久化），指向「设置 → 设备」与兼容性报告
-  | "WRITE_READBACK_MISMATCH"  // warning：未验证型号上的实验性写入，或已验证型号上的蜂窝设置写入，回读与写入不一致（重启、重拨为之后的轮询显示没有重启 / 重新连接）；消息只有写操作名、型号与原因，不含写入的取值（见 2.11）
+  | "WRITE_READBACK_MISMATCH"  // warning：任何型号（含 H168-383）上的实验性写入，或 H168-383 上已登记的蜂窝设置写入，回读与写入不一致（重启、重拨为之后的轮询显示没有重启 / 重新连接）；消息只有写操作名、型号与原因，不含写入的取值（见 2.11）
   | "FIRMWARE_UNVERIFIED"      // warning：已验证型号的固件版本（含补丁号）不在 src/firmware.ts 的 VERIFIED_FIRMWARE 中；每个版本一次（持久化），不阻止写操作；Telegram 推送另附一条核对提示词
   | "AGENT_TEST_STILL_ON"      // warning：一键开始的 AI 智能体测试打开的设置还开着（见 2.12）：智能体最后一次测试调用（或开始）3 小时后提醒，之后每天一次；测试覆盖的写入全部回读一致、主人看过提醒（控制台告警列表显示了它，或在 Telegram 点「知道了」）或测试结束后不再提醒。消息列出还开着的设置（型号、设置、令牌名称与权限），不含任何值
   | "DATA_QUARANTINED"         // critical：启动时有加密数据文件无法用当前密钥解密，已改名为 *.unreadable-<时间戳> 隔离（消息只列文件名）
@@ -472,7 +472,7 @@ export type AlertCode =
 
 #### `GET /api/topology` & `POST /api/topology/refresh`
 
-能唯一识别且可改名的设备有 `nickname: { revision, canRestore, mode?, reason?, routerName?, needsBinding?, unboundName? }`。省略 `mode` 表示优先写路由器，`local` 表示只改烽燧中的昵称。这时 `reason` 说明为什么写不进路由器：`not_open` 这个型号还没开放，`not_implemented` 烽燧还没有实现，`unsupported` 路由器不支持，`insufficient` 这次读到的不够辨认。`conflict` 需要机主在两个名称之间作出选择。一般冲突时 `displayName` 是本地昵称，`routerName` 是路由器当前的名称。脱敏输出遮挡前者并移除后者。如果 `nickname.needsBinding` 为 `true`，设备刚补报路由器标识。此时 `displayName` 仍为当前设备名，旧昵称放在 `nickname.unboundName` 中，脱敏输出保留标志并移除旧昵称。核对路由器与设备后再让机主决定是否沿用。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。有本地昵称时，设备行的 `routerDisplayName` 保留路由器给出的显示名，脱敏输出时同样隐藏。冲突时，如果路由器名称包含已脱敏的内容，`nickname` 会带 `routerNameMasked: true` 并省略 `routerName`，应先在路由器管理页核对。路由器已确认改名、但磁盘暂时无法清除本地副本时，回复中 `verified` 和 `cleanupPending` 均为 `true`。重新读取设备列表即可核对，不要再提交一次写入。
+能唯一识别且可改名的设备有 `nickname: { revision, canRestore, mode?, reason?, routerName?, needsBinding?, unboundName? }`。省略 `mode` 表示优先写路由器，`local` 表示只改烽燧中的昵称。这时 `reason` 说明为什么写不进路由器：`not_implemented` 烽燧还没有实现，`unsupported` 路由器不支持，`insufficient` 这次读到的不够辨认。`conflict` 需要机主在两个名称之间作出选择。一般冲突时 `displayName` 是本地昵称，`routerName` 是路由器当前的名称。脱敏输出遮挡前者并移除后者。如果 `nickname.needsBinding` 为 `true`，设备刚补报路由器标识。此时 `displayName` 仍为当前设备名，旧昵称放在 `nickname.unboundName` 中，脱敏输出保留标志并移除旧昵称。核对路由器与设备后再让机主决定是否沿用。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。有本地昵称时，设备行的 `routerDisplayName` 保留路由器给出的显示名，脱敏输出时同样隐藏。冲突时，如果路由器名称包含已脱敏的内容，`nickname` 会带 `routerNameMasked: true` 并省略 `routerName`，应先在路由器管理页核对。路由器已确认改名、但磁盘暂时无法清除本地副本时，回复中 `verified` 和 `cleanupPending` 均为 `true`。重新读取设备列表即可核对，不要再提交一次写入。
 后台在服务启动时及此后每 `NEIGHBOR_SCAN_INTERVAL_MS`（默认 `60s`）刷新一次。
 
 > **XSS 安全提醒**：终端 `displayName` 源自局域网客户端不可信 DHCP/mDNS 广播，Phase 3 前端渲染时**必须**使用纯文本节点（`textContent` 或自动转义绑定），严禁使用 `innerHTML`！
@@ -504,6 +504,7 @@ export type AlertCode =
     - `state`：`unread` 还没有读数；`confirmed` 最近读到的是新值；`unchanged` 还是原来的值，原因不明；`differs` 是别的值；`changed_later` 生效过，后来又变了
     - `missedRead`：最近一次想读却没读到，`failed` 或 `skipped`；`otherSession: true`：写入和第一次读取之间有别人登录过路由器
     - 已有结论的记录在写入 15 分钟后移除，`unread` 的一直等到有读数
+  - `fromRead?: true`：这份快照来自真正读取路由器。旧版本存下的快照没有它，启动时丢弃，不会当成读数显示
   - `dmzIpAddress`：局域网地址，始终原样输出（v1.0.1 起不再映射）
   - `antenna.rawCode`："0" | "1" | "2"（注意：POST /api/control/antenna 响应中为 number）
 - **`SettingsEndpointResponse`**：GET /api/settings
@@ -534,7 +535,7 @@ export type AlertCode =
 | `POST /api/control/reconnect` | `{ confirm: true }` *(快速重拨蜂窝 PDN，无需重启路由器；缺失或为 `false` 返回 `400`)* | `{ ok: true, reconnecting: true, requestedAtIso: string, redial?: RedialStatus }`。只说明路由器收下了指令，效果看之后遥测里的 `redial`（2.2 节） |
 | `POST /api/control/port-forwarding` | `{ revision, rules, confirm: true }` | 先读 portForward。每行含 name、enabled、protocol（tcp、udp 或 both）、lan、wanPorts、lanPorts，可选 remote（来源 IPv4，留空允许所有来源）和 macAddress。两侧端口数相同，不能使用保留端口。替换整表，需要 control 权限 |
 | `POST /api/control/sip-alg` | `{ revision, enabled, port, confirm: true }` | 先读 sipAlg。无上网模式冲突时才能改。端口为 1 到 65535 的整数，关闭时保留原值。需要 control 权限 |
-| `POST /api/control/security` | `{ upnpEnabled?: boolean; dmz?: { enabled: boolean; ipAddress?: string }; firewall?: Partial<RouterSettingsSnapshot["firewall"]> }` *(至少提供其一；所有开关严格布尔校验；`dmz.ipAddress` 若提供须为合法 IPv4；`firewall` 仅接受上述 5 个键)* | `{ ok: true, settings: RouterSettingsSnapshot \| null }` |
+| `POST /api/control/security` | `{ upnpEnabled?: boolean; dmz?: { enabled: boolean; ipAddress?: string }; firewall?: Partial<RouterSettingsSnapshot["firewall"]>; expectedRouter?: string; expectedRevision?: string; confirm: true }` *(前三项至少提供其一；所有开关严格布尔校验；`dmz.ipAddress` 若提供须为合法 IPv4；`firewall` 仅接受上述 5 个键；后两个可选参数见下方「打开防火墙前核对名单」)* | `{ ok: true, settings: RouterSettingsSnapshot \| null }` |
 | `POST /api/control/wifi7` | `{ mloEnable?: boolean; dbhoEnable?: boolean; confirm: true }` *(至少提供其一；非布尔值返回 `400`)* | `{ ok: true, wifi7: { mloEnable: boolean; dbhoEnable: boolean; writes: SettingWrite[] } }` |
 | `POST /api/control/antenna` | `{ mode: "auto" \| "internal" \| "external"; confirm: true }` | `{ ok: true, antenna: { mode: "auto" \| "internal" \| "external"; rawCode: number; writes: SettingWrite[] } }` |
 | `POST /api/control/mobile-data` | `{ enabled: boolean; confirm: true }` | `{ ok: true, mobileDataEnabled: boolean, writes: SettingWrite[] }` |
@@ -542,13 +543,19 @@ export type AlertCode =
 | `POST /api/session/resume` | `{ confirm: true }` *(结束暂停)* | 同上 |
 | `POST /api/session/reset-breaker` | `{ confirm: true }` *(重新读取 `.env` 并重置熔断器，详见下方说明)* | `{ ok: true, circuitBreaker: PublicCircuitBreakerState, status: SchedulerStatusSnapshot }` |
 
+- **打开防火墙前核对名单**（`POST /api/control/security`，只在打开 `mainSwitch` 或 `macFilterSwitch` 时；关开关、只改 UPnP 或 DMZ 都不核对 MAC 名单）：
+  - `expectedRouter` 是快照里的 `routerRevision`，路由器换了就拒绝。`expectedRevision` 是 `accessControl.firewallMacFilter.revision`，也就是你看过的那一版 MAC 名单。两个都可以不带。
+  - 带了 `expectedRevision`：先比对 MAC 名单还是不是那一版；会因此生效的名单（MAC、IP、域名）再逐份只读核对，看会不会断掉运行烽燧的机器和发起请求的设备。会生效的名单，对应的写入必须开着，路由器也要有这一项，否则拒绝。
+  - 没带：H168-383 直接发原来的已验证请求，不核对。其他华为型号照样核对会生效的名单，只是不比对版本。
+  - 拒绝时什么都没写。`400 VALIDATION_ERROR`：名单或路由器变了、名单会断掉受保护的设备、名单读不到或它的写入关着、暂时认不出是不是同一台路由器，`message` 写明是哪一种。`409 DEVICE_WRITE_DISABLED`：核对途中主人关掉了名单写入。`409 DEVICE_NOT_IDENTIFIED`：还没识别完。
+  - 控制台读到了名单、名单写入也开着时带这两个参数。IP 或域名过滤的开关已经开着、而对应写入不能用时，开总开关不带 `expectedRevision`，免得总开关打不开。
 - **写入后的 `settings` 同步**：
   - `security`：写入成功后服务端再开一次只读会话回读路由器配置，并推送 SSE `settings`。若回读被让位或跳过，响应中 `settings` 为 `null`；若回读本身失败，接口返回 `502`，但写入已经生效，可调用 `POST /api/settings/refresh` 核对。
   - `wifi7` / `antenna` / `mobile-data`：不额外开会话。响应里的值是**要求写成的值**，路由器有没有改成看 `writes[].state`。驱动在写入的会话里读回时，读到的值进缓存快照；没有读回的（H168-383 就是这样）快照保持上次读到的值，`state` 为 `unread`，等下一次读取设置再判断。快照带着 `writes` 推送 SSE `settings`。若此前从未读取过 settings，则不会推送。`unread` 或 `unchanged` 时不要自动重发。
 - **暂停连接（`POST /api/session/pause` / `resume`）**：给要用路由器自己网页的人用。有的路由器只允许一个管理会话，烽燧每 5 秒登录一次，人就进不去或被登出（中兴 zWRT）；暂停期间烽燧不开任何会话、不向路由器发任何请求，到时间自动恢复。
   - `minutes` 是 1–120 的整数，从调用时算起；暂停中再调用是换成新的时长，不是累加。令牌要有 `control` 权限；没有对应的 MCP 工具（智能体从 `get_cpe_session_status` 的 `pause` 和写工具的 `ROUTER_PAUSED` 知道）。
   - **暂停期间**：读取（5 秒轮询、附近的基站、已连接设备、短信同步）被跳过，各读取接口照常回 `200` 与缓存；写操作（REST、MCP、Telegram、自愈）在任何会话之前以 `409 ROUTER_PAUSED` 拒绝，已经在排队的也一样；免登录的探测（`get_cpe_session_status` 的 `probeLive`、短信未读数）不发；控制台的连接测试和品牌识别以 `reason: "paused"` 失败，暂停开始时已经在排队的测试、识别和看证书轮到时同样不发。正在进行的那一次会话照常结束。`schedulerStatus.mode` 为 `paused`，`schedulerStatus.pause` 是 `{ active, sinceIso, untilIso, blocked }`。
-  - **什么时候不能暂停**：还有改动在看守期内（未验证路由器上的锁定，或 SIM 卡槽、网络制式、运营商选择、接入点的改动，见 2.13）时返回 `400 VALIDATION_ERROR`，`pause.blocked` 是 `{ reason: "watch", untilIso }`：这项改动断网的话还要改回去，暂停了就改不了。一项写入正在它的会话里时同样返回 `400 VALIDATION_ERROR`，`pause.blocked` 是 `{ reason: "write", untilIso: null }`：这次写入会照常做完，它改的东西从生效那一刻起要看守，这时开始的暂停会让它一直没人看守到暂停结束；写入一结束就可以暂停（它开了看守的话，等看守结束）。反过来，暂停期间写操作都被拒，所以不会有新的看守开出来。
+  - **什么时候不能暂停**：还有改动在看守期内（H168-383 以外路由器上的锁定，或 SIM 卡槽、网络制式、运营商选择、接入点的改动，见 2.13）时返回 `400 VALIDATION_ERROR`，`pause.blocked` 是 `{ reason: "watch", untilIso }`：这项改动断网的话还要改回去，暂停了就改不了。一项写入正在它的会话里时同样返回 `400 VALIDATION_ERROR`，`pause.blocked` 是 `{ reason: "write", untilIso: null }`：这次写入会照常做完，它改的东西从生效那一刻起要看守，这时开始的暂停会让它一直没人看守到暂停结束；写入一结束就可以暂停（它开了看守的话，等看守结束）。反过来，暂停期间写操作都被拒，所以不会有新的看守开出来。
   - **结束**：到时间自动结束，或 `resume`；两种都推送 SSE `session:pause`。结束后烽燧先重新确认路由器的型号再接受写入（这段时间路由器可能被换掉）。开始时发一条 `CONNECTION_PAUSED` 告警（info）。
   - **重启**：暂停的起止时间存在加密的 `state.json`（`connectionPause`）里，守护进程重启后接着暂停到原来的时间；已经过期的、或者剩余时间超过上限的记录（系统时钟被往回拨、文件被改）直接丢弃。本次运行内另按单调时钟计时，时钟往回拨也不会让暂停变长。
 - **`POST /api/session/reset-breaker` 规则**：
@@ -794,11 +801,11 @@ export type AlertCode =
 
 ### 2.9 设备识别与能力（多型号兼容阶段 0 起）
 
-守护进程识别它连接的是哪台路由器、路由器报告了哪些能力；其他华为型号上哪些通用写入可用，由识别结果决定（见 2.10、2.11）。**对 H168-383 没有任何行为变化**：登录方式、轮询请求与节奏、写操作都不变。
+守护进程识别它连接的是哪台路由器、路由器报告了哪些能力；其他华为型号上哪些通用写入可用，由识别结果决定（见 2.10、2.11）。H168-383 的登录方式、轮询请求与节奏、已验证的写操作都不变；它的实验性写入也看识别结果。
 
 - **何时识别**：守护进程启动后一次（低优先级读会话，排在首轮轮询之后），以及控制台 `POST /api/console/cpe/test` / `POST /api/console/cpe` 的测试会话登录成功后。**不进入 5 秒轮询。** 启动时的识别被跳过（有人登录官方后台、熔断）或失败（连不上）时，等待期间不多发任何请求，之后第一个成功的读会话一结束就以高优先级补做一次，成功为止；连续失败 3 次后停到下次启动或测试连接。
-- **发什么**：同一会话内按顺序发 10 个固定的 GET（清单与理由见 [`protocol.md`](protocol.md) 附录 A.7）；识别出的型号不在验证清单上时，再按 [探测清单](../../src/device-profile.ts) 读取实验性写入需要的设置（包括 DHCP，见协议附录 A.7），H168-383 不发。每个最多等 5 秒，整次最多 70 秒（之后的接口不发、记为 `unknown`），不发其他请求；有人登录官方后台时让位跳过，熔断时不登录。
-- **保存**：加密存入 `state.json`。测试连接只在测试的就是当前使用的路由器（地址相同）时更新；保存新连接时采用该次测试的结果；测试其他地址或测试失败都不改动已存的结果。
+- **发什么**：同一会话内按顺序发 10 个固定的 GET（清单与理由见 [`protocol.md`](protocol.md) 附录 A.7）；识别出的型号不在验证清单上时，再按 [探测清单](../../src/device-profile.ts) 读取实验性写入需要的设置（包括 DHCP，见协议附录 A.7），H168-383 只追加它的实验性写入要看的 10 条。每个最多等 5 秒，整次最多 70 秒（之后的接口不发、记为 `unknown`），不发其他请求；有人登录官方后台时让位跳过，熔断时不登录。
+- **保存**：加密存入 `state.json`。测试连接只在测试的就是当前使用的路由器（地址相同）时更新；保存新连接时采用该次测试的结果；测试其他地址或测试失败都不改动已存的结果。同一型号、同一固件再识别时，这次没有应答的接口沿用上次读到的应答；路由器明确答了的按新的算；型号或固件变了全部重算（附录 A.7）。
 
 | 方法与路径 | 调用方 | 响应 |
 | :--- | :--- | :--- |
@@ -831,6 +838,7 @@ export type AlertCode =
   - `variant`：品牌的另一种接口写法（如烽火 Pro 系列为 "pro"），由驱动识别时报告；没有这个字段即该品牌自己的写法。闸门、「设置 → 设备」与 support 行都按这种写法能做的功能算
 - **`DeviceCapabilities`**：型号、版本号与 spreadname_en 合并空白后，只在全部字符属于 [A-Za-z0-9 ._()+-] 且不超过 64 个字符时保留；；否则整个丢弃为 null（没有就取下一个识别接口的值），不替换字符、不截断，以免标识的片段混进报告
   - `endpoints`：每个探测接口一项。supported：有响应；unsupported：100002；restricted：100003（不等于不支持）；
+  - `endpoints`：`kept: true`（可选）表示这个接口这次没有应答（或设备列表是空的），这里是上次识别时的应答
   - `endpoints`：unknown：其他错误码、传输失败、单个请求超时或读不了的响应（过大、中途断开、错误码不是数字）
   - `lteBands`：net-mode-list 通告的 LTE 频段，没有时为 null
   - `features` 按功能列出判断依据。H168-383 已验证的协议功能和任何型号在 `VERIFIED_FEATURES` 中登记的单项功能都返回 `{ state: "supported", source: "verified" }`。实测固件见 `verifiedFeatureReports`。这不代表当前设备刚通过一次复测。
@@ -860,7 +868,7 @@ export type AlertCode =
   - `access.writeReasons?`、`access.readAtIso?`：同 2.10 的 `writeReasons` 与 `readAtIso`
   - `access.family`：连接时的品牌（「设置 → 路由器」）：与 identity.model 一起就是 VERIFIED_FEATURES 一条登记的品牌与型号
   - `access.features`：每个写功能在这台路由器上的状态（同 2.10 的 features：verified / enabled / disabled / unsupported / not_implemented / unknown）
-  - `writes`：最近写入结果（阶段 3，见 2.11）：未验证型号上每次实验性写入的操作、功能、型号、写过的端点、路由器的错误码与回读结果，
+  - `writes`：最近写入结果（见 2.11）：任何型号上每次实验性写入，以及 H168-383 上带回读的已验证蜂窝设置写入的操作、功能、型号、写过的端点、路由器的错误码与回读结果，
   - `writes`：最多 20 条，不含写入的取值；H168-383 为空
   - `writes.action`：如 "lock_band"、"sms_send"（与 control:applied 的 action 相同）
   - `writes.feature`：以及 2.10 表中的其他写功能
@@ -873,15 +881,15 @@ export type AlertCode =
 - **报告兼容性（阶段 2）**：控制台「设置 → 设备」先生成报告并完整显示，用户检查后复制或下载，再点「在 GitHub 报告」，在新标签页打开 `https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device%20report%3A%20<型号>%20·%20<固件>`（[`src/feedback.ts`](../../src/feedback.ts)；表单在 `.github/ISSUE_TEMPLATE/device-report.yml`）。**地址里只有模板与标题**，报告由用户自己粘贴或作为文件附上；烽燧不上传任何东西，也没有对应的后端路由。
 - **第二道防线**：报告生成后再经 [`src/sanitize.ts`](../../src/sanitize.ts) 的 `sanitizeDeviceReport` 过一遍（`GET /api/device/profile` 同样经 `sanitizeDeviceProfile`，因为令牌与智能体也读它）：任何字符串只要像 MAC、IPv6、连续 10 位以上数字（IMEI / IMSI / ICCID / 号码）或 `+` 开头的号码，就替换为 `<redacted>`；白名单以外的字符串连 IPv4 的样子都不能有（白名单里的版本号可以是 `4.4.0.1` 这样的点分形式）。测试用含全部 RFC 占位标识的响应生成报告，逐个断言它们不出现（[`test/device-report.test.ts`](../../test/device-report.test.ts)）。
 
-### 2.10 写闸门：未验证的路由器只写烽燧实现了的
+### 2.10 写闸门：只写烽燧实现了的，所有型号同一条规则
 
 **所有写操作只有一个入口**：调度器的 `control`（所有品牌同一条路径）。REST、MCP、Telegram、短信、自愈都经它进入队列，闸门就在这里检查，不靠界面隐藏。实现见 [`src/device-access.ts`](../../src/device-access.ts) 与 [`src/scheduler.ts`](../../src/scheduler.ts)。
 
-- **按型号与功能判断**：验证清单（[`src/firmware.ts`](../../src/firmware.ts) 的 `VERIFIED_FIRMWARE`）上的型号可以写；它的新固件照常写，只告警（ADR-007）。其他型号上，**烽燧为这台路由器实现了的写入默认开启**，作为实验性写入发出（只发一次、写后回读，见 2.11），用户可以逐项关闭；**没有实现的写入拒绝**，路由器收不到任何写请求。「实现了」按品牌各自的清单判断（[`src/router-family.ts`](../../src/router-family.ts) 的 `ROUTER_FAMILY_FACTS[品牌].writes`）：其他品牌是它的驱动实现的写入；其他华为 HiLink 型号是通用写入（附录 A.11），并且识别时的探测要找到这项写入回读所读的接口（有人在真机上验证过的那项写入，`VERIFIED_FEATURES`，不需要这个依据）。两种拒绝的错误码不同：没有实现或路由器不具备条件是 `409 DEVICE_UNVERIFIED_READ_ONLY`，用户关闭的是 `409 DEVICE_WRITE_DISABLED`。
+- **按功能判断，没有型号例外**：在这个型号上验证过的写入（H168-383 整机验证覆盖的那些，或 [`src/firmware.ts`](../../src/firmware.ts) 的 `VERIFIED_FEATURES` 登记过的）照常写；H168-383 换了新固件也照常写，只告警（ADR-007）。其余写入，**烽燧为这台路由器实现了的默认开启**，作为实验性写入发出（只发一次、写后回读，见 2.11），用户可以逐项关闭；**没有实现的写入拒绝**，路由器收不到任何写请求。H168-383 上后来加的写入也走这条规则。「实现了」按品牌各自的清单判断（[`src/router-family.ts`](../../src/router-family.ts) 的 `ROUTER_FAMILY_FACTS[品牌].writes`）：其他品牌是它的驱动实现的写入；华为 HiLink 是 `huawei` 那份清单（附录 A.11），并且识别时的探测要找到这项写入回读所读的接口，H168-383 上没登记过的写入也要（有人在真机上验证过的那项写入，`VERIFIED_FEATURES`，不需要这个依据）。两种拒绝的错误码不同：没有实现或路由器不具备条件是 `409 DEVICE_UNVERIFIED_READ_ONLY`，用户关闭的是 `409 DEVICE_WRITE_DISABLED`。
 - **只相信本次运行看到的型号**：识别（启动后、补做、控制台测试当前路由器）、每 5 秒的轮询（本来就读 `device/information`）和写操作自己的会话都算「看到」。上一次运行存下的识别结果可能已经过时（停机期间换了路由器）：
   - 按它说的型号，这项写入会被闸门拒绝（没有实现、路由器不具备条件，或用户关闭了）：直接拒绝，连会话都不建（会放行的，同下一条，先在写操作自己的会话里确认型号）；
-  - 其余情况（它说是已验证型号、这项写入在它说的型号上开着，或者还没有任何识别结果）：这次写操作先在自己的会话里读 `GET /api/device/information`（读不到型号时再读 `device/basic_information`；其他品牌由驱动识别），再按读到的型号过一次闸门：换成了另一个未验证的型号时，上一台路由器的探测结果不算数，通用写入拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY`），等识别之后才可用；一个型号都读不到也拒绝（`409 DEVICE_NOT_IDENTIFIED`），都不写入。这次读取只在本次运行还没看到型号时发生，H168-383 轮询之后的写操作请求不变。
-- **写之前再看一次**：读会话看到的型号要等那个会话结束才记下，排在它后面的写操作出队时的检查可能早于这一步，所以写操作在自己的会话里、真正写之前再按当时的型号检查一次；闸门不放行就拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY` 或 `409 DEVICE_WRITE_DISABLED`），路由器只收到登录与登出，收不到写请求。用哪种实现（H168-383 已验证的写法，还是其他型号的通用写法）也在这里按当时的型号决定，不会把一种型号的请求发给另一种型号。
+  - 其余情况（它说是已验证型号、这项写入在它说的型号上开着，或者还没有任何识别结果）：这次写操作先在自己的会话里读 `GET /api/device/information`（读不到型号时再读 `device/basic_information`；其他品牌由驱动识别），再按读到的型号过一次闸门：换成了另一个未验证的型号时，上一台路由器的探测结果不算数，要看识别结果的写入以 `409 DEVICE_NOT_IDENTIFIED` 拒绝，等识别之后才可用；一个型号都读不到也这样拒绝，都不写入。这次读取只在本次运行还没看到型号时发生，H168-383 轮询之后的写操作请求不变。
+- **写之前再看一次**：读会话看到的型号要等那个会话结束才记下，排在它后面的写操作出队时的检查可能早于这一步，所以写操作在自己的会话里、真正写之前再按当时的型号检查一次；闸门不放行就拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY`、`409 DEVICE_WRITE_DISABLED` 或 `409 DEVICE_NOT_IDENTIFIED`），路由器只收到登录与登出，收不到写请求。用哪种实现（H168-383 已验证的写法，还是其他型号的通用写法）也在这里按当时的型号决定，不会把一种型号的请求发给另一种型号。
 - **看不到路由器就重新确认**：会话因传输失败结束（路由器不可达）、熔断后被重置、多守护进程待机结束、有人从另一台设备登录官方后台（第 2 层让位，之后的读取静默 45 秒到 5 分钟）——后三种情况下烽燧有一段时间不访问路由器，期间可能换了路由器——或控制台保存了新的连接之后，下一次写操作前重新确认型号；路由器回了烽燧读不懂的内容不算（它就在那里）。
 - **换了路由器**：看到的型号与存下的识别结果不同时，调度器发出 `device:changed`，守护进程在下一个成功的读会话之后重新识别。轮询失败时也看它这次读到的型号（`device/information`，不多发请求）：换上的路由器按严格读法读不通时，第一次轮询就认出它，之后转为宽容读取。
 - **解除锁定跟着两种锁定走**：`unlock_rf_locks` 与 `auto_unlock_rf_locks` 归在 `bandLock` 名下，但只要锁频段和锁小区中任一项开着就放行，避免出现「能锁不能解」；两项都被拒绝时它才被拒绝（其中一项是用户关闭的，就按 `DEVICE_WRITE_DISABLED`）。
@@ -893,17 +901,16 @@ export type AlertCode =
   - `family`：连接保存的品牌（「设置 → 路由器」）：huawei 走 HiLink，其余走各自的驱动
   - `model`：闸门所依据的型号：本次运行看到的，否则是上次存下的；从未识别时为 null，不是纯文本时为 "?"
   - `confirmed`：本次运行已看到型号；之前写操作会先在自己的会话里读型号
-  - `writes`：`allowed` 为 H168-383 协议路径。`experimental` 为其他型号的逐项开关路径，其中也有真机验证过的写入，具体看 `features`。`unknown` 表示还没有识别结果。
+  - `writes`：型号层面的说法。`allowed` 为协议验证过的 H168-383，它上面没登记过的写入仍是实验性的。`experimental` 为其他型号，其中也有真机验证过的写入。每一项写入能不能用，两种型号都看 `features`。`unknown` 表示还没有识别结果。
   - `reads`：telemetry、neighbors、topology、settings、accessControl、sms 各一项：已验证型号为 verified；
   - `reads`：其他型号为它实际的应答：available、unavailable（回了 100002 / 100003 或读不懂的内容；code 为错误码，读不懂时为 null）或 unknown（还没读过）
   - `features`：每个写功能（登记表里的写入功能，按表的列序：smsWrite、bandLock、cellLock、reboot、reconnect、mobileData、
-  - `features`：securitySwitches、wifi、antenna、accessControl 与十项蜂窝设置）在这台路由器上的状态，见 2.11
+  - `features`：securitySwitches、wifi、antenna、accessControl、firewallMacFilter、十项蜂窝设置，以及 deviceNickname、dhcpReservation、ipFilter、domainFilter、portForward、sipAlg）在这台路由器上的状态，见 2.11
   - `writeReasons?`：每个写功能为什么是这个状态。只用来说明，闸门仍按 `features` 判断，它的取值没有变
-    - `open`：可以写（`verified` 或 `enabled`）；`disabled`：主人关掉了；`unknown`：还没识别出型号
-    - `not_open`：烽燧已经实现，但这个已验证型号上还没有核对过，尚未开放（`features` 里是 `not_implemented`）
+    - `open`：可以写（`verified` 或 `enabled`）；`disabled`：主人关掉了；`unknown`：还没识别到
     - `not_implemented`：烽燧没有为这台路由器做这项写入
-    - `unsupported`：路由器说没有这个接口或把它关着，或已登记的报告说不能用
-    - `insufficient`：识别时读到的不够判断（`features` 里是 `unsupported`）
+    - `unsupported`：路由器说没有这个接口（`100002`）或把它关着，或已登记的报告说不能用
+    - `insufficient`：识别时读到的不够判断，路由器拒绝读取（`100003`）也算（`features` 里是 `unsupported`）
   - `readAtIso?`：各读取分区最近一次读成功的时间。只在内存里，换路由器或重启后从空开始；缺某一项表示这段时间没有读到过
   - `lteBands`：实验性锁频可用的 LTE 频段（net-mode-list 通告的）；已验证型号或没有通告时为 null
 
@@ -936,11 +943,11 @@ export type AlertCode =
 | `reset_traffic` | `trafficReset` |
 | `send_ussd` | `ussd` |
 
-后十行是蜂窝设置（2.13）。H168-383 仅开放真机报告 [#3](https://github.com/cky008/cpe-dash/issues/3) 确认过的网络制式、搜网与选网、数据漫游和清零流量统计。
+后十行是蜂窝设置（2.13）。H168-383 上，网络制式、搜网与选网、数据漫游和清零流量统计由真机报告 [#3](https://github.com/cky008/cpe-dash/issues/3) 确认过；USSD 由同一份报告登记为不能用。
 
 ### 2.11 实验性写入：默认开启，逐项关闭
 
-H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 使用[通用写入](protocol.md)（附录 A.11，锁频只支持 LTE）。其他品牌使用对应驱动实现的写入，实际清单取自 [router-family.ts](../../src/router-family.ts)。未获真机确认的通用写入须满足对应探测条件。可用写入默认开启，可在「设置 → 设备」逐项关闭。已验证的写入也可关闭。v1.9.0 之前保存的同意记录不会让任何写入变成关闭。
+所有型号按功能判断写入权限，H168-383 也一样：没有登记过的写入是实验性写入，默认开启。华为 HiLink 使用[通用写入](protocol.md)（附录 A.11，锁频只支持 LTE）。其他品牌使用对应驱动实现的写入，实际清单取自 [router-family.ts](../../src/router-family.ts)。未获真机确认的通用写入须满足对应探测条件。可用写入默认开启，可在「设置 → 设备」逐项关闭。已验证的写入也可关闭，只有 H168-383 上已验证的没有开关。v1.9.0 之前保存的同意记录不会让任何写入变成关闭。
 
 每个写功能在 `schedulerStatus.device.features` 里有一个状态：
 
@@ -948,10 +955,10 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 | :--- | :--- | :--- |
 | `verified` | H168-383 已验证的写入，或这个品牌和型号已在 `VERIFIED_FEATURES` 登记的写入，例如 MC8512 的 `networkMode` 和 `dataLimit` | 放行 |
 | `enabled` | 烽燧为这台路由器实现了这项写入（HiLink 型号：识别时的探测也找到了它回读要读的接口，附录 A.11 的「能力判断」），没有被关闭。这是默认状态 | 放行，作为实验性写入发出 |
-| `disabled` | 同上，但用户为这个型号关闭了它（`verified` 的写入在未验证型号上也可以这样关闭） | 拒绝（`409 DEVICE_WRITE_DISABLED`） |
-| `unsupported` | 烽燧为这个品牌实现了它，但这台路由器没有它需要的接口，或者还没有这个型号的识别结果 | 拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY`） |
+| `disabled` | 同上，但用户为这个型号关闭了它（未验证型号上，`verified` 的写入也可以这样关闭） | 拒绝（`409 DEVICE_WRITE_DISABLED`） |
+| `unsupported` | 烽燧为这个品牌实现了它，但识别时没看到它需要的接口（没有、关着，或读到的不够判断） | 拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY`） |
 | `not_implemented` | 烽燧在这台路由器上没有这项写入的实现（资料里没有确切的做法） | 拒绝（`409 DEVICE_UNVERIFIED_READ_ONLY`） |
-| `unknown` | 还没有识别出型号 | 写操作先在自己的会话里读型号（2.10） |
+| `unknown` | 还没有识别出型号；或者型号已知，但还没有这个型号的识别记录（刚装好连上，或记录是另一个型号的）、记录里没问过这项写入要看的接口（旧版本存下的）、识别时设备列表是空的（只影响设备改名） | 写操作先在自己的会话里读型号（2.10）；读到型号后仍没有依据的，返回 `409 DEVICE_NOT_IDENTIFIED`，不写入。识别完成就更新。控制台写「还没识别到这项，识别完会自动更新」，没有开关 |
 
 - **关闭清单存在哪**：加密的 `settings.json` 的 `disabledWrites`，按「型号 + 功能」记录（`{ model, feature, disabledAtIso }`，最多 120 条，超出时丢最早的）。闸门只认当前型号的条目：换了路由器，另一个型号从「实现了的都开着」开始；换回原来的路由器，它上面关掉的仍然是关的。守护进程启动时一个型号都不知道（例如 `state.json` 丢了而 `settings.json` 还在）时清单原样保留，识别出型号后照常生效。旧版本的同意记录（`experimental`）读入时忽略，下一次保存时从文件里去掉；`cpe-dash doctor`、`backup`、`restore` 对新旧文件都照常工作。
 - **谁能改**：控制台会话（`/api/console/*`，令牌访问返回 `403 CONSOLE_ONLY`），以及主人允许测试这台路由器时的 AI 智能体（MCP `set_experimental_write`，见 4.3）。关闭、重新打开和被拒绝的尝试都写进审计日志（`settings.experimental`，如 `bandLock off for B535-232`）。
@@ -959,7 +966,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 | 方法与路径 | 请求体 | 响应 |
 | :--- | :--- | :--- |
 | `GET /api/console/experimental` | — | `ExperimentalWritesResponse` |
-| `POST /api/console/experimental` | `{ feature: WriteFeature; enabled: boolean }` | `ExperimentalWritesResponse`。`enabled: false` 关闭，`true` 重新打开，都立即生效，重复操作不报错。只有烽燧在这台路由器上实现了的写入有开关：状态是 `unsupported`、`not_implemented`、`unknown`，或者路由器是已验证型号时，两个方向都返回 `409 EXPERIMENTAL_UNAVAILABLE`（附 `state`）；`feature` 不认识或 `enabled` 不是布尔值时 `400 VALIDATION_ERROR` |
+| `POST /api/console/experimental` | `{ feature: WriteFeature; enabled: boolean }` | `ExperimentalWritesResponse`。`enabled: false` 关闭，`true` 重新打开，都立即生效，重复操作不报错。只有烽燧在这台路由器上实现了的写入有开关：状态是 `unsupported`、`not_implemented`、`unknown`，或者是 H168-383 上 `verified` 的写入时，两个方向都返回 `409 EXPERIMENTAL_UNAVAILABLE`（附 `state`）；`feature` 不认识或 `enabled` 不是布尔值时 `400 VALIDATION_ERROR` |
 
 类型定义以源码为准：[`ExperimentalWritesResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
@@ -975,8 +982,8 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 
 - 仍然只经调度器的 `control`，**绝不重试**；REST、MCP、Telegram、WAN 自愈（锁频回滚、自动重拨）与短信服务都走同一个闸门。HiLink 型号的实验性锁频 **只锁 LTE**，频段只能取 `lteBands`（`net-mode-list` 通告的），NR 频段、锁小区和其他频段在入队前就以 `400 VALIDATION_ERROR` 拒绝；实验性短信不收表情等基本多文种平面以外的字符（同样 `400`）。
 - **写后回读核对**：锁频、移动数据在同一会话里读回 `net/net-mode` 的 `LTEBand`、`dialup/mobile-dataswitch` 的 `dataswitch`；发短信看 `send-status`（列出了每个收件人才算一致，一个都没列出为「无法核对」）；标记已读、删除看前后的短信计数。重拨与重启在之后的轮询里核对：本次连接时长（`CurrentConnectTime`，需 WAN 已连接）或运行时长（`uptime`）从写入之后重新计起即为一致（计数为 0 不算，没有这个字段时也读成 0）；2 分钟后仍在继续累加为不一致；15 分钟内没有轮询能判断为「无法核对」。读回失败不会让已被路由器接受的写入算作失败。
-- **记录**：每次实验性写入（以及将来在 `VERIFIED_FEATURES` 里验证过的通用写入）记进加密的 `state.json`（最近 20 条；守护进程重启时，上一次运行留下的「等待轮询核对」改为「无法核对」）：操作名、功能、型号、写过的端点、路由器的错误码、回读结果与原因，**不含写入的取值**（频段、开关、号码、正文都不记）。它们出现在 `GET /api/console/experimental` 的 `writes` 与设备报告的「最近写入结果」（2.9 的 `writes`，去掉内部 id，同样经过第二道防线）里，方便用户反馈。`control:applied` 附 `check`，摘要末尾注明「实验性写入」与回读结果；审计记录同一摘要。
-- **不一致就告警**：`WRITE_READBACK_MISMATCH`（warning），消息只有操作名、型号与原因。
+- **记录**：任何型号上的每次实验性写入，以及自己回读过的已验证写入（包括 H168-383 的蜂窝设置）记进加密的 `state.json`（最近 20 条；守护进程重启时，上一次运行留下的「等待轮询核对」改为「无法核对」）：操作名、功能、型号、写过的端点、路由器的错误码、回读结果与原因，**不含写入的取值**（频段、开关、号码、正文都不记）。它们出现在 `GET /api/console/experimental` 的 `writes` 与设备报告的「最近写入结果」（2.9 的 `writes`，去掉内部 id，同样经过第二道防线）里，方便用户反馈。`control:applied` 附 `check`，摘要末尾注明「实验性写入」与回读结果；审计记录同一摘要。
+- **不一致就告警**：`WRITE_READBACK_MISMATCH`（warning），H168-383 上的写入也一样。消息只有操作名、型号与原因，不带写入的取值。
 - **实验性锁定的断网保护**适用于控制台、令牌、MCP 和 Telegram 等所有入口。`WanSelfHeal` 取 3 分钟和 `LOCK_ROLLBACK_AFTER_MIN` 中较长的作为观察期。设置为 0 只关闭普通回滚。连续在线 2 分钟后保留锁定。
   - 收到新读数时，如果路由器没有报告 WAN 状态或报告断网，默认使用[主机联网检查](../guide/zh/locking.md#lock-check)。任一目标响应就暂缓回退。到了观察期限且连续 3 轮所有目标都未响应，才尝试回退。关闭检查又没有 WAN 读数，或路由器完全失联，都不会据此写入。
   - 锁频段优先写回锁前读到的频段和本次改过的网络制式（`controls.auto_restore_applied`），原设置缺失时尝试解锁。如果只锁了小区，尝试只解除本次观察的小区锁（`controls.auto_cell_unlock_applied`），保留原频段和网络制式。同一观察期内同时改动频段和小区，可能需要解除全部锁定。成功的操作记为 `auto_unlock_rf_locks`，并发出 `LOCK_ROLLED_BACK`。
@@ -991,11 +998,11 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 
 ### 2.12 一键开始 AI 智能体测试与提醒（v1.8.1）
 
-未验证型号上，「设置 → 设备」的「复制提示词并开始测试」把测试要用的设置**一次**打开（[`src/agent-test.ts`](../../src/agent-test.ts) 的规则，[`src/agent-test-service.ts`](../../src/agent-test-service.ts) 执行）：控制台确认框列出要打开的全部内容，短信是框里一个默认勾选的选项，主人确认一次即打开并复制提示词。实验性写入本来就开着（2.11），测试只打开智能体还缺的：智能体的开关和令牌的权限。测试不打开、也不关闭任何一项写入：主人关掉的写入测试不会重新打开。
+路由器上有实验性写入时（H168-383 也一样），「设置 → 设备」的「复制提示词并开始测试」把测试要用的设置**一次**打开（[`src/agent-test.ts`](../../src/agent-test.ts) 的规则，[`src/agent-test-service.ts`](../../src/agent-test-service.ts) 执行）：控制台确认框列出要打开的全部内容，短信是框里一个默认勾选的选项，主人确认一次即打开并复制提示词。实验性写入本来就开着（2.11），测试只打开智能体还缺的：智能体的开关和令牌的权限。测试不打开、也不关闭任何一项写入：主人关掉的写入测试不会重新打开。
 
-- **打开什么**（`plan`）：控制台设置 `agentExperimental`（`MCP_ALLOW_EXPERIMENTAL`）与 `agentWrites`（`MCP_ALLOW_MUTATIONS`）还不是 `true` 的设成 `true`；以及主人选的一个令牌加上它缺的 `control`。只有已验证型号以外、测试覆盖的写入（能力登记表里标了 `agentTest` 的：智能体的工具在测试给的权限下能写的全部，SIM PIN 与访问控制除外，短信也在内）里至少有一项是 `enabled` 时才能开始（`plan.available`），否则 `409 AGENT_TEST_UNAVAILABLE`。`model` 随请求送回，必须是控制台显示的那个型号：测试不会为另一台路由器开始。
+- **打开什么**（`plan`）：控制台设置 `agentExperimental`（`MCP_ALLOW_EXPERIMENTAL`）与 `agentWrites`（`MCP_ALLOW_MUTATIONS`）还不是 `true` 的设成 `true`；以及主人选的一个令牌加上它缺的 `control`。要测设备改名、固定 IP、IP 过滤、域名过滤或外网名单时，再加 `agentAccessControl`（`MCP_ALLOW_ACCESS_CONTROL`）和令牌的 `access`。只有测试覆盖的写入（能力登记表里标了 `agentTest` 的：智能体的工具在测试给的权限下能写的全部，SIM PIN、Wi-Fi 名单与上网时段除外，短信也在内）里至少有一项是 `enabled` 时才能开始（`plan.available`），否则 `409 AGENT_TEST_UNAVAILABLE`。`model` 随请求送回，必须是控制台显示的那个型号：测试不会为另一台路由器开始。
 - **短信**（`plan.sms`，请求里 `sms: true` 才打开）：烽燧读短信（`SMS_ENABLED`）、路由器有短信、`smsWrite` 是 `enabled` 时可选（主人关闭了短信写入时不可选）。打开：`agentSms`（`MCP_SMS_ACCESS`）设成 `full`、`agentSmsSendPolicy`（`MCP_SMS_SEND_POLICY`）设成 `any`（「已知号码」只认主人存的联系人和路由器发过的号码，主人给智能体的测试号码多半不在其中；`agentSmsSendLimitPerHour` 不变，确认框写明它），令牌再加上缺的 `sms-read` / `sms-write`。提示词让智能体发一条测试短信给主人给的号码，主人回复后把回复标为已读，再删掉这两条。
-- **提示词**：控制台按这台路由器生成（[`web/src/core/agent-test-view.ts`](../../web/src/core/agent-test-view.ts)，文字在 `web/src/i18n/settings.ts`）：品牌、型号、固件，只列它有的读取分区对应的读工具和它开着的写入，每项写入一行做法；会断网、改不回去或发到网络上的写入（`AGENT_TEST_ASK_FIRST`）等主人同意；SIM PIN 与访问控制写明不测；主人关掉的写入写明跳过。华为路由器上有 `probe_router_endpoints` 一步，其他品牌改为核对设备报告。报告要一张逐项结果表，功能名与 `VERIFIED_FEATURES` 相同。提示词点名的工具在 `AGENT_TEST_READ_TOOLS`、`AGENT_TEST_WRITE_TOOLS` 里，`test/agent-test.test.ts` 核对它们与操作登记一致，`test/web-agent-test.test.ts` 给每个品牌和写法生成一份提示词来检查。
+- **提示词**：控制台按这台路由器生成（[`web/src/core/agent-test-view.ts`](../../web/src/core/agent-test-view.ts)，文字在 `web/src/i18n/settings.ts`）：品牌、型号、固件，只列它有的读取分区对应的读工具和它开着的写入，每项写入一行做法；H168-383 上已验证的写入不进提示词、工具清单和结果表；会断网、改不回去或发到网络上的写入（`AGENT_TEST_ASK_FIRST`）等主人同意；SIM PIN、Wi-Fi 名单与上网时段写明不测；主人关掉的写入写明跳过。华为路由器上有 `probe_router_endpoints` 一步，其他品牌改为核对设备报告。报告要一张逐项结果表，功能名与 `VERIFIED_FEATURES` 相同。提示词点名的工具在 `AGENT_TEST_READ_TOOLS`、`AGENT_TEST_WRITE_TOOLS` 里，`test/agent-test.test.ts` 核对它们与操作登记一致，`test/web-agent-test.test.ts` 给每个品牌和写法生成一份提示词来检查。
 - **哪个令牌**：守护进程记下本次运行里每个令牌最后一次调用 `/mcp` 的时间（只在内存里）。最近调用过的令牌就是智能体的：它缺测试要的权限时控制台默认选它；没人调用过时，只有一个令牌缺权限就默认选它，有多个就不替主人猜（`suggestedTokenId: null`）。智能体的令牌什么都不缺，或所有令牌都不缺，就不需要选（`tokenNeeded: false`）。`plan.tokens[].missing` 按含短信的整套测试列出缺的权限，开始时只加这次需要的（不测短信就只加 `control`）。
 - **记录**：加密的 `settings.json` 的 `agentTest`：开始时间、是否包含短信（`sms`）、改过的每个设置和它之前在控制台的值（`null` 表示跟随 `.env`）、每个令牌加了哪些权限、最后一次测试调用、提醒时间与提醒的告警 ID、主人看过提醒的时间。再次开始只补上还没打开的（同一个令牌的权限合并），并重新开始计时。旧版本存下的记录还带有它当时打开的写入（`features`），读入时忽略。
 - **结束**（`end`）：只恢复测试打开、并且**还保持测试留下的样子**的：设置还是测试设的值才改回之前的值，令牌只收回测试加的、现在还在的权限；然后删除记录。实验性写入保持原样：开着的还开着，主人关掉的还关着。测试打开的东西都被主人改回去之后，下一次检查自动删除记录（审计 `ended: nothing it turned on is still on`，渠道 `system`）。有写入没通过时，控制台和提示词建议主人把那一项关掉。
@@ -1053,7 +1060,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 
 带 `cellular` 的应答是写入之后另开一个读会话读到的设置（那次读没进去时为 `null`，不代表写入失败）。`networkMode` 和 `operator` 是要求写成的值，`readback` 说明写入的会话里读回的结果：只有 `match` 表示已经改好，`mismatch` 和 `unknown` 不要自动重发，过一会儿再读。
 
-- **断网 3 分钟的回退**：`network-mode`、`operator`（手动）、`sim-slot`、`apn` 这四项会意外断网。写入的会话里先读原值，写入后 `WanSelfHeal` 看守 3 分钟（不管从哪个入口发起、自愈开没开、路由器验没验证过）：WAN 一直没恢复，就在一个控制会话里把这一项改回原值（`control:applied` 的 `action` 是 `auto_restore_network_mode` / `auto_restore_operator` / `auto_restore_sim_slot` / `auto_restore_apn`），告警 `SETTING_ROLLED_BACK`（路由器收下了改回的请求，但回读没有显示原值时，告警写「还没核对到」，`selfHeal.settings.ended` 里带 `unconfirmed: true`）；WAN 连续在线 2 分钟则保留更改。会话里读到 WAN 已恢复、移动数据被关掉或飞行模式开着时不写。没读到原值时不回退，告警 `SETTING_NOT_ROLLED_BACK`。同一项在看守期内再改一次，改回的仍是第一次更改之前的值。网络制式本来就是要设的那个时，这次写入不开看守，之前的看守照旧。看守记录在 `state.json`，守护进程重启后接着算。接入点改回的是路由器里原来那条配置的编号（或模组原来的 PDP 上下文），从不保存账号密码。
+- **断网 3 分钟的回退**：`network-mode`、`operator`（手动）、`sim-slot`、`apn` 这四项会意外断网。写入的会话里先读原值，写入后 `WanSelfHeal` 看守 3 分钟（不管从哪个入口发起、自愈开没开、路由器验没验证过）：WAN 一直没恢复，就在一个控制会话里把这一项改回原值（`control:applied` 的 `action` 是 `auto_restore_network_mode` / `auto_restore_operator` / `auto_restore_sim_slot` / `auto_restore_apn`），告警 `SETTING_ROLLED_BACK`（路由器收下了改回的请求，但回读没有显示原值时，告警写「还没核对到」，`selfHeal.settings.ended` 里带 `unconfirmed: true`）；WAN 连续在线 2 分钟则保留更改。会话里读到 WAN 已恢复、移动数据被关掉或飞行模式开着时不写。没读到原值时不回退，告警 `SETTING_NOT_ROLLED_BACK`。同一项在看守期内再改一次，改回的仍是第一次更改之前的值。重选已经在用的制式、运营商或卡槽，不开新的观察，也不延长已有的。看守记录在 `state.json`，守护进程重启后接着算。接入点改回的是路由器里原来那条配置的编号（或模组原来的 PDP 上下文），从不保存账号密码。
 - **飞行模式和关闭移动数据一样，是有意断网**：不回退，也不触发上面的回退。
 - **PIN**：`enter` 输入 PIN，`lock` / `unlock` 开关「开机要 PIN」。每次只发一次；写入的会话里先读剩余次数，路由器没有报告、只剩一次或已经没有时，烽燧不发，`400 VALIDATION_ERROR`，消息说明原因。卡不接受时应答是 `200`、`accepted: false` 和新的 `attemptsLeft`，烽燧不重试。烽燧不输入 PUK，不修改 PIN。
 - **令牌和智能体的 USSD 限制**（`src/ussd-agent-guard.ts`，审计 actor 为 `token` 或 `mcp` 时；控制台和 Telegram 不受限）：代码和回复里不能有 7 位以上连续数字；`MCP_USSD_CODES` 为空时，开始会话的代码不能以 `**`、`*#`、`##`、`#` 开头（3GPP TS 22.030 的补充业务，比如呼叫转移），设了时只能是列出的代码；代码和回复合计每小时最多 `MCP_USSD_LIMIT_PER_HOUR` 次（默认 5，滑动一小时，只在内存里，重启清零），`cancel` 不算。都在开会话之前拒绝，返回 `400 VALIDATION_ERROR`，被拒的不占额度。
@@ -1110,7 +1117,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
   - `action`：| "set_security_switches" | "set_wifi7_mlo" | "set_antenna_mode" | "set_mobile_data"
   - `action`：| "auto_unlock_rf_locks" | "auto_reconnect_cellular"（WAN 自愈；只在同一会话内确认 WAN 仍断开、移动数据开启并真正写入时广播）
   - `lockState`：仅 lock_band / lock_cell / unlock_rf_locks / auto_unlock_rf_locks 携带
-  - `check`：未验证型号上的通用写入（阶段 3，见 2.11）：写过的端点与回读结果。已验证型号上的蜂窝设置写入，只在回读不一致或没读到时才带；不一致时另发 `WRITE_READBACK_MISMATCH`，这些不进「最近写入结果」
+  - `check`：任何型号上的实验性写入（见 2.11）：写过的端点与回读结果。H168-383 上已登记的蜂窝设置写入，只在回读不一致或没读到时才带；不一致时另发 `WRITE_READBACK_MISMATCH`。带回读的也记进「最近写入结果」
   - `summaryZh` / `summaryEn`：路由器收下请求时的说法，如「已提交网络制式：…」。它不表示已经生效
 - **`AvoidanceBroadcastPayload`**
   - `active`：true = 正在礼貌挂起让位真人会话；false = 未避让或已恢复
@@ -1184,7 +1191,7 @@ H168-383 以外的路由器按型号和功能判断写入权限。华为 HiLink 
 - **兼容性测试类（3 项，v1.8.0）**：`get_device_report`（只读，任何令牌，始终列出）、`probe_router_endpoints`（只读）、`set_experimental_write`（改的是烽燧自己的开关，不写路由器；强制 `confirm: true`）。后两项只在主人允许智能体测试这台路由器时列出（「设置 → 设备」的开关，或 `MCP_ALLOW_EXPERIMENTAL=true`；控制台里改过的以控制台为准），按名字调用返回 `EXPERIMENTAL_NOT_ALLOWED`。
   - `get_device_report`：返回 `{ ok, report, agentsMayTestExperimental, agentsMayProbeEndpoints }`，`report` 与 `GET /api/console/device-report` 相同（脱敏，只含结构）。
   - `probe_router_endpoints({ paths })`：`paths` 为 1–12 个 `/api/` 加 2–4 段（字母、数字、`-`、`_`）的路径，最长 96 个字符，重复的只读一次，其他返回 `VALIDATION_ERROR`。每次调用在一个低优先级读会话里逐个 `GET`（单个超时 5 s），经 `EphemeralCpeSession.peek()`：应答不能替换会话 Cookie（以免登出漏掉这个会话、占住管理员会话），错误码不计入设备报告的错误码统计。直接拒绝、不发出的路径（`refused`）：`user`、`webserver`、`stk`、`ussd`、`filemanager` 开头的（`session`），`/api/net/plmn-list`（搜网会断网几分钟）、`/api/online-update/check-new-version`、`/api/device/compressed-logs`（不分大小写），最后一个词是 `update` 的，以及任一段（按 `-`、`_` 与驼峰拆词）含有动作词（`reboot`、`reset`、`send`、`delete`、`set`、`scan`、`control`、`start`、`stop`、`run`、`exec` 等，见 [`src/endpoint-discovery.ts`](../../src/endpoint-discovery.ts)）的（`acts`）；全部被拒时不开会话。返回 `{ ok, endpoints: DiscoveredEndpoint[], note }`，每项为 `{ path, known, state, code, format, fields, truncated, refused? }`：`known` 表示烽燧的协议模块已在使用；`state` 与设备报告相同（`supported` / `unsupported` = `100002` / `restricted` = `100003` / `unknown`）或 `refused`；`fields` 只有标签路径、值的形状与出现次数，**不含任何值**。两次调用至少隔 10 s（`PROBE_TOO_SOON`，附 `retryAfterSec`），同一时间只跑一个；调度器跳过会话（真人在线、熔断）时返回 `PROBE_SKIPPED`（附 `schedulerStatus`，以及值相同的旧名 `sessionStatus`）。需要令牌有 `control` 权限（每次调用都占用路由器唯一的管理员会话），只读令牌返回 `TOKEN_NOT_PERMITTED`。每次调用记一条审计 `router.probe`（`detail` 列出路径，被拒的标 `(refused)`）。
-  - `set_experimental_write({ feature, enabled, confirm })`：在有逐项写入开关的型号上列出。`enabled: false` 关闭一项可用写入，之后任何入口都被 `DEVICE_WRITE_DISABLED` 拒绝；`enabled: true` 重新打开，但只能打开智能体关掉的写入：主人在控制台关掉的返回 `EXPERIMENTAL_OWNER_SWITCH`，要主人在控制台重新打开（主人关掉智能体已关的写入，这项就算主人的；之前保存的条目都算主人的）。`feature` 的候选项来自 `FAMILY_WRITE_FEATURES`，包括 `networkMode`、`dataLimit` 等蜂窝设置。可用项见 `get_device_report` 中的 `access.features`。规则同 `POST /api/console/experimental`（只有烽燧在这台路由器上实现了的写入有开关），另需 `MCP_ALLOW_MUTATIONS`、令牌的 `control` 权限与 `confirm: true`；审计记为 `settings.experimental`。返回 `{ ok, change, features }`，`features` 是每个写功能现在的状态。错误：`EXPERIMENTAL_UNAVAILABLE`（已验证或尚未识别的型号；这项写入在这台路由器上没有开关，附 `state`）、`EXPERIMENTAL_OWNER_SWITCH`、`VALIDATION_ERROR`。工具名沿用 v1.8.0 的名字，含义从「打开」变成了「关闭或恢复」（默认是开的）。
+  - `set_experimental_write({ feature, enabled, confirm })`：在有逐项写入开关的路由器上列出，H168-383 有实验性写入时也列出。`enabled: false` 关闭一项可用写入，之后任何入口都被 `DEVICE_WRITE_DISABLED` 拒绝；`enabled: true` 重新打开，但只能打开智能体关掉的写入：主人在控制台关掉的返回 `EXPERIMENTAL_OWNER_SWITCH`，要主人在控制台重新打开（主人关掉智能体已关的写入，这项就算主人的；之前保存的条目都算主人的）。`feature` 的候选项来自 `FAMILY_WRITE_FEATURES`，包括 `networkMode`、`dataLimit` 等蜂窝设置。可用项见 `get_device_report` 中的 `access.features`。规则同 `POST /api/console/experimental`（只有烽燧在这台路由器上实现了的写入有开关），另需 `MCP_ALLOW_MUTATIONS`、令牌的 `control` 权限与 `confirm: true`；审计记为 `settings.experimental`。返回 `{ ok, change, features }`，`features` 是每个写功能现在的状态。错误：`EXPERIMENTAL_UNAVAILABLE`（型号尚未识别，或这项写入在这台路由器上没有开关，附 `state`；H168-383 上已验证的功能没有开关）、`EXPERIMENTAL_OWNER_SWITCH`、`VALIDATION_ERROR`。工具名沿用 v1.8.0 的名字，含义从「打开」变成了「关闭或恢复」（默认是开的）。
   - 实验性锁频段或锁小区后的断网保护适用于所有入口，见 2.11。
 - **只读资源 URI（3 项 + 短信 1 项，`mimeType: "application/json"`）**：`fengsui://telemetry/latest`（`GlobalTelemetrySnapshot | null`）、`fengsui://session/status`（`SchedulerStatusSnapshot`）、`fengsui://locks/state`（`PersistedLockState`），以及 `MCP_SMS_ACCESS` 不为 `none` 时的 `fengsui://sms/status`（`SmsStatusSnapshot`）。
 
@@ -1213,9 +1220,9 @@ export interface McpToolErrorPayload {
     | "CELL_NOT_OBSERVED"        // lock_cell 的目标不是已观测到的小区
     | "PEER_DAEMON_ACTIVE"       // 另一台主机上的「烽燧」守护进程正在管理这台 CPE（附 peerAddress）
     | "CPE_NOT_CONFIGURED"       // 还没在控制台连上路由器，不会尝试登录（与 REST 同一个错误码；之前误报为 CPE_EXECUTION_ERROR）
-    | "DEVICE_UNVERIFIED_READ_ONLY" // 路由器是未验证的型号，烽燧在它上面没有这项写入的实现（或路由器不具备条件）：写路由器的工具被拒，没有发出任何请求（附 model、feature、messageZh）
+    | "DEVICE_UNVERIFIED_READ_ONLY" // 烽燧在这台路由器上没有这项写入的实现，或路由器不具备条件：写路由器的工具被拒，没有发出任何请求（附 model、feature、messageZh）
     | "DEVICE_WRITE_DISABLED"    // 这项写入在这台路由器上被主人关闭了（「设置 → 设备」）：同样没有发出任何请求（附 model、feature、messageZh）
-    | "DEVICE_NOT_IDENTIFIED"    // 写工具在自己的会话里没读到路由器型号，没有写入（附 messageZh）
+    | "DEVICE_NOT_IDENTIFIED"    // 还没识别完（型号，或这项写入要看的接口），没有写入（附 messageZh）
     | "CONNECTION_CHANGED"       // 写工具排队期间，路由器连接换成了另一台路由器（另一个地址或品牌）：两台都不发（附 messageZh）
     | "ROUTER_PAUSED"            // 连接路由器已暂停：写工具在任何会话之前被拒（附 pause、messageZh）；读工具照常回缓存
     | "SMS_SEND_FAILED"          // send_sms：CPE 报告发送失败（附 result 与 resolvedPhones，额度不退还）
@@ -1224,7 +1231,7 @@ export interface McpToolErrorPayload {
     | "QUEUE_FULL"               // 调度队列已满或守护进程正在停机而这个请求还没开始，可稍后重试（附 retrySafe: true）
     | "WRITE_OUTCOME_UNKNOWN"    // 写工具已经进了会话时守护进程停机：可能已经生效，不要直接重试（附 retrySafe: false）
     | "EXPERIMENTAL_NOT_ALLOWED" // 主人没有允许智能体测试这台路由器（probe_router_endpoints、set_experimental_write）
-    | "EXPERIMENTAL_UNAVAILABLE" // set_experimental_write：已验证或尚未识别的型号，或这项写入在这台路由器上没有开关（附 state）
+    | "EXPERIMENTAL_UNAVAILABLE" // set_experimental_write：型号尚未识别，或这项写入在这台路由器上没有开关（附 state）
     | "EXPERIMENTAL_OWNER_SWITCH" // set_experimental_write：主人在控制台关掉的写入，智能体不能重新打开
     | "PROBE_TOO_SOON"           // probe_router_endpoints：离上次调用不到 10 s 或上一次还在进行（附 retryAfterSec）
     | "PROBE_SKIPPED"            // probe_router_endpoints：调度器没有开会话（真人在线、熔断等），什么都没读（附 schedulerStatus，以及旧名 sessionStatus）
@@ -1235,7 +1242,7 @@ export interface McpToolErrorPayload {
 }
 ```
 
-**逐项控制写入的型号（见 2.10、2.11）**：`tools/list` 只列出闸门放行的写路由器的工具：这个工具需要的写功能在这台路由器上都开着（烽燧实现了、具备条件且未被关闭）。核心的锁频锁站、开关、重拨、重启，访问控制的写工具，短信的 `send_sms`、`mark_sms_read`、`delete_sms` 都按这条规则；`unlock_rf_locks` 在锁频段或锁小区任一项开着时列出。列出的工具以通用形式出现：说明以 `EXPERIMENTAL on this router (<型号>, …)`（用户验证过的为 `VERIFIED BY USERS …`）开头，`inputSchema` 一律要求 `confirm: true`；其他华为 HiLink 型号的 `lock_band` 只收 LTE 频段（去掉 `nrBands`，说明里列出路由器通告的频段）。`upsert_contact` 只改烽燧自己的通讯录，照常列出。按名字强行调用没列出的写工具，在确认与参数检查之前就返回 `DEVICE_UNVERIFIED_READ_ONLY`（没有实现）或 `DEVICE_WRITE_DISABLED`（被关闭），附 `model` 与对应的 `feature`，调度器也会再拒绝一次（例如型号是在这次写操作自己的会话里才读到的）。`initialize` / `server/discover` 的 `instructions` 会按功能区分真机已验证和仍需确认的写入，只列出开着的写入（每次只发一次、写后回读，主人可以逐项关闭），并提醒只在用户明确要求时传 `confirm: true`；一项都没开着时说明没有工具能改动它。读工具按路由器实际提供的读取项筛选：`list_neighbor_cells`（neighbors）、`list_terminal_topology`（topology）、`get_router_settings`（settings）、`get_access_control`（accessControl）与全部短信工具及 `fengsui://sms/status`（sms）在 `device.reads` 为 `unavailable` 时不列出，还没读过时照常列出；不列出的读工具按名字调用时照常执行（相当于主动刷新），确认与 `inputSchema` 检查同样适用。列表只在路由器型号、它提供的读取项或开着的实验性写入变化时改变（`tools/list` 的 `ttlMs` 不变），每次调用都会在服务端重新检查。H168-383 仍使用已验证的协议路径，`get_device_report` 始终列出（[`test/mcp-gate.test.ts`](../../test/mcp-gate.test.ts)）。
+**写工具按每个写操作的闸门列出，所有型号一样（见 2.10、2.11）**：`tools/list` 只列出闸门放行的写路由器的工具：这个工具需要的写功能在这台路由器上都开着（烽燧实现了、具备条件且未被关闭）。型号已知、还没识别到条件的写工具在识别完成前不列出。核心的锁频锁站、开关、重拨、重启，访问控制的写工具，短信的 `send_sms`、`mark_sms_read`、`delete_sms` 都按这条规则；`unlock_rf_locks` 在锁频段或锁小区任一项开着时列出。实验性的工具，以及 H168-383 以外型号上的写工具，以通用形式出现：说明以 `EXPERIMENTAL on this router (<型号>, …)`（用户验证过的为 `VERIFIED BY USERS …`）开头，`inputSchema` 一律要求 `confirm: true`；其他华为 HiLink 型号的 `lock_band` 只收 LTE 频段（去掉 `nrBands`，说明里列出路由器通告的频段）。`upsert_contact` 只改烽燧自己的通讯录，照常列出。按名字强行调用没列出的写工具，在确认与参数检查之前就返回 `DEVICE_UNVERIFIED_READ_ONLY`（没有实现或不具备条件）、`DEVICE_WRITE_DISABLED`（被关闭）或 `DEVICE_NOT_IDENTIFIED`（型号已知，但还没识别到这项写入的条件），前两种附 `model` 与对应的 `feature`，调度器也会再拒绝一次（例如型号是在这次写操作自己的会话里才读到的）。`initialize` / `server/discover` 的 `instructions` 会按功能区分真机已验证和仍需确认的写入，只列出开着的写入（每次只发一次、写后回读，主人可以逐项关闭），并提醒只在用户明确要求时传 `confirm: true`；一项都没开着时说明没有工具能改动它。读工具按路由器实际提供的读取项筛选：`list_neighbor_cells`（neighbors）、`list_terminal_topology`（topology）、`get_router_settings`（settings）、`get_access_control`（accessControl）与全部短信工具及 `fengsui://sms/status`（sms）在 `device.reads` 为 `unavailable` 时不列出，还没读过时照常列出；不列出的读工具按名字调用时照常执行（相当于主动刷新），确认与 `inputSchema` 检查同样适用。列表只在路由器型号、它提供的读取项或开着的实验性写入变化时改变（`tools/list` 的 `ttlMs` 不变），每次调用都会在服务端重新检查。H168-383 上已验证的写入仍用已验证的协议路径，说明不变，`get_device_report` 始终列出（[`test/mcp-gate.test.ts`](../../test/mcp-gate.test.ts)）。
 
 
 ### 4.4 短信工具（`MCP_SMS_ACCESS` 分级 + 提示词注入防护）
@@ -1288,7 +1295,7 @@ export interface McpToolErrorPayload {
 
 ### 4.6 蜂窝设置工具（v1.9.0，[`src/mcp-cellular-tools.ts`](../../src/mcp-cellular-tools.ts)）
 
-一个读工具加十一个写工具，参数、校验与结果同 2.13 的 REST 路由（同一个 `CpeControlService`）。写工具都强制 `confirm: true`，受 `MCP_ALLOW_MUTATIONS` 与令牌的 `control` 权限约束；每个工具只在烽燧给这台路由器实现了它的那项功能时列出（H168-383 上只列出登记进 `VERIFIED_FEATURES` 的几项，其余按名字调用被闸门拒绝），未验证型号上还要这项功能没被关闭。
+一个读工具加十一个写工具，参数、校验与结果同 2.13 的 REST 路由（同一个 `CpeControlService`）。写工具都强制 `confirm: true`，受 `MCP_ALLOW_MUTATIONS` 与令牌的 `control` 权限约束；每个工具只在烽燧给这台路由器实现了它的那项功能时列出，还要这项功能没被关闭。H168-383 用同一条规则。
 
 | 工具 | 参数 | 功能（2.10） |
 | :--- | :--- | :--- |

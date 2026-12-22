@@ -5,8 +5,8 @@ import { type AuditActor, type AuditOutcome, currentActor } from "./audit-log.ts
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN_UNCONFIRMED_CODE, LoginMethodError, ReentrantCpeSessionError, hashCredentialsFingerprint } from "./session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
 import { DeviceAccess, type DeviceAccessSnapshot, type WriteCheck, type WriteResultRecord, modelLabel, newWriteCheck } from "./device-access.ts";
-import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, hardwareSeenIn, isRouterErrorCode, isDeviceProbeResult } from "./device-profile.ts";
-import { type DeviceFeature, CELLULAR_WRITE_FEATURES, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
+import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, hardwareSeenIn, isRouterErrorCode, isDeviceProbeResult, withNicknameRow } from "./device-profile.ts";
+import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
@@ -597,6 +597,7 @@ export class MutexSessionScheduler extends EventEmitter {
   readonly #sessionContext: RouterSessionContext = {
     device: this.device,
     noteRouterModel: (model, softwareVersion, identifier, partial) => this.noteRouterModel(model, softwareVersion, identifier, partial),
+    noteNicknameRow: () => this.#noteNicknameRow(),
     accessObservation: () => this.accessObservation,
     observedModem: () => this.#lastModem,
     readSection: (section, read) => this.readSection(section, read),
@@ -613,7 +614,8 @@ export class MutexSessionScheduler extends EventEmitter {
     this.#connection.rememberLogin({ loginScheme: loaded.knownLoginScheme ?? storedLoginScheme(loaded.deviceProbe), eccSigned: loaded.eccSigned === true });
     // Only a likely model until this run sees the router report it (see `DeviceAccess`)
     this.device.remember(loaded.deviceProbe?.identity.model, loaded.deviceProbe?.identity.softwareVersion);
-    this.device.noteProbe(loaded.deviceProbe);
+    // An earlier version may not have asked for everything a write goes by now: that counts as not known yet
+    this.device.noteProbe(loaded.deviceProbe, true);
     if (!loaded.latestTelemetry?.device.sensitiveRedacted) this.#lastModem = loaded.latestTelemetry?.device.imei ?? "";
     this.device.restoreReads(loaded.deviceReads);
     // A redial or reboot an earlier run left pending: its polls are gone, so nothing can decide it now
@@ -860,6 +862,25 @@ export class MutexSessionScheduler extends EventEmitter {
     if (reads) this.stateStore.update({ deviceReads: reads });
   }
 
+  /**
+   * The router was identified while its device list was still empty (both started after a power cut),
+   * and a later read of the list has a record to name: that completes the identification on record,
+   * with no request of its own. Only for the build identified, seen by this run; it never closes a write.
+   */
+  #noteNicknameRow(): void {
+    const { deviceProbe } = this.stateStore.getState();
+    const { current, confirmed } = this.device;
+    if (!deviceProbe || !confirmed || current?.model !== deviceProbe.identity.model) return;
+    // Some models leave the version out of what a poll reads: only a different one counts
+    const { softwareVersion } = deviceProbe.identity;
+    if (softwareVersion && current.softwareVersion && current.softwareVersion !== softwareVersion) return;
+    const shown = withNicknameRow(deviceProbe);
+    if (!shown) return;
+    this.stateStore.update({ deviceProbe: shown });
+    this.device.noteShown("deviceNickname");
+    void this.stateStore.flushAsync().catch(() => undefined);
+  }
+
   /** A read of this run saw the router report its model (the 5 s poll reads `device/information`). */
   noteRouterModel(model: string | null, softwareVersion: string | null, identifier?: string, partial = false): void {
     // Successful telemetry explicitly passes an empty string on hardware
@@ -908,7 +929,8 @@ export class MutexSessionScheduler extends EventEmitter {
    * Read one section inside a session. On a router identified as a model nobody verified, a section
    * it answers without (`100002` / `100003`, or an answer FengSui's parser refuses) resolves to `null`
    * and is recorded as not on this model, instead of failing the session; transport failures still
-   * fail it. A verified or not yet identified router reads exactly as before.
+   * fail it. A verified or not yet identified router reads exactly as before: the panels nobody
+   * verified on it are read on their own (`readLanSettings`), never through here.
    */
   async readSection<T>(section: ReadSection, read: () => Promise<T>): Promise<T | null> {
     // A brand with no verified model: what it answers without is noted, not failed on
@@ -922,7 +944,7 @@ export class MutexSessionScheduler extends EventEmitter {
       this.noteRead(section, { available: false, code });
       return null;
     }
-    // Kept only for a model nobody verified (or, before any identification, for the one identified next)
+    // Kept only for a section the model's verification does not cover (or, before any identification, for the one identified next)
     this.noteRead(section, { available: true });
     return value;
   }
@@ -936,8 +958,10 @@ export class MutexSessionScheduler extends EventEmitter {
 
   /**
    * Refuse a write the gate does not let through (before any session, in the queue, and in the
-   * write's session): on a model nobody verified, one FengSui has no implementation of for the
-   * router, and one its owner turned off.
+   * write's session): one FengSui has no implementation of for the router, one the router lacks what
+   * it needs for, and one its owner turned off. Where this run knows the model but not yet whether the
+   * router has what the write needs (an identification stored before an upgrade), nothing is written
+   * until the router is identified again.
    */
   #assertWritable(action: ControlAction): void {
     const current = this.device.current;
@@ -945,6 +969,7 @@ export class MutexSessionScheduler extends EventEmitter {
     const access = this.device.actionAccess(action);
     if (access === "disabled") throw new DeviceWriteDisabledError(modelLabel(current.model), CONTROL_FEATURES[action]);
     if (access === "unavailable") throw new DeviceReadOnlyError(modelLabel(current.model), CONTROL_FEATURES[action]);
+    if (access === "unknown" && this.device.confirmed) throw new DeviceNotIdentifiedError();
   }
 
   /** A write while this run has not seen the router's model: read it in the write's own session first. */
@@ -1361,9 +1386,20 @@ export class MutexSessionScheduler extends EventEmitter {
           // A brand with no verified model writes experimentally on every model (no LTE band list to go by)
           const verified = connection.driver.hasVerifiedModel;
           const related = new Set<WriteFeature>();
+          const verify = () => {
+            const device = this.device.current;
+            if (!device || !this.device.confirmed) throw new DeviceNotIdentifiedError();
+            this.#assertWritable(gateAction);
+            for (const other of related) {
+              const access = this.device.writeAccess(other);
+              if (access === "disabled") throw new DeviceWriteDisabledError(modelLabel(device.model), other);
+              if (access === "unknown") throw new DeviceNotIdentifiedError();
+              if (access !== "allowed" && access !== "experimental") throw new DeviceReadOnlyError(modelLabel(device.model), other);
+            }
+          };
           const write: WriteContext = {
-            generic: verified ? this.device.generic : true, lteBands: verified ? this.device.experimentalLteBands : null,
-            check: newWriteCheck(), requireFeature: feature => related.add(feature),
+            generic: verified ? this.device.writesGeneric(gateAction) : true, lteBands: verified ? this.device.experimentalLteBands : null,
+            check: newWriteCheck(), requireFeature: feature => related.add(feature), verify,
             recheck: () => {
               try { verify(); }
               catch (error) {
@@ -1374,16 +1410,6 @@ export class MutexSessionScheduler extends EventEmitter {
           };
           gate.write = write;
           if (!write.generic) return await fn(session, write);
-          const verify = () => {
-            const device = this.device.current;
-            if (!device || !this.device.confirmed) throw new DeviceNotIdentifiedError();
-            this.#assertWritable(gateAction);
-            for (const other of related) {
-              const access = this.device.writeAccess(other);
-              if (access === "disabled") throw new DeviceWriteDisabledError(modelLabel(device.model), other);
-              if (access !== "allowed" && access !== "experimental") throw new DeviceReadOnlyError(modelLabel(device.model), other);
-            }
-          };
           return await session.guardWrite(write, verify, () => fn(session, write));
         },
         { retriesOnOccupied: 0, ...(CONTROL_HOLD_MS[actionName] === undefined ? {} : { maxHoldMs: CONTROL_HOLD_MS[actionName] }) }
@@ -1435,18 +1461,18 @@ export class MutexSessionScheduler extends EventEmitter {
         this.#setMode("idle");
         this.#lastError = null;
 
-        // A generic write that wrote something: recorded, its read-back said, a mismatch alerted
-        const generic = gate.write?.generic === true && gate.write.check.endpoints.length > 0 ? gate.write : null;
-        const record = generic ? this.#recordGenericWrite(actionName, feature, generic.check, "applied", null) : null;
+        // A write that reads itself back and sent something: recorded, its read-back said, a mismatch alerted.
+        // Every experimental write does, on any model, and so do the H168-383's verified cellular settings;
+        // its other verified writes leave the check empty
+        const checked = gate.write && gate.write.check.endpoints.length > 0 ? gate.write : null;
+        const record = checked ? this.#recordGenericWrite(actionName, feature, checked.check, "applied", null) : null;
 
         const resolvedSummary = typeof summary === "function" ? summary(outcome.value) : summary;
         if (resolvedSummary === null) return outcome.value;
-        // A verified router's cellular write reads itself back too, and its summary says how that went; it is
-        // not filed as a generic write (the device report lists only those)
-        const checked = record === null && gate.write && gate.write.check.endpoints.length > 0 && isCellularWrite(feature) ? gate.write.check : null;
-        const doubtful = checked && (checked.readback === "mismatch" || checked.readback === "unknown") ? checked : null;
-        const said = doubtful ?? (checked?.readback === "match" ? checked : null);
-        const suffix = record ? readbackSuffix(record, this.device.actionAccess(actionName) !== "allowed") : said ? readbackSuffix(said, false) : { zh: "", en: "" };
+        const doubtful = record !== null && (record.readback === "mismatch" || record.readback === "unknown");
+        // A verified write says only what was read back; that a write leaves nothing to read is news for an experimental one
+        const said = record !== null && (checked?.generic === true || doubtful || record.readback === "match");
+        const suffix = record && said ? readbackSuffix(record, this.device.actionAccess(actionName) !== "allowed") : { zh: "", en: "" };
         const appliedEvent: ControlAppliedEvent = {
           action: actionName,
           tsIso: resolvedSummary?.lockState?.updatedAtIso ?? new Date().toISOString(),
@@ -1455,19 +1481,16 @@ export class MutexSessionScheduler extends EventEmitter {
           lockState: resolvedSummary?.lockState,
           ...(resolvedSummary?.widensOnly ? { widensOnly: true as const } : {}),
           ...(resolvedSummary?.wanIntent ? { wanIntent: resolvedSummary.wanIntent } : {}),
-          ...(generic ? { check: { ...generic.check, endpoints: [...generic.check.endpoints] } } : doubtful ? { check: { ...doubtful, endpoints: [...doubtful.endpoints] } } : {}),
+          ...(checked && (checked.generic || doubtful) ? { check: { ...checked.check, endpoints: [...checked.check.endpoints] } } : {}),
         };
         this.#safeEmit("control:applied", appliedEvent);
-        if (doubtful?.readback === "mismatch") {
-          this.#raiseMismatch({ action: actionName, model: modelLabel(this.device.current?.model ?? "?"), reason: doubtful.reason });
-        }
         this.#audit(actor, actionName, "applied", appliedEvent.summaryEn);
         return outcome.value;
       } catch (err) {
-        // A generic write that failed in its session: what it tried and the router's code are recorded
+        // Such a write that failed in its session: what it tried and the router's code are recorded
         const tried = gate.write;
-        if (tried?.generic && !(err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError) &&
-            (tried.check.endpoints.length > 0 || err instanceof CpeApiError)) {
+        if (tried && !(err instanceof DeviceReadOnlyError || err instanceof DeviceNotIdentifiedError) &&
+            (tried.check.endpoints.length > 0 || (tried.generic && err instanceof CpeApiError))) {
           // A confirmed mismatch can itself be the reason an automatic rollback failed.
           const check: WriteCheck = err instanceof PartialRollbackConflict && tried.check.readback === "mismatch"
             ? tried.check : { ...tried.check, readback: "none", reason: null };
@@ -1494,13 +1517,13 @@ export class MutexSessionScheduler extends EventEmitter {
     });
   }
 
-  /** The last generic writes on a model nobody verified, oldest first (the device report's "recent write results"). */
+  /** The last writes that read themselves back, on any model, oldest first (the device report's "recent write results"). */
   get genericWrites(): WriteResultRecord[] {
     return this.stateStore.getState().genericWrites.map((r) => ({ ...r, endpoints: [...r.endpoints] }));
   }
 
   /**
-   * Keep a generic write's result (endpoints, code, read-back; never a value), alert on a mismatch,
+   * Keep such a write's result (endpoints, code, read-back; never a value), alert on a mismatch,
    * watch a redial or reboot. Only a code that is a router code is kept: the router's text in its
    * place would reach the device report.
    */
@@ -1800,8 +1823,6 @@ export function isRefusal(err: unknown): boolean {
     (err instanceof SchedulerStoppedError && !err.interrupted)
   );
 }
-
-const isCellularWrite = (feature: WriteFeature): boolean => (CELLULAR_WRITE_FEATURES as ReadonlyArray<WriteFeature>).includes(feature);
 
 /** The same generic protocol carries both verified and experimental writes. */
 function readbackSuffix(record: Pick<WriteCheck, "readback" | "reason">, experimental: boolean): { zh: string; en: string } {

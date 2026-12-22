@@ -1708,9 +1708,10 @@ describe("TelegramBot", () => {
   it("answers every SMS write with an explanation where the gate refuses it on an unverified model, and the router gets no write", async () => {
     const fx = createBotFixture();
     try {
-      // The poll saw a model nobody verified, which no identification has shown to have SMS writes:
-      // SMS stays readable, nothing is written on a guess
+      // A model nobody verified, whose identification showed no sign of SMS writes: SMS stays readable,
+      // nothing is written on a guess
       fx.scheduler.noteRouterModel("B535-232", null);
+      fx.scheduler.device.noteEvidence("B535-232", {}, null);
       assert.ok(await fx.service.sync("full"));
       const unread = fx.service.getThread("+353830000001").messages.find((m) => m.isUnread)!;
       const readOnly = /FengSui cannot change SMS on this router[\s\S]*B535-232/;
@@ -1740,6 +1741,30 @@ describe("TelegramBot", () => {
       assert.equal(fx.service.getStatus().mirror.unreadTotal > 0, true, "nothing was marked read");
     } finally {
       await fx.cleanup();
+    }
+  });
+
+  it("offers no write card on a known model that is not identified yet, in either language, and keeps the buttons for later", async () => {
+    for (const [locale, wait] of [["en", /has not finished identifying this router \(B535-232\)/], ["zh-CN", /还没识别完这台路由器（B535-232）/]] as const) {
+      const fx = createBotFixture({ locale });
+      try {
+        fx.scheduler.noteRouterModel("B535-232", null);
+        assert.ok(await fx.service.sync("full"));
+        const unread = fx.service.getThread("+353830000001").messages.find((m) => m.isUnread)!;
+        const sessions = fx.mock.requests.length;
+        for (const text of ["/new", "/send +353830000001 hello", "/netmode", "/ussd *100#"]) {
+          await fx.message(1001, text);
+          assert.match(fx.tg.lastText("1001"), wait, text);
+          assert.equal(fx.tg.buttons(fx.tg.sends("1001").at(-1)).length, 0, text);
+        }
+        const edits = fx.tg.of("editMessageReplyMarkup").length;
+        await fx.callback(1001, `read:${unread.uid}`, 77);
+        assert.match(String(fx.tg.of("answerCallbackQuery").at(-1)?.payload["text"]), wait);
+        assert.equal(fx.tg.of("editMessageReplyMarkup").length, edits, "the card keeps its buttons");
+        assert.equal(fx.mock.requests.length, sessions, "nothing was asked of the router");
+      } finally {
+        await fx.cleanup();
+      }
     }
   });
 
@@ -2414,6 +2439,12 @@ describe("Telegram: cellular settings behind a confirm card", () => {
       await fx.core.monitor.refreshTelemetry();
       await fx.message(1001, "/airplane");
       assert.match(fx.tg.lastText("1001"), /Airplane mode: FengSui cannot do this on this router \(H168-383\)/);
+      // The poll named the model, and nothing yet says whether the router has USSD: no card either
+      await fx.message(1001, "/ussd *100#");
+      assert.match(fx.tg.lastText("1001"), /USSD: FengSui has not finished identifying this router \(H168-383\)[\s\S]*Try again/);
+      assert.equal(fx.tg.buttons(fx.tg.sends("1001").at(-1)).length, 0, "no card before the identification");
+      // Identified, with no sign of it
+      fx.scheduler.device.noteEvidence("H168-383", {}, null);
       await fx.message(1001, "/ussd *100#");
       assert.match(fx.tg.lastText("1001"), /USSD: FengSui cannot do this on this router/);
       assert.equal(fx.tg.buttons(fx.tg.sends("1001").at(-1)).length, 0, "no card to confirm");
@@ -2426,9 +2457,15 @@ describe("Telegram: cellular settings behind a confirm card", () => {
     try {
       await daemon.core.monitor.refreshTelemetry();
       const model = daemon.core.scheduler.device.snapshot().model ?? "";
+      await tg.message("/netmode");
+      assert.ok(tg.card().buttons.includes("nm:lte"));
       daemon.core.scheduler.device.setDisabledWrites([{ model, feature: "networkMode" }]);
+      await tg.callback("nm:lte");
+      assert.match(tg.card().text, /Network mode: You turned this off under Settings → Device/, "turned off after the choice was offered");
+      assert.deepEqual(tg.card().buttons, []);
       await tg.message("/netmode");
       assert.match(tg.card().text, /Network mode: You turned this off under Settings → Device/);
+      assert.deepEqual(tg.card().buttons, []);
     } finally {
       await tg.close();
       await daemon.cleanup();

@@ -1,6 +1,6 @@
 import type { NicknameChange, NicknameUpdate } from "../../device-nickname.ts";
 import type { RatName } from "../../rf-bounds.ts";
-import { hasNicknameTarget } from "../../protocols/hilink/host-identity.ts";
+import { nicknameRows } from "../../protocols/hilink/host-identity.ts";
 import { offerNicknames, renameHost } from "./device-nickname.ts";
 import { applySecurityRules, checkSecurityActivation, versionedLan } from "./security-rules.ts";
 import { type SecurityChange } from "../../network-rules.ts";
@@ -121,12 +121,14 @@ import {
   checkedSecuritySwitches,
   checkedWifi7,
   hilinkLockBands,
+  type ListReview,
   type LockFreqGuard,
   compareLockFreq,
   lockFreqOrNull,
   lockFreqBefore,
   lockFreqTargetOf,
   lteOnLockFreq,
+  reviewListActivation,
   savedLockFreqBands,
   savedNrMask,
   lockFreqStateAfter,
@@ -134,18 +136,18 @@ import {
 import { checkSmsNotifications, deleteSmsByIndex, fetchAllMessages, fetchPhoneThread, fetchRecentMessages, genericDeleteSms, genericMarkSmsRead, genericSendSms, markSmsRead, submitSms } from "./sms.ts";
 
 /**
- * Huawei HiLink as a brand driver: the H168-383's verified request sequences, and on another HiLink
- * model the tolerant reads and the generic writes the gate has open (`write.generic`, appendix A.11
+ * Huawei HiLink as a brand driver: the H168-383's verified request sequences, the shared writes the
+ * gate has open as experimental ones, on the H168-383 as on another HiLink model, and the tolerant
+ * reads of a model nobody verified (`write.generic`, appendix A.11
  * and A.12 of the protocol notes). The session is `EphemeralCpeSession`
  * (`src/protocols/hilink/client.ts`). The requests themselves are beside this file: the H168-383's
  * verified sequences in `requests.ts`, `access-control.ts` and `sms.ts` (its lock payloads in
  * `band-lock.ts`); the generic ones are the protocol's, `src/protocols/hilink/generic-writes.ts`.
  *
- * The cellular settings came after the H168-383 was verified: a model nobody verified gets the ones
- * whose requests the notes give (network mode, operator, data roaming, traffic counters, USSD), and the
- * H168-383 the ones checked on it in person and filed in `VERIFIED_FEATURES` (the gate keeps the rest
- * `not_implemented` there). Both send the same requests (`generic-writes.ts`), which go by what the
- * router reports (a 5G router's two-field network mode). None of the H168-383's own requests changed;
+ * The cellular settings came after the H168-383 was verified: every model gets the ones whose requests
+ * the notes give (network mode, operator, data roaming, traffic counters, USSD), verified where they
+ * were checked in person and filed in `VERIFIED_FEATURES`, experimental elsewhere. All send the same
+ * requests (`generic-writes.ts`), which go by what the router reports (a 5G router's two-field network mode). None of the H168-383's own requests changed;
  * its band lock writes the mode the latest poll saw along, byte for byte the verified request in the
  * default one (`NetModeKeep`).
  */
@@ -187,7 +189,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   identify(origin: ProbeOrigin): Promise<DeviceProbeResult> {
-    return probeDevice(this.#session, { nowIso: new Date().toISOString(), origin, hasNicknameTarget });
+    return probeDevice(this.#session, { nowIso: new Date().toISOString(), origin, nicknameRows });
   }
 
   async testIdentity(): Promise<{ identified: TestedIdentity; probe: DeviceProbeResult }> {
@@ -221,6 +223,8 @@ export class HilinkRouterSession implements RouterSession {
     const topology = await fetchTerminalTopology(this.#session, {
       tolerant: this.#ctx.device.unverifiedModel,
       onHostInfo: (hosts, body) => {
+        // Identified while this list was empty: a record to name settles what was left open
+        if (this.#ctx.device.writeAccess("deviceNickname") === "unknown" && nicknameRows(body) === "some") this.#ctx.noteNicknameRow?.();
         if (!gateRefuses(this.#ctx.device.writeAccess("deviceNickname"))) offerNicknames(this.#session, this.#ruleScope, hosts, body);
       },
     });
@@ -1228,18 +1232,31 @@ export class HilinkRouterSession implements RouterSession {
 
   async setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void> {
     await this.#checkAccessRouter(ctx, write);
-    if (!write.generic) return updateSecuritySettings(this.#session, command);
-    await checkedSecuritySwitches(this.#session, write.check, command, async (section, before, activating) => {
-      const access = this.#ctx.device.writeAccess(section);
-      if (access === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
-      if ((access !== "experimental" && access !== "allowed") ||
-          (section !== "firewallMacFilter" && !this.#ctx.device.lanSections.includes(section))) {
-        throw new CpeControlValidationError("Cannot check a dormant firewall list. Leave that filter off when enabling the firewall.");
+    const review: ListReview = async (section, before, activating) => {
+      // A list that stays dormant is only compared with the one the caller reviewed: that takes no write of it
+      if (activating) {
+        const access = this.#ctx.device.writeAccess(section);
+        if (access === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
+        if ((access !== "experimental" && access !== "allowed") ||
+            (section !== "firewallMacFilter" && !this.#ctx.device.lanSections.includes(section))) {
+          throw new CpeControlValidationError("Cannot check a dormant firewall list. Leave that filter off when enabling the firewall.");
+        }
+        write.requireFeature?.(section);
       }
-      write.requireFeature?.(section);
       if (section === "firewallMacFilter") await checkFirewallActivation(this.#session, ctx, before, activating);
       else await checkSecurityActivation(this.#session, section, ctx);
-    }, write.recheck, ctx.expectedRevision !== undefined);
+    };
+    const reviewedMac = ctx.expectedRevision !== undefined;
+    if (!write.generic) {
+      // The verified requests as they are. Asked from a list the caller reviewed (its revision comes along),
+      // what the switch would put in force is checked first: reads only, before the same writes, and the
+      // gate once more right before the first of them (a list write may have been turned off meanwhile)
+      // (a change with no firewall switch in it puts no list in force, so nothing is read for it)
+      if (!reviewedMac || command.firewall === undefined) return await updateSecuritySettings(this.#session, command);
+      await reviewListActivation(this.#session, command, review, reviewedMac);
+      return await this.#session.withFirstPostCheck(write.verify, () => updateSecuritySettings(this.#session, command));
+    }
+    await checkedSecuritySwitches(this.#session, write.check, command, review, write.recheck, reviewedMac);
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<Wifi7Outcome> {
@@ -1357,6 +1374,12 @@ function checkFiveGMode(h165: boolean, mode: NetworkMode, fiveGMode: FiveGMode):
   }
 }
 
+/** The gate has this write open. Closed, or the router not identified yet: the gate says so itself, not a check of what the router supports. */
+function mayWrite(device: DeviceAccess, feature: "bandLock" | "cellLock"): boolean {
+  const access = device.writeAccess(feature);
+  return access === "allowed" || access === "experimental";
+}
+
 /** Huawei HiLink, before any session. */
 export const huaweiDriver: RouterDriver = {
   family: "huawei",
@@ -1364,7 +1387,7 @@ export const huaweiDriver: RouterDriver = {
   writes: (feature) => !HILINK_UNBUILT.has(feature),
   reads(section: SessionlessRead, device: DeviceAccess): boolean {
     if (isLanSection(section)) return device.lanSections.includes(section);
-    // The cellular settings are read only where one of them is open (on the H168-383: one filed in VERIFIED_FEATURES)
+    // The cellular settings are read only where one of them is open
     if (section === "cellular") return CELLULAR_WRITE_FEATURES.some((feature) => !gateRefuses(device.writeAccess(feature)));
     return true;
   },
@@ -1372,12 +1395,12 @@ export const huaweiDriver: RouterDriver = {
   checkBandLock(command, device) {
     // Checked against the router the gate goes by (a write it refuses says so first), and again in the session
     if (!device.generic) prepareBandLockPayloads(command);
-    else if (!gateRefuses(device.writeAccess("bandLock"))) validateGenericBandLock(command, device.experimentalLteBands, (device.experimentalLockRats ?? []).includes("NR"));
+    else if (mayWrite(device, "bandLock")) validateGenericBandLock(command, device.experimentalLteBands, (device.experimentalLockRats ?? []).includes("NR"));
   },
   checkCellLock(command, device) {
     assertOneCell(command);
     if (!device.generic) return void prepareCellLockPayload(command);
-    if (gateRefuses(device.writeAccess("cellLock"))) return;
+    if (!mayWrite(device, "cellLock")) return;
     // Another model: a side of lock-freq it reported, and the bands of the 3GPP tables (LTE: those it advertises)
     if (!(device.experimentalLockRats ?? []).includes(command.rat)) {
       throw new CpeControlValidationError(`This router's net/lock-freq reported no ${command.rat === "LTE" ? "4G" : "5G"} part, so it takes no ${command.rat} cell lock from FengSui`);
@@ -1408,7 +1431,7 @@ export const huaweiDriver: RouterDriver = {
   },
 };
 
-/** A generic write nobody checked on the verified model (USSD): never there (the gate refuses it before any session). */
+/** A write with no verified request sequence (USSD): it only goes out as an experimental one, checked and recorded. */
 function genericOnly(write: WriteContext, action: string): void {
   if (!write.generic) throw unbuilt(action);
 }

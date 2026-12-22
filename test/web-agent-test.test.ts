@@ -287,6 +287,27 @@ describe("the agent test in the Device tab", () => {
     }
   });
 
+  it("has an agent test only the experimental writes of a verified model, with the tools the daemon's plan covers", () => {
+    const later = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const;
+    const states = Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, (later as ReadonlyArray<string>).includes(feature) ? "enabled" : "verified"])) as Record<WriteFeature, WriteFeatureState>;
+    const h168: AgentPromptRouter = { ...routerOf("huawei", null, { ...states, sipAlg: "disabled", ussd: "unsupported" }, { available: false }), model: "H168-383", verifiedModel: true };
+    const plan = agentPromptPlan(h168);
+    const open = later.filter((feature) => feature !== "sipAlg");
+    assert.deepEqual([...plan.writes].sort(), [...open].sort(), "no lock, reboot, redial or switch it was verified for");
+    assert.deepEqual(plan.disabled, ["sipAlg"]);
+    assert.deepEqual(plan.writeTools, AGENT_TEST_WRITE_TOOLS.filter(({ features }) => features.some((feature) => (open as ReadonlyArray<string>).includes(feature))).map(({ tool }) => tool));
+    assert.ok(plan.askFirst.every((feature) => plan.writes.includes(feature)));
+    assert.deepEqual(plan.rows.filter(({ access }) => access === "write").map(({ feature }) => feature).sort(), [...later].sort(), "the table asks for nothing else, and keeps the one turned off");
+    assert.equal(plan.nrBand, false);
+    for (const locale of ["zh-CN", "en"] as const) {
+      const text = agentTestPrompt({ ...h168, lockRollbackAfterMin: 10 }, locale, locale === "en" ? en : zh);
+      assert.ok(text.includes("H168-383"));
+      for (const tool of ["lock_band", "lock_cell", "unlock_rf_locks", "reboot_cpe", "set_sip_alg"]) assert.ok(!toolsIn(text).includes(tool), `${locale}: ${tool}`);
+    }
+    // Elsewhere a write reported on its own stays in the test
+    assert.ok(agentPromptPlan({ ...h168, verifiedModel: false }).writes.includes("bandLock"));
+  });
+
   it("distinguishes the native WAN reading from lock-only host checks in the agent prompt", () => {
     const pinsu = routerOf("pinsu", null);
     for (const locale of ["zh-CN", "en"] as const) {

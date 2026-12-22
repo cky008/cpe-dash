@@ -502,7 +502,8 @@ export class WanSelfHeal {
    * to the value it had right before the change. A second change of the same setting inside the watch
    * keeps the value from before the first one: the last the WAN was seen up with.
    *
-   * Choosing again what is already in use does not come here, so it neither opens a watch nor extends
+   * Choosing again what is already in use does not come here (the same operator over a named technology
+   * does: that can be a change), so it neither opens a watch nor extends
    * an open one: where it makes the router attach again just before the deadline, the earlier change
    * can be put back. The session that would put it back reads the WAN first and writes nothing if it is up.
    */

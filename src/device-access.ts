@@ -1,7 +1,7 @@
 import type { LanSection } from "./lan-settings.ts";
-import { type DeviceProbeResult, type EndpointState, experimentalEvidence, experimentalVerdicts, isRouterErrorCode, lanSectionsOf, lockFreqRatsOf } from "./device-profile.ts";
+import { type DeviceProbeResult, type EndpointState, experimentalEvidence, experimentalVerdicts, isRouterErrorCode, lanSectionFeature, lanSectionsOf, lockFreqRatsOf, unaskedWrites } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
-import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, needsIndividualCheck, sectionFeature } from "./features.ts";
+import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
 import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
@@ -11,14 +11,15 @@ export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteA
  * What FengSui may do with the router it talks to: whether it may write, and which read sections
  * this model provides. Zero dependencies: the daemon, the web console and the static demo share it.
  *
- * Writes go by the router's model. A verified model (`VERIFIED_FIRMWARE`) writes, also on a
- * firmware nobody checked (ADR-007 only warns). On any other model a write FengSui implements for
- * the router is open by default, as an experimental write (sent once, read back), and its owner can
- * turn it off for that model; a write FengSui has no implementation of there is refused. "Implements"
- * means the family's own list (`ROUTER_FAMILY_FACTS`): what a driver family's driver sends, and on a
- * HiLink model the generic writes, each only where the identification probe found what it reads
- * back. A write someone verified on a model of any brand (`VERIFIED_FEATURES`) is `verified` and needs
- * no such evidence.
+ * One rule for every model, write by write. A write verified on this model (the whole-model check of
+ * `VERIFIED_FIRMWARE`, for what it covered, or a row of `VERIFIED_FEATURES`) is open, also on a
+ * firmware nobody checked (ADR-007 only warns), and needs no evidence. Any other write FengSui
+ * implements for the router is open by default as an experimental write (sent once, read back), on
+ * the H168-383 as on every model, and its owner can turn it off for that model; a write FengSui has
+ * no implementation of there is refused. "Implements" means the family's own list
+ * (`ROUTER_FAMILY_FACTS`): what a driver family's driver sends, and on a HiLink model the shared
+ * writes, each only where the identification probe found what it reads back. A write added to that
+ * list later is on by default the same way.
  *
  * The gate trusts only a model seen in this run: an identification, a poll (which reads
  * `device/information` anyway) or the write's own session. What an earlier run stored may be stale
@@ -33,9 +34,9 @@ export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteA
 const UNLOCK_ACTIONS: ReadonlySet<ControlAction> = new Set<ControlAction>(["unlock_rf_locks", "auto_unlock_rf_locks"]);
 
 /**
- * What the gate does with a write of this feature: open (`allowed`, or `experimental` on a router
- * nobody verified), refused (`disabled`: its owner turned it off; `unavailable`: nothing implemented
- * for this router), or `unknown` (no model yet).
+ * What the gate does with a write of this feature: open (`allowed`, or `experimental` where nobody
+ * verified it on this model), refused (`disabled`: its owner turned it off; `unavailable`: nothing
+ * implemented for this router), or `unknown` (not identified yet: the model, or what this write needs).
  */
 export type FeatureWriteAccess = "allowed" | "experimental" | "disabled" | "unavailable" | "unknown";
 
@@ -50,7 +51,7 @@ export interface DisabledWriteRef {
   feature: string;
 }
 
-/** What a generic write did: the endpoints it posted to and what reading them back showed (no value). */
+/** What a write that reads itself back did: the endpoints it posted to and what reading them back showed (no value). */
 export interface WriteCheck {
   endpoints: string[];
   readback: ReadbackOutcome;
@@ -141,9 +142,9 @@ export interface DeviceAccessSnapshot {
   /** This run has seen the model; until then a write first reads it in its own session. */
   confirmed: boolean;
   writes: WriteAccess;
-  /** Per read section: a verified model reads all of them; another model only what it answered. */
+  /** Per read section: a verified model reads what its verification covered; anything else goes by what the router answered. */
   reads: Record<ReadSection, ReadCapability>;
-  /** Per write feature, what it is on this router (on a model nobody verified: on by default, off where its owner turned it off). */
+  /** Per write feature, what it is on this router (one nobody verified here is on by default, off where its owner turned it off). */
   features: Record<WriteFeature, WriteFeatureState>;
   /** Per read section, when this run last read it from this router (a section it has not read is left out). */
   readAtIso?: Partial<Record<ReadSection, string>>;
@@ -159,7 +160,7 @@ export interface DeviceAccessSnapshot {
   lanSections?: LanSection[];
 }
 
-/** What the identification probe of a model nobody verified showed of the generic writes. */
+/** What the identification probe showed of the writes and LAN sections that go by evidence. */
 interface ProbeCapability {
   model: string;
   evidence: Partial<Record<WriteFeature, boolean>>;
@@ -168,6 +169,8 @@ interface ProbeCapability {
   lan: LanSection[];
   lteBands: number[] | null;
   lockRats: Array<"LTE" | "NR">;
+  /** Writes a probe stored by an earlier version never asked about: not known yet, until this run identifies the router. */
+  unasked: ReadonlySet<WriteFeature>;
 }
 
 interface Sighting {
@@ -246,7 +249,7 @@ export class DeviceAccess {
    * telemetry sample current. Local to this run, never stored or sent to a client. */
   #observation = 0;
   get observation(): number { return this.#observation; }
-  /** What the current model answered per read section (only kept for a model nobody verified). */
+  /** What the current model answered per read section (only for sections its verification does not cover). */
   #reads: ReadRecord | null = null;
   /** When each section was last read, on any model. Only in memory: a time from an earlier run says nothing about this one. */
   #readAt: { family: RouterFamily; model: string | null; at: Partial<Record<ReadSection, string>> } | null = null;
@@ -333,11 +336,53 @@ export class DeviceAccess {
     return this.unverifiedModel;
   }
 
-  /** What the identification probe found (start, catch-up, a console test of this router); a probe naming no model changes nothing. */
-  noteProbe(probe: DeviceProbeResult | null | undefined): void {
+  /**
+   * This write goes through the brand's shared implementation, checked and read back: every write of a
+   * model nobody verified, and on a verified model the writes its verification does not cover.
+   */
+  writesGeneric(action: ControlAction): boolean {
+    // By what is verified, not by whether it is open: only a write verified on the model may ever take its verified requests
+    return this.current !== null && (this.unverifiedModel || this.writeState(CONTROL_FEATURES[action]) !== "verified");
+  }
+
+  /**
+   * This router has writes with a switch. That is every model nobody verified, and a verified one once a write
+   * nobody verified on it is open there or was turned off.
+   */
+  get hasExperimentalWrites(): boolean {
+    return this.unverifiedModel || WRITE_FEATURES.some((feature) => this.switchable(feature));
+  }
+
+  /**
+   * The owner can turn this write off and on. A write the model's own verification covers has no
+   * switch; on another model one users verified keeps its switch, as before.
+   */
+  switchable(feature: WriteFeature): boolean {
+    const state = this.writeState(feature);
+    return state === "enabled" || state === "disabled" || (state === "verified" && this.unverifiedModel);
+  }
+
+  /**
+   * What the identification probe found (start, catch-up, a console test of this router); a probe
+   * naming no model changes nothing. `stored`: one an earlier run left, perhaps by a version that did
+   * not ask for everything this one goes by.
+   */
+  noteProbe(probe: DeviceProbeResult | null | undefined, stored = false): void {
     if (!probe) return;
-    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe), lanSectionsOf(probe, this.#family), experimentalVerdicts(probe, this.#family));
+    this.noteEvidence(probe.identity.model, experimentalEvidence(probe, this.#family), probe.lteBands, lockFreqRatsOf(probe), lanSectionsOf(probe, this.#family), experimentalVerdicts(probe, this.#family), unaskedWrites(probe, this.#family, stored));
     this.noteVariant(probe.identity.model, probe.identity.variant ?? null);
+  }
+
+  /** An ordinary read showed what this write goes by, which the identification of the current model had left open. It only ever opens one. */
+  noteShown(feature: WriteFeature): void {
+    const capability = this.#capability;
+    if (!capability || capability.model !== this.current?.model || !capability.unasked.has(feature)) return;
+    this.#capability = {
+      ...capability,
+      evidence: { ...capability.evidence, [feature]: true },
+      verdicts: { ...capability.verdicts, [feature]: "supported" },
+      unasked: new Set([...capability.unasked].filter((other) => other !== feature)),
+    };
   }
 
   /**
@@ -369,11 +414,12 @@ export class DeviceAccess {
     lteBands: ReadonlyArray<number> | null,
     lockRats: ReadonlyArray<"LTE" | "NR"> = [],
     lan: readonly LanSection[] = [],
-    verdicts: Readonly<Partial<Record<WriteFeature, EndpointState>>> = {}
+    verdicts: Readonly<Partial<Record<WriteFeature, EndpointState>>> = {},
+    unasked: ReadonlyArray<WriteFeature> = []
   ): void {
     const name = sighting(model, null)?.model;
     if (!name) return;
-    this.#capability = { model: name, lan: [...lan], evidence: { ...evidence }, verdicts: { ...verdicts }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats] };
+    this.#capability = { model: name, lan: [...lan], evidence: { ...evidence }, verdicts: { ...verdicts }, lteBands: lteBands ? [...lteBands] : null, lockRats: [...lockRats], unasked: new Set(unasked) };
   }
 
   /**
@@ -396,20 +442,21 @@ export class DeviceAccess {
   writeState(feature: WriteFeature): WriteFeatureState {
     const current = this.current;
     if (!current) return "unknown";
-    // The verified model's verification covers the writes FengSui had then; the cellular settings came
-    // later: it gets the ones checked on it in person and filed in VERIFIED_FEATURES, no other. Like its
-    // other writes they are verified ones, which no switch turns off (the switches are experimental writes')
-    if (isVerifiedModel(current.model)) return verificationCovers(this.#family, current.model, feature, this.#verifiedFeatures) ? "verified" : "not_implemented";
-    // A model nobody verified writes only what FengSui implements for its family (in the form of the
-    // interface it speaks): a driver's writes, or on a HiLink model the generic ones (a write without
-    // one stays the verified model's alone)
+    // First what is on record as verified on a verified model: it needs no evidence and no switch turns
+    // it off. A write its verification does not cover goes on by the same rule as on any other model
+    if (isVerifiedModel(current.model) && verificationCovers(this.#family, current.model, feature, this.#verifiedFeatures)) return "verified";
+    // Only what FengSui implements for its family (in the form of the interface it speaks): a driver's
+    // writes, or on a HiLink model the shared ones
     if (!familyCapabilities(this.#family, this.variant).writes.includes(feature)) return "not_implemented";
     // A write whose brand names a sign for it (HiLink's generic writes) opens once the identification
     // probe showed that sign; one users verified (on a router of any brand: VERIFIED_FEATURES) needs none
     const usersVerified = isVerifiedFeature(this.#family, current.model, feature, "write", this.#verifiedFeatures);
     if (ROUTER_FAMILY_FACTS[this.#family].probe?.[feature] !== undefined && !usersVerified) {
       const capability = this.#capability?.model === current.model ? this.#capability : null;
-      if (capability?.evidence[feature] !== true) return "unsupported";
+      // This model was never identified, or before an upgrade by a version that did not ask, or while its
+      // device list was empty: whether the router has it is not known yet
+      if (capability === null || capability.unasked.has(feature)) return "unknown";
+      if (capability.evidence[feature] !== true) return "unsupported";
     }
     // Open by default; its owner's "off" for this model wins, over a write users verified too
     if (this.disabledByOwner(feature)) return "disabled";
@@ -427,9 +474,7 @@ export class DeviceAccess {
     if (state === "verified" || state === "enabled") return "open";
     if (state === "disabled") return "disabled";
     if (isUnsupportedFeature(this.#family, current.model, feature)) return "unsupported";
-    if (state === "not_implemented") {
-      return isVerifiedModel(current.model) && familyCapabilities(this.#family, this.variant).writes.includes(feature) ? "not_open" : "not_implemented";
-    }
+    if (state === "not_implemented") return "not_implemented";
     return this.#capability?.model === current.model && this.#capability.verdicts[feature] === "unsupported" ? "unsupported" : "insufficient";
   }
 
@@ -446,6 +491,17 @@ export class DeviceAccess {
     const cell = this.writeAccess("cellLock");
     if (!gateRefuses(cell)) return cell;
     return access === "disabled" || cell === "disabled" ? "disabled" : "unavailable";
+  }
+
+  /**
+   * Why a write is not offered to a person (`null`: it is): the gate refuses it, or the router's model
+   * is known but not yet whether it has what the write needs, so it would be refused as not identified.
+   * With no model known at all it is offered: the write reads the model in its own session.
+   */
+  refusal(action: ControlAction): "disabled" | "unavailable" | "unknown" | null {
+    const access = this.actionAccess(action);
+    if (gateRefuses(access)) return access;
+    return access === "unknown" && this.current !== null ? "unknown" : null;
   }
 
   writeAccess(feature: WriteFeature): FeatureWriteAccess {
@@ -470,10 +526,19 @@ export class DeviceAccess {
     return [...this.#capability.lockRats];
   }
 
+  /** The model's verification does not cover this read section: what the router answers decides. */
+  #readByAnswer(section: ReadSection): boolean {
+    const current = this.current;
+    if (!current) return false;
+    if (this.unverifiedModel) return true;
+    const feature = sectionFeature(section);
+    return feature !== null && !verificationCovers(this.#family, current.model, feature, this.#verifiedFeatures);
+  }
+
   /**
-   * What a model nobody verified answered for a read section: `null` when it provided it, its error
-   * code (or `null` too, with `available: false`) when not. Returns `true` when that changed what is
-   * known; for a verified or an unidentified router only the time of the read is kept.
+   * What the router answered for a read section its model's verification does not cover: `null` when it
+   * provided it, its error code (or `null` too, with `available: false`) when not. Returns `true` when
+   * that changed what is known; for any other section only the time of the read is kept.
    */
   noteRead(section: ReadSection, outcome: { available: true } | { available: false; code: string | null }, nowMs: number = Date.now()): boolean {
     const current = this.current;
@@ -483,7 +548,7 @@ export class DeviceAccess {
       if (outcome.available) this.#pending[section] = { state: "available", code: null };
       return false;
     }
-    if (!this.unverifiedModel) return false;
+    if (!this.#readByAnswer(section)) return false;
     if (this.#reads?.model !== current.model) this.#reads = { model: current.model, reads: {} };
     const next: ReadCapability = outcome.available ? { state: "available", code: null } : { state: "unavailable", code: outcome.code };
     const before = this.#reads.reads[section];
@@ -505,10 +570,7 @@ export class DeviceAccess {
     }
     const current = this.current;
     if (!current) return { state: "unknown", code: null };
-    if (feature && needsIndividualCheck(feature) && !this.unverifiedModel && !verificationCovers(this.#family, current.model, feature)) {
-      return { state: "unknown", code: null };
-    }
-    if (!this.unverifiedModel) return { state: "verified", code: null };
+    if (!this.#readByAnswer(section)) return { state: "verified", code: null };
     const known = this.#reads?.model === current.model ? this.#reads.reads[section] : undefined;
     return known ? { ...known } : { state: "unknown", code: null };
   }
@@ -530,19 +592,13 @@ export class DeviceAccess {
 
   get lanSections(): LanSection[] {
     if (!this.confirmed || this.driverFamily) return [];
-    if (!this.generic) {
-      const sections: LanSection[] = [];
-      if (this.writeState("dhcpReservation") === "verified") sections.push("dhcp");
-      if (this.writeState("ipFilter") === "verified") sections.push("ipFilter");
-      if (this.writeState("domainFilter") === "verified") sections.push("domainFilter");
-      if (this.writeState("portForward") === "verified") sections.push("portForward");
-      if (this.readState("routerLog").state === "verified") sections.push("routerLog");
-      if (this.writeState("sipAlg") === "verified") sections.push("sipAlg");
-      if (this.readState("upnpMappings").state === "verified") sections.push("upnpMappings");
-      return sections;
-    }
-    const capability = this.#capability;
-    return capability && capability.model === this.current?.model ? [...capability.lan] : [];
+    const model = this.current?.model ?? "";
+    const probed = this.#capability?.model === model ? this.#capability.lan : [];
+    if (this.generic) return [...probed];
+    // A verified model: the sections verified on it, and those its identification found
+    return (Object.keys(ROUTER_FAMILY_FACTS[this.#family].lan ?? {}) as LanSection[]).filter(
+      (section) => probed.includes(section) || verificationCovers(this.#family, model, lanSectionFeature(section), this.#verifiedFeatures)
+    );
   }
 
   snapshot(): DeviceAccessSnapshot {

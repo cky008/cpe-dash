@@ -45,7 +45,7 @@ import {
   tokenFlowText,
   tokenState,
 } from "../core/console-view.ts";
-import { experimentalOffer, experimentalWrites, hasReportedFeatures, hasSwitch, notOpenWrites, readbackTone, reportVerified, writeReason, writeState } from "../core/device-access-view.ts";
+import { experimentalOffer, experimentalWrites, hasReportedFeatures, hasSwitch, isExperimentalWrite, readbackTone, reportVerified, writeReason, writeState } from "../core/device-access-view.ts";
 import {
   featureKey,
   READBACK_KEYS,
@@ -553,13 +553,13 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     const row = device?.support ?? null;
     if (!row) return null;
     const locale = ctx.tr.locale;
-    const cells = supportCells(row, locale, notOpenWrites(ctx.store.state.scheduler)).map(({ label, mark, notOpen }) => {
-      const said = notOpen ? t("exp_state_not_open") : supportMarkText(mark, t);
+    const cells = supportCells(row, locale).map(({ label, mark }) => {
+      const said = supportMarkText(mark, t);
       return h(
         "li",
         { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs", data: { mark: mark || "none" }, attrs: { title: said } },
         h("span", { class: "truncate" }, label),
-        h("span", { class: `ml-auto ${notOpen ? "faint shrink-0" : "font-semibold"}`, attrs: { "aria-hidden": "true" } }, notOpen ? t("capability_not_open") : mark),
+        h("span", { class: "ml-auto font-semibold", attrs: { "aria-hidden": "true" } }, mark),
         h("span", { class: "sr-only" }, said)
       );
     });
@@ -594,16 +594,17 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         h("div", { class: "flex flex-col sm:flex-row sm:items-baseline gap-x-3 py-1.5" }, h("dt", { class: "fs-label sm:w-28 shrink-0" }, label), h("dd", { class: "break-words" }, value ?? DASH));
       const features = DEVICE_FEATURES.map((feature) => {
         const capability = profile.capabilities.features[feature];
-        const supported = capability.state === "supported";
+        // A setting that answered the probe is not yet a write somebody checked
+        const supported = capability.source === "verified" || (capability.state === "supported" && !isWriteFeature(feature));
         const scheduler = ctx.store.state.scheduler;
-        const reason = isWriteFeature(feature) ? writeReason(scheduler, feature) : undefined;
-        const title = isWriteFeature(feature) && !supported ? t(writeStateKey(writeState(scheduler, feature), writeReason(scheduler, feature))) : "";
+        const write = isWriteFeature(feature) ? { state: writeState(scheduler, feature), reason: writeReason(scheduler, feature) } : undefined;
+        const title = write && write.state !== "verified" ? t(writeStateKey(write.state, write.reason)) : "";
         return h(
           "li",
           { class: "flex items-center gap-1.5 rounded-lg bg-base-200/40 px-2 py-1 text-xs", ...(title ? { title } : {}) },
           icon(supported ? "check" : "info", supported ? "text-success" : "text-base-content/40"),
           h("span", { class: "truncate" }, t(featureKey(feature))),
-          h("span", { class: "ml-auto faint" }, t(deviceFeatureKey(feature, capability, reason)))
+          h("span", { class: "ml-auto faint" }, t(deviceFeatureKey(capability, write)))
         );
       });
       const endpoints = profile.capabilities.endpoints.map((endpoint) =>
@@ -668,7 +669,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   const switchExperimental = async (feature: WriteFeature, input: HTMLInputElement): Promise<void> => {
     const on = input.checked;
     const label = t(featureKey(feature));
-    // Turning a write back on opens it again on a model nobody verified, so it is asked once; turning it off is the safe way
+    // Turning a write back on opens it again where nobody may have checked it, so it is asked once; turning it off is the safe way
     if (on) {
       const model = ctx.store.state.scheduler?.device.model ?? "?";
       const yes = await ctx.confirm({ title: t("exp_enable_title", { feature: label }), body: [t("exp_enable_body", { model })], confirmLabel: t("exp_enable_action", { feature: label }), tone: "warning" });
@@ -693,7 +694,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     }
   };
 
-  /** A model nobody verified: each write with its state, a switch where FengSui implements it (on by default), and the recent results. */
+  /** Each write with its state, on any model: a switch for the experimental ones (on by default), and the recent results. */
   const experimentalBlock = (): HTMLElement | null => {
     const scheduler = ctx.store.state.scheduler;
     const offer = experimentalOffer(scheduler);
@@ -701,10 +702,11 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     const model = scheduler?.device.model ?? "?";
     const rows = offer.map(({ feature, state }) => {
       const label = t(featureKey(feature));
+      const about = `fs-exp-${feature}`;
       let control: HTMLElement | null = null;
       let scope: string | null = null;
       if (hasSwitch(scheduler, feature)) {
-        const input = h("input", { class: "toggle toggle-sm toggle-warning", attrs: { type: "checkbox", role: "switch", "aria-label": t("exp_switch", { feature: label }) } });
+        const input = h("input", { class: "toggle toggle-sm toggle-warning", attrs: { type: "checkbox", role: "switch", "aria-label": t("exp_switch", { feature: label }), "aria-describedby": about } });
         input.checked = state !== "disabled";
         input.disabled = switching.has(feature);
         input.addEventListener("change", () => void switchExperimental(feature, input));
@@ -718,8 +720,13 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
           "span",
           { class: "flex-1 min-w-0 text-sm" },
           label,
-          h("span", { class: `block text-[0.6875rem] ${state === "enabled" ? "text-warning" : "faint"}` }, t(writeStateKey(state, writeReason(scheduler, feature)))),
-          scope ? h("span", { class: "block text-[0.6875rem] faint" }, scope) : null
+          isExperimentalWrite(scheduler, feature) ? h("span", { class: "fs-badge ml-1.5", data: { role: "experimental" } }, t("capability_experimental")) : null,
+          h(
+            "span",
+            { class: "block text-[0.6875rem]", attrs: { id: about } },
+            h("span", { class: `block ${state === "enabled" ? "text-warning" : "faint"}` }, t(writeStateKey(state, writeReason(scheduler, feature)))),
+            scope ? h("span", { class: "block faint" }, scope) : null
+          )
         ),
         control
       );
@@ -826,7 +833,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   };
 
   /**
-   * Agents testing this router: on a model nobody verified, the prompt with the one-click start (what
+   * Agents testing this router: where it has experimental writes, the prompt with the one-click start (what
    * it turns on, then the test in progress with its reminder and the way back); on every model the
    * switch that lets agents probe the router.
    */
@@ -841,7 +848,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     // Made for the router in use: its brand and the reads and writes open on it
     const prompt =
       access && plan?.available
-        ? agentTestPrompt({ family: access.family, variant: identity?.variant ?? null, model, firmware: identity?.softwareVersion ?? null, reads: access.reads, features: access.features, sms: plan.sms, issueUrl, reportsConnection: reportsConnection(ctx.store.state.telemetry), lockWanCheck: ctx.store.state.selfHeal?.lockRollback.probeEnabled === true, lockRollbackAfterMin: ctx.store.state.selfHeal?.lockRollback.afterMin ?? null }, ctx.tr.locale, t)
+        ? agentTestPrompt({ family: access.family, variant: identity?.variant ?? null, model, firmware: identity?.softwareVersion ?? null, reads: access.reads, features: access.features, sms: plan.sms, issueUrl, reportsConnection: reportsConnection(ctx.store.state.telemetry), lockWanCheck: ctx.store.state.selfHeal?.lockRollback.probeEnabled === true, lockRollbackAfterMin: ctx.store.state.selfHeal?.lockRollback.afterMin ?? null, verifiedModel: access.writes === "allowed" }, ctx.tr.locale, t)
         : "";
     let test: HTMLElement | null = null;
     if (plan?.available || current) {
@@ -896,8 +903,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     if (!access || access.writes === "unknown") return null;
     const unverified = access.writes === "experimental";
     const open = experimentalWrites(ctx.store.state.scheduler);
-    // The model is verified as a whole, and what FengSui added since is still closed on it: say both
-    const closed = notOpenWrites(ctx.store.state.scheduler);
+    // The model is verified as a whole, and what FengSui added since is experimental on it: each write's own state tells
+    const partial = hasReportedFeatures(ctx.store.state.scheduler) || (!unverified && experimentalOffer(ctx.store.state.scheduler).some(({ feature }) => isExperimentalWrite(ctx.store.state.scheduler, feature)));
     const reads = (Object.keys(SECTION_KEYS) as Array<keyof typeof SECTION_KEYS>).map((section) => {
       const read = access.reads[section];
       const good = read.state === "verified" || read.state === "available";
@@ -917,11 +924,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         "div",
         { class: `flex items-center gap-1.5 text-sm ${unverified ? "text-warning" : ""}`, data: { role: "writes" } },
         icon(!unverified ? "unlock" : open.length > 0 ? "alert" : "lock"),
-        writesText(access.writes, open.length, t, reportVerified(ctx.store.state.scheduler), hasReportedFeatures(ctx.store.state.scheduler))
+        writesText(access.writes, open.length, t, reportVerified(ctx.store.state.scheduler), partial)
       ),
-      closed.length > 0
-        ? h("p", { class: "text-xs muted", data: { role: "not-open" } }, t("access_writes_not_open", { count: closed.length, names: closed.map((feature) => t(featureKey(feature))).join(ctx.tr.locale === "en" ? ", " : "、") }))
-        : null,
       h("ul", { class: "grid grid-cols-1 sm:grid-cols-2 gap-1.5" }, ...reads),
       unverified ? h("p", { class: "text-xs faint" }, t("access_note")) : null
     );

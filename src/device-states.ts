@@ -9,13 +9,14 @@ import type { ControlAction, WriteFeature } from "./features.ts";
 
 /**
  * What a write feature is on the router the gate goes by:
- * - `verified`: a verified model, or a write users verified on this model (`VERIFIED_FEATURES`): open;
+ * - `verified`: a write the verification of this model covers, or one verified on it (`VERIFIED_FEATURES`): open;
  * - `enabled`: a write FengSui implements for this router, which nobody verified on a real one: open
  *   by default, sent as an experimental write;
  * - `disabled`: such a write (or one users verified on this model) its owner turned off: refused;
  * - `unsupported`: FengSui implements it for the family, but the probe did not find what it needs: refused;
  * - `not_implemented`: FengSui has no implementation of it for this router: refused;
- * - `unknown`: no model identified yet (a write reads it in its own session first).
+ * - `unknown`: not identified yet: no model (a write reads it in its own session first), or an identification
+ *   stored before an upgrade that never asked for what this write needs.
  */
 export type WriteFeatureState = "verified" | "enabled" | "disabled" | "unsupported" | "not_implemented" | "unknown";
 
@@ -23,18 +24,16 @@ export type WriteFeatureState = "verified" | "enabled" | "disabled" | "unsupport
  * Why a write is in its state (`DeviceAccess.writeReason`). An explanation only: the gate goes by
  * `WriteFeatureState`, whose values stay as they are.
  * - `open`: FengSui may write it to the router (`verified` or `enabled`);
- * - `not_open`: FengSui implements it for the brand, but it came after this verified model was
- *   checked and nobody has checked it there yet (`not_implemented`);
  * - `not_implemented`: FengSui has no implementation of it for this router (`not_implemented`);
  * - `unsupported`: the router said it has no such interface or keeps it off, or a report on record says so;
  * - `insufficient`: the identification did not read enough to tell (`unsupported` to the gate as well);
  * - `disabled`: its owner turned it off;
- * - `unknown`: no model identified yet.
+ * - `unknown`: not identified yet.
  */
-export type WriteReason = "open" | "not_open" | "not_implemented" | "unsupported" | "insufficient" | "disabled" | "unknown";
+export type WriteReason = "open" | "not_implemented" | "unsupported" | "insufficient" | "disabled" | "unknown";
 
 /**
- * What reading a generic write back showed (multi-model phase 3): `match`, `mismatch`, `unknown`
+ * What reading a write back showed (multi-model phase 3): `match`, `mismatch`, `unknown`
  * (the read-back could not tell), `pending` (a redial or reboot, checked by the next polls),
  * `accepted` (the router took a write that leaves nothing to read back: a search for networks, a USSD
  * code the operator answered) or `none` (nothing was written to check).
@@ -51,7 +50,7 @@ export type ReadbackOutcome = "match" | "mismatch" | "unknown" | "pending" | "ac
 export type ReadbackReason = "differs" | "unreadable" | "send_failed" | "send_unconfirmed" | "no_change" | "unclear_change" | "no_restart" | "no_evidence";
 
 /**
- * One generic write on a model nobody verified, as FengSui keeps it for the device report (the last
+ * One write that reads itself back (every experimental write, and the verified ones that do), as FengSui keeps it for the device report (the last
  * 20, `state.json`): the endpoints, the router's code and the read-back, never a value it wrote.
  */
 export interface WriteResultRecord {
@@ -70,9 +69,9 @@ export interface WriteResultRecord {
 }
 
 /**
- * `allowed`: a verified model; `experimental`: every other model, whose writes are experimental and
- * go by `features` (open where FengSui implements them, unless turned off); `unknown`: no model
- * identified yet.
+ * The model as a whole. `allowed`: a verified model; `experimental`: every other model; `unknown`: no
+ * model identified yet. Whether one write is verified, experimental or closed is in `features`, on
+ * every model: a verified model has experimental writes too.
  */
 export type WriteAccess = "allowed" | "experimental" | "unknown";
 

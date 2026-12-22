@@ -4,11 +4,12 @@ import type { DeviceAccessSnapshot, SchedulerStatusSnapshot, WriteResultRecord }
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES } from "../src/router-family.ts";
 import { DeviceAccess } from "../src/device-access.ts";
+import { VERIFIED_FEATURES } from "../src/firmware.ts";
 import { deviceSupportRow } from "../src/device-catalog.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
 import { cellularOpen } from "../web/src/core/cellular-view.ts";
-import { canWrite, experimentalOffer, experimentalWrites, hasSwitch, notOpenWrites, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
+import { canEditNickname, canWrite, experimentalOffer, experimentalWrites, firewallEditor, hasSwitch, isExperimentalWrite, locksGuarded, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
 import { deviceFeatureKey, featureKey, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, supportCells, switchScope, writeResultDetail, writeStateKey, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 
@@ -65,6 +66,7 @@ describe("console: the router's write and read access", () => {
     const t = (key: keyof (typeof SETTINGS_TEXT)["en"], params?: Record<string, string | number>): string => SETTINGS_TEXT.en[key].replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ""));
     // What FengSui writes to this router, in a line: never "read-only" for a model whose writes are open
     assert.equal(writesText("allowed", 0, t), "Writes: available (a verified model)");
+    assert.equal(writesText("allowed", 20, t, false, true), "Writes: 20 available. See the verification status for each below.", "a verified model with experimental writes says so");
     assert.equal(writesText("experimental", 3, t), "Writes: 3 available (never checked on a real router)");
     assert.equal(writesText("experimental", 0, t), "Writes: none available (not implemented for this model, or turned off)");
     assert.equal(writesText("unknown", 0, t), "Writes: only once the model is known");
@@ -73,38 +75,100 @@ describe("console: the router's write and read access", () => {
   });
 });
 
-describe("console: why a write is not open", () => {
-  /** The status a real gate hands the console for this model. */
-  const seen = (model: string): SchedulerStatusSnapshot => {
+describe("console: the later writes of a verified model, and why a write is closed", () => {
+  const LATER = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const;
+  /** The status a real gate hands the console for the H168-383, whose probe showed what these writes need. */
+  const h168 = (found: ReadonlyArray<string> = LATER, off: ReadonlyArray<string> = []): SchedulerStatusSnapshot => {
     const device = new DeviceAccess();
-    device.see(model, "4.4.0.1");
+    device.see("H168-383", "4.4.0.1(H1006SP19C00)");
+    device.noteEvidence("H168-383", Object.fromEntries(found.map((feature) => [feature, true])), null);
+    device.setDisabledWrites(off.map((feature) => ({ model: "H168-383", feature })));
     return { device: device.snapshot() } as unknown as SchedulerStatusSnapshot;
   };
-  const LATER = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const;
+  const none = { state: "unknown", source: "none" } as const;
+  const inGrid = (scheduler: SchedulerStatusSnapshot, feature: (typeof LATER)[number]) => deviceFeatureKey(none, { state: writeState(scheduler, feature), reason: writeReason(scheduler, feature) });
 
-  it("shows the H168-383 verified as a whole and its later writes not open, with the same words in every place", () => {
-    const h168 = seen("H168-383");
-    assert.equal(h168.device.writes, "allowed");
-    assert.deepEqual([...notOpenWrites(h168)].sort(), [...LATER].sort());
-    assert.ok(verifiedWrites(h168).includes("accessControl"), "Wi-Fi lists and the router's own time rules stay usable");
-    assert.equal(canWrite(h168, "deviceNickname"), false, "the explanation opens nothing");
+  it("has the H168-383's later writes on by default, each experimental with a switch, beside its verified ones without", () => {
+    const seen = h168();
+    assert.deepEqual([seen.device.writes, seen.device.verification, unverifiedModel(seen), locksGuarded(seen)], ["allowed", "verified", null, false], "the model itself stays verified");
     for (const feature of LATER) {
-      assert.equal(writeStateKey(writeState(h168, feature), writeReason(h168, feature)), "exp_state_not_open");
-      assert.equal(deviceFeatureKey(feature, { state: "unknown", source: "none" }, writeReason(h168, feature)), "capability_not_open");
+      assert.deepEqual([canWrite(seen, feature), hasSwitch(seen, feature), isExperimentalWrite(seen, feature), unconfirmedWrite(seen, [feature])], [true, true, true, true], feature);
+      assert.equal(writeStateKey(writeState(seen, feature), writeReason(seen, feature)), "exp_state_enabled");
+      assert.equal(inGrid(seen, feature), "capability_experimental");
+      assert.ok(experimentalWrites(seen).includes(feature), feature);
     }
-    // The support row's empty LAN cell is no longer "FengSui does not do this yet"
-    const cells = supportCells(deviceSupportRow("huawei", "H168-383"), "zh-CN", notOpenWrites(h168));
-    assert.deepEqual(cells.filter((cell) => cell.notOpen).map((cell) => cell.label), ["局域网与安全"]);
-    assert.match(SETTINGS_TEXT["zh-CN"].exp_state_not_open, /此型号尚未开放写入/);
-    assert.match(SETTINGS_TEXT["zh-CN"].access_writes_not_open, /整机验证过[\s\S]*尚未开放/);
+    for (const feature of ["bandLock", "accessControl", "roaming"] as const) {
+      assert.deepEqual([canWrite(seen, feature), hasSwitch(seen, feature), isExperimentalWrite(seen, feature), unconfirmedWrite(seen, [feature])], [true, false, false, false], feature);
+    }
+    assert.equal(firewallEditor(seen), "local");
+    assert.equal(canEditNickname(seen, false), true, "the name goes to the router");
+    assert.equal(unlockTextKeys(seen).label, "ctl.unlock_all");
   });
 
-  it("tells a write FengSui lacks from one it keeps closed, and one a report ruled out", () => {
-    const h168 = seen("H168-383");
-    assert.deepEqual([writeReason(h168, "apn"), writeReason(h168, "ussd")], ["not_implemented", "unsupported"]);
+  it("shows one the owner turned off as off, still switchable and still experimental, and leaves the rest on", () => {
+    const seen = h168(LATER, ["firewallMacFilter", "deviceNickname"]);
+    for (const feature of ["firewallMacFilter", "deviceNickname"] as const) {
+      assert.deepEqual([canWrite(seen, feature), hasSwitch(seen, feature), isExperimentalWrite(seen, feature)], [false, true, true], feature);
+      assert.equal(writeStateKey(writeState(seen, feature), writeReason(seen, feature)), "exp_state_disabled");
+      assert.equal(inGrid(seen, feature), "exp_state_disabled");
+    }
+    assert.equal(firewallEditor(seen), "disabled");
+    assert.deepEqual([canEditNickname(seen, false), canEditNickname(seen, true)], [false, false], "and never a local name instead");
+    assert.equal(canWrite(seen, "sipAlg"), true);
+  });
+
+  it("keeps the check of what the router has: a write the probe saw nothing for has no switch", () => {
+    const seen = h168(["sipAlg"]);
+    assert.deepEqual([canWrite(seen, "sipAlg"), canWrite(seen, "ipFilter"), hasSwitch(seen, "ipFilter"), isExperimentalWrite(seen, "ipFilter")], [true, false, false, false]);
+    assert.equal(inGrid(seen, "ipFilter"), "state_unknown", "too little was read to tell");
+  });
+
+  it("lists a write not identified yet on a known model, without a switch, and still calls it unchecked", () => {
+    const features = { ...Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, "verified"])), deviceNickname: "unknown" } as DeviceAccessSnapshot["features"];
+    const seen = status({ features });
+    assert.deepEqual(experimentalOffer(seen).filter(({ state }) => state === "unknown"), [{ feature: "deviceNickname", state: "unknown" }]);
+    assert.deepEqual([hasSwitch(seen, "deviceNickname"), experimentalWrites(seen).includes("deviceNickname")], [false, false]);
+    assert.deepEqual([unconfirmedWrite(seen, ["deviceNickname"]), unconfirmedWrite(seen, ["bandLock"])], [true, false]);
+    assert.equal(inGrid(seen, "deviceNickname"), "capability_unidentified");
+    for (const [locale, said] of [["zh-CN", /^还没识别到/], ["en", /^not identified yet/]] as const) {
+      for (const key of ["capability_unidentified", writeStateKey("unknown", "unknown")] as const) {
+        assert.match(SETTINGS_TEXT[locale][key], said);
+        assert.doesNotMatch(SETTINGS_TEXT[locale][key], /型号|model/, "the model is known");
+      }
+    }
+    // Before any model is known nothing is listed, and nothing is said of it
+    const early = status({ model: null, writes: "unknown", features });
+    assert.deepEqual([experimentalOffer(early), unconfirmedWrite(early, ["deviceNickname"])], [[], false]);
+  });
+
+  it("does not call a write somebody verified experimental once it is turned off", () => {
+    const off = (model: string) => status({ family: "huawei", model, writes: "experimental", features: { bandLock: "disabled", portForward: "disabled" } as DeviceAccessSnapshot["features"] });
+    const reported = VERIFIED_FEATURES.find((entry) => entry.family === "huawei" && entry.model !== "H168-383" && entry.access === "write" && entry.feature === "bandLock");
+    assert.ok(reported, "a Huawei model with a reported band lock");
+    assert.equal(isExperimentalWrite(off(reported.model), "bandLock"), false);
+    assert.equal(isExperimentalWrite(off("B535-232"), "bandLock"), true);
+  });
+
+  it("has no words left for a write kept closed until somebody checks it", () => {
+    for (const locale of ["zh-CN", "en"] as const) {
+      for (const gone of ["access_writes_not_open", "exp_state_not_open", "capability_not_open"]) assert.equal(Object.hasOwn(SETTINGS_TEXT[locale], gone), false, `${locale}: ${gone}`);
+    }
+    assert.equal(Object.hasOwn(zhCN, "topo.name_not_open") || Object.hasOwn(en, "topo.name_not_open"), false);
+    assert.doesNotMatch(Object.values(SETTINGS_TEXT["zh-CN"]).join("\n") + Object.values(zhCN).join("\n"), /尚未开放|未开放写入|「未开放」/);
+    for (const key of ["verification_verified", "verification_new_firmware"] as const) {
+      assert.match(SETTINGS_TEXT["zh-CN"][key], /标「实验性」的[\s\S]*默认开着[\s\S]*逐项关掉/, key);
+      assert.match(SETTINGS_TEXT.en[key], /marked experimental[\s\S]*on by default[\s\S]*turn each off/, key);
+    }
+  });
+
+  it("tells a write FengSui lacks from one a report ruled out", () => {
+    const seen = h168();
+    assert.deepEqual([writeReason(seen, "apn"), writeReason(seen, "ussd")], ["not_implemented", "unsupported"]);
     assert.equal(writeStateKey("not_implemented", "not_implemented"), "exp_state_not_implemented");
     assert.equal(writeStateKey("not_implemented", "unsupported"), "exp_state_unsupported");
-    assert.equal(deviceFeatureKey("apn", { state: "unknown", source: "none" }, "not_implemented"), "capability_not_implemented");
+    assert.equal(deviceFeatureKey(none, { state: "not_implemented", reason: "not_implemented" }), "capability_not_implemented");
+    // The support row says what is open by its marks alone
+    assert.deepEqual(Object.keys(supportCells(deviceSupportRow("huawei", "H168-383"), "zh-CN")[0] ?? {}), ["label", "mark"]);
   });
 
   it("tells too little read from no support, and keeps the open and turned-off words", () => {
@@ -115,13 +179,12 @@ describe("console: why a write is not open", () => {
     assert.equal(writeStateKey("disabled", "disabled"), "exp_state_disabled");
     // A status from a daemon without reasons falls back to what its state says
     const old = status({ writes: "experimental", features: Object.fromEntries(WRITE_FEATURES.map((f) => [f, "unsupported"])) as DeviceAccessSnapshot["features"] });
-    assert.deepEqual([writeReason(old, "deviceNickname"), notOpenWrites(old), writeReason(null, "deviceNickname")], ["unsupported", [], "unknown"]);
+    assert.deepEqual([writeReason(old, "deviceNickname"), writeReason(null, "deviceNickname")], ["unsupported", "unknown"]);
   });
 
   it("says in the rename dialog where the name goes, and never calls removing the local nickname a restore", () => {
-    assert.equal(zhCN["topo.name_not_open"], "此型号暂不能从烽燧改写路由器名称。保存后只在烽燧中显示。");
     assert.equal(zhCN["topo.remove_local"], "移除烽燧昵称");
-    for (const key of ["topo.name_not_open", "topo.name_not_built", "topo.name_unsupported", "topo.name_unread"] as const) {
+    for (const key of ["topo.name_not_built","topo.name_unsupported", "topo.name_unread"] as const) {
       assert.match(zhCN[key], /只在烽燧中显示/, key);
       assert.match(en[key], /only in FengSui/, key);
     }
@@ -140,16 +203,16 @@ describe("console: experimental writes on a model nobody verified", () => {
     // The H168-383: its own writes, and of the cellular settings only those checked on it in person
     const h168 = status({ features: features({ bandLock: "verified", reboot: "verified", roaming: "verified", networkMode: "verified", ussd: "not_implemented" }) });
     const open: ReadonlyArray<string> = ["bandLock", "reboot", "networkMode", "roaming"];
-    assert.deepEqual(verifiedWrites(h168), WRITE_FEATURES.filter((feature) => open.includes(feature)));
-    assert.deepEqual(cellularOpen(verifiedWrites(h168)), ["networkMode", "roaming"]);
-    // Another model's open writes are the experimental list's; an unknown model offers none yet
-    assert.deepEqual(verifiedWrites(status({ model: "B535-232", writes: "experimental", features: features({ reconnect: "verified" }) })), []);
-    assert.deepEqual([verifiedWrites(status({ model: null, writes: "unknown" })), verifiedWrites(null)], [[], []]);
+    assert.deepEqual(experimentalWrites(h168), WRITE_FEATURES.filter((feature) => open.includes(feature)));
+    assert.deepEqual(cellularOpen(experimentalWrites(h168)), ["networkMode", "roaming"]);
+    // An unknown model offers none yet
+    const unknown = Object.fromEntries(WRITE_FEATURES.map((f) => [f, "unknown"])) as DeviceAccessSnapshot["features"];
+    assert.deepEqual([experimentalWrites(status({ model: null, writes: "unknown", features: unknown })), experimentalOffer(status({ model: null, writes: "unknown", features: unknown })), experimentalWrites(null)], [[], [], []]);
   });
 
-  it("offers the writes that are open, a switch for those FengSui implements, and leaves the verified model as it was", () => {
+  it("offers the writes that are open, and a switch for the experimental ones and those reported on their own", () => {
     const verified = status({ features: Object.fromEntries(WRITE_FEATURES.map((f) => [f, "verified"])) as DeviceAccessSnapshot["features"] });
-    assert.deepEqual([canWrite(verified, "bandLock"), experimentalWrites(verified), experimentalOffer(verified), hasSwitch(verified, "bandLock")], [true, [], [], false]);
+    assert.deepEqual([canWrite(verified, "bandLock"), experimentalWrites(verified).length, experimentalOffer(verified).length, hasSwitch(verified, "bandLock")], [true, WRITE_FEATURES.length, WRITE_FEATURES.length, false], "the verified model's own writes: listed, without a switch");
     assert.deepEqual([writeState(null, "reboot"), canWrite(null, "reboot"), hasSwitch(null, "reboot")], ["unknown", true, false], "no model yet: the daemon checks in the write's session");
     const legacy = status({ model: "B535-232", writes: "experimental" });
     delete (legacy.device as Partial<DeviceAccessSnapshot>).features;
@@ -269,7 +332,7 @@ describe("console: experimental writes on a model nobody verified", () => {
     assert.deepEqual([SETTINGS_TEXT["zh-CN"].feature_smsWrite, SETTINGS_TEXT.en.feature_smsWrite], ["发送与管理短信", "Send and manage SMS"]);
     // The list says the writes were never checked on a real router, in place of the consent dialog that is gone
     assert.match(SETTINGS_TEXT["zh-CN"].exp_intro, /没有在真机上验证过[\s\S]*默认可用[\s\S]*逐项关闭/);
-    assert.match(SETTINGS_TEXT.en.exp_intro, /never checked on a real one[\s\S]*available by default[\s\S]*Turn off/);
+    assert.match(SETTINGS_TEXT.en.exp_intro, /never checked on a real router[\s\S]*available by default[\s\S]*Turn off/);
     assert.match(SETTINGS_TEXT["zh-CN"].exp_state_enabled, /没有在真机上验证过/);
     for (const locale of ["zh-CN", "en"] as const) {
       for (const gone of ["exp_type_model", "exp_confirm", "exp_on_title", "exp_risk_breaks"]) assert.equal(Object.hasOwn(SETTINGS_TEXT[locale], gone), false, `${locale}: ${gone}`);

@@ -180,7 +180,7 @@ export const ROUTER_OPERATIONS = {
       tool: "set_security_switches",
       title: "Change UPnP, DMZ and Firewall Switches",
       description:
-        "Turn the router's UPnP, DMZ host, firewall, its IP, MAC and URL filters, and the WAN ping block on or off. Send only the switches to change; the others stay as they are. get_router_settings shows the current state. A DMZ host is reachable from the internet on every port, and turning the firewall off removes the filters' protection.",
+        "Turn the router's UPnP, DMZ host, firewall, its IP, MAC and URL filters, and the WAN ping block on or off. Send only the switches to change; the others stay as they are. get_router_settings shows the current state. A DMZ host is reachable from the internet on every port, and turning the firewall off removes the filters' protection. Turning on the firewall or a filter puts the lists already saved in the router in force and may cut devices off: look at them with get_access_control and get_lan_settings first.",
       annotations: REPEATABLE,
       properties: {
         upnpEnabled: { type: "boolean", description: "true lets devices on the network open ports on the router by themselves (UPnP); false stops it." },

@@ -31,7 +31,7 @@ import type { MutexSessionScheduler } from "./scheduler.ts";
 import type { SmsAbilities } from "./sms/types.ts";
 import type { SupportedLocale } from "./types.ts";
 
-/** This router has nothing for an agent's test to write: a verified model, none identified yet, or no covered write on offer. */
+/** This router has nothing for an agent's test to write: none identified yet, or no covered experimental write on offer. */
 export class AgentTestUnavailableError extends Error {
   constructor() {
     super(AGENT_TEST_UNAVAILABLE_MESSAGE);

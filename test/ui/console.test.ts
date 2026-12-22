@@ -539,57 +539,92 @@ describe("the console in a browser", () => {
     } finally { await d.close(); }
   });
 
-  it("tells wired devices, Wi-Fi devices and devices on a Mesh node's Wi-Fi apart for the Wi-Fi list", async () => {
+  it("tells wired devices, Wi-Fi devices and devices on a Mesh node's Wi-Fi apart, with the firewall list open to edits and with it turned off", async () => {
     const d = live();
-    await signIn(page, d);
+    const { scheduler, settings } = d.stack;
     const row = (name: string): string => `[...document.querySelectorAll('#topologyCard tbody tr')].find((tr) => tr.textContent.includes(${literal(name)}))`;
-    await page.waitUntil(`Boolean(${row("tablet-upstairs")}) && ${row("tablet-upstairs")}.querySelector('button') !== null`, "the device list with its actions");
-    // A wired device's action cell says why there is no button; a Wi-Fi device behind the Mesh node keeps its button
-    const wired = await page.evaluate<{ text: string; buttons: number }>(`(() => { const cell = ${row("studio-mac")}.lastElementChild; return { text: cell.textContent, buttons: cell.querySelectorAll('button').length }; })()`);
-    assert.match(wired.text, /Wired: the Wi-Fi list can't block it/);
-    assert.equal(wired.buttons, 0);
-    assert.equal(await page.evaluate<string>(`${row("tablet-upstairs")}.lastElementChild.textContent.trim()`), "Block");
-
-    // The Mesh device's Block asks with the caveat, and a cancel sends nothing
+    const cell = (name: string): string => `${row(name)}?.lastElementChild`;
     const writes = (): number => (d.router.cpe?.stats.writes ?? []).length;
     const before = writes();
-    await page.evaluate(`${row("tablet-upstairs")}.lastElementChild.querySelector('button').click(); true`);
-    await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
-    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /on a Mesh node's Wi-Fi\. Whether this list reaches it has not been checked yet/);
-    await page.click("#confirmCancel");
-    await page.waitUntil(`!${isOpen("confirmDialog")}`, "the confirmation to close");
+    // What a row's button asks; the cancel sends nothing
+    const ask = async (name: string): Promise<string> => {
+      await page.evaluate(`${cell(name)}.querySelector('button').click(); true`);
+      await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
+      const said = await page.evaluate<string>("document.getElementById('confirmDialog').textContent");
+      await page.click("#confirmCancel");
+      await page.waitUntil(`!${isOpen("confirmDialog")}`, "the confirmation to close");
+      return said;
+    };
+    const wifi = "#accessDialog [data-section=wifi]";
+    const openAccess = async (): Promise<void> => {
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Access control')).click(); true");
+      await page.waitUntil(`document.getElementById('accessDialog').open && document.querySelector('${wifi} select') !== null`, "the access control panel");
+    };
+    const hint = `document.querySelector('${wifi} [data-list-note]')`;
+    const addButton = `[...document.querySelectorAll('${wifi} button')].find((b) => b.textContent.trim() === 'Add')`;
+    const typeMac = (value: string): Promise<unknown> =>
+      page.evaluate(`(() => { const input = document.querySelector('${wifi} input[aria-label="MAC address"]'); input.value = ${literal(value)}; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+    const mesh = /on a Mesh node's Wi-Fi\. Whether this list reaches it has not been checked yet/;
 
-    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Access control')).click(); true");
-    await page.waitUntil("document.getElementById('accessDialog').open && document.querySelector('#accessDialog select') !== null", "the access control panel");
-    // The picker lists Wi-Fi devices only, the Mesh one marked
-    const options = await page.evaluate<string[]>("[...document.querySelector('#accessDialog select').options].map((o) => o.textContent)");
+    // By default the firewall list covers all three; only the wireless ones are offered the Wi-Fi list as well
+    await signIn(page, d);
+    for (const name of ["studio-mac", "living-room-tv", "tablet-upstairs"]) {
+      await page.waitUntil(`${cell(name)}?.querySelector('button')?.textContent.trim() === 'Block internet'`, `${name}'s firewall button`);
+    }
+    const wired = await ask("studio-mac");
+    assert.match(wired, /firewall deny list/);
+    assert.doesNotMatch(wired, /Also block Wi-Fi|Mesh node/);
+    const wireless = await ask("living-room-tv");
+    assert.match(wireless, /Also block Wi-Fi/);
+    assert.doesNotMatch(wireless, /Mesh node/);
+    const behind = await ask("tablet-upstairs");
+    assert.match(behind, /Also block Wi-Fi/);
+    assert.match(behind, mesh);
+
+    await openAccess();
+    // The Wi-Fi list's picker lists Wi-Fi devices only, the Mesh one marked
+    const options = await page.evaluate<string[]>(`[...document.querySelector('${wifi} select').options].map((o) => o.textContent)`);
     assert.ok(options.some(o => /^tablet-upstairs · #\d+ · 02:00:5E:\*\*:\*\*:\*\* \(via a Mesh node\)$/.test(o)), options.join(" | "));
     assert.ok(options.some(o => /^living-room-tv · #\d+ · 02:00:5E:\*\*:\*\*:\*\*$/.test(o)), options.join(" | "));
     for (const name of ["studio-mac", "nas-ds923", "mesh-node"]) assert.ok(!options.some((o) => o.startsWith(name)), `${name} is wired: ${options.join(" | ")}`);
     assert.ok(!options.some((o) => o.startsWith("smart-plug")), "already on the list");
 
-    // A typed MAC of a wired device is not added: the hint says where to go instead
-    const mac = "document.querySelector('#accessDialog input[aria-label=\"MAC address\"]')";
-    const addButton = "[...document.querySelectorAll('#accessDialog button')].find((b) => b.textContent.trim() === 'Add')";
-    await page.evaluate(`(() => { const input = ${mac}; input.value = '02-00-5e-10-00-02'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-    const hint = "document.querySelector('#accessDialog [data-list-note=\"wired\"][role=status]')";
-    await page.waitUntil(`${hint} !== null && !${hint}.hidden`, "the wired-device hint");
-    assert.match(await page.evaluate<string>(`${hint}.textContent`), /“studio-mac · #\d+ · 02:00:5E:\*\*:\*\*:\*\*” is wired, so the Wi-Fi list cannot keep it out\. .*Security → MAC address filter/);
+    // A typed MAC of a wired device is not added there: the hint points at the firewall list above
+    await typeMac("02-00-5e-10-00-02");
+    await page.waitUntil(`${hint}?.dataset.listNote === 'wired' && !${hint}.hidden`, "the wired-device hint");
+    assert.match(await page.evaluate<string>(`${hint}.textContent`), /“studio-mac · #\d+ · 02:00:5E:\*\*:\*\*:\*\*” is wired\. Add it under Block internet above/);
     assert.equal(await page.evaluate<boolean>(`${addButton}.disabled`), true);
     // A Wi-Fi device's MAC clears it again
-    await page.evaluate(`(() => { const input = ${mac}; input.value = '02:00:5E:10:00:03'; input.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
-    await page.waitUntil(`document.querySelector('#accessDialog [role=status]').hidden`, "the hint to go");
+    await typeMac("02:00:5E:10:00:03");
+    await page.waitUntil(`${hint}.hidden`, "the hint to go");
     assert.equal(await page.evaluate<boolean>(`${addButton}.disabled`), false);
     await closeDialogs(page);
-    assert.equal(writes(), before, "nothing reached the router");
 
-    // The firewall's own MAC switch says what it is and where its list lives
+    // The firewall's own MAC switch says where its list is edited
     await page.click('[data-action="open-controls"]');
     await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
     const fw = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('Firewall MAC filter'))";
     await page.waitUntil(`Boolean(${fw})`, "the firewall MAC switch");
-    assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices may reach the internet.*Security → MAC address filter/);
+    assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices under Connected devices → Access control/);
     await closeDialogs(page);
+
+    // Turned off, only the Wi-Fi list is left: a wired device's cell says why it has no button
+    try {
+      scheduler.device.setDisabledWrites([{ model: "H168-383", feature: "firewallMacFilter" }]);
+      await signIn(page, d);
+      await page.waitUntil(`${cell("tablet-upstairs")}?.textContent.trim() === 'Block'`, "the Wi-Fi list's button");
+      assert.match(await page.evaluate<string>(`${cell("studio-mac")}.textContent`), /Wired: the Wi-Fi list can't block it/);
+      assert.equal(await page.evaluate<number>(`${cell("studio-mac")}.querySelectorAll('button:not(.fs-help)').length`), 0);
+      assert.match(await ask("tablet-upstairs"), mesh);
+      await openAccess();
+      await typeMac("02-00-5e-10-00-02");
+      await page.waitUntil(`${hint}?.dataset.listNote === 'wired' && !${hint}.hidden`, "the wired-device hint");
+      assert.match(await page.evaluate<string>(`${hint}.textContent`), /is wired, so the Wi-Fi list cannot keep it out\. .*Security → MAC address filter/);
+      await closeDialogs(page);
+    } finally {
+      scheduler.device.setDisabledWrites(settings.disabledWrites);
+    }
+    assert.equal(writes(), before, "nothing reached the router");
   });
 
   it("gives the small buttons and the term help a finger-sized hit area on a touch screen only", async () => {
@@ -916,6 +951,38 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("says that a router with UPnP on showed no port mapping list, and nothing of it once UPnP is off (H168-383)", async () => {
+    // Its own router: an earlier test may have left the shared one's UPnP off
+    const d = await world();
+    try {
+      const { monitor, scheduler, controls } = d.stack;
+      await until(() => monitor.getDeviceProbe() !== null, "the identification to look for the list");
+      assert.equal(scheduler.device.lanSections.includes("upnpMappings"), false);
+      const unlisted = "document.querySelector('#controlsDialog [data-upnp-unlisted]')";
+      const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
+      const open = async (on: boolean): Promise<void> => {
+        await signIn(page, d);
+        await page.click('[data-action="open-controls"]');
+        await page.waitUntil(`${upnp}?.disabled === false && ${upnp}.checked === ${on}`, "the UPnP switch as read");
+      };
+      await open(true);
+      // Said, not shown as none, and nothing is asked
+      assert.match(await page.evaluate<string>(`${unlisted}?.textContent ?? ''`), /found no port mapping list on this router/);
+      assert.equal(await page.evaluate<boolean>("document.querySelector('#controlsDialog [data-action=upnpMappings]') === null"), true);
+      assert.equal(d.router.cpe?.count("/api/ntwk/lan_upnp_portmapping"), 0);
+      await closeDialogs(page);
+
+      await controls.setSecuritySwitches({ upnpEnabled: false });
+      await monitor.refreshSettings({ ignoreCooldown: true });
+      await open(false);
+      assert.equal(await page.evaluate<boolean>(`${unlisted} === null`), true);
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await closeDialogs(page);
+      await d.close();
+    }
+  });
+
   it("keeps an accepted Wi-Fi 7 write and a redial apart from their effect, and reads only when asked (H168-383)", async () => {
     const d = live();
     const cpe = d.router.cpe;
@@ -924,9 +991,6 @@ describe("the console in a browser", () => {
     await page.click('[data-action="open-controls"]');
     const mlo = `document.querySelector('#controlsDialog input[aria-label="Wi-Fi 7 multi-link (MLO)"]')`;
     await page.waitUntil(`${mlo}?.disabled === false`, "the MLO switch, once the settings are read");
-    // FengSui offers no port mapping list for it: not shown as none, and nothing is asked
-    assert.equal(await page.evaluate<boolean>("document.querySelector('#controlsDialog [data-action=upnpMappings]') === null"), true);
-    assert.equal(cpe.count("/api/ntwk/lan_upnp_portmapping"), 0);
     const was = await page.evaluate<boolean>(`${mlo}.checked`);
     const status = `document.querySelector('#controlsDialog [data-write="mloEnable"]')`;
     const flip = async (): Promise<void> => {
@@ -3686,13 +3750,92 @@ describe("the console in a browser", () => {
     }
   });
 
-  it("lets the owner allow AI agents to test the router: the switch on every model, the prompt where there are writes to test", async () => {
-    // The verified model: the switch (the read-only endpoint probe), no write test to walk an agent through
+  it("has the H168-383's experimental writes on by default, and keeps one off across a reload until its owner turns it back on", async () => {
+    const d = await world();
+    try {
+      const { settings, scheduler } = d.stack;
+      await until(() => scheduler.device.writeState("sipAlg") === "enabled", "the identification to find the SIP settings");
+      const LATER = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"];
+      const row = (feature: string, rest = ""): string => `document.querySelector('#settingsDialog li[data-feature=${feature}]${rest}')`;
+      const openDevice = async (state: string): Promise<void> => {
+        await openSettings(page, "Device");
+        await page.waitUntil(`${row("sipAlg", `[data-state=${state}] input`)} !== null`, `SIP ALG ${state}`);
+      };
+      const openSip = async (): Promise<void> => {
+        await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]') !== null", "the LAN button");
+        await page.click("#topologyCard [data-action=lan]");
+        await page.waitUntil("document.querySelector('#lanDialog [data-action=sipAlg]')?.disabled === false", "the LAN panel");
+        await page.click("#lanDialog [data-action=sipAlg]");
+        await page.waitUntil("document.querySelector('#lanDialog [data-action=sipAlg]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('#lanDialog fieldset .loading') === null", "the SIP settings");
+      };
+      const port = "document.querySelector('#lanDialog input[name=port]')";
+
+      await signIn(page, d);
+      await openDevice("enabled");
+      const shown = await page.evaluate<Array<[string, boolean, boolean]>>(`${JSON.stringify(LATER)}.map((f) => { const li = document.querySelector('#settingsDialog li[data-feature=' + f + ']'); return [li?.dataset.state ?? 'missing', li?.querySelector('input')?.checked === true, li?.querySelector('[data-role=experimental]') != null]; })`);
+      assert.deepEqual(shown, LATER.map(() => ["enabled", true, true]), "each on, with its switch, marked experimental");
+      assert.deepEqual(await page.evaluate<boolean[]>(`[${row("bandLock", " input")} === null, ${row("bandLock", " [data-role=experimental]")} === null, ${row("bandLock")}.dataset.state === 'verified']`), [true, true, true], "a write verified on it stays so");
+      await page.click("#settingsDialog li[data-feature=sipAlg] input");
+      await until(() => settings.disabledWrites.some((entry) => entry.model === "H168-383" && entry.feature === "sipAlg"), "the choice saved");
+      await page.waitUntil(`${row("sipAlg", "[data-state=disabled] input")}?.checked === false`, "shown as off");
+      await closeDialogs(page);
+
+      // After a reload it is still off; the panel shows the setting, says why, and has nothing to submit
+      await signIn(page, d);
+      await openDevice("disabled");
+      assert.equal(await page.evaluate<boolean>(`${row("sipAlg", " [data-role=experimental]")} !== null`), true, "off, and still an experimental one");
+      assert.equal(await page.evaluate<string>(`${row("ipFilter")}.dataset.state`), "enabled", "the others stay on");
+      await closeDialogs(page);
+      await openSip();
+      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog [data-role=write-off]').textContent"), /This write is turned off/);
+      assert.equal(await page.evaluate<boolean>(`${port} === null`), true);
+      const refused = await page.evaluate<[number, string]>(`fetch('/api/control/sip-alg', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ revision: "a".repeat(64), enabled: true, port: 5061, confirm: true }))} }).then(async (res) => [res.status, (await res.json()).errorCode])`);
+      assert.deepEqual(refused, [409, "DEVICE_WRITE_DISABLED"], "the daemon refuses it too, whoever asks");
+      assert.equal((d.router.cpe?.stats.writes ?? []).some((write) => write.path === "/api/security/sip"), false);
+      await closeDialogs(page);
+
+      // Turned back on, it writes again, and its confirmation says nobody checked it
+      await openDevice("disabled");
+      await page.click("#settingsDialog li[data-feature=sipAlg] input");
+      await page.waitUntil(isOpen("confirmDialog"), "the turn-back-on confirmation");
+      await page.click("#confirmOk");
+      await page.waitUntil(`${row("sipAlg", "[data-state=enabled] input")}?.checked === true`, "shown as on");
+      assert.deepEqual(settings.disabledWrites, []);
+      await closeDialogs(page);
+      await openSip();
+      await page.waitUntil(`${port} !== null`, "the port to edit");
+      assert.equal(await page.evaluate<boolean>("document.querySelector('#lanDialog [data-role=write-off]') === null"), true);
+      const writes = (): number => (d.router.cpe?.stats.writes ?? []).filter((write) => write.path === "/api/security/sip").length;
+      await page.evaluate(`${port}.value = "5062"; ${port}.dispatchEvent(new Event("input", { bubbles: true })); true`);
+      await page.click("#lanDialog [data-action=save]");
+      await page.waitUntil(isOpen("confirmDialog"), "the write's own confirmation");
+      assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /never checked on a real router/);
+      assert.equal(writes(), 0, "nothing sent before the confirmation");
+      await page.click("#confirmOk");
+      await until(() => writes() === 1, "the write at the router");
+      await page.waitUntil(`${port}?.value === "5062"`, "the setting as read back");
+      await closeDialogs(page);
+      // The result is listed, and each switch is described by the state beside it
+      await openDevice("enabled");
+      await page.waitUntil("document.getElementById('settingsDialog').textContent.includes('read back: matches')", "the write's result");
+      assert.match(await page.evaluate<string>(`document.getElementById(${row("sipAlg", " input")}.getAttribute('aria-describedby')).textContent`), /never checked on a real router/);
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await closeDialogs(page);
+      await d.close();
+    }
+  });
+
+  it("lets the owner allow AI agents to test the router: the switch and the prompt on every model with writes to test", async () => {
+    // The verified model: the prompt names it and its experimental writes, and leaves the verified ones alone
     const d = live();
     await signIn(page, d);
     await openSettings(page, "Device");
     await page.waitUntil(`document.querySelector('#settingsDialog [data-agent-test=section] select[data-setting="agentExperimental"]') !== null`, "the switch");
-    assert.equal(await page.evaluate<boolean>("document.querySelector('#settingsDialog [data-agent-test=prompt]') === null"), true);
+    await page.waitUntil(`document.querySelector('#settingsDialog [data-agent-test=prompt] pre')?.textContent.includes('H168-383')`, "the prompt for the verified model");
+    const own = await page.evaluate<string>("document.querySelector('#settingsDialog [data-agent-test=prompt] pre').textContent");
+    assert.match(own, /set_device_nickname/);
+    assert.doesNotMatch(own, /lock_band|lock_cell|reboot_cpe/);
     await closeDialogs(page);
 
     const other = await world({ scenario: "unverified" });

@@ -1,13 +1,14 @@
-import { hasFeatureReports } from "../../../src/firmware.ts";
+import { hasFeatureReports, isVerifiedFeature } from "../../../src/firmware.ts";
 import type { WriteReason } from "../../../src/device-states.ts";
 import type { ReadSection, SchedulerStatusSnapshot, WriteFeature, WriteFeatureState, WriteResultRecord } from "../../../src/api-contract.ts";
 
 /**
  * What the console offers for the router it watches, decided without the DOM from
- * `schedulerStatus.device`: on a model FengSui was not verified on, the writes FengSui implements
- * for it are open (as experimental writes) unless their owner turned them off, and a section the
- * model turned out not to provide shows as such instead of waiting for data. The daemon enforces
- * both on its side; this only keeps the console from offering what it would refuse.
+ * `schedulerStatus.device`: on every model the writes FengSui implements for it are open unless their
+ * owner turned them off, as experimental writes where nobody verified them there, and a section the
+ * model turned out not to provide shows as such instead of waiting for data. What a write may do goes
+ * by its own state, never by whether its model was verified. The daemon enforces both on its side;
+ * this only keeps the console from offering what it would refuse.
  */
 
 /** The model of a router nobody verified, as the daemon shows it (`?` when it is not plain text); `null` on a verified or unknown one. */
@@ -75,12 +76,6 @@ export function writeReason(scheduler: SchedulerStatusSnapshot | null, feature: 
   return scheduler?.device.writeReasons?.[feature] ?? STATE_REASONS[writeState(scheduler, feature)];
 }
 
-/** The writes FengSui has for this router's brand but keeps closed on this verified model, in the daemon's order. */
-export function notOpenWrites(scheduler: SchedulerStatusSnapshot | null): WriteFeature[] {
-  const reasons = scheduler?.device.writeReasons;
-  return reasons ? (Object.keys(reasons) as WriteFeature[]).filter((feature) => reasons[feature] === "not_open") : [];
-}
-
 /** The server offers a local editor only for an unambiguous row. A
  * disabled native write must never silently become a local one. */
 export function canEditNickname(scheduler: SchedulerStatusSnapshot | null, local: boolean): boolean {
@@ -100,40 +95,48 @@ export function canWrite(scheduler: SchedulerStatusSnapshot | null, feature: Wri
   return state === "verified" || state === "enabled" || state === "unknown";
 }
 
-/**
- * The writes open on a router of a model nobody verified, in the daemon's order: the experimental ones,
- * and those someone verified on this model (`VERIFIED_FEATURES`), which stay open the same way.
- */
+/** Every write open on this router, in the daemon's order: the experimental ones, and those verified on its model. */
 export function experimentalWrites(scheduler: SchedulerStatusSnapshot | null): WriteFeature[] {
-  const features = scheduler?.device.writes === "experimental" ? scheduler.device.features : undefined;
-  return features ? (Object.keys(features) as WriteFeature[]).filter((feature) => features[feature] === "enabled" || features[feature] === "verified") : [];
+  return experimentalOffer(scheduler).flatMap(({ feature, state }) => (state === "enabled" || state === "verified" ? [feature] : []));
+}
+
+/** A write nobody verified on this model, whether it is on or its owner turned it off. */
+export function isExperimentalWrite(scheduler: SchedulerStatusSnapshot | null, feature: WriteFeature): boolean {
+  const state = writeState(scheduler, feature);
+  if (!scheduler || state !== "disabled") return state === "enabled";
+  // Off hides whether someone verified it: the reports on record tell
+  return !isVerifiedFeature(scheduler.device.family ?? "huawei", scheduler.device.model ?? "", feature, "write");
 }
 
 /**
- * The writes open on a verified model (the H168-383), in the daemon's order: all are verified ones,
- * the cellular settings only where they were checked on it in person (`VERIFIED_FEATURES`).
+ * A write's confirmation says it was never checked on a real router: an open write nobody verified on
+ * this model. On a known model that covers one still to be identified (`unknown`): a verified one never is.
  */
-export function verifiedWrites(scheduler: SchedulerStatusSnapshot | null): WriteFeature[] {
-  const features = scheduler?.device.writes === "allowed" ? scheduler.device.features : undefined;
-  return features ? (Object.keys(features) as WriteFeature[]).filter((feature) => features[feature] === "verified") : [];
-}
-
-/** A write's confirmation says it was never checked on a real router: an open write nobody verified on this model. */
 export function unconfirmedWrite(scheduler: SchedulerStatusSnapshot | null, features: ReadonlyArray<WriteFeature>): boolean {
-  return features.some((feature) => writeState(scheduler, feature) === "enabled");
+  return features.some((feature) => {
+    const state = scheduler?.device.features?.[feature];
+    return state === "enabled" || (state === "unknown" && scheduler?.device.model != null);
+  });
 }
 
-/** Every write feature with its state, for the Device tab of a model nobody verified (empty otherwise). */
+/**
+ * Every write feature with its state, for the Device tab (none before the model is known). One the
+ * identification on record never asked about stays listed as `unknown`, without a switch.
+ */
 export function experimentalOffer(scheduler: SchedulerStatusSnapshot | null): Array<{ feature: WriteFeature; state: WriteFeatureState }> {
-  const features = scheduler?.device.writes === "experimental" ? scheduler.device.features : undefined;
-  return features ? (Object.keys(features) as WriteFeature[]).map((feature) => ({ feature, state: features[feature] })) : [];
+  const features = scheduler?.device.features;
+  if (!features || scheduler.device.model === null) return [];
+  return (Object.keys(features) as WriteFeature[]).map((feature) => ({ feature, state: features[feature] }));
 }
 
-/** A write its owner can turn off or back on: one FengSui implements for this router, on a model nobody verified. */
+/**
+ * A write its owner can turn off or back on: every experimental one, on any model. A write verified
+ * on its own (`VERIFIED_FEATURES`) keeps its switch on a model that was not verified as a whole; the
+ * verified model's own writes have none.
+ */
 export function hasSwitch(scheduler: SchedulerStatusSnapshot | null, feature: WriteFeature): boolean {
-  if (scheduler?.device.writes !== "experimental") return false;
   const state = writeState(scheduler, feature);
-  return state === "enabled" || state === "disabled" || state === "verified";
+  return state === "enabled" || state === "disabled" || (state === "verified" && unverifiedModel(scheduler) !== null);
 }
 
 /** How a write result's read-back reads in the console: its tone and the outcome to name. */

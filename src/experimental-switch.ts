@@ -9,18 +9,18 @@ export type ExperimentalSwitchResult =
   | { ok: false; errorCode: "EXPERIMENTAL_OWNER_SWITCH"; message: string; detail: string };
 
 /**
- * Turn one experimental write off, or back on, for the console and for AI agents alike. On a model
- * nobody verified, the writes FengSui implements for the router are on by default; this is the
- * switch per write, kept for the model it was turned off on. Only a write that is open there or was
- * turned off has one: a write FengSui does not implement for this router, or one the router lacks
- * what it needs for, stays refused whatever is asked, and a verified model has no switches. The
- * write gate sees the change at once; the caller audits `detail`. An AI agent (`by: "agent"`) turns
+ * Turn one experimental write off, or back on, for the console and for AI agents alike. The writes
+ * FengSui implements for the router and nobody verified on its model are on by default, on every
+ * model; this is the switch per write, kept for the model it was turned off on. Only a write that is
+ * open there or was turned off has one: a write FengSui does not implement for this router, or one the
+ * router lacks what it needs for, stays refused whatever is asked, and what the verification of a
+ * verified model covers has no switch (`DeviceAccess.switchable`). The write gate sees the change at once; the caller audits `detail`. An AI agent (`by: "agent"`) turns
  * back on only a write an agent turned off: one the owner turned off stays off until the owner turns
  * it on. No dependencies beyond the parts it uses: the online demo turns its writes off and on with it too.
  */
 export function switchExperimentalWrite(
   settings: Pick<ConsoleSettings, "disabledWrites" | "disableWrite" | "enableWrite" | "mayEnableWrite">,
-  device: Pick<DeviceAccess, "current" | "setDisabledWrites" | "snapshot" | "writeState" | "writes">,
+  device: Pick<DeviceAccess, "current" | "setDisabledWrites" | "snapshot" | "switchable" | "writeState">,
   request: { feature: unknown; enabled: unknown },
   by: WriteSwitcher = "owner"
 ): ExperimentalSwitchResult {
@@ -31,8 +31,7 @@ export function switchExperimentalWrite(
   if (typeof enabled !== "boolean") return { ok: false, errorCode: "VALIDATION_ERROR", message: '"enabled" must be true or false', detail: null };
   const state = device.writeState(feature as WriteFeature);
   const current = device.current?.model;
-  const switchable = device.writes === "experimental" && (state === "enabled" || state === "disabled" || state === "verified");
-  if (!current || !switchable) {
+  if (!current || !device.switchable(feature as WriteFeature)) {
     return { ok: false, errorCode: "EXPERIMENTAL_UNAVAILABLE", message: `${feature} has no switch on this router (${state})`, detail: `${feature} ${enabled ? "on" : "off"}: ${state}`, state };
   }
   const model = device.snapshot().model ?? "?";

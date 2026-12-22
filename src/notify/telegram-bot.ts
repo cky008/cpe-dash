@@ -6,7 +6,7 @@ import { AtomicFileWriter, StorageCipher, assertKnownDataFormat } from "../encry
 import { firmwareReviewPrompt } from "../firmware.ts";
 import { interpolateTemplate } from "../i18n.ts";
 import type { FengSuiCore } from "../core.ts";
-import { type FeatureWriteAccess, gateRefuses } from "../device-access.ts";
+import type { DeviceAccess } from "../device-access.ts";
 import type { NetworkMode, UssdRequest } from "../cellular.ts";
 import { type InputOf, type OperationName, TELEGRAM_COMMANDS, operationActions, operationInput, operationRecord } from "../operations/registry.ts";
 import { BrowserSessionYieldedError, DeviceReadOnlyError, DeviceWriteDisabledError } from "../scheduler.ts";
@@ -315,6 +315,8 @@ const TEXT = {
     cmd_ussd: "发送 USSD 代码",
     cell_refused: "🔒 {what}：{reason}",
     reason_unavailable: "烽燧在这台路由器（{model}）上做不了这项。",
+    reason_unidentified: "烽燧还没识别完这台路由器（{model}），暂时不能改。什么都没有发给路由器，过一会儿再试。",
+    sms_unidentified: "🔒 烽燧还没识别完这台路由器（{model}），暂时不能改动短信。过一会儿再试。",
     reason_disabled: "你在控制台「设置 → 设备」里关掉了这项。",
     cell_working: "⏳ 正在发给路由器…",
     cell_expired: "这张卡片已经过期，请重新发送指令。",
@@ -512,6 +514,8 @@ const TEXT = {
     cmd_ussd: "Send a USSD code",
     cell_refused: "🔒 {what}: {reason}",
     reason_unavailable: "FengSui cannot do this on this router ({model}).",
+    reason_unidentified: "FengSui has not finished identifying this router ({model}), so it cannot change this yet. Nothing was sent to the router. Try again in a moment.",
+    sms_unidentified: "🔒 FengSui has not finished identifying this router ({model}), so it cannot change SMS yet. Try again in a moment.",
     reason_disabled: "You turned this off under Settings → Device in the console.",
     cell_working: "⏳ Sending it to the router…",
     cell_expired: "This card has expired; send the command again.",
@@ -1096,7 +1100,7 @@ export class TelegramBot implements NotificationChannel {
       locale: this.locale,
     });
     // Where the gate refuses SMS writes (a model nobody verified without them, or with them turned off), a message can be read, not answered: no reply, read or delete
-    const writable = this.#readOnlyModel() === null;
+    const writable = this.#gateRefusal("smsSend") === null;
     // Nor is a reply taken where the router's interface has no way to send
     const canSend = this.sms?.abilities?.send !== false;
     const replyPhone = writable && canSend && message.sender.dialable ? (message.sender.e164 ?? message.phone) : null;
@@ -1111,7 +1115,7 @@ export class TelegramBot implements NotificationChannel {
    * unread, and delete it where the router deletes one message. Only what this router lets FengSui do is offered.
    */
   #smsKeyboard(message: { uid: string; threadKey: string; isUnread: boolean }, expanded: boolean): InlineKeyboard | undefined {
-    const writable = this.#readOnlyModel() === null;
+    const writable = this.#gateRefusal("smsSend") === null;
     const canDelete = (this.sms?.abilities?.delete ?? "message") === "message";
     const more: InlineButton[] = [];
     const readCb = callbackData("nr", message.uid);
@@ -1517,10 +1521,12 @@ export class TelegramBot implements NotificationChannel {
         await answer(this.#plain("sms_disabled"), true);
         return;
       }
-      const readOnlyModel = this.#readOnlyModel();
-      if (readOnlyModel !== null && WRITE_CALLBACKS.has(action)) {
-        await answer(this.#plain("read_only_short", { model: readOnlyModel }), true);
-        if (messageId !== undefined && action !== "wizstart") await this.#clearButtons(chatId, messageId);
+      const refused = WRITE_CALLBACKS.has(action) ? this.#gateRefusal("smsSend") : null;
+      if (refused !== null) {
+        const model = this.#routerModel();
+        // Not identified yet passes by itself: the buttons stay for then
+        await answer(this.#plain(refused === "unknown" ? "sms_unidentified" : "read_only_short", { model }), true);
+        if (refused !== "unknown" && messageId !== undefined && action !== "wizstart") await this.#clearButtons(chatId, messageId);
         return;
       }
       switch (action) {
@@ -1749,14 +1755,14 @@ export class TelegramBot implements NotificationChannel {
 
   /**
    * Say why the gate will not let this write through on this router (turned off in the console, or
-   * nothing FengSui can do there), and resolve `true`; `false` when it may go ahead. A router whose
-   * model is not known yet goes ahead: the write confirms the model in its own session.
+   * nothing FengSui can do there, or not identified far enough to tell), and resolve `true`; `false`
+   * when it may go ahead. A router whose model is not known yet goes ahead: the write confirms the
+   * model in its own session.
    */
   async #refuseCellular(to: ReplyTo, op: OperationName, what: TextKey): Promise<boolean> {
-    const device = this.core.scheduler.device;
-    const access = this.#gateRefusal(op);
-    if (access === null) return false;
-    const reason = access === "disabled" ? this.#plain("reason_disabled") : this.#plain("reason_unavailable", { model: device.snapshot().model ?? "?" });
+    const refused = this.#gateRefusal(op);
+    if (refused === null) return false;
+    const reason = refused === "disabled" ? this.#plain("reason_disabled") : this.#plain(refused === "unknown" ? "reason_unidentified" : "reason_unavailable", { model: this.#routerModel() });
     await this.#reply(to, "cell_refused", { what: this.#plain(what), reason });
     return true;
   }
@@ -1851,6 +1857,8 @@ export class TelegramBot implements NotificationChannel {
       const op: PendingCellularOpBody | null = mode !== null ? { kind: "netmode", mode } : enabled !== null ? { kind: "airplane", enabled } : null;
       await answer();
       if (!op) return;
+      // The gate may have closed since the choice was offered
+      if (await (op.kind === "netmode" ? this.#refuseCellular(to, "networkMode", "netmode_title") : this.#refuseCellular(to, "airplaneSwitch", "airplane_title"))) return;
       const token = this.#holdOp(chatId, op);
       const keyboard: InlineKeyboard = { inline_keyboard: [[{ text: this.#tx("btn_confirm"), callback_data: `${action}ok:${token}` }, { text: this.#tx("btn_cancel"), callback_data: `opno:${token}` }]] };
       if (op.kind === "netmode") return await card(this.#tx("netmode_confirm", { mode: this.#modeName(op.mode) }), keyboard);
@@ -2525,7 +2533,7 @@ export class TelegramBot implements NotificationChannel {
     const writing = scope !== undefined && this.#liveDraft(scope) !== null;
     return {
       inline_keyboard: [
-        ...(this.#readOnlyModel() === null ? [[{ text: this.#tx(writing ? "btn_back_to_draft" : "btn_new"), callback_data: "wizstart:1" }]] : []),
+        ...(this.#gateRefusal("smsSend") === null ? [[{ text: this.#tx(writing ? "btn_back_to_draft" : "btn_new"), callback_data: "wizstart:1" }]] : []),
         [
           { text: this.#tx("btn_inbox"), callback_data: "inbox:1" },
           { text: this.#tx("btn_unread"), callback_data: "unread:1" },
@@ -2543,20 +2551,16 @@ export class TelegramBot implements NotificationChannel {
     await this.api.call("editMessageReplyMarkup", { chat_id: chatId, message_id: messageId, reply_markup: keyboard }).catch(() => undefined);
   }
 
-  /**
-   * The router's model when SMS writes are closed there (a model nobody verified that FengSui has no
-   * SMS write for, or whose owner turned SMS writes off), else `null`.
-   */
-  #readOnlyModel(): string | null {
-    return this.#gateRefusal("smsSend") !== null ? (this.core.scheduler.device.snapshot().model ?? "?") : null;
+  #routerModel(): string {
+    return this.core.scheduler.device.snapshot().model ?? "?";
   }
 
-  /** How the write gate refuses an operation on this router: at the first of its writes it closes (`null`: every one is open). */
-  #gateRefusal(op: OperationName): Extract<FeatureWriteAccess, "disabled" | "unavailable"> | null {
+  /** Why an operation gets no card on this router: at the first of its writes that is not open (`null`: every one is). */
+  #gateRefusal(op: OperationName): ReturnType<DeviceAccess["refusal"]> {
     const device = this.core.scheduler.device;
     for (const action of operationActions(op)) {
-      const access = device.actionAccess(action);
-      if (gateRefuses(access)) return access;
+      const refused = device.refusal(action);
+      if (refused !== null) return refused;
     }
     return null;
   }
@@ -2585,9 +2589,9 @@ export class TelegramBot implements NotificationChannel {
   }
 
   async #refuseReadOnly(to: ReplyTo): Promise<boolean> {
-    const model = this.#readOnlyModel();
-    if (model === null) return false;
-    await this.#reply(to, "read_only", { model });
+    const refused = this.#gateRefusal("smsSend");
+    if (refused === null) return false;
+    await this.#reply(to, refused === "unknown" ? "sms_unidentified" : "read_only", { model: this.#routerModel() });
     return true;
   }
 

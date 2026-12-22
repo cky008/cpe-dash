@@ -17,8 +17,9 @@ export type SchedulerPriority = "high" | "normal" | "low";
 
 /**
  * What a write learns in its own session, once the gate looked at the model right before it: whether
- * the router is a model nobody verified (then only the generic implementation may write, `generic`),
- * the LTE bands such a band lock may use, and the check the generic write fills in as it goes.
+ * this write goes through the brand's shared implementation, checked and read back (`generic`: an
+ * experimental write on any model, and every write on a model nobody verified), the LTE bands such a
+ * band lock may use, and the check the write fills in as it goes.
  */
 export interface WriteContext {
   readonly generic: boolean;
@@ -26,6 +27,11 @@ export interface WriteContext {
   readonly check: WriteCheck;
   /** A switch may also activate a dormant list with its own opt-out. */
   readonly requireFeature?: (feature: WriteFeature) => void;
+  /**
+   * The gate once more, for the write and every feature `requireFeature` named. A generic write is
+   * checked with it before its first command; a verified one only where its driver asks.
+   */
+  readonly verify?: () => void;
   /** Before each further, independent command after one was already sent. */
   readonly recheck?: () => void;
 }

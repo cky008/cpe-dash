@@ -47,7 +47,22 @@ const POLL_SEQUENCES = {
   topology: [...LOGIN, "GET /api/system/HostInfo", "GET /api/system/topology", LOGOUT],
   accessControl: [...LOGIN, "GET /api/wlan/multi-macfilter-settings-ex", "GET /api/wlan/wifi-feature-switch", "GET /api/timerule/timerule", LOGOUT],
 };
-const PROBE_SESSION = [...LOGIN, ...DEVICE_PROBE_PATHS.map((p) => `GET ${p}`), LOGOUT];
+/** What the identification read before v1.12.0, byte for byte: it stays the beginning of the session. */
+const PROBE_BEFORE = [...LOGIN, ...DEVICE_PROBE_PATHS.map((p) => `GET ${p}`)];
+/** What the writes nobody verified on the H168-383 go by, read after all of it (written out: a change here is a change on the wire). */
+const PROBE_ADDED = [
+  "GET /api/security/upnp",
+  "GET /api/system/HostInfo",
+  "GET /api/security/feature-switch",
+  "GET /api/security/lan-ip-filter",
+  "GET /api/security/url-filter",
+  "GET /api/security/virtual-servers",
+  "GET /api/security/sip",
+  "GET /config/global/config.xml",
+  "GET /api/dhcp/settings",
+  "GET /api/dhcp/static-addr-info",
+];
+const PROBE_SESSION = [...PROBE_BEFORE, ...PROBE_ADDED, LOGOUT];
 
 async function waitFor(what: () => boolean, label: string): Promise<void> {
   for (let i = 0; i < 200 && !what(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
@@ -113,7 +128,8 @@ describe("device identification on the strict H168-383", () => {
       const writes = fx.cpe.stats.writes.length;
       let probe: DeviceProbeResult | null = null;
       const sent = await fx.during(async () => (probe = await fx.core.monitor.identifyDevice()));
-      assert.deepEqual(sent, PROBE_SESSION);
+      assert.deepEqual(sent.slice(0, PROBE_BEFORE.length), PROBE_BEFORE, "the same requests as before, in the same order");
+      assert.deepEqual(sent.slice(PROBE_BEFORE.length), [...PROBE_ADDED, LOGOUT], "the added ones only after them");
       assert.deepEqual(
         sent.filter((r) => r.startsWith("POST ")),
         ["POST /api/user/challenge_login", "POST /api/user/authentication_login", LOGOUT],

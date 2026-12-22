@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { hasNicknameTarget } from "../src/protocols/hilink/host-identity.ts";
+import { nicknameRows } from "../src/protocols/hilink/host-identity.ts";
 import { DEVICE_PROBE_PATHS, EXPERIMENTAL_PROBE_PATHS, PROBE_BUDGET_MS, PROBE_REQUEST_TIMEOUT_MS, type ProbeSession, deviceProfileOf, experimentalEvidence, isDeviceProbeResult, lockFreqRatsOf, probeDevice } from "../src/device-profile.ts";
 import { DEFAULT_SESSION_MAX_HOLD_MS } from "../src/session-errors.ts";
 import { DeviceAccess } from "../src/device-access.ts";
@@ -9,7 +9,7 @@ import { FAMILY_WRITE_FEATURES, ROUTER_FAMILIES, ROUTER_FAMILY_FACTS } from "../
 
 /**
  * Multi-model phase 3: what a model nobody verified shows of the writes FengSui could do there. The
- * probe asks more GETs, only for such a model (what the writes read first and read back), and each
+ * probe asks more GETs, for what was not verified on the model (what the writes read first and read back), and each
  * generic write counts as supported when the probe found the endpoint it reads back, or for a
  * write-only endpoint the module it belongs to. Mocks and placeholders only.
  */
@@ -85,7 +85,7 @@ const without = (bodies: Readonly<Record<string, string>>, ...paths: string[]): 
   Object.fromEntries(Object.entries(bodies).filter(([p]) => !paths.includes(p)));
 
 describe("experimental capability: the probe", () => {
-  it("asks the GETs of a write's read side only of a model nobody verified, after the fixed list", async () => {
+  it("asks the GETs of a write's read side after the fixed list: all of them of a model nobody verified, on the H168-383 those of what was not verified on it", async () => {
     assert.deepEqual(
       [...EXPERIMENTAL_PROBE_PATHS],
       [
@@ -124,7 +124,23 @@ describe("experimental capability: the probe", () => {
 
     const verified = fakeSession(H168);
     await probeDevice(verified, { nowIso: NOW, origin: "startup" });
-    assert.deepEqual(verified.asked, [...DEVICE_PROBE_PATHS], "the H168-383 gets exactly the fixed list");
+    assert.deepEqual(
+      verified.asked,
+      [
+        ...DEVICE_PROBE_PATHS,
+        "/api/security/upnp",
+        "/api/system/HostInfo",
+        "/api/security/feature-switch",
+        "/api/security/lan-ip-filter",
+        "/api/security/url-filter",
+        "/api/security/virtual-servers",
+        "/api/security/sip",
+        "/config/global/config.xml",
+        "/api/dhcp/settings",
+        "/api/dhcp/static-addr-info",
+      ],
+      "nothing its verified locks, switches and access control would be judged by"
+    );
 
     const nameless = fakeSession(without(B535, "/api/device/information", "/api/device/basic_information"));
     await probeDevice(nameless, { nowIso: NOW, origin: "startup" });
@@ -353,7 +369,7 @@ describe("experimental capability: evidence per write", () => {
     const all = { ...H165, ...LAN_ANSWERS,
       "/api/system/HostInfo": JSON.stringify([{ ID: "unit3", MACAddress: "02:00:5E:10:00:02", ActualName: "Desk" }]),
       "/api/global/module-switch": (H165["/api/global/module-switch"] ?? "").replace("</response>", "<fw_macfilter_enabled>1</fw_macfilter_enabled></response>") };
-    const probe = await probeDevice(fakeSession(all), { nowIso: NOW, origin: "startup", hasNicknameTarget });
+    const probe = await probeDevice(fakeSession(all), { nowIso: NOW, origin: "startup", nicknameRows });
     assert.deepEqual(experimentalEvidence(probe), Object.fromEntries(signed.map((feature) => [feature, true])));
     assert.deepEqual(lockFreqRatsOf(probe), ["LTE", "NR"]);
     // The B535 has none of the H168-383's endpoints: only the ten of appendix A.11 and A.12
@@ -361,7 +377,7 @@ describe("experimental capability: evidence per write", () => {
     assert.deepEqual(Object.keys(b535).filter((feature) => b535[feature as keyof typeof b535]).sort(), ["bandLock", "mobileData", "networkMode", "operatorSelect", "reboot", "reconnect", "roaming", "smsWrite", "trafficReset", "ussd"]);
     assert.deepEqual(experimentalEvidence(probe, "openwrt"), {}, "a brand without signs gets no evidence");
     // A model no report names (the H165-383 has its own: test/verified-features.test.ts)
-    const unnamed = await probeDevice(fakeSession({ ...all, "/api/device/information": "<response><DeviceName>H160-383</DeviceName><SoftwareVersion>4.4.0.1(H1600SP1C00)</SoftwareVersion></response>" }), { nowIso: NOW, origin: "startup", hasNicknameTarget });
+    const unnamed = await probeDevice(fakeSession({ ...all, "/api/device/information": "<response><DeviceName>H160-383</DeviceName><SoftwareVersion>4.4.0.1(H1600SP1C00)</SoftwareVersion></response>" }), { nowIso: NOW, origin: "startup", nicknameRows });
     const { features } = deviceProfileOf(unnamed).capabilities;
     for (const feature of DEVICE_FEATURES) {
       const expected = signed.includes(feature) ? { state: "supported", source: "probe" } : { state: "unknown", source: "none" };
@@ -451,9 +467,12 @@ describe("experimental capability: evidence per write", () => {
     }
   });
 
-  it("never goes by the probe on the verified model, and calls verified the writes the gate opens on it", async () => {
+  it("never goes by the probe for what is verified on the H168-383, and calls verified the writes the gate does", async () => {
     const probe = await probeDevice(fakeSession(H168), { nowIso: NOW, origin: "startup" });
     for (const feature of DEVICE_FEATURES) assert.notEqual(deviceProfileOf(probe).capabilities.features[feature].source, "probe", feature);
+    // It answers the SIP settings: that write goes by it, the verified ones still do not
+    const answers = deviceProfileOf(await probeDevice(fakeSession({ ...H168, "/api/security/sip": "<response><SipStatus>1</SipStatus><SipPort>5060</SipPort></response>" }), { nowIso: NOW, origin: "startup" })).capabilities.features;
+    assert.deepEqual([answers.sipAlg, answers.bandLock, answers.accessControl], [{ state: "supported", source: "probe" }, { state: "supported", source: "verified" }, { state: "supported", source: "verified" }]);
     for (const feature of WRITE_FEATURES) {
       const access = new DeviceAccess();
       access.see("H168-383", "4.4.0.1(H1006SP19C00)");

@@ -11,7 +11,6 @@ import { runBusy } from "./widgets.ts";
 
 /** Why the name stays in FengSui, said before anything is typed and again before it is saved. */
 const LOCAL_REASONS: Readonly<Record<NicknameLocalReason, MessageKey>> = {
-  not_open: "topo.name_not_open",
   not_implemented: "topo.name_not_built",
   unsupported: "topo.name_unsupported",
   insufficient: "topo.name_unread",

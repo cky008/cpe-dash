@@ -15,7 +15,7 @@ import {
   wifiFilterMode,
 } from "../../../src/access-plan.ts";
 import { accessHosts, routerLabel, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
-import { canWrite, firewallEditor, unconfirmedWrite } from "../core/device-access-view.ts";
+import { canWrite, firewallEditor, unconfirmedWrite, writeReason } from "../core/device-access-view.ts";
 import type { TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, sameScheduleTarget, scheduleTargets, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
@@ -529,10 +529,14 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     const ac = ctx.store.state.accessControl;
     const f = ac?.firewallMacFilter;
     if (!firewallAvailable(ctx)) {
+      if (!ac) return null;
+      const off = firewallEditor(ctx.store.state.scheduler) === "disabled";
+      // The router says it has no such list, so its own page has none to look at either
+      if (writeReason(ctx.store.state.scheduler, "firewallMacFilter") === "unsupported") return null;
       // Never read is not the same as empty: entries saved on the router's page may still be in force
-      if (ac && f === undefined) return h("p", { class: "text-xs muted", data: { firewallUnread: "" } }, t("fw_unread"));
+      if (f === undefined) return h("div", { class: "text-xs muted space-y-1", data: { firewallUnread: "" } }, h("p", null, t("fw_unread")), off && h("p", null, ctx.t("ctl.fw_mac_disabled")));
+      if (!off) return null;
       // Editing turned off in FengSui does not lift what the router enforces
-      if (!ac || firewallEditor(ctx.store.state.scheduler) !== "disabled") return null;
       return h("div", { class: "text-xs muted space-y-1", data: { firewallReadonly: "" } },
         h("p", null, f ? t("fw_kept", { list: t(f.policy === "allow" ? "fw_allow" : "fw_deny"), count: f.entries.length, active: f.entries.filter(e => e.active).length }) : t("fw_missing")),
         f && enforcement(ctx) !== "on" ? h("p", null, firewallStatus(ctx, ac)) : null,
@@ -647,7 +651,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
 
     return h(
       "section",
-      { class: "space-y-3" },
+      { class: "space-y-3", data: { section: "wifi" } },
       h("div", { class: "flex items-center gap-2" }, icon("wifi", "text-primary"), h("h4", { class: "font-semibold" }, t("wifi_title")), helpMark(ctx, "mac-filter")),
       h("p", { class: "text-xs muted" }, t("wifi_desc")),
       h("div", { class: "join" }, modeButton("off", "mode_off"), modeButton("deny", "mode_deny"), modeButton("allow", "mode_allow")),

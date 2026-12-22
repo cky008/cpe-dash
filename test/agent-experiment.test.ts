@@ -178,7 +178,7 @@ describe("AI agents testing a model nobody verified", () => {
     }
   });
 
-  it("offers no experimental write on the verified model, but the read-only endpoint probe", async () => {
+  it("offers no switch on a verified model that showed nothing for its later writes, but the read-only endpoint probe", async () => {
     const fx = fixture(createStrictCpe());
     try {
       assert.ok(await fx.core.monitor.identifyDevice());

@@ -31,9 +31,10 @@ export const DEVICE_PROBE_PATHS = [
 ] as const;
 
 /**
- * GETs the probe adds, after the list above, only for a model nobody verified (multi-model phase 3):
- * the read side of generic writes and evidence for LAN panels. Only the menu flag is needed
- * to offer the log panel. A verified model, and a router that names no model, never get them.
+ * GETs the probe adds, after the list above (multi-model phase 3): the read side of the shared writes
+ * and evidence for LAN panels. Only the menu flag is needed to offer the log panel. A model nobody
+ * verified gets all of them; a verified model only those a write or panel its verification does not
+ * cover goes by (`experimentalProbePaths`); a router that names no model gets none.
  */
 export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/net/net-mode",
@@ -57,6 +58,33 @@ export const EXPERIMENTAL_PROBE_PATHS = [
   "/api/dhcp/settings",
   "/api/dhcp/static-addr-info",
 ] as const;
+
+/** The feature a LAN section belongs to in the registry. */
+export function lanSectionFeature(section: LanSection): DeviceFeature {
+  return section === "dhcp" ? "dhcpReservation" : section;
+}
+
+/** Every endpoint a sign names. */
+function signPaths(sign: ProbeSign): string[] {
+  return [
+    ...[...(sign.all ?? []), ...(sign.any ?? [])].map((answer) => answer.path),
+    ...(sign.lteBands ? ["/api/net/net-mode-list"] : []),
+    ...(sign.enabledSwitch ? [sign.enabledSwitch.path] : []),
+    ...(sign.menu ? ["/config/global/config.xml"] : []),
+  ];
+}
+
+/** What the probe of this HiLink model reads after the common list, in the list's own order. */
+export function experimentalProbePaths(model: string): ReadonlyArray<(typeof EXPERIMENTAL_PROBE_PATHS)[number]> {
+  if (!isVerifiedModel(model)) return EXPERIMENTAL_PROBE_PATHS;
+  const { probe = {}, lan = {}, writes } = ROUTER_FAMILY_FACTS.huawei;
+  const signs = [
+    ...writes.filter((feature) => !verificationCovers("huawei", model, feature)).map((feature) => probe[feature]),
+    ...(Object.keys(lan) as LanSection[]).filter((section) => !verificationCovers("huawei", model, lanSectionFeature(section))).map((section) => lan[section]),
+  ];
+  const wanted = new Set(signs.flatMap((sign) => (sign ? signPaths(sign) : [])));
+  return EXPERIMENTAL_PROBE_PATHS.filter((path) => wanted.has(path));
+}
 
 export type DeviceProbePath = (typeof DEVICE_PROBE_PATHS)[number] | (typeof EXPERIMENTAL_PROBE_PATHS)[number];
 
@@ -101,6 +129,8 @@ export interface EndpointProbe {
   state: EndpointState;
   /** The router's error code (`100002`, `100003`, …); `null` when it answered, or never did. */
   code: string | null;
+  /** It did not answer this time, or with an empty device list: what is here is its answer to an earlier identification of the same build (`keepAnswers`). */
+  kept?: true;
 }
 
 /**
@@ -193,6 +223,31 @@ export interface DeviceProbeResult {
   probedAtIso: string;
   origin: ProbeOrigin;
   observations: EndpointObservation[];
+}
+
+const HOST_LIST = "/api/system/HostInfo";
+/** What the device list showed of renaming, kept as a tag of its observation: a record to name, records without an ID, or no record at all. */
+const NICKNAME_MARKS = { some: "@nickname", none: "@unnameable", empty: "@empty" } as const;
+const nicknameMark = (rows: keyof typeof NICKNAME_MARKS): FieldShape => ({ tag: NICKNAME_MARKS[rows], shape: "present", count: 1 });
+const listShowed = (probe: DeviceProbeResult, rows: keyof typeof NICKNAME_MARKS): boolean =>
+  probe.observations.some((o) => o.path === HOST_LIST && o.fields.some((f) => f.tag === NICKNAME_MARKS[rows]));
+const needsNickname = ({ path, tags }: ProbeAnswer): boolean => path === HOST_LIST && tags?.includes(NICKNAME_MARKS.some) === true;
+
+/**
+ * The identification on record once an ordinary read of the device list showed a record to name, where
+ * the list had been empty when the router was identified; `null` where there is nothing to add.
+ */
+export function withNicknameRow(probe: DeviceProbeResult): DeviceProbeResult | null {
+  if (!listShowed(probe, "empty")) return null;
+  const result: DeviceProbeResult = {
+    ...probe,
+    observations: probe.observations.map((o) =>
+      o.path === HOST_LIST ? { ...o, fields: [...o.fields.filter((f) => f.tag !== NICKNAME_MARKS.empty), nicknameMark("some")] } : o
+    ),
+  };
+  const hardware = probeHardware.get(probe);
+  if (hardware) probeHardware.set(result, hardware);
+  return result;
 }
 
 // The live session can bind local names to the hardware already seen by
@@ -467,7 +522,7 @@ export function cpeErrorCode(err: unknown): string | null {
  */
 export async function probeDevice(
   session: ProbeSession,
-  opts: { nowIso: string; origin: ProbeOrigin; hasNicknameTarget?: (body: string) => boolean; /** Milliseconds on a monotonic clock (tests move it). */ clock?: () => number }
+  opts: { nowIso: string; origin: ProbeOrigin; nicknameRows?: (body: string) => keyof typeof NICKNAME_MARKS | null; /** Milliseconds on a monotonic clock (tests move it). */ clock?: () => number }
 ): Promise<DeviceProbeResult> {
   const endpoints: EndpointProbe[] = [];
   const observations: EndpointObservation[] = [];
@@ -505,9 +560,8 @@ export async function probeDevice(
     endpoints.push({ path, state: answered ? "supported" : "unknown", code: null });
     const fields = answered ? observeFields(structure.leaves, (tag, text) => allowedValue(path, tag, text)) : [];
     // A structural marker only: no IDs, client labels, addresses or household size.
-    if (path === "/api/system/HostInfo" && structure.kind === "json" && opts.hasNicknameTarget?.(body)) {
-      fields.push({ tag: "@nickname", shape: "present", count: 1 });
-    }
+    const rows = path === HOST_LIST && structure.kind === "json" ? opts.nicknameRows?.(body) : null;
+    if (rows) fields.push(nicknameMark(rows));
     observations.push({ path, format: structure.kind, fields, truncated: answered && structure.truncated });
   };
   for (const path of DEVICE_PROBE_PATHS) await probe(path);
@@ -521,8 +575,8 @@ export async function probeDevice(
     top("/api/device/information", tag) ?? top("/api/device/basic_information", tag) ?? top("/api/device/basicinformation", tag);
   const passwordType = top("/api/user/state-login", "password_type");
   const model = identityTag("DeviceName");
-  // A model nobody verified: the read side of the generic writes, which says whether each can be offered (never the H168-383's)
-  if (model !== null && !isVerifiedModel(model)) for (const path of EXPERIMENTAL_PROBE_PATHS) await probe(path);
+  // The read side of the writes nobody verified on this model, which says whether each can be offered
+  if (model !== null) for (const path of experimentalProbePaths(model)) await probe(path);
 
   let lteBands: number[] | null = null;
   for (const leaf of leavesOf.get("/api/net/net-mode-list") ?? []) {
@@ -553,6 +607,38 @@ export async function probeDevice(
     observations,
   };
   const hardware = top("/api/device/information", "Imei");
+  if (hardware) probeHardware.set(result, hardware);
+  return result;
+}
+
+/**
+ * A new identification, with the earlier answer of each endpoint that gave none this time: a GET that
+ * timed out says nothing about the router, so it does not close what the same model on the same firmware
+ * showed before. Whatever the router did answer counts as it is now: an error code, or an answer without
+ * the sign. Another model, firmware or interface starts over, and so does a router known to be another one.
+ */
+export function keepAnswers(probe: DeviceProbeResult, earlier: DeviceProbeResult | null): DeviceProbeResult {
+  const build = ({ identity }: DeviceProbeResult) => JSON.stringify([identity.model, identity.softwareVersion, identity.variant ?? null]);
+  if (!earlier || !probe.identity.model || !probe.identity.softwareVersion || build(probe) !== build(earlier)) return probe;
+  const hardware = probeHardware.get(probe);
+  const before = probeHardware.get(earlier);
+  if (hardware && before && hardware !== before) return probe;
+  const formats = new Map(probe.observations.map((o) => [o.path, o.format]));
+  const silent = new Set(probe.endpoints.filter((e) => e.state === "unknown" && e.code === null && (formats.get(e.path) ?? null) === null).map((e) => e.path));
+  // An empty device list (the router has just started) takes nothing back either
+  if (listShowed(probe, "empty") && listShowed(earlier, "some")) silent.add(HOST_LIST);
+  const answers = new Map(earlier.endpoints.filter((e) => e.state === "supported" && silent.has(e.path)).map((e) => [e.path, e]));
+  if (answers.size === 0) return probe;
+  const observed = new Map(earlier.observations.map((o) => [o.path, o]));
+  const result: DeviceProbeResult = {
+    ...probe,
+    endpoints: probe.endpoints.map((e) => {
+      const answer = answers.get(e.path);
+      return answer ? { ...answer, kept: true } : e;
+    }),
+    observations: probe.observations.map((o) => (answers.has(o.path) ? (observed.get(o.path) ?? o) : o)),
+    lteBands: answers.has("/api/net/net-mode-list") ? earlier.lteBands : probe.lteBands,
+  };
   if (hardware) probeHardware.set(result, hardware);
   return result;
 }
@@ -607,7 +693,7 @@ export function isDeviceProbeResult(value: unknown): value is DeviceProbeResult 
 }
 
 /**
- * Whether the probe found what each write of the brand needs on a model nobody verified, by the brand's
+ * Whether the probe found what each write of the brand needs where nobody verified it, by the brand's
  * signs (`ROUTER_FAMILY_FACTS[family].probe`: HiLink's generic writes; a brand without signs gets none):
  * the endpoints and tags that must have answered, and any module switch that must be on.
  */
@@ -644,6 +730,20 @@ export function lanSectionsOf(probe: DeviceProbeResult, family: RouterFamily): L
   return (Object.keys(signs) as LanSection[]).filter(section => stateOf(signs[section]!) === "supported");
 }
 
+/**
+ * The writes this probe leaves open whether the router has: renaming where the device list was empty,
+ * and in a `stored` one (perhaps an earlier version's) those whose sign names an endpoint it never asked for.
+ */
+export function unaskedWrites(probe: DeviceProbeResult, family: RouterFamily, stored: boolean): WriteFeature[] {
+  const noRows = listShowed(probe, "empty");
+  const asked = new Set<string>(probe.endpoints.map((e) => e.path));
+  return WRITE_FEATURES.filter((feature) => {
+    const sign = ROUTER_FAMILY_FACTS[family].probe?.[feature];
+    if (sign === undefined) return false;
+    return (stored && signPaths(sign).some((path) => !asked.has(path))) || (noRows && (sign.all ?? []).some(needsNickname));
+  });
+}
+
 function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Partial<Record<WriteFeature, EndpointState>> {
   const stateOf = signReader(probe);
   const states: Partial<Record<WriteFeature, EndpointState>> = {};
@@ -657,10 +757,12 @@ function experimentalStates(probe: DeviceProbeResult, family: RouterFamily): Par
 /**
  * What the probe says of each generic write that needs a sign, to explain the gate's answer (which goes
  * by `experimentalEvidence`): `supported`, `unsupported` only where the router said so (an endpoint it
- * answered as missing, a menu or module it keeps off), else `unknown`: not enough was read to tell.
+ * answered as missing, a menu or module it keeps off, a device list whose records have no ID to name), else `unknown`: not enough was read to tell.
  */
 export function experimentalVerdicts(probe: DeviceProbeResult, family: RouterFamily = "huawei"): Partial<Record<WriteFeature, EndpointState>> {
-  const missing = ({ path }: ProbeAnswer): boolean => probe.endpoints.some((e) => e.path === path && e.state === "unsupported");
+  const unnameable = listShowed(probe, "none");
+  const missing = (answer: ProbeAnswer): boolean =>
+    probe.endpoints.some((e) => e.path === answer.path && e.state === "unsupported") || (unnameable && needsNickname(answer));
   const states = experimentalStates(probe, family);
   for (const feature of WRITE_FEATURES) {
     const sign = ROUTER_FAMILY_FACTS[family].probe?.[feature];
@@ -692,19 +794,17 @@ export function deviceProfileOf(probe: DeviceProbeResult, family?: RouterFamily)
   const model = identity.model ?? "";
   const brand = family ?? "huawei";
   const verifiedModel = isVerifiedModel(model);
-  const states: Partial<Record<DeviceFeature, EndpointState>> = verifiedModel ? {} : experimentalStates(probe, brand);
-  if (!verifiedModel) {
-    const stateOf = signReader(probe);
-    for (const section of ["upnpMappings", "routerLog"] as const) {
-      const sign = ROUTER_FAMILY_FACTS[brand].lan?.[section];
-      if (sign) states[section] = stateOf(sign);
-    }
+  const states: Partial<Record<DeviceFeature, EndpointState>> = experimentalStates(probe, brand);
+  const stateOf = signReader(probe);
+  for (const section of ["upnpMappings", "routerLog"] as const) {
+    const sign = ROUTER_FAMILY_FACTS[brand].lan?.[section];
+    if (sign) states[section] = stateOf(sign);
   }
   const features = {} as Record<DeviceFeature, FeatureCapability>;
   for (const feature of DEVICE_FEATURES) {
     // What came after the verified model was verified (the status reads, the cellular settings) counts one by one
     if (verificationCovers(brand, model, feature)) features[feature] = { state: "supported", source: "verified" };
-    else if (verifiedModel && isUnsupportedFeature(brand, model, feature)) features[feature] = { state: "unsupported", source: "none" };
+    else if (verifiedModel && states[feature] !== "supported" && isUnsupportedFeature(brand, model, feature)) features[feature] = { state: "unsupported", source: "none" };
     else {
       const state = states[feature] ?? "unknown";
       features[feature] = { state, source: state === "unknown" ? "none" : "probe" };

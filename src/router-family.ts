@@ -59,10 +59,10 @@ export interface RouterFamilyFacts {
    */
   reads: ReadonlyArray<ReadFeature>;
   /**
-   * The writes FengSui implements for a router of this family that nobody verified: a driver family's
-   * are what its driver sends, Huawei's are the generic HiLink writes (appendix A.11 of the protocol
-   * spec, each only where the identification probe found what it reads back). A verified model
-   * writes everything FengSui does.
+   * The writes FengSui implements for the routers of this family: a driver family's are what its driver
+   * sends, Huawei's are the shared HiLink writes (appendix A.11 of the protocol spec, each only where
+   * the identification probe found what it reads back). Each is on by default on every model, as an
+   * experimental write until it is verified there; one added here is too, with nothing else to set.
    */
   writes: ReadonlyArray<WriteFeature>;
   /**
@@ -94,7 +94,7 @@ export interface RouterFamilyFacts {
    */
   variants?: Readonly<Record<string, RouterFamilyVariant>>;
   /**
-   * The writes that open on a model of the family nobody verified only once the identification probe
+   * The writes that open, on a model where nobody verified them, only once the identification probe
    * (`src/device-profile.ts`) found what each needs, and what that is: HiLink's generic writes, which
    * read back from endpoints a model may lack. A write listed in `writes` without one opens by the
    * facts alone (every driver family's). A write users verified on the model needs no such sign.
@@ -175,9 +175,9 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     defaultUsername: "admin",
     defaultAddress: "192.168.8.1",
     reads: ["telemetry", "neighbors", "topology", "smsRead", "battery", "simCard", "routerLog", "upnpMappings"],
-    // The generic writes of a HiLink model nobody verified (the H168-383's own requests for its locks,
-    // switches and access control among them, where the router has their endpoints); the H168-383 has
-    // its own verified set, and none of the cellular settings
+    // The shared writes of a HiLink model (the H168-383's own requests for its locks, switches and
+    // access control among them, where the router has their endpoints). The H168-383 has those verified
+    // and goes by this list for what came later, as every model does
     writes: [
       "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "smsWrite", "deviceNickname", "dhcpReservation",
       "ipFilter",

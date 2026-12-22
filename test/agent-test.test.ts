@@ -103,9 +103,11 @@ describe("the agent test's rules", () => {
     assert.equal(plan({ states: { firewallMacFilter: "disabled" } }).available, false);
   });
 
-  it("offers the test only on a model nobody verified that has a covered write open, SMS apart, and never turns a write on", () => {
+  it("offers the test on any identified model that has a covered experimental write open, SMS apart, and never turns a write on", () => {
     const writable = { bandLock: "enabled", reboot: "enabled", reconnect: "disabled", mobileData: "enabled", smsWrite: "enabled" } as const;
-    for (const writes of ["allowed", "unknown"] as const) assert.equal(plan({ states: writable, writes }).available, false, writes);
+    assert.equal(plan({ states: writable, writes: "unknown" }).available, false, "no router identified yet");
+    assert.equal(plan({ states: { bandLock: "verified", smsWrite: "verified", sipAlg: "enabled" }, writes: "allowed" }).available, true, "a verified model with one write nobody verified");
+    assert.equal(plan({ states: { bandLock: "verified", smsWrite: "verified", sipAlg: "disabled" }, writes: "allowed" }).available, false, "nothing experimental left on it");
     assert.equal(plan({ states: { bandLock: "unsupported", reboot: "unsupported", simPin: "enabled", accessControl: "enabled" } }).available, false, "the PIN and access control are not the test's");
     assert.equal(plan({ states: { mobileData: "enabled" } }).available, true, "every write an agent's tools can make is, mobile data among them");
 

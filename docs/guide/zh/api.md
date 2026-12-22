@@ -88,7 +88,7 @@ curl -X POST \
 | 409 | `CPE_NOT_CONFIGURED` | 还没在控制台连上路由器 |
 | 409 | `DEVICE_UNVERIFIED_READ_ONLY` | 烽燧在这台路由器上没有实现这项写入，什么都没发 |
 | 409 | `DEVICE_WRITE_DISABLED` | 这项写入在「设置 → 设备」里关掉了，什么都没发 |
-| 409 | `DEVICE_NOT_IDENTIFIED` | 还没认出路由器的型号，写入没有执行 |
+| 409 | `DEVICE_NOT_IDENTIFIED` | 还没识别完这台路由器（型号，或这项写入要看的条件），写入没有执行 |
 | 409 | `ROUTER_PAUSED` | 连接路由器已暂停（「设置 → 路由器」），什么都没发；`pause.untilIso` 是自动恢复的时间 |
 | 409 | `CONNECTION_CHANGED` | 这项写入等待期间，路由器连接换成了另一台路由器（另一个地址或另一个品牌），什么都没发 |
 | 421 | `MISDIRECTED_HOST` | 访问用的主机名不在允许范围内，把它加进 `ALLOWED_HOSTS` |
@@ -109,7 +109,7 @@ curl -X POST \
 
 「需要的权限」一栏是令牌除了读取之外还要勾选的权限。会改动东西的请求（路由器的设置、短信、通讯录）请求体里都要带 `"confirm": true`，没有它就返回 `400 VALIDATION_ERROR`，什么都不做；示例里都带着。每个接口的请求和返回字段见开发者文档的[接口契约](../../dev/api.md)。
 
-修改防火墙 MAC 名单、Wi-Fi MAC 名单或上网时段前，先调用 `POST /api/access-control/refresh`。可以把应答中的 `accessControl.routerRevision` 作为 `expectedRouter` 随写入发送。要修改两份名单，两次都带上同一个值。要避免覆盖别人在确认期间改过的内容，把 `accessControl` 里对应的 `firewallMacFilter`、`wifiMacFilter` 或 `timeRules` 的 `revision` 作为 `expectedRevision` 送出。每张表都有自己的版本。切换路由器后，旧确认会被拒绝。第二次失败时，第一次已生效的改动会保留。删除上网时段只用规则 `id` 指定目标。修改 UPnP、DMZ 或防火墙开关时，也可以把 `POST /api/settings/refresh` 返回的 `settings.routerRevision` 作为 `expectedRouter` 发给 `POST /api/control/security`。
+修改防火墙 MAC 名单、Wi-Fi MAC 名单或上网时段前，先调用 `POST /api/access-control/refresh`。可以把应答中的 `accessControl.routerRevision` 作为 `expectedRouter` 随写入发送。要修改两份名单，两次都带上同一个值。要避免覆盖别人在确认期间改过的内容，把 `accessControl` 里对应的 `firewallMacFilter`、`wifiMacFilter` 或 `timeRules` 的 `revision` 作为 `expectedRevision` 送出。每张表都有自己的版本。切换路由器后，旧确认会被拒绝。第二次失败时，第一次已生效的改动会保留。删除上网时段只用规则 `id` 指定目标。修改 UPnP、DMZ 或防火墙开关时，也可以把 `POST /api/settings/refresh` 返回的 `settings.routerRevision` 作为 `expectedRouter` 发给 `POST /api/control/security`。打开防火墙总开关或 MAC 过滤时，还可以带上 `accessControl.firewallMacFilter.revision` 作为 `expectedRevision`：烽燧先只读核对名单，名单变了或会断掉受保护的设备就返回 `400 VALIDATION_ERROR`，什么都不写。
 
 <!-- api-routes:begin -->
 ### 读取
@@ -217,7 +217,7 @@ curl -X POST \
 | `GET` | `/metrics` | 任何令牌 | Prometheus 指标（打开后才有，见 [Prometheus 指标](#metrics)） |
 <!-- api-routes:end -->
 
-改动路由器的接口遵守和控制台一样的规则：在没有验证过的路由器上，烽燧没有实现的写入返回 `409 DEVICE_UNVERIFIED_READ_ONLY`，你在「设置 → 设备」关掉的返回 `409 DEVICE_WRITE_DISABLED`，两种情况都不会给路由器发任何请求（见[其他型号与品牌](other-routers.md#writes)）。
+改动路由器的接口遵守和控制台一样的规则：在任何型号上，烽燧没有实现、或路由器不具备条件的写入返回 `409 DEVICE_UNVERIFIED_READ_ONLY`，你在「设置 → 设备」关掉的返回 `409 DEVICE_WRITE_DISABLED`，两种情况都不会给路由器发任何请求。型号还没读到，或还没识别到这项写入要的条件时，返回 `409 DEVICE_NOT_IDENTIFIED`，不写入，稍后再试（见[其他型号与品牌](other-routers.md#writes)）。
 
 <a id="events"></a>
 

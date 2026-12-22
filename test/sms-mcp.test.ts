@@ -344,6 +344,7 @@ describe("MCP SMS tools: write guardrails", () => {
     fx.sms.scheduler.setPeerStandby(null);
     // The write gate on a model nobody verified (no consent to send), and no router connection: refused before the router
     fx.sms.scheduler.noteRouterModel("E5576-320", null);
+    fx.sms.scheduler.device.noteEvidence("E5576-320", {}, null);
     assert.equal((await send("on another model")).structuredContent["errorCode"], "DEVICE_UNVERIFIED_READ_ONLY");
     fx.sms.scheduler.noteRouterModel("H168-383", "4.4.0.1");
     await fx.sms.scheduler.reloadCredentialsAndResetBreaker("");

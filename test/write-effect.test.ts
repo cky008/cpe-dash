@@ -547,7 +547,8 @@ describe("the H168-383's cellular writes, by their own read-back", () => {
       assert.match(fx.applied.at(-1) ?? "", /reads? back/i);
       assert.equal(fx.checks.at(-1), "mismatch", "the console shows it as a warning");
       assert.deepEqual(fx.alerts, ["WRITE_READBACK_MISMATCH"]);
-      assert.deepEqual(fx.core.scheduler.genericWrites, [], "not filed with the writes on unverified routers");
+      // The alert points to the recent writes under Settings → Device: a verified write that reads itself back is there too
+      assert.deepEqual(fx.core.scheduler.genericWrites.map((w) => [w.action, w.model, w.outcome, w.readback]), [["set_roaming", "H168-383", "applied", "mismatch"]]);
       assert.equal(fx.cpe.count(CONNECTION, "POST"), 1);
     } finally {
       await fx.close();

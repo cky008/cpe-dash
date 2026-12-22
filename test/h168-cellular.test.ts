@@ -13,7 +13,7 @@ import type { WriteContext } from "../src/router-contract.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 
 /**
- * The cellular settings on the verified H168-383 (4.4.0.1): open only where they were checked on the
+ * The cellular settings on the verified H168-383 (4.4.0.1): verified where they were checked on the
  * real router and filed in VERIFIED_FEATURES (2026-11-13: data roaming, the network mode, operator
  * selection and scan, clearing the traffic counters), sent in the form the router took, and its band
  * lock writing the mode the latest poll saw along. A strict mock that answers as the real router did.
@@ -47,27 +47,35 @@ async function onH168<T>(telemetry: GlobalTelemetrySnapshot | null, fn: (session
 }
 
 describe("H168-383: which cellular settings the gate opens", () => {
-  it("opens the ones filed for it and no other, as verified writes", () => {
+  it("opens the ones filed for it as verified writes, without evidence, and the others only by what the router showed", () => {
     const device = verifiedDevice();
+    device.noteEvidence("H168-383", {}, null);
     assert.deepEqual(
       (["roaming", "networkMode", "operatorSelect", "trafficReset", "ussd", "simSlot", "apn", "bandLock"] as const).map((feature) => device.writeState(feature)),
-      ["verified", "verified", "verified", "verified", "not_implemented", "not_implemented", "not_implemented", "verified"]
+      ["verified", "verified", "verified", "verified", "unsupported", "not_implemented", "not_implemented", "verified"]
     );
     assert.equal(device.writeAccess("networkMode"), "allowed", "a verified write, not an experimental one");
     // Like its other writes, a verified one: no switch turns it off, whatever a list says
     device.setDisabledWrites([{ model: "H168-383", feature: "roaming" }]);
     assert.equal(device.writeState("roaming"), "verified");
-    // Nothing filed: as before, none of them
+    // Nothing filed: each goes by what the router showed, as on any model
     const none = verifiedDevice([]);
-    assert.deepEqual([none.writeState("roaming"), none.writeState("networkMode"), none.writeState("bandLock")], ["not_implemented", "not_implemented", "verified"]);
+    assert.deepEqual([none.writeState("roaming"), none.writeState("bandLock")], ["unknown", "verified"], "not identified yet");
+    none.noteEvidence("H168-383", {}, null);
+    assert.deepEqual([none.writeState("roaming"), none.writeState("networkMode"), none.writeState("bandLock")], ["unsupported", "unsupported", "verified"]);
+    none.noteEvidence("H168-383", { roaming: true }, null);
+    assert.deepEqual([none.writeState("roaming"), none.writeAccess("roaming"), none.writeState("networkMode")], ["enabled", "experimental", "unsupported"]);
     // Filed for another model or brand: not this router's
     const elsewhere = verifiedDevice([{ ...CHECKED[0]!, model: "H155-381" }, { ...CHECKED[1]!, family: "zte-goform" }]);
-    assert.deepEqual([elsewhere.writeState("roaming"), elsewhere.writeState("networkMode")], ["not_implemented", "not_implemented"]);
+    elsewhere.noteEvidence("H168-383", {}, null);
+    assert.deepEqual([elsewhere.writeState("roaming"), elsewhere.writeState("networkMode")], ["unsupported", "unsupported"]);
   });
 
   it("reads the cellular settings only where one of them is open", () => {
     assert.equal(huaweiDriver.reads("cellular", verifiedDevice()), true);
-    assert.equal(huaweiDriver.reads("cellular", verifiedDevice([])), false);
+    const none = verifiedDevice([]);
+    none.noteEvidence("H168-383", {}, null);
+    assert.equal(huaweiDriver.reads("cellular", none), false);
   });
 });
 

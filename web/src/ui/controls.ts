@@ -6,8 +6,8 @@ import { ApiError } from "../core/api.ts";
 import type { DriverFamily } from "../../../src/router-family.ts";
 import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
-import { type ControlsBlock, type EffectNote, type RedialSeen, agedRedial, controlsBlock, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
-import { experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, verifiedWrites } from "../core/device-access-view.ts";
+import { type ControlsBlock, type EffectNote, type RedialSeen, agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
+import { experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel } from "../core/device-access-view.ts";
 import { bandText, cellLockEffect, driverFamilyOf, lockScopeText, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -381,7 +381,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
   };
 
   /**
-   * The confirm dialog of a write on a model nobody verified: its own text, then that it was never checked
+   * The confirm dialog of an experimental write, on any model: its own text, then that it was never checked
    * on a real router, unless someone verified it on this model (an unlock: either lock).
    */
   // `untested`: part of a write a report verified that the report did not cover (a 5G band lock where only 4G was tested)
@@ -810,10 +810,12 @@ export function mountControls(ctx: AppContext): { open(): void } {
           withHelp(ctx, ctx.t(label), help),
           toggle(settings?.firewall[key] ?? false, noSettings, (next, input) => {
             // Switching protection off weakens it; the firewall MAC list can cut devices off (even this host) when on
-            const tone = (!next && key !== "wanPortPingSwitch") || (next && key === "macFilterSwitch") ? ("warning" as const) : undefined;
+            const list = next && settings && (key === "mainSwitch" || key === "macFilterSwitch")
+              ? firewallActivation(key, settings.firewall, ctx.store.state.accessControl, ctx.store.state.scheduler) : null;
+            const tone = (!next && key !== "wanPortPingSwitch") || (next && key === "macFilterSwitch") || list?.note ? ("warning" as const) : undefined;
             void confirmExperimental(["securitySwitches"], {
                 title: ctx.t(next ? conf.onTitle : conf.offTitle),
-                body: [ctx.t(next ? conf.onBody : conf.offBody)],
+                body: [ctx.t(next ? conf.onBody : conf.offBody), ...(list?.note ? [ctx.t(list.note.key, { count: list.note.count })] : [])],
                 confirmLabel: switchAction(ctx, next, ctx.t(label)),
                 ...(tone ? { tone } : {}),
               })
@@ -825,7 +827,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
                 write(
                   input,
                   async () => {
-                    const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, firewall: { [key]: next } });
+                    const res = await ctx.api.security({ expectedRouter: settings?.routerRevision, ...list?.reviewed, firewall: { [key]: next } });
                     await accept(res.settings, key);
                   },
                   true
@@ -1014,8 +1016,8 @@ export function mountControls(ctx: AppContext): { open(): void } {
     const selfHealSection = section(withHelp(ctx, ctx.t("ctl.self_heal"), "self-heal"), selfHealList, h("p", { class: "text-[0.6875rem] faint" }, ctx.t("heal.hint")));
     let sections: HTMLElement[];
     if (lockedModel === null) {
-      // The verified model's own controls, and the cellular settings checked on it in person
-      sections = [bandSection, selfHealSection, securitySection, wifiSection, antennaSection, ...cellularSection(verifiedWrites(scheduler)), systemSection];
+      // The verified model's own controls, and the cellular settings open on it
+      sections = [bandSection, selfHealSection, securitySection, wifiSection, antennaSection, ...cellularSection(open), systemSection];
     } else if (open.length === 0) {
       sections = [
         h(

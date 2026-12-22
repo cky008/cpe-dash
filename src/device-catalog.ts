@@ -1,6 +1,6 @@
 import { deviceIssueUrl } from "./feedback.ts";
-import { UNSUPPORTED_FEATURES, type UnsupportedFeature, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isReportVerifiedModel, isVerifiedModel, reportVerifiedModels } from "./firmware.ts";
-import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, featureAccess, needsIndividualCheck, isStatusReadFeature } from "./features.ts";
+import { UNSUPPORTED_FEATURES, type UnsupportedFeature, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isProtocolVerified, isReportVerifiedModel, isVerifiedModel, reportVerifiedModels } from "./firmware.ts";
+import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, featureAccess } from "./features.ts";
 import { DETECTION_ORDER, ROUTER_FAMILY_FACTS, ROUTER_FAMILY_LABELS, type RouterFamily, familyImplements, routerVariant } from "./router-family.ts";
 import type { SupportedLocale } from "./types.ts";
 
@@ -1014,25 +1014,18 @@ interface FeatureMark {
   mark: SupportMark;
   /** The facts behind a △ or —. */
   facts: ModelFact[];
-  /** FengSui has this write for the brand and keeps it closed on this verified model until it is checked there. */
-  notOpen?: true;
 }
 
 function featureMark(subject: Subject, feature: DeviceFeature, records: Records): FeatureMark {
-  // The verified model's verification covers what FengSui read and wrote then; the status reads came
-  // later (marked from the facts), and so did the cellular settings: the ones checked on it are filed
-  // (✓, or — where it lacks one), the rest it has no write for
-  const verifiedModel = subject.names.some((name) => isVerifiedModel(name));
-  if (verifiedModel && !needsIndividualCheck(feature) && !isStatusReadFeature(feature)) return { mark: "✓", facts: [] };
+  // The verified model's verification covers what FengSui read and wrote then. What came later is
+  // filed where it was checked on it (✓, or — where it lacks one), and otherwise marked from the facts,
+  // as on any other model
+  if (subject.names.some((name) => isVerifiedModel(name)) && isProtocolVerified(feature)) return { mark: "✓", facts: [] };
   const family = subject.family;
   if (family === null) return { mark: "", facts: [] };
   const access = featureAccess(feature);
   if (records.unsupported.some((e) => e.family === family && e.feature === feature && named(subject, e.model))) return { mark: "—", facts: [] };
   if (records.verified.some((e) => e.family === family && e.feature === feature && e.access === access && named(subject, e.model))) return { mark: "✓", facts: [] };
-  if (verifiedModel && needsIndividualCheck(feature)) {
-    const closed = access === "write" && familyImplements(family, feature, subject.variant);
-    return { mark: "", facts: [], ...(closed ? { notOpen: true as const } : {}) };
-  }
   const facts = factsFor(subject).filter((fact) => fact.features.includes(feature));
   const absent = facts.filter((fact) => fact.effect === "absent");
   if (absent.length > 0) return { mark: "—", facts: absent };
@@ -1065,12 +1058,11 @@ function moduleCell(module: FeatureColumn, marks: ReadonlyArray<FeatureMark>): M
   if (set.length === 1) return { mark: set[0] ?? "", notes, mixed: false };
   if (marks.some((m) => m.mark === "")) {
     const done = module.features.map((_, i) => i).filter((i) => marks[i]?.mark !== "");
-    const closed = module.features.map((_, i) => i).filter((i) => marks[i]?.notOpen);
-    const missing = module.features.map((_, i) => i).filter((i) => marks[i]?.mark === "" && !marks[i]?.notOpen);
+    const missing = module.features.map((_, i) => i).filter((i) => marks[i]?.mark === "");
     const part = (lang: "zh" | "en", list: number[]): string => joinAll(list.map((i) => module.parts?.[lang][i] ?? ""), lang === "en");
     notes.push({
-      zh: [`只有${part("zh", done)}`, ...(closed.length ? [`${part("zh", closed)}在这个型号上尚未开放`] : []), ...(missing.length ? [`${part("zh", missing)}烽燧在这里还没有做`] : [])].join("，"),
-      en: [`${part("en", done)} only`, ...(closed.length ? [`${part("en", closed)} not open on this model yet`] : []), ...(missing.length ? [`FengSui does not do ${part("en", missing)} here yet`] : [])].join("; "),
+      zh: `只有${part("zh", done)}，${part("zh", missing)}烽燧在这里还没有做`,
+      en: `${part("en", done)} only; FengSui does not do ${part("en", missing)} here yet`,
     });
     return { mark: "△", notes, mixed: false };
   }
@@ -1308,18 +1300,18 @@ export function supportedDevicesSection(
   const split = FEATURE_COLUMNS.filter((module) => module.features.length > 1);
   const anyUnsupported = tables.some((table) => table.unsupported);
   // The columns of the status reads and the cellular settings, which the verified model's verification does not cover
-  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => isStatusReadFeature(feature) || needsIndividualCheck(feature)));
+  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => !isProtocolVerified(feature)));
   const laterZh = later.map((module) => `「${module.zh}」`).join("、");
   const laterEn = joinAll(later.map((module) => module.en), true);
   const legend = en
     ? [
         "What the marks mean:",
         "",
-        `- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (\`VERIFIED_FEATURES\`). Everything is verified on the ${verifiedModels} but the ${laterEn} columns (added later: readings are marked from the facts like any other model, and a write only once it was checked on a real one and recorded; the others are not open there yet, or FengSui does not do them); it also works as usual on another firmware build and warns once with \`FIRMWARE_UNVERIFIED\`.${reportSentence}`,
+        `- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (\`VERIFIED_FEATURES\`). Everything is verified on the ${verifiedModels} but the ${laterEn} columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model, and its writes are on by default as experimental ones); it also works as usual on another firmware build and warns once with \`FIRMWARE_UNVERIFIED\`.${reportSentence}`,
         "- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under Settings → Device.",
         "- **△ Partly, or with a condition**: the conditions are under each brand's table.",
         `- **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work${anyUnsupported ? "" : " (no such report in the table yet)"}.`,
-        "- An empty cell: FengSui does not do this there yet, or the write is not open on that model yet.",
+        "- An empty cell: FengSui does not do this there yet.",
         ...(mixed ? [`- Where a cell has more than one mark, they follow the column's parts in order: ${split.map((module) => `${module.en} is ${(module.parts?.en ?? []).join(" / ")}`).join("; ")}.`] : []),
         `- "Router switches" are ${joinAll(switches?.en ?? [], true)}, where the router has them (Wi-Fi 7, for one, takes a Wi-Fi 7 router).`,
         ...(twoInterfaces ? ["- Where the Interface column names two, detection connects through the first; you can choose the other under Settings → Router."] : []),
@@ -1327,11 +1319,11 @@ export function supportedDevicesSection(
     : [
         "表里的符号：",
         "",
-        `- **✓ 已验证**：有人在真机上确认过，并已登记进代码（\`VERIFIED_FEATURES\`）。${verifiedModels} 上除了${laterZh}这几列（后来加的：读数和其他型号一样按事实标；写入只标在它上面真机核对过、登记过的，其余的在它上面尚未开放，或者烽燧还没有做），全部功能都验证过；它换了别的固件也照常工作，只发一次 \`FIRMWARE_UNVERIFIED\` 提醒。${reportSentence}`,
+        `- **✓ 已验证**：有人在真机上确认过，并已登记进代码（\`VERIFIED_FEATURES\`）。${verifiedModels} 上除了${laterZh}这几列（后来加的：在它上面真机核对过、登记过的才标 ✓，其余的和其他型号一样标，写入作为实验性功能默认开启），全部功能都验证过；它换了别的固件也照常工作，只发一次 \`FIRMWARE_UNVERIFIED\` 提醒。${reportSentence}`,
         "- **? 等待回报**：烽燧按接口资料实现了，默认开启，还没有人在真机上确认。写入每次只发一次，写后回读核对，可以在「设置 → 设备」逐项关闭。",
         "- **△ 部分支持或有条件**：条件写在各品牌的表下面。",
         `- **— 不支持**：路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用${anyUnsupported ? "" : "（实测不能用的，表里暂时还没有）"}。`,
-        "- 空白：烽燧还没有做，或者在这个型号上尚未开放写入。",
+        "- 空白：烽燧还没有做。",
         ...(mixed ? [`- 一格里有几个符号时，依次对应这一列包含的功能：${split.map((module) => `「${module.zh}」是${(module.parts?.zh ?? []).join(" / ")}`).join("，")}。`] : []),
         `- 「路由器开关」指${joinAll(switches?.zh ?? [], false)}，路由器本身有这些功能才谈得上（比如 Wi-Fi 7 要路由器支持 Wi-Fi 7）。`,
         ...(twoInterfaces ? ["- 「接口」一列有两套时，自动识别选第一套；你也可以在「设置 → 路由器」手动选另一套。"] : []),

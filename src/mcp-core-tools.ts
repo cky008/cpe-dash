@@ -78,7 +78,7 @@ export class CoreMcpTools implements McpToolProvider {
 
   /** The two tools for agents testing a router: only where there is something to switch, and only while the owner allows agents to. */
   isAvailable(toolName: string): boolean {
-    if (toolName === "set_experimental_write") return this.core.scheduler.device.writes === "experimental" && this.#experimental?.allowed() === true;
+    if (toolName === "set_experimental_write") return this.core.scheduler.device.hasExperimentalWrites && this.#experimental?.allowed() === true;
     if (toolName === "probe_router_endpoints") return this.#experimental?.allowed() === true;
     return true;
   }
@@ -164,7 +164,7 @@ export class CoreMcpTools implements McpToolProvider {
     deviceReport: () => ({
       ok: true,
       report: deviceReportOf(this.core),
-      agentsMayTestExperimental: this.core.scheduler.device.writes === "experimental" && this.#experimental?.allowed() === true,
+      agentsMayTestExperimental: this.core.scheduler.device.hasExperimentalWrites && this.#experimental?.allowed() === true,
       agentsMayProbeEndpoints: this.#experimental?.allowed() === true,
     }),
     cellLock: async (command) => {
@@ -199,8 +199,8 @@ export class CoreMcpTools implements McpToolProvider {
           'The owner has not let AI agents test this router: ask them to turn on "Let AI agents test this router" in Settings → Device'
         );
       }
-      if (this.core.scheduler.device.writes !== "experimental") {
-        throw new McpToolError("EXPERIMENTAL_UNAVAILABLE", "This router is a model FengSui was verified on (or not identified yet): it has no experimental writes to turn off");
+      if (!this.core.scheduler.device.hasExperimentalWrites) {
+        throw new McpToolError("EXPERIMENTAL_UNAVAILABLE", "This router has no experimental writes to turn off: it is not identified yet, or every write FengSui does on it is verified");
       }
       const result = experimental.change({ feature: args["feature"], enabled: args["enabled"] });
       if (!result.ok) throw new McpToolError(result.errorCode, result.message, result.errorCode === "EXPERIMENTAL_UNAVAILABLE" ? { state: result.state } : {});

@@ -195,6 +195,7 @@ describe("local network and access control in a browser", () => {
       await page.click('[data-action="open-controls"]');
       const list = "#controlsDialog [data-action=upnpMappings]";
       await page.waitUntil(`document.querySelector('${list}')?.disabled === false`, "UPnP mappings button", 5000);
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-upnp-unlisted]') === null"), true, "a list to open, so nothing about a missing one");
       assert.equal(cpe.count(path), 0);
       await page.click(list);
       await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9443')", "UPnP mapping");
@@ -1519,6 +1520,47 @@ describe("local network and access control in a browser", () => {
     }
   });
 
+  it("says in the H168-383's controls drawer that a saved list takes effect with the switch, and refuses one that would cut off a protected device", async () => {
+    const d = await world();
+    try {
+      const cpe = d.router.cpe;
+      assert.ok(cpe);
+      const { monitor, scheduler } = d.stack;
+      await until(() => scheduler.device.writeState("firewallMacFilter") === "enabled", "the identification to find the list");
+      const toggle = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))?.querySelector('input')";
+      const posts = () => cpe.count("/api/security/firewall-switch", "POST");
+      // The list as the router's own page left it, dormant while its switch is off; then the click on that switch
+      const ask = async (mac: string): Promise<string> => {
+        cpe.router.firewallList.rows = [{ value: mac, status: "1" }];
+        await monitor.refreshAccessControl({ ignoreCooldown: true });
+        await signIn(page, d);
+        await page.waitUntil("document.querySelector('#topologyCard [data-firewall-status]') !== null", "the list, read");
+        await page.click('[data-action="open-controls"]');
+        await page.waitUntil(`${toggle}?.disabled === false`, "MAC switch");
+        await page.evaluate(toggle + ".click(); true");
+        await page.waitUntil(isOpen("confirmDialog"), "confirm MAC filter");
+        return page.evaluate<string>("document.getElementById('confirmDialog').textContent");
+      };
+
+      // The machine FengSui runs on: checked by the daemon before anything is written
+      const said = await ask("02:00:5E:10:00:01");
+      assert.match(said, /already on the router's MAC list: 1\. They take effect at once/);
+      assert.doesNotMatch(said, /nas-ds923|02:00:5E/, "no device is named");
+      await page.click("#confirmOk");
+      await page.waitUntil("document.querySelector('#controlsDialog > .fs-toasts .toast-item') !== null", "the refusal");
+      await page.waitUntil(`${toggle}?.disabled === false && !${toggle}.checked`, "the switch back where it was");
+      assert.deepEqual([posts(), cpe.router.firewall.macFilter], [0, 0], "nothing written");
+      await closeDialogs(page);
+
+      // Another device: the same words, and the switch goes on
+      assert.match(await ask("02:00:5E:10:00:03"), /MAC list: 1\./);
+      await page.click("#confirmOk");
+      await until(() => cpe.router.firewall.macFilter === 1, "MAC filter on");
+      assert.equal(posts(), 1);
+      assert.deepEqual(page.exceptions, []);
+    } finally { await closeDialogs(page); await d.close(); }
+  });
+
   it("controls internet access separately for wired and wireless devices, with a second decision for the firewall switch", async () => {
     const d = await world({ scenario: "security" });
     try {
@@ -1657,6 +1699,8 @@ describe("local network and access control in a browser", () => {
       assert.equal(await page.evaluate<boolean>(label + ".endsWith(" + literal(full) + ")"), true);
       await page.click("#privacyBtn");
       await page.waitUntil(content + ".includes('BRW…')", "name masked again");
+      // The action column shows a dash until its part of the console has loaded
+      await page.waitUntil(row + "?.lastElementChild.querySelector('button')", "the device's action");
       await page.evaluate(row + ".lastElementChild.querySelector('button').click();true");
       await page.waitUntil(isOpen("confirmDialog"), "device confirmation");
       const confirmation = await page.evaluate<string>("document.querySelector('#confirmDialog').textContent");

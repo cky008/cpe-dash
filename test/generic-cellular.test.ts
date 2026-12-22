@@ -145,11 +145,14 @@ describe("generic HiLink: the cellular settings of a model nobody verified", () 
       // A technology the notes give no number for is left to the router
       await fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: "5G" }, { confirm: true });
       assert.equal(fx.bodies("/api/net/register").at(-1), "<request><Mode>1</Mode><Plmn>27201</Plmn><Rat></Rat></request>");
+      // The same operator again, no technology named: sent once more, and not a change to put back
+      const [sent, open] = [fx.bodies("/api/net/register").length, fx.linkChanges.length];
+      await fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: null }, { confirm: true });
+      assert.deepEqual([fx.bodies("/api/net/register").length, fx.linkChanges.length], [sent + 1, open]);
+      // The same operator over a named technology can cut the connection: watched, with any technology as the way back
+      await fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: "4G" }, { confirm: true });
+      assert.deepEqual([fx.linkChanges.length, fx.linkChanges.at(-1)?.change], [open + 1, { kind: "operator", previous: { mode: "manual", plmn: "27201", rat: null } }]);
       const watched = fx.linkChanges.length;
-      // The same operator again: sent once more, and not a change to put back
-      const sent = fx.bodies("/api/net/register").length;
-      await fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: "5G" }, { confirm: true });
-      assert.deepEqual([fx.bodies("/api/net/register").length, fx.linkChanges.length], [sent + 1, watched]);
       const back = await fx.core.controls.selectOperator({ mode: "auto" }, { confirm: true });
       assert.equal(fx.bodies("/api/net/register").at(-1), "<request><Mode>0</Mode><Plmn></Plmn><Rat></Rat></request>");
       assert.deepEqual([back.cellular?.operator, fx.linkChanges.length], [{ selection: "auto", plmn: null }, watched], "handing the choice back is not watched");

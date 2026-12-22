@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { DeviceProfileResponse, DeviceReportResponse } from "../src/api-contract.ts";
 import { createFengSuiRuntime } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
-import { ApiErrorTally, DEVICE_PROBE_PATHS, type ProbeSession, buildDeviceReport, deviceProfileOf, probeDevice } from "../src/device-profile.ts";
+import { ApiErrorTally, DEVICE_PROBE_PATHS, type ProbeSession, buildDeviceReport, deviceProfileOf, experimentalProbePaths, probeDevice } from "../src/device-profile.ts";
 import { DEVICE_FEATURES } from "../src/features.ts";
 import { sanitizeDeviceReport } from "../src/sanitize.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
@@ -95,7 +95,7 @@ describe("device report: desensitization", () => {
     assert.deepEqual(report.capabilities?.lteBands, [1, 3]);
     const switches = report.endpoints.find((e) => e.path === "/api/net/net-feature-switch")?.fields.filter((f) => f.value !== undefined);
     assert.deepEqual(switches?.map((f) => `${f.tag}=${f.value}`), ["lock_freq_switch=3", "select_band_switch=1"]);
-    assert.equal(report.endpoints.length, DEVICE_PROBE_PATHS.length);
+    assert.equal(report.endpoints.length, DEVICE_PROBE_PATHS.length + experimentalProbePaths("H168-383").length);
     const imei = report.endpoints.find((e) => e.path === "/api/device/information")?.fields.find((f) => f.tag === "Imei");
     assert.deepEqual(imei, { tag: "Imei", shape: "int", count: 1 }, "the shape says what kind of value, never which");
   });
@@ -158,16 +158,18 @@ describe("device profile: the token route", () => {
       assert.deepEqual([(await profileOf())?.identity.model, (await profileOf())?.identity.softwareVersion], ["H168-383", "4.4.0.1(H1006SP19C00)"], "a clean profile is served as it is");
       // The router's row of Supported devices: the verified model
       const row = (await responseOf()).support;
+      const lan = row?.notes?.map((n) => n.en).filter((note) => note.startsWith("LAN & security: ")) ?? [];
+      assert.deepEqual([lan.length, new Set(lan).size], [8, 8], "a condition of its own for each of the column's features");
       // Access control has a new feature outside the model's original verification.
       assert.deepEqual(
-        [row?.family, row?.model, row?.section, row?.notes?.map((n) => n.en)],
-        ["huawei", "H168-383", "huawei", ["Access control: Wi-Fi lists and time rules only; internet blocking not open on this model yet", "Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]]
+        [row?.family, row?.model, row?.section, row?.notes?.map((n) => n.en).filter((note) => !note.startsWith("LAN & security: "))],
+        ["huawei", "H168-383", "huawei", ["Access control: requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect","Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]]
       );
       // Everything ✓ but what came later: no battery on a CPE (—); the SIM card and airplane mode readings not
       // checked on it yet; of the cellular settings the ones checked in person (issue #3): the mode and the
-      // operator ✓, roaming and the counters △ (no APN or limit), USSD switched off —
-      assert.deepEqual(row?.modules.map((m) => m.mark).slice(-7), ["—", "△", "", "✓", "△", "—", ""]);
-      assert.equal(row?.modules.at(-8)?.mark, "△");
+      // operator ✓, roaming and the counters △ (no APN or limit), USSD switched off —; internet blocking and the LAN writes are experimental there, each with its condition
+      assert.deepEqual(row?.modules.map((m) => m.mark).slice(-7), ["—", "△", "", "✓", "△", "—", "△"]);
+      assert.equal(row?.modules.at(-8)?.mark, "✓/△");
       assert.ok(row?.modules.slice(0, -8).every((m) => m.mark === "✓"));
 
       // A router whose allowlisted identity fields carry identifiers: the allowlist alone would let them through
@@ -239,7 +241,7 @@ describe("device report: the console route", () => {
       const body = (await res.json()) as DeviceReportResponse;
       assert.equal(body.report.verification, "verified");
       assert.equal(body.report.identity?.model, "H168-383");
-      assert.equal(body.report.endpoints.length, DEVICE_PROBE_PATHS.length);
+      assert.equal(body.report.endpoints.length, DEVICE_PROBE_PATHS.length + experimentalProbePaths("H168-383").length);
       assert.ok(body.report.apiErrors.entries.some((e) => e.path === "/api/net/net-mode-list" && e.code === "100002"), "the strict mock's unsupported endpoints are counted");
       assert.deepEqual(leaks(JSON.stringify(body)), [], "the strict router's WAN addresses stay out");
       // What FengSui does with it: writes and, per read section, a state (later additions need their own checks)

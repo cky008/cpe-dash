@@ -7,9 +7,10 @@ import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot } from "../src/cpe-domain.ts";
 import { type WriteResultRecord, isWriteResultRecord } from "../src/device-access.ts";
-import { CONTROL_FEATURES, type ControlAction, WRITE_FEATURES, type WriteFeature, CELLULAR_WRITE_FEATURES, needsIndividualCheck } from "../src/features.ts";
+import { CONTROL_FEATURES, type ControlAction, WRITE_FEATURES, type WriteFeature, CELLULAR_WRITE_FEATURES } from "../src/features.ts";
+import { isProtocolVerified } from "../src/firmware.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
-import { type ControlAppliedEvent, type ControlAuditEvent, DeviceReadOnlyError, DeviceWriteDisabledError } from "../src/scheduler.ts";
+import { type ControlAppliedEvent, type ControlAuditEvent, DeviceNotIdentifiedError, DeviceReadOnlyError, DeviceWriteDisabledError } from "../src/scheduler.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { SmsService } from "../src/sms/service.ts";
@@ -24,8 +25,8 @@ import { mockConnection } from "./helpers/connection.ts";
  * On a model nobody verified, the write gate has the writes FengSui implements for the router open
  * by default: such a write goes the generic way (appendix A.11), is read back, recorded without any
  * value and alerted on when the read-back differs. One its owner turned off, and every write the
- * router showed no sign of, is refused before any session; the H168-383 has no switches and writes
- * as it always did. Mocks and placeholders only, no network.
+ * router showed no sign of, is refused before any session; what the H168-383's verification covers has
+ * no switch and writes as it always did. Mocks and placeholders only, no network.
  */
 
 const MODEL = "B535-232";
@@ -3902,7 +3903,7 @@ describe("experimental gate: one write left on", () => {
       await assert.rejects(fx.core.controls.setMobileData(true), refused("set_mobile_data"));
       fx.only("mobileData");
       fx.core.scheduler.noteRouterModel("E5576-320", null);
-      await assert.rejects(fx.core.controls.setMobileData(true), (err) => err instanceof DeviceReadOnlyError && err.model === "E5576-320");
+      await assert.rejects(fx.core.controls.setMobileData(true), DeviceNotIdentifiedError, "another router, not identified yet");
       assert.equal(cpe.stats.writes.length, 1);
     } finally {
       await fx.cleanup();
@@ -4183,20 +4184,21 @@ describe("experimental gate: a check left pending by a restart", () => {
 });
 
 describe("experimental gate: the H168-383", () => {
-  it("writes as it always did, with no switch to turn off and nothing recorded", async () => {
+  it("writes what its verification covers as it always did, with no switch to turn off and nothing recorded", async () => {
     const cpe = createStrictCpe();
     const fx = fixture(cpe);
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
-      // A list naming the verified model (there is no way to make one in the console) changes nothing
+      // A list naming its verified writes (there is no way to make one in the console) changes nothing
       fx.core.scheduler.device.setDisabledWrites(WRITE_FEATURES.map((feature) => ({ model: "H168-383", feature })));
-      // Verified: every write it had when it was verified. The cellular settings came later: the ones checked on it (issue #3) only
+      // Verified: every write it had when it was verified, and the cellular settings checked on it (issue #3).
+      // What came later goes by what this router showed (test/h168-experimental.test.ts): here, none of it
       const { features } = fx.core.scheduler.getStatus().device;
-      assert.equal(features.firewallMacFilter, "not_implemented");
-      assert.deepEqual(new Set(WRITE_FEATURES.filter((feature) => !needsIndividualCheck(feature)).map((feature) => features[feature])), new Set(["verified"]));
+      assert.equal(features.firewallMacFilter, "unsupported");
+      assert.deepEqual(new Set(WRITE_FEATURES.filter((feature) => isProtocolVerified(feature)).map((feature) => features[feature])), new Set(["verified"]));
       assert.deepEqual(
         Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, features[feature]])),
-        Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, ["networkMode", "operatorSelect", "roaming", "trafficReset"].includes(feature) ? "verified" : "not_implemented"]))
+        Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, ["networkMode", "operatorSelect", "roaming", "trafficReset"].includes(feature) ? "verified" : feature === "ussd" ? "unsupported" : "not_implemented"]))
       );
       await fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: ["N78"] });
       await fx.core.controls.setMobileData(true);

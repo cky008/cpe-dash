@@ -7,8 +7,10 @@ import { type FengSuiRuntimeStack, createFengSuiRuntime } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import { ConsoleSettings, MAX_DISABLED_WRITES } from "../src/console-settings.ts";
 import { DeviceAccess, gateRefuses } from "../src/device-access.ts";
-import { CONTROL_FEATURES, WRITE_FEATURES, CELLULAR_WRITE_FEATURES, needsIndividualCheck } from "../src/features.ts";
+import { CONTROL_FEATURES, WRITE_FEATURES, CELLULAR_WRITE_FEATURES } from "../src/features.ts";
+import { isProtocolVerified } from "../src/firmware.ts";
 import { type DeviceProbeResult, type ProbeSession, probeDevice } from "../src/device-profile.ts";
+import { DeviceNotIdentifiedError } from "../src/scheduler.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { type FamilySms, createCpeFamily } from "./helpers/cpe-family.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
@@ -194,18 +196,14 @@ describe("experimental switch: what each write is on a router", () => {
     const h168 = new DeviceAccess();
     h168.remember("H168-383", "4.4.0.1(H1006SP19C00)");
     h168.noteProbe(await probeOf("H168-383"));
-    // Nothing is switched off on a verified model, whatever a list says
+    // Nothing its verification covers is switched off, whatever a list says
     h168.setDisabledWrites([{ model: "H168-383", feature: "reboot" }]);
-    assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => !needsIndividualCheck(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
-    assert.equal(h168.writeState("firewallMacFilter"), "not_implemented");
-    assert.equal(h168.writeState("dhcpReservation"), "not_implemented");
-    assert.equal(h168.writeState("sipAlg"), "not_implemented");
-    assert.equal(h168.writeState("portForward"), "not_implemented");
-    assert.equal(h168.writeState("domainFilter"), "not_implemented");
-    assert.equal(h168.writeState("ipFilter"), "not_implemented");
-    // The cellular settings came after its verification: the ones checked on it (issue #3) only, the rest never go to it
+    assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => isProtocolVerified(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
+    // What came later goes by what the router showed, as on any model: this one answered none of their endpoints
+    for (const later of ["firewallMacFilter", "deviceNickname", "dhcpReservation", "sipAlg", "portForward", "domainFilter", "ipFilter", "ussd"] as const) assert.equal(h168.writeState(later), "unsupported", later);
+    // Of the cellular settings the ones checked on it (issue #3) are verified; HiLink has no request on record for the others
     const checked: ReadonlySet<string> = new Set(["networkMode", "operatorSelect", "roaming", "trafficReset"]);
-    assert.deepEqual(new Set(CELLULAR_WRITE_FEATURES.filter((f) => !checked.has(f)).map((f) => h168.writeState(f))), new Set(["not_implemented"]));
+    assert.deepEqual(new Set(CELLULAR_WRITE_FEATURES.filter((f) => !checked.has(f) && f !== "ussd").map((f) => h168.writeState(f))), new Set(["not_implemented"]));
     assert.deepEqual(new Set(CELLULAR_WRITE_FEATURES.filter((f) => checked.has(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
     assert.equal(h168.writeAccess("networkMode"), "allowed");
     assert.equal(h168.writeAccess("ussd"), "unavailable");
@@ -271,9 +269,9 @@ describe("experimental switch: what each write is on a router", () => {
 
     // The router turns out to be another model: the probe of the old one does not count, so nothing is written yet
     b535.see("E5576-320", "21.0");
-    assert.equal(b535.writeState("bandLock"), "unsupported");
-    assert.equal(b535.writeState("reboot"), "unsupported");
-    assert.equal(b535.writeAccess("bandLock"), "unavailable");
+    assert.equal(b535.writeState("bandLock"), "unknown");
+    assert.equal(b535.writeState("reboot"), "unknown");
+    assert.equal(b535.writeAccess("bandLock"), "unknown");
     assert.equal(b535.snapshot().lteBands, null);
     // Identified: its own switch-offs apply, the first router's do not
     b535.noteProbe(await probeOf("E5576-320"));
@@ -290,10 +288,11 @@ describe("experimental switch: what each write is on a router", () => {
     assert.equal(lacking.writeAccess("mobileData"), "unavailable");
     assert.equal(lacking.writeState("reboot"), "enabled");
 
-    // No identification probe of this model yet (only its name is known): nothing is written on a guess
+    // No identification probe of this model yet (only its name is known): nothing is written on a guess, and the router is not said to lack it
     const unprobed = new DeviceAccess();
     unprobed.remember("B535-232", null);
-    assert.deepEqual(new Set(["bandLock", "reboot", "reconnect", "mobileData", "smsWrite"].map((f) => unprobed.writeState(f as "reboot"))), new Set(["unsupported"]));
+    assert.deepEqual(new Set(["bandLock", "reboot", "reconnect", "mobileData", "smsWrite"].map((f) => unprobed.writeState(f as "reboot"))), new Set(["unknown"]));
+    assert.deepEqual([unprobed.writeReason("reboot"), unprobed.writeState("apn")], ["unknown", "not_implemented"]);
 
     const reported = new DeviceAccess({ verifiedFeatures: [{ family: "huawei", model: "B535-232", softwareVersion: "11.0.1.2(H7SP2C00)", feature: "reboot", access: "write", issue: 12 }] });
     reported.remember("B535-232", null);
@@ -528,8 +527,8 @@ describe("experimental switch: the console's switch", () => {
       assert.equal(fx.stack.scheduler.device.writeAccess("reboot"), "disabled");
       // A poll names another model (the router was replaced): nothing is written there before it is identified
       fx.stack.scheduler.noteRouterModel("E5576-320", "21.180.99.00.00");
-      assert.equal(fx.stack.scheduler.device.writeAccess("reboot"), "unavailable");
-      assert.equal(fx.stack.scheduler.device.writeState("reboot"), "unsupported");
+      assert.equal(fx.stack.scheduler.device.writeAccess("reboot"), "unknown");
+      await assert.rejects(fx.stack.controls.rebootRouter({ confirm: true }), DeviceNotIdentifiedError);
       assert.deepEqual(fx.stack.settings.disabledWrites.map((d) => d.model), ["B535-232"], "kept for the router it was made on");
       // Back to the first router: off, as its owner left it
       fx.stack.scheduler.noteRouterModel("B535-232", "11.0.1.2(H7SP2C00)");

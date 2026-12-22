@@ -60,7 +60,8 @@ const DEMO_CSP =
 // Node 26.12.1. Telling a write the router accepted from its effect, the
 // year's curves for days the summaries miss and the H168-383 field
 // follow-ups took the console to 300.8 KiB and the demo to 635.2 KiB; the
-// owner allowed the caps to rise, to 304 KiB and 640 KiB.
+// owner allowed the caps to rise, to 304 KiB and 640 KiB. Experimental
+// writes on by default on every model left them at 301.4 KiB and 636.9 KiB.
 // Keep counting all lazy code.
 const GZIP_BUDGET_BYTES = (DEMO ? 640 : 304) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;

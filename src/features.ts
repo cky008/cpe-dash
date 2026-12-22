@@ -40,8 +40,6 @@ const COLUMNS = [
 export type FeatureColumnId = (typeof COLUMNS)[number]["id"];
 
 interface FeatureRecordBase {
-  /** Requires its own verification, even on a previously verified model. */
-  later?: true;
   /** The Supported devices table's column it is marked in. */
   column: FeatureColumnId;
   /** How the notes under the table name it, in a column of several features. */
@@ -68,7 +66,7 @@ export interface WriteFeatureRecord extends FeatureRecordBase {
   actions: readonly [string, ...string[]];
   /**
    * A cellular setting (`src/cellular.ts`). They came after the H168-383 was verified, so its
-   * verification does not cover them: it gets the ones checked on it in person (`VERIFIED_FEATURES`).
+   * verification does not cover them: verified there are the ones checked in person (`VERIFIED_FEATURES`).
    */
   cellular?: true;
   /** One of the writes the one-click AI agent test covers: what an agent's tools can write with the test's permissions, the SIM PIN apart. */
@@ -93,7 +91,7 @@ export const FEATURES = {
   wifi: { access: "write", column: "switches", part: { zh: "Wi-Fi 7", en: "Wi-Fi 7" }, actions: ["set_wifi7_mlo"] , agentTest: true },
   antenna: { access: "write", column: "switches", part: { zh: "天线", en: "the antenna" }, actions: ["set_antenna_mode"] , agentTest: true },
   accessControl: { access: "write", column: "access", part: { zh: "Wi-Fi 名单和上网时段", en: "Wi-Fi lists and time rules" }, actions: ["set_wifi_access", "manage_time_rule"] },
-  firewallMacFilter: { access: "write", column: "access", part: { zh: "断外网", en: "internet blocking" }, actions: ["set_firewall_mac_filter"], later: true, agentTest: true },
+  firewallMacFilter: { access: "write", column: "access", part: { zh: "断外网", en: "internet blocking" }, actions: ["set_firewall_mac_filter"], agentTest: true },
   battery: { access: "read", column: "battery", read: "status" },
   simCard: { access: "read", column: "sim", part: { zh: "状态", en: "its status" }, read: "status" },
   simSlot: { access: "write", column: "sim", part: { zh: "切换卡槽", en: "switching slots" }, actions: ["set_sim_slot", "auto_restore_sim_slot"], cellular: true , agentTest: true },
@@ -107,14 +105,14 @@ export const FEATURES = {
   dataLimit: { access: "write", column: "data", part: { zh: "流量上限", en: "the data limit" }, actions: ["set_data_limit"], cellular: true , agentTest: true },
   trafficReset: { access: "write", column: "data", part: { zh: "清零流量统计", en: "clearing the traffic counters" }, actions: ["reset_traffic"], cellular: true , agentTest: true },
   ussd: { access: "write", column: "ussd", actions: ["send_ussd"], cellular: true , agentTest: true },
-  deviceNickname: { access: "write", column: "lan", part: { zh: "设备昵称", en: "Device nicknames" }, actions: ["set_device_nickname"], later: true, agentTest: true },
-  dhcpReservation: { access: "write", column: "lan", part: { zh: "固定 IP", en: "DHCP reservations" }, actions: ["set_dhcp_reservation"], later: true, agentTest: true },
-  ipFilter: { access: "write", column: "lan", part: { zh: "IP 地址过滤", en: "IP filtering" }, actions: ["set_ip_filter"], later: true, agentTest: true },
-  domainFilter: { access: "write", column: "lan", part: { zh: "域名过滤", en: "Domain filtering" }, actions: ["set_domain_filter"], later: true, agentTest: true },
-  portForward: { access: "write", column: "lan", part: { zh: "端口转发", en: "Port forwarding" }, actions: ["set_port_forwarding"], later: true, agentTest: true },
-  upnpMappings: { access: "read", column: "lan", part: { zh: "UPnP 端口映射", en: "UPnP mappings" }, read: "upnpMappings", later: true },
-  sipAlg: { access: "write", column: "lan", part: { zh: "SIP ALG", en: "SIP ALG" }, actions: ["set_sip_alg"], later: true, agentTest: true },
-  routerLog: { access: "read", column: "lan", part: { zh: "路由器日志", en: "Router log" }, read: "routerLog", later: true },
+  deviceNickname: { access: "write", column: "lan", part: { zh: "设备昵称", en: "Device nicknames" }, actions: ["set_device_nickname"], agentTest: true },
+  dhcpReservation: { access: "write", column: "lan", part: { zh: "固定 IP", en: "DHCP reservations" }, actions: ["set_dhcp_reservation"], agentTest: true },
+  ipFilter: { access: "write", column: "lan", part: { zh: "IP 地址过滤", en: "IP filtering" }, actions: ["set_ip_filter"], agentTest: true },
+  domainFilter: { access: "write", column: "lan", part: { zh: "域名过滤", en: "Domain filtering" }, actions: ["set_domain_filter"], agentTest: true },
+  portForward: { access: "write", column: "lan", part: { zh: "端口转发", en: "Port forwarding" }, actions: ["set_port_forwarding"], agentTest: true },
+  upnpMappings: { access: "read", column: "lan", part: { zh: "UPnP 端口映射", en: "UPnP mappings" }, read: "upnpMappings" },
+  sipAlg: { access: "write", column: "lan", part: { zh: "SIP ALG", en: "SIP ALG" }, actions: ["set_sip_alg"], agentTest: true },
+  routerLog: { access: "read", column: "lan", part: { zh: "路由器日志", en: "Router log" }, read: "routerLog" },
 } as const satisfies Readonly<Record<string, FeatureRecord>>;
 
 type Registry = typeof FEATURES;
@@ -173,10 +171,6 @@ export function isWriteFeature(value: unknown): value is WriteFeature {
 
 export function isStatusReadFeature(feature: string): feature is StatusReadFeature {
   return (STATUS_READ_FEATURES as ReadonlyArray<string>).includes(feature);
-}
-
-export function needsIndividualCheck(feature: DeviceFeature): boolean {
-  return featureRecord(feature).later === true || isCellularWriteFeature(feature);
 }
 
 export function isCellularWriteFeature(feature: string): feature is CellularWriteFeature {

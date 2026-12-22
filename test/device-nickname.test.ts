@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readNickname, validDeviceName } from "../src/device-nickname.ts";
 import { buildNickname } from "../src/drivers/huawei/device-nickname.ts";
-import { nicknameTargets } from "../src/protocols/hilink/host-identity.ts";
+import { nicknameRows, nicknameTargets } from "../src/protocols/hilink/host-identity.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 
 const mac = "02:00:5E:10:00:09";
@@ -43,6 +43,16 @@ describe("a name attached to one router host", () => {
     for (const body of ["", "invalid", "[]", "{}", JSON.stringify([row]) + " ".repeat(512 * 1024)]) {
       assert.equal(nicknameTargets(body).size, 0);
     }
+  });
+
+  it("tells a list without records from records without an ID, and says nothing of an ambiguous one", () => {
+    const { ID: _id, ...sameDevice } = row;
+    const unnamed = { ...sameDevice, MACAddress: "02:00:5E:10:00:10" };
+    // The same address twice is ambiguous, with one ID or two
+    for (const [rows, said] of [[[row], "some"], [[unnamed, row], "some"], [[], "empty"], [[unnamed], "none"], [[row, row], null], [[sameDevice, row], null], [[{ ...row, ActualName: undefined }], null], [[null], null]] as const) {
+      assert.equal(nicknameRows(JSON.stringify(rows)), said, JSON.stringify(rows));
+    }
+    for (const body of ["", "invalid", "{}", "<response></response>"]) assert.equal(nicknameRows(body), null);
   });
 
   it("writes only ID and ActualName in router order, escaping once", () => {

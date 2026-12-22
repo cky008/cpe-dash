@@ -37,4 +37,19 @@ export function nicknameTargets(body: string): Map<string, NicknameTarget> {
   return unique;
 }
 
-export const hasNicknameTarget = (body: string): boolean => nicknameTargets(body).size > 0;
+/**
+ * What a device list says of renaming: a record can be named (`some`), records without any ID (`none`),
+ * or no record at all (`empty`: as when the router has just started), which says nothing of the router.
+ * `null`: no list, or records whose IDs are ambiguous or incomplete.
+ */
+export type NicknameRows = "some" | "none" | "empty";
+
+export function nicknameRows(body: string): NicknameRows | null {
+  if (nicknameTargets(body).size > 0) return "some";
+  let rows: unknown;
+  try { rows = JSON.parse(body); } catch { return null; }
+  if (!Array.isArray(rows)) return null;
+  if (rows.length === 0) return "empty";
+  const hosts = rows.filter((row): row is Record<string, unknown> => typeof row === "object" && row !== null && !Array.isArray(row));
+  return hosts.length === rows.length && !hosts.some((row) => usableId(row["ID"])) ? "none" : null;
+}

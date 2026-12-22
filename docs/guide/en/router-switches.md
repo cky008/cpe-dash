@@ -24,7 +24,7 @@ UPnP (Universal Plug and Play) allows devices on your local network to request t
 - **On**: Convenient, but any device (including compromised smart home gadgets) can open ports on the router on its own.
 - **Off**: More secure; a few apps that require inbound connections might fail to connect.
 - Recommendation: Turn it off if you do not need it. Most consumer 5G connections sit behind carrier-grade NAT (CGNAT), so inbound connections might not reach your router even with UPnP enabled.
-- The [mapping list](devices.md) shows which ports devices opened. It is not offered on the H168-383 yet, and a missing list does not mean no ports are open.
+- The [mapping list](devices.md) shows which ports devices opened. A missing list does not mean no ports are open.
 
 <a id="dmz"></a>
 
@@ -55,6 +55,8 @@ Determines whether the router responds to ping requests (ICMP Echo Requests) fro
 This is the MAC address list inside the router firewall. It is different from the Wi-Fi MAC filter in [Devices and internet access](devices.md#mac-filter): it applies to both wired and wireless devices [[Huawei: Setting MAC address filtering on a carrier router (Chinese)](https://consumer.huawei.com/cn/support/content/zh-cn15933072/)]. A device it keeps out stays on your home network but cannot reach the internet.
 
 The list takes effect when the firewall and its MAC filter are both on. Edit it under Connected devices → Access control → Block internet. If that section is missing, use Security → MAC address filter on the router's own page.
+
+When you turn on the firewall or its MAC filter and a list already on the router would take effect, the confirmation says how many entries apply at once. If FengSui has read the list and list writes are on, it checks first: a list that would cut off the machine running FengSui or the device you are using is refused, and nothing changes. If the list was not read, the confirmation suggests looking in Access control first. Turning a switch off, or changing only UPnP, checks no list.
 
 > [!WARNING]
 > If the filter is set to allowlist mode ("allow only"), any device not on the list loses internet access, which may include the machine running FengSui.

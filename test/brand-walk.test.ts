@@ -106,7 +106,8 @@ async function walk(world: World): Promise<string[]> {
     }
 
     // A write its owner turned off, told apart from one FengSui has no implementation of here
-    if (device.writes === "experimental") {
+    // (the verified H168-383 too: what came after its verification has a switch there as anywhere)
+    {
       const features = Object.entries(device.features) as Array<[WriteFeature, string]>;
       const off = features.find(([feature, state]) => state === "enabled" && writesOf(feature).route !== null && writesOf(feature).tool !== null)?.[0];
       const absent = features.find(([feature, state]) => state === "not_implemented" && writesOf(feature).route !== null && writesOf(feature).tool !== null)?.[0];

@@ -88,7 +88,7 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 | 409 | `CPE_NOT_CONFIGURED` | No router connection yet: finish the setup in the console |
 | 409 | `DEVICE_UNVERIFIED_READ_ONLY` | FengSui does not implement this write on this router; nothing was sent |
 | 409 | `DEVICE_WRITE_DISABLED` | This write is turned off under Settings → Device; nothing was sent |
-| 409 | `DEVICE_NOT_IDENTIFIED` | The router's model is not known yet; nothing was written |
+| 409 | `DEVICE_NOT_IDENTIFIED` | The router is not identified yet (its model, or what this write depends on); nothing was written |
 | 409 | `ROUTER_PAUSED` | The connection to the router is paused (Settings → Router); nothing was sent. `pause.untilIso` is when it resumes by itself |
 | 409 | `CONNECTION_CHANGED` | The router connection was pointed at another router (another address or another brand) while this write was waiting; nothing was sent |
 | 421 | `MISDIRECTED_HOST` | The host name you used is not allowed; add it to `ALLOWED_HOSTS` |
@@ -109,7 +109,7 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 
 The Permission column names what a token needs beyond reading. A request that changes something (a router setting, a message, a contact) needs `"confirm": true` in its body; without it the answer is `400 VALIDATION_ERROR` and nothing is done. The examples carry it. The request and answer fields of each endpoint are in the developer notes' [API contract](../../dev/api.md) (in Chinese).
 
-Before editing either MAC list or an internet time rule, call `POST /api/access-control/refresh`. You can pass `accessControl.routerRevision` from the response as `expectedRouter` on each write. Use the same value for both steps of a combined block. To protect edits made in another window, pass the `revision` from the corresponding `firewallMacFilter`, `wifiMacFilter` or `timeRules` object under `accessControl` as `expectedRevision`. Each table has its own version. Switching routers invalidates the confirmation. A failed second step leaves the first change in place. Identify a time rule for deletion by its `id` alone. To change UPnP, DMZ or the firewall switches, you can pass `settings.routerRevision` from `POST /api/settings/refresh` as `expectedRouter` on `POST /api/control/security`.
+Before editing either MAC list or an internet time rule, call `POST /api/access-control/refresh`. You can pass `accessControl.routerRevision` from the response as `expectedRouter` on each write. Use the same value for both steps of a combined block. To protect edits made in another window, pass the `revision` from the corresponding `firewallMacFilter`, `wifiMacFilter` or `timeRules` object under `accessControl` as `expectedRevision`. Each table has its own version. Switching routers invalidates the confirmation. A failed second step leaves the first change in place. Identify a time rule for deletion by its `id` alone. To change UPnP, DMZ or the firewall switches, you can pass `settings.routerRevision` from `POST /api/settings/refresh` as `expectedRouter` on `POST /api/control/security`. When you turn on the firewall or its MAC filter, you can also pass `accessControl.firewallMacFilter.revision` as `expectedRevision`: FengSui then checks the list first, reading only, and answers `400 VALIDATION_ERROR` without writing if the list changed or would cut off a protected device.
 
 <!-- api-routes:begin -->
 ### Reading
@@ -217,7 +217,7 @@ Before editing either MAC list or an internet time rule, call `POST /api/access-
 | `GET` | `/metrics` | Any token | Prometheus metrics (when turned on, see [Prometheus metrics](#metrics)) |
 <!-- api-routes:end -->
 
-The endpoints that change the router follow the console's rules: on a router that was not verified, a write FengSui does not implement answers `409 DEVICE_UNVERIFIED_READ_ONLY`, and one you turned off under Settings → Device answers `409 DEVICE_WRITE_DISABLED`; neither sends the router anything (see [Other models and brands](other-routers.md#writes)).
+The endpoints that change the router follow the console's rules: on every model, a write that FengSui does not implement, or that the router lacks the interface for, answers `409 DEVICE_UNVERIFIED_READ_ONLY`, and one you turned off under Settings → Device answers `409 DEVICE_WRITE_DISABLED`; neither sends the router anything. While the model is unread, or FengSui has not yet seen what the write needs, it answers `409 DEVICE_NOT_IDENTIFIED` and writes nothing: try again in a moment (see [Other models and brands](other-routers.md#writes)).
 
 <a id="events"></a>
 

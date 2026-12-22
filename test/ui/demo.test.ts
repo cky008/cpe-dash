@@ -491,7 +491,7 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
-  it("edits and restores a local nickname on the simulated H168 without offering a router write", async () => {
+  it("renames a device on the simulated H168's own list by default, says it is experimental, and restores the name", async () => {
     const page = await open("");
     await page.viewport({ width: 320, height: 700, scale: 1, mobile: true });
     const button = "#topologyCard [data-action=nickname]";
@@ -499,18 +499,18 @@ describe("the live demo in a browser", () => {
     await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "devices");
     assert.ok(await page.evaluate(`document.querySelector('${button}') !== null`));
     await page.click(button);
-    await page.waitUntil(form, "local nickname");
-    assert.match(await page.evaluate<string>(form + ".innerText"), /only in FengSui/);
+    await page.waitUntil(form, "the nickname editor");
+    assert.doesNotMatch(await page.evaluate<string>(form + ".innerText"), /only in FengSui/, "the name goes to the router");
     await page.evaluate(`const field = document.querySelector('#nicknameDialog input');field.value = 'Studio tablet';
       field.dispatchEvent(new Event('input'));true`);
     await page.click("#nicknameDialog [data-name=save]");
-    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "local confirmation");
-    assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').innerText"), /only in FengSui/);
+    await page.waitUntil("document.querySelector('#confirmDialog[open]')", "the rename confirmation");
+    assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').innerText"), /never checked on a real router/);
     await page.click("#confirmOk");
     await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio tablet')", "saved nickname");
     assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
     await page.click(button + '[aria-label*="Studio tablet"]');
-    await page.waitUntil("document.querySelector('#nicknameDialog [data-name=restore]')", "local restore");
+    await page.waitUntil("document.querySelector('#nicknameDialog [data-name=restore]')", "the way back");
     await page.click("#nicknameDialog [data-name=restore]");
     await page.waitUntil("document.querySelector('#confirmDialog[open]')", "restore");
     await page.click("#confirmOk");
