@@ -2,7 +2,7 @@
  * H165-383 retest for issue #71. Download this single file; Node 22.12+ needs no dependencies.
  * node --experimental-strip-types retest-h165.ts after.json [before.json] [--live http://localhost:18384]
  * The files are exports from Settings → Device → Create device report. A report also shows which of the writes added after
- * v1.11.5 this router offers, and how its lock-freq names locked bands (the shape only, never the bands).
+ * v1.11.5 this router offers, including LAN controls, and how its lock-freq names locked bands (the shape only, never the bands).
  * --live reads cached telemetry, network mode and 5G mode, SMS status and USSD availability
  * from FengSui using FENGSUI_TEST_TOKEN (a read-only API token). No writes and no router login.
  */
@@ -15,10 +15,20 @@ type Dict = Record<string, unknown>;
 const record = (value: unknown): Dict => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Dict : {};
 const rows = (items: unknown): Dict[] => Array.isArray(items) ? items.map(record) : [];
 const allowed = (value: unknown, list: string[], missing = "unknown"): string => typeof value === "string" && list.includes(value) ? value : missing;
+// These are router actions only. A nickname saved in FengSui has no router readback.
+const LAN = {
+  firewallMacFilter: "set_firewall_mac_filter",
+  deviceNickname: "set_device_nickname",
+  dhcpReservation: "set_dhcp_reservation",
+  ipFilter: "set_ip_filter",
+  domainFilter: "set_domain_filter",
+  portForward: "set_port_forwarding",
+  sipAlg: "set_sip_alg",
+};
 const ACTIONS = ["reconnect_cellular", "set_network_mode", "sms_send", "sms_mark_read", "sms_delete",
-  "lock_band", "lock_cell", "unlock_rf_locks", "auto_unlock_rf_locks", "set_security_switches", "set_wifi7_mlo", "set_antenna_mode", "set_wifi_access", "manage_time_rule"];
+  "lock_band", "lock_cell", "unlock_rf_locks", "auto_unlock_rf_locks", "set_security_switches", "set_wifi7_mlo", "set_antenna_mode", "set_wifi_access", "manage_time_rule", ...Object.values(LAN)];
 // The writes this round tries: what the report says each is on this router
-const ROUND = ["bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "accessControl", "networkMode"];
+const ROUND = ["bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "accessControl", "networkMode", ...Object.keys(LAN)];
 const WRITE_STATES = ["verified", "enabled", "disabled", "unsupported", "not_implemented", "unknown"];
 const FIVE_G = ["sa", "nsa", "sa_nsa"];
 // This downloadable file runs on its own. A test compares its allowlist with the capability registry.
@@ -60,7 +70,7 @@ function allBandsForm(data: Dict): Record<string, string> {
   const form = (tag: string): string => {
     const shape = fields.find(field => field.tag === tag)?.shape;
     const shapes = typeof shape === "string" ? shape.split("|") : [];
-    if (shapes.some(item => item.startsWith("text("))) return "band list";
+    if (shapes.some(item => item.startsWith("text("))) return "list or prefixed mask";
     if (shapes.some(item => item.startsWith("hex("))) return "hex mask";
     if (shapes.includes("int")) return "digits only: a mask if two bands were locked";
     return shapes.includes("empty") ? "no lock to read" : "not reported";
@@ -98,6 +108,16 @@ export function assessReports(latest: unknown, baseline?: unknown) {
     features[feature] = sequence.at(-1) ?? "not tested in this interval";
     if (sequence.length) writeSequence[feature] = sequence;
   }
+  const routerReview: Record<string, string> = {};
+  for (const [feature, action] of Object.entries(LAN)) {
+    const results = history.filter(row => row.feature === feature && row.action === action).map(outcome);
+    if (!before) routerReview[feature] = "baseline needed";
+    else if (results.some(value => value !== "match")) routerReview[feature] = "inspect all results";
+    else if (Array.isArray(current.data.writes) && current.data.writes.length >= 20) routerReview[feature] = "history may be incomplete";
+    else if (results.length === 0) routerReview[feature] = "no router write in report";
+    else if (results.length === 1) routerReview[feature] = "one matching readback";
+    else routerReview[feature] = "multiple matches, check restoration manually";
+  }
   const lastSend = history.findLast(row => row.action === "sms_send");
   let smsSendStatus = "not tested in this interval";
   if (lastSend) {
@@ -113,7 +133,7 @@ export function assessReports(latest: unknown, baseline?: unknown) {
   const access = record(record(current.data.access).features);
   const writeAccess = Object.fromEntries(ROUND.map(feature => [feature, allowed(access[feature], WRITE_STATES, "not reported")]));
   return { version: typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : "unknown",
-    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence, smsSendStatus,
+    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence, routerReview, smsSendStatus,
     ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported"), writeAccess, lockFreqAllBands: allBandsForm(current.data) };
 }
 
@@ -213,7 +233,7 @@ function harFields(post: Dict): string[] {
     const scalar = typeof value === "number" || typeof value === "string" ? String(value).trim() : "";
     // How the bands are named (a comma list or a mask), never the bands
     if (name === "all_bands") {
-      const form = scalar === "" ? "empty" : scalar.includes(",") ? "list" : /^[0-9]+$/.test(scalar) ? "digits" : /^[0-9A-Fa-f]+$/.test(scalar) ? "mask" : "";
+      const form = scalar === "" ? "empty" : scalar.includes(",") ? "list" : /^[0-9]+$/.test(scalar) ? "digits" : /^(?:0[xX])?[0-9A-Fa-f]+$/.test(scalar) ? "mask" : "";
       fields.add(form ? name + "=" + form : name);
       return;
     }
@@ -269,9 +289,23 @@ const ZH: Readonly<Record<string, string>> = {
   har: "HAR 摘要", path: "路径", fields: "字段", "Expected a HAR file.": "需要 HAR 格式的文件。", "The HAR is too large.": "HAR 文件过大。",
   version: "烽燧版本",
   writeAccess: "这一轮的写入在本机的状态", verified: "已验证", enabled: "已开启", disabled: "已关闭", not_implemented: "未实现",
-  lockFreqAllBands: "锁频的频段写法", "band list": "频段号列表", "hex mask": "十六进制掩码",
+  lockFreqAllBands: "锁频的频段写法", "list or prefixed mask": "可能是频段列表或带前缀的掩码", "hex mask": "十六进制掩码",
   "digits only: a mask if two bands were locked": "只有数字：锁了两个频段就是掩码", "no lock to read": "当时没有锁定，看不出",
   lock_band: "锁频段", lock_cell: "锁小区", unlock_rf_locks: "解除锁定", auto_unlock_rf_locks: "自动撤销锁定",
+  "set_firewall_mac_filter": "设置外网名单",
+  "set_device_nickname": "写入路由器昵称",
+  "set_dhcp_reservation": "设置固定 IP",
+  "set_ip_filter": "设置 IP 过滤",
+  "set_domain_filter": "设置域名过滤",
+  "set_port_forwarding": "设置端口转发",
+  "set_sip_alg": "设置 SIP ALG",
+  "routerReview": "路由器写入复核",
+  "inspect all results": "请逐条核对",
+  "multiple matches, check restoration manually": "多次回读一致，请手动核对是否已恢复",
+  "baseline needed": "需要基线报告",
+  "one matching readback": "仅一次回读一致",
+  "no router write in report": "未记录路由器写入",
+  "history may be incomplete": "写入记录可能不完整",
   set_security_switches: "设置安全开关", set_wifi7_mlo: "设置 Wi-Fi 7", set_antenna_mode: "切换天线", set_wifi_access: "Wi-Fi MAC 过滤", manage_time_rule: "上网时段",
   fiveGMode: "5G 模式", fiveGModeKept: "切回自动时的 5G 模式", sa: "仅 SA（独立组网）", nsa: "仅 NSA（4G 锚点）", sa_nsa: "SA + NSA", evidence: "证据范围", reads: "最新报告中的读取", actions: "重点操作", features: "全部功能", writeSequence: "写入回读（按时间排序）",
   telemetry: "信号与流量", neighbors: "邻区", topology: "已连接设备", smsRead: "短信读取", routerLog: "路由器日志", upnpMappings: "UPnP 端口映射", battery: "电池", simCard: "SIM 状态", airplaneMode: "飞行模式状态",

@@ -16,10 +16,20 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 READS = "telemetry neighbors topology smsRead routerLog upnpMappings battery simCard airplaneMode".split()
 WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter deviceNickname dhcpReservation sipAlg portForward domainFilter ipFilter "
           "simSlot simPin airplaneSwitch networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
+# A nickname saved in FengSui has no router readback.
+LAN = {
+    "firewallMacFilter": "set_firewall_mac_filter",
+    "deviceNickname": "set_device_nickname",
+    "dhcpReservation": "set_dhcp_reservation",
+    "ipFilter": "set_ip_filter",
+    "domainFilter": "set_domain_filter",
+    "portForward": "set_port_forwarding",
+    "sipAlg": "set_sip_alg",
+}
 ACTIONS = ("reconnect_cellular set_network_mode sms_send sms_mark_read sms_delete lock_band lock_cell unlock_rf_locks "
-           "auto_unlock_rf_locks set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule").split()
+           "auto_unlock_rf_locks set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule").split() + list(LAN.values())
 # The writes this round tries: what the report says each is on this router
-ROUND = "bandLock cellLock securitySwitches wifi antenna accessControl networkMode".split()
+ROUND = "bandLock cellLock securitySwitches wifi antenna accessControl networkMode".split() + list(LAN)
 WRITE_STATES = "verified enabled disabled unsupported not_implemented unknown".split()
 FIVE_G = "sa nsa sa_nsa".split()
 MODES = "auto lte nr_sa nr_nsa nr_lte lte_tdd lte_fdd lte_wcdma wcdma gsm".split()
@@ -98,7 +108,7 @@ def all_bands_form(data):
         shape = next((f.get("shape") for f in fields if f.get("tag") == tag), None)
         shapes = shape.split("|") if isinstance(shape, str) else []
         if any(item.startswith("text(") for item in shapes):
-            return "band list"
+            return "list or prefixed mask"
         if any(item.startswith("hex(") for item in shapes):
             return "hex mask"
         if "int" in shapes:
@@ -127,6 +137,7 @@ def compare(after_path, before_path):
     actions = dict.fromkeys(ACTIONS, missing)
     features = {**reads, **dict.fromkeys(WRITES, missing)}
     sequence = {}
+    lan_results = {key: [] for key in LAN}
     sms_send_status = missing
     for _, row in sorted(events, key=lambda event: event[0]):
         action, feature = row.get("action"), row.get("feature")
@@ -134,6 +145,8 @@ def compare(after_path, before_path):
         result = choice(row.get("readback"), ["match", "mismatch", "pending", "accepted", "none"], "unknown") if outcome == "applied" else choice(outcome, ["failed"], "unknown")
         if action in ACTIONS:
             actions[action] = result
+            if isinstance(feature, str) and LAN.get(feature) == action:
+                lan_results[feature].append(result)
         if action == "sms_send":
             if outcome == "failed":
                 sms_send_status = "send operation failed"
@@ -152,10 +165,24 @@ def compare(after_path, before_path):
             sequence.setdefault(feature, []).append(result)
     version = data.get("fengsuiVersion")
     access = obj(obj(data.get("access")).get("features"))
+    router_review = {}
+    for key, results in lan_results.items():
+        if not before_path:
+            router_review[key] = "baseline needed"
+        elif any(value != "match" for value in results):
+            router_review[key] = "inspect all results"
+        elif len(data["writes"]) >= 20:
+            router_review[key] = "history may be incomplete"
+        elif not results:
+            router_review[key] = "no router write in report"
+        elif len(results) == 1:
+            router_review[key] = "one matching readback"
+        else:
+            router_review[key] = "multiple matches, check restoration manually"
     write_access = {feature: choice(access.get(feature), WRITE_STATES) for feature in ROUND}
     return {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version) else "unknown",
             "evidence": "writes since baseline" if before_path else "latest recorded writes; these may predate this version",
-            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "smsSendStatus": sms_send_status, "ussd": capability(data),
+            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "routerReview": router_review, "smsSendStatus": sms_send_status, "ussd": capability(data),
             "writeAccess": write_access, "lockFreqAllBands": all_bands_form(data)}
 
 
@@ -297,7 +324,7 @@ def har_fields(path):
                 if key == "all_bands":
                     # How the bands are named (a comma list or a mask), never the bands
                     form = ("empty" if value == "" else "list" if "," in value else "digits" if re.fullmatch(r"[0-9]+", value)
-                            else "mask" if re.fullmatch(r"[0-9A-Fa-f]+", value) else "")
+                            else "mask" if re.fullmatch(r"(?:0[xX])?[0-9A-Fa-f]+", value) else "")
                     fields.add(key + "=" + form if form else key)
                     continue
                 fields.add(key + "=" + value if value in SAFE_VALUES.get(key, ()) else key)
@@ -319,7 +346,7 @@ ZH = {
     "disabled": "已关闭",
     "not_implemented": "未实现",
     "lockFreqAllBands": "锁频的频段写法",
-    "band list": "频段号列表",
+    "list or prefixed mask": "可能是频段列表或带前缀的掩码",
     "hex mask": "十六进制掩码",
     "digits only: a mask if two bands were locked": "只有数字：锁了两个频段就是掩码",
     "no lock to read": "当时没有锁定，看不出",
@@ -331,6 +358,20 @@ ZH = {
     "set_wifi7_mlo": "设置 Wi-Fi 7",
     "set_antenna_mode": "切换天线",
     "set_wifi_access": "Wi-Fi MAC 过滤",
+    "set_firewall_mac_filter": "设置外网名单",
+    "set_device_nickname": "写入路由器昵称",
+    "set_dhcp_reservation": "设置固定 IP",
+    "set_ip_filter": "设置 IP 过滤",
+    "set_domain_filter": "设置域名过滤",
+    "set_port_forwarding": "设置端口转发",
+    "set_sip_alg": "设置 SIP ALG",
+    "routerReview": "路由器写入复核",
+    "inspect all results": "请逐条核对",
+    "multiple matches, check restoration manually": "多次回读一致，请手动核对是否已恢复",
+    "baseline needed": "需要基线报告",
+    "one matching readback": "仅一次回读一致",
+    "no router write in report": "未记录路由器写入",
+    "history may be incomplete": "写入记录可能不完整",
     "manage_time_rule": "上网时段",
     "fiveGMode": "5G 模式",
     "fiveGModeKept": "切回自动时的 5G 模式",

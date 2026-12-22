@@ -96,20 +96,68 @@ describe("the standalone Python and Node tools for issue 71", () => {
           { model: "H165-383", atIso: "2026-01-01T10:07:00Z", action: "set_antenna_mode", feature: "antenna", outcome: "applied", readback: "mismatch" },
         ] };
       for (const [lte, nr, expected] of [
-        ["empty", "text(5)", { "4G": "no lock to read", "5G": "band list" }],
+        ["empty", "text(5)", { "4G": "no lock to read", "5G": "list or prefixed mask" }],
+        ["text(3)", "text(3)|hex(5)", { "4G": "list or prefixed mask", "5G": "list or prefixed mask" }],
         ["hex(19)", "empty|int", { "4G": "hex mask", "5G": "digits only: a mask if two bands were locked" }],
       ] as const) {
         await writeFile(file, JSON.stringify({ ...base, endpoints: [lockFreq(lte, nr)] }));
         const [out] = await outputs([file]);
         const result = JSON.parse(out ?? "{}") as { lockFreqAllBands: unknown; writeAccess: unknown; actions: Record<string, string> };
         assert.deepEqual(result.lockFreqAllBands, expected);
-        assert.deepEqual(result.writeAccess, { bandLock: "verified", cellLock: "enabled", securitySwitches: "disabled", wifi: "unsupported", antenna: "enabled", accessControl: "not reported", networkMode: "verified" });
+        assert.deepEqual(result.writeAccess, { bandLock: "verified", cellLock: "enabled", securitySwitches: "disabled", wifi: "unsupported", antenna: "enabled", accessControl: "not reported", networkMode: "verified",
+          firewallMacFilter: "not reported", deviceNickname: "not reported", dhcpReservation: "not reported", ipFilter: "not reported", domainFilter: "not reported", portForward: "not reported", sipAlg: "not reported" });
         assert.deepEqual([result.actions.lock_cell, result.actions.unlock_rf_locks, result.actions.set_antenna_mode, result.actions.set_wifi7_mlo], ["match", "match", "mismatch", "not tested in this interval"]);
         assert.doesNotMatch(out ?? "", /private-data/);
       }
       await writeFile(file, JSON.stringify({ ...base, endpoints: [] }));
       const [zh] = await outputs(["--lang", "zh", file]);
       assert.match(zh ?? "", /锁频的频段写法/); assert.match(zh ?? "", /"5G": "未报告"/); assert.match(zh ?? "", /"切换天线": "回读不一致"/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("reports all added LAN actions and separates a final match from the entire retest interval", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-lan-"));
+    try {
+      const fixture = { identity: { model: "H165-383", softwareVersion: "test" }, checks: [], writes: [] };
+      const before = join(dir, "before.json"), after = join(dir, "after.json");
+      const extra = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const;
+      const access = { features: Object.fromEntries(extra.map(feature => [feature, "enabled"])) };
+      const entry = (feature: typeof extra[number], n: number, readback: string) => ({
+        atIso: `2026-01-01T10:0${n}:00Z`, feature, action: FEATURES[feature].actions[0], model: "H165-383", outcome: "applied", readback, name: "private-name",
+      });
+      const writes: unknown[] = extra.flatMap(feature => [entry(feature, 3, "match"), entry(feature, 2, feature === "ipFilter" ? "mismatch" : "match")]);
+      writes.push({ ...entry("domainFilter", 1, "match"), outcome: "failed" },
+        entry("portForward", 1, "private-value"), entry("deviceNickname", 0, "mismatch"),
+        { ...entry("sipAlg", 1, "mismatch"), model: "other" }, { ...entry("sipAlg", 2, "unknown"), action: "private-action", feature: "private-value" });
+      await writeFile(before, JSON.stringify({ ...fixture, generatedAtIso: "2026-01-01T10:00:00Z" }));
+      const save = async (rows: unknown[]) => writeFile(after, JSON.stringify({ ...fixture, access, generatedAtIso: "2026-01-01T10:10:00Z", writes: rows }));
+      await save(writes);
+      const [out] = await outputs([after, before]);
+      const summary = JSON.parse(out ?? "{}") as { writeAccess: Record<string, string>; actions: Record<string, string>; routerReview: Record<string, string> };
+      for (const feature of extra) {
+        assert.equal(summary.writeAccess[feature], "enabled");
+        assert.equal(summary.actions[FEATURES[feature].actions[0]], "match");
+        assert.equal(summary.routerReview[feature], ["ipFilter", "domainFilter", "portForward"].includes(feature)
+          ? "inspect all results" : "multiple matches, check restoration manually");
+      }
+      assert.doesNotMatch(out ?? "", /private-/);
+      const [zh] = await outputs(["--lang", "zh", after, before]);
+      assert.match(zh ?? "", /手动核对是否已恢复/);
+      assert.match(zh ?? "", /请逐条核对/);
+      assert.doesNotMatch(zh ?? "", /private-|set_device_nickname|set_sip_alg|set_firewall_mac_filter/);
+      const [noBaseline] = await outputs([after]);
+      assert.match(noBaseline ?? "", /baseline needed/);
+      await save([entry("sipAlg", 2, "match")]);
+      const [single] = await outputs([after, before]);
+      assert.match(single ?? "", /"sipAlg":\s*"one matching readback"/);
+      assert.match(single ?? "", /"deviceNickname":\s*"no router write in report"/);
+      await save(Array.from({ length: 20 }, () => entry("ipFilter", 3, "match")));
+      const [full] = await outputs([after, before]);
+      assert.match(full ?? "", /history may be incomplete/);
+      await save([...Array.from({ length: 19 }, () => entry("ipFilter", 3, "match")),
+        { ...entry("ipFilter", 2, "match"), atIso: "missing-zone" }]);
+      const [incomplete] = await outputs([after, before]);
+      assert.match(incomplete ?? "", /"deviceNickname":\s*"history may be incomplete"/);
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
@@ -153,6 +201,7 @@ describe("the standalone Python and Node tools for issue 71", () => {
       await writeFile(sample,JSON.stringify({log:{entries:[
         entry("/api/net/net-mode","<request><NetworkMode>03</NetworkMode><LTEBand>private-data</LTEBand><PrivateName>hidden</PrivateName></request>"),
         entry("/api/dialup/dial",'{"Action":1}'),entry("/api/user/login","private-data"),entry("/api/sms/sms-list","private-data"),
+        ...["0x5", "0X5"].map(mask => entry("/api/net/lock-freq", `<request><nr_info><all_bands>${mask}</all_bands></nr_info></request>`)),
         entry("/api/net/lock-freq","<request><nr_info><lock_mode>3</lock_mode><freq_infos><freq_info><band>41</band></freq_info></freq_infos><all_bands>41,78</all_bands></nr_info></request>"),
         entry("/api/net/lock-freq","<request><lte_info><lock_mode>0</lock_mode><all_bands></all_bands></lte_info><nr_info><all_bands>8000000000010000</all_bands></nr_info></request>"),
       ]}}));
@@ -161,7 +210,8 @@ describe("the standalone Python and Node tools for issue 71", () => {
         assert.match(out ?? "", /NetworkMode=03/); assert.match(out ?? "", /Action=1/);
         // How all_bands names the bands, never the bands
         assert.match(out ?? "", /all_bands=list/); assert.match(out ?? "", /all_bands=empty/); assert.match(out ?? "", /all_bands=digits/); assert.match(out ?? "", /lock_mode=3/);
-        assert.doesNotMatch(out ?? "", /41,78|8000000000010000/);
+        assert.equal(out?.match(/all_bands=mask/g)?.length, 2);
+        assert.doesNotMatch(out ?? "", /41,78|8000000000010000|0[xX]5/);
         assert.doesNotMatch(out ?? "", /private-data|hidden|PrivateName|example.com|login|sms-list/);
       }
     } finally { await rm(dir,{recursive:true,force:true}); }

@@ -21,6 +21,8 @@ describe("H165-383 owner's retest script", () => {
       reconnect_cellular: "pending", set_network_mode: "match", sms_send: untested, sms_mark_read: "mismatch", sms_delete: untested,
       lock_band: untested, lock_cell: untested, unlock_rf_locks: untested, auto_unlock_rf_locks: untested, set_security_switches: untested,
       set_wifi7_mlo: untested, set_antenna_mode: untested, set_wifi_access: untested, manage_time_rule: untested,
+      set_firewall_mac_filter: untested, set_device_nickname: untested, set_dhcp_reservation: untested,
+      set_ip_filter: untested, set_domain_filter: untested, set_port_forwarding: untested, set_sip_alg: untested,
     });
     assert.equal(results.reads.smsRead, "works");
     assert.equal(assessReports(after).actions.sms_send, "match");
