@@ -1,3 +1,4 @@
+import { recordLockReply } from "./progress.ts";
 import { MAX_PCI, type RatName } from "../../../src/rf-bounds.ts";
 import { cellLockEffect, cellLockForm, driverFamilyOf } from "../core/lock-form.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -215,8 +216,7 @@ export function openCellLockDialog(ctx: AppContext, prefill: CellLockPrefill | n
     ctx.api
       .cellLock({ rat: check.value.rat, band: check.value.band, arfcn: check.value.arfcn, pci: check.value.pci, ...(more?.ok && more.cells.length > 0 ? { more: more.cells } : {}) })
       .then((res) => {
-        ctx.store.update({ lockState: res.lockState }, ["locks"]);
-        ctx.toast(ctx.t("cl.applied"), "success");
+        recordLockReply(ctx, res.lockState);
         dialog.close();
       })
       .catch((err: unknown) => {

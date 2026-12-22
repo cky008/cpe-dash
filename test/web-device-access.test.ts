@@ -22,7 +22,7 @@ describe("console: the router's write and read access", () => {
     const other = status({ model: "B535-232", verification: "unverified-model", writes: "experimental" });
     assert.equal(unverifiedModel(other), "B535-232");
     const generic = status({ family: "huawei", model: "H165-383", verification: "unverified-model", writes: "experimental" });
-    assert.deepEqual(unlockTextKeys(generic), { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body", done: "ctl.unlock_lte_done" });
+    assert.deepEqual(unlockTextKeys(generic), { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body" });
     assert.equal(unlockTextKeys(other).label, "ctl.unlock_lte");
     // A HiLink model whose lock-freq answered unlocks everything there too
     assert.equal(unlockTextKeys(status({ family: "huawei", model: "H165-383", writes: "experimental", lockRats: ["LTE", "NR"] })).label, "ctl.unlock_all");

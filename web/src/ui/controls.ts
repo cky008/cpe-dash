@@ -16,7 +16,7 @@ import { settingsReply } from "./access-result.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "../core/status-view.ts";
-import { noteReboot } from "./progress.ts";
+import { noteReboot, recordLockReply } from "./progress.ts";
 import { runBusy } from "./widgets.ts";
 import type { HelpTopicId } from "../core/help.ts";
 import { withHelp } from "./help.ts";
@@ -164,11 +164,6 @@ export function mountControls(ctx: AppContext): { open(): void } {
     );
   };
 
-  /** A lock or an unlock the router took: said here when the live stream, which says it otherwise, is not connected. */
-  const applied = (key: "ctl.lock_done" | "ctl.unlock_done" | "ctl.unlock_lte_done"): void => {
-    if (ctx.store.state.sse.state !== "live") ctx.toast(ctx.t(key), "success");
-  };
-
   const patchSettings = (patch: Partial<RouterSettingsSnapshot>): void => {
     const current = ctx.store.state.settings;
     if (current) ctx.store.update({ settings: { ...current, ...patch } }, ["settings"]);
@@ -238,8 +233,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         runBusy(button, async () => {
           try {
             const res = await ctx.api.bandLock(body);
-            ctx.store.update({ lockState: res.lockState }, ["locks"]);
-            applied("ctl.lock_done");
+            recordLockReply(ctx, res.lockState);
           } catch (err) {
             fail(err);
           }
@@ -384,8 +378,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         runBusy(applyBtn, async () => {
           try {
             const res = await ctx.api.bandLock(body);
-            ctx.store.update({ lockState: res.lockState }, ["locks"]);
-            applied("ctl.lock_done");
+            recordLockReply(ctx, res.lockState);
           } catch (err) {
             fail(err);
           }
@@ -437,8 +430,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         runBusy(unlockBtn, async () => {
           try {
             const res = await ctx.api.unlock();
-            ctx.store.update({ lockState: res.lockState }, ["locks"]);
-            applied(keys.done);
+            recordLockReply(ctx, res.lockState);
             syncSelectionFromLock();
             render();
           } catch (err) {
@@ -480,8 +472,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         runBusy(applyBtn, async () => {
           try {
             const res = await ctx.api.bandLock(body);
-            ctx.store.update({ lockState: res.lockState }, ["locks"]);
-            applied("ctl.lock_done");
+            recordLockReply(ctx, res.lockState);
           } catch (err) {
             fail(err);
           }
@@ -605,8 +596,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         runBusy(unlockBtn, async () => {
           try {
             const res = await ctx.api.unlock();
-            ctx.store.update({ lockState: res.lockState }, ["locks"]);
-            applied("ctl.unlock_done");
+            recordLockReply(ctx, res.lockState);
             syncSelectionFromLock();
             render();
           } catch (err) {

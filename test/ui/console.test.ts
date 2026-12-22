@@ -3800,6 +3800,92 @@ describe("the console on routers of other brands", () => {
     }
   });
 
+  // Keep the stream connecting while the normal REST UI receives the retained setting.
+  async function withoutLockEvents(demo: DemoDaemon): Promise<void> {
+    const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
+      source: "window.EventSource = class extends EventTarget { close() {} };",
+    });
+    try {
+      await signIn(page, demo);
+    } finally {
+      await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+    }
+  }
+
+  async function expectSubmission(): Promise<void> {
+    const notice = ".toast-item[data-tone=success], .toast-item[data-tone=info]";
+    await page.waitUntil(`document.querySelector('${notice}') !== null`, "the notice for a submitted lock change");
+    assert.deepEqual(await page.evaluate<string[]>(`[...document.querySelectorAll('${notice}')].map(t => t.dataset.tone)`), ["info"]);
+    assert.match(await page.evaluate<string>(`document.querySelector('${notice}').dataset.message`), /submitted.+check.+router/i);
+    assert.deepEqual(page.exceptions, []);
+  }
+
+  it("reports only submission when the stream is connecting and the band reply retains the old choice", async (t) => {
+    const demo = await brand("pinsu");
+    try {
+      const current = demo.stack.stateStore.getState().lockState;
+      assert.equal(current.mode, "unlocked");
+      const lock = t.mock.method(demo.stack.controls, "lockBands", async () => current);
+      await withoutLockEvents(demo);
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
+      await page.waitUntil("document.querySelector('#controlsDialog input[data-bands=lte]') !== null", "the LTE field");
+      await page.evaluate("(() => { const input = document.querySelector('#controlsDialog input[data-bands=lte]'); input.value = '3'; input.dispatchEvent(new Event('input')); return true; })()");
+      await page.evaluate("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Lock the selected bands').click(); true");
+      await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
+      await page.click("#confirmOk");
+      await until(() => lock.mock.callCount() === 1, "the lock request");
+      await expectSubmission();
+    } finally {
+      await closeDialogs(page);
+      await demo.close();
+    }
+  });
+
+  it("reports only submission when the stream is connecting and quick unlock retains a band", async (t) => {
+    const demo = await brand("hilink-shared");
+    try {
+      const current = await demo.stack.controls.lockBands({ lteBands: [3] });
+      assert.notEqual(current.mode, "unlocked");
+      const unlock = t.mock.method(demo.stack.controls, "unlockAllLocks", async () => current);
+      await withoutLockEvents(demo);
+      await page.waitUntil("document.querySelector('#progressArea [data-action=unlock-now]') !== null", "the undo button");
+      await page.click("#progressArea [data-action=unlock-now]");
+      await page.waitUntil(isOpen("confirmDialog"), "the unlock confirmation");
+      await page.click("#confirmOk");
+      await until(() => unlock.mock.callCount() === 1, "the unlock request");
+      await expectSubmission();
+    } finally {
+      await closeDialogs(page);
+      await demo.close();
+    }
+  });
+
+  it("reports only submission when the stream is connecting and the cell reply retains automatic mode", async (t) => {
+    const demo = await brand("hilink-shared");
+    try {
+      const current = demo.stack.stateStore.getState().lockState;
+      assert.equal(current.mode, "unlocked");
+      const lock = t.mock.method(demo.stack.controls, "lockCell", async () => current);
+      await withoutLockEvents(demo);
+      await page.waitUntil("document.querySelector('#neighborsCard')?.textContent.includes('Manual lock')", "the manual lock button");
+      await page.evaluate(`[...document.querySelectorAll('#neighborsCard button')].find((b) => b.textContent.includes('Manual lock')).click(); true`);
+      await page.waitUntil(isOpen("cellLockDialog"), "the cell lock dialog");
+      await page.evaluate(
+        `(() => { const [rat, band] = document.querySelectorAll('#cellLockDialog form > div.grid select'); rat.value = 'NR'; rat.dispatchEvent(new Event('change', { bubbles: true })); band.value = '78'; band.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`
+      );
+      await page.evaluate(`(() => { const inputs = document.querySelectorAll('#cellLockDialog form > label input[type=number]'); inputs[0].value = '650000'; inputs[1].value = '142'; inputs[1].dispatchEvent(new Event('input', { bubbles: true })); return true; })()`);
+      await page.waitUntil(`document.querySelector('#cellLockDialog button[type="submit"]').disabled === false`, "the lock allowed");
+      await page.click('#cellLockDialog button[type="submit"]');
+      await until(() => lock.mock.callCount() === 1, "the cell lock request");
+      await page.waitUntil(`!${isOpen("cellLockDialog")}`, "the dialog to close");
+      await expectSubmission();
+    } finally {
+      await closeDialogs(page);
+      await demo.close();
+    }
+  });
+
   it("explains the lock WAN check on a statusless router and respects a live opt-out", async () => {
     const demo = await brand("pinsu");
     try {

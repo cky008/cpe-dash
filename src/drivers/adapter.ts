@@ -571,7 +571,8 @@ export class DriverRouterSession implements RouterSession {
       const partial = progress(partialBands(write.check, before, requested), true);
       if (partial) return partial;
       if (ignoredBands(write.check, before, requested)) {
-        return { state: edited ?? previous, experimental: true, saved: null, unchanged: true, ...changed };
+        const observed = edited ?? recordDriverEdit(previous, watched, write.check, ctx.observedRelease);
+        return { state: observed ?? previous, experimental: true, saved: null, unchanged: true, ...changed };
       }
     }
     // A failed attempt to release the selected radio is not evidence that
@@ -768,7 +769,16 @@ export class DriverRouterSession implements RouterSession {
           const lock = watched;
           if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) throw new RollbackExpired("lock_changed");
           if (incompleteBandForm(lock, state)) throw new RollbackExpired();
-          if (changedDriverLock(lock, state, guarded)) throw new RollbackExpired("lock_changed");
+          if (changedDriverLock(lock, state, guarded)) {
+            // The owner changed a setting on the router while this watch
+            // was running. Retire our target and show their actual choice
+            // only with a complete pre-write reading of this same lock.
+            if ((guarded || request.guardedBands?.()) && !write.check.endpoints.length &&
+                !missingLockReadback(lock, state, false, guarded) && request.checkCurrent?.() !== false) {
+              settleDriverLock(lock, state, request.observedRelease);
+            }
+            throw new RollbackExpired("lock_changed");
+          }
           if (missingLockReadback(lock, state, preserveMode, guarded)) throw new RollbackExpired();
           // A band-only watch with an unreadable prior mask can use an
           // all-radio reset only if that preserves the owner's other settings.
@@ -826,7 +836,7 @@ export class DriverRouterSession implements RouterSession {
             await this.#session.setBandLock({ ...remaining, ...(observedBands ? { observedBands } : {}), restore }, write.check);
             verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
-            const lockState = driverBandLockState(saved, after, write.check, true);
+            const lockState = driverBandLockState(saved, after, write.check, true, observedBands);
             if (prior) {
               if (settled.some(cell => !confirmedPeer(cell, write.check))) {
                 throw new PartialRollbackConflict("The router did not confirm the earlier cell after restoring the bands.");
@@ -849,7 +859,7 @@ export class DriverRouterSession implements RouterSession {
         const needsCells = expectCellReleases(write.check, watched, guarded, current);
         await this.#session.unlockAll(write.check, restore, preserveMode ? () => false : this.#unlockMode(write));
         verifyRollbackReadback(write.check, needsCells || current.supportedNrNsa !== undefined);
-        const lockState = cells ? driverBandLockState(null, current, write.check) : genericLockState("all");
+        const lockState = cells ? driverBandLockState(null, current, write.check, false, watched.bandReadback?.observedBands) : genericLockState("all");
         if (kept && prior) {
           if (!confirmedPeer(prior, write.check)) throw new PartialRollbackConflict("The router did not confirm the earlier cell after recovery.");
           lockState.mode = "cell_lock";
@@ -1117,11 +1127,17 @@ function bandLockOfSaved(saved: SavedBandSetting, grouped: boolean): DriverBandL
 
 /** A cell release has no band target. Keep the bands the module actually reported,
  * never the serving cell's band. The separate NSA list is not a shared 5G setting. */
-function driverBandLockState(target: DriverBandLockTarget | null, before: DriverLockState | null, check: WriteCheck, restored = false): PersistedLockState {
+function driverBandLockState(
+  target: DriverBandLockTarget | null, before: DriverLockState | null, check: WriteCheck,
+  restored = false, observed?: DriverBandLockTarget["observedBands"]
+): PersistedLockState {
   const evidence = configuredBands(check);
+  // A restore ends this watch. It does not erase bands we have seen
+  // on this router that are missing from the current defaults.
+  if (observed && evidence.bandReadback?.resetDefaults) evidence.bandReadback.observedBands = observed;
   const automatic = !target || ((target.keepLte || target.lte === "all") && (target.nr === null || target.nr === "all"));
   const expanded = !!evidence.bandReadback?.resetDefaults && check.readback === "match" && (restored || automatic);
-  const read = expanded && evidence.bandReadback ? confirmedBandLists(evidence.bandReadback) : evidence.bandReadback;
+  const read = expanded && evidence.bandReadback ? confirmedBandLists(evidence.bandReadback, observed) : evidence.bandReadback;
   // A grouped form can translate a set covering every offered band to
   // automatic. Until confirmed, either submitted 5G group may restrict it.
   const grouped = read && (expanded || (read.bandForm && check.readback === "match"));

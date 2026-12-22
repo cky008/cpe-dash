@@ -1,3 +1,4 @@
+import type { PersistedLockState } from "../../../src/api-contract.ts";
 import { formatClock, formatCountdown } from "../core/format.ts";
 import { unlockTextKeys } from "../core/device-access-view.ts";
 import { type RebootWatch, lockWatchView, rebootView } from "../core/progress-view.ts";
@@ -9,6 +10,12 @@ export const REBOOT_EVENT = "fengsui:rebooting";
 
 export function noteReboot(): void {
   document.dispatchEvent(new CustomEvent(REBOOT_EVENT));
+}
+
+/** Only the event carries the read-back verdict. A 200 reply can retain the previous lock. */
+export function recordLockReply(ctx: AppContext, state: PersistedLockState): void {
+  ctx.store.update({ lockState: state }, ["locks"]);
+  if (ctx.store.state.sse.state !== "live") ctx.toast(ctx.t("ctl.lock_submitted"), "info");
 }
 
 /**
@@ -40,8 +47,7 @@ export function mountProgress(ctx: AppContext, opts: { refreshStatus(): Promise<
       undo.disabled = true;
       try {
         const res = await ctx.api.unlock();
-        ctx.store.update({ lockState: res.lockState }, ["locks"]);
-        ctx.toast(ctx.t(keys.done), "success");
+        recordLockReply(ctx, res.lockState);
         await opts.refreshStatus();
       } catch (err) {
         ctx.toast(ctx.describeError(err), "error");

@@ -810,9 +810,17 @@ export function recordDriverEdit(
   previous: PersistedLockState, guarded: RollbackRequest["guardedCells"], reading: DriverLockState | WriteCheck | null,
   observedRelease: UnlockContext["observedRelease"], submitted?: DriverBandLockTarget
 ): PersistedLockState | undefined {
-  if (!reading || previous.mode === "unlocked") return;
+  if (!reading) return;
   const current = "endpoints" in reading ? (incomplete.get(reading) ?? configuredLocks.get(reading)) : reading;
   if (!current) return;
+  if (previous.mode === "unlocked") {
+    // The first command can be ignored while the router already has
+    // restrictions. A rejected selection is never our recovery target.
+    if ("endpoints" in reading && reading.readback === "mismatch" && !submitted &&
+        (Array.isArray(current.lteBands) || Array.isArray(current.nrBands) || Array.isArray(current.nrNsaBands) ||
+         current.lteCell?.locked || current.nrCell?.locked)) return settleDriverLock(previous, current, observedRelease);
+    return;
+  }
   const targets = [previous.cellLock, guarded?.LTE, guarded?.NR, guarded?.retained, guarded?.retainedPeer];
   const replaced = targets.some(target => {
     if (!target) return false;
@@ -838,12 +846,14 @@ export function recordDriverEdit(
 
 /** Render expanded factory lists only after a confirmed release or
  * restoration. Keep the original reading available for comparisons. */
-export function confirmedBandLists<T extends Pick<DriverLockState, "lteBands" | "nrBands" | "nrNsaBands" | "resetDefaults">>(current: T): T {
+export function confirmedBandLists<T extends Pick<DriverLockState, "lteBands" | "nrBands" | "nrNsaBands" | "resetDefaults">>(
+  current: T, observed?: BandEvidence["observedBands"]
+): T {
   if (current.resetDefaults) {
-    const normalized = (list: DriverLockState["lteBands"], supported: number[]) =>
-      sameBands("all", list, supported) ? "all" as const : list;
+    const normalized = (list: DriverLockState["lteBands"], supported: number[], seen?: number[]) =>
+      sameBands("all", list, supported) && !seen?.some(band => !supported.includes(band)) ? "all" as const : list;
     const defaults = current.resetDefaults;
-    current = { ...current, lteBands: normalized(current.lteBands, defaults.lte), nrBands: normalized(current.nrBands, defaults.nrSa),
+    current = { ...current, lteBands: normalized(current.lteBands, defaults.lte, observed?.lte), nrBands: normalized(current.nrBands, defaults.nrSa, observed?.nr),
       ...(current.nrNsaBands != null ? { nrNsaBands: normalized(current.nrNsaBands, defaults.nrNsa) } : {}) };
   }
   return current;
@@ -854,12 +864,15 @@ export function confirmedBandLists<T extends Pick<DriverLockState, "lteBands" | 
 export function settleDriverLock(
   previous: PersistedLockState, current: DriverLockState, observedRelease: UnlockContext["observedRelease"]
 ): PersistedLockState {
-  current = confirmedBandLists(current);
+  const observed = previous.bandReadback?.observedBands;
+  const evidence = reportedBands(current);
+  if (observed && evidence.bandReadback?.resetDefaults) evidence.bandReadback.observedBands = observed;
+  current = confirmedBandLists(current, observed);
   const lte = current.lteBands ?? "all";
   const nr = current.nrBands;
   const state = genericLockState(lte, Array.isArray(nr) ? nr : []);
   state.updatedAtIso = previous.updatedAtIso;
-  Object.assign(state, reportedBands(current));
+  Object.assign(state, evidence);
   if (Array.isArray(current.nrNsaBands) || (current.networkMode && current.networkMode !== "auto")) state.mode = "band_lock";
   const kept: RollbackRequest["guardedCells"] = {};
   for (const rat of ["LTE", "NR"] as const) {

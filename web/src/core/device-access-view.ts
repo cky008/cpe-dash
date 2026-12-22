@@ -27,8 +27,8 @@ export function locksGuarded(scheduler: SchedulerStatusSnapshot | null): boolean
 export function unlockTextKeys(scheduler: SchedulerStatusSnapshot | null) {
   // Another HiLink model unlocks the LTE bands, and everything on its lock-freq where it has one
   return scheduler?.device.writes === "experimental" && (scheduler.device.family ?? "huawei") === "huawei" && (scheduler.device.lockRats?.length ?? 0) === 0
-    ? { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body", done: "ctl.unlock_lte_done" } as const
-    : { label: "ctl.unlock_all", title: "ctl.unlock_title", body: "ctl.unlock_body", done: "ctl.unlock_done" } as const;
+    ? { label: "ctl.unlock_lte", title: "ctl.unlock_lte_title", body: "ctl.unlock_lte_body" } as const
+    : { label: "ctl.unlock_all", title: "ctl.unlock_title", body: "ctl.unlock_body" } as const;
 }
 
 /** A partial hardware report changes the wording, never the controls or the model's write permissions. */
