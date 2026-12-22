@@ -162,6 +162,19 @@ export function narrowedWatch(watch: SelfHealLockWatchState, state: PersistedLoc
   return { ...watch, guardedCells, ...(bands ? { guardedBands: bands } : {}) };
 }
 
+/** Numeric opening candidates are possible rollback baselines for a
+ * single watch. A later command starts with the owner's current bands. */
+export function lockForNextCommand(lock: PersistedLockState, watch: SelfHealLockWatchState | null): PersistedLockState {
+  const prior = lock.bandReadback;
+  if (!prior?.unconfirmed?.listed || (watch?.guard && !watch.settled && watch.lockUpdatedAtIso === lock.updatedAtIso)) return lock;
+  const pending = { ...prior.unconfirmed };
+  delete pending.listed;
+  const read = { ...prior };
+  if (Object.keys(pending).length) read.unconfirmed = pending;
+  else delete read.unconfirmed;
+  return { ...lock, bandReadback: read };
+}
+
 /** Never carry a target into another watch, even if the router still reports the same cell. */
 export function guardedCellsFor(watch: SelfHealLockWatchState | null, at: string): GuardedCells | undefined {
   return watch?.guard === true && !watch.settled && watch.lockUpdatedAtIso === at ? watch.guardedCells : undefined;

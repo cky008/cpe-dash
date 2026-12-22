@@ -35,7 +35,7 @@ import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
 import { gateRefuses } from "./device-access.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
-import { guardedCellsFor, narrowedWatch } from "./state-store.ts";
+import { guardedCellsFor, lockForNextCommand, narrowedWatch } from "./state-store.ts";
 import type { RouterFamily } from "./router-family.ts";
 import type { RouterDriver, RouterSession, SessionlessRead } from "./router-session.ts";
 import type {
@@ -348,7 +348,7 @@ export class SessionBackend implements RouterBackend {
       const settled = selfHealLockWatch?.settled && selfHealLockWatch.lockUpdatedAtIso === lockState.updatedAtIso;
       const peer = settled ? selfHealLockWatch.settledPeer : undefined;
       const previous = peer ? { retained: peer } : guardedCellsFor(selfHealLockWatch, lockState.updatedAtIso);
-      const outcome = await session.lockCell(command, write, lockState, previous, this.#observedRelease);
+      const outcome = await session.lockCell(command, write, lockForNextCommand(lockState, selfHealLockWatch), previous, this.#observedRelease);
       const prior = lockState.cellLock?.rat === command.rat ? peer : lockState.cellLock;
       if (settled && outcome.experimental && !outcome.previousChanged && prior && prior.rat !== command.rat &&
           !outcome.clearedCells?.includes(prior.rat)) return { ...outcome, retainedCell: prior };

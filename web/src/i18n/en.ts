@@ -250,6 +250,7 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "health.lock": "Lock",
   "health.lock_unlocked": "Unlocked (automatic)",
   "health.lock_pending": "pending",
+  "health.unlock_pending": "Unlock pending confirmation",
   "health.lock_incomplete": "No known lock (some bands unreported)",
   "health.no_bands": "none",
   "health.lock_band": "Band lock",

@@ -248,6 +248,7 @@ export const zhCN = {
   "health.lock": "锁定状态",
   "health.lock_unlocked": "未锁定（自动选网）",
   "health.lock_pending": "待核对",
+  "health.unlock_pending": "解除锁定待核对",
   "health.lock_incomplete": "未发现锁定（部分频段设置未报告）",
   "health.no_bands": "未选",
   "health.lock_band": "锁频段",

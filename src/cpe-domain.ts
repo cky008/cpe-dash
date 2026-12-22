@@ -374,6 +374,8 @@ export interface PersistedLockState {
     explicitBands?: true;
     /** Factory lists named by a shared reset. NSA may only be read back. */
     resetDefaults?: DriverBandForm;
+    /** A later default list cannot exclude bands used in this watch. */
+    observedBands?: { lte: number[]; nr: number[] };
     lteBands: number[] | "all" | null;
     nrBands: number[] | "all" | null;
     nrNsaBands?: number[] | "all" | null;
@@ -387,7 +389,13 @@ export interface PersistedLockState {
       /** A numeric list stays protected as a restriction until a later
        * factory table confirms it opens the group. A first combined
        * selection can retire only as a whole. */
-      listed?: { lte?: true; nr?: true; together?: true };
+      listed?: {
+        lte?: number[];
+        nr?: number[];
+        together?: { lte: number[]; nr: number[] };
+        /** A factory table proves availability, not application. */
+        applied?: Partial<Record<"lte" | "nr" | "together", true>>;
+      };
       /** Acknowledged clears without an immediate cell reading. */
       cellReleases?: ("LTE" | "NR")[];
       /** What the driver expected a completed reset to release. */
@@ -699,7 +707,7 @@ export function verifyLockState(
   const rf = telemetry.rf;
   const routerLteBands = telemetry.bandConfig.lteBandHex ? [...telemetry.bandConfig.activeLteBands] : null;
   const issues: string[] = [];
-  let undecided = false;
+  let undecided = !!lockState.bandReadback?.unconfirmed?.fullReset;
 
   const serving = servingCell(rf);
   // On a 5G SA connection no LTE cell serves, and N41 is not LTE band 41

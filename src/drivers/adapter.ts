@@ -65,7 +65,7 @@ import { hexToBands } from "../band-mask.ts";
 import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
-import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, confirmedBandLists, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, confirmedBandLists, confirmedOpenLists, observedLists, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, unfinishedUnlock, sameBands, sameSelection, matchesBandTarget, settleRestart, verifyRollbackReadback } from "./readback.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -514,9 +514,9 @@ export class DriverRouterSession implements RouterSession {
       if (!before || !observed) return;
       const { left, missing } = observed;
       if (!left.lteBands) return;
-      const lteChanged = !!missing?.lteBands || !sameBands(left.lteBands, before.lteBands, left.supportedLte);
+      const lteChanged = !!missing?.lteBands || !sameSelection(left, left.lteBands, before.lteBands, left.supportedLte);
       const nsaChanged = !!missing?.nrNsaBands || left.nrNsaBands && !sameBands(left.nrNsaBands, before.nrNsaBands ?? null, left.supportedNrNsa);
-      const nrChanged = !!missing?.nrBands || (left.nrBands && !sameBands(left.nrBands, before.nrBands, left.supportedNr)) || nsaChanged;
+      const nrChanged = !!missing?.nrBands || (left.nrBands && !sameSelection(left, left.nrBands, before.nrBands, left.supportedNr)) || nsaChanged;
       const stepChanged = !!missing?.modeParts || left.modeParts && before.modeParts &&
         (left.modeParts.preference !== before.modeParts.preference || left.modeParts.nrDisable !== before.modeParts.nrDisable);
       const mode = stepChanged ? target.networkMode : left.networkMode === before.networkMode ? null : left.networkMode;
@@ -541,7 +541,8 @@ export class DriverRouterSession implements RouterSession {
         ...(relaxed ? { widensOnly: true, ...(pending && state.cellLock ? { onlyCells: true } : {}) } : {}) };
     };
     try {
-      await this.#session.setBandLock(form, write.check);
+      const observedBands = previous.bandReadback?.observedBands;
+      await this.#session.setBandLock(observedBands ? { ...form, observedBands } : form, write.check);
     } catch (error) {
       // A later rejection never undoes a confirmed earlier change.
       const observed = await lockProgress(write.check, before, requested, () => this.#session.lockState());
@@ -702,7 +703,7 @@ export class DriverRouterSession implements RouterSession {
       if (ctx && ctx.previous.mode !== "unlocked") await unfinishedUnlock(write.check, ctx, () => this.#session.lockState());
       throw error;
     }
-    if (ctx && ctx.previous.mode !== "unlocked" && write.check.readback !== "match") {
+    if (ctx && write.check.readback !== "match") {
       return await unfinishedUnlock(write.check, ctx);
     }
     return genericLockState("all");
@@ -803,7 +804,9 @@ export class DriverRouterSession implements RouterSession {
       };
       restore.recheck(current, "single-radio");
       if (saved) {
-        if (released.lte) saved.lte = "all";
+        const baseline = confirmedOpenLists(watched, current);
+        if (released.lte || baseline.lte) saved.lte = "all";
+        if (baseline.nr && saved.nr !== null) saved.nr = "all";
         if (released.nr) {
           saved.nr = null;
           delete saved.nrNsa;
@@ -817,9 +820,10 @@ export class DriverRouterSession implements RouterSession {
           try {
             // A combined form writes the whole selection. Verify the actual
             // restore target against the same options on each fresh read.
-            const remaining = this.#session.groupedBandSelection && current.bandForm ? { ...saved, bandForm: current.bandForm } : remainingBands(saved, current);
+            const observedBands = watched.bandReadback?.observedBands;
+            const remaining = this.#session.groupedBandSelection && current.bandForm ? { ...saved, bandForm: current.bandForm } : remainingBands(saved, current, observedBands);
             if (remaining.networkMode !== null) write.requireFeature?.("networkMode");
-            await this.#session.setBandLock({ ...remaining, restore }, write.check);
+            await this.#session.setBandLock({ ...remaining, ...(observedBands ? { observedBands } : {}), restore }, write.check);
             verifyOutcome();
             const after = saved.nr === null ? await this.#session.lockState().catch((): DriverLockState | null => null) : null;
             const lockState = driverBandLockState(saved, after, write.check, true);
@@ -858,7 +862,14 @@ export class DriverRouterSession implements RouterSession {
           const { left, missing } = observed;
           const lock = watched;
           const evidence = configuredBands(write.check);
-          if (missing && evidence.bandReadback) evidence.bandReadback.unconfirmed = missing;
+          if (evidence.bandReadback) {
+            // Recovering one side is not the end of the watch. Keep the
+            // established baseline even if the remaining write failed.
+            const known = lock.bandReadback?.observedBands;
+            if (known) evidence.bandReadback.observedBands = known;
+            const listed = lock.bandReadback?.unconfirmed?.listed;
+            if (listed || missing) evidence.bandReadback.unconfirmed = { ...(listed ? { listed: observedLists(listed, current) } : {}), ...missing };
+          }
           // Acknowledge only a locked-to-unlocked transition confirmed by
           // lockProgress. Forgetting the released target also protects a
           // subsequent manual lock of exactly the same cell.
@@ -1052,8 +1063,10 @@ function bandRestrictions(prior: GuardedBands | undefined, target: DriverBandLoc
   // Re-submitting the owner's current limited list creates no new
   // restriction. An earlier unproven target still belongs to the watch.
   const unchanged = {
-    lte: target.lte && before && sameBands(target.lte, before.lteBands, before.supportedLte),
-    nr: target.nr && before && sameBands(form?.nr ?? target.nr, before.nrBands, before.supportedNr) &&
+    // A numeric zWRT selection over an automatic sentinel is a change.
+    // The factory list in this same session may be truncated.
+    lte: target.lte && before && sameSelection(before, target.lte, before.lteBands, before.supportedLte),
+    nr: target.nr && before && sameSelection(before, form?.nr ?? target.nr, before.nrBands, before.supportedNr) &&
       (before.supportedNrNsa === undefined || sameBands(form?.nrNsa ?? target.nr, before.nrNsaBands ?? null, before.supportedNrNsa)),
     networkMode: before && target.networkMode === before.networkMode,
   };
@@ -1069,10 +1082,10 @@ function bandRestrictions(prior: GuardedBands | undefined, target: DriverBandLoc
 
 /** Independent forms can skip fields a previous step already restored. A
  * combined form still receives its LTE value and can keep the current NR list. */
-function remainingBands(saved: DriverBandLockTarget, current: DriverLockState | null): DriverBandLockTarget {
+function remainingBands(saved: DriverBandLockTarget, current: DriverLockState | null, observed?: DriverBandLockTarget["observedBands"]): DriverBandLockTarget {
   if (!current) return saved;
-  const keepLte = sameBands(saved.lte, current.lteBands, current.supportedLte) === true;
-  const keepNr = saved.nr !== null && sameBands(saved.nr, current.nrBands, current.supportedNr) === true;
+  const keepLte = matchesBandTarget(current, saved.lte, current.lteBands, current.supportedLte, observed?.lte) === true;
+  const keepNr = saved.nr !== null && matchesBandTarget(current, saved.nr, current.nrBands, current.supportedNr, observed?.nr) === true;
   const nsa = saved.nrNsa;
   const keepNsa = nsa != null && sameBands(nsa, current.nrNsaBands ?? null, current.supportedNrNsa) === true;
   return { lte: saved.lte, keepLte, nr: keepNr ? null : saved.nr,

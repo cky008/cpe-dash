@@ -848,6 +848,14 @@ function safetyNet(fx: ReturnType<typeof runtimeFixture>, goDown: () => void = (
     alerts,
     start: () => heal.start(),
     stop: () => heal.stop(),
+    upAfter: async (lock: PersistedLockState, seconds: number): Promise<void> => {
+      const snap = await fx.core.monitor.refreshTelemetry();
+      assert.equal(snap?.device.connectionStatus, "901");
+      for (let second = 1; second <= seconds; second += 10) {
+        clock = Date.parse(lock.updatedAtIso) + second * 1000;
+        if (snap) await heal.ingestTelemetry({ ...snap, capturedAtMs: clock });
+      }
+    },
     /** The router loses service, and a poll sees the WAN down `minutes` after the lock. */
     downAfter: async (lock: PersistedLockState, minutes: number): Promise<void> => {
       goDown();
@@ -5467,7 +5475,11 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
       const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
       try {
-        if (operation === "release") await fx.core.controls.lockBands({ nrBands: "all" });
+        if (operation === "release") {
+          // Confirm the untouched, expanded NSA group independently.
+          await fx.core.controls.lockBands({ nrBands: [41] });
+          await fx.core.controls.lockBands({ nrBands: "all" });
+        }
         else {
           const lock = operation === "cell" ? await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 222 }) :
             await fx.core.controls.lockBands({ ...(operation === "nr" ? {} : { lteBands: [3] }), ...(operation === "lte" ? {} : { nrBands: [78] }) });
@@ -5499,6 +5511,549 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         assert.equal(z.netinfo["nr5g_sa_band_lock"], "41");
         assert.ok(heal.rolledBack());
       } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const first of ["lte", "nr", "both"] as const) for (const gap of ["empty", "short"]) {
+    for (const second of ["open", "restricted"] as const) for (const repeat of [false, true]) {
+      it(`keeps a zWRT release across consecutive short tables (${first}, ${gap}, ${second}, repeat ${repeat})`, async () => {
+        const everyBand = { lte: "1,3,7", nr: "41,78" };
+        const short = { lte: "1,3", nr: "41" };
+        const opts = { everyBand, bandDefaults: gap === "empty" ? { lte: "", nr: "" } : short };
+        const z = zwrtRouter(opts);
+        z.netinfo["lte_band"] = short.lte;
+        z.netinfo["nr5g_sa_band_lock"] = short.nr;
+        const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+        const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+        try {
+          const controls = fx.core.controls;
+          await controls.lockBands({ ...(first === "nr" ? {} : { lteBands: [1, 3, 7] }), ...(first === "lte" ? {} : { nrBands: [41, 78] }) });
+          opts.bandDefaults = short;
+          const open = second === "open";
+          const other = first === "nr" ? { lteBands: open ? [1, 3, 7] : [3] } : { nrBands: open ? [41, 78] : [78] };
+          await controls.lockBands(other);
+          if (repeat) await controls.lockBands(other);
+          opts.bandDefaults = everyBand;
+          const n = z.calls.length;
+          await heal.downAfter(controls.getPersistedLockState(), 3);
+          assert.equal(z.netinfo["lte_band"], first === "nr" && !open ? short.lte : everyBand.lte);
+          assert.equal(z.netinfo["nr5g_sa_band_lock"], first === "lte" && !open ? short.nr : everyBand.nr);
+          const changed = z.calls.slice(n).filter(c => /^nwinfo_(set_|reset_)/.test(c.method)).map(c => c.method);
+          assert.deepEqual(changed, open ? [] : [first === "nr" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_sa_bandlock"]);
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const side of ["lte", "nr", "both"] as const) for (const next of ["short", "peer", "repeat", "longer"] as const) {
+    it(`requires zWRT defaults to cover previously observed selections (${side}, ${next})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const opts = { everyBand, bandDefaults: { lte: "3", nr: "78" } };
+      const z = zwrtRouter(opts);
+      z.netinfo["lte_band"] = "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const controls = fx.core.controls;
+        const request = { ...(side === "nr" ? {} : { lteBands: [3] }), ...(side === "lte" ? {} : { nrBands: [78] }) };
+        await controls.lockBands(request);
+        if (next === "peer") await controls.lockBands(side === "lte" ? { nrBands: [78] } : { lteBands: [3] });
+        if (next === "repeat") await controls.lockBands(request);
+        if (next !== "short") opts.bandDefaults = everyBand;
+        const lock = controls.getPersistedLockState();
+        await heal.downAfter(lock, 3);
+        if (next === "short") {
+          opts.bandDefaults = everyBand;
+          await heal.downAfter(lock, 5);
+        }
+        assert.equal(z.netinfo["lte_band"], "1,3");
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], "41");
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const side of ["lte", "nr", "both"] as const) for (const nsa of [true, false]) {
+    it(`protects auto to explicit zWRT changes with a limited peer (${side}, NSA ${nsa})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      const opts = { everyBand, bandDefaults: { lte: side === "nr" ? everyBand.lte : "3", nr: side === "lte" ? everyBand.nr : "78", nsa: everyBand.nsa } };
+      const z = zwrtRouter(opts);
+      const oldLte = !nsa && side === "nr" ? "1,3" : "";
+      const oldNr = !nsa && side === "lte" ? "41" : "";
+      z.netinfo["lte_band"] = oldLte;
+      z.netinfo["nr5g_sa_band_lock"] = oldNr;
+      if (nsa) z.netinfo["nr5g_nsa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = await fx.core.controls.lockBands({ ...(side === "nr" ? {} : { lteBands: [3] }), ...(side === "lte" ? {} : { nrBands: [78] }) });
+        opts.bandDefaults = everyBand;
+        await heal.downAfter(lock, 3);
+        assert.ok(oldLte ? z.netinfo["lte_band"] === oldLte : !z.netinfo["lte_band"] || z.netinfo["lte_band"] === everyBand.lte);
+        assert.ok(oldNr ? z.netinfo["nr5g_sa_band_lock"] === oldNr : !z.netinfo["nr5g_sa_band_lock"] || z.netinfo["nr5g_sa_band_lock"] === everyBand.nr);
+        if (nsa) assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const first of ["lte", "nr"]) for (const rat of ["LTE", "NR"] as const) {
+    it(`keeps a zWRT release across a short cell preflight (${first}, ${rat})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const opts = { everyBand, bandDefaults: { lte: "1,3", nr: "41" } };
+      const z = zwrtRouter(opts);
+      z.netinfo["lte_band"] = "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        await fx.core.controls.lockBands(first === "lte" ? { lteBands: [1, 3, 7] } : { nrBands: [41, 78] });
+        const lock = await fx.core.controls.lockCell(rat === "LTE" ? { rat, band: 3, arfcn: 1850, pci: 222 } : { rat, band: 78, arfcn: 650000, pci: 142 });
+        opts.bandDefaults = everyBand;
+        await heal.downAfter(lock, 3);
+        assert.equal(z.netinfo["lte_band"], first === "lte" ? everyBand.lte : "1,3");
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], first === "nr" ? everyBand.nr : "41");
+        assert.ok(!z.calls.some(c => c.method === "nwinfo_reset_band_cell_setting"));
+        if (rat === "LTE") assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const side of ["lte", "nr", "nsa"] as const) {
+    it(`keeps an unproven zWRT setting visible on a manual NR release (${side})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      const bandDefaults = { ...everyBand, [side]: side === "lte" ? "3" : "41" };
+      const z = zwrtRouter({ everyBand, bandDefaults });
+      z.netinfo["lte_band"] = side === "lte" ? "3" : "";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      if (side === "nsa") z.netinfo["nr5g_nsa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      try {
+        const state = await fx.core.controls.lockBands({ nrBands: "all" });
+        const key = side === "lte" ? "lteBands" : side === "nr" ? "nrBands" : "nrNsaBands";
+        assert.deepEqual(state.bandReadback?.[key], side === "lte" ? [3] : [41]);
+        assert.equal(state.bandReadback?.unconfirmed?.[key], "all");
+        assert.notEqual(state.mode, "unlocked");
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  it("reports an NSA restriction left by the first zWRT unlock", async () => {
+    const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+    const z = zwrtRouter({ everyBand, bandDefaults: everyBand });
+    z.netinfo["lte_band"] = "1,3";
+    z.netinfo["nr5g_sa_band_lock"] = "41";
+    z.netinfo["nr5g_nsa_band_lock"] = "41";
+    const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+    try {
+      const state = await fx.core.controls.unlockAllLocks();
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "mismatch");
+      assert.equal(state.mode, "band_lock");
+      assert.deepEqual(fx.core.controls.getPersistedLockState().bandReadback?.nrNsaBands, [41]);
+    } finally { await fx.cleanup(); }
+  });
+
+  for (const field of ["lteBand", "nrBand", "nsaBand", "lock4g", "lock5g"] as const) {
+    it(`reports a remaining Quectel lock on first unlock (${field})`, async () => {
+      const fx = runtimeFixture();
+      try {
+        const old = { lteBand: "3", nrBand: "41", nsaBand: "41", lock4g: "1,1850,209", lock5g: "139,650000,30,78" }[field];
+        Object.defineProperty(fx.state, field, { get: () => old, set: () => { /* accepted but ignored */ } });
+        const state = await fx.core.controls.unlockAllLocks();
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "mismatch");
+        assert.equal(state.mode, field.startsWith("lock") ? "cell_lock" : "band_lock");
+        assert.equal(fx.core.controls.getPersistedLockState().mode, state.mode);
+        if (field.startsWith("lock")) assert.equal(state.cellLock?.rat, field === "lock4g" ? "LTE" : "NR");
+        else assert.deepEqual(state.bandReadback?.[field === "lteBand" ? "lteBands" : field === "nrBand" ? "nrBands" : "nrNsaBands"], field === "lteBand" ? [3] : [41]);
+      } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const first of ["nr", "combined", "ordered", "reverse"]) for (const restart of [false, true]) {
+    it(`does not accept an NR release with a proven incomplete zWRT list (${first}, restart ${restart})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const opts = { everyBand, bandDefaults: { lte: "3", nr: "78" } };
+      const z = zwrtRouter(opts);
+      z.netinfo["lte_band"] = "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      const dir = tempDir("fengsui-zwrt-table-");
+      const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      let fx = setup();
+      const net = () => safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      let heal = net();
+      try {
+        if (first === "ordered") await fx.core.controls.lockBands({ lteBands: [3] });
+        await fx.core.controls.lockBands({ ...(first === "combined" ? { lteBands: [3] } : {}), nrBands: [78] });
+        if (first === "reverse") await fx.core.controls.lockBands({ lteBands: [3] });
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = setup();
+          await fx.core.monitor.refreshTelemetry();
+          heal = net();
+          heal.start();
+        }
+        const start = z.calls.length;
+        await assert.rejects(fx.core.controls.lockBands({ nrBands: "all" }), /band/i);
+        assert.ok(!z.calls.slice(start).some(c => /^nwinfo_(set_|reset_)/.test(c.method)));
+        opts.bandDefaults = everyBand;
+        const lock = fx.core.controls.getPersistedLockState();
+        assert.equal(lock.mode, "band_lock");
+        await heal.downAfter(lock, 3);
+        assert.equal(z.netinfo["lte_band"], "1,3");
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], "41");
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const auto of ["lte", "nr"]) for (const nsa of [true, false]) for (const both of [true, false]) {
+    it(`waits before expanding an incomplete zWRT list for restoration (${auto}, NSA ${nsa}, both ${both})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      const opts = { everyBand, bandDefaults: { ...everyBand, [auto]: auto === "lte" ? "1" : "41" } };
+      const z = zwrtRouter(opts);
+      z.netinfo["lte_band"] = auto === "lte" ? "" : "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = auto === "nr" ? "" : "41";
+      if (nsa) z.netinfo["nr5g_nsa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = await fx.core.controls.lockBands({ ...(both || auto === "lte" ? { lteBands: [3] } : {}), ...(both || auto === "nr" ? { nrBands: [78] } : {}) });
+        const start = z.calls.length;
+        await heal.downAfter(lock, 3);
+        assert.ok(!z.calls.slice(start).some(c => /^nwinfo_(set_|reset_)/.test(c.method)));
+        assert.ok(!heal.rolledBack());
+        opts.bandDefaults = everyBand;
+        await heal.downAfter(lock, 5);
+        assert.equal(z.netinfo["lte_band"], auto === "lte" ? everyBand.lte : "1,3");
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], auto === "nr" ? everyBand.nr : "41");
+        if (nsa) assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const first of ["lte", "nr", "both"] as const) for (const prior of [true, false]) {
+    for (const ignored of ["lte", "nr"] as const) {
+      if (first !== "both" && ignored !== first) continue;
+      it(`does not reissue an unobserved zWRT opening (${first}, skipped ${ignored}, prior ${prior})`, async () => {
+        const everyBand = { lte: "1,3,7", nr: "41,78" };
+        const opts = { everyBand, bandDefaults: everyBand, fail: "" };
+        const z = zwrtRouter(opts);
+        z.netinfo["lte_band"] = "1,3";
+        z.netinfo["nr5g_sa_band_lock"] = "41";
+        let dropAfter = "";
+        const fetchImpl: typeof fetch = async (input, init) => {
+          if (dropAfter && z.calls.at(-1)?.method === dropAfter) {
+            opts.fail = "zte_nwinfo_api.nwinfo_get_netinfo";
+            dropAfter = "";
+          }
+          try { return await z.mock.fetchImpl(input, init); }
+          finally { opts.fail = ""; }
+        };
+        const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+        const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+        try {
+          if (prior) await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+          const field = ignored === "lte" ? "lte_band" : "nr5g_sa_band_lock";
+          const value = z.netinfo[field];
+          const attempted = ignored === "lte" ? everyBand.lte : everyBand.nr;
+          let writes = 0;
+          let current = value;
+          Object.defineProperty(z.netinfo, field, {
+            get: () => current, set: (item: string) => {
+              if (item === attempted && ++writes === 1) return;
+              current = item;
+            },
+          });
+          dropAfter = first === "lte" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_sa_bandlock";
+          const lock = await fx.core.controls.lockBands({ ...(first === "nr" ? {} : { lteBands: [1, 3, 7] }), ...(first === "lte" ? {} : { nrBands: [41, 78] }) });
+          assert.equal(dropAfter, "");
+          assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "unknown");
+          await heal.downAfter(lock, 3);
+          assert.equal(writes, 1);
+          assert.equal(z.netinfo[field], ignored === "lte" ? "1,3" : "41");
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const side of ["lte", "nr"]) for (const restart of [true, false]) {
+    it(`keeps a confirmed zWRT opening through partial recovery (${side}, restart ${restart})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const opts = { everyBand, bandDefaults: { lte: "", nr: "" }, fail: "" };
+      const z = zwrtRouter(opts);
+      z.netinfo["lte_band"] = "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      const dir = tempDir("fengsui-zwrt-partial-");
+      const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      let fx = setup();
+      const net = () => safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      let heal = net();
+      try {
+        await fx.core.controls.lockBands(side === "lte" ? { lteBands: [1,3,7] } : { nrBands: [41,78] });
+        const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+        opts.bandDefaults = everyBand;
+        opts.fail = "zte_nwinfo_api.nwinfo_set_sa_bandlock";
+        await heal.downAfter(lock, 3);
+        assert.equal(z.netinfo["lte_band"], side === "lte" ? everyBand.lte : "1,3");
+        assert.ok(!heal.rolledBack());
+        const start = z.calls.length;
+        opts.fail = "";
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = setup();
+          await fx.core.monitor.refreshTelemetry();
+          heal = net();
+          heal.start();
+        }
+        await heal.downAfter(lock, 5);
+        assert.equal(z.netinfo["lte_band"], side === "lte" ? everyBand.lte : "1,3");
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], side === "nr" ? everyBand.nr : "41");
+        assert.ok(!z.calls.slice(start).some(c => c.method === "nwinfo_set_lte_ext_band"));
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const refused of ["nr", "ignored nr", "ignored lte"]) for (const nsa of [true, false]) {
+    it(`recovers a partial zWRT change from automatic on a short table (${refused}, NSA ${nsa})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      const opts = { everyBand, bandDefaults: { ...everyBand, lte: "3", nr: "78" }, fail: "" };
+      const z = zwrtRouter(opts);
+      const lte = refused === "ignored lte";
+      const old = lte ? "1,3" : "41";
+      z.netinfo["lte_band"] = lte ? old : "";
+      z.netinfo["nr5g_sa_band_lock"] = lte ? "" : old;
+      if (nsa) z.netinfo["nr5g_nsa_band_lock"] = "41";
+      if (refused === "nr") opts.fail = "zte_nwinfo_api.nwinfo_set_sa_bandlock";
+      else Object.defineProperty(z.netinfo, lte ? "lte_band" : "nr5g_sa_band_lock", { get: () => old, set: () => { /* accepted but ignored */ } });
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const action = fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
+        if (refused === "nr") await assert.rejects(action);
+        else await action;
+        opts.fail = "";
+        opts.bandDefaults = everyBand;
+        const lock = fx.core.controls.getPersistedLockState();
+        assert.equal(lock.mode, "band_lock");
+        await heal.downAfter(lock, 3);
+        assert.equal(z.netinfo["lte_band"], lte ? old : everyBand.lte);
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], lte ? everyBand.nr : old);
+        if (nsa) assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const side of ["lte", "nr"]) for (const origin of ["auto", "list"] as const) {
+    it(`honours changes between auto and explicit on a short zWRT table (${side}, ${origin})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const z = zwrtRouter({ everyBand, bandDefaults: { lte: "3", nr: "78" } });
+      const field = side === "lte" ? "lte_band" : "nr5g_sa_band_lock";
+      if (origin === "list") z.netinfo[field] = side === "lte" ? "1,3" : "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = origin === "list" ? await fx.core.controls.lockBands(side === "lte" ? { lteBands: [3] } : { nrBands: [78] })
+          : await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 142 });
+        const owner = origin === "list" ? "" : side === "lte" ? "3" : "78";
+        z.netinfo[field] = owner;
+        const start = z.calls.length;
+        await heal.downAfter(lock, 3);
+        assert.equal(z.netinfo[field], owner);
+        assert.ok(!z.calls.slice(start).some(c => /^nwinfo_(set_|reset_)/.test(c.method)));
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  it("preserves a proven LTE restriction through a valid zWRT NR opening", async () => {
+    const everyBand = { lte: "1,3,7", nr: "41,78" };
+    const opts = { everyBand, bandDefaults: { lte: "3", nr: "41,78" } };
+    const z = zwrtRouter(opts);
+    z.netinfo["lte_band"] = "1,3";
+    z.netinfo["nr5g_sa_band_lock"] = "41";
+    const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+    const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+    try {
+      await fx.core.controls.lockBands({ lteBands: [3] });
+      const lock = await fx.core.controls.lockBands({ nrBands: "all" });
+      assert.equal(lock.mode, "band_lock");
+      assert.deepEqual(lock.lteBands, [3]);
+      opts.bandDefaults = everyBand;
+      await heal.downAfter(lock, 3);
+      assert.equal(z.netinfo["lte_band"], "1,3");
+      assert.equal(z.netinfo["nr5g_sa_band_lock"], everyBand.nr);
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  for (const side of ["lte", "nr"] as const) for (const restart of [true, false]) {
+    for (const action of ["auto", "edit", "ignored"] as const) {
+      it(`checks the actual zWRT sentinel against a short table (${side}, ${action}, restart ${restart})`, async () => {
+        const everyBand = { lte: "1,3,7", nr: "41,78" };
+        const opts = { everyBand, bandDefaults: { lte: "3", nr: "78" } };
+        const z = zwrtRouter(opts);
+        delete z.netinfo["lte_band_lock"];
+        z.netinfo["lte_band"] = side === "lte" && action !== "edit" ? "" : "1,3";
+        z.netinfo["nr5g_sa_band_lock"] = side === "nr" && action !== "edit" ? "" : "41";
+        const key = side === "lte" ? "lte_band" : "nr5g_sa_band_lock";
+        const dir = tempDir("fengsui-table-");
+        const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+        let fx = setup();
+        const net = () => safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+        let heal = net();
+        try {
+          if (action === "auto") await fx.core.controls.lockBands(side === "lte" ? { lteBands: [1, 3] } : { nrBands: [41, 78] });
+          if (action === "ignored") Object.defineProperty(z.netinfo, key, {
+            configurable: true, get: () => "", set: () => { /* remains automatic */ },
+          });
+          if (action === "edit") Object.defineProperty(z.netinfo, key, {
+            configurable: true, get: () => side === "lte" ? "1,3" : "41",
+            set: () => { Object.defineProperty(z.netinfo, key, { configurable: true, value: undefined, writable: true }); },
+          });
+          let lock = await fx.core.controls.lockBands(side === "lte" ? { lteBands: [3] } : { nrBands: [78] });
+          const readback = fx.core.scheduler.genericWrites.at(-1)?.readback;
+          if (action !== "auto") Object.defineProperty(z.netinfo, key, { configurable: true, value: "", writable: true });
+          if (restart) {
+            await heal.stop();
+            await fx.cleanup(true);
+            fx = setup();
+            await fx.core.monitor.refreshTelemetry();
+            heal = net();
+            heal.start();
+          }
+          if (action === "ignored") {
+            opts.bandDefaults = everyBand;
+            lock = await fx.core.controls.lockCell({ rat: "LTE", band: 3, arfcn: 1850, pci: 222 });
+          }
+          const start = z.calls.length;
+          await heal.downAfter(lock, 4);
+          if (action === "auto") {
+            assert.ok(!heal.rolledBack(), "never report restoration on a proven partial list");
+            assert.ok(!z.calls.slice(start).some(c => /^nwinfo_(set_|reset_)/.test(c.method)));
+            opts.bandDefaults = everyBand;
+            await heal.downAfter(lock, 6);
+            assert.ok(heal.rolledBack());
+            assert.equal(z.netinfo[key], everyBand[side]);
+          } else {
+            assert.ok(!z.calls.slice(start).some(c => /^nwinfo_(set_|reset_band)/.test(c.method)));
+            assert.equal(z.netinfo[key], "");
+            assert.equal(readback, action === "ignored" ? "mismatch" : "unknown");
+            if (action === "edit") assert.ok(!heal.rolledBack());
+            else assert.ok(heal.rolledBack());
+          }
+          if (side === "lte") assert.equal(z.netinfo["nr5g_sa_band_lock"], "41");
+          else assert.equal(z.netinfo["lte_band"], "1,3");
+        } finally { await heal.stop(); await fx.cleanup(); }
+      });
+    }
+  }
+
+  for (const side of ["lte", "nr"] as const) for (const peer of [true, false]) {
+    it(`honors a previous wider zWRT factory table during AUTO recovery (${side}, other lock ${peer})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const opts = { everyBand, bandDefaults: everyBand };
+      const z = zwrtRouter(opts);
+      z.netinfo["lte_band"] = side === "lte" ? "" : "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = side === "nr" ? "" : "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = await fx.core.controls.lockBands(side === "lte" ? { lteBands: [3] } : { nrBands: [78] });
+        assert.deepEqual(lock.bandReadback?.resetDefaults?.lte, [1, 3, 7]);
+        opts.bandDefaults = { ...everyBand, [side]: side === "lte" ? "3" : "78" };
+        const start = z.calls.length;
+        if (peer) await assert.rejects(fx.core.controls.lockBands(side === "lte" ? { nrBands: [78] } : { lteBands: [3] }), /supported bands/);
+        await heal.downAfter(lock, 4);
+        assert.ok(!heal.rolledBack());
+        assert.ok(!z.calls.slice(start).some(c => /^nwinfo_(set_|reset_)/.test(c.method)));
+        opts.bandDefaults = everyBand;
+        await heal.downAfter(lock, 6);
+        assert.equal(z.netinfo["lte_band"], side === "lte" ? everyBand.lte : "1,3");
+        assert.equal(z.netinfo["nr5g_sa_band_lock"], side === "nr" ? everyBand.nr : "41");
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const skip of ["lte", "nr"] as const) for (const both of [true, false]) for (const full of [true, false]) {
+    it(`requires proof for a zWRT numeric release with missing ${skip} (both ${both}, complete ${full})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const bandDefaults = full ? everyBand : { lte: "3", nr: "78" };
+      const z = zwrtRouter({ everyBand, bandDefaults });
+      z.netinfo["lte_band"] = "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        await fx.core.controls.lockBands({ ...(both || skip === "nr" ? { lteBands: [3] } : {}), ...(both || skip === "lte" ? { nrBands: [78] } : {}) });
+        const key = skip === "lte" ? "lte_band" : "nr5g_sa_band_lock";
+        delete z.netinfo["lte_band_lock"];
+        let current = z.netinfo[key];
+        let silent = false;
+        Object.defineProperty(z.netinfo, key, {
+          configurable: true, get: () => silent ? undefined : current, set: (item: string) => { current = item; silent = true; },
+        });
+        const lock = await fx.core.controls.lockBands({
+          ...(both || skip === "lte" ? { lteBands: full ? [1, 3, 7] : [3] } : {}),
+          ...(both || skip === "nr" ? { nrBands: full ? [41, 78] : [78] } : {}),
+        });
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "unknown");
+        silent = false;
+        Object.defineProperty(z.netinfo, key, { value: current, writable: true });
+        await heal.downAfter(lock, 4);
+        assert.deepEqual([z.netinfo["lte_band"], z.netinfo["nr5g_sa_band_lock"]],
+          [full && (both || skip === "lte") ? everyBand.lte : "1,3", full && (both || skip === "nr") ? everyBand.nr : "41"]);
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const earlier of ["lte", "nr"] as const) for (const next of ["lte", "nr"] as const) {
+    it(`discards a zWRT opening after the watch settles (${earlier} then ${next})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78" };
+      const bandDefaults = { lte: "1,3", nr: "41" };
+      const z = zwrtRouter({ everyBand, bandDefaults });
+      z.netinfo["lte_band"] = "1,3";
+      z.netinfo["nr5g_sa_band_lock"] = "41";
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        await fx.core.controls.lockBands(earlier === "lte" ? { lteBands: [1, 3, 7] } : { nrBands: [41, 78] });
+        const old = await fx.core.controls.lockBands(earlier === "lte" ? { lteBands: [3] } : { nrBands: [78] });
+        await heal.upAfter(old, 211);
+        assert.equal(fx.stateStore.getState().selfHealLockWatch?.settled, true);
+        Object.assign(bandDefaults, everyBand);
+        const lock = await fx.core.controls.lockBands(next === "lte" ? { lteBands: [1] } : { nrBands: [earlier === "nr" ? 41 : 78] });
+        await heal.downAfter(lock, 4);
+        assert.deepEqual([z.netinfo["lte_band"], z.netinfo["nr5g_sa_band_lock"]], earlier === "lte" ? ["3", "41"] : ["1,3", "78"]);
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  for (const field of ["lteBand", "nrBand", "nsaBand", "lock4g", "lock5g"] as const) {
+    it(`leaves a missing Quectel unlock pending (${field})`, async () => {
+      const query = { lteBand: 'AT+QNWPREFCFG="lte_band"', nrBand: 'AT+QNWPREFCFG="nr5g_band"', nsaBand: 'AT+QNWPREFCFG="nsa_nr5g_band"',
+        lock4g: 'AT+QNWLOCK="common/4g"', lock5g: 'AT+QNWLOCK="common/5g"' }[field];
+      let missing = false;
+      const fx = runtimeFixture({ refuseCommand: (cmd: string) => missing && cmd === query });
+      try {
+        const old = { lteBand: "3", nrBand: "41", nsaBand: "41", lock4g: "1,1850,211", lock5g: "142,650000,30,78" }[field];
+        Object.defineProperty(fx.state, field, { get: () => old, set: () => { /* accepted but ignored */ } });
+        if (field.startsWith("lock")) {
+          const locked = await fx.core.controls.lockBands({ lteBands: [3] });
+          assert.ok(locked.bandReadback?.cellFields?.[field === "lock4g" ? "lteCell" : "nrCell"]?.length);
+        }
+        missing = true;
+        const state = await fx.core.controls.unlockAllLocks();
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "unknown");
+        assert.notEqual(state.mode, "unlocked");
+        assert.ok(state.bandReadback?.unconfirmed?.fullReset);
+        assert.deepEqual(fx.core.controls.getPersistedLockState(), state);
+      } finally { await fx.cleanup(); }
     });
   }
 

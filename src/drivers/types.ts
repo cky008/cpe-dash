@@ -100,6 +100,8 @@ export interface DriverRestore {
 
 export interface DriverBandLockTarget {
   bandForm?: DriverBandForm;
+  /** A lower bound on usable factory lists, never written to the device. */
+  observedBands?: { lte: number[]; nr: number[] };
   restore?: DriverRestore;
   nrDisable?: 0 | 1 | 2;
   /** Keep LTE untouched where NR has a separate write; lte still holds the expected readback. */

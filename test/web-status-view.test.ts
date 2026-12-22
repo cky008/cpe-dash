@@ -115,3 +115,10 @@ it("marks only the unresolved radio groups as pending after a silent lock readin
   assert.equal(name({ nrBands: [78] }), "Band lock · B3 · SA pending · NSA N41");
   assert.equal(name({ lteBands: [3] }), "Band lock · LTE pending · N41");
 });
+
+it("never describes a partially read unlock as a confirmed setting", () => {
+  assert.equal(describeLock({ t: translator(en) }, {
+    mode: "band_lock", updatedAtIso: "", lteBands: "all", nrBands: [], cellLock: null,
+    bandReadback: { lteBands: "all", nrBands: "all", networkMode: null, unconfirmed: { fullReset: { nr: true, mode: true, cells: ["LTE"] } } },
+  }), "Unlock pending confirmation");
+});

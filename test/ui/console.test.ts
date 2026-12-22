@@ -1531,11 +1531,14 @@ describe("the console in a browser", () => {
     }
   });
 
-  it("opens annual data analysis on a phone, inspects an hour, hides identities on reopen and deletes only after confirmation", async () => {
+  it("opens annual data analysis on a phone, inspects an hour, hides identities on reopen and deletes only after confirmation", async (t) => {
     const d = live();
     await signIn(page, d, PHONE);
     const { journal, policy } = d.stack.timeseries;
     const at = Date.now(), time = new Date(at);
+    // Keep a background poll from adding a second sample to the seeded report.
+    t.mock.method(journal, "telemetry", () => {});
+    t.mock.method(journal, "topology", () => {});
     const previous = journal.snapshot(at);
     const period = { first: at, last: at, date: calendarDate(time),
       traffic: { bytes: 33554432, down: 31457280, up: 2097152, measuredMs: 300000, resets: 0, dl: track(undefined, 14000000, at) },

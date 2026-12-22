@@ -275,3 +275,10 @@ describe("lockState reconciliation against what the router reports", () => {
     }
   });
 });
+
+it("does not confirm a full reset from a matching LTE mask alone", async () => {
+  const state = lock({ mode: "band_lock", bandReadback: {
+    lteBands: "all", nrBands: "all", networkMode: null, unconfirmed: { fullReset: { nr: true, mode: true, cells: ["LTE"] } },
+  } });
+  assert.equal(verifyLockState(state, await snapshot()).status, "unknown");
+});

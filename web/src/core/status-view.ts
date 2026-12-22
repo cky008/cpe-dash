@@ -139,6 +139,7 @@ export function routerUptimeSec(telemetry: Pick<GlobalTelemetrySnapshot, "device
 export function describeLock({ t }: { t: Text }, lock: PersistedLockState | null): string {
   const read = lock?.bandReadback;
   const pending = read?.unconfirmed;
+  if (pending?.fullReset) return t("health.unlock_pending");
   const incomplete = pending?.lteBands || pending?.nrBands || pending?.nrNsaBands;
   if (!lock || (lock.mode === "unlocked" && !incomplete)) return t(read && (read.lteBands === null || read.nrBands === null || read.nrNsaBands === null)
     ? "health.lock_incomplete" : "health.lock_unlocked");

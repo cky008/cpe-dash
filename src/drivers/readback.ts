@@ -87,6 +87,26 @@ export function noteSent(check: WriteCheck, family: DriverFamily, command: strin
   if (!check.endpoints.includes(label)) check.endpoints.push(label);
 }
 
+export function sameSelection(
+  reading: DriverLockState, expected: ReadonlyArray<number> | "all", current: ReadonlyArray<number> | "all" | null, supported?: number[] | null
+): boolean | null {
+  // An automatic sentinel and an explicit array are different settings
+  // on a shared-reset router, even if a partial table makes them look alike.
+  return sameBands(expected, current, reading.resetDefaults ? null : supported);
+}
+
+/** Compare a command with its result. An automatic request may be
+ * expanded to all supported bands, but a manual selection must come
+ * back as an explicit list on routers with a distinct automatic mode. */
+export function matchesBandTarget(
+  reading: DriverLockState, expected: number[] | "all", current: number[] | "all" | null,
+  supported?: number[] | null, observed?: number[]
+): boolean | null {
+  if (expected !== "all") return sameSelection(reading, expected, current, supported);
+  if (reading.resetDefaults && Array.isArray(current) && observed?.some(band => !current.includes(band))) return false;
+  return sameBands(expected, current, supported);
+}
+
 export function sameBands(wanted: ReadonlyArray<number> | "all", got: ReadonlyArray<number> | "all" | null, supported?: number[] | null): boolean | null {
   if (got === null) return null;
   if (wanted === "all" || got === "all") {
@@ -161,7 +181,7 @@ export function ignoredBands(check: WriteCheck, before: DriverLockState, target:
   const same = (key: "lteBands" | "nrBands" | "nrNsaBands", supported?: number[] | null) => {
     const wanted = key === "lteBands" ? target.lte
       : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
-    return !!before[key] && sameBands(before[key], after[key] ?? wanted, supported) === true;
+    return !!before[key] && sameSelection(after, before[key], after[key] ?? wanted, supported) === true;
   };
   return (target.keepLte || same("lteBands", after.supportedLte)) &&
     (target.nr === null || (same("nrBands", after.supportedNr) &&
@@ -194,9 +214,24 @@ export async function unfinishedUnlock(
   const { previous, guarded } = ctx;
   const done = readAfterError && acceptedSteps.get(check);
   const old = previous.bandReadback;
-  if (!old || (readAfterError && !check.endpoints.length)) return previous;
+  if (readAfterError && !check.endpoints.length) return previous;
   const after = readAfterError ? await readAfterError().catch(() => null) : incomplete.get(check);
+  // A router can already be locked when first connected. The lock we
+  // actually saw after the request takes precedence over an empty cache.
+  if (after && check.readback === "mismatch" && (!old || previous.mode === "unlocked")) {
+    return settleDriverLock(previous, after, (current, cells) => ctx.partlyApplied(current, cells));
+  }
   const reset = !readAfterError && check.readback === "unknown" ? resetScope.get(check) : undefined;
+  if (reset && previous.mode === "unlocked") {
+    // There may never have been a baseline. Silence on the first
+    // release does not establish that the router is unlocked.
+    const read = reportedBands(after ?? undefined).bandReadback ?? { lteBands: null, nrBands: null, networkMode: null };
+    const state: PersistedLockState = { ...genericLockState("all"), mode: "band_lock",
+      bandReadback: { ...read, unconfirmed: { fullReset: reset } } };
+    ctx.partlyApplied(state, guarded);
+    return state;
+  }
+  if (!old) return previous;
   const missing = missingSteps(check, after, null, old) ?? (reset ? {} : undefined);
   if (reset && missing) missing.fullReset = reset;
   const evidence = { ...old };
@@ -274,7 +309,7 @@ function stepProgress(
     const wanted = !target ? "all" : key === "lteBands" ? target.lte
       : key === "nrNsaBands" && target.nrNsa !== undefined ? target.nrNsa : target.nr;
     const supported = key === "lteBands" ? after.supportedLte : key === "nrBands" ? after.supportedNr : after.supportedNrNsa;
-    if (now == null || was == null || wanted === null || !sameBands(wanted, now, supported) || sameBands(was, now, supported)) continue;
+    if (now == null || was == null || wanted === null || !matchesBandTarget(after, wanted, now, supported) || sameSelection(after, was, now, supported)) continue;
     left[key] = now;
     changed = true;
   }
@@ -392,6 +427,42 @@ export function resolveCellReleases(
   return { state, remaining, cleared };
 }
 
+type Listed = NonNullable<PendingSteps["listed"]>;
+
+/** Only an actual read of the selection can establish a new baseline.
+ * A later, narrower selection can replace it before the complete table
+ * arrives. Remember the observation for the lifetime of this watch. */
+export function observedLists(listed: Listed, reading?: DriverLockState | null): Listed {
+  if (!reading) return listed;
+  const applied = { ...listed.applied };
+  const matches = (list: number[] | undefined, side: "lte" | "nr") => list && (side === "lte"
+    ? sameSelection(reading, list, reading.lteBands, reading.supportedLte)
+    : sameSelection(reading, list, reading.nrBands, reading.supportedNr));
+  if (matches(listed.lte, "lte")) applied.lte = true;
+  if (matches(listed.nr, "nr")) applied.nr = true;
+  if (matches(listed.together?.lte, "lte") && matches(listed.together?.nr, "nr")) applied.together = true;
+  return Object.keys(applied).length ? { ...listed, applied } : listed;
+}
+
+/** Keep a candidate until we can compare it with a fresh factory
+ * table. A subsequent lock can supersede an earlier opening. In that
+ * case the full selection becomes its baseline, not a reason to ignore
+ * the newer lock. The first combined command stays indivisible. */
+export function confirmedOpenLists(lock: PersistedLockState, current: DriverLockState): GuardedBands {
+  const prior = lock.bandReadback;
+  if (!prior?.unconfirmed?.listed || !current.resetDefaults) return {};
+  const listed = observedLists(prior.unconfirmed.listed, current);
+  const matches = (list: number[] | undefined, table: number[], seen: number[] = []) =>
+    !!list && !!table.length && seen.every(band => table.includes(band)) && sameBands(list, table) === true;
+  const { lte, nrSa } = current.resetDefaults;
+  const seen = prior.observedBands;
+  const both = listed.applied?.together && listed.together && matches(listed.together.lte, lte, seen?.lte) && matches(listed.together.nr, nrSa, seen?.nr);
+  const result: GuardedBands = {};
+  if (both || (listed.applied?.lte && matches(listed.lte, lte, seen?.lte))) result.lte = true;
+  if (both || (listed.applied?.nr && matches(listed.nr, nrSa, seen?.nr))) result.nr = true;
+  return result;
+}
+
 /** A later release may only become readable at the deadline. Keep
  * that selection open without losing the other half of the rollback. */
 export function delayedReleases(lock: PersistedLockState, reading: DriverLockState | WriteCheck | null): GuardedBands {
@@ -399,11 +470,11 @@ export function delayedReleases(lock: PersistedLockState, reading: DriverLockSta
   const pending = lock.bandReadback?.unconfirmed;
   const released: GuardedBands = {};
   if (!pending || !current) return released;
-  const { releases, listed } = pending;
+  const { releases } = pending;
+  const listed = confirmedOpenLists(lock, current);
   if ((releases?.lte || listed?.lte) && sameBands("all", current.lteBands, current.supportedLte)) released.lte = true;
   if ((releases?.nr || listed?.nr) && sameBands("all", current.nrBands, current.supportedNr) &&
       (current.supportedNrNsa === undefined || sameBands("all", current.nrNsaBands ?? null, current.supportedNrNsa))) released.nr = true;
-  if (listed?.together && (!released.lte || !released.nr)) return {};
   if (releases?.networkMode && current.networkMode === "auto" &&
       (!current.modeParts || current.modeParts.nrDisable === 0)) released.networkMode = true;
   return released;
@@ -436,6 +507,14 @@ function completeEvidence(
   const pending: NonNullable<BandEvidence["unconfirmed"]> = {};
   const factory = before?.resetDefaults ?? prior?.resetDefaults;
   if (factory && !coversBandForm(next.resetDefaults, factory)) next.resetDefaults = factory;
+  if (next.resetDefaults) {
+    // Selections are lower bounds on support. Never present their union
+    // as a factory table or write it back to the router.
+    const observed = (key: "lteBands" | "nrBands", earlier: number[] = []) => [...new Set([
+      ...earlier, ...[before?.[key], after?.[key]].flatMap(list => Array.isArray(list) ? list : []),
+    ])];
+    next.observedBands = { lte: observed("lteBands", prior?.observedBands?.lte), nr: observed("nrBands", prior?.observedBands?.nr) };
+  }
   const options = before?.bandForm ?? prior?.bandForm;
   if (options && !coversBandForm(next.bandForm, options)) {
     next.bandForm = options;
@@ -486,22 +565,19 @@ function completeEvidence(
   if (unseen?.length) pending.cellReleases = unseen;
   const older = prior?.unconfirmed?.releases;
   const releases: GuardedBands = {};
-  // A full list counts as a *candidate* release. delayedReleases still
-  // has to confirm that every requested group actually opened.
-  const open = target && requestedReleases(target, next);
+  // A numeric list on a shared-reset router always goes through
+  // observedLists and confirmedOpenLists. Its advertised factory table
+  // can match the request exactly and still be incomplete.
+  const open = target && (next.resetDefaults
+    ? { lte: !target.keepLte && target.lte === "all", nr: target.nr === "all" }
+    : requestedReleases(target, next));
   if (target && !target.keepLte ? separate && open?.lte : older?.lte && pending.lteBands != null) releases.lte = true;
   if (target?.nr != null ? separate && open?.nr : older?.nr && (pending.nrBands != null || pending.nrNsaBands != null)) releases.nr = true;
   if (target?.networkMode != null ? separate && target.networkMode === "auto" : older?.networkMode && pending.networkMode === "auto") releases.networkMode = true;
   if (Object.keys(releases).length) pending.releases = releases;
-  const listed = prior?.unconfirmed?.listed;
-  if (listed) {
-    // The next command can arrive while a different radio still lacks
-    // either a selection or its defaults. Carry on waiting for that side.
-    const lte = listed.lte && (!target || target.keepLte) && (!after?.lteBands || !after.supportedLte?.length);
-    const nr = listed.nr && target?.nr == null && (!after?.nrBands || !after.supportedNr?.length);
-    if (listed.together && !target && (lte || nr)) pending.listed = listed;
-    else if (!listed.together && (lte || nr)) pending.listed = { ...(lte ? { lte: true } : {}), ...(nr ? { nr: true } : {}) };
-  }
+  // A nonempty table can still be truncated. A later selection or
+  // a cell command does not invalidate an earlier candidate.
+  if (prior?.unconfirmed?.listed) pending.listed = observedLists(prior.unconfirmed.listed, target ? before : after);
   if (Object.keys(pending).length) next.unconfirmed = pending;
   else delete next.unconfirmed;
 }
@@ -514,6 +590,32 @@ export function completeBandReadback(
   if (!state.bandReadback && !before && !previous.bandReadback) return;
   const next = state.bandReadback ??= { lteBands: null, nrBands: null, networkMode: null };
   completeEvidence(next, after, previous, before, target, separate && check.readback === "unknown");
+  // A manual release may have expanded into a list. A list that was
+  // already present on an untouched radio (or did not change at all)
+  // needs independent confirmation. Keep its actual selection visible.
+  if (after && next.resetDefaults && check.readback === "match" &&
+      (target.keepLte || target.lte === "all") && (target.nr === null || target.nr === "all")) {
+    for (const key of selections) {
+      const current = after[key];
+      const group = key === "lteBands" ? "lte" : key === "nrBands" ? "nrSa" : "nrNsa";
+      if (!Array.isArray(current) || !sameBands(current, next.resetDefaults[group])) continue;
+      const previousTable = previous.bandReadback?.resetDefaults?.[group];
+      const seen = key === "lteBands" ? next.observedBands?.lte : key === "nrBands" ? next.observedBands?.nr : undefined;
+      if (seen?.some(band => !current.includes(band))) {
+        if (state.mode === "unlocked") state.mode = "band_lock";
+        if (key === "lteBands") state.lteBands = current;
+        if (key === "nrBands") state.nrBands = current;
+        continue;
+      }
+      if (previousTable?.length && sameBands(current, previousTable)) continue;
+      const changed = before?.[key] && sameBands(current, before[key]) === false;
+      if (changed) continue;
+      (next.unconfirmed ??= {})[key] = "all";
+      if (state.mode === "unlocked") state.mode = "band_lock";
+      if (key === "lteBands") state.lteBands = current;
+      if (key === "nrBands") state.nrBands = current;
+    }
+  }
   // A shared-reset driver can report the same short factory table
   // throughout one session. Never drop protection for a numeric list
   // until an independent session has confirmed that it opens the group.
@@ -521,18 +623,32 @@ export function completeBandReadback(
     // At this point the factory table can be empty, partial or complete.
     // A superset is a candidate only. delayedReleases checks equality on
     // a fresh reading before cancelling any part of the watch.
-    const lteList = target.lte;
-    const lte = !target.keepLte && Array.isArray(lteList) && next.resetDefaults.lte.every(band => lteList.includes(band));
-    const nrList = target.nr;
-    const nr = Array.isArray(nrList) && next.resetDefaults.nrSa.every(band => nrList.includes(band));
+    const candidate = (list: DriverBandLockTarget["nr"], offered: number[], observed: number[] = []) =>
+      Array.isArray(list) && [...offered, ...observed].every(band => list.includes(band)) ? list : undefined;
+    const lte = target.keepLte ? undefined : candidate(target.lte, next.resetDefaults.lte, next.observedBands?.lte);
+    const nr = candidate(target.nr, next.resetDefaults.nrSa, next.observedBands?.nr);
     const pure = (target.keepLte || target.lte === "all" || lte) && (target.nr === null || target.nr === "all" || nr) &&
       (target.networkMode === null || target.networkMode === "auto");
     if ((separate || pure) && (lte || nr)) {
       const waiting = next.unconfirmed ??= {};
-      const listed = waiting.listed ??= {};
-      if (lte) listed.lte = true;
-      if (nr) listed.nr = true;
-      if (!separate && lte && nr) listed.together = true;
+      const listed: Listed = { ...waiting.listed };
+      const applied = { ...listed.applied };
+      if (!separate && lte && nr) {
+        if (!listed.together || !sameBands(lte, listed.together.lte) || !sameBands(nr, listed.together.nr)) delete applied.together;
+        listed.together = { lte, nr };
+      } else {
+        if (lte && (!listed.lte || !sameBands(lte, listed.lte))) {
+          listed.lte = lte;
+          delete applied.lte;
+        }
+        if (nr && (!listed.nr || !sameBands(nr, listed.nr))) {
+          listed.nr = nr;
+          delete applied.nr;
+        }
+      }
+      if (Object.keys(applied).length) listed.applied = applied;
+      else delete listed.applied;
+      waiting.listed = observedLists(listed, after);
     }
   }
 }
@@ -650,8 +766,9 @@ export function bandsEdited(lock: PersistedLockState, current: DriverLockState):
     if (now == null) continue;
     const supported = key === "lteBands" ? current.supportedLte : key === "nrBands" ? current.supportedNr : current.supportedNrNsa ?? current.readOnlyNsaDefaults;
     const pending = saved?.unconfirmed?.[key];
-    if (pending && sameBands(pending, now, supported)) continue;
-    if (before == null ? Array.isArray(now) : !sameBands(before, now, supported)) return true;
+    const observed = key === "lteBands" ? saved?.observedBands?.lte : key === "nrBands" ? saved?.observedBands?.nr : undefined;
+    if (pending && matchesBandTarget(current, pending, now, supported, observed)) continue;
+    if (before == null ? Array.isArray(now) : !sameSelection(current, before, now, supported)) return true;
   }
   if (saved?.modeParts) {
     // A half-applied form can have no single normalized mode. Compare
@@ -828,8 +945,8 @@ function settle(check: WriteCheck, results: ReadonlyArray<boolean | null>): void
 /** A band lock read back: the LTE bands, the NR bands and the network mode it set (each when it set one). */
 export function settleBandLock(check: WriteCheck, target: DriverBandLockTarget, after: DriverLockState | null): void {
   if (!after) return settle(check, []);
-  const results: Array<boolean | null> = [sameBands(target.lte, after.lteBands, after.supportedLte)];
-  if (target.nr !== null) results.push(sameBands(target.nr, after.nrBands, after.supportedNr));
+  const results: Array<boolean | null> = [matchesBandTarget(after, target.lte, after.lteBands, after.supportedLte, target.observedBands?.lte)];
+  if (target.nr !== null) results.push(matchesBandTarget(after, target.nr, after.nrBands, after.supportedNr, target.observedBands?.nr));
   if (target.nrNsa != null) results.push(sameBands(target.nrNsa, after.nrNsaBands ?? null, after.supportedNrNsa));
   if (target.networkMode !== null) {
     const preference = after.modeParts ? after.modeParts.preference : after.networkMode;
@@ -896,6 +1013,9 @@ export function expectCellReleases(check: WriteCheck, lock: PersistedLockState, 
     const key = cell.rat === "LTE" ? "lteCell" : "nrCell";
     if (cell.more?.length || lock.bandReadback?.cellFields?.[key] || current?.[key]) expected.add(cell.rat);
   }
+  const fields = lock.bandReadback?.cellFields;
+  if (fields?.lteCell?.length) expected.add("LTE");
+  if (fields?.nrCell?.length) expected.add("NR");
   if (expected.size) expectedReleases.set(check, expected);
   return expected.size > 0;
 }

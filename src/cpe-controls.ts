@@ -44,7 +44,7 @@ import { type I18nKey, t } from "./i18n.ts";
 import { maskMacTail } from "./privacy-mask.ts";
 import type { BandLockOutcome, ControlSummary, RollbackRequest, SavedBandSetting, WanRepairOutcome } from "./router-contract.ts";
 import type { MutexSessionScheduler } from "./scheduler.ts";
-import { guardedCellsFor, type EncryptedStateStore } from "./state-store.ts";
+import { guardedCellsFor, lockForNextCommand, type EncryptedStateStore } from "./state-store.ts";
 
 export interface AccessControlResult {
   /** The router's state after the change (`null` only if it could not be read back). */
@@ -205,7 +205,7 @@ export class CpeControlService {
           if (lockState.cellLock && watch?.settled && watch.lockUpdatedAtIso === lockState.updatedAtIso) {
             settled = watch.settledPeer ? [watch.settledPeer, lockState.cellLock] : [lockState.cellLock];
           }
-          return lockState;
+          return lockForNextCommand(lockState, watch);
         },
         guardedBands: at => {
           const watch = this.stateStore.getState().selfHealLockWatch;

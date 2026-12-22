@@ -671,13 +671,31 @@ class ZwrtSession implements DriverSessionHandle {
       const { state: now, unreadableCell } = await this.#readLocks();
       target.restore?.recheck(now);
       prior = now;
-      if (shared && target.restore) protectNsa(now);
+      // Every independent expansion, automatic or manual, must include
+      // the active bands and every band previously observed in this watch.
+      // The exact raw arrays saved for a restore do not need expansion.
+      const expand = (side: "lte" | "nr", table: number[], active: DriverLockState["lteBands"]) => {
+        const observed = target.observedBands?.[side] ?? [];
+        if (active == null || [...observed, ...(Array.isArray(active) ? active : [])].some(band => !table.includes(band))) {
+          if (target.restore) throw new RollbackExpired();
+          throw new CpeControlValidationError("The default band list is incomplete. Nothing was written.");
+        }
+        return checkLockBands(side === "lte" ? "LTE" : "NR", table, null);
+      };
+      if (shared && target.restore) {
+        // A combined reset would clear the separate NSA selection.
+        // Prefer the two independent forms when both lists are known.
+        if (Array.isArray(now.nrNsaBands) && now.supportedLte?.length && now.supportedNr?.length) {
+          lte = expand("lte", now.supportedLte, now.lteBands);
+          nr = expand("nr", now.supportedNr, now.nrBands);
+        } else protectNsa(now);
+      }
       // When the saved selection keeps a separate restriction, restore
       // the full LTE list independently. A missing factory list must
       // never turn that operation into a shared reset.
       if (target.restore && !nrOnly && lte === "all" && !shared) {
         const full = bandsOf(fieldOf(await this.#bandDefaults(), "default_lte_ext_band_lock"));
-        if (Array.isArray(full)) lte = checkLockBands("LTE", full, null);
+        if (Array.isArray(full)) lte = expand("lte", full, now.lteBands);
         else if (nr !== null || now.nrBands !== "all" || !nsaIsOpen(now)) throw new RollbackExpired();
       }
       // An explicit list on the untouched radio may match a truncated
@@ -690,10 +708,7 @@ class ZwrtSession implements DriverSessionHandle {
         const full = bandsOf(fieldOf(await this.#bandDefaults(), "default_nr5g_sa_band_lock"));
         if (!Array.isArray(full) && target.restore) throw new RollbackExpired();
         if (!Array.isArray(full)) throw new CpeControlValidationError("This router did not report the list for every NR band: name the NR bands or unlock everything");
-        if (!target.restore && (!now.nrBands || !now.nrBands.every(band => full.includes(band)))) {
-          throw new CpeControlValidationError("The default NR band list does not cover the current bands. Nothing was written.");
-        }
-        nr = checkLockBands("NR", full, null);
+        nr = expand("nr", full, now.nrBands);
       }
     }
     if (!nrOnly && lte === "all" && (nr === null || nr === "all")) {
@@ -715,7 +730,14 @@ class ZwrtSession implements DriverSessionHandle {
     if (target.networkMode !== null) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT[target.networkMode] });
     const after = await this.lockState().catch(() => null);
     const reset = !nrOnly && lte === "all" && (nr === null || nr === "all");
-    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, reset && prior && after ? await this.#released(prior, after) : after);
+    // The form may have expanded an automatic request on our behalf.
+    // A real automatic marker is then also a valid confirmation.
+    const expected = {
+      lte: target.lte === "all" && after?.lteBands === "all" ? target.lte : lte,
+      nr: target.nr === "all" && after?.nrBands === "all" ? target.nr : nr,
+      networkMode: target.networkMode,
+    };
+    settleBandLock(check, expected, reset && prior && after ? await this.#released(prior, after) : after);
   }
 
   /**
