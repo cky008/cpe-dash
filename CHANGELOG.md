@@ -80,6 +80,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - The H165-383 retest kit covers the new device and network writes (#71). It compares two device reports offline and never writes to the router.
 - Maintainer tools can check a router page capture offline against FengSui's own parsers. They print no values from the capture.
 
+### Container and CI
+- Updated the Node 26 Alpine image to Node 26.15.1, which fixes CVE-2026-143945 in the Node binary.
+
 ### Known limitations
 - The new LAN, security and firewall list writes have only been checked against simulated routers. On the H168-383, blocking through the firewall list, device names, IP reservations, IP filters, domain filters, port forwarding and SIP ALG are all marked experimental because no real one has confirmed them. That router reports USSD as off, so FengSui does not offer it there.
 - If you change a network setting and choose the same value again just before the 3-minute watch ends, the router may reconnect at that moment and FengSui may put the earlier value back.
