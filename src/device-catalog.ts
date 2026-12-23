@@ -609,8 +609,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "zte-zwrt",
     features: [],
-    zh: "这类路由器只允许一个管理会话，新的登录会把网页上已登录的人登出：烽燧在运行时，每 5 秒的读取会让你在路由器自己的网页上被登出；要用路由器网页时，先在烽燧的「设置 → 路由器」暂停连接",
-    en: "These routers keep one admin session, and a new login signs out whoever is on their web page: while FengSui runs, its reading every 5 seconds signs you out of the router's own page; pause the connection under Settings → Router in FengSui before you use that page",
+    zh: "这类路由器只允许一个管理会话，新的登录会把网页上已登录的人登出：烽燧在运行时，每 5 秒的读取会让你在路由器自己的网页上被登出；要用路由器网页时，先在「烽燧设置 → 路由器」暂停连接",
+    en: "These routers keep one admin session, and a new login signs out whoever is on their web page: while FengSui runs, its reading every 5 seconds signs you out of the router's own page; pause the connection under FengSui settings → Router in FengSui before you use that page",
   },
   {
     family: "zte-zwrt",
@@ -842,8 +842,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "pinsu",
     features: [],
-    zh: "管理页的接口里没有型号，烽燧里它们都叫「Pinsu」：设备报告和「设置 → 设备」里的型号都是这个名字",
-    en: "Their page's interface names no model, so FengSui calls each of them \"Pinsu\": that is the model in the device report and under Settings → Device",
+    zh: "管理页的接口里没有型号，烽燧里它们都叫「Pinsu」：设备报告和「烽燧设置 → 设备」里的型号都是这个名字",
+    en: "Their page's interface names no model, so FengSui calls each of them \"Pinsu\": that is the model in the device report and under FengSui settings → Device",
   },
   {
     family: "pinsu",
@@ -1121,7 +1121,7 @@ export function supportMark(
 
 // ── The row the console shows ────────────────────────────────────────────────
 
-/** One router's row, as the daemon hands it to Settings → Device (`GET /api/device/profile`). */
+/** One router's row, as the daemon hands it to FengSui settings → Device (`GET /api/device/profile`). */
 export interface DeviceSupportRow {
   family: RouterFamily;
   /** The model as the table names it; `null` when the list does not have it (the brand's defaults apply). */
@@ -1173,8 +1173,8 @@ function sectionIntro(section: CatalogSection, families: ReadonlyArray<RouterFam
   if (families.length === 0) {
     const about = section.about ? ` ${section.about[lang]}` : "";
     return lang === "zh"
-      ? `烽燧还没有这个品牌的实现：「设置 → 路由器」里选不到它，自动识别也认不出来，所以表里整行留空。${about.trim()}有这里的路由器，也欢迎提交实测报告。`
-      : `FengSui has no implementation for this brand yet: you cannot choose it under Settings → Router and detection does not recognise it, so its rows are empty.${about} If you have one of these routers, a report still helps.`;
+      ? `烽燧还没有这个品牌的实现：「烽燧设置 → 路由器」里选不到它，自动识别也认不出来，所以表里整行留空。${about.trim()}有这里的路由器，也欢迎提交实测报告。`
+      : `FengSui has no implementation for this brand yet: you cannot choose it under FengSui settings → Router and detection does not recognise it, so its rows are empty.${about} If you have one of these routers, a report still helps.`;
   }
   const address = [...new Set(families.map((f) => ROUTER_FAMILY_FACTS[f].defaultAddress))];
   const users = [...new Set(families.map((f) => ROUTER_FAMILY_FACTS[f].defaultUsername))];
@@ -1183,10 +1183,10 @@ function sectionIntro(section: CatalogSection, families: ReadonlyArray<RouterFam
   const where = address.map((a) => `\`${a}\``);
   if (lang === "zh") {
     const login = users.length === 1 && users[0] === "" ? "只用管理密码登录（没有用户名）" : users.length === 1 ? `用管理页的用户名 \`${users[0]}\` 和密码登录` : "用管理页的用户名和密码登录";
-    return `常见地址 ${where.join(" 或 ")}，${login}。在「设置 → 路由器」把品牌留在「自动识别」，或者选${labels.join("或")}。`;
+    return `常见地址 ${where.join(" 或 ")}，${login}。在「烽燧设置 → 路由器」把品牌留在「自动识别」，或者选${labels.join("或")}。`;
   }
   const login = users.length === 1 && users[0] === "" ? "sign in with the admin password (there is no user name)" : users.length === 1 ? `sign in with the user name \`${users[0]}\` and the admin password` : "sign in with the user name and password of the router's page";
-  return `Usually at ${where.join(" or ")}; ${login}. Leave the brand on "Detect automatically" under Settings → Router, or choose ${labelsEn.join(" or ")}.`;
+  return `Usually at ${where.join(" or ")}; ${login}. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose ${labelsEn.join(" or ")}.`;
 }
 
 function rowsOfSection(section: CatalogSectionId, records: Records): Row[] {
@@ -1310,25 +1310,25 @@ export function supportedDevicesSection(
         "What the marks mean:",
         "",
         `- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (\`VERIFIED_FEATURES\`). Everything is verified on the ${verifiedModels} but the ${laterEn} columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model); it also works as usual on another firmware build and warns once with \`FIRMWARE_UNVERIFIED\`.${reportSentence}`,
-        "- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under Settings → Device.",
+        "- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under FengSui settings → Device.",
         "- **△ Partly, or with a condition**: the conditions are under each brand's table.",
         `- **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work${anyUnsupported ? "" : " (no such report in the table yet)"}.`,
         "- An empty cell: FengSui does not do this there yet.",
         ...(mixed ? [`- Where a cell has more than one mark, they follow the column's parts in order: ${split.map((module) => `${module.en} is ${(module.parts?.en ?? []).join(" / ")}`).join("; ")}.`] : []),
         `- "Router switches" are ${joinAll(switches?.en ?? [], true)}, where the router has them (Wi-Fi 7, for one, takes a Wi-Fi 7 router).`,
-        ...(twoInterfaces ? ["- Where the Interface column names two, detection connects through the first; you can choose the other under Settings → Router."] : []),
+        ...(twoInterfaces ? ["- Where the Interface column names two, detection connects through the first; you can choose the other under FengSui settings → Router."] : []),
       ]
     : [
         "表里的符号：",
         "",
         `- **✓ 已验证**：有人在真机上确认过，并已登记进代码（\`VERIFIED_FEATURES\`）。${verifiedModels} 上除了${laterZh}这几列（后来加的：在它上面真机核对过、登记过的才标 ✓，其余的和其他型号一样标），全部功能都验证过；它换了别的固件也照常工作，只发一次 \`FIRMWARE_UNVERIFIED\` 提醒。${reportSentence}`,
-        "- **? 等待回报**：烽燧按接口资料实现了，默认开启，还没有人在真机上确认。写入每次只发一次，写后回读核对，可以在「设置 → 设备」逐项关闭。",
+        "- **? 等待回报**：烽燧按接口资料实现了，默认开启，还没有人在真机上确认。写入每次只发一次，写后回读核对，可以在「烽燧设置 → 设备」逐项关闭。",
         "- **△ 部分支持或有条件**：条件写在各品牌的表下面。",
         `- **— 不支持**：路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用${anyUnsupported ? "" : "（实测不能用的，表里暂时还没有）"}。`,
         "- 空白：烽燧还没有做。",
         ...(mixed ? [`- 一格里有几个符号时，依次对应这一列包含的功能：${split.map((module) => `「${module.zh}」是${(module.parts?.zh ?? []).join(" / ")}`).join("，")}。`] : []),
         `- 「路由器开关」指${joinAll(switches?.zh ?? [], false)}，路由器本身有这些功能才谈得上（比如 Wi-Fi 7 要路由器支持 Wi-Fi 7）。`,
-        ...(twoInterfaces ? ["- 「接口」一列有两套时，自动识别选第一套；你也可以在「设置 → 路由器」手动选另一套。"] : []),
+        ...(twoInterfaces ? ["- 「接口」一列有两套时，自动识别选第一套；你也可以在「烽燧设置 → 路由器」手动选另一套。"] : []),
       ];
   const contents = `${en ? "Brands: " : "按品牌查看："}${CATALOG_SECTIONS.map((section) => `[${section[lang]}](#brand-${section.id})`).join(" · ")}`;
   return [legend.join("\n"), contents, ...tables.map((table) => table.text)].join("\n\n");

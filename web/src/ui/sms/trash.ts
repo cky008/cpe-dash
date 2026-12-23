@@ -7,7 +7,7 @@ import { type SmsShared, avatar, isBrandSender, messageBody, senderTitle } from 
 
 /**
  * Recently deleted: messages deleted from the router that FengSui still keeps for the days set in
- * Settings → General. Restore one into its conversation (kept only in FengSui from then on), or
+ * FengSui settings → General. Restore one into its conversation (kept only in FengSui from then on), or
  * delete one, or all, for good; only the console may do the latter.
  */
 export function openTrash(ctx: AppContext, shared: SmsShared): void {

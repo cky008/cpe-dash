@@ -7,7 +7,7 @@ import type { ConnectionInput } from "./endpoints.ts";
 import type { Locale } from "./i18n.ts";
 
 /**
- * The router's brand in Settings → Router, decided without the DOM: the choices (FengSui telling the
+ * The router's brand in FengSui settings → Router, decided without the DOM: the choices (FengSui telling the
  * brand itself comes first), what changes in the form when the brand does, and what the form sends.
  */
 
@@ -120,7 +120,7 @@ export function showsStored(draft: RouterDraft, stored: ConsoleSettingsResponse[
 /**
  * What to say under the brand field: how detection works, or, for a brand FengSui was never run on,
  * what FengSui reads and changes there, taken from the brand's facts (its own form of the interface;
- * a model that speaks another form may do less, which Settings → Device shows once connected).
+ * a model that speaks another form may do less, which FengSui settings → Device shows once connected).
  * Nothing for the brand of the verified router.
  */
 export function brandNote(brand: RouterFamilyChoice): { key: "brand_auto_hint" } | { key: "brand_note"; reads: DeviceFeature[]; writes: DeviceFeature[] } | null {

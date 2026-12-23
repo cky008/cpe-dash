@@ -9,7 +9,7 @@ FengSui reads `.env` (`/app/.env` inside the container) and environment variable
 
 Most users only need to set three items: `DATA_ENCRYPTION_KEY`, `TZ`, and `PUID` / `PGID` when using Docker. Router connections, console passwords, and tokens are managed directly in the web console and stored encrypted in `data/settings.json`.
 
-The AI agent, self-healing, alert and some SMS settings can also be changed in the console's Settings, where they apply at once without recreating the container. A setting you never changed in the console follows `.env`; one you changed there wins, and "Follow .env" hands it back. Each section below says which settings work this way and on which tab.
+The AI agent, self-healing, alert and some SMS settings can also be changed in the console under FengSui settings, where they apply at once without recreating the container. A setting you never changed in the console follows `.env`; one you changed there wins, and "Follow .env" hands it back. Each section below says which settings work this way and on which tab.
 
 After editing `.env`, apply it with `docker compose up -d --force-recreate` (why: [Docker Compose file](docker-compose.md#apply)). That page also explains each entry of `docker-compose.yml` itself.
 
@@ -25,7 +25,7 @@ After editing `.env`, apply it with `docker compose up -d --force-recreate` (why
 
 ## Router
 
-These settings are imported only on the **first startup**. After that, values in the console under "Settings → Router" take precedence, so you can leave them blank here.
+These settings are imported only on the **first startup**. After that, values in the console under "FengSui settings → Router" take precedence, so you can leave them blank here.
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
@@ -54,14 +54,14 @@ These settings are imported only on the **first startup**. After that, values in
 | `SESSION_IDLE_MS` | `7200000` | A console login unused this long signs out (2 hours). An open console in view checks its login every few seconds, so it stays signed in |
 | `RATE_LIMIT_WINDOW_MS` / `RATE_LIMIT_MAX_AUTH_FAILURES` | `60000` / `8` | Login failure rate limiting: maximum of 8 failed attempts per minute |
 | `API_TOKEN` | Empty | Imported on the first startup only: becomes the console login password and a token with every permission. Managed in the console afterward, so you can leave it blank |
-| `API_TOKEN_READONLY` | Empty | Imported on the first startup only as a token that can read the data and SMS and change nothing. Generate new tokens under "Settings → Tokens & AI" |
+| `API_TOKEN_READONLY` | Empty | Imported on the first startup only as a token that can read the data and SMS and change nothing. Generate new tokens under "FengSui settings → Tokens & AI" |
 | `STATIC_DIR` | Build output | Directory for console static files. Typically left unchanged |
 | `SSE_HEARTBEAT_MS` / `SSE_MAX_CLIENTS` | `15000` / `32` | Heartbeat interval and maximum client connections for the real-time event stream |
-| `METRICS_ENABLED` | `false` | Enables `GET /metrics` (Prometheus format, requires any token). The toggle under "Settings → Security" in the console takes precedence |
+| `METRICS_ENABLED` | `false` | Enables `GET /metrics` (Prometheus format, requires any token). The toggle under "FengSui settings → Security" in the console takes precedence |
 
 ## AI agents (MCP)
 
-Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section can be changed in the console under Settings → Tokens & AI (`MCP_ALLOW_EXPERIMENTAL` under Settings → Device).
+Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section can be changed in the console under FengSui settings → Tokens & AI (`MCP_ALLOW_EXPERIMENTAL` under FengSui settings → Device).
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
@@ -79,7 +79,7 @@ Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section
 
 ## SMS
 
-`SMS_AUTO_MARK_READ`, `SMS_TRASH_RETENTION_DAYS` and `DEFAULT_COUNTRY_CODE` can also be changed in the console under Settings → General. [SMS forwarding](./sms.md) starts off. Only the console lets you choose recipients and turn it on.
+`SMS_AUTO_MARK_READ`, `SMS_TRASH_RETENTION_DAYS` and `DEFAULT_COUNTRY_CODE` can also be changed in the console under FengSui settings → General. [SMS forwarding](./sms.md) starts off. Only the console lets you choose recipients and turn it on.
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
@@ -94,7 +94,7 @@ Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section
 
 ## Notifications and alerts
 
-`ALERTS_ENABLED`, `ALERT_NOTIFY_MIN_SEVERITY` and the two thresholds can also be changed in the console under Settings → General.
+`ALERTS_ENABLED`, `ALERT_NOTIFY_MIN_SEVERITY` and the two thresholds can also be changed in the console under FengSui settings → General.
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
@@ -110,7 +110,7 @@ Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section
 
 ## Self-healing (disabled by default)
 
-Both can also be changed in the console under Settings → General, where they apply at once.
+Both can also be changed in the console under FengSui settings → General, where they apply at once.
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
@@ -131,7 +131,7 @@ See [Band and cell locking](locking.md#rollback).
 
 ### History settings
 
-Open **Settings → History** and select a preset or edit each duration. The disk estimate updates as you type. On first start or upgrade, `HISTORY_RETENTION_HOURS` seeds the minute tier. Once FengSui saves history, changing the environment variable no longer overrides that choice.
+Open **FengSui settings → History** and select a preset or edit each duration. The disk estimate updates as you type. On first start or upgrade, `HISTORY_RETENTION_HOURS` seeds the minute tier. Once FengSui saves history, changing the environment variable no longer overrides that choice.
 
 | Records | Compact | Standard | Detailed | Range |
 | :--- | :--- | :--- | :--- | :--- |
@@ -177,5 +177,5 @@ You can keep up to 48 copies and 32 MiB in total. Copies survive shorter retenti
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
-| `PEER_DISCOVERY_ENABLED` / `PEER_DISCOVERY_PORT` | `false` / `18385` | Discovers other FengSui instances across multiple machines to prevent two instances from managing the same router at once. Requires host networking. The beacon key is derived from the router password saved in Settings → Router, allowing devices on the local network to guess weak passwords offline, so it is disabled by default |
+| `PEER_DISCOVERY_ENABLED` / `PEER_DISCOVERY_PORT` | `false` / `18385` | Discovers other FengSui instances across multiple machines to prevent two instances from managing the same router at once. Requires host networking. The beacon key is derived from the router password saved in FengSui settings → Router, allowing devices on the local network to guess weak passwords offline, so it is disabled by default |
 | `CPE_HAR_PATH` | Empty | Used only by read-only probe scripts for development; do not commit to repository |

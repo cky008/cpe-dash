@@ -1008,7 +1008,7 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     assert.equal(skipped, null);
 
     // The same password cannot clear a wrong-password latch: the refusal names where to fix it
-    await assert.rejects(scheduler.reloadCredentialsAndResetBreaker("sched_test_password"), /Settings → Router/);
+    await assert.rejects(scheduler.reloadCredentialsAndResetBreaker("sched_test_password"), /FengSui settings → Router/);
 
     // Reset via reloadCredentialsAndResetBreaker
     authError = false;

@@ -1,6 +1,6 @@
 import type { LanSection } from "./lan-settings.ts";
 /**
- * The router families FengSui can talk to, chosen with the router connection (Settings → Router).
+ * The router families FengSui can talk to, chosen with the router connection (FengSui settings → Router).
  * `huawei` is the HiLink stack (the H168-383 is the verified model); every other family has its own
  * driver in `src/drivers/` and counts as a model nobody verified: it reads, and writes what FengSui
  * implements for the family (`writes` below), each as an experimental write (the write gate,
@@ -105,7 +105,7 @@ export interface RouterFamilyFacts {
   /**
    * The family's interface names no model where FengSui reads (Pinsu's `mgdb` keys hold none): every
    * router of the family goes by this name instead, so that the write gate, the device report and
-   * Settings → Device have a model to go by. Left out: the router names its model, and a write waits
+   * FengSui settings → Device have a model to go by. Left out: the router names its model, and a write waits
    * until FengSui has read it.
    */
   unnamedModel?: string;

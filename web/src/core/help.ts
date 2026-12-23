@@ -2,7 +2,7 @@
  * The console's term help: for each technical word on screen, a one-line explanation (shown on hover or
  * focus) and the place in the user guide that explains it properly (docs/guide/{zh,en}, published on the
  * documentation site). The words are in i18n/help.ts; the "?" marks themselves are drawn by ui/help.ts and can be
- * switched off in Settings → Appearance.
+ * switched off in FengSui settings → Appearance.
  */
 import { HELP_TEXT } from "../i18n/help.ts";
 import { type Locale, interpolate } from "./i18n.ts";

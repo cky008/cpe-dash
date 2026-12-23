@@ -84,7 +84,7 @@ function fixture(cpe: { fetchImpl: typeof fetch; password: string }) {
     rpc,
     tools,
     call,
-    /** Leave only these writes on: every other one is turned off for this model, as its owner would in Settings → Device. */
+    /** Leave only these writes on: every other one is turned off for this model, as its owner would in FengSui settings → Device. */
     only: (...features: WriteFeature[]) => core.scheduler.device.setDisabledWrites(WRITE_FEATURES.filter((feature) => !features.includes(feature)).map((feature) => ({ model: MODEL, feature }))),
     cleanup: async () => {
       await sms.stop();

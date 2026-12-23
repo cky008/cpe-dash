@@ -6,17 +6,17 @@ body:
   - type: markdown
     attributes:
       value: |
-        **H168-383**（4.4.0.1）已通过协议验证。[H165-383](https://github.com/cky008/cpe-dash/issues/71) 已验证 14 项功能，[MC8512](https://github.com/cky008/cpe-dash/issues/45) 已验证 4 项。其他可用的写操作默认开着，尚未实测的功能可以在「设置 → 设备」逐项关闭。只补充一项结果也有帮助，请注明固件和烽燧版本。
-        **H168-383** (4.4.0.1) has protocol verification. Reports confirm 14 features on the H165-383 ([#71](https://github.com/cky008/cpe-dash/issues/71)) and 4 on the MC8512 ([#45](https://github.com/cky008/cpe-dash/issues/45)). Available writes are on by default and can be turned off one at a time under Settings → Device. Even one new result helps. Please include the firmware and FengSui version.
+        **H168-383**（4.4.0.1）已通过协议验证。[H165-383](https://github.com/cky008/cpe-dash/issues/71) 已验证 14 项功能，[MC8512](https://github.com/cky008/cpe-dash/issues/45) 已验证 4 项。其他可用的写操作默认开着，尚未实测的功能可以在「烽燧设置 → 设备」逐项关闭。只补充一项结果也有帮助，请注明固件和烽燧版本。
+        **H168-383** (4.4.0.1) has protocol verification. Reports confirm 14 features on the H165-383 ([#71](https://github.com/cky008/cpe-dash/issues/71)) and 4 on the MC8512 ([#45](https://github.com/cky008/cpe-dash/issues/45)). Available writes are on by default and can be turned off one at a time under FengSui settings → Device. Even one new result helps. Please include the firmware and FengSui version.
 
-        **报告怎么来 / Where the report comes from**：控制台「设置 → 设备 → 生成设备报告」，检查后复制，或下载 JSON 文件。 / In the console: Settings → Device → Create device report; check it, then copy it or download the JSON file.
+        **报告怎么来 / Where the report comes from**：控制台「烽燧设置 → 设备 → 生成设备报告」，检查后复制，或下载 JSON 文件。 / In the console: FengSui settings → Device → Create device report; check it, then copy it or download the JSON file.
 
         **之后会怎样 / What happens next**：报告里的 `checks` 逐项列出每个功能在你的路由器上的结果（`works` 能用、`failed` 不能用、`untested` 还没试）。读取项读到了数据、写入项在写入记录里回读一致（没有可回读内容的写入，如搜网、USSD，路由器收下了也算）（`works`），维护者就把它登记进代码，「支持的设备」表里那一格会变成 ✓。 / The report's `checks` list each feature's result on your router (`works`, `failed`, `untested`). A read that had data or a write that read back as written (or, for a write with nothing to read back such as a network search or USSD, that the router took) (`works`) is recorded in the code by a maintainer, and its cell on the Supported devices page turns into ✓.
   - type: input
     id: model
     attributes:
       label: 型号 / Model
-      description: 「设置 → 设备」里的型号 / The model shown in Settings → Device
+      description: 「烽燧设置 → 设备」里的型号 / The model shown in FengSui settings → Device
       placeholder: B535-232
     validations:
       required: true
@@ -24,7 +24,7 @@ body:
     id: brand
     attributes:
       label: 路由器品牌 / Router brand
-      description: 「设置 → 路由器」里的品牌（自动识别出来的，或者你选的）/ The brand under Settings → Router (the one FengSui detected, or the one you chose)
+      description: 「烽燧设置 → 路由器」里的品牌（自动识别出来的，或者你选的）/ The brand under FengSui settings → Router (the one FengSui detected, or the one you chose)
       options:
         - 华为 HiLink / Huawei HiLink
         - 中兴 goform / ZTE goform
@@ -43,7 +43,7 @@ body:
     id: firmware
     attributes:
       label: 固件版本 / Firmware
-      description: 「设置 → 设备」里的固件 / The firmware shown in Settings → Device
+      description: 「烽燧设置 → 设备」里的固件 / The firmware shown in FengSui settings → Device
       placeholder: 11.0.1.2(H7SP2C00)
     validations:
       required: true

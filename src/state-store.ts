@@ -85,7 +85,7 @@ export interface PersistedRuntimeState {
    */
   selfHealLinkWatches: SelfHealLinkWatchState[];
   /**
-   * The pause of the connection its owner asked for (Settings → Router), with its end: a restart
+   * The pause of the connection its owner asked for (FengSui settings → Router), with its end: a restart
    * carries on with it to that same end, neither sooner nor longer (`null`: not paused).
    */
   connectionPause: ConnectionPauseRecord | null;

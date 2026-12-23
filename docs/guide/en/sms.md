@@ -22,7 +22,7 @@ FengSui reads the router's SMS count every 5 seconds, syncs only when there are 
 
 ## Forward new messages to phones
 
-Open **Messages → SMS forwarding**. On a phone, tap the paper plane at the top of the inbox. You can also go to **Settings → General → SMS forwarding**. Forwarding starts off.
+Open **Messages → SMS forwarding**. On a phone, tap the paper plane at the top of the inbox. You can also go to **FengSui settings → General → SMS forwarding**. Forwarding starts off.
 
 1. Enter a phone number and choose **Add number**. Check the full number including the country code. Add up to five this way. Changing your default country code later leaves these numbers as you saved them.
 2. Choose **Turn on forwarding** and confirm. Numbers you add while forwarding is on will also receive new messages. FengSui keeps the list in encrypted local settings. Tap the eye to check it.
@@ -44,9 +44,9 @@ Open **SMS forwarding** or tap refresh to check the time and result of the last 
 
 Click "New message", select a country, enter a phone number or contact name, and compose your message. Before sending, the console shows how many SMS your carrier bills it as and how many more characters fit before the next one (one SMS holds 160 GSM-7 characters, or 70 once it has a Chinese character or emoji); each message can have up to 4 segments, and you can send to up to 5 recipients at once. A number outside your SIM's own country is marked as an international SMS, which your carrier may charge extra for. Closing the window with a message typed in it asks first.
 
-**Shortcuts**: In the SMS centre, press <kbd>N</kbd> for a new message and <kbd>/</kbd> to search. If voice input or a screen reader sets them off by accident, turn off one-key shortcuts under Settings → Appearance.
+**Shortcuts**: In the SMS centre, press <kbd>N</kbd> for a new message and <kbd>/</kbd> to search. If voice input or a screen reader sets them off by accident, turn off one-key shortcuts under FengSui settings → Appearance.
 
-**Country code**: Local numbers without a leading `+` are completed using the default country. The default country is derived from the country of the router's SIM card (for example, an Irish SIM card maps to `+353`), or can be fixed under Settings → General → SMS (`DEFAULT_COUNTRY_CODE` in `.env`). If FengSui does not yet know the country, it requires you to enter a full international number or select a country manually; it never guesses.
+**Country code**: Local numbers without a leading `+` are completed using the default country. The default country is derived from the country of the router's SIM card (for example, an Irish SIM card maps to `+353`), or can be fixed under FengSui settings → General → SMS (`DEFAULT_COUNTRY_CODE` in `.env`). If FengSui does not yet know the country, it requires you to enter a full international number or select a country manually; it never guesses.
 
 **"Submitted to the router, status unconfirmed"**: When the router accepts the message but does not report the delivery status within the expected window, this amber status is displayed. The message was likely sent already; **do not resend**.
 
@@ -55,7 +55,7 @@ Click "New message", select a country, enter a phone number or contact name, and
 
 ## Mark as read and delete
 
-You can mark messages as read or delete them in a conversation. Turn on "Mark new SMS as read after sync" in Settings → General (`SMS_AUTO_MARK_READ=true` in `.env`) to mark new messages as read on the router. This setting works independently of forwarding and notifications.
+You can mark messages as read or delete them in a conversation. Turn on "Mark new SMS as read after sync" in FengSui settings → General (`SMS_AUTO_MARK_READ=true` in `.env`) to mark new messages as read on the router. This setting works independently of forwarding and notifications.
 
 <a id="trash"></a>
 
@@ -65,7 +65,7 @@ Deleting a message removes it from the router at once (the router's SMS storage 
 
 - **Restore**: the message goes back to its conversation. The router's copy is already gone, so a restored message is kept only in FengSui and is marked "Kept only in FengSui".
 - **Delete for good**: one message, or all of them with "Delete all for good". This cannot be undone.
-- **Expiry**: what stays longer than the set number of days is deleted for good automatically. Change the days under Settings → General → SMS (`SMS_TRASH_RETENTION_DAYS` in `.env`, `0` to `365`); `0` keeps nothing, so a delete is final at once. A shorter time clears what is already older at once, so the console asks first.
+- **Expiry**: what stays longer than the set number of days is deleted for good automatically. Change the days under FengSui settings → General → SMS (`SMS_TRASH_RETENTION_DAYS` in `.env`, `0` to `365`); `0` keeps nothing, so a delete is final at once. A shorter time clears what is already older at once, so the console asks first.
 
 Messages deleted from Telegram, with a token or by an AI agent go to Recently deleted too. Only a signed-in web console can delete for good or empty it, never a token or an agent, so a mistaken delete, or one that a message's text talked an agent into, can always be undone.
 
@@ -96,7 +96,7 @@ SMS was tested on the Huawei H168-383 and on the [Huawei H165-383](https://githu
 
 The interface notes of Pinsu and NRadio have no SMS interface, so the SMS page stays empty on those two brands.
 
-Sending, marking as read and deleting on these routers are [experimental writes](other-routers.md#safeguards): available by default, sent once, and read back afterwards; to stop them, turn off "Send and manage SMS" under Settings → Device. The console and Telegram show only the buttons this router can act on: a router that cannot send has no New message or reply box, one that cannot delete has no delete button, and one that deletes whole conversations has a "Delete conversation" button at the top of each conversation. Conversations, verification codes, Recently deleted, contacts, Telegram, webhooks and the limits on what an AI agent may send are the same on every brand; the storage alerts come only where the router reports its capacity.
+Sending, marking as read and deleting on these routers are [experimental writes](other-routers.md#safeguards): available by default, sent once, and read back afterwards; to stop them, turn off "Send and manage SMS" under FengSui settings → Device. The console and Telegram show only the buttons this router can act on: a router that cannot send has no New message or reply box, one that cannot delete has no delete button, and one that deletes whole conversations has a "Delete conversation" button at the top of each conversation. Conversations, verification codes, Recently deleted, contacts, Telegram, webhooks and the limits on what an AI agent may send are the same on every brand; the storage alerts come only where the router reports its capacity.
 
 ## Where SMS messages are stored
 

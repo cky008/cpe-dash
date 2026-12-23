@@ -132,7 +132,7 @@ describe("The Claude Desktop extension: its manifest", () => {
     assert.match(address, /Plain http:\/\/ is accepted only for LAN, private and Tailscale addresses/);
     assert.match(address, /经 HTTPS 反向代理访问时填它的 https:\/\/ 地址/);
     assert.match(address, /明文 http:\/\/ 只接受局域网、私网和 Tailscale 的地址/);
-    assert.match(String(config["api_token"]?.["description"]), /Settings → Tokens & AI/);
+    assert.match(String(config["api_token"]?.["description"]), /FengSui settings → Tokens & AI/);
   });
 
   it("asks for the Node that package.json's engines asks for, and names the icons", () => {

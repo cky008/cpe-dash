@@ -216,7 +216,7 @@ async function startWorld(scenario: Scenario): Promise<DemoDaemon> {
   const grafana = demo.stack.settings.createToken({ name: "Grafana", permissions: [], lifetimeDays: null });
   demo.stack.settings.createToken({ name: "Claude Code", permissions: ["sms-read"], lifetimeDays: 90 });
   demo.stack.settings.resolveBearer(grafana.token);
-  // Another model's Settings → Device lists its experimental writes once it is identified
+  // Another model's FengSui settings → Device lists its experimental writes once it is identified
   const unverified = scenario === "unverified" || scenario === "zte";
   if (unverified) await demo.stack.monitor.identifyDevice();
   if (scenario !== "breaker") {

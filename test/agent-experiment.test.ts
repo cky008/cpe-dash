@@ -19,7 +19,7 @@ import { mockConnection } from "./helpers/connection.ts";
 /**
  * AI agents testing a model nobody verified: `get_device_report` for everyone, and
  * `set_experimental_write` (turning one of the default-on writes off, or back on) only while the
- * owner allows it (Settings → Device), under the console's own rules. Mocks and placeholders only,
+ * owner allows it (FengSui settings → Device), under the console's own rules. Mocks and placeholders only,
  * no network.
  */
 

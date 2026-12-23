@@ -532,8 +532,8 @@ export class FengSuiMcpServer {
       // A token that may change nothing keeps the old answer; another one is told what it lacks
       const changesNothing = [...grant].every((permission) => permission === "sms-read");
       return isMutating(toolName) && changesNothing
-        ? wrapErr("READ_ONLY_TOKEN", "This Bearer token is read-only; mutating tools need a token allowed to make the change (set in the console under Settings → Tokens)")
-        : wrapErr("TOKEN_NOT_PERMITTED", `This token may not use ${toolName}: it needs the "${needed}" permission (set in the console under Settings → Tokens)`, { permission: needed });
+        ? wrapErr("READ_ONLY_TOKEN", "This Bearer token is read-only; mutating tools need a token allowed to make the change (set in the console under FengSui settings → Tokens)")
+        : wrapErr("TOKEN_NOT_PERMITTED", `This token may not use ${toolName}: it needs the "${needed}" permission (set in the console under FengSui settings → Tokens)`, { permission: needed });
     }
     if (provider && isMutating(toolName) && !this.allowMutations) {
       return wrapErr(

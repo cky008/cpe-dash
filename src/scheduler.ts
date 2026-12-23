@@ -29,7 +29,7 @@ export type SchedulerMode =
   | "circuit_tripped"
   | "cpe_unreachable"
   | "standby_peer"
-  /** Its owner paused the connection (Settings → Router): no session, no request, until the pause ends. */
+  /** Its owner paused the connection (FengSui settings → Router): no session, no request, until the pause ends. */
   | "paused";
 
 export interface AvoidanceBroadcastPayload {
@@ -162,7 +162,7 @@ export class DeviceReadOnlyError extends Error {
 
 /**
  * A write FengSui implements for this router, refused because its owner turned it off for the model
- * under Settings → Device (`409 DEVICE_WRITE_DISABLED`). Nothing reached the router.
+ * under FengSui settings → Device (`409 DEVICE_WRITE_DISABLED`). Nothing reached the router.
  */
 export class DeviceWriteDisabledError extends DeviceReadOnlyError {
   constructor(model: string, feature: DeviceFeature | null) {
@@ -200,7 +200,7 @@ export class DeviceNotIdentifiedError extends Error {
 }
 
 /**
- * The connection is paused (Settings → Router): until the pause ends FengSui opens no session and
+ * The connection is paused (FengSui settings → Router): until the pause ends FengSui opens no session and
  * sends the router nothing, so a write is refused before any session and a login-free request is
  * not sent either (`409 ROUTER_PAUSED`). Reads are skipped without an error.
  */
@@ -257,7 +257,7 @@ export class CircuitBreakerOpenError extends CpeApiError {
         ? "circuit breaker open: the router has locked logins; once the lock has expired, POST /api/session/reset-breaker"
         : code === "115002"
           ? "circuit breaker open: the router wants its admin password changed on its own web page first; then save the new password in the console"
-          : "circuit breaker open: no further login attempts until the router password is corrected in the console (Settings → Router tests it once and, if it logs in, saves it and clears the breaker)",
+          : "circuit breaker open: no further login attempts until the router password is corrected in the console (FengSui settings → Router tests it once and, if it logs in, saves it and clears the breaker)",
       { remainCount: circuitBreaker.remainCount ?? null, waitTime: circuitBreaker.waitTime ?? null }
     );
     this.name = "CircuitBreakerOpenError";
@@ -337,7 +337,7 @@ export type ConnectionTestResult =
         | "human_logged_in"
         | "unreachable"
         | "standby"
-        /** The connection is paused (Settings → Router): a test would talk to the router, so none ran. */
+        /** The connection is paused (FengSui settings → Router): a test would talk to the router, so none ran. */
         | "paused"
         | "router_error"
         /** Brand detection: the router answered none of the families' login-free requests (no password went out). */
@@ -401,11 +401,11 @@ const PRIORITY_WEIGHT: Readonly<Record<SchedulerPriority, number>> = {
 };
 
 export interface MutexSessionSchedulerOptions {
-  /** Where and how to reach the router (Settings → Router); an empty password: not set up yet. */
+  /** Where and how to reach the router (FengSui settings → Router); an empty password: not set up yet. */
   connection: ConnectionOptions;
   stateStore: EncryptedStateStore;
   /**
-   * The router's family (Settings → Router; default `huawei`): which brand's session client and
+   * The router's family (FengSui settings → Router; default `huawei`): which brand's session client and
    * session object the connection is built with (`src/drivers/connection.ts`), so no request of one
    * brand's interface reaches a router of another.
    */
@@ -1032,7 +1032,7 @@ export class MutexSessionScheduler extends EventEmitter {
     const changed = hashCredentialsFingerprint(username, newPassword) !== live.getPasswordFingerprint();
     if (!changed && !familyChanged && latched.tripped && latched.code !== "108007") {
       throw new CpeControlValidationError(
-        "Circuit breaker latched on a wrong password: save the correct router password in the console (Settings → Router) instead, which clears it"
+        "Circuit breaker latched on a wrong password: save the correct router password in the console (FengSui settings → Router) instead, which clears it"
       );
     }
     if (familyChanged) {

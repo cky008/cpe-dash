@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 import type { SignInSettingsResponse } from "../src/api-contract.ts";
 import { DemoSignIn } from "../web/src/demo/sign-in.ts";
 
-/** Settings → Sign-in in the live demo: sample accounts, and switches that work in the page. */
+/** FengSui settings → Sign-in in the live demo: sample accounts, and switches that work in the page. */
 describe("live demo: the sign-in settings stand-in", () => {
   const base = "/api/console/sign-in";
   const state = (demo: DemoSignIn): SignInSettingsResponse => demo.handle("GET", base, {})?.body as SignInSettingsResponse;

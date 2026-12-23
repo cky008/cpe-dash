@@ -454,8 +454,8 @@ describe("experimental switch: the console's switch", () => {
       const locked = await fx.send("POST", "/api/control/band-lock", { cookie: fx.cookie }, { lteBands: [1], confirm: true });
       const lockedBody = (await locked.json()) as ApiErrorEnvelope;
       assert.deepEqual([locked.status, lockedBody.errorCode, lockedBody.model, lockedBody.feature], [409, "DEVICE_WRITE_DISABLED", "B535-232", "bandLock"]);
-      assert.match(lockedBody.message, /turned off for this router \(B535-232\) under Settings → Device/);
-      assert.match(lockedBody.messageZh ?? "", /已经在「设置 → 设备」关闭/);
+      assert.match(lockedBody.message, /turned off for this router \(B535-232\) under FengSui settings → Device/);
+      assert.match(lockedBody.messageZh ?? "", /已经在「烽燧设置 → 设备」关闭/);
       const cell = await fx.send("POST", "/api/control/cell-lock", { cookie: fx.cookie }, { rat: "LTE", band: 1, arfcn: 300, pci: 211, confirm: true });
       assert.deepEqual([cell.status, ((await cell.json()) as ApiErrorEnvelope).errorCode], [409, "DEVICE_UNVERIFIED_READ_ONLY"]);
       assert.equal(fx.cpe.stats.logins, logins, "neither opened a session");

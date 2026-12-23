@@ -57,7 +57,7 @@ Cell locking fixes the router to a specific base station sector. A cell is ident
 
 You have three recovery options, from fastest to slowest:
 
-1. **Automatic rollback** is off by default for ordinary locks. Choose 3 to 1,440 minutes in **Settings → General → Self-healing** or set `LOCK_ROLLBACK_AFTER_MIN` in `.env`. For example, with 10 minutes selected, FengSui tries to clear all locks if the WAN is still down after 10 minutes. It does not restore the settings from before the lock. The dashboard shows the deadline and **Unlock now**. A successful rollback raises a `LOCK_ROLLED_BACK` alert.
+1. **Automatic rollback** is off by default for ordinary locks. Choose 3 to 1,440 minutes in **FengSui settings → General → Self-healing** or set `LOCK_ROLLBACK_AFTER_MIN` in `.env`. For example, with 10 minutes selected, FengSui tries to clear all locks if the WAN is still down after 10 minutes. It does not restore the settings from before the lock. The dashboard shows the deadline and **Unlock now**. A successful rollback raises a `LOCK_ROLLED_BACK` alert.
 2. **Click "Unlock" in the console**: FengSui accesses the router over your local network and does not depend on the Internet, so you can still unlock even when the Internet connection is down.
 3. **Log into the router's own web page** (usually `http://192.168.8.1`) to restore all bands, or restart the router.
 
@@ -79,7 +79,7 @@ On OpenWrt, a serving cell without a QModem data status counts as missing WAN in
 
 - At most once every 30 seconds, FengSui sends HTTPS `HEAD` requests to Cloudflare (`1.1.1.1`), Apple (`captive.apple.com`) and Google (`www.google.com`). Each round lasts at most 5 seconds. Any reply ends the round and defers rollback. Two minutes online ends the watch and keeps the lock.
 - Rollback requires both the deadline and three consecutive rounds with no reply from any target. A restart preserves the deadline but collects fresh evidence. The actual change may be later than the countdown. If the router reports recovery inside the session, the failure count starts over. Mobile data being off, a different lock or an expired check before the first write stops that rollback. FengSui leaves a replacement lock in place when the router reports the change. A different serving band alone does not establish a change. Turning off experimental band writes blocks automatic restoration of the previous band selection even if cell locking stays on.
-- No device names, identifiers, router credentials or request body are sent. Redirects are never followed. Each service can see the public source IP. The check uses the host’s network path. A second uplink or VPN can mask an outage, and a firewall blocking all targets can look like one. To opt out, use **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. A console choice takes precedence.
+- No device names, identifiers, router credentials or request body are sent. Redirects are never followed. Each service can see the public source IP. The check uses the host’s network path. A second uplink or VPN can mask an outage, and a firewall blocking all targets can look like one. To opt out, use **FengSui settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. A console choice takes precedence.
 - With this check off, be ready to unlock manually if the router has no WAN status. Automatic redial and restoration of SIM slot, network mode, operator and APN settings still require a WAN reading from the router.
 
 FengSui ties pending changes to the router address, brand, model and, when available, a local digest of the modem identifier. A replacement router ends the watch. If an identifier goes missing, FengSui waits for a new reading. Two routers at the same address with the same model cannot be distinguished if neither supplies a unique identifier.
@@ -90,7 +90,7 @@ Switching off mobile data or enabling airplane mode in FengSui ends pending repa
 
 ## Automatic WAN reconnection
 
-For disconnections unrelated to locking (such as operator network issues), FengSui can reconnect automatically. Enter the minutes down under Settings → General → Self-healing (or set `WAN_AUTO_RECONNECT_AFTER_MIN` in `.env`), such as `3`. FengSui reconnects once after the WAN has been disconnected for 3 minutes, then retries at intervals of 10, 30, and 60 minutes, up to 4 times within 24 hours. FengSui **never** restarts the router automatically.
+For disconnections unrelated to locking (such as operator network issues), FengSui can reconnect automatically. Enter the minutes down under FengSui settings → General → Self-healing (or set `WAN_AUTO_RECONNECT_AFTER_MIN` in `.env`), such as `3`. FengSui reconnects once after the WAN has been disconnected for 3 minutes, then retries at intervals of 10, 30, and 60 minutes, up to 4 times within 24 hours. FengSui **never** restarts the router automatically.
 
 If the router reports a connection when nothing gets through, you can separately set `WAN_PROBE_URL` to an address such as `https://connectivitycheck.gstatic.com/generate_204`. FengSui sends one `HEAD` request per minute. After 3 consecutive failures self-healing treats the WAN as down. This continuous check is off by default and independent of the lock check.
 

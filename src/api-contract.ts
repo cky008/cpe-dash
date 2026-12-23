@@ -206,7 +206,7 @@ export type ApiErrorCode =
   | "DEVICE_UNVERIFIED_READ_ONLY" // 409: FengSui has no implementation of this write for the router's model, or the router did not show what the write needs (nothing was sent)
   | "DEVICE_WRITE_DISABLED"       // 409: a write FengSui implements for this router, which its owner turned off for the model (nothing was sent; v1.9.0)
   | "DEVICE_NOT_IDENTIFIED"       // 409: the write's own session could not read the router's model, or the router is not identified far enough for this write yet; nothing was written
-  | "ROUTER_PAUSED"               // 409: the connection to the router is paused (Settings → Router); nothing was sent (`pause` says until when)
+  | "ROUTER_PAUSED"               // 409: the connection to the router is paused (FengSui settings → Router); nothing was sent (`pause` says until when)
   | "CONNECTION_CHANGED"          // 409: another brand's router connection took over while the write waited in the queue; nothing was sent to either router
   | "EXPERIMENTAL_UNAVAILABLE"    // 409: a write that has no switch on this router: not implemented for it, not on it, or verified on a verified model (see `state`)
   | "AGENT_TEST_PLAN_CHANGED"     // 409: refresh the settings and permissions before confirming again
@@ -432,7 +432,7 @@ export interface PairingCodeResponse {
   command: string;
 }
 
-/** A Telegram chat that gets the bot's notifications and may use its commands (Settings → Telegram). */
+/** A Telegram chat that gets the bot's notifications and may use its commands (FengSui settings → Telegram). */
 export interface TelegramChatRecord {
   chatId: string;
   /** Telegram gives private chats positive IDs and groups negative ones. */

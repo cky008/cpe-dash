@@ -193,7 +193,7 @@ docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
 
 `docker-compose.yml` itself only pulls the published image and has no `build`; `docker-compose.build.yml`, in the source tree, adds `build: .` and names the local build `cpe-dash:local`, so it is never mixed up with the published `ghcr.io/cky008/cpe-dash`. Pass both `-f` files to every later `docker compose` command.
 
-To have Settings → Device and `GET /api/health` name the commit you run, build first and then start, in place of the last command. Without this argument everything works, and the commit shows as "unknown".
+To have FengSui settings → Device and `GET /api/health` name the commit you run, build first and then start, in place of the last command. Without this argument everything works, and the commit shows as "unknown".
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.build.yml build --build-arg BUILD_COMMIT="$(git rev-parse HEAD)"

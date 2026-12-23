@@ -11,9 +11,9 @@ For AI agents, use [MCP](agents.md) instead: it adds switches, confirmations and
 
 ## Get a token
 
-Create a token in the console under Settings → Tokens & AI. It is shown once, so copy it right away and choose "I have copied it" (closing the settings before that asks first). You can give it a lifetime (1 to 365 days, or none) and revoke it at any time (see [Security and privacy](security.md)).
+Create a token in the console under FengSui settings → Tokens & AI. It is shown once, so copy it right away and choose "I have copied it" (closing the settings before that asks first). You can give it a lifetime (1 to 365 days, or none) and revoke it at any time (see [Security and privacy](security.md)).
 
-Every token can read the router's data and have FengSui refresh it now. Anything else needs a permission, ticked when you create the token or later with "Permissions" on an existing one under Settings → Tokens & AI:
+Every token can read the router's data and have FengSui refresh it now. Anything else needs a permission, ticked when you create the token or later with "Permissions" on an existing one under FengSui settings → Tokens & AI:
 
 | Permission | Allows |
 | :--- | :--- |
@@ -87,12 +87,12 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 | 409 | `PEER_DAEMON_ACTIVE` | FengSui on another machine manages this router; this one stands by |
 | 409 | `CPE_NOT_CONFIGURED` | No router connection yet: finish the setup in the console |
 | 409 | `DEVICE_UNVERIFIED_READ_ONLY` | FengSui does not implement this write on this router; nothing was sent |
-| 409 | `DEVICE_WRITE_DISABLED` | This write is turned off under Settings → Device; nothing was sent |
+| 409 | `DEVICE_WRITE_DISABLED` | This write is turned off under FengSui settings → Device; nothing was sent |
 | 409 | `DEVICE_NOT_IDENTIFIED` | The router is not identified yet (its model, or what this write depends on); nothing was written |
-| 409 | `ROUTER_PAUSED` | The connection to the router is paused (Settings → Router); nothing was sent. `pause.untilIso` is when it resumes by itself |
+| 409 | `ROUTER_PAUSED` | The connection to the router is paused (FengSui settings → Router); nothing was sent. `pause.untilIso` is when it resumes by itself |
 | 409 | `CONNECTION_CHANGED` | The router connection was pointed at another router (another address or another brand) while this write was waiting; nothing was sent |
 | 421 | `MISDIRECTED_HOST` | The host name you used is not allowed; add it to `ALLOWED_HOSTS` |
-| 423 | `CIRCUIT_BREAKER_OPEN` | The router password is wrong or its account is locked, so FengSui stopped signing in; fix it under Settings → Router |
+| 423 | `CIRCUIT_BREAKER_OPEN` | The router password is wrong or its account is locked, so FengSui stopped signing in; fix it under FengSui settings → Router |
 | 429 | `RATE_LIMITED` | Too many failed sign-ins; try again after `retryAfterSec` seconds |
 | 429 | `SMS_RATE_LIMITED` | A token's SMS beyond the agents' hourly budget (shared with MCP `send_sms`); nothing was sent |
 | 429 | `SSE_LIMIT_REACHED` | Too many live event connections |
@@ -164,7 +164,7 @@ Before editing either MAC list or an internet time rule, call `POST /api/access-
 | `POST` | `/api/control/data-limit` | Change the router | The router's own data limit: `enabled`, `bytes`, `alertPercent` (the share at which it warns) | `{"enabled":false,"confirm":true}` |
 | `POST` | `/api/control/traffic-reset` | Change the router | Clear the traffic counters the router itself keeps | `{"confirm":true}` |
 | `POST` | `/api/control/ussd` | Change the router | USSD: send a code (`code`); `action` `reply` answers the operator's question, `cancel` ends the session. The answer is text the operator wrote | `{"code":"*100#","confirm":true}` |
-| `POST` | `/api/session/reset-breaker` | Change the router | Reset a breaker the router's account lock (108007) tripped, and reload `.env`; for a wrong password, correct it under Settings → Router | `{"confirm":true}` |
+| `POST` | `/api/session/reset-breaker` | Change the router | Reset a breaker the router's account lock (108007) tripped, and reload `.env`; for a wrong password, correct it under FengSui settings → Router | `{"confirm":true}` |
 | `POST` | `/api/session/pause` | Change the router | Pause the connection to the router for `minutes` (1–120): FengSui does not sign in or send it anything until then, and resumes by itself; refused while a change is being made or is still watched | `{"minutes":30,"confirm":true}` |
 | `POST` | `/api/session/resume` | Change the router | End the pause and take the router up again | `{"confirm":true}` |
 | `POST` | `/api/control/port-forwarding` | Change the router | Replace all port forwards. Check reserved ports in portForward and confirm which LAN services to expose. Enabled rows take effect once saved. Limiting the source does not disable a rule. | `{"revision":"<portForward.revision>","rules":[{"name":"Lab","enabled":false,"protocol":"tcp","wanPorts":"9443","lan":"192.0.2.21","lanPorts":"443","remote":"198.51.100.10"}],"confirm":true}` |
@@ -217,7 +217,7 @@ Before editing either MAC list or an internet time rule, call `POST /api/access-
 | `GET` | `/metrics` | Any token | Prometheus metrics (when turned on, see [Prometheus metrics](#metrics)) |
 <!-- api-routes:end -->
 
-The endpoints that change the router follow the console's rules: on every model, a write that FengSui does not implement, or that the router lacks the interface for, answers `409 DEVICE_UNVERIFIED_READ_ONLY`, and one you turned off under Settings → Device answers `409 DEVICE_WRITE_DISABLED`; neither sends the router anything. While the model is unread, or FengSui has not yet seen what the write needs, it answers `409 DEVICE_NOT_IDENTIFIED` and writes nothing: try again in a moment (see [Other models and brands](other-routers.md#writes)).
+The endpoints that change the router follow the console's rules: on every model, a write that FengSui does not implement, or that the router lacks the interface for, answers `409 DEVICE_UNVERIFIED_READ_ONLY`, and one you turned off under FengSui settings → Device answers `409 DEVICE_WRITE_DISABLED`; neither sends the router anything. While the model is unread, or FengSui has not yet seen what the write needs, it answers `409 DEVICE_NOT_IDENTIFIED` and writes nothing: try again in a moment (see [Other models and brands](other-routers.md#writes)).
 
 <a id="events"></a>
 
@@ -263,7 +263,7 @@ Each message has an `event:` (the name) and a `data:` line of JSON. Every 15 sec
 
 ## Prometheus metrics
 
-Turn them on in the console under Settings → Security (or set `METRICS_ENABLED=true` in `.env`), and `GET /metrics` answers in the [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/) text format: the signal (RSRP, RSRQ, SINR), carriers and bandwidth, rates, traffic, the WAN state, SMS counts, what the router reports of itself (battery charge and charging, whether the SIM card waits for its PIN, airplane mode, roaming, its CPU and memory, each kind of temperature sensor), sessions and the queue, and FengSui's own memory, CPU and event-loop delay. The metrics carry no device identifiers. While they are off, `/metrics` answers `404`.
+Turn them on in the console under FengSui settings → Security (or set `METRICS_ENABLED=true` in `.env`), and `GET /metrics` answers in the [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/) text format: the signal (RSRP, RSRQ, SINR), carriers and bandwidth, rates, traffic, the WAN state, SMS counts, what the router reports of itself (battery charge and charging, whether the SIM card waits for its PIN, airplane mode, roaming, its CPU and memory, each kind of temperature sensor), sessions and the queue, and FengSui's own memory, CPU and event-loop delay. The metrics carry no device identifiers. While they are off, `/metrics` answers `404`.
 
 Any token can read the metrics; no permission is needed. A Prometheus scrape configuration:
 

@@ -39,7 +39,7 @@ describe("term help in the console", () => {
     assert.equal(DOCS_SITE, "https://fengsui.iocky.com/", "the documentation site's own domain (AGENTS.md lists it as the one allowed)");
   });
 
-  it("shows the marks unless the browser turned them off in Settings → Appearance", () => {
+  it("shows the marks unless the browser turned them off in FengSui settings → Appearance", () => {
     assert.equal(DEFAULT_PREFERENCES.showHelp, true);
     assert.equal(DEFAULT_PREFERENCES.dimStale, false);
     assert.equal(loadPreferences(memoryStorage()).dimStale, false, "the cards stay as they are unless the owner asks for grey ones");

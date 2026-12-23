@@ -196,7 +196,7 @@ export class CoreMcpTools implements McpToolProvider {
       if (!experimental?.allowed()) {
         throw new McpToolError(
           "EXPERIMENTAL_NOT_ALLOWED",
-          'The owner has not let AI agents test this router: ask them to turn on "Let AI agents test this router" in Settings → Device'
+          'The owner has not let AI agents test this router: ask them to turn on "Let AI agents test this router" in FengSui settings → Device'
         );
       }
       if (!this.core.scheduler.device.hasExperimentalWrites) {
@@ -223,7 +223,7 @@ export class CoreMcpTools implements McpToolProvider {
   async #probe(args: Record<string, unknown>): Promise<Record<string, unknown>> {
     const experimental = this.#experimental;
     if (!experimental?.allowed()) {
-      throw new McpToolError("EXPERIMENTAL_NOT_ALLOWED", 'The owner has not let AI agents test this router: ask them to turn on "Let AI agents test this router" in Settings → Device');
+      throw new McpToolError("EXPERIMENTAL_NOT_ALLOWED", 'The owner has not let AI agents test this router: ask them to turn on "Let AI agents test this router" in FengSui settings → Device');
     }
     const paths = readDiscoveryPaths(args["paths"]);
     const now = experimental.now ?? Date.now;

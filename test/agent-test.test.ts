@@ -41,7 +41,7 @@ import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { mockConnection } from "./helpers/connection.ts";
 
 /**
- * The AI agent test at one click (Settings → Device): what starting it sets (the agent switches and
+ * The AI agent test at one click (FengSui settings → Device): what starting it sets (the agent switches and
  * the token's permissions, those of SMS too unless the owner leaves it out; never a write's own
  * switch), how ending it puts back exactly that, and when the owner is reminded that it is still on.
  * Mocks and placeholders only.
@@ -522,7 +522,7 @@ describe("the agent test at one click", () => {
       assert.equal(reminder?.severity, "warning");
       assert.equal(
         reminder?.messageEn,
-        `What the AI agent test turned on is still on (${MODEL}): Let AI agents test this router; Let agents change the router; agents' SMS access: read and write; agents may send SMS to any number; the token “Claude”: change the router, send and delete SMS. When the test is done, choose “End test” under Settings → Device and FengSui puts back the settings from before it. Once you have seen this in the console's alerts, or chosen “Got it” in Telegram, it is not repeated`
+        `What the AI agent test turned on is still on (${MODEL}): Let AI agents test this router; Let agents change the router; agents' SMS access: read and write; agents may send SMS to any number; the token “Claude”: change the router, send and delete SMS. When the test is done, choose “End test” under FengSui settings → Device and FengSui puts back the settings from before it. Once you have seen this in the console's alerts, or chosen “Got it” in Telegram, it is not repeated`
       );
       assert.match(reminder?.messageZh ?? "", /^AI 智能体测试打开的设置还开着（B535-232）：允许 AI 智能体测试这台路由器；允许智能体改动路由器；智能体的短信权限：读写；智能体发短信：任何号码；令牌「Claude」：改动路由器、发短信、删短信。/);
       const shown = fx.service.status().current;

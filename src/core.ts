@@ -75,7 +75,7 @@ export async function stopFengSuiCore(core: FengSuiCore): Promise<void> {
 
 /**
  * The desensitized device report (structure only: endpoints, codes, read-backs, never a value from the
- * router), as Settings → Device and the agents' `get_device_report` hand it out to be shared.
+ * router), as FengSui settings → Device and the agents' `get_device_report` hand it out to be shared.
  */
 export function deviceReportOf(core: FengSuiCore): DeviceReport {
   return sanitizeDeviceReport(

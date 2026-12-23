@@ -970,7 +970,7 @@ export function deviceReportChecks(
 export type DeviceReportWrite = Omit<WriteResultRecord, "id">;
 
 export interface DeviceReportAccess {
-  /** The brand the router connected as (Settings → Router): with `identity.model`, what a `VERIFIED_FEATURES` entry names. */
+  /** The brand the router connected as (FengSui settings → Router): with `identity.model`, what a `VERIFIED_FEATURES` entry names. */
   family?: RouterFamily;
   writes: WriteAccess;
   reads: Record<ReadSection, ReadCapability>;

@@ -51,17 +51,17 @@ HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine 
 
 ## Console password and tokens
 
-- **Console password**: Created during initial setup and updated under "Settings → Sign-in". Only its scrypt hash is stored.
-- **Tokens**: Generated under "Settings → Tokens & AI". Every token can read the router's data; what else it may do is up to you: read SMS and codes, change the router, manage devices' internet access, send SMS and edit contacts, changeable at any time. You can set an expiration (1 to 365 days or never expire). Tokens are displayed only once and can be revoked at any time. No token can modify console settings.
+- **Console password**: Created during initial setup and updated under "FengSui settings → Sign-in". Only its scrypt hash is stored.
+- **Tokens**: Generated under "FengSui settings → Tokens & AI". Every token can read the router's data; what else it may do is up to you: read SMS and codes, change the router, manage devices' internet access, send SMS and edit contacts, changeable at any time. You can set an expiration (1 to 365 days or never expire). Tokens are displayed only once and can be revoked at any time. No token can modify console settings.
 - **Agents, dashboards, or scripts**: Tick only the permissions they really need; for one that only reads data, tick none.
-- **Forgot password?**: Run `docker exec cpe-dash node dist/cli.js reset-login` on your NAS to obtain a reset code valid for 15 minutes, or, if you turned it on under "Settings → Security" (it is off by default), send `/reset` in a direct message with your paired Telegram bot. Then click "Forgot password?" on the login page.
+- **Forgot password?**: Run `docker exec cpe-dash node dist/cli.js reset-login` on your NAS to obtain a reset code valid for 15 minutes, or, if you turned it on under "FengSui settings → Security" (it is off by default), send `/reset` in a direct message with your paired Telegram bot. Then click "Forgot password?" on the login page.
 
 ## Signing in without the password
 
-The console has one owner, you, and no user accounts. Besides the password you can link outside accounts to the console under "Settings → Sign-in": as many as you like, from either source, each signing in as you. Remove any you don't recognize or no longer need in the same place; whoever is signed in with it is signed out at once.
+The console has one owner, you, and no user accounts. Besides the password you can link outside accounts to the console under "FengSui settings → Sign-in": as many as you like, from either source, each signing in as you. Remove any you don't recognize or no longer need in the same place; whoever is signed in with it is signed out at once.
 
 - **GitHub account**: Press "Create and link at one click". FengSui creates a sign-in app for you at GitHub: press Create GitHub App there, then authorize, and your account is linked, with no Client ID or secret to copy. To use an OAuth app of your own, open "Set up by hand" below it: the page gives the callback URL and a registration link with everything filled in; enter the app's Client ID and client secret, then press "Link a GitHub account". FengSui asks GitHub for no permissions: it reads the account's ID and username and drops the access token. The callback URL follows the address you open the console at; change it at GitHub if that address changes.
-- **Cloudflare Access**: Only for a hostname whose traffic passes through Cloudflare (proxied, or a Tunnel; a Self-hosted application in Access). Create that application for the console's hostname in Cloudflare Zero Trust, then open the console through that hostname. "Settings → Sign-in" recognizes the team domain and AUD tag by itself: one click turns it on and links the identity you are signed in with, nothing to type. From then on, opening the console through Access signs you in. FengSui verifies Cloudflare's signature every time and never reads unsigned request headers. A hostname that is DNS only, or points to a private network or Tailscale, does not pass through Cloudflare, so this does not apply: create a SaaS application in Access, choose OIDC, and follow the next item.
+- **Cloudflare Access**: Only for a hostname whose traffic passes through Cloudflare (proxied, or a Tunnel; a Self-hosted application in Access). Create that application for the console's hostname in Cloudflare Zero Trust, then open the console through that hostname. "FengSui settings → Sign-in" recognizes the team domain and AUD tag by itself: one click turns it on and links the identity you are signed in with, nothing to type. From then on, opening the console through Access signs you in. FengSui verifies Cloudflare's signature every time and never reads unsigned request headers. A hostname that is DNS only, or points to a private network or Tailscale, does not pass through Cloudflare, so this does not apply: create a SaaS application in Access, choose OIDC, and follow the next item.
 - **Another sign-in service (OpenID Connect)**: Any service that speaks OpenID Connect works, such as Google, Microsoft, Authentik, Keycloak, GitLab or Cloudflare Access (a SaaS application), in three steps:
   1. Register an application at the service, paste the callback URL the page gives into its Redirect URL (also called Callback URL), and save.
   2. Enter the Issuer, Client ID and Client secret the service gives you, and a name (shown on the sign-in button).
@@ -90,11 +90,11 @@ All files reside in `data/`, encrypted with `DATA_ENCRYPTION_KEY` (AES-256-GCM) 
 | `telegram.json` | Paired Telegram chats |
 | `audit.json` | Recent 500 audit records |
 
-The **audit log** ("Settings → Audit") records every router change, console login, and setting modification: who (web, which token, MCP, Telegram, self-healing), when, what was done, and the outcome.
+The **audit log** ("FengSui settings → Audit") records every router change, console login, and setting modification: who (web, which token, MCP, Telegram, self-healing), when, what was done, and the outcome.
 
 FengSui sends no usage data to the developers. Notifications go only to the Telegram bot or webhooks you configure.
 
-The [lock check](locking.md#lock-check) is on by default. During a rollback watch, if a fresh router reading lacks WAN status or indicates an outage, the host sends HTTPS `HEAD` requests to Cloudflare, Apple and Google. These services can see the public source IP. Requests have no body, device identifiers, names or router credentials. FengSui does not follow redirects. To opt out, turn the check off in **Settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. The console setting takes precedence. A separately configured `WAN_PROBE_URL` operates independently.
+The [lock check](locking.md#lock-check) is on by default. During a rollback watch, if a fresh router reading lacks WAN status or indicates an outage, the host sends HTTPS `HEAD` requests to Cloudflare, Apple and Google. These services can see the public source IP. Requests have no body, device identifiers, names or router credentials. FengSui does not follow redirects. To opt out, turn the check off in **FengSui settings → General → Self-healing** or set `LOCK_WAN_CHECK=false`. The console setting takes precedence. A separately configured `WAN_PROBE_URL` operates independently.
 
 ## Privacy mode
 

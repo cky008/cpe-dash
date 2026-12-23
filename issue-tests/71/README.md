@@ -14,9 +14,9 @@ On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester
 
 ## Start offline · 先离线比较
 
-After an upgrade, reload any open console page and reconnect your AI assistant, or it will not see the new tools. After an upgrade or restart, wait a minute or two until no write under **Settings → Device** says "not identified yet". Create a device report there immediately before each item. Keep the original settings locally. Ask separately for permission to change and restore. Verify the effect on the test device. After checking restoration, export another report from the same router and firmware. Keep dates and time zones intact. Newest file goes first. Stop on an unclear result. Never repeat a write automatically.
+After an upgrade, reload any open console page and reconnect your AI assistant, or it will not see the new tools. After an upgrade or restart, wait a minute or two until no write under **FengSui settings → Device** says "not identified yet". Create a device report there immediately before each item. Keep the original settings locally. Ask separately for permission to change and restore. Verify the effect on the test device. After checking restoration, export another report from the same router and firmware. Keep dates and time zones intact. Newest file goes first. Stop on an unclear result. Never repeat a write automatically.
 
-升级后先刷新开着的控制台页面，再让 AI 助手重新连接烽燧，否则看不到新工具。升级或重启后先等一两分钟，等「设置 → 设备」里没有「还没识别到」的写入。每项开始前从那里导出 before.json。在本地保留原设置，变更和恢复分别确认，在测试设备上核实效果。恢复核对后立即从同一台路由器、同一固件导出 after.json。保留日期和时区，新的放前面。结果不明时停下核实，不自动重试。
+升级后先刷新开着的控制台页面，再让 AI 助手重新连接烽燧，否则看不到新工具。升级或重启后先等一两分钟，等「烽燧设置 → 设备」里没有「还没识别到」的写入。每项开始前从那里导出 before.json。在本地保留原设置，变更和恢复分别确认，在测试设备上核实效果。恢复核对后立即从同一台路由器、同一固件导出 after.json。保留日期和时区，新的放前面。结果不明时停下核实，不自动重试。
 
 | Task / 操作 | Python | Node |
 | --- | --- | --- |

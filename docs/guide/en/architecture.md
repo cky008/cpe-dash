@@ -14,7 +14,7 @@ FengSui is built in layers. The upper ones do the same work whichever brand of r
 | Layer | What it does |
 | :--- | :--- |
 | Entrances | Where you deal with FengSui: the web console, the REST API, MCP for AI agents, the Telegram bot, and self-healing (off by default). |
-| Shared rules | Checks every entrance goes through: whether the input is right (a band number, a PCI in range); whether this router can make this write and whether you turned it off in Settings → Device (the write gate); an entry in the audit log. |
+| Shared rules | Checks every entrance goes through: whether the input is right (a band number, a PCI in range); whether this router can make this write and whether you turned it off in FengSui settings → Device (the write gate); an entry in the audit log. |
 | Services | The features themselves, for every brand: reading signal and traffic on a schedule, keeping the history, band and cell locks and the other controls, syncing and sending SMS, cellular settings, alerts. |
 | Backend | Turns each read or write into one fixed action (read the signal, lock a cell, send an SMS…), queues it, and records whether this router has it and whether a write read back as written. |
 | Scheduler | The one queue. Requests from every entrance wait here, writes ahead of reads; while you are signed in to the router's page FengSui steps aside; on a wrong password it stops. |
@@ -29,7 +29,7 @@ A router lets only one administrator sign in at a time. FengSui uses it briefly 
 ![One session: ask whether someone is there, log in once, read or write, log out](../../diagrams/en/session.svg)
 
 - **Ask first.** Before logging in, FengSui asks the router whether someone is signed in (no password needed for that). If you are on the router's page, FengSui steps aside and comes back later. It does the same when the router answers the login with "someone else is signed in".
-- **One password try.** When the router says the password is wrong, FengSui stops and does not try again until you correct it in Settings → Router. Many routers lock their login after three wrong passwords, so FengSui never tries even one more.
+- **One password try.** When the router says the password is wrong, FengSui stops and does not try again until you correct it in FengSui settings → Router. Many routers lock their login after three wrong passwords, so FengSui never tries even one more.
 - **Log out every time.** When the work is done, fails or times out, or the daemon stops, FengSui logs out and frees the administrator's slot. A session lasts 90 seconds at most, usually under one.
 
 With the brand left to automatic detection, FengSui first tells the brand from requests that need no login, and sends the password only after that.

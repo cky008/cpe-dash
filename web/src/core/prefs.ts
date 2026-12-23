@@ -99,15 +99,15 @@ export interface Preferences {
   /** Browser-local caps for the usage rings, in bytes (`null` = use the router's limit / none). */
   dailyCapBytes: number | null;
   monthlyCapBytes: number | null;
-  /** The "?" marks after technical terms (Settings → Appearance). */
+  /** The "?" marks after technical terms (FengSui settings → Appearance). */
   showHelp: boolean;
   /** The global eye is temporary. Start unmasked only after an explicit preference. */
   maskOnOpen: boolean;
-  /** The SMS centre's one-key shortcuts, N and / (Settings → Appearance); off for voice input (WCAG 2.1.4). */
+  /** The SMS centre's one-key shortcuts, N and / (FengSui settings → Appearance); off for voice input (WCAG 2.1.4). */
   singleKeyShortcuts: boolean;
-  /** Grey the cards out while their readings are not being updated (Settings → Appearance); off unless turned on. */
+  /** Grey the cards out while their readings are not being updated (FengSui settings → Appearance); off unless turned on. */
   dimStale: boolean;
-  /** The slow moving background of a seasonal theme (Settings → Appearance), whatever the festival. */
+  /** The slow moving background of a seasonal theme (FengSui settings → Appearance), whatever the festival. */
   festiveMotion: boolean;
 }
 

@@ -23,10 +23,10 @@ The console works in Chrome and Edge 111, Firefox 128, and Safari 16.4 (iOS and 
 - **Operator & SIM**: operator name, SIM status, and access mode (4G, 5G NSA, 5G SA), and, where the router reports them, the SIM slot, the PIN, roaming and airplane mode; see [Operator and SIM card](#sim) below.
 - **Device**: model, firmware, and masked IMEI, IMSI, phone number and the SIM card's ICCID. Click the eye icon to reveal the values when needed; they stay masked by default for safe screenshots.
 - **Network addresses**: IPv4, IPv6, and DNS addresses assigned by the operator network, also masked by default.
-- **Router admin page status**: "free" means everything is normal; "Admin page in use · paused" means someone signed in to the router's own web page and FengSui waits for them to sign out; "Wrong router password · stopped" means you need to correct the password under Settings → Router.
+- **Router admin page status**: "free" means everything is normal; "Admin page in use · paused" means someone signed in to the router's own web page and FengSui waits for them to sign out; "Wrong router password · stopped" means you need to correct the password under FengSui settings → Router.
 - **Alert bell**: recent alerts.
 
-Hover over any term with a <kbd>?</kbd> to see a short explanation, or click it for detailed notes. If you do not need them, turn them off under Settings → Appearance.
+Hover over any term with a <kbd>?</kbd> to see a short explanation, or click it for detailed notes. If you do not need them, turn them off under FengSui settings → Appearance.
 
 <a id="sim"></a>
 
@@ -101,7 +101,7 @@ Where the router reports them, it also shows:
 
 ## Historical charts
 
-Compare throughput and signal over 1, 6, 12 or 24 hours, or choose `7d`, `30d`, `1y` or a custom range. Drag the brush at the bottom to zoom in. When the selected period has router temperature readings, **Temperature** plots the average and maximum for each interval. Saving history settings refreshes the chart in connected consoles, including custom ranges. By default, FengSui keeps 5-second samples for 3 hours, minute summaries for 7 days, hourly summaries for 13 months and daily summaries for 5 years. Adjust the periods under [Settings → History](configuration.md).
+Compare throughput and signal over 1, 6, 12 or 24 hours, or choose `7d`, `30d`, `1y` or a custom range. Drag the brush at the bottom to zoom in. When the selected period has router temperature readings, **Temperature** plots the average and maximum for each interval. Saving history settings refreshes the chart in connected consoles, including custom ranges. By default, FengSui keeps 5-second samples for 3 hours, minute summaries for 7 days, hourly summaries for 13 months and daily summaries for 5 years. Adjust the periods under [FengSui settings → History](configuration.md).
 
 Open **Data analysis** below **Carrier aggregation** to explore usage, signal, devices and activity. January defaults to last year. Other months default to this year. Select a year to open its annual cards or **Save a copy** to keep the details. Outlined dates on the calendar have a curve but no usage. **Open the history chart** shows that part of the curve. In December and January, a **Year in review** link appears in the header on wide screens and on the right of the analysis card on smaller screens.
 
@@ -113,7 +113,7 @@ See device names, connection types, IP addresses, link speeds and DHCP leases. A
 
 Switch between Chinese and English and choose a theme in the top right corner. FengSui includes 14 themes (7 light and 7 dark). When following the system appearance, you can pick separate themes for day and night, or create a custom theme using three colors; the editor warns when the text or the primary colour would be hard to read, or when the light or dark mode does not match the background, and offers the matching mode. Preferences are saved only in your browser.
 
-From 24 December to 1 January the console puts on its Christmas themes: **Holly** if yours is dark, **Snow Letter** if it is light. Your own theme and accent are kept. Choose the button to switch back in **Settings → Appearance** and they stay for the rest of the season. If your own theme is already a Christmas theme, it stays, unless that year brings a new design. While a Christmas theme is on, you can turn off the falling snow there too. Easter eggs are hidden in the console: find one to keep both themes all year, and find them all to add **Fireside** and **Gingerbread**.
+From 24 December to 1 January the console puts on its Christmas themes: **Holly** if yours is dark, **Snow Letter** if it is light. Your own theme and accent are kept. Choose the button to switch back in **FengSui settings → Appearance** and they stay for the rest of the season. If your own theme is already a Christmas theme, it stays, unless that year brings a new design. While a Christmas theme is on, you can turn off the falling snow there too. Easter eggs are hidden in the console: find one to keep both themes all year, and find them all to add **Fireside** and **Gingerbread**.
 
 ## Add to your home screen
 

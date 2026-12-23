@@ -641,7 +641,7 @@ export class FengSuiHttpServer {
       return;
     }
 
-    // A token reads the router's data and runs read sessions; anything else needs its permission (Settings → Tokens)
+    // A token reads the router's data and runs read sessions; anything else needs its permission (FengSui settings → Tokens)
     const needed = identity ? permissionForRoute(method, pathname) : null;
     if (identity && needed !== null && !tokenMay(identity.permissions, needed)) {
       const changesNothing = identity.permissions.every((permission) => permission === "sms-read");
@@ -653,7 +653,7 @@ export class FengSuiHttpServer {
           : ({
               ok: false,
               errorCode: "TOKEN_NOT_PERMITTED",
-              message: `This token may not do this: it needs the "${needed}" permission (change it in the console under Settings → Tokens)`,
+              message: `This token may not do this: it needs the "${needed}" permission (change it in the console under FengSui settings → Tokens)`,
               permission: needed,
             } satisfies ApiErrorEnvelope)
       );
@@ -851,7 +851,7 @@ export class FengSuiHttpServer {
 
     // Streamable HTTP `/mcp` strictly requires Bearer API_TOKEN authentication
     const mcpMessages = {
-      unauthorized: "Missing or invalid Bearer token for /mcp (tokens are created in the console under Settings → Tokens)",
+      unauthorized: "Missing or invalid Bearer token for /mcp (tokens are created in the console under FengSui settings → Tokens)",
       rateLimited: () => "Too many authentication failures",
     };
     if (req.headers.authorization === undefined) {

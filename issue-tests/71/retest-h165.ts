@@ -1,7 +1,7 @@
 /**
  * H165-383 retest for issue #71. Download this single file; Node 22.12+ needs no dependencies.
  * node --experimental-strip-types retest-h165.ts after.json [before.json] [--live http://localhost:18384]
- * The files are exports from Settings → Device → Create device report. A report also shows which of the writes added after
+ * The files are exports from FengSui settings → Device → Create device report. A report also shows which of the writes added after
  * v1.11.5 this router offers, including LAN controls, and how its lock-freq names locked bands (the shape only, never the bands).
  * --live reads cached telemetry, network mode and 5G mode, SMS status and USSD availability
  * from FengSui using FENGSUI_TEST_TOKEN (a read-only API token). No writes and no router login.

@@ -20,7 +20,7 @@ import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 /**
- * Pausing the connection (Settings → Router): for a time its owner chooses, FengSui opens no session
+ * Pausing the connection (FengSui settings → Router): for a time its owner chooses, FengSui opens no session
  * on the router and sends it nothing, so they can use the router's own page on a router that keeps
  * one admin session. Reads are skipped, writes are refused before any session, and the pause ends by
  * itself. Strict mock router only.

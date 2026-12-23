@@ -123,7 +123,7 @@ export interface FengSuiApiOptions {
   notificationHub?: NotificationHub | null;
   /** What WAN self-healing will do next, for `GET /api/session/status` (default: off). */
   selfHealStatus?: (() => SelfHealStatus) | null;
-  /** The AI agent test at one click (Settings → Device). */
+  /** The AI agent test at one click (FengSui settings → Device). */
   agentTest?: AgentTestService | null;
   /** METRICS_ENABLED from `.env`, used while the console has not set its own choice. */
   metricsFromEnv?: boolean;
@@ -137,7 +137,7 @@ export interface FengSuiApiOptions {
   unlinkTelegram?: (() => number) | null;
   /** Unlink the Telegram chats a revoked token linked with /auth (`null` without a bot). */
   unlinkTelegramToken?: ((tokenId: string) => number) | null;
-  /** Every Telegram chat the bot reaches, for Settings → Telegram (`null` without a bot). */
+  /** Every Telegram chat the bot reaches, for FengSui settings → Telegram (`null` without a bot). */
   telegramChats?: (() => TelegramChatRecord[]) | null;
   /** Unlink one Telegram chat linked with /auth (`null` without a bot). */
   unlinkTelegramChat?: ((chatId: string) => boolean) | null;

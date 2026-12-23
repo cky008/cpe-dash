@@ -113,7 +113,7 @@ async function daemon(cpe: ReturnType<typeof h165>, dir: string) {
       assert.equal(res.status, 200, text);
       return (JSON.parse(text) as { settings: { revision: string } }).settings.revision;
     },
-    /** What Settings → Device saves, on disk. */
+    /** What FengSui settings → Device saves, on disk. */
     exportReport: async (): Promise<{ file: string; report: DeviceReport }> => {
       // Whole milliseconds: the export and a write next to it never share one
       await new Promise((resolve) => setTimeout(resolve, 5));

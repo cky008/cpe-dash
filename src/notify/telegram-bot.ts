@@ -165,24 +165,24 @@ export function truncateTelegramHtml(html: string, max: number): string {
 const TEXT = {
   "zh-CN": {
     topic_gone:
-      "<b>原话题已不存在</b>\n\n我发帖的论坛话题已被删除或关闭，之后改在这里（通用话题）发送。要换到别的话题：在控制台「设置 → Telegram」解绑本群，再在那个话题里发送新的群组配对码。",
-    unauthorized: "<b>烽燧 · 会话未授权</b>\n\nChat ID：<code>{chatId}</code>\n在控制台「设置 → Telegram」生成绑定码，然后发送 <code>/auth 绑定码</code>（也可以用完整权限的访问令牌）。",
+      "<b>原话题已不存在</b>\n\n我发帖的论坛话题已被删除或关闭，之后改在这里（通用话题）发送。要换到别的话题：在控制台「烽燧设置 → Telegram」解绑本群，再在那个话题里发送新的群组配对码。",
+    unauthorized: "<b>烽燧 · 会话未授权</b>\n\nChat ID：<code>{chatId}</code>\n在控制台「烽燧设置 → Telegram」生成绑定码，然后发送 <code>/auth 绑定码</code>（也可以用完整权限的访问令牌）。",
     auth_usage: "用法：<code>/auth 绑定码</code>",
     auth_private_only:
-      "<b>这不是群组绑定码</b>\n\n私聊绑定码与访问令牌不能在群组中使用，私聊绑定码发到群里即作废。要在这个群组接收推送，请在控制台「设置 → Telegram」生成群组绑定码。若消息里是访问令牌且仍可见，请立即删除，并在控制台撤销该令牌。",
+      "<b>这不是群组绑定码</b>\n\n私聊绑定码与访问令牌不能在群组中使用，私聊绑定码发到群里即作废。要在这个群组接收推送，请在控制台「烽燧设置 → Telegram」生成群组绑定码。若消息里是访问令牌且仍可见，请立即删除，并在控制台撤销该令牌。",
     auth_group_only:
-      "<b>这是群组绑定码</b>\n\n群组绑定码只能在群组里使用，不能绑定私聊。请在要绑定的群里发送这条命令；要绑定私聊，请在控制台「设置 → Telegram」生成私聊绑定码。",
+      "<b>这是群组绑定码</b>\n\n群组绑定码只能在群组里使用，不能绑定私聊。请在要绑定的群里发送这条命令；要绑定私聊，请在控制台「烽燧设置 → Telegram」生成私聊绑定码。",
     auth_group_ok:
       "<b>群组绑定成功</b>\n\n新短信、验证码与告警会推送到这里，群里所有成员都能看到。只有你本人可以在群里操作（发短信、标记已读、删除、静音等）。",
     auth_group_sender: "<b>无法确认是谁发送的 /auth</b>\n\n请以本人身份（不要匿名）在群组里发送：只有绑定群组的人可以在群里操作。",
     group_owner_only: "只有能在这个群里操作的人可以点",
     group_push_only:
-      "<b>烽燧 · 这个群只接收通知</b>\n\n.env 的 TELEGRAM_CHAT_IDS 列了这个群，但没写谁能在群里操作。要让自己操作，在那里写成 <code>{chatId}:你的用户 ID</code>，或者在控制台「设置 → Telegram」用群组绑定码绑定这个群。",
+      "<b>烽燧 · 这个群只接收通知</b>\n\n.env 的 TELEGRAM_CHAT_IDS 列了这个群，但没写谁能在群里操作。要让自己操作，在那里写成 <code>{chatId}:你的用户 ID</code>，或者在控制台「烽燧设置 → Telegram」用群组绑定码绑定这个群。",
     auth_ok: "<b>绑定成功</b>\n\n令牌消息已自动撤回。新短信与告警会推送到这里。",
     auth_already: "<b>当前会话已授权</b>",
     auth_bad: "<b>绑定码或令牌不正确</b>：绑定码 10 分钟内有效，只能用一次。",
     reset_code:
-      "🔑 <b>控制台密码重置码</b>：<code>{code}</code>\n\n15 分钟内有效，只能使用一次。在控制台登录页点「忘记密码」，输入重置码并设置新密码。\n如果不是你本人操作，请忽略这条消息，并在控制台「设置 → 安全」关闭 Telegram 重置。",
+      "🔑 <b>控制台密码重置码</b>：<code>{code}</code>\n\n15 分钟内有效，只能使用一次。在控制台登录页点「忘记密码」，输入重置码并设置新密码。\n如果不是你本人操作，请忽略这条消息，并在控制台「烽燧设置 → 安全」关闭 Telegram 重置。",
     reset_disabled: "Telegram 重置密码已在控制台关闭。",
     reset_private_only: "<b>请在与机器人的私聊中使用 /reset</b>",
     reset_limited: "<b>请稍后再试</b>：每小时最多申请 3 次重置码。",
@@ -202,7 +202,7 @@ const TEXT = {
     deleted_for_good: "已彻底删除",
     btn_cancel: "取消",
     btn_agent_test_ack: "👌 知道了，不再提醒",
-    agent_test_acked: "好的，这次测试不再提醒。要恢复测试前的设置，在控制台「设置 → 设备」点「结束测试」",
+    agent_test_acked: "好的，这次测试不再提醒。要恢复测试前的设置，在控制台「烽燧设置 → 设备」点「结束测试」",
     agent_test_nothing: "没有要确认的测试提醒",
     btn_new: "发短信",
     btn_back_to_draft: "返回草稿",
@@ -289,7 +289,7 @@ const TEXT = {
     unknown_command: "未知命令 <code>/{command}</code>，发送 /help 查看用法。",
     sms_disabled: "短信功能未启用（SMS_ENABLED=false）。",
     read_only:
-      "🔒 <b>烽燧不能在这台路由器上改动短信</b>\n\n烽燧在 {model} 上没有可用的短信写入接口，或者你已在控制台「设置 → 设备」关闭短信写入。所以不能在这里发短信、标为已读或删除，请在路由器自己的网页上操作；「设置 → 设备」里能看到它是哪一种，也可以报告它的兼容情况。",
+      "🔒 <b>烽燧不能在这台路由器上改动短信</b>\n\n烽燧在 {model} 上没有可用的短信写入接口，或者你已在控制台「烽燧设置 → 设备」关闭短信写入。所以不能在这里发短信、标为已读或删除，请在路由器自己的网页上操作；「烽燧设置 → 设备」里能看到它是哪一种，也可以报告它的兼容情况。",
     read_only_short: "🔒 烽燧不能在这台路由器（{model}）上改动短信",
     status_no_data: "暂无遥测数据（服务刚启动或正在让位）。",
     status_mode_idle: "空闲",
@@ -298,7 +298,7 @@ const TEXT = {
     status_mode_circuit_tripped: "熔断锁定",
     status_mode_cpe_unreachable: "CPE 不可达",
     status_mode_standby_peer: "待机（另一台主机上的守护进程正在管理 CPE）",
-    status_mode_paused: "已暂停连接路由器（到时间自动恢复，也可以在控制台「设置 → 路由器」恢复）",
+    status_mode_paused: "已暂停连接路由器（到时间自动恢复，也可以在控制台「烽燧设置 → 路由器」恢复）",
     status_line_sms: "💬 短信：未读 {unread} · 存储 {used}% · 会话 {threads}",
     status_line_session: "🛡 会话：{mode}",
     cmd_new: "发短信",
@@ -317,7 +317,7 @@ const TEXT = {
     reason_unavailable: "烽燧在这台路由器（{model}）上做不了这项。",
     reason_unidentified: "烽燧还没识别完这台路由器（{model}），暂时不能改。什么都没有发给路由器，过一会儿再试。",
     sms_unidentified: "🔒 烽燧还没识别完这台路由器（{model}），暂时不能改动短信。过一会儿再试。",
-    reason_disabled: "你在控制台「设置 → 设备」里关掉了这项。",
+    reason_disabled: "你在控制台「烽燧设置 → 设备」里关掉了这项。",
     cell_working: "⏳ 正在发给路由器…",
     cell_expired: "这张卡片已经过期，请重新发送指令。",
     del_expired: "这个确认已经过期或用过了，请再点一次「删除」。",
@@ -364,24 +364,24 @@ const TEXT = {
   },
   en: {
     topic_gone:
-      "<b>The topic is gone</b>\n\nThe forum topic I posted to was deleted or closed, so I post here (General) from now on. To move me to another topic, unlink this group in Settings → Telegram and send a new group pairing code in that topic.",
-    unauthorized: "<b>FengSui · chat not authorized</b>\n\nChat ID: <code>{chatId}</code>\nCreate a pairing code in the console (Settings → Telegram), then send <code>/auth CODE</code> (a full-access token works too).",
+      "<b>The topic is gone</b>\n\nThe forum topic I posted to was deleted or closed, so I post here (General) from now on. To move me to another topic, unlink this group in FengSui settings → Telegram and send a new group pairing code in that topic.",
+    unauthorized: "<b>FengSui · chat not authorized</b>\n\nChat ID: <code>{chatId}</code>\nCreate a pairing code in the console (FengSui settings → Telegram), then send <code>/auth CODE</code> (a full-access token works too).",
     auth_usage: "Usage: <code>/auth PAIRING_CODE</code>",
     auth_private_only:
-      "<b>Not a group pairing code</b>\n\nPrivate pairing codes and access tokens do not work in groups; a private code sent to a group is now void. To get notifications in this group, create a group pairing code in the console (Settings → Telegram). If your message held an access token and is still visible, delete it now and revoke that token in the console.",
+      "<b>Not a group pairing code</b>\n\nPrivate pairing codes and access tokens do not work in groups; a private code sent to a group is now void. To get notifications in this group, create a group pairing code in the console (FengSui settings → Telegram). If your message held an access token and is still visible, delete it now and revoke that token in the console.",
     auth_group_only:
-      "<b>This is a group pairing code</b>\n\nA group pairing code links a group only, not a private chat. Send the command in the group you want to link; to link this chat, create a private pairing code in the console (Settings → Telegram).",
+      "<b>This is a group pairing code</b>\n\nA group pairing code links a group only, not a private chat. Send the command in the group you want to link; to link this chat, create a private pairing code in the console (FengSui settings → Telegram).",
     auth_group_ok:
       "<b>Group linked</b>\n\nNew SMS, codes and alerts are posted here, where every member can read them. Only you can act on them in this group (send, mark read, delete, mute and so on).",
     auth_group_sender: "<b>Cannot tell who sent /auth</b>\n\nSend it as yourself, not anonymously: only the person who links a group can act in it.",
     group_owner_only: "Only someone allowed to act in this group can do that",
     group_push_only:
-      "<b>FengSui · this group only receives notifications</b>\n\nTELEGRAM_CHAT_IDS in .env lists this group but no one who may act in it. To act here yourself, list it there as <code>{chatId}:YOUR_USER_ID</code>, or link the group with a group pairing code from the console (Settings → Telegram).",
+      "<b>FengSui · this group only receives notifications</b>\n\nTELEGRAM_CHAT_IDS in .env lists this group but no one who may act in it. To act here yourself, list it there as <code>{chatId}:YOUR_USER_ID</code>, or link the group with a group pairing code from the console (FengSui settings → Telegram).",
     auth_ok: "<b>Linked</b>\n\nYour token message was deleted. New SMS and alerts will be delivered here.",
     auth_already: "<b>This chat is already authorized</b>",
     auth_bad: "<b>Wrong code or token</b>: a pairing code works once, within 10 minutes.",
     reset_code:
-      "🔑 <b>Console password reset code</b>: <code>{code}</code>\n\nValid for 15 minutes, once. On the console's sign-in page choose “Forgot password”, enter the code and set a new password.\nIf this was not you, ignore it and turn Telegram reset off in the console (Settings → Security).",
+      "🔑 <b>Console password reset code</b>: <code>{code}</code>\n\nValid for 15 minutes, once. On the console's sign-in page choose “Forgot password”, enter the code and set a new password.\nIf this was not you, ignore it and turn Telegram reset off in the console (FengSui settings → Security).",
     reset_disabled: "Password reset through Telegram is turned off in the console.",
     reset_private_only: "<b>Use /reset in a private chat with the bot</b>",
     reset_limited: "<b>Try again later</b>: at most 3 reset codes an hour.",
@@ -401,7 +401,7 @@ const TEXT = {
     deleted_for_good: "Deleted for good",
     btn_cancel: "Cancel",
     btn_agent_test_ack: "👌 Got it, no more reminders",
-    agent_test_acked: "OK, no more reminders for this test. To put back the settings from before it, choose “End test” under Settings → Device in the console",
+    agent_test_acked: "OK, no more reminders for this test. To put back the settings from before it, choose “End test” under FengSui settings → Device in the console",
     agent_test_nothing: "No test reminder is waiting for an answer",
     btn_new: "New SMS",
     btn_back_to_draft: "Back to draft",
@@ -488,7 +488,7 @@ const TEXT = {
     unknown_command: "Unknown command <code>/{command}</code>; send /help.",
     sms_disabled: "SMS is disabled (SMS_ENABLED=false).",
     read_only:
-      "🔒 <b>FengSui cannot change SMS on this router</b>\n\nSMS writes are unavailable for the {model} or turned off under Settings → Device. So sending, marking read and deleting are not available here; use the router's own web page. Settings → Device shows which of the two it is and can report how the router works.",
+      "🔒 <b>FengSui cannot change SMS on this router</b>\n\nSMS writes are unavailable for the {model} or turned off under FengSui settings → Device. So sending, marking read and deleting are not available here; use the router's own web page. FengSui settings → Device shows which of the two it is and can report how the router works.",
     read_only_short: "🔒 FengSui cannot change SMS on this router ({model})",
     status_no_data: "No telemetry yet (just started or yielding).",
     status_mode_idle: "idle",
@@ -497,7 +497,7 @@ const TEXT = {
     status_mode_circuit_tripped: "breaker tripped",
     status_mode_cpe_unreachable: "CPE unreachable",
     status_mode_standby_peer: "Standby (a daemon on another host drives the CPE)",
-    status_mode_paused: "The connection to the router is paused (it resumes by itself; or resume it in the console under Settings → Router)",
+    status_mode_paused: "The connection to the router is paused (it resumes by itself; or resume it in the console under FengSui settings → Router)",
     status_line_sms: "💬 SMS: unread {unread} · storage {used}% · threads {threads}",
     status_line_session: "🛡 Session: {mode}",
     cmd_new: "Write an SMS",
@@ -516,7 +516,7 @@ const TEXT = {
     reason_unavailable: "FengSui cannot do this on this router ({model}).",
     reason_unidentified: "FengSui has not finished identifying this router ({model}), so it cannot change this yet. Nothing was sent to the router. Try again in a moment.",
     sms_unidentified: "🔒 FengSui has not finished identifying this router ({model}), so it cannot change SMS yet. Try again in a moment.",
-    reason_disabled: "You turned this off under Settings → Device in the console.",
+    reason_disabled: "You turned this off under FengSui settings → Device in the console.",
     cell_working: "⏳ Sending it to the router…",
     cell_expired: "This card has expired; send the command again.",
     del_expired: "This confirmation has expired or was used; tap Delete again.",

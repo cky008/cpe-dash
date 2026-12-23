@@ -33,7 +33,7 @@ body:
     id: router
     attributes:
       label: 路由器型号与固件 / Router model and firmware
-      description: 「设置 → 设备」里显示的内容 / As shown in Settings → Device
+      description: 「烽燧设置 → 设备」里显示的内容 / As shown in FengSui settings → Device
       placeholder: H168-383, 4.4.0.1
   - type: textarea
     id: what

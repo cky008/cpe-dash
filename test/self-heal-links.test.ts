@@ -373,7 +373,7 @@ describe("self-heal: a changed setting that cut the WAN", () => {
       assert.deepEqual(fx.codes(), ["SETTING_ROLLBACK_FAILED"]);
       assert.match(fx.alerts[0]?.messageEn ?? "", /putting it back did not complete: router answered 500\. Change it back from the console on the LAN/);
       assert.deepEqual(fx.heal.linkWatches, []);
-      // Turned off under Settings → Device meanwhile, or the breaker latched: no retry would reach the router
+      // Turned off under FengSui settings → Device meanwhile, or the breaker latched: no retry would reach the router
       for (const refusal of [new DeviceReadOnlyError("MC888", "simSlot"), new CircuitBreakerOpenError({ tripped: true, code: "108006", reason: "wrong password", trippedAtIso: new Date(T0).toISOString() })]) {
         fx.change(20, SLOT);
         fx.plan.push(async () => Promise.reject(refusal));

@@ -16,7 +16,7 @@
 export const READ_SECTIONS = ["telemetry", "neighbors", "topology", "settings", "accessControl", "sms", "routerLog", "upnpMappings"] as const;
 export type ReadSection = (typeof READ_SECTIONS)[number];
 
-/** The columns of the Supported devices table, in its order, as the table and Settings → Device name them. */
+/** The columns of the Supported devices table, in its order, as the table and FengSui settings → Device name them. */
 const COLUMNS = [
   { id: "signal", zh: "信号与流量", en: "Signal & traffic" },
   { id: "neighbors", zh: "附近的基站", en: "Nearby cells" },

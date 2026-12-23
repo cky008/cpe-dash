@@ -609,7 +609,7 @@ describe("fiberhome Pro: the gate", () => {
       await assert.rejects(fx.core.controls.unlockAllLocks(), DeviceReadOnlyError);
       await assert.rejects(fx.core.controls.rebootRouter({ confirm: true }), DeviceReadOnlyError);
       assert.equal(router.mock.requests.length, requests);
-      // The row of Settings → Device follows the same form
+      // The row of FengSui settings → Device follows the same form
       assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: fx.core.scheduler.device.variant }).modules[4]?.mark, "");
       // The variant is kept with the stored identification: the next run starts from it
       fx.core.scheduler.device.forget();

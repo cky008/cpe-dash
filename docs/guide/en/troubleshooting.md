@@ -24,7 +24,7 @@ Setup codes remain valid for an hour. Restarting the container generates a new c
 
 ## Cannot connect to the router
 
-Under "Settings → Router", click "Test connection" to see the reason. Testing and saving each really log in to the router once with the password given, using up an attempt; when the router reports two or fewer left, the "Test connection" button turns to the warning colour.
+Under "FengSui settings → Router", click "Test connection" to see the reason. Testing and saving each really log in to the router once with the password given, using up an attempt; when the router reports two or fewer left, the "Test connection" button turns to the warning colour.
 
 | Message | What to do |
 | :--- | :--- |
@@ -43,7 +43,7 @@ Under "Settings → Router", click "Test connection" to see the reason. Testing 
 
 ## Header shows "Wrong router password · stopped"
 
-The router rejected the password, and FengSui stopped at once so the router does not lock its admin account (several wrong passwords in a row lock it; three on Huawei). Go to Settings → Router, enter the correct password and save: FengSui tests it first and carries on once the test succeeds.
+The router rejected the password, and FengSui stopped at once so the router does not lock its admin account (several wrong passwords in a row lock it; three on Huawei). Go to FengSui settings → Router, enter the correct password and save: FengSui tests it first and carries on once the test succeeds.
 
 <a id="yielding"></a>
 
@@ -57,14 +57,14 @@ Someone logged in to the router's own web page (this could be you on another dev
 
 Many of these routers allow one admin session at a time, and FengSui signs in every 5 seconds to read. On most routers FengSui steps aside once you are signed in (see above), but you have to get in between two of its sessions first. ZTE's zWRT routers (the G5, U60 and U50 series) go further: every login of FengSui signs you out.
 
-Pause the connection first: open **Settings → Router**, choose how long under **Pause the connection** (15 minutes to 2 hours) and press **Pause**. Until then FengSui does not sign in to the router or send it anything. The dashboard keeps the readings from before the pause, and anything that would change the router is refused with a message saying so; the switches and buttons in Router settings are turned off. FengSui takes the router up again by itself when the time is up; to end the pause sooner, press **Resume now** in the banner on the dashboard, in Router settings or under Settings → Router.
+Pause the connection first: open **FengSui settings → Router**, choose how long under **Pause the connection** (15 minutes to 2 hours) and press **Pause**. Until then FengSui does not sign in to the router or send it anything. The dashboard keeps the readings from before the pause, and anything that would change the router is refused with a message saying so; the switches and buttons in Router settings are turned off. FengSui takes the router up again by itself when the time is up; to end the pause sooner, press **Resume now** in the banner on the dashboard, in Router settings or under FengSui settings → Router.
 
-Right after a lock or a change of the network mode, the operator, the SIM slot or the access point, FengSui watches the connection for a few minutes so that it can put the change back if the internet stays down. The connection cannot be paused during that time; Settings → Router says until about when. It cannot be paused either in the moment FengSui is making a change on the router: try again once the change is done.
+Right after a lock or a change of the network mode, the operator, the SIM slot or the access point, FengSui watches the connection for a few minutes so that it can put the change back if the internet stays down. The connection cannot be paused during that time; FengSui settings → Router says until about when. It cannot be paused either in the moment FengSui is making a change on the router: try again once the change is done.
 
 ## Not receiving Telegram notifications
 
 1. Check whether logs show `telegram=on`. If not, `TELEGRAM_BOT_TOKEN` is incorrect.
-2. Is your chat listed under "Settings → Telegram"? If not, generate a new pairing code and message `/auth <pairing code>` to the bot.
+2. Is your chat listed under "FengSui settings → Telegram"? If not, generate a new pairing code and message `/auth <pairing code>` to the bot.
 3. Is the alert severity high enough? By default, FengSui only pushes `warning` and higher severity levels (`ALERT_NOTIFY_MIN_SEVERITY`).
 4. Notifications generated while offline are stored temporarily and sent after connectivity recovers.
 5. A single bot token can be used by only one application at a time. If another program uses it, both will encounter errors.
@@ -77,9 +77,9 @@ On every model, FengSui makes only the writes it implements for that router and 
 
 | Message or error code | Cause and what to do |
 | :--- | :--- |
-| "This write is turned off for this router", `DEVICE_WRITE_DISABLED` | The write was turned off. Turn it back on under Experimental writes in Settings → Device |
-| "FengSui cannot make this change on this router", `DEVICE_UNVERIFIED_READ_ONLY` | FengSui has no implementation of this write for the model yet, or the router lacks what the write needs (Settings → Device shows "not on this router"). Use the router's own web page instead, and consider [posting a device report](other-routers.md#report) |
-| "FengSui has not finished identifying this router", `DEVICE_NOT_IDENTIFIED` | FengSui has not read the model yet, or knows it but has not yet seen what this write needs. This is common right after installing, upgrading or changing the router. Nothing was written. Settings → Device says "not identified yet; it updates once identification finishes". Try again in a moment. If it stays that way, restart FengSui or test the connection under Settings → Router. Renaming devices waits until the device list has a device in it |
+| "This write is turned off for this router", `DEVICE_WRITE_DISABLED` | The write was turned off. Turn it back on under Experimental writes in FengSui settings → Device |
+| "FengSui cannot make this change on this router", `DEVICE_UNVERIFIED_READ_ONLY` | FengSui has no implementation of this write for the model yet, or the router lacks what the write needs (FengSui settings → Device shows "not on this router"). Use the router's own web page instead, and consider [posting a device report](other-routers.md#report) |
+| "FengSui has not finished identifying this router", `DEVICE_NOT_IDENTIFIED` | FengSui has not read the model yet, or knows it but has not yet seen what this write needs. This is common right after installing, upgrading or changing the router. Nothing was written. FengSui settings → Device says "not identified yet; it updates once identification finishes". Try again in a moment. If it stays that way, restart FengSui or test the connection under FengSui settings → Router. Renaming devices waits until the device list has a device in it |
 | The alert `WRITE_READBACK_MISMATCH` | The write was sent, but reading it back shows another value, so the router may not have applied it. Check on the router's own web page; if the write is unreliable, turn it off and post a report |
 
 If the router and FengSui start together after a power cut and something cannot be read for a moment, that does not turn a write off: on the same model and firmware, FengSui keeps what it identified last time.
@@ -88,7 +88,7 @@ See [Other models and brands](other-routers.md#writes).
 
 ## Sending SMS fails
 
-- **Error "No default country is known"**: FengSui does not know your country yet (the router did not report SIM card information). Enter the full number with `+`, select a country in the compose dialog, or fix the default country under Settings → General → SMS.
+- **Error "No default country is known"**: FengSui does not know your country yet (the router did not report SIM card information). Enter the full number with `+`, select a country in the compose dialog, or fix the default country under FengSui settings → General → SMS.
 - **Shows "Submitted to the router, status unconfirmed"**: The message was likely sent. Do not resend; check the thread shortly.
 - **Router rejects sending**: Check your SIM card balance and confirm that SMS service is active.
 

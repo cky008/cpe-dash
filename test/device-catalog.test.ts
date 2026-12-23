@@ -252,7 +252,7 @@ describe("the supported devices guide page", () => {
     const report: VerifiedFeature = { family: "pinsu", model: "Pinsu", softwareVersion: "1.0", feature: "bandLock", access: "write", issue: 50 };
     assert.equal(supportMark("pinsu", "Pinsu", "bandLock", [report]), "✓");
     assert.equal(supportMark("pinsu", "R200C", "bandLock", [report]), "?", "the named models stay as they were");
-    assert.equal(deviceSupportRow("pinsu", "Pinsu").model, "Pinsu", "Settings → Device finds the row");
+    assert.equal(deviceSupportRow("pinsu", "Pinsu").model, "Pinsu", "FengSui settings → Device finds the row");
   });
 
   it("says under each brand's table where a cell lock takes effect only later, for every brand whose facts say so", () => {

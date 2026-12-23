@@ -36,7 +36,7 @@ export function isProtocolVerified(feature: DeviceFeature): boolean {
  * verified write no longer counts as experimental there (its owner can still turn it off).
  */
 export interface VerifiedFeature {
-  /** The brand the router connected as (Settings → Router): the device report's `access.family`. */
+  /** The brand the router connected as (FengSui settings → Router): the device report's `access.family`. */
   family: RouterFamily;
   /** The model as the router reports it: the device report's `identity.model`. */
   model: string;

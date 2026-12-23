@@ -4,7 +4,7 @@ import { NETWORK_PRESETS, readOpenNetworks } from "../../../src/sign-in.ts";
 
 /**
  * The demo's stand-in for `/api/console/sign-in*` (the daemon answers these in its HTTP server, which the
- * demo does not run): Settings → Sign-in with a linked account to look at, where linking, removing and the
+ * demo does not run): FengSui settings → Sign-in with a linked account to look at, where linking, removing and the
  * switches work in the page. No GitHub and no Cloudflare is contacted: "linking" adds a sample account.
  * The daemon's rule that no change may lock the owner out is kept, so the demo shows it too.
  */

@@ -81,7 +81,7 @@ let announced = false;
 /** Called whenever a seasonal or bonus theme is put on. */
 export function startSeason(ctx: AppContext): void {
   const theme = root.dataset["theme"];
-  // The switch in Settings → Appearance, where a decoration can read it
+  // The switch in FengSui settings → Appearance, where a decoration can read it
   root.dataset["festiveMotion"] = ctx.prefs.festiveMotion ? "on" : "off";
   const bonus = bonusOf(theme);
   if (theme && bonus) return dress(theme, bonus.id);

@@ -152,7 +152,7 @@ export function createRouterFetch(trust: CertificateTrust, plain: typeof fetch =
     const presented = normalizeFingerprint(socket.getPeerX509Certificate()?.fingerprint256);
     if (presented === null || !timingSafeEqualString(presented, pinned)) {
       socket.destroy();
-      throw failed("the router presented another certificate than the one trusted for it under Settings → Router: nothing was sent", CERTIFICATE_CHANGED);
+      throw failed("the router presented another certificate than the one trusted for it under FengSui settings → Router: nothing was sent", CERTIFICATE_CHANGED);
     }
     return await send(socket, url, init);
   };

@@ -834,7 +834,7 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
     if (!visible || event.metaKey || event.ctrlKey || event.altKey) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest("input, textarea, select, [contenteditable='true']") || document.querySelector("dialog[open]")) return;
-    // N and / only while one-key shortcuts are on (Settings → Appearance; WCAG 2.1.4)
+    // N and / only while one-key shortcuts are on (FengSui settings → Appearance; WCAG 2.1.4)
     const shortcuts = ctx.prefs.singleKeyShortcuts;
     if ((event.key === "n" || event.key === "N") && shortcuts && canSend()) {
       event.preventDefault();

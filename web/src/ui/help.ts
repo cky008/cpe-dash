@@ -4,7 +4,7 @@ import { type Child, h } from "./dom.ts";
 
 /**
  * A small "?" after a technical term: hover or focus shows one line about it, a click opens the guide
- * where it is explained. Settings → Appearance hides every mark (`<html data-help="off">`).
+ * where it is explained. FengSui settings → Appearance hides every mark (`<html data-help="off">`).
  *
  * The line is one floating element placed in script: a CSS bubble anchored to the mark was cut off
  * wherever a card clips its content (a "?" near a card's left edge) and sat behind modal drawers.

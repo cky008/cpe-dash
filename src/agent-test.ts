@@ -5,7 +5,7 @@ import type { WriteAccess, WriteFeatureState, WriteResultRecord } from "./device
 import { AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type WriteFeature } from "./features.ts";
 
 /**
- * Testing the router with an AI agent at one click (Settings → Device, on every model with an
+ * Testing the router with an AI agent at one click (FengSui settings → Device, on every model with an
  * experimental write to test). Those writes are on already, unless turned off; what an agent still
  * lacks is the owner's leave: starting the test sets the agent switches and gives the agent's token
  * what it needs, as one informed choice (SMS included unless the owner leaves it out), and ending it

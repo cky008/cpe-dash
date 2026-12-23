@@ -134,7 +134,7 @@ export interface ReadRecord {
 
 /** `scheduler.device` as adapters read it (`SchedulerStatusSnapshot.device`). */
 export interface DeviceAccessSnapshot {
-  /** The brand the connection was saved with (Settings → Router): which stack reads and writes this router. */
+  /** The brand the connection was saved with (FengSui settings → Router): which stack reads and writes this router. */
   family: RouterFamily;
   /** The model the gate goes by (seen in this run, else stored by an earlier one); `null` before any identification, `?` for one that is not plain text. */
   model: string | null;
@@ -217,7 +217,7 @@ export class DeviceAccess {
   #disabled: ReadonlyArray<DisabledWriteRef> = [];
   /** Pending work must see even an off/on change between scheduler sweeps. */
   onWriteDisabled?: (feature: string) => void;
-  /** The family of the router connection (Settings → Router): what it reads and may write goes by it. */
+  /** The family of the router connection (FengSui settings → Router): what it reads and may write goes by it. */
   #family: RouterFamily = "huawei";
   /** The form of its brand's interface the router's driver reported, for the model it reported it with (`name: null`: the brand's own). */
   #variant: { model: string; name: string | null } | null = null;

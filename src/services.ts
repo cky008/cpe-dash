@@ -417,7 +417,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     maxClients: config.sseMaxClients,
   });
 
-  // The AI agent test at one click (Settings → Device): it turns on what the test needs, puts it back at
+  // The AI agent test at one click (FengSui settings → Device): it turns on what the test needs, puts it back at
   // the end, and reminds the owner while something it turned on stays on
   const agentTest = new AgentTestService({
     settings,

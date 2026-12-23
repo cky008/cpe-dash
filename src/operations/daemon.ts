@@ -19,8 +19,8 @@ export const DAEMON_OPERATIONS = {
       group: "control",
       example: '{"confirm":true}',
       summary: {
-        "zh-CN": "解除路由器账户被锁（错误码 108007）引起的熔断，并重新读取 `.env`；密码错误引起的熔断请在「设置 → 路由器」改正密码",
-        en: "Reset a breaker the router's account lock (108007) tripped, and reload `.env`; for a wrong password, correct it under Settings → Router",
+        "zh-CN": "解除路由器账户被锁（错误码 108007）引起的熔断，并重新读取 `.env`；密码错误引起的熔断请在「烽燧设置 → 路由器」改正密码",
+        en: "Reset a breaker the router's account lock (108007) tripped, and reload `.env`; for a wrong password, correct it under FengSui settings → Router",
       },
     },
   },
@@ -63,7 +63,7 @@ export const DAEMON_OPERATIONS = {
       tool: "set_experimental_write",
       title: "Turn a Device Write Off or Back On",
       description:
-        "The writes FengSui implements for this router and nobody verified on its model are experimental and on by default. Check get_device_report under access.features for verified, enabled, disabled, unsupported, not_implemented or unknown (not identified yet). access.writeReasons tells the closed ones apart: not_implemented, unsupported, insufficient (too little was read to tell), disabled. This turns one off (enabled: false), after which every caller is refused it with DEVICE_WRITE_DISABLED, or back on (enabled: true) when an agent turned it off: one the owner turned off in the console answers EXPERIMENTAL_OWNER_SWITCH and stays off until they turn it on there. A write FengSui does not implement for this router, or one the router lacks what it needs for, has no switch. Offered only while the owner lets AI agents test this router (Settings → Device). FengSui watches experimental band and cell locks for at least 3 minutes unless connectivity recovers. Check get_cpe_session_status under selfHeal.lockRollback.watch for the deadline and host checks. Rollback depends on confirming the outage and rechecking the lock. Ask the user before changing a switch. Requires confirm: true.",
+        "The writes FengSui implements for this router and nobody verified on its model are experimental and on by default. Check get_device_report under access.features for verified, enabled, disabled, unsupported, not_implemented or unknown (not identified yet). access.writeReasons tells the closed ones apart: not_implemented, unsupported, insufficient (too little was read to tell), disabled. This turns one off (enabled: false), after which every caller is refused it with DEVICE_WRITE_DISABLED, or back on (enabled: true) when an agent turned it off: one the owner turned off in the console answers EXPERIMENTAL_OWNER_SWITCH and stays off until they turn it on there. A write FengSui does not implement for this router, or one the router lacks what it needs for, has no switch. Offered only while the owner lets AI agents test this router (FengSui settings → Device). FengSui watches experimental band and cell locks for at least 3 minutes unless connectivity recovers. Check get_cpe_session_status under selfHeal.lockRollback.watch for the deadline and host checks. Rollback depends on confirming the outage and rechecking the lock. Ask the user before changing a switch. Requires confirm: true.",
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
       properties: {
         feature: { type: "string", enum: [...FAMILY_WRITE_FEATURES], description: "The experimental write to turn off or back on." },
@@ -79,7 +79,7 @@ export const DAEMON_OPERATIONS = {
     mcp: {
       tool: "probe_router_endpoints",
       title: "Probe Router API Endpoints (Read-Only)",
-      description: `Find what FengSui does not use yet on this router: read up to ${DISCOVERY_MAX_PATHS} HiLink API endpoints (GET only, e.g. /api/device/autorun-version) inside FengSui's own session; never log in to the router yourself (it allows one admin session, and wrong passwords lock it). Each result says whether FengSui already uses the endpoint (known), its state (supported; unsupported = router error 100002; restricted = 100003; unknown) and the structure of its answer: tag paths and value shapes, never a value. Paths that act on some firmware (an operator scan, reboot, reset, send, delete…) and the login, token and session endpoints are refused without being sent. Calls at least ${DISCOVERY_PAUSE_MS / 1000} s apart. Offered only while the owner lets AI agents test this router (Settings → Device).`,
+      description: `Find what FengSui does not use yet on this router: read up to ${DISCOVERY_MAX_PATHS} HiLink API endpoints (GET only, e.g. /api/device/autorun-version) inside FengSui's own session; never log in to the router yourself (it allows one admin session, and wrong passwords lock it). Each result says whether FengSui already uses the endpoint (known), its state (supported; unsupported = router error 100002; restricted = 100003; unknown) and the structure of its answer: tag paths and value shapes, never a value. Paths that act on some firmware (an operator scan, reboot, reset, send, delete…) and the login, token and session endpoints are refused without being sent. Calls at least ${DISCOVERY_PAUSE_MS / 1000} s apart. Offered only while the owner lets AI agents test this router (FengSui settings → Device).`,
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
       properties: {
         paths: {

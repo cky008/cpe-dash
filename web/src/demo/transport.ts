@@ -217,7 +217,7 @@ export class DemoTransport {
       this.close();
       return json(200, { ok: true, authenticated: false } satisfies AuthLogoutResponse);
     }
-    // Settings → Sign-in: the daemon answers it in its HTTP server, the demo with sample accounts
+    // FengSui settings → Sign-in: the daemon answers it in its HTTP server, the demo with sample accounts
     const signIn = this.#authenticated ? this.#signIn.handle(method, pathname, method === "POST" ? readBody(raw, MAX_JSON_BODY_BYTES) : {}) : null;
     if (signIn) return json(signIn.status, signIn.body);
     if (pathname.startsWith("/api/i18n/") && method === "GET") {

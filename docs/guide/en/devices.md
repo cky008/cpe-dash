@@ -34,7 +34,7 @@ If the router starts reporting an identifier later, choose **Check old nickname*
 
 Connected devices and the lists under Devices share the current name. FengSui keeps local nicknames out of the labels it sends to your router for Wi-Fi lists, time rules and scheduled changes. Labels you enter yourself are saved with the rule. Saved reports, history entries and separate DHCP labels keep their original names. **Remove FengSui nickname** removes only the local name and leaves the router unchanged. Where the router supports renaming and reports an original name, choose **Restore original name**.
 
-Local names are specific to the router and the device's MAC address. A randomized MAC may need a new nickname. Missing, invalid or duplicate MAC addresses prevent editing. Disabling device nicknames in **Settings → Device** also disables local edits, and FengSui does not save names locally instead. Existing FengSui nicknames stay.
+Local names are specific to the router and the device's MAC address. A randomized MAC may need a new nickname. Missing, invalid or duplicate MAC addresses prevent editing. Disabling device nicknames in **FengSui settings → Device** also disables local edits, and FengSui does not save names locally instead. Existing FengSui nicknames stay.
 
 ## Reserve an IP address
 
@@ -46,7 +46,7 @@ After saving, FengSui checks the reservation table. A new address may take effec
 
 This option is available on some HiLink routers. Changes require a complete reservation table and device list.
 
-On the H168-383, this write is [verified on a real one](https://github.com/cky008/cpe-dash/issues/999), and so are device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. On other Huawei models they are experimental and on by default. You can turn each one off under Settings → Device, and it stays off across upgrades and restarts. Each change is sent once and read back after saving. If the router did not show the interface a write needs, the write is marked "not on this router".
+On the H168-383, this write is [verified on a real one](https://github.com/cky008/cpe-dash/issues/999), and so are device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. On other Huawei models they are experimental and on by default. You can turn each one off under FengSui settings → Device, and it stays off across upgrades and restarts. Each change is sent once and read back after saving. If the router did not show the interface a write needs, the write is marked "not on this router".
 
 Where a card in the **Firewall** or **Ports & LAN** group of **Router settings** can only be viewed, it says why: the write is turned off, FengSui did not read what it needs to change it, or FengSui cannot change it on this router.
 

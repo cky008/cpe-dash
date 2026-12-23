@@ -144,7 +144,7 @@ const refusedFor = (action: ControlAction, model: string) => (err: unknown) =>
   err.feature === CONTROL_FEATURES[action] &&
   err.model === model &&
   err.statusCode === 409 &&
-  (err instanceof DeviceWriteDisabledError ? /Settings → Device/.test(err.message) : /H168-383/.test(err.message));
+  (err instanceof DeviceWriteDisabledError ? /FengSui settings → Device/.test(err.message) : /H168-383/.test(err.message));
 
 /** Refused as a router FengSui has not identified yet: what it has is not known, so nothing is written. */
 const notIdentified = (err: unknown) => err instanceof DeviceNotIdentifiedError && err.statusCode === 409;
@@ -494,7 +494,7 @@ describe("write gate over REST: every control and SMS write route answers 409 wh
         .filter((p) => p.startsWith("/api/control/"));
       assert.deepEqual(served.sort(), routes.map(([p]) => p).filter((p) => p.startsWith("/api/control/")).sort());
 
-      // The owner turned off the two writes FengSui implements that this router can take (Settings → Device)
+      // The owner turned off the two writes FengSui implements that this router can take (FengSui settings → Device)
       for (const feature of IMPLEMENTED_HERE) stack.settings.disableWrite("H122-373", feature);
       stack.scheduler.device.setDisabledWrites(stack.settings.disabledWrites);
       const turnedOff: ReadonlySet<string> = new Set(["/api/control/reboot", "/api/sms/send", "/api/sms/read", "/api/sms/delete"]);
@@ -504,7 +504,7 @@ describe("write gate over REST: every control and SMS write route answers 409 wh
         const json = (await res.json()) as Record<string, unknown>;
         const off = turnedOff.has(route);
         assert.deepEqual([res.status, json["errorCode"], json["model"]], [409, off ? "DEVICE_WRITE_DISABLED" : "DEVICE_UNVERIFIED_READ_ONLY", "H122-373"], route);
-        assert.match(String(json["messageZh"]), off ? /已经在「设置 → 设备」关闭/ : /烽燧不能在这台路由器（H122-373）上做这项写入/, route);
+        assert.match(String(json["messageZh"]), off ? /已经在「烽燧设置 → 设备」关闭/ : /烽燧不能在这台路由器（H122-373）上做这项写入/, route);
         assert.match(String(json["message"]), off ? /turned off for this router/ : /FengSui cannot make this change on this router/, route);
         assert.doesNotMatch(`${String(json["message"])} ${String(json["messageZh"])}`, /read-only|只读/, route);
       }

@@ -10,7 +10,7 @@ FengSui alerts you when problems happen and pushes new SMS messages. You can sen
 
 ## Alerts
 
-Alerts appear under the bell icon in the console and can also be pushed to you. By default, FengSui only pushes `warning` and higher severity levels; change it under Settings → General → Alerts (`ALERT_NOTIFY_MIN_SEVERITY` in `.env`), where the signal alert thresholds are too.
+Alerts appear under the bell icon in the console and can also be pushed to you. By default, FengSui only pushes `warning` and higher severity levels; change it under FengSui settings → General → Alerts (`ALERT_NOTIFY_MIN_SEVERITY` in `.env`), where the signal alert thresholds are too.
 
 | Alert | When it appears |
 | :--- | :--- |
@@ -38,7 +38,7 @@ When an issue resolves, FengSui sends a recovery message (such as `WAN_UP`). Bri
 
 1. Find `@BotFather` on Telegram, create a bot, and copy the token it gives you.
 2. Add the token to `TELEGRAM_BOT_TOKEN` in `.env`, then restart the container. When `telegram=on` appears in the logs, setup succeeded.
-3. In the console, go to "Settings → Telegram" and click "Create pairing code" (valid for 10 minutes). Then send `/auth <pairing code>` in a direct message to your bot.
+3. In the console, go to "FengSui settings → Telegram" and click "Create pairing code" (valid for 10 minutes). Then send `/auth <pairing code>` in a direct message to your bot.
 
 After pairing, FengSui pushes new messages and alerts to you.
 
@@ -47,7 +47,7 @@ After pairing, FengSui pushes new messages and alerts to you.
 
 ### Receive messages in a group
 
-If you want to receive notifications in a group (for example, a group with only you and your bot), generate a **group pairing code** under "Settings → Telegram". Send the command shown in the console to the group under your own account (do not send anonymously). All group members can view notifications, but only the person who sent the pairing command can run actions in the group. (A group listed in `TELEGRAM_CHAT_IDS` lets only the users listed with it as `chatId:userId` run them, and only receives notifications when none are listed.) If you send the command inside a topic, notifications go to that topic; if the topic is deleted, notifications fall back to the general topic automatically.
+If you want to receive notifications in a group (for example, a group with only you and your bot), generate a **group pairing code** under "FengSui settings → Telegram". Send the command shown in the console to the group under your own account (do not send anonymously). All group members can view notifications, but only the person who sent the pairing command can run actions in the group. (A group listed in `TELEGRAM_CHAT_IDS` lets only the users listed with it as `chatId:userId` run them, and only receives notifications when none are listed.) If you send the command inside a topic, notifications go to that topic; if the topic is deleted, notifications fall back to the general topic automatically.
 
 ### What a new SMS looks like
 
@@ -89,7 +89,7 @@ You write an SMS on one card: the number, then the text, then a confirmation tha
 | `/airplane` | Show whether airplane mode is on, and turn it on or off |
 | `/ussd *100#` | Send a USSD code to the operator (a balance check, say) and show its answer; when the operator awaits a reply, reply to that message |
 
-`/netmode`, `/airplane` and `/ussd` change the router, so each is sent only after you tap Confirm (or Send) on its card, and once. A card expires after two minutes, and its button works once. When this router cannot do it, or you turned it off under "Settings → Device", the bot says so instead of offering a card.
+`/netmode`, `/airplane` and `/ussd` change the router, so each is sent only after you tap Confirm (or Send) on its card, and once. A card expires after two minutes, and its button works once. When this router cannot do it, or you turned it off under "FengSui settings → Device", the bot says so instead of offering a card.
 
 - Switching the network mode makes the router search for the network again, so the internet may drop for a moment; if it is still down 3 minutes later, FengSui switches back to the mode it had.
 - FengSui never turns airplane mode off by itself. If the machine FengSui runs on reaches the internet through this router, Telegram goes too, and only the console, opened on your local network, can turn it off then.
@@ -97,7 +97,7 @@ You write an SMS on one card: the number, then the text, then a confirmation tha
 
 ### Manage paired chats
 
-"Settings → Telegram" lists every chat that can receive notifications: direct message or group, how it was paired, and when. You can unpair unfamiliar chats individually. When you revoke a token, chats paired with that token are also unpaired.
+"FengSui settings → Telegram" lists every chat that can receive notifications: direct message or group, how it was paired, and when. You can unpair unfamiliar chats individually. When you revoke a token, chats paired with that token are also unpaired.
 
 Telegram notifications that cannot be sent during an outage are stored temporarily (up to 50 messages, 24 hours) and delivered in order after recovery. Chats unpaired during the outage will not receive them.
 

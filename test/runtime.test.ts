@@ -404,7 +404,7 @@ describe("createFengSuiRuntime", () => {
       const consoleHeaders = { "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: base };
       const signIn = await fetch(`${base}/api/auth/login`, { method: "POST", headers: consoleHeaders, body: JSON.stringify({ password: "runtime_api_token_v1" }) });
       const cookie = `fengsui_sid=${/fengsui_sid=([0-9a-f]{64})/.exec(signIn.headers.get("set-cookie") ?? "")?.[1] ?? ""}`;
-      // Settings → Telegram lists every chat: how /auth linked it (with the token's name), or .env
+      // FengSui settings → Telegram lists every chat: how /auth linked it (with the token's name), or .env
       const chats = async (res?: Response): Promise<Array<[string, string | null, string | null, boolean]>> =>
         ((await (res ?? (await fetch(`${base}/api/console/telegram/chats`, { headers: { Cookie: cookie } }))).json()) as TelegramChatsResponse).chats.map((c) => [
           c.chatId,
@@ -695,8 +695,8 @@ describe("createFengSuiRuntime", () => {
     const fallback = startupNotices({ cpePassword: "router_pw", dataEncryptionKey: "router_pw" }, { tokenName: "API_TOKEN (.env)", login: true });
     assert.equal(fallback.length, 3);
     assert.match(fallback[0] ?? "", /DATA_ENCRYPTION_KEY is not set/);
-    assert.match(fallback[1] ?? "", /also the token "API_TOKEN \(\.env\)"[\s\S]*Settings → Tokens/);
-    assert.match(fallback[2] ?? "", /console password is the router's admin password[\s\S]*Settings → Password/);
+    assert.match(fallback[1] ?? "", /also the token "API_TOKEN \(\.env\)"[\s\S]*FengSui settings → Tokens/);
+    assert.match(fallback[2] ?? "", /console password is the router's admin password[\s\S]*FengSui settings → Password/);
     assert.deepEqual(startupNotices({ cpePassword: "router_pw", dataEncryptionKey: "random_data_key_placeholder_0123456" }, { tokenName: null, login: false }), []);
     // The README's setup: only DATA_ENCRYPTION_KEY in .env, the router and console passwords set in the console
     const dir = tempDir("fengsui-notices-");

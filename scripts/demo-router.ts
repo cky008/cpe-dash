@@ -205,7 +205,7 @@ export interface DemoDaemonOptions {
   env?: Readonly<Record<string, string>>;
   /**
    * Run the Telegram bot against an in-process stand-in for the Bot API (nothing leaves the process),
-   * with `TELEGRAM_CHAT_IDS=1003`: Settings → Telegram can then link, list and unlink chats.
+   * with `TELEGRAM_CHAT_IDS=1003`: FengSui settings → Telegram can then link, list and unlink chats.
    */
   telegram?: boolean;
   log?: (line: string) => void;

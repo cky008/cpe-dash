@@ -535,7 +535,7 @@ export class EphemeralCpeSession {
   async login(opts: { passwordType?: string | null; scramKnown?: boolean; sha256Known?: boolean; allowPlainLogin?: boolean; unverifiedModel?: boolean; eccSignatureRequired?: boolean } = {}): Promise<void> {
     this.#eccSignatureRequired = opts.eccSignatureRequired === true;
     if (!this.password) {
-      throw new Error("The router password is not set: the daemon takes it from Settings → Router in the console, the probes from CPE_PASSWORD in .env");
+      throw new Error("The router password is not set: the daemon takes it from FengSui settings → Router in the console, the probes from CPE_PASSWORD in .env");
     }
     const scramKnown = opts.passwordType === undefined || opts.scramKnown === true;
     const passwordType = opts.passwordType ?? null;

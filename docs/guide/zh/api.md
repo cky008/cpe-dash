@@ -11,9 +11,9 @@ AI 智能体请用 [MCP](agents.md)：它在这套接口之上多了开关、确
 
 ## 准备令牌
 
-在控制台「设置 → 令牌与 AI」生成令牌。令牌只显示一次，请马上复制保存，再点「我已复制」（没点就关闭设置，控制台会先问一句）；可以设有效期（1 到 365 天或永不过期），随时可以撤销（见[安全与隐私](security.md)）。
+在控制台「烽燧设置 → 令牌与 AI」生成令牌。令牌只显示一次，请马上复制保存，再点「我已复制」（没点就关闭设置，控制台会先问一句）；可以设有效期（1 到 365 天或永不过期），随时可以撤销（见[安全与隐私](security.md)）。
 
-每个令牌都能读取路由器的数据，并能让烽燧马上刷新一次。其他事情要在生成时勾选权限，已有的令牌在「设置 → 令牌与 AI」点「权限」修改：
+每个令牌都能读取路由器的数据，并能让烽燧马上刷新一次。其他事情要在生成时勾选权限，已有的令牌在「烽燧设置 → 令牌与 AI」点「权限」修改：
 
 | 权限 | 允许 |
 | :--- | :--- |
@@ -87,12 +87,12 @@ curl -X POST \
 | 409 | `PEER_DAEMON_ACTIVE` | 另一台机器上的烽燧在管理这台路由器，这一个在待机 |
 | 409 | `CPE_NOT_CONFIGURED` | 还没在控制台连上路由器 |
 | 409 | `DEVICE_UNVERIFIED_READ_ONLY` | 烽燧在这台路由器上没有实现这项写入，什么都没发 |
-| 409 | `DEVICE_WRITE_DISABLED` | 这项写入在「设置 → 设备」里关掉了，什么都没发 |
+| 409 | `DEVICE_WRITE_DISABLED` | 这项写入在「烽燧设置 → 设备」里关掉了，什么都没发 |
 | 409 | `DEVICE_NOT_IDENTIFIED` | 还没识别完这台路由器（型号，或这项写入要看的条件），写入没有执行 |
-| 409 | `ROUTER_PAUSED` | 连接路由器已暂停（「设置 → 路由器」），什么都没发；`pause.untilIso` 是自动恢复的时间 |
+| 409 | `ROUTER_PAUSED` | 连接路由器已暂停（「烽燧设置 → 路由器」），什么都没发；`pause.untilIso` 是自动恢复的时间 |
 | 409 | `CONNECTION_CHANGED` | 这项写入等待期间，路由器连接换成了另一台路由器（另一个地址或另一个品牌），什么都没发 |
 | 421 | `MISDIRECTED_HOST` | 访问用的主机名不在允许范围内，把它加进 `ALLOWED_HOSTS` |
-| 423 | `CIRCUIT_BREAKER_OPEN` | 路由器密码错误或账户被锁，烽燧停止登录；到「设置 → 路由器」改正 |
+| 423 | `CIRCUIT_BREAKER_OPEN` | 路由器密码错误或账户被锁，烽燧停止登录；到「烽燧设置 → 路由器」改正 |
 | 429 | `RATE_LIMITED` | 认证失败太多次，`retryAfterSec` 秒后再试 |
 | 429 | `SMS_RATE_LIMITED` | 用令牌发短信超过了智能体每小时的额度（与 MCP 的 `send_sms` 共用），什么都没发 |
 | 429 | `SSE_LIMIT_REACHED` | 实时事件的连接太多 |
@@ -164,7 +164,7 @@ curl -X POST \
 | `POST` | `/api/control/data-limit` | 改动路由器 | 路由器自己的流量上限：`enabled`、`bytes`、`alertPercent`（到多少比例时提醒） | `{"enabled":false,"confirm":true}` |
 | `POST` | `/api/control/traffic-reset` | 改动路由器 | 清零路由器自己记的流量统计 | `{"confirm":true}` |
 | `POST` | `/api/control/ussd` | 改动路由器 | USSD：发送一条指令（`code`），`action` 为 `reply` 时回复运营商的提问，为 `cancel` 时结束会话。应答是运营商写的文字 | `{"code":"*100#","confirm":true}` |
-| `POST` | `/api/session/reset-breaker` | 改动路由器 | 解除路由器账户被锁（错误码 108007）引起的熔断，并重新读取 `.env`；密码错误引起的熔断请在「设置 → 路由器」改正密码 | `{"confirm":true}` |
+| `POST` | `/api/session/reset-breaker` | 改动路由器 | 解除路由器账户被锁（错误码 108007）引起的熔断，并重新读取 `.env`；密码错误引起的熔断请在「烽燧设置 → 路由器」改正密码 | `{"confirm":true}` |
 | `POST` | `/api/session/pause` | 改动路由器 | 暂停连接路由器 `minutes` 分钟（1–120）：这段时间烽燧不登录路由器、不发任何请求，到时间自动恢复；正在改动路由器、或还有改动在看守期内时不能暂停 | `{"minutes":30,"confirm":true}` |
 | `POST` | `/api/session/resume` | 改动路由器 | 结束暂停，恢复连接路由器 | `{"confirm":true}` |
 | `POST` | `/api/control/port-forwarding` | 改动路由器 | 替换虚拟服务器整表。先读 portForward 核对保留端口，确认外网开放范围。启用的行保存后就生效，限定来源不等于停用 | `{"revision":"<portForward.revision>","rules":[{"name":"Lab","enabled":false,"protocol":"tcp","wanPorts":"9443","lan":"192.0.2.21","lanPorts":"443","remote":"198.51.100.10"}],"confirm":true}` |
@@ -217,7 +217,7 @@ curl -X POST \
 | `GET` | `/metrics` | 任何令牌 | Prometheus 指标（打开后才有，见 [Prometheus 指标](#metrics)） |
 <!-- api-routes:end -->
 
-改动路由器的接口遵守和控制台一样的规则：在任何型号上，烽燧没有实现、或路由器不具备条件的写入返回 `409 DEVICE_UNVERIFIED_READ_ONLY`，你在「设置 → 设备」关掉的返回 `409 DEVICE_WRITE_DISABLED`，两种情况都不会给路由器发任何请求。型号还没读到，或还没识别到这项写入要的条件时，返回 `409 DEVICE_NOT_IDENTIFIED`，不写入，稍后再试（见[其他型号与品牌](other-routers.md#writes)）。
+改动路由器的接口遵守和控制台一样的规则：在任何型号上，烽燧没有实现、或路由器不具备条件的写入返回 `409 DEVICE_UNVERIFIED_READ_ONLY`，你在「烽燧设置 → 设备」关掉的返回 `409 DEVICE_WRITE_DISABLED`，两种情况都不会给路由器发任何请求。型号还没读到，或还没识别到这项写入要的条件时，返回 `409 DEVICE_NOT_IDENTIFIED`，不写入，稍后再试（见[其他型号与品牌](other-routers.md#writes)）。
 
 <a id="events"></a>
 
@@ -263,7 +263,7 @@ curl -N -H "Authorization: Bearer <令牌>" http://<NAS 的 IP>:18384/api/events
 
 ## Prometheus 指标
 
-在控制台「设置 → 安全」打开（或在 `.env` 里设 `METRICS_ENABLED=true`）后，`GET /metrics` 返回 [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/) 文本格式的指标：信号（RSRP、RSRQ、SINR）、载波和带宽、速率、流量、WAN 状态、短信数量、路由器自己报告的状态（电量与是否在充电、SIM 卡是否在等 PIN、飞行模式、漫游、CPU 与内存、各类温度传感器），会话和排队情况，以及烽燧自己的内存、CPU 和事件循环延迟。指标里没有任何设备标识。没打开时返回 `404`。
+在控制台「烽燧设置 → 安全」打开（或在 `.env` 里设 `METRICS_ENABLED=true`）后，`GET /metrics` 返回 [Prometheus](https://prometheus.io/docs/instrumenting/exposition_formats/) 文本格式的指标：信号（RSRP、RSRQ、SINR）、载波和带宽、速率、流量、WAN 状态、短信数量、路由器自己报告的状态（电量与是否在充电、SIM 卡是否在等 PIN、飞行模式、漫游、CPU 与内存、各类温度传感器），会话和排队情况，以及烽燧自己的内存、CPU 和事件循环延迟。指标里没有任何设备标识。没打开时返回 `404`。
 
 任何令牌都能读取指标，不需要勾选权限。Prometheus 的抓取配置：
 

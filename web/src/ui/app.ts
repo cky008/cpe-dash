@@ -752,7 +752,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       methods = status.methods;
       if (status.authenticated) {
         enterApp();
-        // Linked, or a setup to correct: either way the place to be is Settings → Sign-in
+        // Linked, or a setup to correct: either way the place to be is FengSui settings → Sign-in
         if (outcome.result === "linked" || outcome.result === "credentials") openSettings("login");
         if (words) ctx.toast(tr.t(words), outcome.result === "linked" ? "success" : "warning");
         return;

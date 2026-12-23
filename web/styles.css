@@ -1802,7 +1802,7 @@ body {
     background: color-mix(in oklab, var(--color-success) 11%, var(--surface-solid));
     border: 1px solid color-mix(in oklab, var(--color-success) 35%, transparent);
   }
-  /* A list whose rows say what they are and open on their settings (Settings → Sign-in) */
+  /* A list whose rows say what they are and open on their settings (FengSui settings → Sign-in) */
   .fs-rows {
     border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent);
     border-radius: 0.875rem;

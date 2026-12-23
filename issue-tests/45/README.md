@@ -4,7 +4,7 @@ Use the latest FengSui release (v1.11.2 or later). The [original report](https:/
 
 ## A short read-only check
 
-Refresh nearby cells or connected devices once. Share the firmware, FengSui version, LTE/SA/NSA mode, and whether the list was populated, empty or unavailable. A reviewed device report from **Settings → Device** helps. No lock change, SMS or capture is needed. The optional `--live` summary includes the presence of an operator code and the number of NR carriers shown, without their values.
+Refresh nearby cells or connected devices once. Share the firmware, FengSui version, LTE/SA/NSA mode, and whether the list was populated, empty or unavailable. A reviewed device report from **FengSui settings → Device** helps. No lock change, SMS or capture is needed. The optional `--live` summary includes the presence of an operator code and the number of NR carriers shown, without their values.
 
 只读复测任选一项即可。刷新一次「附近的基站」或「已连接设备」，说明当前固件、烽燧版本、LTE/SA/NSA 模式，以及列表有数据、为空还是不可用。可附上自己检查过的设备报告。无需改锁频、发短信或抓包。
 
@@ -14,7 +14,7 @@ Before `--live`, refresh cellular settings in FengSui or use `get_cellular_setti
 
 运行 `--live` 前，先在烽燧刷新蜂窝设置，或调用 `get_cellular_settings` 并传入 `refresh: true`。脚本只读缓存。缓存为空或已过期时，无法判断路由器是否支持某项设置。
 
-1. Open **Settings → Device → Start agent test**, then give the agent the [English prompt](prompt.en.md) or [中文提示词](prompt.zh.md). It covers all 27 features, including SMS. Have it export the device report before and after the test. On a busy device, also export after each group of writes so the rolling history retains both the change and its restoration.
+1. Open **FengSui settings → Device → Start agent test**, then give the agent the [English prompt](prompt.en.md) or [中文提示词](prompt.zh.md). It covers all 27 features, including SMS. Have it export the device report before and after the test. On a busy device, also export after each group of writes so the rolling history retains both the change and its restoration.
 2. Download [retest-mc8512.py](retest-mc8512.py) with **Download raw file**. It needs Python 3.8+ and the standard library. Run the first command on the FengSui host, or replace localhost with its LAN IP address. Enter a FengSui read token at the hidden prompt. The offline commands use local files and need no credentials.
 
 ```sh

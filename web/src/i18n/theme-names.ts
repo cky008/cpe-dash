@@ -86,7 +86,7 @@ export const FESTIVAL_NAMES: Readonly<Record<Locale, Readonly<Record<string, str
   en: { christmas: "Christmas" },
 };
 
-/** What each festival, and each edition's bonus pair, calls its moving decoration, for the switch in Settings → Appearance. */
+/** What each festival, and each edition's bonus pair, calls its moving decoration, for the switch in FengSui settings → Appearance. */
 export const FESTIVE_MOTION_NAMES: Readonly<Record<Locale, Readonly<Record<FestivalId | BonusEditionId, string>>>> = {
   "zh-CN": { christmas: "飘雪", "christmas-2026": "动态装饰" },
   en: { christmas: "Falling snow", "christmas-2026": "Moving decorations" },

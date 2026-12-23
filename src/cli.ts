@@ -457,11 +457,11 @@ export function startupNotices(
   }
   if (reuse.tokenName !== null) {
     notices.push(
-      `The router's admin password is also the token "${reuse.tokenName}" (imported from .env), so it sits in the config of every REST and MCP client that uses it and links Telegram chats with /auth. Create a token for those clients in Settings → Tokens, then revoke "${reuse.tokenName}" there.`
+      `The router's admin password is also the token "${reuse.tokenName}" (imported from .env), so it sits in the config of every REST and MCP client that uses it and links Telegram chats with /auth. Create a token for those clients in FengSui settings → Tokens, then revoke "${reuse.tokenName}" there.`
     );
   }
   if (reuse.login) {
-    notices.push("The console password is the router's admin password: whoever knows one knows the other. Choose another one in Settings → Password.");
+    notices.push("The console password is the router's admin password: whoever knows one knows the other. Choose another one in FengSui settings → Password.");
   }
   if (config.cpeAllowLegacyLoginAfterScram === true) {
     notices.push(

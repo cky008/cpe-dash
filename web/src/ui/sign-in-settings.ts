@@ -8,7 +8,7 @@ import type { AppContext } from "./context.ts";
 import { type Child, h, icon, mount } from "./dom.ts";
 
 /**
- * Settings → Sign-in: every way to sign in is one row that says what it is right now (the password, GitHub,
+ * FengSui settings → Sign-in: every way to sign in is one row that says what it is right now (the password, GitHub,
  * another sign-in service, Cloudflare Access, open access); its settings and the accounts linked through it
  * are inside, opened on demand. It reads `/api/console/sign-in` and redraws itself after each change; the
  * daemon decides what is allowed (it never leaves the owner without a sign-in), this only says so in advance

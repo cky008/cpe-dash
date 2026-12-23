@@ -1,7 +1,7 @@
 import { CpeControlValidationError } from "./control-error.ts";
 
 /**
- * Zero-dependency: pausing the connection to the router (Settings → Router). For a time its owner
+ * Zero-dependency: pausing the connection to the router (FengSui settings → Router). For a time its owner
  * chooses FengSui opens no session on the router and sends it nothing, so they can use the router's
  * own page on a router that keeps one admin session; the pause ends by itself. The daemon, the
  * console and the live demo share the limits and the shape of its status.

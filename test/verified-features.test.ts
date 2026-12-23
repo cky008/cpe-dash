@@ -92,7 +92,7 @@ describe("verified features of other models", () => {
     assert.deepEqual(table(list)?.filter((_, i) => i !== cellColumn), table([])?.filter((_, i) => i !== cellColumn));
     assert.equal(supportMark("zte-zwrt", "U60 Pro (MU5250)", "cellLock", list), "✓");
     assert.equal(supportMark("zte-zwrt", "U60 Pro (MU5250)", "bandLock", list), "?", "only the feature reported");
-    // The router: the gate counts it as verified, so Settings → Device and the controls say so
+    // The router: the gate counts it as verified, so FengSui settings → Device and the controls say so
     const access = new DeviceAccess({ family: "zte-zwrt", verifiedFeatures: list });
     access.see("MU5250", report.softwareVersion);
     const device = access.snapshot();

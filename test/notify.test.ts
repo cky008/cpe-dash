@@ -1800,10 +1800,10 @@ describe("TelegramBot", () => {
       assert.deepEqual(sends.map((r) => [r.method, r.encType]), [["POST", null]], "plaintext send-sms, not the H168-383's encrypted one");
       assert.ok(fx.scheduler.genericWrites.some((w) => w.action === "sms_send"));
 
-      // Turned off under Settings → Device: the explanation at once, naming where to turn it back on
+      // Turned off under FengSui settings → Device: the explanation at once, naming where to turn it back on
       fx.scheduler.device.setDisabledWrites([{ model: "B535-232", feature: "smsWrite" }]);
       await fx.message(1001, "/new");
-      assert.match(fx.tg.lastText("1001"), /FengSui cannot change SMS on this router[\s\S]*B535-232[\s\S]*turned off under Settings → Device/);
+      assert.match(fx.tg.lastText("1001"), /FengSui cannot change SMS on this router[\s\S]*B535-232[\s\S]*turned off under FengSui settings → Device/);
     } finally {
       await fx.cleanup();
     }
@@ -2383,7 +2383,7 @@ describe("Telegram: cellular settings behind a confirm card", () => {
       daemon.core.scheduler.pauseConnection(15);
       const before = router.mock.requests.length;
       await tg.callback(tg.card().buttons.find((data) => data.startsWith("nmok:")) ?? "nmok:missing");
-      assert.match(tg.card().text, /The connection to the router is paused.*nothing was sent to the router.*Resume under Settings → Router/s, "the whole sentence, not its first 180 characters");
+      assert.match(tg.card().text, /The connection to the router is paused.*nothing was sent to the router.*Resume under FengSui settings → Router/s, "the whole sentence, not its first 180 characters");
       assert.equal(router.mock.requests.length, before, "nothing reached the router");
     } finally {
       await tg.close();
@@ -2461,10 +2461,10 @@ describe("Telegram: cellular settings behind a confirm card", () => {
       assert.ok(tg.card().buttons.includes("nm:lte"));
       daemon.core.scheduler.device.setDisabledWrites([{ model, feature: "networkMode" }]);
       await tg.callback("nm:lte");
-      assert.match(tg.card().text, /Network mode: You turned this off under Settings → Device/, "turned off after the choice was offered");
+      assert.match(tg.card().text, /Network mode: You turned this off under FengSui settings → Device/, "turned off after the choice was offered");
       assert.deepEqual(tg.card().buttons, []);
       await tg.message("/netmode");
-      assert.match(tg.card().text, /Network mode: You turned this off under Settings → Device/);
+      assert.match(tg.card().text, /Network mode: You turned this off under FengSui settings → Device/);
       assert.deepEqual(tg.card().buttons, []);
     } finally {
       await tg.close();

@@ -1147,7 +1147,7 @@ describe("the console in a browser", () => {
     assert.equal(await page.evaluate<number>("document.querySelectorAll('dialog[open]').length"), 0);
   });
 
-  it("pauses the connection under Settings → Router and resumes it from the banner", async () => {
+  it("pauses the connection under FengSui settings → Router and resumes it from the banner", async () => {
     const d = live();
     await signIn(page, d);
     await openSettings(page, "Router");
@@ -4126,7 +4126,7 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
-  it("offers every brand under Settings → Router, and says what FengSui reads and changes on the one chosen", async () => {
+  it("offers every brand under FengSui settings → Router, and says what FengSui reads and changes on the one chosen", async () => {
     await signIn(page, live());
     await openSettings(page, "Router");
     const brand = "document.querySelector('#settingsDialog select[data-field=brand]')";

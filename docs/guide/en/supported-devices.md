@@ -12,9 +12,9 @@ order: 2
 - **[Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71)** · 14 features verified on 4.4.0.1(H1600SP1C983), including SMS, LTE band locking, redial, mobile data and network mode. On the tester’s network, SMS needed the router’s 5G mode set to SA. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control use the H168-383’s requests and still need a report.
 - **[ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45)** · 4 features verified on BD_FLYMODEMCNMC8512V1.0.0B04. Signal and traffic, SIM status, network mode and the data limit worked. B07 still needs a report.
 
-A ✓ indicates a device check. The Data settings column groups several features under △. Reports confirmed data roaming and clearing traffic counters on the H165-383, and the data limit on the MC8512. A check on one firmware does not confirm other builds. Writes without a device report are experimental and marked ? or △. They are on by default on every model, and you can turn each one off under Settings → Device. A △ has a condition: the write opens only if FengSui saw the matching interface when it identified the router. On the H165-383 and MC8512, you can turn verified writes off there too.
+A ✓ indicates a device check. The Data settings column groups several features under △. Reports confirmed data roaming and clearing traffic counters on the H165-383, and the data limit on the MC8512. A check on one firmware does not confirm other builds. Writes without a device report are experimental and marked ? or △. They are on by default on every model, and you can turn each one off under FengSui settings → Device. A △ has a condition: the write opens only if FengSui saw the matching interface when it identified the router. On the H165-383 and MC8512, you can turn verified writes off there too.
 
-You do not need to know which interface your router uses: leave the brand on "Detect automatically" under Settings → Router, and FengSui tells the brand before it signs in. If your model is not listed, try it anyway: models of one brand mostly share an interface, and FengSui works as it does for the brand. How FengSui works on these routers is under [Other models and brands](other-routers.md). Settings → Device in the console shows your router's row of this table.
+You do not need to know which interface your router uses: leave the brand on "Detect automatically" under FengSui settings → Router, and FengSui tells the brand before it signs in. If your model is not listed, try it anyway: models of one brand mostly share an interface, and FengSui works as it does for the brand. How FengSui works on these routers is under [Other models and brands](other-routers.md). FengSui settings → Device in the console shows your router's row of this table.
 
 To see what FengSui looks like on a router nobody verified, open the [live demo's other-model mode](https://cky008.github.io/fengsui-demo/?router=other).
 
@@ -22,13 +22,13 @@ To see what FengSui looks like on a router nobody verified, open the [live demo'
 What the marks mean:
 
 - **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (`VERIFIED_FEATURES`). Everything is verified on the H168-383 but the Battery, SIM card, Airplane mode, Data settings, USSD and LAN & security columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model); it also works as usual on another firmware build and warns once with `FIRMWARE_UNVERIFIED`.
-- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under Settings → Device.
+- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under FengSui settings → Device.
 - **△ Partly, or with a condition**: the conditions are under each brand's table.
 - **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work.
 - An empty cell: FengSui does not do this there yet.
 - Where a cell has more than one mark, they follow the column's parts in order: SMS is reading / sending and managing; Reboot & redial is reboot / redial; Router switches is the security switches / Wi-Fi 7 / the antenna; Access control is Wi-Fi lists and time rules / internet blocking; SIM card is its status / switching slots / the PIN; Airplane mode is its state / the switch; Network mode & operator is the network mode / choosing the operator; Data settings is data roaming / the access point (APN) / the data limit / clearing the traffic counters; LAN & security is Device nicknames / DHCP reservations / IP filtering / Domain filtering / Port forwarding / UPnP mappings / SIP ALG / Router log.
 - "Router switches" are the security switches, Wi-Fi 7 and the antenna, where the router has them (Wi-Fi 7, for one, takes a Wi-Fi 7 router).
-- Where the Interface column names two, detection connects through the first; you can choose the other under Settings → Router.
+- Where the Interface column names two, detection connects through the first; you can choose the other under FengSui settings → Router.
 
 Brands: [Huawei](#brand-huawei) · [Brovi](#brand-brovi) · [TD Tech](#brand-td-tech) · [SoyeaLink](#brand-soyealink) · [ZTE](#brand-zte) · [Pinsu](#brand-pinsu) · [Tozed / ZLT (also China Unicom VN007)](#brand-tozed) · [FiberHome](#brand-fiberhome) · [NRadio](#brand-nradio) · [OpenWrt with a Quectel or Fibocom module](#brand-openwrt) · [UNISOC and Qualcomm reference designs](#brand-reference) · [D-Link](#brand-dlink) · [TP-Link](#brand-tplink)
 
@@ -36,7 +36,7 @@ Brands: [Huawei](#brand-huawei) · [Brovi](#brand-brovi) · [TD Tech](#brand-td-
 
 ## Huawei
 
-Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
+Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -130,7 +130,7 @@ Notes for this table:
 
 ## Brovi
 
-Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
+Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -164,7 +164,7 @@ Notes for this table:
 
 ## TD Tech
 
-Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
+Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -199,7 +199,7 @@ Notes for this table:
 
 ## SoyeaLink
 
-Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
+Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Huawei (HiLink, also Brovi, TD Tech, SoyeaLink)".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -237,7 +237,7 @@ Notes for this table:
 
 ## ZTE
 
-Usually at `192.168.0.1`; sign in with the admin password (there is no user name). Leave the brand on "Detect automatically" under Settings → Router, or choose "ZTE (zWRT interface: G5, U60, U50 series)" or "ZTE (goform web interface)".
+Usually at `192.168.0.1`; sign in with the admin password (there is no user name). Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "ZTE (zWRT interface: G5, U60, U50 series)" or "ZTE (goform web interface)".
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -295,7 +295,7 @@ Usually at `192.168.0.1`; sign in with the admin password (there is no user name
 Notes for this table:
 
 - △ Data settings: data roaming, the access point (APN) and the data limit only; FengSui does not do clearing the traffic counters here yet (every model in this table).
-- These routers keep one admin session, and a new login signs out whoever is on their web page: while FengSui runs, its reading every 5 seconds signs you out of the router's own page; pause the connection under Settings → Router in FengSui before you use that page (U60 Pro (MU5250), G5 Ultra (MC8530), G5 Ultra (MC8531), G5 Pro (MC8512), G5TS (MC8520), G5F, MC888D and U50 Pro (MU5120)).
+- These routers keep one admin session, and a new login signs out whoever is on their web page: while FengSui runs, its reading every 5 seconds signs you out of the router's own page; pause the connection under FengSui settings → Router in FengSui before you use that page (U60 Pro (MU5250), G5 Ultra (MC8530), G5 Ultra (MC8531), G5 Pro (MC8512), G5TS (MC8520), G5F, MC888D and U50 Pro (MU5120)).
 - After a cell lock is removed, the router goes back to the cell it would choose once the network mode is switched or it restarts; FengSui does neither for you (U60 Pro (MU5250), G5 Ultra (MC8530), G5 Ultra (MC8531), G5 Pro (MC8512), G5TS (MC8520), G5F, MC888D and U50 Pro (MU5120)).
 - SMS is read from and written to the router's own storage; messages kept on the SIM card are not shown (every model in this table).
 - — Battery: only a mobile router has a battery (G5 Ultra (MC8530), G5 Ultra (MC8531), G5 Pro (MC8512), G5TS (MC8520), G5F, MC888D, MC8510, G5C, G5B, MC888 Ultra, MC888 Pro, MC888, MC888S, MC8020, MC801A, MC801A1, MC801, MC889 Pro, MC889A Pro, MC889, MC7010, MC7010D, MC8830, MF79U, MF297D, MF289F, MF286, MF286A, MF286C, MF286D, MF286R, MF283+, MF283U and MF253S).
@@ -307,7 +307,7 @@ Notes for this table:
 
 ## Pinsu
 
-Usually at `192.168.0.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "Pinsu".
+Usually at `192.168.0.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Pinsu".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -329,7 +329,7 @@ Notes for this table:
 
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
-- Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under Settings → Device (every model in this table).
+- Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under FengSui settings → Device (every model in this table).
 - No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (every model in this table).
 - Every Pinsu router goes by this row, since none names its model: FengSui's model for each of them is "Pinsu", and a report of one is registered here (Pinsu).
 
@@ -337,7 +337,7 @@ Notes for this table:
 
 ## Tozed / ZLT (also China Unicom VN007)
 
-Usually at `192.168.0.1`; sign in with the user name and password of the router's page. Leave the brand on "Detect automatically" under Settings → Router, or choose "Tozed / ZLT (also China Unicom VN007)" or "ZTE (goform web interface)".
+Usually at `192.168.0.1`; sign in with the user name and password of the router's page. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Tozed / ZLT (also China Unicom VN007)" or "ZTE (goform web interface)".
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -388,7 +388,7 @@ Notes for this table:
 
 ## FiberHome
 
-Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "FiberHome".
+Usually at `192.168.8.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "FiberHome".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -412,7 +412,7 @@ Notes for this table:
 
 ## NRadio
 
-Usually at `192.168.66.1`; sign in with the user name `root` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "NRadio".
+Usually at `192.168.66.1`; sign in with the user name `root` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "NRadio".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -441,7 +441,7 @@ Notes for this table:
 
 ## OpenWrt with a Quectel or Fibocom module
 
-Usually at `192.168.1.1`; sign in with the user name `root` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "OpenWrt with a Quectel or Fibocom module".
+Usually at `192.168.1.1`; sign in with the user name `root` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "OpenWrt with a Quectel or Fibocom module".
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -513,7 +513,7 @@ Notes for this table:
 
 ## UNISOC and Qualcomm reference designs
 
-Usually at `192.168.0.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "Tozed / ZLT (also China Unicom VN007)" or "Pinsu".
+Usually at `192.168.0.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "Tozed / ZLT (also China Unicom VN007)" or "Pinsu".
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -530,7 +530,7 @@ Notes for this table:
 
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
-- Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under Settings → Device (UNISOC V510 mgdb).
+- Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under FengSui settings → Device (UNISOC V510 mgdb).
 - No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (UNISOC V510 mgdb).
 - △ SMS: sends messages and deletes received ones; deleting a sent message and marking one read are not on record for the router's interface, so FengSui can do neither here (every model but the UNISOC V510 mgdb).
 - FengSui keeps track of what you have not read (it cannot change the router's own unread mark) (every model but the UNISOC V510 mgdb).
@@ -541,7 +541,7 @@ Notes for this table:
 
 ## D-Link
 
-Usually at `192.168.0.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under Settings → Router, or choose "D-Link (DWR series 4G routers)".
+Usually at `192.168.0.1`; sign in with the user name `admin` and the admin password. Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "D-Link (DWR series 4G routers)".
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
@@ -568,7 +568,7 @@ Notes for this table:
 
 ## TP-Link
 
-Usually at `192.168.1.1`; sign in with the admin password (there is no user name). Leave the brand on "Detect automatically" under Settings → Router, or choose "TP-Link (Archer MR and NX series, Deco 5G)".
+Usually at `192.168.1.1`; sign in with the admin password (there is no user name). Leave the brand on "Detect automatically" under FengSui settings → Router, or choose "TP-Link (Archer MR and NX series, Deco 5G)".
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |

@@ -1236,7 +1236,7 @@ export class HilinkRouterSession implements RouterSession {
       // A list that stays dormant is only compared with the one the caller reviewed: that takes no write of it
       if (activating) {
         const access = this.#ctx.device.writeAccess(section);
-        if (access === "disabled") throw new CpeControlValidationError("Check disabled security rules in Settings → Device before activating a list.");
+        if (access === "disabled") throw new CpeControlValidationError("Check disabled security rules in FengSui settings → Device before activating a list.");
         if ((access !== "experimental" && access !== "allowed") ||
             (section !== "firewallMacFilter" && !this.#ctx.device.lanSections.includes(section))) {
           throw new CpeControlValidationError("Cannot check a dormant firewall list. Leave that filter off when enabling the firewall.");

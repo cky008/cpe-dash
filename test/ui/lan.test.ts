@@ -997,7 +997,7 @@ describe("local network and access control in a browser", () => {
       const fw = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))";
       await page.waitUntil(`Boolean(${fw})`, "MAC switch");
       const hint = await page.evaluate<string>(`${fw}.textContent`);
-      assert.match(hint, /editing.*disabled.*Settings → Device/i);
+      assert.match(hint, /editing.*disabled.*FengSui settings → Device/i);
       assert.doesNotMatch(hint, /under Devices/);
       assert.equal(cpe.count("/api/security/mac-filter", "POST"), 0);
     } finally { await closeDialogs(page); await d.close(); }

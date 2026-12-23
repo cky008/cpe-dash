@@ -92,7 +92,7 @@ export function extensionManifest(pkg: PackageJson): Manifest {
     long_description: [
       "FengSui (烽燧) is a self-hosted console for 4G / 5G routers that runs on your own NAS or computer. Its built-in MCP server lets Claude read the router's signal, nearby cells, history and SMS, and, only where you allow it, change the router.",
       "This extension connects Claude Desktop to that server. It runs no server of its own and never talks to the router: it forwards each request to FengSui's MCP address (on your LAN or Tailscale, or behind your HTTPS reverse proxy), with the token you enter. Desktop keeps the token in your system keychain.",
-      "**Before you install:** FengSui must be running (for example in Docker on a NAS) and this computer must reach it. In FengSui, create a token under Settings → Tokens & AI. A token with nothing ticked reads the router and changes nothing.",
+      "**Before you install:** FengSui must be running (for example in Docker on a NAS) and this computer must reach it. In FengSui, create a token under FengSui settings → Tokens & AI. A token with nothing ticked reads the router and changes nothing.",
       "The tools that change the router stay off until you turn them on in FengSui and give the token that permission.",
     ].join("\n\n"),
     author: { name: pkg.author, url: `https://github.com/${pkg.author}` },
@@ -134,7 +134,7 @@ export function extensionManifest(pkg: PackageJson): Manifest {
         type: "string",
         title: "Token · 令牌",
         description:
-          "A token from FengSui's Settings → Tokens & AI. One with nothing ticked reads the router and changes nothing. Desktop keeps it in your system keychain. 在烽燧的「设置 → 令牌与 AI」里生成；不勾任何权限的令牌只能读取，不能改动路由器。令牌保存在系统钥匙串里。",
+          "A token from FengSui settings → Tokens & AI. One with nothing ticked reads the router and changes nothing. Desktop keeps it in your system keychain. 在「烽燧设置 → 令牌与 AI」里生成；不勾任何权限的令牌只能读取，不能改动路由器。令牌保存在系统钥匙串里。",
         sensitive: true,
         required: true,
       },
@@ -234,7 +234,7 @@ export function registryServer(pkg: PackageJson, sha256: string): RegistryServer
           },
           {
             name: "API_TOKEN",
-            description: "A token from FengSui's Settings → Tokens & AI. One with nothing ticked reads the router and changes nothing.",
+            description: "A token from FengSui settings → Tokens & AI. One with nothing ticked reads the router and changes nothing.",
             isRequired: true,
             isSecret: true,
             format: "string",
