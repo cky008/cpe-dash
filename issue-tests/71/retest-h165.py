@@ -16,6 +16,8 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 READS = "telemetry neighbors topology smsRead routerLog upnpMappings battery simCard airplaneMode".split()
 WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter deviceNickname dhcpReservation sipAlg portForward domainFilter ipFilter "
           "simSlot simPin airplaneSwitch networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
+# The section each read is timed under in access.readAtIso
+READ_SECTIONS = {"telemetry": "telemetry", "neighbors": "neighbors", "topology": "topology", "smsRead": "sms", "routerLog": "routerLog", "upnpMappings": "upnpMappings"}
 # A nickname saved in FengSui has no router readback.
 LAN = {
     "firewallMacFilter": "set_firewall_mac_filter",
@@ -31,6 +33,10 @@ ACTIONS = ("reconnect_cellular set_network_mode sms_send sms_mark_read sms_delet
 # The writes this round tries: what the report says each is on this router
 ROUND = "bandLock cellLock securitySwitches wifi antenna accessControl networkMode".split() + list(LAN)
 WRITE_STATES = "verified enabled disabled unsupported not_implemented unknown".split()
+# Why a write is closed: what the report's access.writeReasons says, in words
+WHY = {"unsupported": "the router does not support it", "not_implemented": "FengSui has not built it for this router", "disabled": "turned off in FengSui",
+       "insufficient": "too little was read to tell", "unknown": "not identified yet, export again later"}
+REASONS = "differs unreadable send_failed send_unconfirmed no_change unclear_change no_restart no_evidence".split()
 FIVE_G = "sa nsa sa_nsa".split()
 MODES = "auto lte nr_sa nr_nsa nr_lte lte_tdd lte_fdd lte_wcdma wcdma gsm".split()
 CAPABILITY = "supported unsupported restricted unknown".split()
@@ -86,6 +92,8 @@ def report(path):
     data = obj(json.loads(match.group(1) if match else text))
     data = obj(data.get("report", data))
     identity = obj(data.get("identity"))
+    if "identity" in data and data["identity"] is None:
+        fail("FengSui has not identified the router yet. Wait a minute or two and export the report again.", "烽燧还没识别出路由器，等一两分钟再重新导出报告。")
     if identity.get("model") != "H165-383":
         fail("Expected an H165-383 device report.", "需要 H165-383 的设备报告。")
     at = timestamp(data.get("generatedAtIso"))
@@ -137,12 +145,21 @@ def compare(after_path, before_path):
     actions = dict.fromkeys(ACTIONS, missing)
     features = {**reads, **dict.fromkeys(WRITES, missing)}
     sequence = {}
+    details = []
     lan_results = {key: [] for key in LAN}
     sms_send_status = missing
     for _, row in sorted(events, key=lambda event: event[0]):
         action, feature = row.get("action"), row.get("feature")
         outcome = row.get("outcome")
         result = choice(row.get("readback"), ["match", "mismatch", "pending", "accepted", "none"], "unknown") if outcome == "applied" else choice(outcome, ["failed"], "unknown")
+        if result != "match":
+            # Every write that did not read back as written, with the router's error code
+            detail = {"action": choice(action, ACTIONS, choice(feature, WRITES, "unknown")), "result": result}
+            if choice(row.get("reason"), REASONS, None):
+                detail["reason"] = row["reason"]
+            if isinstance(row.get("code"), str) and re.fullmatch(r"-1|[0-9]{4,8}", row["code"]):
+                detail["code"] = row["code"]
+            details.append(detail)
         if action in ACTIONS:
             actions[action] = result
             if isinstance(feature, str) and LAN.get(feature) == action:
@@ -165,6 +182,22 @@ def compare(after_path, before_path):
             sequence.setdefault(feature, []).append(result)
     version = data.get("fengsuiVersion")
     access = obj(obj(data.get("access")).get("features"))
+    reasons = obj(obj(data.get("access")).get("writeReasons"))
+    why = {feature: WHY.get(choice(reasons.get(feature), WHY), "not reported") for feature in WRITES
+           if choice(access.get(feature), WRITE_STATES) in ("disabled", "unsupported", "not_implemented", "unknown")}
+    # "works" can come from before FengSui restarted, or from an earlier version
+    read_at = obj(data.get("access")).get("readAtIso")
+    read_times = {}
+    for feature, section in READ_SECTIONS.items():
+        at = timestamp(obj(read_at).get(section))
+        if read_at is None:
+            read_times[feature] = "not reported"
+        elif at is None:
+            read_times[feature] = "not since FengSui started"
+        elif not before_path:
+            read_times[feature] = "since FengSui started"
+        else:
+            read_times[feature] = "after the baseline" if at > start else "before the baseline"
     router_review = {}
     for key, results in lan_results.items():
         if not before_path:
@@ -182,8 +215,8 @@ def compare(after_path, before_path):
     write_access = {feature: choice(access.get(feature), WRITE_STATES) for feature in ROUND}
     return {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version) else "unknown",
             "evidence": "writes since baseline" if before_path else "latest recorded writes; these may predate this version",
-            "reads": reads, "actions": actions, "features": features, "writeSequence": sequence, "routerReview": router_review, "smsSendStatus": sms_send_status, "ussd": capability(data),
-            "writeAccess": write_access, "lockFreqAllBands": all_bands_form(data)}
+            "reads": reads, "readTimes": read_times, "actions": actions, "features": features, "writeSequence": sequence, "writeDetails": details, "routerReview": router_review, "smsSendStatus": sms_send_status, "ussd": capability(data),
+            "writeAccess": write_access, "whyUnavailable": why, "lockFreqAllBands": all_bands_form(data)}
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -345,6 +378,30 @@ ZH = {
     "enabled": "已开启",
     "disabled": "已关闭",
     "not_implemented": "未实现",
+    "readTimes": "这些读数是什么时候读的",
+    "since FengSui started": "烽燧这次启动后",
+    "not since FengSui started": "烽燧这次启动后没读过",
+    "after the baseline": "基线报告之后",
+    "before the baseline": "基线报告之前",
+    "whyUnavailable": "不能写的原因",
+    "the router does not support it": "路由器不支持",
+    "FengSui has not built it for this router": "烽燧还没做",
+    "turned off in FengSui": "在烽燧里关掉了",
+    "too little was read to tell": "读到的不够，还不能判断",
+    "not identified yet, export again later": "还没识别到，稍后重新导出",
+    "writeDetails": "没有回读一致的写入",
+    "action": "操作",
+    "result": "结果",
+    "reason": "原因",
+    "code": "错误码",
+    "differs": "读回来的不一样",
+    "unreadable": "没能读回来",
+    "send_failed": "路由器报告发送失败",
+    "send_unconfirmed": "没等到发送结果",
+    "no_change": "短信条数没变",
+    "unclear_change": "短信条数变化对不上",
+    "no_restart": "没看到断线重连或重启",
+    "no_evidence": "没有读数能判断",
     "lockFreqAllBands": "锁频的频段写法",
     "list or prefixed mask": "可能是频段列表或带前缀的掩码",
     "hex mask": "十六进制掩码",

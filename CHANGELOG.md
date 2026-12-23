@@ -77,7 +77,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **An illustrated tour covers device controls, data analysis and the yearly report.** It is in both languages and uses the simulated router. The guide also explains history settings, access schedules, LAN and security, backups and the check after a lock.
 
 ### Tests
-- The H165-383 retest kit covers the new device and network writes (#71). It compares two device reports offline and never writes to the router.
+- The H165-383 retest kit covers the new device and network writes (#71). It compares two device reports offline and never writes to the router. It now says why a write is unavailable, lists the writes that did not read back as written with the router's error code, and tells a reading made this time from one left over from before a restart. Its Python and Node scripts are checked against reports this version makes.
 - Maintainer tools can check a router page capture offline against FengSui's own parsers. They print no values from the capture.
 
 ### Container and CI

@@ -30,9 +30,15 @@ const ACTIONS = ["reconnect_cellular", "set_network_mode", "sms_send", "sms_mark
 // The writes this round tries: what the report says each is on this router
 const ROUND = ["bandLock", "cellLock", "securitySwitches", "wifi", "antenna", "accessControl", "networkMode", ...Object.keys(LAN)];
 const WRITE_STATES = ["verified", "enabled", "disabled", "unsupported", "not_implemented", "unknown"];
+// Why a write is closed: what the report's access.writeReasons says, in words
+const WHY: Dict = { unsupported: "the router does not support it", not_implemented: "FengSui has not built it for this router", disabled: "turned off in FengSui",
+  insufficient: "too little was read to tell", unknown: "not identified yet, export again later" };
+const REASONS = ["differs", "unreadable", "send_failed", "send_unconfirmed", "no_change", "unclear_change", "no_restart", "no_evidence"];
 const FIVE_G = ["sa", "nsa", "sa_nsa"];
 // This downloadable file runs on its own. A test compares its allowlist with the capability registry.
 const READS = ["telemetry", "neighbors", "topology", "smsRead", "routerLog", "upnpMappings", "battery", "simCard", "airplaneMode"];
+// The section each read is timed under in access.readAtIso
+const READ_SECTIONS = { telemetry: "telemetry", neighbors: "neighbors", topology: "topology", smsRead: "sms", routerLog: "routerLog", upnpMappings: "upnpMappings" };
 const WRITES = [
   "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "deviceNickname", "dhcpReservation", "sipAlg", "portForward", "domainFilter", "ipFilter",
   "simSlot", "simPin", "airplaneSwitch", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd",
@@ -58,6 +64,7 @@ function timestamp(value: unknown): number {
 function report(value: unknown) {
   const data = record(value);
   const identity = record(data.identity);
+  if (data.identity === null) throw new Error("FengSui has not identified the router yet. Wait a minute or two and export the report again.");
   if (identity.model !== "H165-383") throw new Error("This report must identify the router as H165-383.");
   const at = timestamp(data.generatedAtIso);
   if (!Number.isFinite(at) || !Array.isArray(data.checks) || !Array.isArray(data.writes)) throw new Error("Incomplete device report.");
@@ -108,6 +115,12 @@ export function assessReports(latest: unknown, baseline?: unknown) {
     features[feature] = sequence.at(-1) ?? "not tested in this interval";
     if (sequence.length) writeSequence[feature] = sequence;
   }
+  // Every write that did not read back as written, with the router's error code
+  const writeDetails = history.filter(row => outcome(row) !== "match").map(row => ({
+    action: allowed(row.action, ACTIONS, allowed(row.feature, WRITES)), result: outcome(row),
+    ...(typeof row.reason === "string" && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
+    ...(typeof row.code === "string" && /^(?:-1|[0-9]{4,8})$/.test(row.code) ? { code: row.code } : {}),
+  }));
   const routerReview: Record<string, string> = {};
   for (const [feature, action] of Object.entries(LAN)) {
     const results = history.filter(row => row.feature === feature && row.action === action).map(outcome);
@@ -131,10 +144,25 @@ export function assessReports(latest: unknown, baseline?: unknown) {
   const version = current.data.fengsuiVersion;
   const ussd = record(record(record(current.data.capabilities).features).ussd);
   const access = record(record(current.data.access).features);
+  const reasons = record(record(current.data.access).writeReasons);
+  const whyUnavailable: Record<string, string> = {};
+  for (const feature of WRITES) {
+    if (["disabled", "unsupported", "not_implemented", "unknown"].includes(allowed(access[feature], WRITE_STATES, ""))) {
+      whyUnavailable[feature] = String(WHY[allowed(reasons[feature], Object.keys(WHY), "")] ?? "not reported");
+    }
+  }
+  // "works" can come from before FengSui restarted, or from an earlier version
+  const readAt = record(current.data.access).readAtIso;
+  const readTimes = Object.fromEntries(Object.entries(READ_SECTIONS).map(([feature, section]) => {
+    if (typeof readAt !== "object" || readAt === null) return [feature, "not reported"];
+    const time = timestamp(record(readAt)[section]);
+    if (!Number.isFinite(time)) return [feature, "not since FengSui started"];
+    return [feature, !before ? "since FengSui started" : time > before.at ? "after the baseline" : "before the baseline"];
+  }));
   const writeAccess = Object.fromEntries(ROUND.map(feature => [feature, allowed(access[feature], WRITE_STATES, "not reported")]));
   return { version: typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : "unknown",
-    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, actions, features, writeSequence, routerReview, smsSendStatus,
-    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported"), writeAccess, lockFreqAllBands: allBandsForm(current.data) };
+    evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, readTimes, actions, features, writeSequence, writeDetails, routerReview, smsSendStatus,
+    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported"), writeAccess, whyUnavailable, lockFreqAllBands: allBandsForm(current.data) };
 }
 
 export function liveReadings(response: unknown, now: number) {
@@ -289,6 +317,30 @@ const ZH: Readonly<Record<string, string>> = {
   har: "HAR 摘要", path: "路径", fields: "字段", "Expected a HAR file.": "需要 HAR 格式的文件。", "The HAR is too large.": "HAR 文件过大。",
   version: "烽燧版本",
   writeAccess: "这一轮的写入在本机的状态", verified: "已验证", enabled: "已开启", disabled: "已关闭", not_implemented: "未实现",
+  "readTimes": "这些读数是什么时候读的",
+  "since FengSui started": "烽燧这次启动后",
+  "not since FengSui started": "烽燧这次启动后没读过",
+  "after the baseline": "基线报告之后",
+  "before the baseline": "基线报告之前",
+  "whyUnavailable": "不能写的原因",
+  "the router does not support it": "路由器不支持",
+  "FengSui has not built it for this router": "烽燧还没做",
+  "turned off in FengSui": "在烽燧里关掉了",
+  "too little was read to tell": "读到的不够，还不能判断",
+  "not identified yet, export again later": "还没识别到，稍后重新导出",
+  "writeDetails": "没有回读一致的写入",
+  "action": "操作",
+  "result": "结果",
+  "reason": "原因",
+  "code": "错误码",
+  "differs": "读回来的不一样",
+  "unreadable": "没能读回来",
+  "send_failed": "路由器报告发送失败",
+  "send_unconfirmed": "没等到发送结果",
+  "no_change": "短信条数没变",
+  "unclear_change": "短信条数变化对不上",
+  "no_restart": "没看到断线重连或重启",
+  "no_evidence": "没有读数能判断",
   lockFreqAllBands: "锁频的频段写法", "list or prefixed mask": "可能是频段列表或带前缀的掩码", "hex mask": "十六进制掩码",
   "digits only: a mask if two bands were locked": "只有数字：锁了两个频段就是掩码", "no lock to read": "当时没有锁定，看不出",
   lock_band: "锁频段", lock_cell: "锁小区", unlock_rf_locks: "解除锁定", auto_unlock_rf_locks: "自动撤销锁定",
@@ -328,6 +380,7 @@ const ZH: Readonly<Record<string, string>> = {
   "previous sync recorded": "有历史同步记录", "no sync recorded": "未发现同步记录",
   "Expected an exported device report (JSON or a Markdown report with a JSON block).": "请使用导出的 JSON 设备报告，或包含该 JSON 的 Markdown 报告。",
   "This report must identify the router as H165-383.": "该报告需要来自 H165-383。",
+  "FengSui has not identified the router yet. Wait a minute or two and export the report again.": "烽燧还没识别出路由器，等一两分钟再重新导出报告。",
   "Incomplete device report.": "设备报告不完整。", "Use an earlier baseline from the same router and firmware.": "请使用来自同一路由器和固件、时间更早的基线报告。",
   "No cached H165-383 reading. Check the FengSui dashboard first.": "未找到 H165-383 读数，请先检查烽燧面板。",
   "The telemetry is stale. Resume normal polling, wait for an update, and try again.": "遥测已过期，请恢复正常轮询并等待更新。",

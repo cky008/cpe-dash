@@ -14,9 +14,9 @@ On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester
 
 ## Start offline · 先离线比较
 
-Create a device report in **Settings → Device** immediately before each item. Keep the original settings locally. Ask separately for permission to change and restore. Verify the effect on the test device. After checking restoration, export another report from the same router and firmware. Keep dates and time zones intact. Newest file goes first. Stop on an unclear result. Never repeat a write automatically.
+After an upgrade or restart, wait a minute or two until no write under **Settings → Device** says "not identified yet". Create a device report there immediately before each item. Keep the original settings locally. Ask separately for permission to change and restore. Verify the effect on the test device. After checking restoration, export another report from the same router and firmware. Keep dates and time zones intact. Newest file goes first. Stop on an unclear result. Never repeat a write automatically.
 
-每项开始前从「设置 → 设备」导出 before.json。在本地保留原设置，变更和恢复分别确认，在测试设备上核实效果。恢复核对后立即从同一台路由器、同一固件导出 after.json。保留日期和时区，新的放前面。结果不明时停下核实，不自动重试。
+升级或重启后先等一两分钟，等「设置 → 设备」里没有「还没识别到」的写入。每项开始前从那里导出 before.json。在本地保留原设置，变更和恢复分别确认，在测试设备上核实效果。恢复核对后立即从同一台路由器、同一固件导出 after.json。保留日期和时区，新的放前面。结果不明时停下核实，不自动重试。
 
 | Task / 操作 | Python | Node |
 | --- | --- | --- |
@@ -33,8 +33,10 @@ Use `--lang en` for English or `--lang zh` for Chinese. On Windows, `py -3` can 
 | Field / 字段 | What to check | 核对方法 |
 | --- | --- | --- |
 | `writeAccess` | Only consider enabled or verified operations. Leave disabled items alone. | 只考虑已启用或已验证的项目，不更改用户已关闭的功能。 |
-| `reads` | Latest report only. Check UPnP mappings and router log availability without sharing details. | 只看最新报告。核对是否能读取 UPnP 映射和日志，不公开明细。 |
+| `whyUnavailable` | Why a write is closed. The router lacks it, FengSui has not built it, you turned it off or too little was read. "Not identified yet" means wait and export again. It does not mean unsupported. | 不能写的原因。路由器不支持、烽燧还没做、自己关掉、读到的不够，是四回事。「还没识别到」要等一会儿重新导出，不等于不支持。 |
+| `reads` / `readTimes` | Latest report only. Check UPnP mappings and router log availability without sharing details. `works` can be left over from before a restart or upgrade. `readTimes` says whether it was read this time. | 只看最新报告。核对是否能读取 UPnP 映射和日志，不公开明细。「正常」可能是重启或升级前留下的，是不是这次读的看 `readTimes`。 |
 | `actions` / `writeSequence` | Last action result and each feature's readbacks in time order. Unknown or invalid timestamps are excluded. | 查看各动作最后结果和每项功能按时间排列的回读。缺时区或时间无效的记录会被跳过。 |
+| `writeDetails` | Writes that did not read back as written, with the reason and the router's error code. | 没有回读一致的写入，附原因和路由器的错误码。 |
 | `routerReview` | Review firewall MAC filtering, nicknames, DHCP, IP and domain filters, port forwarding and SIP ALG. Check both effect and restoration yourself, even after several matches. | 复核外网 MAC 名单、昵称、固定 IP、IP 过滤、域名过滤、端口转发和 SIP ALG。多次回读一致仍需核对实际效果与恢复。 |
 | `lockFreqAllBands` | A text field alone cannot distinguish a list from a mask with a prefix. A hex shape means a mask. Two known locked bands can disambiguate digits. | 仅凭文本长度无法区分列表和带前缀的掩码。十六进制形状表示掩码。只有数字时，可用已有双频段锁定记录帮助识别。 |
 
