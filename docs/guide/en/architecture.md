@@ -59,7 +59,7 @@ Locking a cell, for example:
 | NRadio | LuCI web pages, plus some endpoints written like HiLink's | — |
 | OpenWrt | ubus; the cellular part is the module's AT commands, sent through a modem service on the router | ubus, AT commands (Quectel, Fibocom) |
 
-Which models support which features is in [Supported devices](supported-devices.md); how writes are on by default on models other than the H168-383, and how to turn them off, is in [Other models and brands](other-routers.md).
+Which models support which features is in [Supported devices](supported-devices.md); how experimental writes are on by default on every model, and how to turn them off, is in [Other models and brands](other-routers.md).
 
 ## Where the data lives
 

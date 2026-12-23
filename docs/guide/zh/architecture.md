@@ -59,7 +59,7 @@ order: 20
 | 鲲鹏无限 | LuCI 网页接口，加上一部分和 HiLink 写法相近的接口 | — |
 | OpenWrt | ubus；蜂窝部分是模组的 AT 指令，经路由器上的模组服务发出 | ubus、AT 指令（移远、广和通） |
 
-哪些型号支持哪些功能，见[支持的设备](supported-devices.md)；在 H168-383 以外的路由器上，写入怎样默认开启、怎样关闭，见[其他型号与品牌](other-routers.md)。
+哪些型号支持哪些功能，见[支持的设备](supported-devices.md)；实验性写入在所有型号上怎样默认开启、怎样关闭，见[其他型号与品牌](other-routers.md)。
 
 ## 数据存在哪里
 

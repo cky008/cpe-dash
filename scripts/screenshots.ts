@@ -159,9 +159,12 @@ const SHOTS: ReadonlyArray<Shot> = [
     scenario: "normal",
     theme: "fengsui-sujian",
     prepare: async (page) => {
-      // The demo household already has blocked Wi-Fi devices (one online, one gone offline) to restore
-      await page.waitUntil("document.querySelector('#topologyCard')?.textContent?.includes('已断网') === true", "the blocked badges");
+      // The demo household already has a device on the Wi-Fi blacklist: it dropped offline, and its row carries the Wi-Fi list's own badge
+      const badge = "[...document.querySelectorAll('#topologyCard tbody tr .fs-badge.text-error')].find((el) => el.textContent === 'Wi-Fi 名单已拦截')";
+      await page.waitUntil(`${badge} !== undefined`, "the Wi-Fi list badge");
       await page.evaluate("document.querySelector('#topologyCard').scrollIntoView({ block: 'center' })");
+      // Offline rows come last, below the edge of the card's own scrolling list
+      await page.evaluate(`${badge}.closest('tr').scrollIntoView({ block: 'nearest', behavior: 'instant' }); true`);
     },
   },
   {

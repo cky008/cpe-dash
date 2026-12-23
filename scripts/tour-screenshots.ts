@@ -91,7 +91,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   await shot("wifi");
 
   await prepare();
-  for (const [action, list] of [["[data-policy=allow]", "allow"], ["section:not([data-section]) .join button:nth-of-type(3)", "wifi"]] as const) {
+  for (const [action, list] of [["[data-policy=allow]", "allow"], ["[data-section=wifi] .join button:nth-of-type(3)", "wifi"]] as const) {
     await click("#accessDialog " + action);
     const apply = `#accessDialog [data-apply=${list}]`;
     await wait(apply);

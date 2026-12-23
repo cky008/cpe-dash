@@ -98,9 +98,9 @@ Select the pencil again. When the original name is available and differs from th
 
 ### See where the name is saved
 
-The demo’s default router is an H168-383. Renaming on it is an experimental write, on by default, and the name goes to the router. A name marked FengSui nickname in the list is kept only in FengSui. That happens when the router cannot take names or you turned this write off under Settings → Device. Remove FengSui nickname later deletes just this local name and leaves the router unchanged. After reconnection, compare conflicting names before choosing one. After a timeout, refresh to check what was saved.
+The demo’s default router is an H168-383. Renaming on it is an experimental write, on by default, and the name goes to the router. The dialog tells you where the name will be saved. A name marked FengSui nickname in the list is kept only in FengSui. That happens when FengSui cannot write names to that router, or did not read enough to do it. The dialog says which. If you turn this write off under Settings → Device, you cannot rename devices, and FengSui does not save new names either. Nicknames already in FengSui stay. Remove FengSui nickname later deletes just this local name and leaves the router unchanged. After reconnection, compare conflicting names before choosing one. After a timeout, refresh to check what was saved.
 
-![A notice that FengSui will store the nickname](../../screenshots/tour-en-local.webp)
+![The rename dialog says the name can be written to the router](../../screenshots/tour-en-local.webp)
 
 ## Plan access and check the network
 
