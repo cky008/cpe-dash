@@ -79,7 +79,7 @@ You can try the rest in the [live demo](https://cky008.github.io/fengsui-demo/):
 
 ### Verified devices
 
-- FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). [Report #3](https://github.com/cky008/cpe-dash/issues/3) also confirms four cellular settings.
+- FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). [Report #3](https://github.com/cky008/cpe-dash/issues/3) confirms four cellular settings, and [report #999](https://github.com/cky008/cpe-dash/issues/999) the firewall list, device names, IP reservations, IP and domain filters, port forwarding and SIP ALG. Every write FengSui offers on it has been verified on a real one.
 - **Huawei H165-383** · [14 features on 4.4.0.1(H1600SP1C983)](https://github.com/cky008/cpe-dash/issues/71), including SMS, LTE band locking, redial, mobile data, network mode, operator selection, data roaming and the traffic counters. On the tester’s network, SMS worked only with the router’s 5G mode set to SA. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control use the H168-383’s requests and still need a report.
 - **ZTE MC8512** · [4 features on BD_FLYMODEMCNMC8512V1.0.0B04](https://github.com/cky008/cpe-dash/issues/45). Signal and traffic, SIM status, network mode and the data limit. Nearby cells, connected devices and band locking still need a retest.
 

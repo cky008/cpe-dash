@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import type { DeviceAccessSnapshot, SchedulerStatusSnapshot, WriteResultRecord } from "../src/api-contract.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES } from "../src/router-family.ts";
@@ -12,6 +12,7 @@ import { cellularOpen } from "../web/src/core/cellular-view.ts";
 import { canEditNickname, canWrite, experimentalOffer, experimentalWrites, firewallEditor, hasSwitch, isExperimentalWrite, locksGuarded, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
 import { deviceFeatureKey, featureKey, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, supportCells, switchScope, writeResultDetail, writeStateKey, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
+import { withoutRegistrations } from "./helpers/registrations.ts";
 
 /** What the console offers for the router it watches (multi-model phase 2), decided without the DOM. */
 
@@ -77,6 +78,12 @@ describe("console: the router's write and read access", () => {
 
 describe("console: the later writes of a verified model, and why a write is closed", () => {
   const LATER = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const;
+  // All seven are filed as verified on it since (issue #999): the rule for the next one nobody filed is tested without them
+  let fileAgain = (): void => undefined;
+  before(() => {
+    fileAgain = withoutRegistrations("H168-383", LATER);
+  });
+  after(() => fileAgain());
   /** The status a real gate hands the console for the H168-383, whose probe showed what these writes need. */
   const h168 = (found: ReadonlyArray<string> = LATER, off: ReadonlyArray<string> = []): SchedulerStatusSnapshot => {
     const device = new DeviceAccess();
@@ -103,6 +110,20 @@ describe("console: the later writes of a verified model, and why a write is clos
     assert.equal(firewallEditor(seen), "local");
     assert.equal(canEditNickname(seen, false), true, "the name goes to the router");
     assert.equal(unlockTextKeys(seen).label, "ctl.unlock_all");
+  });
+
+  it("shows them as verified once filed: open without evidence, no switch, no mark, and an old choice to turn one off no longer counts", () => {
+    fileAgain();
+    try {
+      const seen = h168([], LATER);
+      for (const feature of LATER) {
+        assert.deepEqual([canWrite(seen, feature), hasSwitch(seen, feature), isExperimentalWrite(seen, feature), unconfirmedWrite(seen, [feature])], [true, false, false, false], feature);
+        assert.equal(writeState(seen, feature), "verified");
+      }
+      assert.equal(firewallEditor(seen), "local");
+    } finally {
+      withoutRegistrations("H168-383", LATER);
+    }
   });
 
   it("shows one the owner turned off as off, still switchable and still experimental, and leaves the rest on", () => {

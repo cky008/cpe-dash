@@ -199,8 +199,9 @@ describe("experimental switch: what each write is on a router", () => {
     // Nothing its verification covers is switched off, whatever a list says
     h168.setDisabledWrites([{ model: "H168-383", feature: "reboot" }]);
     assert.deepEqual(new Set(WRITE_FEATURES.filter((f) => isProtocolVerified(f)).map((f) => h168.writeState(f))), new Set(["verified"]));
-    // What came later goes by what the router showed, as on any model: this one answered none of their endpoints
-    for (const later of ["firewallMacFilter", "deviceNickname", "dhcpReservation", "sipAlg", "portForward", "domainFilter", "ipFilter", "ussd"] as const) assert.equal(h168.writeState(later), "unsupported", later);
+    // The firewall list and the LAN writes were checked on it since (issue #999); what nobody filed goes by what the router showed
+    for (const later of ["firewallMacFilter", "deviceNickname", "dhcpReservation", "sipAlg", "portForward", "domainFilter", "ipFilter"] as const) assert.equal(h168.writeState(later), "verified", later);
+    assert.equal(h168.writeState("ussd"), "unsupported");
     // Of the cellular settings the ones checked on it (issue #3) are verified; HiLink has no request on record for the others
     const checked: ReadonlySet<string> = new Set(["networkMode", "operatorSelect", "roaming", "trafficReset"]);
     assert.deepEqual(new Set(CELLULAR_WRITE_FEATURES.filter((f) => !checked.has(f) && f !== "ussd").map((f) => h168.writeState(f))), new Set(["not_implemented"]));

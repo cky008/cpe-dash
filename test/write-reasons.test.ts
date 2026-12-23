@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { DeviceAccess, type WriteFeatureState, type WriteReason } from "../src/device-access.ts";
 import { type DeviceProbeResult, buildDeviceReport, experimentalEvidence, experimentalVerdicts, keepAnswers } from "../src/device-profile.ts";
 import { WRITE_FEATURES } from "../src/features.ts";
+import { withoutRegistrations } from "./helpers/registrations.ts";
 
 /**
  * Why a write is open or closed (`DeviceAccess.writeReason`): an explanation beside the gate's own
@@ -37,6 +38,13 @@ const seen = (probe: DeviceProbeResult | null, model = MODEL): DeviceAccess => {
 const told = (device: DeviceAccess): [WriteFeatureState, WriteReason] => [device.writeState("deviceNickname"), device.writeReason("deviceNickname")];
 
 describe("why a write is open or closed", () => {
+  // Verified on the H168-383 since (issue #999): the rule for a write nobody filed is tested without the entry
+  let fileAgain = (): void => undefined;
+  before(() => {
+    fileAgain = withoutRegistrations("H168-383", ["deviceNickname"]);
+  });
+  after(() => fileAgain());
+
   it("keeps a later write of the verified model closed until its identification found what it needs", () => {
     // A fresh install whose first poll named the model: the router was not asked yet, which is no fault of its
     const device = seen(null, "H168-383");

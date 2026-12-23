@@ -71,6 +71,14 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "networkMode", access: "write", issue: 3 },
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "operatorSelect", access: "write", issue: 3 },
   { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "trafficReset", access: "write", issue: 3 },
+  // The firewall list, device names and LAN writes, checked through FengSui on a real one with its owner present (2026-12-22 and 23)
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "firewallMacFilter", access: "write", issue: 999 },
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "deviceNickname", access: "write", issue: 999 },
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "dhcpReservation", access: "write", issue: 999 },
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "ipFilter", access: "write", issue: 999 },
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "domainFilter", access: "write", issue: 999 },
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "portForward", access: "write", issue: 999 },
+  { family: "huawei", model: "H168-383", softwareVersion: "4.4.0.1", feature: "sipAlg", access: "write", issue: 999 },
   // The G5 Pro's first report (2026-11-30). Its operator scan was taken but listed nobody, so choosing the operator is not here
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "telemetry", access: "read", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "simCard", access: "read", issue: 45 },

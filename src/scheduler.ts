@@ -1462,8 +1462,8 @@ export class MutexSessionScheduler extends EventEmitter {
         this.#lastError = null;
 
         // A write that reads itself back and sent something: recorded, its read-back said, a mismatch alerted.
-        // Every experimental write does, on any model, and so do the H168-383's verified cellular settings;
-        // its other verified writes leave the check empty
+        // Every experimental write does, on any model, and so does what was verified on the H168-383 later (its cellular settings,
+        // the firewall list, device names and LAN writes); its other verified writes leave the check empty
         const checked = gate.write && gate.write.check.endpoints.length > 0 ? gate.write : null;
         const record = checked ? this.#recordGenericWrite(actionName, feature, checked.check, "applied", null) : null;
 

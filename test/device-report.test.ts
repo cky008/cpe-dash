@@ -159,17 +159,16 @@ describe("device profile: the token route", () => {
       // The router's row of Supported devices: the verified model
       const row = (await responseOf()).support;
       const lan = row?.notes?.map((n) => n.en).filter((note) => note.startsWith("LAN & security: ")) ?? [];
-      assert.deepEqual([lan.length, new Set(lan).size], [8, 8], "a condition of its own for each of the column's features");
-      // Access control has a new feature outside the model's original verification.
+      assert.deepEqual([lan.length, new Set(lan).size], [2, 2], "a condition of its own for the UPnP port list and the router log, which nobody filed for it");
       assert.deepEqual(
         [row?.family, row?.model, row?.section, row?.notes?.map((n) => n.en).filter((note) => !note.startsWith("LAN & security: "))],
-        ["huawei", "H168-383", "huawei", ["Access control: requires the device list and advertised support for firewall MAC filtering at identification. Both the firewall and its MAC filter must be on for the list to take effect","Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]]
+        ["huawei", "H168-383", "huawei", ["Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]]
       );
       // Everything ✓ but what came later: no battery on a CPE (—); the SIM card and airplane mode readings not
       // checked on it yet; of the cellular settings the ones checked in person (issue #3): the mode and the
-      // operator ✓, roaming and the counters △ (no APN or limit), USSD switched off —; internet blocking and the LAN writes are experimental there, each with its condition
-      assert.deepEqual(row?.modules.map((m) => m.mark).slice(-7), ["—", "△", "", "✓", "△", "—", "△"]);
-      assert.equal(row?.modules.at(-8)?.mark, "✓/△");
+      // operator ✓, roaming and the counters △ (no APN or limit), USSD switched off —; internet blocking and the LAN writes ✓ (issue #999), but for the two readings beside them
+      assert.deepEqual(row?.modules.map((m) => m.mark).slice(-7), ["—", "△", "", "✓", "△", "—", "✓/✓/✓/✓/✓/△/✓/△"]);
+      assert.equal(row?.modules.at(-8)?.mark, "✓");
       assert.ok(row?.modules.slice(0, -8).every((m) => m.mark === "✓"));
 
       // A router whose allowlisted identity fields carry identifiers: the allowlist alone would let them through

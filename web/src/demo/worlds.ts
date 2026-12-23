@@ -289,7 +289,7 @@ export function createDemoRouter(opts: DemoWorldOptions = {}): DemoRouter {
     password: DEMO_CPE_PASSWORD,
     // The cellular settings checked on the real H168-383 (issue #3), answered as it did
     cellular: true,
-    // Device names, fixed addresses, the firewall lists, port forwarding and SIP ALG: experimental on the H168-383, on by default
+    // Device names, fixed addresses, the firewall lists, port forwarding and SIP ALG, checked on the real H168-383 (issue #999)
     lan: true,
     fault: (p, method, headers) => {
       if (method !== "GET") return undefined;

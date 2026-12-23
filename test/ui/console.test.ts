@@ -3750,8 +3750,41 @@ describe("the console in a browser", () => {
     }
   });
 
-  it("has the H168-383's experimental writes on by default, and keeps one off across a reload until its owner turns it back on", async () => {
+  it("shows every write of the H168-383 as verified, the later ones too, with nothing to turn off or to ask first", async () => {
     const d = await world();
+    try {
+      await until(() => d.stack.scheduler.device.writeState("sipAlg") === "verified" && d.stack.monitor.getDeviceProbe() !== null, "the identification");
+      await signIn(page, d);
+      await openSettings(page, "Device");
+      await page.waitUntil("document.querySelector('#settingsDialog li[data-feature=sipAlg][data-state=verified]') !== null", "SIP ALG verified");
+      const shown = await page.evaluate<string[]>(`["bandLock", "firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"].filter((f) => { const li = document.querySelector('#settingsDialog li[data-feature=' + f + ']'); return li?.dataset.state !== 'verified' || li.querySelector('input') !== null || li.querySelector('[data-role=experimental]') !== null; })`);
+      assert.deepEqual(shown, [], "each verified, without a switch or an experimental mark");
+      await closeDialogs(page);
+
+      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]') !== null", "the LAN button");
+      await page.click("#topologyCard [data-action=lan]");
+      await page.waitUntil("document.querySelector('#lanDialog [data-action=sipAlg]')?.disabled === false", "the LAN panel");
+      await page.click("#lanDialog [data-action=sipAlg]");
+      const port = "document.querySelector('#lanDialog input[name=port]')";
+      await page.waitUntil(`${port} !== null`, "the port to edit");
+      const writes = (): number => (d.router.cpe?.stats.writes ?? []).filter((write) => write.path === "/api/security/sip").length;
+      await page.evaluate(`${port}.value = "5062"; ${port}.dispatchEvent(new Event("input", { bubbles: true })); true`);
+      await page.click("#lanDialog [data-action=save]");
+      await page.waitUntil(isOpen("confirmDialog"), "the write's own confirmation");
+      assert.doesNotMatch(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /never checked on a real router/);
+      assert.equal(writes(), 0, "nothing sent before the confirmation");
+      await page.click("#confirmOk");
+      await until(() => writes() === 1, "the write at the router");
+      await page.waitUntil(`${port}?.value === "5062"`, "the setting as read back");
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await closeDialogs(page);
+      await d.close();
+    }
+  });
+
+  it("has a model's experimental LAN writes on by default, and keeps one off across a reload until its owner turns it back on", async () => {
+    const d = await world({ scenario: "security" });
     try {
       const { settings, scheduler } = d.stack;
       await until(() => scheduler.device.writeState("sipAlg") === "enabled", "the identification to find the SIP settings");
@@ -3774,9 +3807,8 @@ describe("the console in a browser", () => {
       await openDevice("enabled");
       const shown = await page.evaluate<Array<[string, boolean, boolean]>>(`${JSON.stringify(LATER)}.map((f) => { const li = document.querySelector('#settingsDialog li[data-feature=' + f + ']'); return [li?.dataset.state ?? 'missing', li?.querySelector('input')?.checked === true, li?.querySelector('[data-role=experimental]') != null]; })`);
       assert.deepEqual(shown, LATER.map(() => ["enabled", true, true]), "each on, with its switch, marked experimental");
-      assert.deepEqual(await page.evaluate<boolean[]>(`[${row("bandLock", " input")} === null, ${row("bandLock", " [data-role=experimental]")} === null, ${row("bandLock")}.dataset.state === 'verified']`), [true, true, true], "a write verified on it stays so");
       await page.click("#settingsDialog li[data-feature=sipAlg] input");
-      await until(() => settings.disabledWrites.some((entry) => entry.model === "H168-383" && entry.feature === "sipAlg"), "the choice saved");
+      await until(() => settings.disabledWrites.some((entry) => entry.model === "HiLink Lab" && entry.feature === "sipAlg"), "the choice saved");
       await page.waitUntil(`${row("sipAlg", "[data-state=disabled] input")}?.checked === false`, "shown as off");
       await closeDialogs(page);
 
@@ -3827,15 +3859,12 @@ describe("the console in a browser", () => {
   });
 
   it("lets the owner allow AI agents to test the router: the switch and the prompt on every model with writes to test", async () => {
-    // The verified model: the prompt names it and its experimental writes, and leaves the verified ones alone
+    // The verified model has nothing left to test: no prompt
     const d = live();
     await signIn(page, d);
     await openSettings(page, "Device");
-    await page.waitUntil(`document.querySelector('#settingsDialog [data-agent-test=section] select[data-setting="agentExperimental"]') !== null`, "the switch");
-    await page.waitUntil(`document.querySelector('#settingsDialog [data-agent-test=prompt] pre')?.textContent.includes('H168-383')`, "the prompt for the verified model");
-    const own = await page.evaluate<string>("document.querySelector('#settingsDialog [data-agent-test=prompt] pre').textContent");
-    assert.match(own, /set_device_nickname/);
-    assert.doesNotMatch(own, /lock_band|lock_cell|reboot_cpe/);
+    await page.waitUntil("document.querySelector('#settingsDialog li[data-feature=sipAlg][data-state=verified]') !== null", "the verified model's writes");
+    assert.equal(await page.evaluate<boolean>("document.querySelector('#settingsDialog [data-agent-test=prompt]') === null"), true, "nothing to test on it");
     await closeDialogs(page);
 
     const other = await world({ scenario: "unverified" });

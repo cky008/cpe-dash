@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import type { AgentTestResponse, AuditResponse, CreateTokenResponse, ExperimentalWritesResponse, SessionStatusResponse } from "../src/api-contract.ts";
 import { startDemoDaemon } from "../scripts/demo-router.ts";
 import { noAgentTestPlan } from "../src/agent-test.ts";
+import { withoutRegistrations } from "./helpers/registrations.ts";
 
 /**
  * The AI agent test at one click through the daemon's own API: the console sees the plan with the
@@ -109,6 +110,8 @@ describe("the AI agent test over the console's API", () => {
   });
 
   it("covers the verified model's experimental writes, and refuses to start once its owner turned them all off", async () => {
+    // All of them are filed as verified on it by now (issue #999): the rule holds for the next one nobody filed
+    const fileAgain = withoutRegistrations("H168-383", ["deviceNickname", "dhcpReservation", "domainFilter", "firewallMacFilter", "ipFilter", "portForward", "sipAlg"]);
     const demo = await startDemoDaemon({ port: 0, token: TOKEN });
     const base = demo.baseUrl;
     const headers = (cookie: string) => ({ "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: base, Cookie: cookie });
@@ -136,7 +139,13 @@ describe("the AI agent test over the console's API", () => {
       assert.deepEqual([refused.status, ((await refused.json()) as { errorCode: string }).errorCode], [409, "AGENT_TEST_UNAVAILABLE"]);
       const ended = await fetch(`${base}/api/console/agent-test`, { method: "POST", headers: headers(cookie), body: JSON.stringify({ action: "end" }) });
       assert.equal(ended.status, 200, "nothing to end");
+
+      fileAgain();
+      view = await look();
+      assert.ok(open.every((feature) => (view.device.features as Record<string, string>)[feature] === "verified"), "verified once filed, whatever was turned off");
+      assert.deepEqual(view.agentTest, { current: null, plan: noAgentTestPlan() }, "nothing is left to test on it");
     } finally {
+      fileAgain();
       await demo.close();
     }
   });

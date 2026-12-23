@@ -88,7 +88,7 @@ export const ACCESS_OPERATIONS = {
     input: bound(readFirewallDevice),
     rest: {
       method: "POST", path: "/api/control/firewall-device-access", group: "access",
-      example: '{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}',
+      example: '{"action":"unblock","macAddress":"02:00:5E:10:00:01","confirm":true}', needsState: true,
       summary: { "zh-CN": "断外网时加入禁止名单或移出允许名单，恢复时反向操作", en: "Block one device by adding it to the deny list or removing it from the allow list. Restore reverses this." },
     },
     mcp: {

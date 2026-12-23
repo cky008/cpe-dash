@@ -6,6 +6,7 @@ import { DEFAULT_SESSION_MAX_HOLD_MS } from "../src/session-errors.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { DEVICE_FEATURES, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES, ROUTER_FAMILIES, ROUTER_FAMILY_FACTS } from "../src/router-family.ts";
+import { withoutRegistrations } from "./helpers/registrations.ts";
 
 /**
  * Multi-model phase 3: what a model nobody verified shows of the writes FengSui could do there. The
@@ -129,17 +130,10 @@ describe("experimental capability: the probe", () => {
       [
         ...DEVICE_PROBE_PATHS,
         "/api/security/upnp",
-        "/api/system/HostInfo",
         "/api/security/feature-switch",
-        "/api/security/lan-ip-filter",
-        "/api/security/url-filter",
-        "/api/security/virtual-servers",
-        "/api/security/sip",
         "/config/global/config.xml",
-        "/api/dhcp/settings",
-        "/api/dhcp/static-addr-info",
       ],
-      "nothing its verified locks, switches and access control would be judged by"
+      "only what the UPnP port list and the router log go by: nothing its verified locks, switches, lists and LAN settings would be judged by"
     );
 
     const nameless = fakeSession(without(B535, "/api/device/information", "/api/device/basic_information"));
@@ -368,7 +362,7 @@ describe("LAN panels", () => {
       assert.equal(device.writeState("dhcpReservation"), hasPool && hasTable && hasHosts ? "enabled" : "unsupported");
     }
     device.see("H168-383", null);
-    assert.deepEqual(device.snapshot().lanSections ?? [], []);
+    assert.deepEqual(device.snapshot().lanSections ?? [], ["dhcp", "ipFilter", "domainFilter", "portForward", "sipAlg"], "what is verified on it, and nothing of the other model's answers");
   });
 });
 
@@ -493,9 +487,11 @@ describe("experimental capability: evidence per write", () => {
   it("never goes by the probe for what is verified on the H168-383, and calls verified the writes the gate does", async () => {
     const probe = await probeDevice(fakeSession(H168), { nowIso: NOW, origin: "startup" });
     for (const feature of DEVICE_FEATURES) assert.notEqual(deviceProfileOf(probe).capabilities.features[feature].source, "probe", feature);
-    // It answers the SIP settings: that write goes by it, the verified ones still do not
+    // Were the SIP settings not filed for it, that write would go by the answer; the verified ones still do not
+    const fileAgain = withoutRegistrations("H168-383", ["sipAlg"]);
     const answers = deviceProfileOf(await probeDevice(fakeSession({ ...H168, "/api/security/sip": "<response><SipStatus>1</SipStatus><SipPort>5060</SipPort></response>" }), { nowIso: NOW, origin: "startup" })).capabilities.features;
     assert.deepEqual([answers.sipAlg, answers.bandLock, answers.accessControl], [{ state: "supported", source: "probe" }, { state: "supported", source: "verified" }, { state: "supported", source: "verified" }]);
+    fileAgain();
     for (const feature of WRITE_FEATURES) {
       const access = new DeviceAccess();
       access.see("H168-383", "4.4.0.1(H1006SP19C00)");

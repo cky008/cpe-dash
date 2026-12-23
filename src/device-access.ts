@@ -1,8 +1,8 @@
 import type { LanSection } from "./lan-settings.ts";
 import { type DeviceProbeResult, type EndpointState, experimentalEvidence, experimentalVerdicts, isRouterErrorCode, lanSectionFeature, lanSectionsOf, lockFreqRatsOf, unaskedWrites } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
-import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, sectionFeature } from "./features.ts";
-import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
+import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, isCellularWriteFeature, sectionFeature } from "./features.ts";
+import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isProtocolVerified, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
 export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
@@ -338,11 +338,16 @@ export class DeviceAccess {
 
   /**
    * This write goes through the brand's shared implementation, checked and read back: every write of a
-   * model nobody verified, and on a verified model the writes its verification does not cover.
+   * model nobody verified, and on a verified model the writes its verification does not cover. Of those
+   * registered since, only the cellular settings have requests of their own there. The others keep the
+   * shared implementation they were checked with, its look at the router's identity included.
    */
   writesGeneric(action: ControlAction): boolean {
+    if (this.current === null) return false;
+    const feature = CONTROL_FEATURES[action];
     // By what is verified, not by whether it is open: only a write verified on the model may ever take its verified requests
-    return this.current !== null && (this.unverifiedModel || this.writeState(CONTROL_FEATURES[action]) !== "verified");
+    if (this.unverifiedModel || this.writeState(feature) !== "verified") return true;
+    return !isProtocolVerified(feature) && !isCellularWriteFeature(feature);
   }
 
   /**

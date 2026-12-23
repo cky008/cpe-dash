@@ -13,6 +13,7 @@ import type { LanSection } from "../src/lan-settings.ts";
 import { ROUTER_FAMILY_FACTS } from "../src/router-family.ts";
 import { DeviceNotIdentifiedError } from "../src/scheduler.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
+import { withoutRegistrations } from "./helpers/registrations.ts";
 import { type StrictFault, createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
@@ -28,6 +29,9 @@ const DATA_KEY = "h168_experimental_key";
 const DEVICE = "00:00:5E:00:53:03";
 /** The later writes this router (a strict H168-383 with its LAN pages) shows everything for. */
 const OPEN = ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"] as const satisfies ReadonlyArray<WriteFeature>;
+// All seven are filed as verified on it since (issue #999). The rule for a write nobody filed yet holds for
+// whatever comes next, so it is tested here with those entries taken off the list; the last block puts them back
+const fileAgain = withoutRegistrations(MODEL, OPEN);
 
 async function waitFor(what: () => boolean, label: string): Promise<void> {
   const deadline = Date.now() + 5000;
@@ -97,7 +101,7 @@ async function run(cpe: ReturnType<typeof h168>, dir: string, opts: { start?: bo
     idle,
     device: stack.scheduler.device,
     identified: async () => {
-      await waitFor(() => stack.scheduler.device.writeState("sipAlg") === "enabled" && !!stack.monitor.getCachedAccessControl()?.firewallMacFilter, "identified, and the firewall list read after it");
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null && ["enabled", "verified"].includes(stack.scheduler.device.writeState("sipAlg")) && !!stack.monitor.getCachedAccessControl()?.firewallMacFilter, "identified, and the firewall list read after it");
       await idle();
     },
     /** The owner's switch, from a signed-in console. */
@@ -748,6 +752,65 @@ describe("H168-383: restarts and upgrades", () => {
     } finally {
       await fx.stack.close();
       removeTempDir(dir);
+    }
+  });
+});
+
+describe("H168-383: the later writes once filed as verified (#999)", () => {
+  /** The requests one write sends, from its login to its logout. */
+  const session = async (feature: (typeof OPEN)[number]) => {
+    let sent: string[] = [];
+    let state: string | null = null;
+    let record: unknown = null;
+    await withH168(async (fx, cpe) => {
+      const { action, route, endpoint, body } = WRITES[feature];
+      const request = await body(fx);
+      await fx.idle();
+      const start = cpe.stats.requests.length;
+      const writes = cpe.stats.writes.length;
+      const res = await fx.send(`/api/control/${route}`, { ...request, confirm: true });
+      assert.equal(res.status, 200, await res.clone().text());
+      assert.match(await res.text(), /"verified":true/);
+      await fx.idle();
+      const all = cpe.stats.requests.slice(start).map((r) => `${r.method} ${r.path}`);
+      // The write's own session: a poll may have had one just before or after it
+      const post = all.indexOf(`POST ${endpoint}`);
+      sent = all.slice(all.lastIndexOf("GET /api/user/state-login", post), all.indexOf("POST /api/user/logout", post) + 1);
+      assert.equal(cpe.stats.writes.length - writes, 1, "sent once");
+      state = fx.device.writeState(feature);
+      record = fx.stack.scheduler.genericWrites.map((w) => [w.action, w.model, w.outcome, w.readback]);
+      assert.deepEqual(record, [[action, MODEL, "applied", "match"]], "its read-back is kept, as for the cellular settings");
+    });
+    return { sent, state };
+  };
+
+  for (const feature of OPEN) {
+    it(`sends ${feature} with the requests it was checked with, the router's identity first`, async () => {
+      const before = await session(feature);
+      assert.equal(before.state, "enabled");
+      fileAgain();
+      try {
+        const after = await session(feature);
+        assert.equal(after.state, "verified");
+        assert.deepEqual(after.sent, before.sent);
+        const post = after.sent.indexOf(`POST ${WRITES[feature].endpoint}`);
+        assert.ok(post > 0 && after.sent.slice(0, post).includes("GET /api/device/information"), "the same router is confirmed before the write");
+      } finally {
+        withoutRegistrations(MODEL, OPEN);
+      }
+    });
+  }
+
+  it("is verified without evidence, keeps the shared implementation and has no switch", async () => {
+    fileAgain();
+    try {
+      const device = new DeviceAccess();
+      device.see(MODEL, "4.4.0.1");
+      device.setDisabledWrites(OPEN.map((feature) => ({ model: MODEL, feature })));
+      for (const feature of OPEN) assert.deepEqual([device.writeState(feature), device.actionAccess(WRITES[feature].action), device.writesGeneric(WRITES[feature].action), device.switchable(feature)], ["verified", "allowed", true, false], feature);
+      assert.equal(device.hasExperimentalWrites, false, "nothing on it is experimental any more");
+    } finally {
+      withoutRegistrations(MODEL, OPEN);
     }
   });
 });

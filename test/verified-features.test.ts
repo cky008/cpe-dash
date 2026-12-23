@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { type DeviceProfile } from "../src/device-profile.ts";
-import { DEVICE_FEATURES, type DeviceFeature, isCellularWriteFeature, isStatusReadFeature, FEATURE_COLUMNS } from "../src/features.ts";
+import { DEVICE_FEATURES, type DeviceFeature, isStatusReadFeature, FEATURE_COLUMNS } from "../src/features.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { deviceSupportRow, supportMark, supportedDevicesSection } from "../src/device-catalog.ts";
 import type { SchedulerStatusSnapshot } from "../src/scheduler.ts";
 import { experimentalOffer, experimentalWrites, hasReportedFeatures, reportVerified, unconfirmedWrite } from "../web/src/core/device-access-view.ts";
 import { WRITE_STATE_KEYS, verificationNotice, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
-import { UNSUPPORTED_FEATURES, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels } from "../src/firmware.ts";
+import { UNSUPPORTED_FEATURES, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isProtocolVerified, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels } from "../src/firmware.ts";
 import { ROUTER_FAMILY_FACTS, familyFeatures, isRouterFamily } from "../src/router-family.ts";
 
 /**
@@ -52,8 +52,8 @@ describe("verified features of other models", () => {
       assert.ok(isRouterFamily(entry.family), entry.family);
       assert.match(entry.model, /^[A-Za-z0-9 ._()+-]{1,64}$/);
       assert.match(entry.softwareVersion, /^[A-Za-z0-9 ._()+-]{1,64}$/);
-      // The verified model's verification covers what FengSui had then: an entry of its own is a cellular write added later (AGENTS.md section 4, rule 5)
-      assert.ok(!isVerifiedModel(entry.model) || (entry.access === "write" && isCellularWriteFeature(entry.feature)), `${entry.model}: a verified model needs no per-feature entry but for a cellular write added after it`);
+      // The verified model's verification covers what FengSui had then: an entry of its own is a write added later (AGENTS.md section 4, rule 5)
+      assert.ok(!isVerifiedModel(entry.model) || (entry.access === "write" && !isProtocolVerified(entry.feature)), `${entry.model}: a verified model needs no per-feature entry but for a write added after it`);
       assert.ok(features.has(entry.feature), entry.feature);
       assert.ok(entry.access === "read" || entry.access === "write");
       // A verified write runs what FengSui implements for the brand: one without it would be listed but stay locked

@@ -39,28 +39,21 @@ const TELEMETRY_GETS = [
   "GET /api/monitoring/month_statistics",
   "GET /api/monitoring/start_date",
 ];
-/** Recorded on the strict H168-383 before multi-model support existed (v1.5.0 + logo, caf4282). */
+/** Recorded on the strict H168-383 before multi-model support existed (v1.5.0 + logo, caf4282); the firewall list, verified on it since (#999), is read after what access control always read. */
 const POLL_SEQUENCES = {
   telemetry: [...LOGIN, ...TELEMETRY_GETS, LOGOUT],
   telemetryWithSms: [...LOGIN, ...TELEMETRY_GETS, "GET /api/sms/sms-count", LOGOUT],
   neighbors: [...LOGIN, "GET /api/device/nbrcellinfo", LOGOUT],
   topology: [...LOGIN, "GET /api/system/HostInfo", "GET /api/system/topology", LOGOUT],
-  accessControl: [...LOGIN, "GET /api/wlan/multi-macfilter-settings-ex", "GET /api/wlan/wifi-feature-switch", "GET /api/timerule/timerule", LOGOUT],
+  accessControl: [...LOGIN, "GET /api/wlan/multi-macfilter-settings-ex", "GET /api/wlan/wifi-feature-switch", "GET /api/timerule/timerule", "GET /api/security/mac-filter", "GET /config/webuicfg/config.xml", "GET /api/security/firewall-switch", LOGOUT],
 };
 /** What the identification read before v1.12.0, byte for byte: it stays the beginning of the session. */
 const PROBE_BEFORE = [...LOGIN, ...DEVICE_PROBE_PATHS.map((p) => `GET ${p}`)];
-/** What the writes nobody verified on the H168-383 go by, read after all of it (written out: a change here is a change on the wire). */
+/** What the UPnP port list and the router log go by, which nobody filed for the H168-383, read after all of it (written out: a change here is a change on the wire). */
 const PROBE_ADDED = [
   "GET /api/security/upnp",
-  "GET /api/system/HostInfo",
   "GET /api/security/feature-switch",
-  "GET /api/security/lan-ip-filter",
-  "GET /api/security/url-filter",
-  "GET /api/security/virtual-servers",
-  "GET /api/security/sip",
   "GET /config/global/config.xml",
-  "GET /api/dhcp/settings",
-  "GET /api/dhcp/static-addr-info",
 ];
 const PROBE_SESSION = [...PROBE_BEFORE, ...PROBE_ADDED, LOGOUT];
 

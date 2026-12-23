@@ -24,7 +24,7 @@ Turn on "Show offline" to view devices that are currently offline.
 
 In **Connected devices**, choose the pencil beside a name, enter a nickname and confirm. The limit is 32 UTF-8 bytes. You can rename an offline device if it is still listed.
 
-**Where is it saved?** FengSui checks the device and its old name, writes the nickname to the router once and reads it back. If the name cannot go to the router, FengSui keeps an encrypted local nickname, marked **FengSui nickname** in the list. The editor says why: FengSui has not implemented the write, the router does not support renaming, or too little was read this time. On the H168-383, changing the name on the router is experimental: it is on by default, and no device report has confirmed it yet. FengSui never saves a local nickname in place of a failed or unconfirmed write. Refresh the list first.
+**Where is it saved?** FengSui checks the device and its old name, writes the nickname to the router once and reads it back. If the name cannot go to the router, FengSui keeps an encrypted local nickname, marked **FengSui nickname** in the list. The editor says why: FengSui has not implemented the write, the router does not support renaming, or too little was read this time. On the H168-383, changing the name on the router is verified on a real one. FengSui never saves a local nickname in place of a failed or unconfirmed write. Refresh the list first.
 
 Local nicknames are specific to a router and a device MAC address. FengSui waits to show or edit them while confirming the router’s identity or when an identifier it previously read is missing. Scheduled access changes also wait for confirmation, even across a FengSui restart. For models that never supply an identifier, FengSui uses the brand, model and management address. Two routers of the same model at the same address may be indistinguishable.
 
@@ -46,7 +46,7 @@ After saving, FengSui checks the reservation table. A new address may take effec
 
 This option is available on some HiLink routers. Changes require a complete reservation table and device list.
 
-On the H168-383, this write is experimental: it is on by default, and no device report has confirmed it yet. Each change is sent once and read back after saving. You can turn it off under Settings → Device, and it stays off across upgrades and restarts. The same goes for device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. If the router did not show the interface a write needs, the write is marked "not on this router".
+On the H168-383, this write is [verified on a real one](https://github.com/cky008/cpe-dash/issues/999), and so are device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. On other Huawei models they are experimental and on by default. You can turn each one off under Settings → Device, and it stays off across upgrades and restarts. Each change is sent once and read back after saving. If the router did not show the interface a write needs, the write is marked "not on this router".
 
 Where a section of **LAN & security** can only be viewed, it says why: the write is turned off, FengSui did not read what it needs to change it, or FengSui cannot change it on this router.
 
@@ -56,7 +56,7 @@ Reserve the device’s address first so that a lease change cannot block the wro
 
 - The block list stops matching traffic. The allow list lets only matching traffic through. Before switching, allow all ports and destinations for the FengSui host and the device making the request. Cover every address they use, including IPv6 where available. Keep the current mode if you cannot ensure access.
 - Enter an address or pick a connected device. The router decides whether you can use IPv4 ranges, IPv6 prefixes or leave one address blank. Enter a single port or range. ICMP has no ports.
-- Both the firewall and IP filter switches must be on. Enabled rules then take effect once saved. Saving leaves the switches alone. If someone else changed the list, refresh and check their edits first. On the H168-383, this write is experimental and on by default.
+- Both the firewall and IP filter switches must be on. Enabled rules then take effect once saved. Saving leaves the switches alone. If someone else changed the list, refresh and check their edits first. On the H168-383, TCP rules for IPv4 are verified. ICMP rules, IPv6 rules and the allow list have not been tried on a real router.
 - If the router's settings differ from what you saved, the panel says so and shows what the router reports now.
 
 ## Filter by domain
@@ -65,7 +65,7 @@ Open **Connected devices → LAN & security → Domain filters** and enter a dom
 
 Where available, select one or more devices. **An empty selection applies the rule to every device**, including the FengSui host and the one you are using. The two lists may have different device options. Check the mode and scope before saving, then check the result. Both the firewall and its domain filter must be enabled separately. With both on, enabled rules take effect once saved.
 
-The write follows the router’s management page and has not been checked on a real router. On the H168-383 it is also marked experimental, and it is on by default.
+On the H168-383, adding a rule to the block list, reading it back and removing it are verified. The allow list has not been tried on a real router.
 
 ## Port forwarding (virtual servers)
 
@@ -75,7 +75,7 @@ Reserve the server’s address, then open **Connected devices → LAN & security
 2. **A blank source allows every source.** Restrict it to the remote address you need where possible. A source limit restricts who can connect. The rule is still active. Keep management pages off the public internet.
 3. New rules default to disabled. Some routers may not accept that, so check the result after saving. To open the ports, choose **Enable**, save and check the exposure before confirming. FengSui stops on a UPnP conflict. Check the existing mapping first. Disable or remove a rule and save when you no longer need it.
 
-On the H168-383, this write is experimental and on by default.
+On the H168-383, adding a disabled rule, reading it back and removing it are verified. Connecting from the internet has not been tried.
 
 ## See ports opened by devices
 
@@ -87,7 +87,7 @@ If FengSui shows no list, check the router's own page.
 
 ## Configure SIP calls
 
-Open Connected devices → LAN & security → SIP ALG. Changing address translation or the signalling port can drop calls. Record the original settings and wait until calls finish. Turning the helper off keeps the port. Bridge mode, an Ethernet uplink or an unconfirmed IP mode makes this panel read-only. FengSui checks only the switch and port. Make a test call after saving. On the H168-383, this write is experimental and on by default.
+Open Connected devices → LAN & security → SIP ALG. Changing address translation or the signalling port can drop calls. Record the original settings and wait until calls finish. Turning the helper off keeps the port. Bridge mode, an Ethernet uplink or an unconfirmed IP mode makes this panel read-only. FengSui checks only the switch and port. Make a test call after saving. On the H168-383, turning it off and on is verified. No call has been tried.
 
 ## Read the router log
 
@@ -115,7 +115,7 @@ Open **Access control → Block internet (firewall MAC filter)** to see the list
 - Deny mode blocks active entries. Allow mode lets only active entries through. Switching modes replaces the entire list, so check the selection before confirming.
 - Choose a device or enter its MAC address. The limit is 32 entries. FengSui encrypts local labels and recent changes. The router receives only the addresses and their active flags.
 
-On a router with just the Wi-Fi access list, **Block** disconnects a Wi-Fi device. For wired devices, use Security → MAC address filter on the router's page. Where the H168-383 reports a firewall list, FengSui can read and change it. That write is experimental and on by default.
+On a router with just the Wi-Fi access list, **Block** disconnects a Wi-Fi device. For wired devices, use Security → MAC address filter on the router's page. Where the H168-383 reports a firewall list, FengSui can read and change it. That write is verified on a real one.
 
 Whether the Wi-Fi list reaches a device on a Mesh node's Wi-Fi has not been checked on every model and node. In one test on an H168-383, the device dropped off when listed, and came back on the main router, not on its old node.
 

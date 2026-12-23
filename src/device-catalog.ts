@@ -1299,15 +1299,17 @@ export function supportedDevicesSection(
   const switches = FEATURE_COLUMNS.find((module) => module.features.includes("securitySwitches"))?.parts;
   const split = FEATURE_COLUMNS.filter((module) => module.features.length > 1);
   const anyUnsupported = tables.some((table) => table.unsupported);
-  // The columns of the status reads and the cellular settings, which the verified model's verification does not cover
-  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => !isProtocolVerified(feature)));
+  // The columns with something the verified model's verification does not cover and nobody has checked on it since
+  const checked = (feature: DeviceFeature): boolean =>
+    isProtocolVerified(feature) || verified.some((entry) => VERIFIED_FIRMWARE.some((own) => own.model === entry.model) && entry.feature === feature);
+  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => !checked(feature)));
   const laterZh = later.map((module) => `「${module.zh}」`).join("、");
   const laterEn = joinAll(later.map((module) => module.en), true);
   const legend = en
     ? [
         "What the marks mean:",
         "",
-        `- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (\`VERIFIED_FEATURES\`). Everything is verified on the ${verifiedModels} but the ${laterEn} columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model, and its writes are on by default as experimental ones); it also works as usual on another firmware build and warns once with \`FIRMWARE_UNVERIFIED\`.${reportSentence}`,
+        `- **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (\`VERIFIED_FEATURES\`). Everything is verified on the ${verifiedModels} but the ${laterEn} columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model); it also works as usual on another firmware build and warns once with \`FIRMWARE_UNVERIFIED\`.${reportSentence}`,
         "- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under Settings → Device.",
         "- **△ Partly, or with a condition**: the conditions are under each brand's table.",
         `- **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work${anyUnsupported ? "" : " (no such report in the table yet)"}.`,
@@ -1319,7 +1321,7 @@ export function supportedDevicesSection(
     : [
         "表里的符号：",
         "",
-        `- **✓ 已验证**：有人在真机上确认过，并已登记进代码（\`VERIFIED_FEATURES\`）。${verifiedModels} 上除了${laterZh}这几列（后来加的：在它上面真机核对过、登记过的才标 ✓，其余的和其他型号一样标，写入作为实验性功能默认开启），全部功能都验证过；它换了别的固件也照常工作，只发一次 \`FIRMWARE_UNVERIFIED\` 提醒。${reportSentence}`,
+        `- **✓ 已验证**：有人在真机上确认过，并已登记进代码（\`VERIFIED_FEATURES\`）。${verifiedModels} 上除了${laterZh}这几列（后来加的：在它上面真机核对过、登记过的才标 ✓，其余的和其他型号一样标），全部功能都验证过；它换了别的固件也照常工作，只发一次 \`FIRMWARE_UNVERIFIED\` 提醒。${reportSentence}`,
         "- **? 等待回报**：烽燧按接口资料实现了，默认开启，还没有人在真机上确认。写入每次只发一次，写后回读核对，可以在「设置 → 设备」逐项关闭。",
         "- **△ 部分支持或有条件**：条件写在各品牌的表下面。",
         `- **— 不支持**：路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用${anyUnsupported ? "" : "（实测不能用的，表里暂时还没有）"}。`,

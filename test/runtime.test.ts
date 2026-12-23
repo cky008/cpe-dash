@@ -22,6 +22,7 @@ import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
 import type { ControlAuditEvent } from "../src/scheduler.ts";
 import { createStrictCpe, type StrictFault } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
+import { withoutRegistrations } from "./helpers/registrations.ts";
 
 const BOT_TOKEN = "123456:TEST_TOKEN_abcdefghijklmnopqrstuv";
 
@@ -1907,6 +1908,8 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("gates new MAC writes on explicit evidence and keeps the H168-383 request sequence unchanged", async () => {
+    // The rule for a write nobody filed: these two are verified on it by now (issue #999)
+    const fileAgain = withoutRegistrations("H168-383", ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"]);
     const { cpe, stack, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
     try {
       // This router showed no firewall MAC filter and no DHCP table at identification: nothing opens, and no poll reads them
@@ -1923,7 +1926,10 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       assert.equal(await stack.monitor.readLanSettings("dhcp"), null);
       assert.deepEqual([cpe.count("/api/dhcp/settings"), cpe.count("/api/dhcp/static-addr-info")], dhcpReads);
       assert.equal(cpe.count("/api/security/mac-filter"), 0);
-    } finally { await close(); }
+    } finally {
+      fileAgain();
+      await close();
+    }
   });
 
   it("reads DHCP on demand, reserves one address once, reports a verified result and removes it over MCP", async () => {

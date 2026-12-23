@@ -491,7 +491,7 @@ describe("the live demo in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
-  it("renames a device on the simulated H168's own list by default, says it is experimental, and restores the name", async () => {
+  it("renames a device on the simulated H168's own list, as a write verified on it, and restores the name", async () => {
     const page = await open("");
     await page.viewport({ width: 320, height: 700, scale: 1, mobile: true });
     const button = "#topologyCard [data-action=nickname]";
@@ -505,7 +505,7 @@ describe("the live demo in a browser", () => {
       field.dispatchEvent(new Event('input'));true`);
     await page.click("#nicknameDialog [data-name=save]");
     await page.waitUntil("document.querySelector('#confirmDialog[open]')", "the rename confirmation");
-    assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').innerText"), /never checked on a real router/);
+    assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#confirmDialog').innerText"), /never checked on a real router/);
     await page.click("#confirmOk");
     await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio tablet')", "saved nickname");
     assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));

@@ -79,7 +79,7 @@ until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 
 ### 已验证设备
 
-- 华为 H168-383（固件 4.4.0.1）已通过协议验证。[报告 #3](https://github.com/cky008/cpe-dash/issues/3) 还确认了 4 项蜂窝设置。
+- 华为 H168-383（固件 4.4.0.1）已通过协议验证。[报告 #3](https://github.com/cky008/cpe-dash/issues/3) 确认了 4 项蜂窝设置，[报告 #999](https://github.com/cky008/cpe-dash/issues/999) 确认了外网名单、设备改名、固定 IP、IP 过滤、域名过滤、端口转发和 SIP ALG。烽燧在它上面提供的写入都在真机上验证过。
 - **华为 H165-383** · [固件 4.4.0.1(H1600SP1C983) 已验证 14 项](https://github.com/cky008/cpe-dash/issues/71)，包括短信、LTE 锁频、重拨、移动数据、网络制式、选网、数据漫游和流量统计。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发。5G 锁频、锁小区、路由器开关、Wi-Fi 7、天线和访问控制用的是 H168-383 的请求，还等真机报告。
 - **中兴 MC8512** · [固件 BD_FLYMODEMCNMC8512V1.0.0B04 已验证 4 项](https://github.com/cky008/cpe-dash/issues/45)，包括信号与流量、SIM 状态、网络制式和流量上限。邻区、已连接设备和锁频仍待复测。
 

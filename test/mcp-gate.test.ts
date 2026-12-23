@@ -57,6 +57,14 @@ const H168_TOOLS = [
   "delete_sms",
   "upsert_contact",
 ];
+/** Once the model is known: the firewall list and the LAN writes too, verified on it since (issue #999). */
+const H168_TOOLS_LATER = H168_TOOLS.flatMap((name) =>
+  name === "set_wifi_mac_filter"
+    ? [name, "set_device_firewall_access", "set_firewall_mac_filter"]
+    : name === "manage_internet_time_rule"
+      ? [name, "get_lan_settings", "set_ip_filter", "set_domain_filter", "set_port_forwarding", "set_sip_alg", "set_device_nickname", "set_dhcp_reservation"]
+      : [name]
+);
 const H168_READ_ONLY_TOOLS = H168_TOOLS.filter(
   (name) => !["lock_band", "lock_cell", "unlock_rf_locks", "set_security_switches", "set_wifi_and_antenna", "reconnect_cellular", "set_mobile_data", "reboot_cpe", "set_device_internet_access", "set_wifi_mac_filter", "manage_internet_time_rule", "send_sms", "mark_sms_read", "delete_sms", "upsert_contact"].includes(name)
 );
@@ -141,12 +149,13 @@ describe("MCP and the write gate", () => {
   });
   after(() => restoreNetwork());
 
-  it("lists on the H168-383 exactly what it listed before, identified or not", async () => {
+  it("lists on the H168-383 what it listed before, and once it is known the writes verified on it since", async () => {
     const fx = mcpFixture(createStrictCpe());
     try {
       for (const moment of ["before the first poll", "after it"]) {
-        assert.deepEqual(await fx.tools(), H168_TOOLS, moment);
-        assert.deepEqual(await fx.tools(true), H168_READ_ONLY_TOOLS, `${moment}: read-only token`);
+        const known = fx.core.scheduler.getStatus().device.model !== null;
+        assert.deepEqual(await fx.tools(), known ? H168_TOOLS_LATER : H168_TOOLS, moment);
+        assert.deepEqual((await fx.tools(true)).filter((name) => !known || name !== "get_lan_settings"), H168_READ_ONLY_TOOLS, `${moment}: read-only token`);
         assert.equal((await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"], H168_INSTRUCTIONS, moment);
         assert.equal(((await fx.rpc("resources/list"))["resources"] as unknown[]).length, 4, moment);
         await fx.core.monitor.refreshTelemetry();

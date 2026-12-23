@@ -4191,10 +4191,10 @@ describe("experimental gate: the H168-383", () => {
       assert.ok(await fx.core.monitor.identifyDevice());
       // A list naming its verified writes (there is no way to make one in the console) changes nothing
       fx.core.scheduler.device.setDisabledWrites(WRITE_FEATURES.map((feature) => ({ model: "H168-383", feature })));
-      // Verified: every write it had when it was verified, and the cellular settings checked on it (issue #3).
-      // What came later goes by what this router showed (test/h168-experimental.test.ts): here, none of it
+      // Verified: every write it had when it was verified, and what was checked on it since: the cellular
+      // settings (issue #3), the firewall list and the LAN writes (issue #999), whatever this router showed
       const { features } = fx.core.scheduler.getStatus().device;
-      assert.equal(features.firewallMacFilter, "unsupported");
+      assert.deepEqual(new Set([features.firewallMacFilter, features.deviceNickname, features.dhcpReservation, features.ipFilter, features.domainFilter, features.portForward, features.sipAlg]), new Set(["verified"]));
       assert.deepEqual(new Set(WRITE_FEATURES.filter((feature) => isProtocolVerified(feature)).map((feature) => features[feature])), new Set(["verified"]));
       assert.deepEqual(
         Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, features[feature]])),

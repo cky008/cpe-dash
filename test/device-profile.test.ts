@@ -188,10 +188,10 @@ describe("device profile: the probe", () => {
     assert.equal(profile.capabilities.probedAtIso, NOW);
     assert.deepEqual(profile.capabilities.lteBands, [1, 3, 20]);
     assert.equal(profile.verification, "verified");
-    // What the verified model's verification covers; the status reads and cellular settings came later, and count one by one
+    // What the verified model's verification covers, and the writes filed for it since; the status reads and cellular settings nobody filed count one by one
     const opened = new Set<string>(["roaming", "networkMode", "operatorSelect", "trafficReset"]);
     for (const feature of DEVICE_FEATURES) {
-      const later = feature === "firewallMacFilter" || feature === "dhcpReservation" || feature === "deviceNickname" || feature === "routerLog" || feature === "sipAlg" || feature === "upnpMappings" || feature === "portForward" || feature === "domainFilter" || feature === "ipFilter" || isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
+      const later = feature === "routerLog" || feature === "upnpMappings" || isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
       const expected = feature === "ussd" ? { state: "unsupported", source: "none" } : later ? { state: "unknown", source: "none" } : { state: "supported", source: "verified" };
       assert.deepEqual(profile.capabilities.features[feature], expected, feature);
     }
